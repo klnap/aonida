@@ -6,6 +6,7 @@ import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost, defineOperation, defineEvent } from '../src/application/instance.js'
 import { defineModel, text } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
+import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
 import { buildEntitySchemas } from '../src/database/postgres/entities.js'
@@ -274,3 +275,50 @@ test('App document calls share a verified session and roll back with their opera
     } finally { await host.close() }
   })
 }, 30000)
+
+test('failed or cancelled server processing preserves the original and creates no rendition', async () => {
+  await withDatabase(async url => {
+    await migrate({ url, folder: playgroundMigrations })
+    const models = [defineModel({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } })]
+    const schema = compilePostgresSchema(compileAppSchema({ models }))
+    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema), pool: { min: 0, max: 2 } })
+    try { await orm.schema.create() } finally { await orm.close() }
+    const controller = new AbortController()
+    let calls = 0
+    const host = await createAppHost({
+      models, database: { url, migrations: playgroundMigrations },
+      providers: { storage: { default: fakeStorage().adapter } },
+      media: { serverProcessor: {
+        async process(source, _recipe, control) {
+          calls++
+          if (calls === 1) throw new Error('Processor unavailable')
+          if (calls === 2) {
+            expect(control?.signal).toBe(controller.signal)
+            controller.abort()
+          }
+          return source
+        },
+        async captureVideoPoster() { throw new Error('Unexpected video') },
+      } },
+    }, { production: false })
+    try {
+      const credentials = { email: 'owner@example.test', password: crypto.randomUUID() }
+      await host.authentication.provisionSuperAdmin({ name: 'Owner', ...credentials })
+      const options = { actor: await login(host, credentials.email, credentials.password) }
+      const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+      const file = new File([bytes], 'pixel.png', { type: 'image/png' })
+      const { document } = await host.app.media.upload({ file }, options)
+      const asset = { model: 'asset', id: document.id }
+      const input = { ...asset, recipe: { kind: 'image', output: { format: 'image/png' } } } as const
+      await expect(host.app.media.createServerRendition(input, options)).rejects.toThrow('Processor unavailable')
+      await expect(host.app.media.createServerRendition({ ...input, signal: controller.signal }, options))
+        .rejects.toMatchObject({ name: 'AbortError' })
+      expect(await host.app.media.renditions(asset, options)).toEqual([])
+      const original = await host.app.media.get(asset, options)
+      expect(Buffer.from(await new Response(original!.body).arrayBuffer())).toEqual(bytes)
+      await host.app.media.createServerRendition(input, options)
+      expect(await host.app.media.renditions(asset, options)).toHaveLength(1)
+      expect(calls).toBe(3)
+    } finally { await host.close() }
+  })
+}, 30_000)

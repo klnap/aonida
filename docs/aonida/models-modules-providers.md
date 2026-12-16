@@ -101,7 +101,7 @@ Authentication is the native `auth` module. Better Auth is composed internally b
 
 Browser processing, media storage, upload transport, and optional server processing remain separate capabilities.
 
-Assign `createServerMediaProcessor(...)` from `aonida/media/server-processing` to `media.serverProcessor` to enable explicit server conversion. Browser processing remains the default. Image processing uses the optional Sharp dependency. Audio, video and poster processing use administrator-provisioned FFmpeg and ffprobe executables. Processing policy belongs to `media`; storage and upload transport remain independent provider selections.
+Assign `createServerMediaProcessor(...)` from `aonida/media/server-processing` to `media.serverProcessor` to enable explicit server conversion. Browser processing remains the default. Image processing uses the optional Sharp dependency. Audio, video and poster processing use administrator-provisioned FFmpeg and ffprobe executables. Cancellation observed before the processor returns prevents rendition creation. Once persistence begins, check the stored result before retrying. Processing policy belongs to `media`; storage and upload transport remain independent provider selections.
 
 Existing media and renditions retain their stored provider IDs and object keys. Keep the existing provider ID and backend when updating the configuration. If an installation has media on several providers, move those objects and update their references before switching to a single provider.
 
