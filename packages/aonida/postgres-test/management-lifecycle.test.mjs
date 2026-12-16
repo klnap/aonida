@@ -658,3 +658,110 @@ test(
     }),
   120000,
 )
+
+test(
+  'configuration plans are read-only, tamper evident, stale-safe and idempotent after replanning',
+  () =>
+    scenario(async ({ request, dashboard }) => {
+      const client = await dashboard()
+      const current = async () => (await request('configuration')).configuration
+      const plan = async (configuration) =>
+        (await request('configuration/plan', 'POST', { configuration })).plan
+      const apply = async (plan, status = 200) =>
+        request('configuration/apply', 'POST', { plan }, status)
+      const initial = await current()
+      const selected = { mode: 'selected', locales: ['en', 'nl'] }
+      const desired = {
+        version: 1,
+        localization: {
+          locales: [{ code: 'nl', label: 'Dutch', direction: 'ltr', flag: 'NL' }],
+          defaultLocale: 'nl',
+        },
+        models: { categories: { locales: selected } },
+      }
+      const review = await plan(desired)
+      expect(review.eligible).toBe(true)
+      expect(review.changes.map((change) => change.op)).toEqual([
+        'locale.register',
+        'default.set',
+        'model.policy',
+      ])
+      expect(await current()).toEqual(initial)
+      const altered = structuredClone(review)
+      altered.desired.localization.locales[0].label = 'Modified'
+      expect((await apply(altered, 400)).error.code).toBe('INVALID_OPERATION')
+      expect(await current()).toEqual(initial)
+      await client.registerLocale({ code: 'nl', label: 'Nederlands' })
+      expect((await apply(review, 409)).error.code).toBe('CONCURRENCY_CONFLICT')
+      const afterConflict = await current()
+      expect(afterConflict.localization.defaultLocale).toBe(initial.localization.defaultLocale)
+      expect(afterConflict.models).toEqual(initial.models)
+      const corrected = await plan(desired)
+      expect(corrected.changes[0].op).toBe('locale.update')
+      expect((await apply(corrected)).result.status).toBe('applied')
+      const saved = await current()
+      expect(saved.models.categories.locales).toEqual(selected)
+      expect(saved.localization.defaultLocale).toBe('nl')
+      expect(saved.localization.locales).toContainEqual({
+        code: 'nl',
+        label: 'Dutch',
+        flag: 'NL',
+        direction: 'ltr',
+      })
+      const repeated = await plan(saved)
+      expect(repeated).toMatchObject({ eligible: true, changesRequired: false, changes: [] })
+      expect((await apply(repeated)).result).toEqual({
+        status: 'no-op',
+        changes: [],
+        configuration: saved,
+      })
+      const clear = await plan({
+        version: 1,
+        localization: { locales: [{ code: 'nl', flag: null }] },
+      })
+      expect((await apply(clear)).result.configuration.localization.locales).toContainEqual({
+        code: 'nl',
+        label: 'Dutch',
+        flag: null,
+        direction: 'ltr',
+      })
+    }),
+  120000,
+)
+
+test(
+  'invalid configurations and policy exclusions with persisted documents leave the registry unchanged',
+  () =>
+    scenario(async ({ request, dashboard }) => {
+      const client = await dashboard()
+      await client.createDocument('categories', {
+        locale: 'en',
+        data: { name: 'Protected', slug: 'protected', identifier: 'protected' },
+      })
+      const initial = (await request('configuration')).configuration
+      for (const configuration of [
+        { version: 2 },
+        { version: 1, extra: true },
+        { version: 1, localization: { locales: [{ code: 'en' }, { code: 'en' }] } },
+        { version: 1, models: { categories: { locales: { mode: 'selected', locales: [] } } } },
+      ]) {
+        await request('configuration/plan', 'POST', { configuration }, 400)
+      }
+      const configuration = {
+        version: 1,
+        localization: { defaultLocale: 'de-AT', locales: [{ code: 'nl' }] },
+        models: {
+          categories: { locales: { mode: 'selected', locales: ['nl'] } },
+          absent: { locales: { mode: 'all' } },
+        },
+      }
+      const { plan } = await request('configuration/plan', 'POST', { configuration })
+      expect(plan.eligible).toBe(false)
+      expect(plan.blockers.map((entry) => entry.code)).toEqual(
+        expect.arrayContaining(['DEFAULT_LOCALE_REQUIRED', 'LOCALE_IN_USE', 'OPERATION_NOT_FOUND']),
+      )
+      await request('configuration/apply', 'POST', { plan }, 400)
+      expect((await request('configuration')).configuration).toEqual(initial)
+    }),
+  120000,
+)
