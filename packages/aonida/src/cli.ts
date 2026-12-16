@@ -24,7 +24,7 @@ const commands = [
   'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
   'app:info            Inspect configured models, modules, and provider capabilities.',
-  'migration:create    Generate a migration against the configured database.',
+  'migration:create [name]  Generate a migration against the configured database.',
   'migrate             Apply pending migrations.',
   'migration:status    Report migration history and pending changes.',
   'migration:rollback <owner> <name>  Reverse the latest reviewed owner migration.',
@@ -35,7 +35,7 @@ const commands = [
   'outbox:worker       Run a persistent PostgreSQL-backed Outbox worker.',
   'jobs:process [limit] Process one bounded batch of due schedules and jobs.',
   'jobs:worker         Run a persistent PostgreSQL-backed job worker.',
-  'types:generate      Generate Content API types (optionally provide an output file).',
+  'types:generate [output-file]  Generate Content API types.',
   'agents:update       Refresh the managed aonida section in AGENTS.md.',
 ]
 
@@ -71,7 +71,8 @@ async function isFile(path: string): Promise<boolean> {
 }
 
 async function run(): Promise<number> {
-  if (!command || command === '--help' || command === 'help') {
+  if (!command || command === '--help' || command === '-h' || command === 'help' ||
+    (!jsonOutput && commandNames.includes(command) && (argument === '--help' || argument === '-h') && !extra.length)) {
     console.log(`aonida.\n\nUsage: aonida <command>\n\n${commands.join('\n')}\n\nUse aonida management --help for Management API and MCP commands.`)
     return 0
   }
@@ -87,6 +88,7 @@ async function run(): Promise<number> {
   if (!commands.some(line => line.startsWith(`${command} `))) return (await import('@aonida/cli')).runManagementCLI(argv)
 
   const localPreview = command === 'dev' && argument === '--built'
+  if ((command === 'migration:create' || command === 'types:generate') && argument?.startsWith('-')) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
   const acceptsArgument = command === 'auth:reset-password' || command === 'references:reindex' || command === 'migration:create' || command === 'migration:recover' || command === 'types:generate' || command === 'jobs:process' || localPreview
   if (command === 'migration:rollback' ? (!argument || extra.length !== 1) : (extra.length || argument && !acceptsArgument)) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
   if (command === 'dev' && process.env.NODE_ENV === 'production') throw commandFailure('aonida dev requires a development environment.')
