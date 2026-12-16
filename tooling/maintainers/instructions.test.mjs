@@ -1,0 +1,54 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test } from 'vite-plus/test'
+import {
+  updateAgentRules,
+  InvalidAgentMarkers,
+} from '../../packages/aonida/src/application/agent-rules.ts'
+import { checkChains, repositoryInstructions } from './instructions.mjs'
+
+test('UTF-8 budget follows directory ancestry, priority and raw line endings', () => {
+  const files = new Map([
+    ['AGENTS.md', 'a'.repeat(32762)],
+    ['a/AGENTS.md', 'shadowed'],
+    ['a/AGENTS.override.md', 'é\n'],
+    ['a/b/GUIDE.md', 'abc'],
+    ['other/AGENTS.md', '123456'],
+  ])
+  expect(checkChains(files, ['GUIDE.md']).get('a').file).toBe('a/AGENTS.override.md')
+  files.set('a/AGENTS.override.md', 'é\r\n')
+  expect(() => checkChains(files, ['GUIDE.md'])).toThrow('32769')
+  files.set('a/AGENTS.override.md', '')
+  expect(() => checkChains(files)).toThrow('a/AGENTS.md')
+})
+
+test('repository and starter use the same complete managed block as fresh and upgraded consumers', async () => {
+  const files = repositoryInstructions()
+  const dir = await mkdtemp(join(tmpdir(), 'aonida-rules-'))
+  const path = join(dir, 'AGENTS.md')
+  try {
+    await updateAgentRules(dir)
+    const block = await readFile(path, 'utf8')
+    const normalize = (text) => text.replaceAll('\r\n', '\n')
+    expect(normalize(files.get('packages/create-aonida/starter/AGENTS.md'))).toBe(block)
+    const root = normalize(files.get('AGENTS.md'))
+    expect(root.endsWith(block)).toBe(true)
+    const begin = block.split('\n')[0]
+    const end = block.trimEnd().split('\n').at(-1)
+    expect(root.split(begin)).toHaveLength(2)
+    expect(root.split(end)).toHaveLength(2)
+    for (const broken of [begin, end, block + block, end + begin]) {
+      await writeFile(path, broken)
+      await expect(updateAgentRules(dir)).rejects.toThrow(InvalidAgentMarkers)
+      expect(await readFile(path, 'utf8')).toBe(broken)
+    }
+    await writeFile(path, 'Owner\n' + begin + '\nold\n' + end + '\nAfter')
+    for (let pass = 0; pass < 2; pass++) {
+      await updateAgentRules(dir)
+      expect(await readFile(path, 'utf8')).toBe('Owner\n' + block + 'After')
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
