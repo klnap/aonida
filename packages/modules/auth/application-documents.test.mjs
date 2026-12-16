@@ -100,3 +100,82 @@ test('publication requires complete visibility, write authority and publishing s
     notes: 'confirmed',
   })
 })
+
+test('ID lookup stays available and filter and sort denials identify the rejected operation', () => {
+  expect(authorize('find', { where: { id: { eq: 'abc' } } })({ docs: [] })).toEqual({ docs: [] })
+  expect(() => authorize('find', { where: { notes: { eq: 'x' } } })).toThrow(/cannot filter/)
+  expect(() => authorize('find', { sort: [null] })).toThrow(/cannot sort/)
+})
+
+test.each(['find', 'findById', 'get'])(
+  'secret relationship reads recheck target visibility for %s',
+  (method) => {
+    const author = { id: 'author', fields: [{ name: 'name', path: 'name', type: 'text' }] }
+    const article = {
+      ...post,
+      singleton: method === 'get',
+      fields: [{ name: 'author', path: 'author', type: 'relationship', relationTo: 'author' }],
+    }
+    const access = {
+      permissions: ['documents:read', 'content:draft'],
+      models: '*',
+      locales: '*',
+      fields: [{ model: 'post', fields: [{ path: 'author', read: true, write: false }] }],
+    }
+    const read = () =>
+      authorizeApplicationDocument(
+        method,
+        { model: 'post', locale: 'en' },
+        { type: 'machine', kind: 'secret', id: 'key:test', access },
+        [article, author],
+      )
+    expect(() => read()).toThrow(/Relationship projections/)
+    access.fields.push({ model: 'author', fields: [{ path: 'name', read: true, write: false }] })
+    const value = { id: 'abc', author: 'person' }
+    const project = read()
+    expect(method === 'find' ? project({ docs: [value] }).docs[0] : project(value)).toEqual(value)
+    access.fields.pop()
+    denied(read)
+  },
+)
+
+test('relationship projection checks do not replace write authorization for unrelated fields', () => {
+  const author = { id: 'author', fields: [{ name: 'name', path: 'name', type: 'text' }] }
+  const article = {
+    ...post,
+    fields: [
+      ...post.fields,
+      { name: 'author', path: 'author', type: 'relationship', relationTo: 'author' },
+    ],
+  }
+  const key = {
+    type: 'machine',
+    kind: 'secret',
+    id: 'key:test',
+    access: {
+      permissions: ['documents:write', 'content:draft'],
+      models: '*',
+      locales: '*',
+      fields: [
+        {
+          model: 'post',
+          fields: [
+            { path: 'author', read: true, write: false },
+            { path: 'title', read: true, write: true },
+          ],
+        },
+      ],
+    },
+  }
+  const update = (data) =>
+    authorizeApplicationDocument(
+      'update',
+      { model: 'post', scope: 'localized', locale: 'en', data },
+      key,
+      [article, author],
+    )
+  expect(update({ title: 'Revised' })({ title: 'Revised', notes: 'private' })).toEqual({
+    title: 'Revised',
+  })
+  denied(() => update({ author: 'another' }))
+})
