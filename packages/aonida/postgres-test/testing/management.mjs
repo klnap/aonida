@@ -12,7 +12,7 @@ import {
 const origin = 'http://127.0.0.1:4178'
 const base = '/api/admin/management/v1/'
 export async function scenario(exercise, modules = [], delivery) {
-  await withDatabase(async (url) => {
+  await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const host = await createAppHost(
       {
@@ -95,6 +95,7 @@ export async function scenario(exercise, modules = [], delivery) {
         }
       }
       await exercise({
+        sql,
         request: await login(email),
         dashboard: () => login(email, true),
         anonymous: client(''),
