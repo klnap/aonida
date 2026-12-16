@@ -139,3 +139,50 @@ test('fixed admission windows are independent and rejected activity cannot prolo
     expect([admit('second'), admit('second')]).toEqual([true, false])
   } finally { now.mockRestore() }
 })
+
+test('identity coalesces per request while role refresh revokes stale authority', async () => {
+  const resolveUserAccess = vi.fn()
+  const logger = vi.fn()
+  const auth = createAuthentication({ ...options, resolveUserAccess, logger })
+  logger.mockClear()
+  const request = new Request(baseURL)
+  const key = new Request(baseURL, { headers: { 'x-api-key': crypto.randomUUID() } })
+  try {
+    expect(await auth.sessionIdentity(key)).toEqual({ status: 'unauthenticated' })
+    expect(await auth.roleActor(key)).toEqual({ status: 'forbidden' })
+    expect(getSession).not.toHaveBeenCalled()
+    getSession.mockResolvedValue({ headers: new Headers({ 'set-cookie': 'renewed=yes' }), response: {
+      session: { id: 'verified' }, user: { id: 'editor', name: 'Editor', email: administrator.email, superAdmin: true },
+    } })
+    query.mockResolvedValue({ rowCount: 1 })
+    const identity = await Promise.all([auth.sessionIdentity(request), auth.sessionIdentity(request)])
+    expect(getSession).toHaveBeenCalledTimes(1)
+    expect(identity[0]).toEqual({ status: 'ok', user: { id: 'editor', name: 'Editor', email: administrator.email }, setCookies: ['renewed=yes'] })
+    expect(identity[1]).toEqual(identity[0])
+    query.mockResolvedValueOnce({ rowCount: 0 })
+    expect(await auth.sessionIdentity(new Request(baseURL))).toEqual({ status: 'forbidden' })
+    const access = { status: 'active', superAdmin: false, permissions: ['documents:read'], roles: [{ id: 'reader' }] }
+    resolveUserAccess.mockResolvedValue(access)
+    const result = await auth.roleActor(request)
+    if (result.status !== 'ok') throw Error('Expected current role')
+    expect(result.actor).toMatchObject({ superAdmin: false, permissions: ['documents:read'], roles: ['reader'] })
+    resolveUserAccess.mockResolvedValueOnce({ ...access, permissions: [], roles: [] })
+    const narrowed = await auth.currentActor(result.actor)
+    expect(narrowed).toMatchObject({ permissions: [], roles: [] })
+    expect(auth.sessionId(narrowed!)).toBe('verified')
+    for (const changed of [null, { ...access, status: 'inactive' }, { ...access, superAdmin: true }]) {
+      resolveUserAccess.mockResolvedValueOnce(changed)
+      expect(await auth.currentActor(result.actor)).toBeUndefined()
+    }
+    query.mockResolvedValueOnce({ rowCount: 0 })
+    expect(await auth.currentActor(result.actor)).toBeUndefined()
+    resolveUserAccess.mockRejectedValueOnce(Error('private provider details'))
+    expect(await auth.roleActor(request)).toEqual({ status: 'unavailable' })
+    query.mockRejectedValueOnce(Object.assign(Error('private database details'), { code: '42P01' }))
+    expect(await auth.sessionIdentity(new Request(baseURL))).toEqual({ status: 'unavailable' })
+    expect(logger.mock.calls.flat()).toEqual([
+      { level: 'error', component: 'authentication', event: 'role-actor.failed', code: 'AUTH_UNAVAILABLE' },
+      { level: 'error', component: 'authentication', event: 'identity.failed', code: 'AUTH_SCHEMA_MISSING' },
+    ])
+  } finally { await auth.close() }
+})
