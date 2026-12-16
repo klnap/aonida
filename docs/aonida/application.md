@@ -16,6 +16,16 @@ const draft = await app.api.create({ model: 'article', data: { title: 'First pos
 
 A nonempty `select` returns the requested top-level fields after authorization. Omit it or use `{}` to keep the full authorized result. Retain the inferred config type when passing it to `createApp` for model-specific fields, filters and results.
 
+## Concurrent edits and recovery
+
+A write protects the whole source document while it reads, changes and indexes it. A competing edit can receive `REFERENCE_BUSY` even for another field or locale. A reference assignment also protects its target against deletion or unpublication. Independent edits may share a target. With Media enabled, ordinary non-upload updates and autosaves share the index lock. Asset lifecycle changes, deletion and index rebuilds still require exclusive access and can wait.
+
+- On `REFERENCE_BUSY`, keep the unsaved input. After the other transaction finishes, reload the authorized working copy, version, locale and relevant targets. Review changes before explicitly submitting a new operation.
+- On `CONCURRENCY_CONFLICT`, the expected version or other precondition is stale. Merge against current state and obtain a fresh version before publishing or saving.
+- On `RELATIONSHIP_CONFLICT`, inspect retained usages and publication dependencies. Waiting alone cannot resolve a committed reference.
+
+Treat a lost response or connection as an uncertain outcome. Reconcile persisted state and effects before any replay. Never loop automatically on writes. Use the same App and transaction-bound services for atomic work. Calls into another App use its own database and commit independently, even when both Apps connect to the same database.
+
 ## Custom operations
 
 ```ts
