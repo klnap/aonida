@@ -1,5 +1,13 @@
 # Feature Completion Ledger
 
+## Stage 15 · Production and deployment qualification · 2026-12-16
+
+**VERIFIED locally** · [Profiles, infrastructure, recovery evidence, comparisons and obligation register](architecture/production-qualification.md). One built HTTP process served a published site with PostgreSQL, HTTPS, combined login through captured mail and durable local Media. No Redis or Jobs worker required for that workload. A native worker advanced scheduled work. Two HTTP processes and two BullMQ workers shared durable state on one host.
+
+**CORRECTED** · Project initialization failures now identify the setup phase. Local startup diagnostics explain production origin, storage and secret requirements without disclosing supplied values. Packed consumers verified startup, upgrade, backup and isolated restore. [Deployment instructions](aonida/installation.md#deploy-a-built-application) separate the HTTP artifact from the full worker and maintenance project.
+
+**PARTIAL** · Self-hosting requires site admission. Release remains postponed pending the [security and distribution obligations](architecture/production-qualification.md#stage-10-and-11-obligation-register). Container execution, long-duration capacity, real mailbox independence, recovery proofing and hosted failover remain outstanding. Same-agent technical review only. The delivery PR records the integrated revision and hosted checks. Feature freeze continues.
+
 ## Stage 14 · Agent Experience and MCP qualification · 2026-12-16
 
 **Qualified for supervised local use** · [Interface matrix, scenarios, measurements, comparative review and backlog](architecture/agent-experience.md). Packed coding workflows and scoped editorial tasks passed the sampled checks. Scripted SDK clients exercised stdio and development-only OAuth. Model-driven autonomy was not evaluated.
