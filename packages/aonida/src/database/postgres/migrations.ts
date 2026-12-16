@@ -12,7 +12,7 @@ import { buildEntitySchemas } from './entities.js'
 import type { PostgresSchema } from './schema.js'
 import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
-import { databaseOf } from './orm/index.js'
+import { databaseOf, ormContextName } from './orm/index.js'
 import { hierarchyRootStatements } from "../../../../modules/taxonomy/postgres/hierarchy-schema.js"
 import { orderableRootStatements } from "../../../../modules/ordering/postgres/orderable-schema.js"
 import { redirectsSchemaStatements, redirectsScopeUpgradeStatements } from "../../../../modules/redirects/postgres/redirects-schema.js"
@@ -195,6 +195,7 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
       await new Promise(resolve => setTimeout(resolve, 500))
     }
     orm = await MikroORM.init({
+      contextName: ormContextName(),
       clientUrl: options.url,
       entities: [],
       discovery: { warnWhenNoEntities: false },
@@ -361,7 +362,9 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
     if (!catalog.has('cms_redirect_rule')) native.push(...redirectsSchemaStatements.map(statement => statement.replaceAll('public.', '')))
   }
   if (namespace !== 'public' && !options.schema.models.length) return native
-  const orm = await MikroORM.init({ clientUrl: options.url, schema: namespace, discovery: { warnWhenNoEntities: false },
+  const orm = await MikroORM.init({
+    contextName: ormContextName(),
+    clientUrl: options.url, schema: namespace, discovery: { warnWhenNoEntities: false },
     entities: buildEntitySchemas(options.schema, pairs.views), pool: { min: 0, max: 1 }, allowGlobalContext: false })
   try {
     const diff = await orm.schema.getUpdateSchemaMigrationSQL({ wrap: false, safe: true, dropTables: false })

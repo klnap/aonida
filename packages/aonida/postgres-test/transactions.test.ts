@@ -185,3 +185,26 @@ test('a saturated one-connection pool recovers after a waiting acquisition fails
     } finally { await orm.close() }
   })
 }, 15_000)
+
+test('nested calls to another PostgreSQL instance keep their own database and commit boundary', async () => {
+  await withDatabase(async (firstUrl, firstSql) => {
+    await withDatabase(async (secondUrl, secondSql) => {
+      await firstSql`CREATE TABLE markers (id integer)`
+      await secondSql`CREATE TABLE markers (id integer)`
+      const first = await createOrm({ url: firstUrl })
+      const second = await createOrm({ url: secondUrl })
+      try {
+        await expect(databaseOf(first.em).transaction(async outer => {
+          await outer.execute(tagged`INSERT INTO markers VALUES (1)`)
+          await databaseOf(second.em).transaction(async inner => {
+            await inner.execute(tagged`INSERT INTO markers VALUES (2)`)
+            expect(await inner.execute(tagged`SELECT id FROM markers ORDER BY id`)).toEqual([{ id: 2 }])
+          })
+          throw new Error('rollback first only')
+        })).rejects.toThrow('rollback first only')
+        expect(await firstSql`SELECT id FROM markers`).toEqual([])
+        expect(await secondSql`SELECT id FROM markers`).toEqual([{ id: 2 }])
+      } finally { await second.close(); await first.close() }
+    })
+  })
+})

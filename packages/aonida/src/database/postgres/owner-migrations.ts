@@ -4,7 +4,7 @@ import { basename, extname, join, resolve } from 'node:path'
 import { Client } from 'pg'
 import { Migration, Migrator } from '@mikro-orm/migrations'
 import { MikroORM } from '@mikro-orm/postgresql'
-import { createOrm, databaseOf, sql, type Database } from './orm/index.js'
+import { createOrm, databaseOf, ormContextName, sql, type Database } from './orm/index.js'
 import type { MigrationStatus } from 'aonida/database'
 
 const historyTable = 'mikro_orm_migrations'
@@ -218,6 +218,7 @@ async function checkedHistory(client: Client, schema: string, entries: readonly 
 
 async function ownerOrm(options: OwnerMigrationOptions, schema: string, entries: readonly OwnerMigration[]): Promise<MikroORM> {
   return MikroORM.init({
+    contextName: ormContextName(),
     clientUrl: options.url, entities: [], discovery: { warnWhenNoEntities: false }, pool: { min: 0, max: 2 },
     extensions: [Migrator], migrations: {
       schema, tableName: historyTable,
