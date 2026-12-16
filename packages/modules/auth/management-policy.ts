@@ -1,14 +1,14 @@
-import type { CompiledField, CompiledSchema } from "aonida/models/schema"
+import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { HumanActor, RestrictedActor } from 'aonida/contracts/actor'
 import type { Where } from '../content/types.js'
 import type { ProjectAPI } from '../localization/localization.js'
 import type { TranslationAPI } from '../localization/translation.js'
-import { matchManagementOperation } from "aonida/contracts/management"
+import { managementOperations, matchManagementOperation } from "aonida/contracts/management"
 import { authorizeAccess, authorizeHumanPermissions } from './authorization.js'
 import type { AccessDecision } from './authorization.js'
 import { authorizeRoleFieldWrite, fieldPermissionId, roleHasEveryFieldGrant } from './permissions.js'
 import {
-  allSecretFieldPermissions, containsReadableRelationship, forbiddenDocumentWriteField, isDocumentSortAllowed, isRoleQueryablePath, isRoleSupportedField,
+  actorFieldPermissions, allSecretFieldPermissions, containsReadableRelationship, forbiddenDocumentWriteField, isDocumentSortAllowed, isRoleQueryablePath, isRoleSupportedField,
   roleFieldScope, canReadOrganizerScope, canOrganize, canManagePublication, nativeUserReferencePermission, permissionSegment, roleCanReadRelationshipTargets, roleReadableFields,
   secretFieldPermissions, whereFieldNames,
 } from './field-access.js'
@@ -106,6 +106,28 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
           ? [{ model: model.id, operation, revisions: actor.permissions.includes('revisions:restore') }]
           : [])
     })
+  }
+
+  // These hints can only narrow record access. Each actual request still runs authorizeRestricted.
+  function restrictedRecordCapabilities(actor: RestrictedActor, model: CompiledModel, locale?: string) {
+    const grants = actorFieldPermissions(actor, model.id, model, runtime.schema.models)
+    const allowed = (id: string) => {
+      const rule = managementOperations.find(operation => operation.id === id)?.access
+      return !!rule && authorizeAccess(actor, rule, {
+        model: model.id, ...(locale ? { locale } : {}),
+        ...(id === 'updateDocument' ? { scope: 'localized' } : {}),
+      }).allowed
+    }
+    const writable = !grants || roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
+    return {
+      update: allowed('updateDocument') && (!grants || model.fields.some(field =>
+        (actor.access.locales === '*' || field.localized) && authorizeRoleFieldWrite(model.id, field, undefined, grants))),
+      delete: writable && allowed('trashDocument'),
+      restore: writable && allowed('restoreTrashedDocument'),
+      publish: model.publishing && writable && allowed('publishDocument') &&
+        (!grants || roleHasEveryFieldGrant(model.id, model.fields, grants, 'read')),
+      unpublish: model.publishing && allowed('unpublishDocument'),
+    }
   }
 
   /** Machine credentials may only call classified Management operations, and only within their permissions, models and locales. */
@@ -649,5 +671,5 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
     }
     return { allowed: true }
   }
-  return { authorizeRestricted, authorizeRoleManagement, releaseScope }
+  return { authorizeRestricted, authorizeRoleManagement, restrictedRecordCapabilities, releaseScope }
 }
