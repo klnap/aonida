@@ -359,11 +359,10 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async findDocuments(input) {
       return safeOperation('find documents', async () => {
         const model = getModel(models, input.model)
+        if (!model.localized) return findDocuments(executor, models, [], input)
+        if (!input.locale) throw new OperationError('DATABASE_OPERATION_ERROR', `Collection "${input.model}" requires a locale.`)
         const state = await localization.read()
-        if (model.localized) {
-          if (!input.locale) throw new OperationError('DATABASE_OPERATION_ERROR', `Collection "${input.model}" requires a locale.`)
-          assertModelLocaleAllowed(model.model, state, input.locale)
-        }
+        assertModelLocaleAllowed(model.model, state, input.locale)
         return findDocuments(executor, models, effectiveModelLocales(model.model, state), input)
       })
     },
@@ -874,14 +873,22 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   const countQuery = sql`SELECT count(*)::int AS total_docs${from}${whereClause}`
   const countRow = firstRow(await executor.execute(countQuery))
   const totalDocs = Number(countRow?.total_docs ?? 0)
+  // Internal count requests have no page to hydrate.
+  if (input.limit === 0) return { records: [], totalDocs }
   const orderBy = input.sort.map(sort => {
     const column = sortColumn(model, sort)
     return sql`${column} ${sql.raw(sort.direction === 'desc' ? 'DESC' : 'ASC')}`
   })
   const orderClause = orderBy.length ? sql` ORDER BY ${sql.join(orderBy, sql`, `)}` : sql``
+  const page = sql`${from}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}`
+  // PostgreSQL evaluates target expressions on skipped rows below Limit. Bound the
+  // page first and restate its ordering outside the subquery for deterministic ties.
+  const sourcePage = !localized && input.offset > 0
+    ? sql` FROM (SELECT p.*${page}) AS p${orderClause}`
+    : page
   const query = localized
-    ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row${from}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}`
-    : sql`SELECT ${rowJson(model.document, 'p')} AS parent_row${from}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}`
+    ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row${page}`
+    : sql`SELECT ${rowJson(model.document, 'p')} AS parent_row${sourcePage}`
   const rows = rowsOf(await executor.execute(query))
   const parentRows = rows.map(row => asRow(row.parent_row))
   const localeRows = localized ? rows.flatMap(row => row.locale_row == null ? [] : [asRow(row.locale_row)]) : []

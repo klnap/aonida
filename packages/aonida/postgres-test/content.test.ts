@@ -131,6 +131,36 @@ describe('PostgreSQL Content lifecycle', () => {
     })
   })
 
+  test('counts visible rows without hydration and paginates tied values deterministically', async () => {
+    await withDatabase(async url => {
+      await migrate({ url, folder: playgroundMigrations })
+      const model = 'page_probe'
+      const models = [{ id: model, localization: 'none' as const, fields: [{ name: 'title', type: 'text' as const }] }]
+      const schema = compilePostgresSchema(compileAppSchema({ models }))
+      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema), pool: { min: 0, max: 2 } })
+      try { await orm.schema.create() } finally { await orm.close() }
+      let queries = 0
+      const runtime = await createAppServices({ models, database: postgres({ url, onQuery: () => { queries++ } }) })
+      try {
+        const ids = []
+        for (const title of ['a', 'b', 'a', 'a', 'a']) {
+          const row = await runtime.api.create({ model, data: { title } })
+          if (title === 'a') ids.push(row.id)
+        }
+        await runtime.api.delete({ model, id: ids.pop()! })
+        const where = { title: { eq: 'a' } }
+        queries = 0
+        expect(await runtime.api.count({ model, where })).toBe(3)
+        expect(queries).toBe(1)
+        queries = 0
+        const result = await runtime.api.find({ model, where, sort: ['-title'], limit: 2, page: 2 })
+        expect(result.totalDocs).toBe(3)
+        expect(result.docs.map(row => row.id)).toEqual(ids.sort().slice(2))
+        expect(queries).toBe(2)
+      } finally { await runtime.close() }
+    })
+  }, 30_000)
+
   test('localized uniqueness is enforced per locale under concurrent inserts', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
