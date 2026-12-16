@@ -10,6 +10,11 @@ import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
+function requiredVersion(record: { readonly version?: number }): number {
+  if (record.version === undefined) throw new Error('Expected a versioned content record')
+  return record.version
+}
+
 describe('PostgreSQL Content lifecycle', () => {
   test('applies Zod field and cross-field rules to drafts without conflating publication completeness', async () => {
     await withDatabase(async url => {
@@ -57,7 +62,7 @@ describe('PostgreSQL Content lifecycle', () => {
       try {
         const category = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Tools', identifier: 'tools' } })
         expect(await runtime.api.findById({ model: 'categories', id: category.id, locale: 'pl' })).toBeNull()
-        await runtime.api.createLocale({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version, data: { name: 'Narzędzia' } })
+        await runtime.api.createLocale({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: requiredVersion(category), data: { name: 'Narzędzia' } })
 
         expect((await runtime.api.findById({ model: 'categories', id: category.id, locale: 'pl' }))?.name).toBe('Narzędzia')
         const categoryLifecycle = await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [category.id] }).then(([value]) => value!)
@@ -68,7 +73,7 @@ describe('PostgreSQL Content lifecycle', () => {
           .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
 
         const article = await runtime.api.create({ model: 'articles', id: articleId, locale: 'en', data: { title: 'Hand tools', slug: 'hand-tools', category: category.id } })
-        await runtime.api.createLocale({ model: 'articles', id: article.id, locale: 'pl', expectedVersion: article.version, data: { title: 'Narzędzia ręczne', slug: 'narzedzia-reczne' } })
+        await runtime.api.createLocale({ model: 'articles', id: article.id, locale: 'pl', expectedVersion: requiredVersion(article), data: { title: 'Narzędzia ręczne', slug: 'narzedzia-reczne' } })
         const firstLifecycle = await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }).then(([value]) => value!)
         await runtime.api.publish({ model: 'articles', id: article.id, locale: 'en', expectedVersion: firstLifecycle.version })
 
@@ -85,7 +90,7 @@ describe('PostgreSQL Content lifecycle', () => {
         const original = revisions.docs.find(revision => revision.operation === 'create')
         const originalDetail = original && await runtime.api.findRevision({ model: 'articles', id: article.id, revisionId: original.id })
         expect(originalDetail?.snapshot).toMatchObject({ title: 'Hand tools', slug: 'hand-tools' })
-        const restored = await runtime.api.restoreRevision({ model: 'articles', id: article.id, locale: 'en', revisionId: original!.id, expectedVersion: edited.version })
+        const restored = await runtime.api.restoreRevision({ model: 'articles', id: article.id, locale: 'en', revisionId: original!.id, expectedVersion: requiredVersion(edited) })
         expect(restored.title).toBe('Hand tools')
         expect((await runtime.api.findById({ model: 'articles', id: article.id, locale: 'en', stage: 'published' }))?.title).toBe('Hand tools')
 
@@ -113,18 +118,18 @@ describe('PostgreSQL Content lifecycle', () => {
         ] }
         const draft = await runtime.api.create({ model: 'articles', locale: 'en', data: { richContent } })
         const target = { model: 'articles', locale: 'en', id: draft.id }
-        const first = await runtime.api.publish({ ...target, expectedVersion: draft.version })
+        const first = await runtime.api.publish({ ...target, expectedVersion: requiredVersion(draft) })
         const revisions = await runtime.api.findRevisions({ ...target, scope: 'locale', includeSummaries: true })
         const revisionId = revisions.docs.find(item => item.operation === 'publish')!.id
         const revision = await runtime.api.findRevision({ ...target, revisionId })
-        expect(revision?.snapshot.richContent).toEqual(draft.richContent)
+        expect(revision?.snapshot?.richContent).toEqual(draft.richContent)
         const edited = structuredClone(draft.richContent) as typeof richContent
         expect(edited.content[0]?.attrs).toMatchObject({ anchor: 'visiting', id: expect.any(String) })
         edited.content[1]!.content[0]!.text = 'New map'
-        const saved = await runtime.api.update({ ...target, expectedVersion: first.version, data: { richContent: edited } })
+        const saved = await runtime.api.update({ ...target, expectedVersion: requiredVersion(first), data: { richContent: edited } })
         expect((await runtime.api.findById({ ...target, stage: 'published' }))?.richContent).toEqual(draft.richContent)
-        const second = await runtime.api.publish({ ...target, expectedVersion: saved.version })
-        const restored = await runtime.api.restoreRevision({ ...target, revisionId, expectedVersion: second.version })
+        const second = await runtime.api.publish({ ...target, expectedVersion: requiredVersion(saved) })
+        const restored = await runtime.api.restoreRevision({ ...target, revisionId, expectedVersion: requiredVersion(second) })
         expect(restored.richContent).toEqual(draft.richContent)
         expect((await runtime.api.findById({ ...target, stage: 'published' }))?.richContent).toEqual(edited)
       } finally { await runtime.close() }
@@ -217,7 +222,7 @@ describe('PostgreSQL Content lifecycle', () => {
         const impact = await runtime.api.previewImpact({ model: 'categories', id: retire.id, operation: 'purge' })
         expect(impact.status).toBe('warnings')
         await runtime.api.purgeTrash({ model: 'categories', id: retire.id, trashedAt: entry.trashedAt,
-          expectedVersion: entry.version, impactToken: impact.token })
+          expectedVersion: requiredVersion(entry), impactToken: impact.token })
         expect(await sql.unsafe('SELECT id FROM categories WHERE id=$1', [retire.id])).toEqual([])
 
         const currentVersion = (await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }))[0]!.version
