@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Stage 11 · Reliability and resilience · 2026-12-16
+
+**VERIFIED in local scope** · [Failure matrix, corrections, recovery drills and reproduction](architecture/reliability-resilience.md) on Stage 10 `d1a69b2f9aa1756f59424cde70b90ada3b6cc82f` ([PR #5](https://github.com/klnap/tbd-cms/pull/5), [PR checks](https://github.com/klnap/tbd-cms/actions/runs/49689921632), [main checks](https://github.com/klnap/tbd-cms/actions/runs/49690448344)). Corrected failed setup ordering, calls admitted during shutdown, translation cancellation and cancelled rendition persistence. Verified PostgreSQL recovery, interrupted migration and compensation, optional Redis restart, Mailpit and paired database and object restore. The frozen gate passed 412 offline tests. Installed Orders and Chromium checks passed.
+
+**PARTIAL** · [120 disposal cycles](architecture/resilience-samples.csv) captured bounded resource use. Long-term retention, live backup consistency and hosted failover remain unverified. Reconcile uncertain external outcomes before replay. Preserve Stage 10 release restrictions. The delivery PR records hosted checks and the integrated revision. Same-session technical review only. No publication or deployment.
+
 ## Stage 10 · Security and authorization assurance · 2026-12-16
 
 **VERIFIED in local scope** · [Assessment, test selections and release obligations](architecture/security-assurance.md) on Stage 09 `3963b7ce1dc1be4e3dddec763ce4adfc1d9322db` ([PR #4](https://github.com/klnap/tbd-cms/pull/4), [integrated gates](https://github.com/klnap/tbd-cms/actions/runs/49685852732)). The 58 distinct integration cases include current grants, concurrent changes, session expiry, workflow controls and transactional revocation. The authorization suite passed 21 cases and detected 56 of 66 selected mutations. All ten survivors changed denial text only.
