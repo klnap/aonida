@@ -2,7 +2,7 @@ import { expect, test } from 'vite-plus/test'
 import type { CompiledField, CompiledModel } from 'aonida/models/schema'
 import { isRoleSupportedField, roleCanReadRelationshipTargets, projectRoleDocument, isRoleQueryablePath } from './field-access.js'
 import { authorizeRoleFieldWrite } from './permissions.js'
-import { createManagementPolicy } from './management-policy.js'
+import { authorizeMediaAccess, createManagementPolicy } from './management-policy.js'
 
 const field = (name: string, type: string, extra: Partial<CompiledField> = {}): CompiledField => ({
   name, path: name, type, dataType: 'json', localized: false, required: false, unique: false, trackChanges: true, ...extra,
@@ -127,4 +127,30 @@ test('record hints respect machine and delegated operation, field and locale lim
     access: { permissions: editor.access.permissions, models: ['post'], locales: ['en'] } } as const
   expect(policy.restrictedRecordCapabilities(grant, post, 'pl')).toEqual(none)
   expect(policy.restrictedRecordCapabilities(grant, post, 'en')).toEqual({ ...none, update: true })
+})
+
+test('Media catalog, upload, deletion and reverse usage enforce separate grants', () => {
+  const asset = { ...model('asset', [field('title', 'text')]), upload: { storage: 'local', mimeTypes: ['image/png'], maxSizeBytes: 1024 } }
+  const models = [asset, model('post', [field('title', 'text')])]
+  const permissions = ['media:read', 'model.asset:read', 'field.asset.title:read']
+  const actor = { type: 'user', id: 'editor', name: 'Editor', email: 'editor@example.test', superAdmin: false, permissions } as const
+  const decide = (operation: string, selected?: string[]) =>
+    authorizeMediaAccess(models, actor, operation, 'asset', selected).allowed
+  expect(decide('listMedia', ['asset'])).toBe(true)
+  for (const selection of [[], ['asset', 'asset'], ['asset', 'post'], ['missing']])
+    expect(decide('listMedia', selection)).toBe(false)
+  permissions.push('media:write', 'model.asset:create')
+  expect(decide('uploadMediaFile')).toBe(false)
+  permissions.push('field.asset.title:write')
+  expect(decide('uploadMediaFile')).toBe(true)
+  expect(decide('deleteMedia')).toBe(false)
+  permissions.push('media:delete')
+  expect(decide('deleteMedia')).toBe(false)
+  permissions.push('model.asset:delete')
+  expect(decide('deleteMedia')).toBe(true)
+  permissions.push('references:read', 'model.post:read')
+  expect(decide('getMediaUsage')).toBe(false)
+  permissions.push('field.post.title:read')
+  expect(decide('getMediaUsage')).toBe(true)
+  expect(authorizeMediaAccess([asset, { ...models[1]!, access: { read: false } }], actor, 'getMediaUsage', 'asset').allowed).toBe(false)
 })

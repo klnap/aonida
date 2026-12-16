@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vite-plus/test'
-import { createAuthentication } from './authentication.js'
+import { attemptLimiter, createAuthentication } from './authentication.js'
 import { authorizeAccess } from './authorization.js'
 import type { DelegatedActor, HumanActor } from 'aonida/contracts/actor'
 
@@ -111,4 +111,31 @@ test('machine and delegated grants allow scoped reads but never inherit human au
       expect(authorizeAccess(actor, { permission: 'documents:write' }, {}).allowed).toBe(false)
     }
   } finally { await auth.close() }
+})
+
+test('the configured edge alone supplies the client address and empty values preserve the socket', async () => {
+  const local = createAuthentication(options)
+  const edge = createAuthentication({ ...options, trustedProxyHeader: 'X-Edge-Address' })
+  try {
+    const request = new Request(baseURL, { headers: { 'x-edge-address': '192.0.2.1, 192.0.2.2', 'x-forwarded-for': '192.0.2.3' } })
+    expect(local.resolveClientAddress(request, '127.0.0.1')).toBe('127.0.0.1')
+    expect(edge.resolveClientAddress(request, '127.0.0.1')).toBe('192.0.2.1')
+    request.headers.set('x-edge-address', ' ')
+    expect(edge.resolveClientAddress(request, '127.0.0.1')).toBe('127.0.0.1')
+    expect(edge.resolveClientAddress(request, undefined)).toBeUndefined()
+  } finally { await Promise.all([local.close(), edge.close()]) }
+})
+
+test('fixed admission windows are independent and rejected activity cannot prolong a window', () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1000)
+  try {
+    const admit = attemptLimiter(2, 100)
+    expect([admit('first'), admit('first'), admit('first')]).toEqual([true, true, false])
+    now.mockReturnValue(1099)
+    expect(admit('second')).toBe(true)
+    expect(admit('first')).toBe(false)
+    now.mockReturnValue(1100)
+    expect(admit('first')).toBe(true)
+    expect([admit('second'), admit('second')]).toEqual([true, false])
+  } finally { now.mockRestore() }
 })
