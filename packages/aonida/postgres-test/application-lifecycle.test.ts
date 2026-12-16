@@ -70,6 +70,43 @@ describe('managed application lifecycle', () => {
     })
   }, 30_000)
 
+  test('drains an admitted request before disposal and rejects new dispatch during close', async () => {
+    await withDatabase(async url => {
+      await migrate({ url, folder: playgroundMigrations })
+      const calls: string[] = []
+      const managed = await createAppHost({
+        models: [],
+        modules: [{ name: 'requestOwner', setup: () => () => { calls.push('dispose') } }],
+        database: { url, migrations: playgroundMigrations },
+        authentication: { baseURL: 'http://127.0.0.1:4178', secret: 'request-drain-lifecycle-test-secret' },
+      }, { root: aonidaRepositoryRoot, production: false })
+      let release!: () => void
+      const barrier = new Promise<void>(resolve => { release = resolve })
+      let started!: () => void
+      const admitted = new Promise<void>(resolve => { started = resolve })
+      try {
+        const request = managed.dispatch(async () => {
+          started()
+          await barrier
+          calls.push('response')
+          return 42
+        })
+        await admitted
+        const closing = managed.close()
+        expect(await managed.ready()).toBe(false)
+        await expect(managed.dispatch(() => calls.push('late'))).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+        expect(calls).toEqual([])
+        release()
+        await expect(request).resolves.toBe(42)
+        await closing
+        expect(calls).toEqual(['response', 'dispose'])
+      } finally {
+        release()
+        await managed.close()
+      }
+    })
+  }, 30_000)
+
   test('shutdown interrupts a running handler and a peer retries with the same idempotency key', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
@@ -315,3 +352,72 @@ describe('managed application lifecycle', () => {
     })
   }, 30_000)
 })
+
+test('failed setup cancels and drains admitted work before disposing dependencies', async () => {
+  await withDatabase(async url => {
+    await migrate({ url, folder: playgroundMigrations })
+    const calls: string[] = []
+    const event = defineEvent({ name: 'startup.check', schema: z.object({}) })
+    let started!: () => void
+    const admitted = new Promise<void>(resolve => { started = resolve })
+    await expect(createAppHost({
+      models: [],
+      database: { url, migrations: playgroundMigrations },
+      modules: [
+        { name: 'dependency', events: [event], setup({ app, signal }) {
+          app.events.on(event, async () => {
+            calls.push('started')
+            started()
+            await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+            calls.push('drained')
+          })
+          return () => { calls.push(signal.aborted ? 'disposed' : 'premature disposal') }
+        } },
+        { name: 'dependent', modules: { required: ['dependency'] }, async setup({ app }) {
+          void app.events.emit(event, {})
+          await admitted
+          throw new Error('dependent setup failed')
+        } },
+      ],
+    }, { root: aonidaRepositoryRoot, production: false })).rejects.toThrow('dependent setup failed')
+    expect(calls).toEqual(['started', 'drained', 'disposed'])
+  })
+}, 30_000)
+
+test('shutdown drains provider work and refuses new calls on a retained App', async () => {
+  await withDatabase(async url => {
+    await migrate({ url, folder: playgroundMigrations })
+    let accept!: () => void
+    let entered!: () => void
+    const started = new Promise<void>(resolve => { entered = resolve })
+    const pending = new Promise<void>(resolve => { accept = resolve })
+    const calls: string[] = []
+    const host = await createAppHost({
+      models: [], database: { url, migrations: playgroundMigrations },
+      providers: { email: {
+        name: 'controlled', delivers: true, defaultFrom: 'sender@example.test',
+        async send() {
+          entered()
+          await pending
+          calls.push('accepted')
+          return { accepted: true }
+        },
+        close() { calls.push('closed') },
+      } },
+    }, { root: aonidaRepositoryRoot, production: false })
+    const message = { to: 'recipient@example.test', subject: 'Test', text: 'Test' }
+    try {
+      const delivery = host.app.email.send(message)
+      await started
+      const closing = host.close()
+      const late = host.app.email.send(message)
+      accept()
+      await expect(late).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await expect(delivery).resolves.toMatchObject({ accepted: true })
+      await closing
+      expect(calls).toEqual(['accepted', 'closed'])
+      await expect(host.app.notifications.prune()).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await expect(host.app.locale.get()).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    } finally { accept(); await host.close() }
+  })
+}, 30_000)

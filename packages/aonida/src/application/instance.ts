@@ -21,7 +21,7 @@ import type { OperationAccess } from '../../../modules/auth/authorization.js'
 import { authorizeAccess } from '../../../modules/auth/authorization.js'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
 import type { ImportExportAPI } from '../../../modules/content-transfer/contracts.js'
-import { initializeModules } from './module-lifecycle.js'
+import { createModuleLifecycle } from './module-lifecycle.js'
 import { authorizeMediaAccess } from '../../../modules/auth/management-policy.js'
 import { allSecretFieldPermissions } from '../../../modules/auth/field-access.js'
 import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
@@ -237,7 +237,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   const jobShutdown = new AbortController()
   const moduleShutdown = new AbortController()
   let closing: Promise<void> | undefined
-  let closeModules: (() => Promise<void>) | undefined
+  const modules = createModuleLifecycle()
   const track = <T>(work: () => T | Promise<T>): Promise<T> => {
     if (lifecycle !== 'active') return Promise.reject(new OperationError('INVALID_OPERATION', 'The application is closing or closed.'))
     const pending = Promise.resolve().then(work)
@@ -350,7 +350,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     lifecycle = 'closed'
     eventHandlers.clear()
     durable.clear()
-    try { await closeModules?.() } catch (error) { failures.push(error) }
+    try { await modules.close() } catch (error) { failures.push(error) }
     try { await resources.close() } catch (error) { failures.push(error) }
     if (failures.length) throw new AggregateError(failures, 'Application resources failed to close.')
   })()
@@ -413,6 +413,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       })
     })
   }
+  const tracked = <Args extends unknown[], Result>(method: (...args: Args) => Promise<Result>) =>
+    (...args: Args) => track(() => method(...args))
+  const notifications = testHooks?.notify?.(services.notifications) ?? services.notifications
+  const { project, translation } = services
   const publicApp = Object.freeze<App>({
     api: Object.freeze<AppAPI>({
       execute,
@@ -427,8 +431,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       const result = await authentication.actor(request)
       return result.status === 'forbidden' && !request.headers.has('x-api-key') ? authentication.roleActor(request) : result
     }), status: () => track(() => authentication.status()) }),
-    notifications: testHooks?.notify?.(services.notifications) ?? services.notifications,
-    email: services.email,
+    notifications: Object.freeze({
+      ...notifications, send: tracked(notifications.send), prune: tracked(notifications.prune),
+    }),
+    email: Object.freeze({ ...services.email, send: tracked(services.email.send) }),
     media: Object.freeze<Media>({
       upload: ({ file, model, data = {} }, options) => {
         const uploads = services.schema.models.filter(candidate => candidate.upload)
@@ -457,7 +463,27 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     }),
     ...(services.importExport ? { importExport: bindImportExport(services, track) } : {}),
     storage: createStorageAPI(services.config.providers?.storage ?? {}, track),
-    locale: Object.freeze(Object.assign({}, services.project, services.translation)),
+    locale: Object.freeze({
+      get: tracked(project.get),
+      initialize: tracked(project.initialize),
+      registerLocale: tracked(project.registerLocale),
+      updateLocale: tracked(project.updateLocale),
+      setDefaultLocale: tracked(project.setDefaultLocale),
+      setDefaultSchedulingTimeZone: tracked(project.setDefaultSchedulingTimeZone),
+      deleteLocale: tracked(project.deleteLocale),
+      getModelLocalePolicy: tracked(project.getModelLocalePolicy),
+      listModelLocalePolicies: tracked(project.listModelLocalePolicies),
+      setModelLocalePolicy: tracked(project.setModelLocalePolicy),
+      resetModelLocalePolicy: tracked(project.resetModelLocalePolicy),
+      exportConfiguration: tracked(project.exportConfiguration),
+      planConfiguration: tracked(project.planConfiguration),
+      applyConfiguration: tracked(project.applyConfiguration),
+      status: translation.status,
+      eligibleFields: translation.eligibleFields,
+      translateField: tracked(translation.translateField),
+      translateDocument: tracked(translation.translateDocument),
+      translateMissing: tracked(translation.translateMissing),
+    }),
     events: Object.freeze({
       async emit<Input>(event: AppEvent<Input>, raw: unknown): Promise<void> {
         await track(async () => {
@@ -526,7 +552,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   application = publicApp
   try {
     services.workflowRuntime.subscribe(publicApp)
-    closeModules = await initializeModules(services.modules.ordered, publicApp, moduleShutdown.signal)
+    await modules.initialize(services.modules.ordered, publicApp, moduleShutdown.signal)
     resources.startDelivery()
   } catch (error) {
     try { await publicApp.close() }

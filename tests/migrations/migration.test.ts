@@ -424,3 +424,48 @@ test('the default consumer migrates private transfer storage and provisions an a
     })
   } finally { await rm(project, { recursive: true, force: true }) }
 }, 25_000)
+
+test('interruption after DDL leaves the migration pending and safe to apply once', async () => {
+  const { folder, dispose } = await migrationFolder(undefined, true)
+  try {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder })
+      const before = await fingerprint(sql)
+      const name = 'Migration20270101000002_interruption'
+      await writeFile(join(folder, 'orm', name + '.ts'), `
+        import { Migration } from '@mikro-orm/migrations'
+        export class Interrupted extends Migration {
+          override up() {
+            this.addSql('CREATE TABLE interruption_marker (id integer PRIMARY KEY)')
+            this.addSql('SELECT pg_advisory_xact_lock(81017)')
+          }
+        }
+      `)
+      await expect(createApp({ models: [], database: { url, migrations: folder } }, { production: false }))
+        .rejects.toMatchObject({ code: 'DATABASE_MIGRATION_ERROR' })
+      await sql.begin(async gate => {
+        await gate`SELECT pg_advisory_xact_lock(81017)`
+        const attempt = migrate({ url, folder }).then(() => 'applied', () => 'interrupted')
+        // Only cancel the disposable migration waiting on this transaction's gate.
+        const deadline = Date.now() + 10_000
+        while (Date.now() < deadline) {
+          await gate`SELECT pg_stat_clear_snapshot()`
+          const cancelled = await gate`SELECT pg_cancel_backend(pid) AS ok FROM pg_stat_activity
+            WHERE datname = current_database() AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`
+          if (cancelled.length) {
+            expect(cancelled).toEqual([{ ok: true }])
+            expect(await attempt).toBe('interrupted')
+            return
+          }
+          await new Promise(resolve => setTimeout(resolve, 20))
+        }
+        throw new Error('Migration did not reach the interruption gate')
+      })
+      expect(await fingerprint(sql)).toEqual(before)
+      expect(await status(url, folder)).toMatchObject({ state: 'pending', pending: 1 })
+      expect((await migrate({ url, folder })).applied).toEqual([name])
+      expect((await migrate({ url, folder })).applied).toEqual([])
+      expect(await status(url, folder)).toMatchObject({ state: 'up-to-date', pending: 0 })
+    })
+  } finally { await dispose() }
+}, 60_000)

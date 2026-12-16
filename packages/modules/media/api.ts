@@ -441,6 +441,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const source = await readBoundedSource(object.body, maxSourceBytes, input.signal)
       if (source.size !== original.file.size) throw new OperationError('INVALID_OPERATION', 'The original asset size changed during processing.', { errorReason: 'mediaAssetUnavailable' })
       const output = await serverProcessor.process(source, recipe, { ...(input.signal ? { signal: input.signal } : {}) })
+      // A processor can finish after cancellation. Do not start a rendition write in that case.
+      input.signal?.throwIfAborted()
       return media.createRendition({ model: model.id, id: input.id, recipe, ...(input.filename ? { filename: input.filename } : {}), body: output.stream() })
     },
     async deleteMany(input, context) {

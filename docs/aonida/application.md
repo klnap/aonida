@@ -97,6 +97,8 @@ The HTTP Admin API and public Content API remain transport adapters with separat
 
 The built-in server and CLI worker share application startup, readiness, and shutdown. An admitted request carries its verified Actor and authorization decision within one execution scope. The Content API retains its public projections and credential grants. The job runner opens a fresh scope for each claimed attempt and checks that any recorded user is still active. Shutdown stops admitting work and settles in-flight handlers before closing database and authentication resources.
 
+Await asynchronous email, notification and locale calls before returning from a handler. App shutdown drains accepted calls and rejects new ones with `INVALID_OPERATION`. Provider code must settle its own requests. An interrupted send can have an unknown outcome, so check provider evidence before resending.
+
 ### Operating an App
 
 Use `/health/live` for process liveness and `/health/ready` for routing. Readiness checks database access, project settings, authentication and migration history. Concurrent calls share work only while a check is in progress. A new check reads current state. Allow for both application and authentication connections when sizing PostgreSQL across replicas and workers.

@@ -333,3 +333,44 @@ test('wait generations retain ownership, release the worker and keep cancellatio
     expect((await persisted(sql,separate)).delivery).toBeNull()
   })
 },30000)
+
+test('shutdown during compensation resumes only the unfinished release after restart', async () => {
+  const started = barrier()
+  const attempts: string[] = []
+  const hold = defineOperation({ name: 'recovery.hold', workflow: 'transactional', access, input: z.string(),
+    run: ({ input }) => input })
+  const release = defineOperation({ name: 'recovery.release', workflow: 'transactional', access, input: z.string(),
+    async run({ input, ctx }) {
+      attempts.push(input)
+      if (attempts.length === 2) {
+        started.open()
+        await new Promise<void>(resolve => ctx.signal!.addEventListener('abort', () => resolve(), { once: true }))
+        ctx.signal!.throwIfAborted()
+      }
+      return input
+    } })
+  const flow = defineWorkflow({ name: 'recovery.order', version: 1, access, input: z.string(),
+    async run({ step }) {
+      const undo = { compensate: release, prepare: (id: string) => id }
+      await step.run('first', hold, 'first', undo)
+      await step.run('second', hold, 'second', undo)
+      throw new Error('Rejected after both reservations')
+    } })
+  const feature = { name: 'recovery', operations: [hold, release], workflows: [flow] }
+  await fixture(feature, async ({ app, actor, sql, reopen }) => {
+    const id = await app.workflows.start(flow, 'order', { actor })
+    for (let turn = 0; turn < 8 && attempts.length < 2; turn++) {
+      const batch = app.processJobs({ limit: 1 })
+      await Promise.race([batch, started.ready])
+      if (attempts.length === 2) await app.close()
+      await batch
+    }
+    expect(attempts).toEqual(['second', 'first'])
+    const fresh = await reopen(feature)
+    expect(await fresh.app.workflows.get(id, fresh)).toMatchObject({ compensatedEffects: 1 })
+    await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
+    await processReady(fresh.app)
+    expect(await fresh.app.workflows.get(id, fresh)).toMatchObject({ status: 'compensated', compensatedEffects: 2 })
+    expect(attempts).toEqual(['second', 'first', 'first'])
+  })
+}, 60_000)

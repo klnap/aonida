@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events'
 import { createAppServices, actorOperationContext } from 'aonida/internal'
 import { expect, test } from 'vite-plus/test'
 import { createTableRowId, deterministicTranslationProvider, table } from 'aonida'
@@ -80,6 +81,7 @@ test('translation authorizes both locale snapshots and reviews selected structur
       expect(Object.keys(suggestion.values).sort()).toEqual(['body', 'details', 'specs'])
       expect(requests.flat().sort()).toEqual(['Body', 'Label', 'Subtitle'])
       expect(await runtime.api.findById({ model: 'categories', id: document.id, locale: 'pl', stage: 'draft', context: allowed })).toBeNull()
+      if (suggestion.version === undefined) throw new Error('Missing translation source version')
       const saved = await runtime.api.createLocale({ model: 'categories', id: document.id, locale: 'pl', data: suggestion.values, expectedVersion: suggestion.version, context: owner })
       expect(saved).toMatchObject({ identifier: 'shared', specs: suggestion.values.specs })
       const review = await runtime.translation.translateField({ ...target, context: allowed, field: 'body', overwrite: true })
@@ -90,11 +92,11 @@ test('translation authorizes both locale snapshots and reviews selected structur
       const actorId = 'translation-owner'
       const role = await runtime.accessManagement.createRole({ name: 'Selected translation', permissions, actorId })
       await runtime.accessManagement.assignRoles({ userId: 'translator', roleIds: [role.id], actorId })
-      const authentication = {
+      const authentication: Pick<AdminAuthentication, 'actor' | 'sessionIdentity'> = {
         actor: async () => ({ status: 'forbidden' }),
         sessionIdentity: async () => ({ status: 'ok', user: { id: 'translator', name: 'Translator', email: 'translator@example.test' }, setCookies: [] }),
-      } as AdminAuthentication
-      const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true,
+      }
+      const app = createAdminAPI(runtime, { authentication: authentication as AdminAuthentication, allowLocalMutations: true,
         runRequest: (actor, source, work) => actor
           ? runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
           : Promise.reject(new Error('Fixture request has no authenticated actor.')) })
@@ -112,8 +114,10 @@ test('translation authorizes both locale snapshots and reviews selected structur
       expect(await selected.json()).toMatchObject({ suggestion: { values: { details: { subtitle: '[pl] Subtitle' } } } })
       expect((await translate('body')).status).toBe(403)
 
+      const savedVersion = saved.version
+      if (savedVersion === undefined) throw new Error('Missing saved document version')
       duringCall = async () => {
-        await runtime.api.update({ model: 'categories', id: document.id, scope: 'shared', data: { identifier: 'newly-private' }, expectedVersion: saved.version, context: owner })
+        await runtime.api.update({ model: 'categories', id: document.id, scope: 'shared', data: { identifier: 'newly-private' }, expectedVersion: savedVersion, context: owner })
       }
       await expect(runtime.translation.translateField({ ...target, context: allowed, field: 'name' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     } finally { await runtime.close() }
@@ -128,3 +132,51 @@ test('translation requires opt-in before using an external or undeclared provide
     finally { await runtime.close() }
   }
 })
+
+test('translation releases cancellation listeners across failure, timeout and recovery', async () => {
+  await withDatabase(async url => {
+    await migrate({ url, folder: playgroundMigrations })
+    const caller = new AbortController()
+    const signals: AbortSignal[] = []
+    const provider: TranslationProvider = {
+      dataBoundary: 'local',
+      translate(request) {
+        signals.push(request.signal)
+        switch (signals.length) {
+          case 1: throw new Error('private provider details')
+          case 2: return Promise.resolve({ units: [] })
+          case 3: return new Promise<never>(() => {})
+          case 4: return deterministicTranslationProvider().translate(request)
+          default:
+            caller.abort()
+            throw new Error('synchronous provider failure after cancellation')
+        }
+      },
+    }
+    const runtime = await createAppServices({
+      models: [{ id: 'categories', publishing: true, localization: 'field', fields: [
+        { name: 'identifier', type: 'text', localized: false }, { name: 'name', type: 'text', localized: true },
+      ] }],
+      translation: { timeoutMs: 200 }, providers: { translation: provider }, database: postgres({ url }),
+    })
+    try {
+      const context: OperationContext = { actor: { type: 'user', id: 'user:owner' }, authorization: { superAdmin: true, permissions: [], roles: [] } }
+      const { id } = await runtime.api.create({ model: 'categories', locale: 'en', context, data: { name: 'Name', identifier: 'probe' } })
+      const translate = () => runtime.translation.translateField({
+        model: 'categories', id, field: 'name', sourceLocale: 'en', targetLocale: 'pl', context, signal: caller.signal,
+      })
+      for (const reason of ['provider failed', 'invalid result', 'did not respond']) {
+        await expect(translate()).rejects.toMatchObject({ code: 'TRANSLATION_FAILED', message: expect.stringContaining(reason) })
+        expect(getEventListeners(caller.signal, 'abort')).toHaveLength(0)
+      }
+      // The third deadline also passes the deadlines of both earlier calls.
+      expect(signals.map(signal => signal.aborted)).toEqual([false, false, true])
+      await expect(translate()).resolves.toMatchObject({ values: { name: '[pl] Name' } })
+      expect(getEventListeners(caller.signal, 'abort')).toHaveLength(0)
+      await expect(translate()).rejects.toThrow('cancelled. The provider may still process the request.')
+      expect(signals).toHaveLength(5)
+      expect(signals[4]!.aborted).toBe(true)
+      expect(await runtime.api.findById({ model: 'categories', id, locale: 'pl', stage: 'draft', context })).toBeNull()
+    } finally { await runtime.close() }
+  })
+}, 25_000)

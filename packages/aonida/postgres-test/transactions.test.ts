@@ -74,7 +74,7 @@ describe('one transaction for managed entities and SQL', () => {
 
   test('read-only transactions refuse writes', async () => {
     await withOrm(async orm => {
-      await expect(databaseOf(orm.em).transaction(tx => tx.execute(tagged`INSERT INTO ledger (id, note) VALUES ('x', 'x')`), { readOnly: true })).rejects.toThrow()
+      await expect(databaseOf(orm.em).transaction(async tx => tx.execute(tagged`INSERT INTO ledger (id, note) VALUES ('x', 'x')`), { readOnly: true })).rejects.toThrow()
       expect(await count(orm, 'ledger')).toBe(0)
     })
   })
@@ -127,3 +127,61 @@ describe('identity map precautions', () => {
     try { await expect(orm.em.find('Missing' as never, {})).rejects.toThrow() } finally { await orm.close() }
   })
 })
+
+test('a deferred constraint can reject commit after a successful callback without replay', async () => {
+  await withOrm(async orm => {
+    const db = databaseOf(orm.em)
+    await db.execute(tagged`ALTER TABLE ledger ADD FOREIGN KEY (id) REFERENCES notes(id) DEFERRABLE INITIALLY DEFERRED`)
+    let completed = 0
+    await expect(db.transaction(async tx => {
+      await tx.execute(tagged`INSERT INTO ledger VALUES ('missing', 'uncommitted')`)
+      completed++
+    })).rejects.toMatchObject({ code: '23503' })
+    expect(completed).toBe(1)
+    expect(await count(orm, 'ledger')).toBe(0)
+    await db.transaction(async tx => {
+      await tx.execute(tagged`INSERT INTO ledger VALUES ('present', 'valid')`)
+      await tx.execute(tagged`INSERT INTO notes (id, title) VALUES ('present', 'valid')`)
+    })
+    expect(await count(orm, 'ledger')).toBe(1)
+  })
+})
+
+test('deadlock rolls back the victim completely and never replays either callback', async () => {
+  await withOrm(async orm => {
+    const db = databaseOf(orm.em)
+    await db.execute(tagged`INSERT INTO notes (id, title) VALUES ('a', ''), ('b', '')`)
+    let release!: () => void
+    const bothLocked = new Promise<void>(resolve => { release = resolve })
+    const entered: string[] = []
+    const write = (first: string, second: string) => databaseOf(orm.em.fork()).transaction(async tx => {
+      await tx.execute(tagged`UPDATE notes SET title = ${first} WHERE id = ${first}`)
+      entered.push(first)
+      if (entered.length === 2) release()
+      await bothLocked
+      await tx.execute(tagged`UPDATE notes SET title = ${first} WHERE id = ${second}`)
+      return first
+    })
+    const results = await Promise.allSettled([write('a', 'b'), write('b', 'a')])
+    expect(entered.sort()).toEqual(['a', 'b'])
+    const winner = results.find(result => result.status === 'fulfilled')
+    expect(winner).toBeDefined()
+    expect(results.find(result => result.status === 'rejected')?.reason).toMatchObject({ code: '40P01' })
+    expect(await db.execute(tagged`SELECT title FROM notes`)).toEqual([{ title: winner!.value }, { title: winner!.value }])
+  })
+}, 30_000)
+
+test('a saturated one-connection pool recovers after a waiting acquisition fails', async () => {
+  await withDatabase(async url => {
+    const orm = await createOrm({ url, maxConnections: 1, connectTimeoutSeconds: 1 })
+    try {
+      const probe = () => databaseOf(orm.em.fork()).execute(tagged`SELECT 1 AS ok`)
+      await databaseOf(orm.em).transaction(async tx => {
+        await tx.execute(tagged`SELECT 1`)
+        await expect(probe()).rejects.toThrow(/timeout/i)
+        expect(await tx.execute(tagged`SELECT 1 AS ok`)).toEqual([{ ok: 1 }])
+      })
+      expect(await probe()).toEqual([{ ok: 1 }])
+    } finally { await orm.close() }
+  })
+}, 15_000)
