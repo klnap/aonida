@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-16",
+  "hardware": {
+    "cpu": "Intel Core i3-10105 @ 3.70 GHz",
+    "logicalCPUs": 8,
+    "affinity": "unrestricted, shared host",
+    "memoryKiB": 7102112,
+    "initialAvailableMiB": 5609,
+    "beforeExtensionAvailableMiB": 5169,
+    "beforeExtensionAvailableDiskGiB": 695,
+    "os": "Ubuntu 26.04.1 LTS x86_64 WSL2 6.18.58.1-microsoft-standard-WSL2"
+  },
+  "runtime": {"node": "26.13.1", "bun": "1.4.5", "pg": "8.23.1", "mode": "production"},
+  "database": {
+    "postgresql": "18.6",
+    "transport": "loopback TCP",
+    "cluster": "C UTF8",
+    "shared_buffers": "128MB",
+    "work_mem": "4MB",
+    "effective_cache_size": "4GB",
+    "max_connections": 100,
+    "max_parallel_workers_per_gather": 2,
+    "fsync": "on",
+    "synchronous_commit": "on",
+    "jit": "on",
+    "track_io_timing": "off",
+    "shared_preload_libraries": "pg_stat_statements",
+    "mainPool": 5,
+    "referencePool": 5
+  },
+  "seed": 17,
+  "app": "f1f561c3931d59b674c5a9d00b8364f482fa251e",
+  "appArchiveSHA256": "d49e100a2a5595857cc7e38ca78e5e08bca870dfd2c0c6308c82656eb138f31a",
+  "optimized": "fe3250b3908eb75b266c3412369d281bd471d96d",
+  "stable": {"payload": "3.96.0", "commit": "bbcfa00a87a314b8dd59f37e160c7c41963993af"},
+  "beta": {"payload": "4.0.0-beta.14", "commit": "a493e60a77e9116b29bd9ff026641f48b6184336"},
+  "appConsumerBuild": {"seconds": 2.83, "maxRSSKiB": 888216}
+}
