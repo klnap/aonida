@@ -53,6 +53,10 @@ test('replay checks position, specification, removal, insertion, duplicate label
     async ({ step }: Parameters<typeof timer.run>[0]) => { await step.sleep('tick',1); await step.sleep('tick',1); return 42 },
     async ({ step }: Parameters<typeof timer.run>[0]) => { await step.sleep('tick',1); return 41 },
   ]) await expect(inspect(structuredClone(state),{ ...timer,run })).rejects.toThrow(Incompatible)
+  await expect(inspect(history(),{ ...timer,async run({ step }) {
+    await step.sleep('$return',1)
+    return 42
+  } })).rejects.toThrow(Incompatible)
   const signal = AbortSignal.abort()
   await expect(plan(history(),timer,catalog,signal)).rejects.toThrow()
 })

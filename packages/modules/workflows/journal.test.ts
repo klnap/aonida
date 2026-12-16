@@ -97,6 +97,7 @@ test('snapshot and journal budgets count UTF-8 bytes including JSON delimiters',
   }
   expect(() => encode('x'.repeat(65535))).toThrow(TypeError)
   expect(() => commandKey([],1 as unknown as string)).toThrow(Incompatible)
+  expect(() => commandKey([],'$return')).toThrow('Invalid occurrence label or depth.')
   expect(commandKey(['parent'],'item')).toBe('["parent","item"]')
   expect(() => encode({ missing: undefined })).toThrow('Expected bounded, lossless JSON.')
   expect(() => encode(undefined)).toThrow('Expected bounded, lossless JSON.')
@@ -116,6 +117,7 @@ test('receipts, reverse release ordering and interruption budgets follow occurre
   }))
   const first = pendingUndo(run)!
   expect(first.key).toBe('allocate')
+  expect(run.commands[0]?.key).toBe('reserve')
   first.undo!.released = true
   expect(pendingUndo(run)?.key).toBe('reserve')
   expect(run.commands.map(c => c.key)).toEqual(['reserve','allocate','send','release'])
