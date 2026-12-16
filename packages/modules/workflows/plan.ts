@@ -30,6 +30,13 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
   const tasks: Task[] = []
   const seen = new Set<string>()
   const existing = new Map(run.commands.map(command => [command.key,command]))
+  // During reconciliation the worker has not resumed past this frontier yet.
+  // A later command (including $return) proves that a frame already consumed a receipt.
+  const frontier = run.status === 'reconcile' ? new Map<string,Command>() : undefined
+  if (frontier) for (const command of run.commands) {
+    const path = JSON.parse(command.key).slice(0,-1)
+    frontier.set(JSON.stringify(path),command)
+  }
   const additions: Command[] = []
   let invalid = false
 
@@ -49,7 +56,10 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
       return command
     }
     function dispatch(task: Task) {
-      if (task.command.done) return copy(task.command.result)
+      if (task.command.done) {
+        if (frontier?.get(JSON.stringify(path)) === task.command) throw suspend
+        return copy(task.command.result)
+      }
       tasks.push(task)
       throw suspend
     }

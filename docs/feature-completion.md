@@ -1,5 +1,19 @@
 # Feature Completion Ledger
 
+## Stage 09 · Workflow qualification · 2026-12-16
+
+**VERIFIED** · [Local qualification and ownership matrix](architecture/workflow-qualification.md). Commit `5d9d085` fixes a reproduced failure to accept a second parallel receipt after the first triggered a business rejection. PostgreSQL restart now preserves both decisions and defers the rejection to the worker. The [consumer guide](aonida/workflows.md) covers recovery and bounded journals.
+
+The corrected sources killed 328/328 selected deterministic mutants. Local evidence includes transactional rollback and acknowledgement loss, guarded compensation, competing workers, wait generations, a persistent installed worker, Stage 07 upgrade, 14 migration tests, installed TypeScript and Orders acceptance. The 128-action probe wrote 80,924,872 cluster WAL bytes for a 566,960-byte final body. Keep receipts small.
+
+**PARTIAL** · Results are scoped to the fixtures and workloads in the report. Hosted worker deployment, arbitrary provider partitions and sustained load remain **NOT VERIFIED**. The qualification pull request records final hosted gates and integrated revision.
+
+## Stage 08 · Integrated · 2026-12-16
+
+**VERIFIED** · [PR #3](https://github.com/klnap/tbd-cms/pull/3) merged accepted head `bb5f6d3a1bff1b9d022c164b9fddb150cae74e0c` into `main` at [e3d9e47459a7dedcca535f20889bee654faa083f](https://github.com/klnap/tbd-cms/commit/e3d9e47459a7dedcca535f20889bee654faa083f). The trees match. [PR checks](https://github.com/klnap/tbd-cms/actions/runs/49677660267) and [integrated checks](https://github.com/klnap/tbd-cms/actions/runs/49681057639) passed. Local and remote main were synchronized.
+
+The final automated technical review accepted F01–F04. The owner authorized private autonomous delivery under the [project instructions](../AGENTS.md), removing the separate manual sign-off requirement where permitted. No independent human or external security approval was recorded. Earlier review requests below describe the pre-integration state.
+
 ## Stage 08 · Parallel failure recovery · 2026-12-16
 
 **PARTIAL** · [PR #3](https://github.com/klnap/tbd-cms/pull/3) awaits independent review. The [consumer guide](aonida/workflows.md) and [settlement contract](architecture/native-workflows.md) describe recovery.

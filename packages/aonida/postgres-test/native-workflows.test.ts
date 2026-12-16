@@ -1,67 +1,7 @@
-import type { Run } from '../../modules/workflows/journal.js'
-import { MikroORM } from '@mikro-orm/postgresql'
-import { buildEntitySchemas } from '../src/database/postgres/entities.js'
-import { compilePostgresSchema } from '../src/database/postgres/schema.js'
-import { compileAppSchema } from '../src/application/app-services.js'
 import { test, expect } from 'vite-plus/test'
 import { z } from 'zod'
-import { defineModel, text, defineEvent, defineModule, defineOperation, defineWorkflow, defineStep, WorkflowRetry, type App, type Actor, type Module } from '../src/index.js'
-import { createAppHost } from '../src/application/instance.js'
-import { migrate } from '../src/database/postgres/index.js'
-import { withDatabase, playgroundMigrations as migrations, type TestSQL } from '../../../tooling/testing/postgres/support.js'
-
-const access = { permission: 'documents:read' } as const
-const baseURL = 'http://127.0.0.1:4178'
-type Host = Awaited<ReturnType<typeof createAppHost>>
-async function login(host: Host, email: string, password: string): Promise<Actor> {
-  const response = await host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
-    method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
-    body: JSON.stringify({ email,password }),
-  }), '127.0.0.1')
-  const cookie = response.headers.getSetCookie().map(item => item.split(';',1)[0]).join('; ')
-  const auth = await host.app.auth.authenticate(new Request(baseURL,{ headers: { cookie } }))
-  if (auth.status !== 'ok') throw new Error('Fixture login failed')
-  return auth.actor
-}
-async function fixture(feature: Module, work: (context: {
-  app: App; actor: Actor; sql: TestSQL; host: Host; reopen: (module: Module) => Promise<{ app: App; actor: Actor }>
-}) => Promise<void>) {
-  await withDatabase(async (url,sql) => {
-    await migrate({ url, folder: migrations })
-    if (feature.models) {
-      const schema = compilePostgresSchema(compileAppSchema({ models: [],modules: [feature] }))
-      const orm = await MikroORM.init({ clientUrl: url,entities: buildEntitySchemas(schema),pool: { min: 0,max: 2 } })
-      try { await orm.schema.create() } finally { await orm.close() }
-    }
-    const secret = crypto.randomUUID(), email = 'owner@example.test', password = crypto.randomUUID()
-    const open = (module: Module) => createAppHost({ models: [], modules: [module], database: { url,migrations },
-      delivery: { outbox: { source: 'https://example.test/', targets: [] } }, authentication: { baseURL,secret } },{ production: false })
-    let host = await open(feature)
-    try {
-      await host.authentication.provisionSuperAdmin({ name: 'Owner', email,password })
-      await work({ app: host.app, host, actor: await login(host,email,password), sql,
-        async reopen(module) {
-          await host.close()
-          host = await open(module)
-          return { app: host.app, actor: await login(host,email,password) }
-        } })
-    } finally { await host.close() }
-  })
-}
-async function persisted(sql: TestSQL, id: string) {
-  const [row] = await sql.unsafe<{ body: Run; delivery: string | null }>(
-    'SELECT body,delivery FROM aonida_workflows.workflow_run WHERE id=$1',[id])
-  if (!row) throw Error('Expected persisted workflow')
-  return row
-}
-async function processReady(app: App) {
-  for (let i=0; i<20; i++) {
-    const batch = await app.processJobs()
-    expect(batch.failed).toBe(0)
-    if (!batch.claimed) return
-  }
-  throw Error('Run did not yield')
-}
+import { defineModel, text, defineEvent, defineModule, defineOperation, defineWorkflow, defineStep, WorkflowRetry } from '../src/index.js'
+import { access, fixture, login, persisted, processReady } from './testing/workflows.js'
 
 test('idempotent admission, fenced Job continuations, validated replay and definition pinning', async () => {
   const calls: string[] = []
@@ -770,3 +710,40 @@ test('partial reconciliation preserves the forward failure through cancellation 
     expect(calls).toBe(4)
   })
 },60000)
+
+test('reconciliation validates the admitted calls before advancing a completed parallel sibling',async () => {
+  const calls: string[] = []
+  const send = defineStep({ name: 'supplier.send',mode: 'external',input: z.string(),output: z.string(),
+    async run({ input }) { calls.push(input); throw Error('lost response') } })
+  const flow = defineWorkflow({ name: 'supplier.batch',version: 1,input: z.string(),access,
+    async run({ step,input }) {
+      return step.parallel('batch',[
+        async b => {
+          const receipt = await b.run('first',send,input)
+          if (receipt === 'rejected') throw Error('business rejection after receipt')
+          return receipt
+        },
+        b => b.run('second',send,'second'),
+      ])
+    } })
+  const feature = { name: 'supplier',workflows: [flow] }
+  await fixture(feature,async ({ app,actor,reopen,sql }) => {
+    const id = await app.workflows.start(flow,'first',{ actor })
+    await processReady(app)
+    const snapshot = await app.workflows.get(id,{ actor })
+    if (snapshot?.status !== 'reconcile') throw Error('Expected two unresolved calls')
+    const [first,second] = snapshot.pendingInvocations
+    const receipt = { actor,...first!,outcome: 'committed' as const,output: 'rejected',evidence: 'receipt-1' }
+    expect(await app.workflows.reconcile(id,receipt)).toMatchObject({ status: 'reconcile',pendingInvocations: [second] })
+    const fresh = await reopen(feature)
+    const decision = { actor: fresh.actor,...second!,outcome: 'committed' as const,evidence: 'receipt-2' }
+    await expect(fresh.app.workflows.reconcile(id,{ ...decision,output: 123 })).rejects.toThrow()
+    expect(await fresh.app.workflows.reconcile(id,{ ...decision,output: 'accepted' })).toMatchObject({
+      status: 'queued',committedEffects: 2,
+    })
+    await processReady(fresh.app)
+    expect(await fresh.app.workflows.get(id,fresh)).toMatchObject({ status: 'failed',code: 'WORKFLOW_FAILED',committedEffects: 2 })
+    expect((await persisted(sql,id)).body.resolutions).toHaveLength(2)
+    expect(calls).toEqual(['first','second'])
+  })
+},30000)

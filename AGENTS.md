@@ -1,8 +1,14 @@
 # Repository instructions
 
-## Development workflow
+## Autonomous delivery in the private repository
 
-Work directly on the existing canonical `main` checkout. Use one agent and one implementation stream. Do not create task branches or worktrees. Preserve owner changes and stage only reviewed paths. Commit coherent, verified changes on `main` and synchronize with the private `origin/main` under its protection policy.
+The owner authorizes autonomous internal development and integration within approved scope. Use one agent, one implementation stream and the existing canonical checkout. Preserve owner changes. Start each assignment on a dedicated branch from verified, synchronized `main`. Stage reviewed paths explicitly, make coherent verified commits and integrate through pull requests.
+
+For each stage, establish acceptance criteria, examine the implementation and evidence, then research, implement, test and document as needed. Verify architecture, compatibility, security, data integrity and deterministic execution. Review the actual diff and failure evidence in proportion to risk, using isolated review contexts where available. Include negative tests, runtime evidence and security-oriented review for high-risk changes. Correct material defects and repeat affected checks. Record limitations and evidence in the completion ledger. Reopen accepted work only for a material finding.
+
+For private integration, the owner accepts evidence-backed technical review without a separate manual sign-off wherever governing standards permit. Identify who or what performed the review. Automated verification confers no independent human or external security approval. Preserve enforced reviews, checks and protections. Confirm the exact accepted head and successful hosted CI before merging. Verify the integrated commit and hosted checks on `main`, then synchronize the checkout and record the result.
+
+Continue through explicitly approved stages without routine confirmation. Respect the feature freeze and keep Dashboard UI/UX last. Investigate technical uncertainty first. Escalate unresolved access or infrastructure blockers, mandatory external approvals, destructive or irreversible actions, material scope changes and legal or licensing decisions. Public release and production deployment require separate authorization.
 
 ## Declaration and persistence conventions
 
