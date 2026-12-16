@@ -2,7 +2,7 @@ import { expect, test } from 'vite-plus/test'
 import type { CompiledField, CompiledModel } from 'aonida/models/schema'
 import { isRoleSupportedField, roleCanReadRelationshipTargets, projectRoleDocument, isRoleQueryablePath } from './field-access.js'
 import { authorizeRoleFieldWrite } from './permissions.js'
-import { createManagementPolicy } from './management-policy.js'
+import { authorizeMediaAccess, createManagementPolicy } from './management-policy.js'
 
 const field = (name: string, type: string, extra: Partial<CompiledField> = {}): CompiledField => ({
   name, path: name, type, dataType: 'json', localized: false, required: false, unique: false, trackChanges: true, ...extra,
@@ -127,4 +127,57 @@ test('record hints respect machine and delegated operation, field and locale lim
     access: { permissions: editor.access.permissions, models: ['post'], locales: ['en'] } } as const
   expect(policy.restrictedRecordCapabilities(grant, post, 'pl')).toEqual(none)
   expect(policy.restrictedRecordCapabilities(grant, post, 'en')).toEqual({ ...none, update: true })
+})
+
+test('Media catalog, upload, deletion and reverse usage enforce separate grants', () => {
+  const asset = { ...model('asset', [field('title', 'text')]), upload: { storage: 'local', mimeTypes: ['image/png'], maxSizeBytes: 1024 } }
+  const models = [asset, model('post', [field('title', 'text')])]
+  const permissions = ['media:read', 'model.asset:read', 'field.asset.title:read']
+  const actor = { type: 'user', id: 'editor', name: 'Editor', email: 'editor@example.test', superAdmin: false, permissions } as const
+  const decide = (operation: string, selected?: string[]) =>
+    authorizeMediaAccess(models, actor, operation, 'asset', selected).allowed
+  expect(decide('listMedia', ['asset'])).toBe(true)
+  for (const selection of [[], ['asset', 'asset'], ['asset', 'post'], ['missing']])
+    expect(decide('listMedia', selection)).toBe(false)
+  permissions.push('media:write', 'model.asset:create')
+  expect(decide('uploadMediaFile')).toBe(false)
+  permissions.push('field.asset.title:write')
+  expect(decide('uploadMediaFile')).toBe(true)
+  expect(decide('deleteMedia')).toBe(false)
+  permissions.push('media:delete')
+  expect(decide('deleteMedia')).toBe(false)
+  permissions.push('model.asset:delete')
+  expect(decide('deleteMedia')).toBe(true)
+  permissions.push('references:read', 'model.post:read')
+  expect(decide('getMediaUsage')).toBe(false)
+  permissions.push('field.post.title:read')
+  expect(decide('getMediaUsage')).toBe(true)
+  expect(authorizeMediaAccess([asset, { ...models[1]!, access: { read: false } }], actor, 'getMediaUsage', 'asset').allowed).toBe(false)
+})
+
+test('scoped Management requests enforce field, locale and publication bounds before dispatch', async () => {
+  const article = { ...model('article', ['title', 'note'].map(name => field(name, 'text', { localized: true }))),
+    publishing: true, localization: 'field' as const }
+  const policy = createManagementPolicy({
+    schema: { models: [article] },
+    project: { get: async () => { throw new Error('Unexpected locale lookup') } },
+    translation: { eligibleFields: () => [] },
+    ordering: { sources: async () => { throw new Error('Unexpected ordering lookup') } },
+  }, async request => request.json(), value => JSON.parse(value), async () => undefined)
+  const actor = { type: 'machine', kind: 'secret', id: 'key:editor', name: 'Editor', access: {
+    permissions: ['documents:read', 'documents:write'], models: ['article'], locales: ['pl'],
+    fields: [{ model: 'article', fields: [{ path: 'title', read: true, write: true }] }],
+  } } as const
+  const path = 'http://localhost/api/admin/management/v1/models/article/documents'
+  const list = async (query: string) => (await policy.authorizeRestricted(new Request(path + '?locale=pl&' + query), 'GET', actor)).allowed
+  expect(await list('stage=published&fields=title&sort=title')).toBe(true)
+  expect(await list('fields=title')).toBe(false)
+  for (const extra of ['fields=title,note', 'sort=-note', 'where=' + encodeURIComponent(JSON.stringify({ note: 'hidden' }))])
+    expect(await list('stage=published&' + extra)).toBe(false)
+  const edit = async (patch: object) => (await policy.authorizeRestricted(new Request(path + '/doc', {
+    method: 'PATCH', body: JSON.stringify({ locale: 'pl', scope: 'localized', data: { title: 'New' }, ...patch }),
+  }), 'PATCH', actor)).allowed
+  expect(await edit({})).toBe(true)
+  for (const patch of [{ locale: 'en' }, { scope: 'shared' }, { data: { title: 'New', note: 'private' } }, { data: null }])
+    expect(await edit(patch)).toBe(false)
 })

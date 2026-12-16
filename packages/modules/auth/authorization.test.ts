@@ -91,3 +91,21 @@ test('a permission named human cannot confer protected administrator access', ()
     expect(authorizeAccess(actor, { permission: 'human' }, {}).allowed).toBe(false)
   }
 })
+
+test('scoped secrets and delegated clients need independent model, locale and draft authority', () => {
+  const rule = { permission: 'documents:read', model: true, locale: 'query', draft: true } as const
+  const secret = { type: 'machine', kind: 'secret', id: 'key:editor', name: 'Editor', access: { ...delegated.access, fields: [] } } as const
+  const target = { model: 'article', locale: 'en', stage: 'published' } as const
+  for (const actor of [secret, delegated]) {
+    expect(authorizeAccess(actor, rule, target).allowed).toBe(true)
+    for (const change of [{ model: undefined }, { model: 'page' }, { locale: undefined }, { locale: 'fr' }]) {
+      expect(authorizeAccess(actor, rule, { ...target, ...change }).allowed).toBe(false)
+    }
+    const draft = { ...target, stage: 'draft' } as const
+    expect(authorizeAccess(actor, rule, draft).allowed).toBe(false)
+    const elevated = { ...actor, access: { ...actor.access, permissions: ['documents:read', 'content:draft'] } }
+    expect(authorizeAccess(elevated, rule, draft).allowed).toBe(true)
+    expect(authorizeAccess(elevated, rule, { ...draft, locale: 'fr' }).allowed).toBe(false)
+    expect(authorizeAccess(elevated, undefined, target).allowed).toBe(false)
+  }
+})

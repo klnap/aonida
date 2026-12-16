@@ -55,7 +55,7 @@
         "./packages/aonida/src/dashboard/index.ts"
       ],
       "aonida/mcp": [
-        "./packages/aonida/src/mcp.ts"
+        "./packages/mcp/src/index.ts"
       ],
       "aonida/migrations": [
         "./packages/aonida/src/database/migrations.ts"

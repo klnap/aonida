@@ -66,7 +66,6 @@ describe('PostgreSQL Content lifecycle', () => {
 
         expect((await runtime.api.findById({ model: 'categories', id: category.id, locale: 'pl' }))?.name).toBe('Narzędzia')
         const categoryLifecycle = await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [category.id] }).then(([value]) => value!)
-        await runtime.api.publish({ model: 'categories', id: category.id, locale: 'en', expectedVersion: categoryLifecycle.version })
 
         const articleId = createDocumentId()
         await expect(runtime.api.create({ model: 'articles', id: articleId, locale: 'en', data: { title: 'Invalid reference', category: createDocumentId() } }))
@@ -75,6 +74,13 @@ describe('PostgreSQL Content lifecycle', () => {
         const article = await runtime.api.create({ model: 'articles', id: articleId, locale: 'en', data: { title: 'Hand tools', slug: 'hand-tools', category: category.id } })
         await runtime.api.createLocale({ model: 'articles', id: article.id, locale: 'pl', expectedVersion: requiredVersion(article), data: { title: 'Narzędzia ręczne', slug: 'narzedzia-reczne' } })
         const firstLifecycle = await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }).then(([value]) => value!)
+        const target = { model: 'articles', id: article.id, locale: 'en' }
+        await expect(runtime.api.publish({ ...target, expectedVersion: firstLifecycle.version }))
+          .rejects.toMatchObject({ code: 'PUBLICATION_VALIDATION_ERROR' })
+        expect(await runtime.api.findById({ ...target, stage: 'published' })).toBeNull()
+        expect(await runtime.api.findById({ ...target, stage: 'draft' })).toMatchObject({ category: category.id, title: 'Hand tools' })
+        // Publishing the target permits the original version to be retried without another draft edit.
+        await runtime.api.publish({ model: 'categories', id: category.id, locale: 'en', expectedVersion: categoryLifecycle.version })
         await runtime.api.publish({ model: 'articles', id: article.id, locale: 'en', expectedVersion: firstLifecycle.version })
 
         const published = await runtime.api.findById({ model: 'articles', id: article.id, locale: 'en', stage: 'published' })

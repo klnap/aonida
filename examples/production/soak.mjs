@@ -87,6 +87,9 @@ try {
         translations++
       }
       if (tick === 0) {
+        const order = await app.api.create({ model: 'order', data: { number: label + '-' + minute, state: 'pending' } }, access)
+        const shipment = await app.api.execute('orders.shipOrder', { id: order.id }, access)
+        assert.equal(shipment.orderId, order.id)
         job = await app.jobs.enqueue('trial.square', 11)
         flow = await app.workflows.start('trial.import', 'Window ' + minute, { ...access, idempotencyKey: label + '-' + minute })
       }
@@ -99,7 +102,7 @@ try {
     const percentile = p => Number(latencies[Math.ceil(p * latencies.length) - 1]?.toFixed(2))
     sample('window', { minute, elapsed: Math.round(performance.now() - started), counts,
       p50: percentile(.5), p95: percentile(.95), p99: percentile(.99), writes: writes.length,
-      writeMax: Number(Math.max(...writes).toFixed(2)), media, translations, job: 121, flow: result.status })
+      writeMax: Number(Math.max(...writes).toFixed(2)), media, translations, shipped: 1, job: 121, flow: result.status })
   }
 } finally { await app.close() }
 sample('idle', {})

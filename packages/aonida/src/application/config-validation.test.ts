@@ -83,3 +83,22 @@ describe('application schema configuration validation', () => {
     expect(() => compileAppSchema({ models: [], providers: { storage: { media: direct, archive }, upload: { ...upload, storage: 'media-direct' } } })).not.toThrow()
   })
 })
+
+test('rejects malformed screening, legacy deadlines and proxy names before starting services', () => {
+  const database = { url: 'postgres://cms@127.0.0.1/cms' }
+  const sentinel = 'sensitive-fixture-value'
+  for (const [key, values] of Object.entries({
+    blockedPasswordSha256: [null, '', {}, [sentinel], ['A'.repeat(64)], ['0'.repeat(63)], [null]],
+    legacyPasswordUntil: ['2024-02-31T12:00:00Z', '2020-01-01', null, 0],
+    trustedProxyHeader: ['', 'client ip', 'client:ip', 'client\naddress', null],
+  })) {
+    for (const value of values) {
+      const load = () => defineConfig({ database, authentication: { [key]: value } } as never)
+      expect(load).toThrow(key)
+      expect(load).not.toThrow(sentinel)
+    }
+  }
+  expect(() => defineConfig({ database, authentication: {
+    blockedPasswordSha256: ['0'.repeat(64)], legacyPasswordUntil: '2024-02-29T12:00:00.001Z', trustedProxyHeader: 'X-Client-IP',
+  } })).not.toThrow()
+})
