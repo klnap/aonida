@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "payload": "3.96.0",
+    "@payloadcms/db-postgres": "3.96.0",
+    "graphql": "16.11.0",
+    "pg": "8.23.1"
+  }
+}
