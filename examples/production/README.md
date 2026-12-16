@@ -107,3 +107,29 @@ The project image owns source, Bun, type checking inputs and the build toolchain
 From a new context after sourcing trial.sh, run `source inspect.sh` once. It compares an instrumented rebuild with the unmodified Dashboard and records Vite license text, installed build and runtime paths and their intersection with the bundle. Keep the generated evidence private for review. Root notice detection and version matches cannot establish redistribution rights. The soak driver now ships one distinct order per minute including warm-up. Compare the increase in accepted deliveries and persisted shipped orders with completed windows.
 
 The inspection also writes a deterministic CycloneDX 1.6 application component list to `application.cdx.json`. Rebuild it with `node sbom.mjs >application.cdx.json` beside distribution.tsv. Path-specific references keep nested copies distinct. Dashboard matches are conservative name/version matches. A match does not imply the package's entire contents were bundled. Pair it with the image ID, Node version, base OS inventory, lockfile, tarball hashes and Dashboard license report. It does not attest a release.
+
+### Surviving a terminal disconnect
+
+For an unattended C run, use this **instead of** the foreground soak command. Start with a fresh seeded and checked installation. Start the database sampler independently using the same exported project environment. Keep the output directory private. Check that the selected client has no existing run before starting. Never repeat the launch if the transport loses its acknowledgement.
+
+```bash
+test -f "$trial/owned"
+test "$PROFILE" = C
+"$engine" exec "$Q-client-1" sh -ec 'test ! -e /tmp/soak.mjs'
+nohup bash sample-db.sh >"$trial/db.csv" 2>"$trial/sampler.log" </dev/null &
+"$engine" exec -i "$Q-client-1" sh -ec 'cat >/tmp/soak.mjs' <soak.mjs
+"$engine" exec -d "$Q-client-1" sh -c 'export DATABASE_URL="postgres://cms:$(cat /keys/db)@db/cms"; node --input-type=module </tmp/soak.mjs >/tmp/loadlog 2>&1; echo $? >/tmp/finished'
+```
+
+The driver and runtime samples survive terminal exit in the running containers. They do not survive loss of tmpfs. The sampler needs the host and engine connection to stay available. On reconnect restore the same exports, enter the copied context and source trial.sh. Copy logs before stopping any service. Inspect the exit status and recovery event before treating a run as complete.
+
+```bash
+"$engine" exec "$Q-client-1" cat /tmp/loadlog >"$trial/loadlog"
+for service in cms peer worker worker2; do
+  "$engine" inspect "$Q-$service-1" --format '{{.State.StartedAt}}' >"$trial/$service.start"
+  "$engine" exec "$Q-$service-1" cat /tmp/process.csv >"$trial/$service.csv"
+done
+test "$("$engine" exec "$Q-client-1" cat /tmp/finished)" = 0
+```
+
+Keep a failed or partial run. Compare each window's successes and error classes, persisted revisions, orders, accepted deliveries and workflow results. Account for seed data and scheduled ticks separately. After collecting idle samples stop ingress, listeners and workers, verify zero exits and check for remaining database clients as in the paired backup procedure.
