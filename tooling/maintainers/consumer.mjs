@@ -1,0 +1,214 @@
+// Disposable read-only registry. Only the candidate archives are served locally.
+// Ordinary third-party dependency metadata comes from the public npm registry.
+import { createServer } from 'node:http'
+import { createHash } from 'node:crypto'
+import { execFile, execFileSync } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import assert from 'node:assert/strict'
+
+const run = promisify(execFile)
+const root = await mkdtemp(join(tmpdir(), 'aonida-consumers-'))
+const packages = new Map()
+const requests = new Set()
+const publicNames = new Set()
+for (const [, name] of (await readFile('bun.lock', 'utf8')).matchAll(
+  /\["([^"\s]+)@\d[^"\s]*", "",/g,
+))
+  if (!name.includes('aonida')) publicNames.add(name)
+const tarballs = new Set()
+const registry = createServer(async (req, res) => {
+  try {
+    if (req.method !== 'GET' || req.headers.authorization) return res.writeHead(403).end()
+    const path = decodeURIComponent(new URL(req.url, origin).pathname.slice(1))
+    const name = path.split('/-/')[0]
+    const entry = packages.get(name)
+    if (!entry) {
+      if (tarballs.has(path)) {
+        const tar = await fetch('https://registry.npmjs.org/' + path, {
+          redirect: 'error',
+          signal: AbortSignal.timeout(60000),
+        })
+        return res.writeHead(tar.status).end(Buffer.from(await tar.arrayBuffer()))
+      }
+      if (!publicNames.has(path)) return res.writeHead(404).end()
+      const response = await fetch('https://registry.npmjs.org/' + path.replace('/', '%2f'), {
+        headers: { accept: 'application/vnd.npm.install-v1+json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(30000),
+      })
+      const bytes = Buffer.from(await response.arrayBuffer())
+      // A fresh consumer may select newer transitive packages than the workspace lock.
+      // Permit only names and npm tarballs already disclosed by public metadata.
+      if (response.ok)
+        for (const version of Object.values(JSON.parse(bytes).versions)) {
+          for (const dependency of Object.keys({
+            ...version.dependencies,
+            ...version.optionalDependencies,
+            ...version.peerDependencies,
+          })) {
+            if (
+              /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(dependency) &&
+              !dependency.includes('aonida')
+            )
+              publicNames.add(dependency)
+          }
+          if (version.dist?.tarball?.startsWith('https://registry.npmjs.org/'))
+            tarballs.add(decodeURIComponent(new URL(version.dist.tarball).pathname.slice(1)))
+        }
+      return res.writeHead(response.status, { 'content-type': 'application/json' }).end(bytes)
+    }
+    const { manifest, archive, integrity } = entry
+    const file = name + '/-/candidate.tgz'
+    if (path === file) {
+      requests.add(name)
+      return res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(archive)
+    }
+    if (path !== name) return res.writeHead(404).end()
+    const version = manifest.version
+    res.writeHead(200, { 'content-type': 'application/json' }).end(
+      JSON.stringify({
+        name,
+        'dist-tags': { latest: version, candidate: version },
+        versions: {
+          [version]: {
+            ...manifest,
+            dist: {
+              tarball: origin + '/' + file,
+              integrity,
+              shasum: createHash('sha1').update(archive).digest('hex'),
+            },
+          },
+        },
+      }),
+    )
+  } catch {
+    res.writeHead(502).end()
+  }
+})
+let origin
+try {
+  for (const dir of ['sdk', 'aonida', 'create-aonida']) {
+    const file = join(root, dir + '.tgz')
+    execFileSync('bun', ['pm', 'pack', '--ignore-scripts', '--filename', file], {
+      cwd: 'packages/' + dir,
+    })
+    const manifest = JSON.parse(execFileSync('tar', ['-xOf', file, 'package/package.json']))
+    const archive = await readFile(file)
+    packages.set(manifest.name, {
+      manifest,
+      archive,
+      integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
+    })
+  }
+  await new Promise((ok, fail) => registry.once('error', fail).listen(0, '127.0.0.1', ok))
+  assert.equal(registry.address().address, '127.0.0.1')
+  origin = 'http://127.0.0.1:' + registry.address().port
+  assert.equal((await fetch(origin + '/aonida', { method: 'PUT' })).status, 403)
+  const managers = process.argv.slice(2)
+  for (const manager of managers.length ? managers : ['bun', 'npm', 'pnpm', 'yarn']) {
+    assert.ok(['bun', 'npm', 'pnpm', 'yarn'].includes(manager))
+    const home = join(root, manager)
+    const cwd = join(home, 'consumer')
+    await mkdir(cwd, { recursive: true })
+    const env = {
+      PATH: process.env.PATH,
+      HOME: home,
+      CI: '1',
+      npm_config_registry: origin,
+      npm_config_audit: 'false',
+      npm_config_fund: 'false',
+      npm_config_userconfig: join(home, '.npmrc'),
+      npm_config_cache: join(home, 'cache'),
+      BUN_INSTALL_CACHE_DIR: join(home, 'bun-cache'),
+      YARN_CACHE_FOLDER: join(home, 'yarn-cache'),
+      YARN_IGNORE_PATH: '1',
+    }
+    await writeFile(
+      env.npm_config_userconfig,
+      'registry=' + origin + '\nignore-scripts=true\naudit=false\n',
+    )
+    await writeFile(
+      join(cwd, 'package.json'),
+      JSON.stringify({
+        name: 'fixture',
+        private: true,
+        type: 'module',
+        dependencies: {
+          'create-aonida': 'candidate',
+          '@aonida/sdk': 'latest',
+          aonida: packages.get('aonida').manifest.version,
+        },
+      }),
+    )
+    requests.clear()
+    const options = { cwd, env, timeout: 240000, maxBuffer: 4 * 1024 * 1024 }
+    const args = ['install', '--ignore-scripts', '--registry', origin]
+    if (manager === 'pnpm') args.push('--store-dir', join(home, 'store'))
+    await run(manager, args, options)
+    assert.deepEqual(requests, new Set(packages.keys()))
+    for (const [name, { manifest }] of packages) {
+      const installed = JSON.parse(
+        await readFile(join(cwd, 'node_modules', name, 'package.json'), 'utf8'),
+      )
+      assert.equal(installed.version, manifest.version)
+      assert.equal(installed.name, name)
+    }
+    await run(join(cwd, 'node_modules/.bin/create-aonida'), ['starter', '--no-install'], options)
+    const starter = join(cwd, 'starter')
+    const instructions = join(starter, 'AGENTS.md')
+    const original = await readFile(instructions, 'utf8')
+    await writeFile(instructions, 'Owner notes\n' + original.replace('Version-matched', 'Old'))
+    for (let i = 0; i < 2; i++) {
+      await run(join(cwd, 'node_modules/.bin/aonida'), ['agents:update'], {
+        ...options,
+        cwd: starter,
+      })
+      assert.equal(await readFile(instructions, 'utf8'), 'Owner notes\n' + original)
+    }
+    const help = await run(join(cwd, 'node_modules/.bin/aonida'), ['--help'], options)
+    assert.match(help.stdout, /agents:update/)
+    await run(
+      'node',
+      [
+        '--input-type=module',
+        '-e',
+        `import {createClient} from '@aonida/sdk'; import {createApp} from 'aonida'; if(typeof createApp!=='function'||typeof createClient!=='function') process.exit(1)`,
+      ],
+      options,
+    )
+    await writeFile(
+      join(cwd, 'consumer.mts'),
+      `import {createClient} from '@aonida/sdk'
+import {createApp} from 'aonida'
+const app: typeof createApp = createApp
+// @ts-expect-error a URL is mandatory
+createClient({})
+`,
+    )
+    for (const mode of ['NodeNext', 'Bundler'])
+      await run(
+        resolve('node_modules/.bin/tsc'),
+        [
+          '--strict',
+          '--noEmit',
+          '--skipLibCheck',
+          '--target',
+          'ES2022',
+          '--moduleResolution',
+          mode,
+          '--module',
+          mode === 'Bundler' ? 'ESNext' : mode,
+          'consumer.mts',
+        ],
+        options,
+      )
+    console.log(manager, 'verified', origin)
+  }
+} finally {
+  registry.close()
+  registry.closeAllConnections()
+  await rm(root, { force: true, recursive: true })
+}
