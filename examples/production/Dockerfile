@@ -21,6 +21,15 @@ COPY runtime-dependencies.mjs runtime-policy.mjs ./
 RUN node runtime-dependencies.mjs
 
 FROM node:26.13.1-bookworm-slim AS runtime
+# Refresh only installed packages from signed Debian repositories.
+# Capture the resulting OS inventory with the candidate. Rebuild with --no-cache
+# for a new security review, then deploy the reviewed image by digest.
+RUN apt-get update -qq \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
+    bsdutils libblkid1 libc-bin libc6 libmount1 libpam-modules libpam-modules-bin \
+    libpam-runtime libpam0g libsmartcols1 libuuid1 libzstd1 login mount passwd \
+    util-linux util-linux-extra zlib1g \
+ && rm -r /var/lib/apt/lists/*
 # Only the Node runtime is needed after packaging.
 RUN rm /usr/local/bin/npm /usr/local/bin/npx && rm -r /usr/local/lib/node_modules/npm
 WORKDIR /app
