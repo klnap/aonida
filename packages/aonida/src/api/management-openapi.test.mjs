@@ -193,3 +193,40 @@ test.each(['machine', 'delegated'])(
     for (const handler of Object.values(accessManagement)) expect(handler).not.toHaveBeenCalled()
   },
 )
+
+test.each(['inactive', 'missing', 'expired'])(
+  'a %s role session cannot reach account services',
+  async (state) => {
+    const getOwnProfile = vi.fn()
+    const resolveUser = vi.fn(async () => (state === 'inactive' ? { status: 'inactive' } : null))
+    const api = createAdminAPI(
+      {
+        execution: createExecutionScope(),
+        logger: () => {},
+        config: {},
+        modules: { ordered: [] },
+        schema: { models: [] },
+        accessManagement: { resolveUser, getOwnProfile },
+      },
+      {
+        authentication: {
+          actor: async () => ({ status: 'forbidden' }),
+          sessionIdentity: async () =>
+            state === 'expired'
+              ? { status: 'unauthenticated' }
+              : { status: 'ok', user: { id: 'u' }, setCookies: [] },
+        },
+        production: false,
+        runRequest: vi.fn(),
+      },
+    )
+    for (const path of ['/account/profile', '/access/team-role-options']) {
+      const response = await api.request('http://localhost' + prefix + path, {
+        headers: { host: 'localhost' },
+      })
+      expect(response.status).toBe(403)
+    }
+    expect(resolveUser).toHaveBeenCalledTimes(state === 'expired' ? 0 : 2)
+    expect(getOwnProfile).not.toHaveBeenCalled()
+  },
+)
