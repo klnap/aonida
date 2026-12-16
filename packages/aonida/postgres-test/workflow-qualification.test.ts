@@ -289,3 +289,47 @@ test('attempt ceiling rejects dispatch above 1024 and retention preserves unreso
     expect((await persisted(sql,over)).body.attempts).toHaveLength(1024)
   })
 },30000)
+
+test('wait generations retain ownership, release the worker and keep cancellation terminal',async () => {
+  const event = defineEvent({ name: 'review.done',durable: true,schema: z.object({ token: z.string(),value: z.string() }) })
+  const flow = defineWorkflow({ name: 'review.wait',version: 1,input: z.string(),access,signals: [{ event,field: 'token' }],
+    async run({ step,input }) {
+      const results = []
+      for (const phase of ['first','second']) {
+        const match = await step.waitForEvent(phase,event,{ field: 'token',equals: input+'/'+phase,timeoutMs: 60000 })
+        if (match.kind === 'timeout') return 'expired'
+        results.push(match.payload.value)
+      }
+      return results.join(',')
+    } })
+  const feature = { name: 'review',events: [event],workflows: [flow] }
+  await fixture(feature,async ({ app,actor,sql,reopen }) => {
+    const waiting = await app.workflows.start(flow,'tenant-a/item',{ actor })
+    await processReady(app)
+    const collision = await app.workflows.start(flow,'tenant-a/item',{ actor })
+    const separate = await app.workflows.start(flow,'tenant-b/item',{ actor })
+    await processReady(app)
+    expect(await app.workflows.get(collision,{ actor })).toMatchObject({ status: 'failed',code: 'ACCESS_DENIED' })
+    await sql`UPDATE aonida_workflows.workflow_signal SET updated_at=now()-interval '91 days'`
+    await app.processJobs()
+    expect(await sql`SELECT run_id FROM aonida_workflows.workflow_signal WHERE NOT closed`).toHaveLength(2)
+    expect(await sql`SELECT id FROM aonida_jobs.cms_job_execution WHERE status='running'`).toHaveLength(0)
+    expect(await sql`SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'`).toHaveLength(0)
+    const fresh = await reopen(feature)
+    const signal = async (token: string,value: string) => {
+      await fresh.app.events.emit(event,{ token,value })
+      await fresh.app.processOutbox()
+    }
+    await signal('tenant-a/item/first','one')
+    await processReady(fresh.app)
+    await signal('tenant-a/item/first','old')
+    expect(await fresh.app.workflows.get(waiting,fresh)).toMatchObject({ status: 'waiting',completed: 1 })
+    expect(await fresh.app.workflows.get(separate,fresh)).toMatchObject({ status: 'waiting',completed: 0 })
+    await Promise.all([signal('tenant-b/item/first','other'),fresh.app.workflows.cancel(separate,fresh)])
+    await signal('tenant-a/item/second','two')
+    await processReady(fresh.app)
+    expect(await fresh.app.workflows.get(waiting,fresh)).toMatchObject({ status: 'succeeded',output: 'one,two' })
+    expect(await fresh.app.workflows.get(separate,fresh)).toMatchObject({ status: 'cancelled' })
+    expect((await persisted(sql,separate)).delivery).toBeNull()
+  })
+},30000)
