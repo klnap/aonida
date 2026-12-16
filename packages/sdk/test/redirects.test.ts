@@ -26,3 +26,22 @@ describe('scoped redirect SDK lookup', () => {
     expect(url.searchParams.has('scope')).toBe(false)
   })
 })
+
+it('isolates per-request redirect headers and preserves cancellation and content negotiation', async () => {
+  const controller = new AbortController()
+  const seen: (string | null)[] = []
+  const resolve = createRedirectTransport({
+    url: 'https://cms.example', headers: { 'X-Locale': 'en' },
+    fetch: async (_url, init) => {
+      const headers = new Headers(init?.headers)
+      expect(headers.get('accept')).toBe('application/json, application/problem+json')
+      expect(init?.redirect).toBe('error')
+      if (!seen.length) expect(init?.signal).toBe(controller.signal)
+      seen.push(headers.get('x-locale'))
+      return Response.json({ destinationPath: '/news', statusCode: 302 })
+    },
+  })
+  expect(await resolve('/blog', { headers: { 'x-locale': 'pl', Accept: '*/*' }, signal: controller.signal })).toEqual({ destinationPath: '/news', statusCode: 302 })
+  await resolve('/blog')
+  expect(seen).toEqual(['pl','en'])
+})
