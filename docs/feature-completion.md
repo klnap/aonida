@@ -1,5 +1,17 @@
 # Feature Completion Ledger
 
+## Stage 12.1 · Performance and reliability closure · 2026-12-16
+
+[Four dispositions, measurements, reproduction and deferred backlog](architecture/performance-reliability-closure.md) on Stage 12 `a1e7f3199ee49b5e9011d9af4ea36bac15ab3657` ([PR #7](https://github.com/klnap/tbd-cms/pull/7)).
+
+**RESOLVED** · Bounded burst admission and PostgreSQL owner snapshot identity and ordering. Isolated historical fixtures from later generated migrations. Corrected cross-instance transaction leakage and excessive Media locking during ordinary edits.
+
+**VERIFIED BY DESIGN** · Same-document contention rejects overlapping writes. Playground needs explicit storage reconciliation. The original 111 statements remain visible until a reviewed transfer. Fresh and populated rehearsals reached an empty second diff without changing installed history.
+
+**VERIFIED locally** · Frozen workspace and contracts, architecture, exports, 418 offline tests, 17 migrations, a 43-case shuffled two-worker selection, disposable Redis and PostgreSQL queue checks, packed Orders and Chromium. Workspace and production audits found no advisories. Same-session technical review and automated checks only. The delivery PR records full integration results and hosted checks.
+
+**DEFERRED WITH JUSTIFICATION** · Broader optimization awaits representative workloads. Preserve Stage 10 obligations, Stage 11 limitations and feature freeze. No release or deployment. Stage 13 awaits an approved executable specification.
+
 ## Stage 12 · Comparative performance · 2026-12-16
 
 **MEASURED locally** · [Report and equivalence matrix](architecture/comparative-performance.md), [reproduction](../benchmarks/cms/README.md) and [samples](../benchmarks/cms/evidence/samples.jsonl) on Stage 11 `f1f561c3931d59b674c5a9d00b8364f482fa251e` ([PR #6](https://github.com/klnap/tbd-cms/pull/6), [PR checks](https://github.com/klnap/tbd-cms/actions/runs/49801932434), [main checks](https://github.com/klnap/tbd-cms/actions/runs/49802752837)). Three process trials at 1k, 10k and 100k plus selected 1M probes. Stable Payload 3.96.0 led ordinary reads. Payload 4.0.0-beta.14 has separate results. No overall score.
