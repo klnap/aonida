@@ -1,7 +1,28 @@
 import { describe, expect, test } from 'vite-plus/test'
+import { OperationError } from '../errors.js'
 import { collectDiagnostics, diagnosticFromError } from './health.js'
 
 describe('shared runtime diagnostics', () => {
+  test('only explains exact workflow declaration failures in local inspection', () => {
+    const message = 'Declare a positive workflow version and explicit durable access.'
+    const error = new TypeError(message)
+    expect(diagnosticFromError(error, process.cwd())).toMatchObject({
+      code: 'APPLICATION_ERROR', message, remediation: expect.stringContaining('defineWorkflow'),
+    })
+    expect(diagnosticFromError(error).message).not.toContain(message)
+    expect(JSON.stringify(diagnosticFromError(new TypeError(message + ' submitted-value'), process.cwd()))).not.toContain('submitted-value')
+  })
+
+  test('identifies mixed localization during migration generation without exposing arbitrary details', () => {
+    const error = new OperationError('UNSUPPORTED_FIELD_STORAGE', 'PostgreSQL cannot persist mixed localization inside array field "story.parts"; child "parts.title" must use the same localization setting.')
+    expect(diagnosticFromError(error, process.cwd())).toMatchObject({
+      subject: 'story.parts', remediation: expect.stringContaining('same localization'),
+    })
+    expect(diagnosticFromError(error).subject).toBeUndefined()
+    const other = new OperationError('UNSUPPORTED_FIELD_STORAGE', 'submitted-value')
+    expect(JSON.stringify(diagnosticFromError(other, process.cwd()))).not.toContain('submitted-value')
+  })
+
   test('distinguishes intentionally disabled features from unavailable infrastructure', async () => {
     const report = await collectDiagnostics({ database: undefined, storageConfigured: false, translationConfigured: false })
     expect(report.checks.find(item => item.capability === 'database')?.status).toBe('unavailable')

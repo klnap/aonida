@@ -52,6 +52,17 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
     : chain.some(item => item.code === 'EADDRINUSE') ? 'ADDRESS_IN_USE'
     : chain.some(item => item.code === 'DATABASE_OPERATION_ERROR') ? 'DATABASE_OPERATION_ERROR'
     : chain.some(item => item.name === 'AbortError') ? 'CANCELLED' : 'APPLICATION_ERROR')
+  // Only surface exact, static declaration diagnostics during local project inspection.
+  const workflow = root && code === 'APPLICATION_ERROR' && error instanceof TypeError ? [
+    'Expected a stable dotted name, schemas and handler.',
+    'Declare a bounded external or idempotent Step with an output schema.',
+    'Declare a positive workflow version and explicit durable access.',
+    'Invalid scheduled workflow input.',
+    'Workflow signals require durable events and stable fields.',
+  ].find(message => message === error.message) : undefined
+  const storageField = root && code === 'UNSUPPORTED_FIELD_STORAGE'
+    ? known?.message.match(/^(?:\[UNSUPPORTED_FIELD_STORAGE\] )?PostgreSQL cannot persist mixed localization inside (?:array|blocks) field "([\w.\[\]-]{1,200})"; child "[\w.\[\]-]{1,200}" must use the same localization setting\.$/)?.[1]
+    : undefined
   const category = errorCategory(code)
   const schema = category === 'schema' || code === 'MODEL_NOT_FOUND'
   const config = schema || category === 'configuration' || code === 'IMPORT_FAILED' || code === 'SOURCE_SYNTAX_ERROR'
@@ -67,7 +78,10 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
     : schema ? 'The model declaration could not be compiled.'
     : config ? 'The application configuration is invalid.'
     : code === 'CANCELLED' ? 'The operation was cancelled.' : 'The application operation failed. Exception details withheld.'
-  const remediation = code === 'IMPORT_FAILED' ? 'Check import paths, file casing and installed package exports.'
+  const remediation = storageField ? 'Use the same localization setting for the container and its children, then regenerate and review the migration.'
+    : code === 'UNSUPPORTED_FIELD_STORAGE' ? 'Check the field storage shape against the PostgreSQL adapter before generating a migration.'
+    : workflow ? 'Check defineWorkflow and defineStep declarations, then rerun config:validate.'
+    : code === 'IMPORT_FAILED' ? 'Check import paths, file casing and installed package exports.'
     : code === 'SOURCE_SYNTAX_ERROR' ? 'Correct the syntax and rerun config:validate.'
     : code === 'ADDRESS_IN_USE' ? 'Check PORT and the existing process before starting another instance.'
     : migration ? 'Check aonida migration:status and apply only reviewed forward-only migrations.'
@@ -111,8 +125,9 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
     'Invalid storage provider configuration.',
   ]
   const declaration = detail && (configurationMessages.includes(detail) || /^(?:(?:Circular module dependency|Missing module dependency): [\w.-]+(?: -> [\w.-]+)*|Model id "[\w-]+" (?:is registered more than once|from module "[\w-]+" conflicts with an existing model)|Field "[\w.\[\]-]+" references missing model "[\w-]+"|Invalid configuration for field "[\w.\[\]-]+"|Unknown field type "[\w-]+" at [\w.\[\]-]+|Set DATABASE_URL and pass it as database.url in app.config.ts|database.url must (?:be a PostgreSQL connection URL|use postgres:\/\/ or postgresql:\/\/))\.$/.test(detail)) ? detail : undefined
-  return { code, severity: 'error', capability: 'application', status, message: declaration ?? message, remediation,
+  return { code, severity: 'error', capability: 'application', status, message: declaration ?? workflow ?? message, remediation,
     ...hint,
+    ...(storageField ? { subject: storageField } : {}),
     ...(location ? { location } : {}), ...(connection?.code ? { causeCode: connection.code } : {}),
     ...(frames.length && process.env.NODE_ENV !== 'production' ? { frames } : {}) }
 }

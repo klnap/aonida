@@ -1227,6 +1227,8 @@ function isJsonDatabaseValue(value: unknown, active = new Set<object>()): value 
 }
 
 function databaseParameter(value: JsonValue, column: PhysicalColumn): SQL {
+  // A missing value must satisfy IS NULL in writable views. Keep nested JSON nulls intact.
+  if (value === null) return sql`NULL`
   return column.dataType === 'jsonb' ? sql`${JSON.stringify(value)}::jsonb` : sql`${value}`
 }
 

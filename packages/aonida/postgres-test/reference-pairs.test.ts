@@ -116,8 +116,10 @@ test('managed usage metadata and ordered occurrences survive migration and index
 test('localized pair rows keep the published target and immutable revision when a draft changes', async () => {
   const models = [
     defineModel({ name: 'pairTag', localization: 'none', fields: { title: text() } }),
+    defineModel({ name: 'pairAsset', localization: 'none', upload: true, fields: { title: text() } }),
     defineModel({ name: 'pairStory', localization: 'field', publishing: true, fields: {
       title: text({ localized: true }), tag: reference({ to: 'pairTag', localized: true }),
+      cover: media({ to: 'pairAsset', localized: true }),
     } }),
   ]
   const schema = compilePostgresSchema(compileAppSchema({ models }))
