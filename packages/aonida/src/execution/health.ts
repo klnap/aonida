@@ -63,6 +63,9 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
   const storageField = root && code === 'UNSUPPORTED_FIELD_STORAGE'
     ? known?.message.match(/^(?:\[UNSUPPORTED_FIELD_STORAGE\] )?PostgreSQL cannot persist mixed localization inside (?:array|blocks) field "([\w.\[\]-]{1,200})"; child "[\w.\[\]-]{1,200}" must use the same localization setting\.$/)?.[1]
     : undefined
+  const selectField = root && code === 'INVALID_FIELD'
+    ? known?.message.match(/^(?:\[INVALID_FIELD\] )?Select options at "([\w.\[\]-]{1,200})" need non-empty labels and unique non-empty values\.$/)?.[1]
+    : undefined
   const category = errorCategory(code)
   const schema = category === 'schema' || code === 'MODEL_NOT_FOUND'
   const config = schema || category === 'configuration' || code === 'IMPORT_FAILED' || code === 'SOURCE_SYNTAX_ERROR'
@@ -80,6 +83,7 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
     : code === 'CANCELLED' ? 'The operation was cancelled.' : 'The application operation failed. Exception details withheld.'
   const remediation = storageField ? 'Use the same localization setting for the container and its children, then regenerate and review the migration.'
     : code === 'UNSUPPORTED_FIELD_STORAGE' ? 'Check the field storage shape against the PostgreSQL adapter before generating a migration.'
+    : selectField ? 'Use option objects with non-empty labels and unique non-empty values, then rerun config:validate.'
     : workflow ? 'Check defineWorkflow and defineStep declarations, then rerun config:validate.'
     : code === 'IMPORT_FAILED' ? 'Check import paths, file casing and installed package exports.'
     : code === 'SOURCE_SYNTAX_ERROR' ? 'Correct the syntax and rerun config:validate.'
@@ -128,6 +132,7 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
   return { code, severity: 'error', capability: 'application', status, message: declaration ?? workflow ?? message, remediation,
     ...hint,
     ...(storageField ? { subject: storageField } : {}),
+    ...(selectField ? { subject: selectField } : {}),
     ...(location ? { location } : {}), ...(connection?.code ? { causeCode: connection.code } : {}),
     ...(frames.length && process.env.NODE_ENV !== 'production' ? { frames } : {}) }
 }
