@@ -1,5 +1,7 @@
 # Stage 15 · Production and deployment qualification
 
+Subsequent evidence and remaining gates are tracked in the [Stage 15.1 register](outstanding-qualification.md). This report retains the original assessment.
+
 16 December 2026 · Private 0.1.0 artifacts · [Stage 14 baseline](https://github.com/klnap/tbd-cms/commit/6b9f6ba548cbb91c8e0e397bebaff7f3c7185008)
 
 **Local production qualification passed within the profiles below.** Self-hosting is conditional on a competent operator supplying HTTPS, PostgreSQL, secure enrollment, email and independent proofing, durable storage and recovery procedures. **Release remains postponed.** No site, hosted provider, container image, independent review or production capacity is approved here.
