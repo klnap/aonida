@@ -41,7 +41,42 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
   const secret = options?.cursorSecret
   if (secret !== undefined && Buffer.byteLength(secret) < 32) throw new OperationError('INVALID_CONFIG', 'The Content API cursor key must contain at least 32 bytes.')
   const visibility = schema.models.filter(model => model.contentPublic).map(model => [model.id, model.localization, model.publishing, model.fields])
+  // Queries can wait for one wave of completions. Media and redirect lookups
+  // share the active budget but retain their immediate overload response.
+  const capacity = 8
   let requests = 0
+  let burstRemaining = capacity
+  const waiting = new Set<() => boolean>()
+  const busy = () => new ContentError(503, 'QUERY_LIMIT', 'Too many Content API requests are in progress.', { limit: capacity })
+  function release() {
+    // Transfer the slot directly so new arrivals cannot overtake the queue.
+    for (const admit of waiting) if (admit()) return
+    requests--
+    burstRemaining = capacity
+  }
+  function waitForSlot(deadline: number, signal?: AbortSignal): Promise<void> {
+    // Do not refill the queue under sustained saturation. A free slot
+    // starts the next burst only once all waiting work has been admitted.
+    if (waiting.size >= burstRemaining) throw busy()
+    const until = Math.min(deadline, Date.now() + 50)
+    return new Promise<void>((resolve, reject) => {
+      const finish = (available: boolean) => {
+        waiting.delete(admit)
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', cancel)
+        const now = Date.now()
+        if (signal?.aborted || now >= deadline) reject(new ContentError(504, 'DATABASE_TIMEOUT', 'The content query timed out.'))
+        else if (!available || now >= until) reject(busy())
+        else { burstRemaining--; resolve(); return true }
+        return false
+      }
+      const admit = () => finish(true)
+      const cancel = () => finish(false)
+      const timer = setTimeout(cancel, until - Date.now())
+      waiting.add(admit)
+      signal?.addEventListener('abort', cancel, { once: true })
+    })
+  }
   return {
     cursorAvailable: Boolean(secret),
     async getLocalizationConfig() {
@@ -63,7 +98,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
       if (!database || !options?.publicMediaUrl || !isDocumentId(resource.id)) return null
       const model = schema.models.find(item => item.id === resource.model && allowsPublicMedia(item, options))
       if (!model) return null
-      if (requests >= 8) throw new ContentError(503, 'QUERY_LIMIT', 'Too many Content API requests are in progress.', { limit: 8 })
+      if (requests >= capacity) throw busy()
       requests++
       try {
         const asset = await database.read({ deadline: Date.now() + CONTENT_QUERY_LIMITS.executionMs, signal },
@@ -73,7 +108,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
         return url ? { id: asset.id, filename: asset.filename, mimeType: asset.mimeType, width: asset.width, height: asset.height,
           duration: asset.duration, size: asset.size, url } : null
       } finally {
-        requests--
+        release()
       }
     },
     ...(redirectsEnabled ? { async resolveRedirect(request: string | ContentRedirectRequest, signal?: AbortSignal): Promise<ContentRedirectResult | null> {
@@ -86,7 +121,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
       let key: string
       try { key = redirectRequestKey(path) }
       catch { throw new ContentError(400, 'INVALID_REQUEST', 'The redirect path must be a valid site-relative path.') }
-      if (requests >= 8) throw new ContentError(503, 'QUERY_LIMIT', 'Too many Content API requests are in progress.', { limit: 8 })
+      if (requests >= capacity) throw busy()
       requests++
       try {
         signal?.throwIfAborted()
@@ -98,7 +133,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
         if (error instanceof ContentError) throw error
         if (error instanceof OperationError && error.code === 'OPERATION_NOT_FOUND') throw new ContentError(404, 'UNKNOWN_SCOPE', error.message)
         throw new ContentError(503, 'INTERNAL_ERROR', 'Redirect lookup is temporarily unavailable.', undefined, { cause: error })
-      } finally { requests-- }
+      } finally { release() }
     } } : {}),
     async query(input, context = {}) {
       const deadline = Date.now() + CONTENT_QUERY_LIMITS.executionMs
@@ -116,14 +151,15 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
         }
       }
       if (!database) throw new ContentError(503, 'INTERNAL_ERROR', 'The Content API database is unavailable.')
-      if (requests >= 8) throw new ContentError(503, 'QUERY_LIMIT', 'Too many Content API requests are in progress.', { limit: 8 })
-      requests++
       const check = () => {
         if (context.signal?.aborted || Date.now() >= deadline) throw new ContentError(504, 'DATABASE_TIMEOUT', 'The content query timed out.')
         if (draftGrant && requestPlan.queries.some(query => query.draft) && draftGrant.expiresAt <= Date.now()) {
           throw new ContentError(401, 'DRAFT_UNAUTHORIZED', 'The preview grant expired.')
         }
       }
+      check()
+      if (requests < capacity) requests++
+      else await waitForSlot(deadline, context.signal)
       try {
         check()
         return await database.read({ ...internal, deadline }, async session => {
@@ -217,7 +253,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
           return response
         })
       } catch (error) { throw asContentError(error) }
-      finally { requests-- }
+      finally { release() }
     },
   }
 }
