@@ -27,3 +27,4 @@ if (found.size !== names.size || licenses.some(row => !row.text)) throw Error('R
 writeFileSync('distribution.tsv', rows.join('\n') + '\n')
 console.log(names.size, 'Dashboard packages with license text')
 JS
+node sbom.mjs >application.cdx.json
