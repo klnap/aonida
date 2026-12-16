@@ -19,6 +19,14 @@ The SDK maps the public Content API contract and runs independently of the serve
 
 Use `client.single({ model: 'homepage' })` for a single model. Content requests identify their target with `model` and single reads use `operation: 'single'`. Regenerate SDK types and update saved query source using the former collection or singleton keys before reuse. Management MCP exposes `aonida_get_single` and `aonida_save_single`.
 
+## Content API overload
+
+Each Content API instance shares eight active slots across planned queries, public media lookups and redirects. A validated query can wait in arrival order behind those slots for up to 50 ms, with at most eight waiting. Once eight waiting queries have entered, no more can queue until an active slot becomes free without a waiting query to take it. A Composite Query occupies one slot. Media and redirect lookups still fail immediately when full. These limits are fixed per instance. Locale discovery, authentication, request parsing and other application traffic are outside this gate.
+
+An overflowing or expired wait returns HTTP 503 with `QUERY_LIMIT`. The query's five-second execution budget starts before planning and includes admission. An aborted or expired query cannot start a new read after waiting. Database statements and lock acquisition also have their own timeouts. Neither a client disconnect nor the admission timer guarantees that an already running database statement has stopped.
+
+Start with the default five-connection application pool. Account separately for authentication and other workers across all instances. Use bounded client fan-out, coalesce duplicate reads, and back off with jitter within a caller deadline on transient overload. A query validation error needs a corrected request. Check readiness and database connectivity on persistent failures. A 503 is not a request rate quota. Keep deployment rate and body limits in place.
+
 ## Contract inventory and recovery
 
 | Boundary | Authoritative input and successful result | Failure or recovery |

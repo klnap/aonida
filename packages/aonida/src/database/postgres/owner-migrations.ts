@@ -4,7 +4,7 @@ import { basename, extname, join, resolve } from 'node:path'
 import { Client } from 'pg'
 import { Migration, Migrator } from '@mikro-orm/migrations'
 import { MikroORM } from '@mikro-orm/postgresql'
-import { createOrm, databaseOf, sql, type Database } from './orm/index.js'
+import { createOrm, databaseOf, ormContextName, sql, type Database } from './orm/index.js'
 import type { MigrationStatus } from 'aonida/database'
 
 const historyTable = 'mikro_orm_migrations'
@@ -58,7 +58,8 @@ function ownerBoundarySql(schema: string): string {
   const external = `left(n.nspname,3) <> 'pg_' AND n.nspname <> 'information_schema' AND n.nspname <> '${owner}'`
   return `
     WITH objects(kind, identity, definition) AS (
-      SELECT 'schema', n.nspname, n.nspowner::regrole::text || ':' || coalesce(n.nspacl::text,'') FROM pg_namespace n WHERE ${external}
+      -- Start the UNION with text. PostgreSQL's name type truncates qualified identities to 63 bytes.
+      SELECT 'schema', n.nspname::text, n.nspowner::regrole::text || ':' || coalesce(n.nspacl::text,'') FROM pg_namespace n WHERE ${external}
       UNION ALL SELECT 'relation', n.nspname || '.' || c.relname,
         c.relkind::text || ':' || c.relowner::regrole::text || ':' || coalesce(c.relacl::text,'')
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND c.relkind IN ('r','p','v','m','f','S')
@@ -98,7 +99,7 @@ function ownerBoundarySql(schema: string): string {
       UNION ALL SELECT 'default_privilege', coalesce(n.nspname || '.','') || r.rolname || ':' || d.defaclobjtype::text, coalesce(d.defaclacl::text,'')
         FROM pg_default_acl d JOIN pg_roles r ON r.oid=d.defaclrole LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
     )
-    SELECT coalesce(jsonb_agg(jsonb_build_array(kind,identity,definition) ORDER BY kind,identity),'[]'::jsonb)::text AS snapshot FROM objects
+    SELECT coalesce(jsonb_agg(jsonb_build_array(kind,identity,definition) ORDER BY kind COLLATE "C", identity COLLATE "C", definition COLLATE "C"),'[]'::jsonb)::text AS snapshot FROM objects
   `
 }
 
@@ -217,6 +218,7 @@ async function checkedHistory(client: Client, schema: string, entries: readonly 
 
 async function ownerOrm(options: OwnerMigrationOptions, schema: string, entries: readonly OwnerMigration[]): Promise<MikroORM> {
   return MikroORM.init({
+    contextName: ormContextName(),
     clientUrl: options.url, entities: [], discovery: { warnWhenNoEntities: false }, pool: { min: 0, max: 2 },
     extensions: [Migrator], migrations: {
       schema, tableName: historyTable,

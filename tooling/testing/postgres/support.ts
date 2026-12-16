@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -101,13 +101,22 @@ export async function withDatabase<T>(run: (url: string, sql: TestSQL) => Promis
 interface JournalEntry { idx: number; version: string; when: number; tag: string; breakpoints: boolean }
 
 /** A copy of the migration folder that can be truncated or extended without touching the real one. */
-export async function migrationFolder(prefix?: number, withOrm = false): Promise<{ folder: string; entries: JournalEntry[]; dispose(): Promise<void> }> {
+export async function migrationFolder(prefix?: number, withOrm = false, through?: string): Promise<{ folder: string; entries: JournalEntry[]; dispose(): Promise<void> }> {
   const folder = await mkdtemp(join(tmpdir(), 'aonida-migrations-'))
   await cp(playgroundMigrations, folder, { recursive: true })
   const nodeModules = join(folder, 'node_modules')
   await mkdir(nodeModules)
   await symlink(resolve(aonidaRepositoryRoot, 'packages/aonida/node_modules/@mikro-orm'), join(nodeModules, '@mikro-orm'), 'dir')
   if (withOrm) {
+    // Historical transition fixtures must not pick up a later generated Playground cutover.
+    if (through) {
+      const orm = join(folder, 'orm')
+      const files = await readdir(orm)
+      if (!files.includes(through + '.ts')) throw new Error('Missing fixture migration ' + through)
+      for (const file of files) {
+        if (file.endsWith('.ts') && file.slice(0, -3) > through) await rm(join(orm, file))
+      }
+    }
     // Public migration entrypoints are imported from the copied temporary folder;
     // reproduce the workspace package resolution a real consumer migration receives.
     const packages = join(nodeModules, '@aonida')

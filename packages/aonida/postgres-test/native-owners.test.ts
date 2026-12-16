@@ -8,7 +8,7 @@ import { nativeBaseline } from '../src/database/postgres/native-owners.js'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 test('adopts populated native tables in place and rolls back a failed transition with its histories', async () => {
-  const fixture = await migrationFolder(undefined, true)
+  const fixture = await migrationFolder(undefined, true, nativeBaseline)
   const { folder } = fixture
   const last = join(folder, 'orm', nativeBaseline + '.ts')
   try {

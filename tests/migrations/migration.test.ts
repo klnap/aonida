@@ -8,6 +8,7 @@ import { createApp } from '../../packages/aonida/src/application/instance.js'
 import { compilePostgresSchema } from '../../packages/aonida/src/database/postgres/schema.js'
 import { diffSchema, migrate, readMigrationStatus } from '../../packages/aonida/src/database/postgres/migrations.js'
 import { migrationOwnerSchema, migrateOwner, ownerMigrationStatus, rollbackOwnerMigration } from '../../packages/aonida/src/database/postgres/owner-migrations.js'
+import { nativeBaseline } from '../../packages/aonida/src/database/postgres/native-owners.js'
 import { createOrm, databaseOf } from '../../packages/aonida/src/database/postgres/orm/index.js'
 import { aonidaRepositoryRoot, applyLegacy, fingerprint, migrationFolder, withDatabase } from '../../tooling/testing/postgres/support.js'
 
@@ -139,8 +140,8 @@ describe('migration adoption', () => {
   }, 180_000)
 
   test('recovers one explicitly named immutable migration missing behind later history', async () => {
-    const old = await migrationFolder(undefined, true)
-    const current = await migrationFolder(undefined, true)
+    const old = await migrationFolder(undefined, true, nativeBaseline)
+    const current = await migrationFolder(undefined, true, nativeBaseline)
     const recoveryName = 'Migration20261207005505_missing_revision_locale_indexes'
     const recoveryFile = join(current.folder, 'orm', `${recoveryName}.ts`)
     try {
@@ -248,6 +249,54 @@ describe('migration adoption', () => {
 })
 
 describe('independent migration owners', () => {
+  test('an unchanged external catalog survives different snapshot query plans', async () => {
+    const fixture = await migrationFolder()
+    const folder = join(fixture.folder, 'owner')
+    try {
+      await mkdir(join(folder, 'orm'), { recursive: true })
+      await writeFile(join(folder, 'orm', 'Migration20261212000000_local.ts'), `
+        import { Migration } from '@mikro-orm/migrations'
+        export class Local extends Migration {
+          override up() {
+            this.addSql("SET LOCAL work_mem = '64kB'")
+            this.addSql('SET LOCAL enable_hashjoin = off')
+            this.addSql('CREATE TABLE records (id integer PRIMARY KEY)')
+          }
+        }`)
+      await withDatabase(async url => {
+        await migrate({ url, folder: join(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations') })
+        const options = { url, owner: 'module:redirects', folder }
+        expect((await migrateOwner(options)).applied).toEqual(['Migration20261212000000_local'])
+        expect(await ownerMigrationStatus(options)).toMatchObject({ state: 'up-to-date', applied: 1 })
+      })
+    } finally { await fixture.dispose() }
+  }, 30_000)
+
+  test('owner checks retain the entire qualified name of external columns', async () => {
+    const fixture = await migrationFolder()
+    const folder = join(fixture.folder, 'owner')
+    const schema = migrationOwnerSchema('module:other')
+    try {
+      await mkdir(join(folder, 'orm'), { recursive: true })
+      await writeFile(join(folder, 'orm', 'Migration20261212000000_rename.ts'), `
+        import { Migration } from '@mikro-orm/migrations'
+        export class Rename extends Migration {
+          override up() {
+            this.addSql('ALTER TABLE "${schema}".records RENAME COLUMN title TO label')
+          }
+        }`)
+      await withDatabase(async (url, sql) => {
+        await sql.unsafe(`CREATE SCHEMA "${schema}"`)
+        await sql.unsafe(`CREATE TABLE "${schema}".records (title text)`)
+        const options = { url, owner: 'module:editorial', folder }
+        await expect(migrateOwner(options)).rejects.toThrow('OWNER_SCHEMA_BOUNDARY_VIOLATION')
+        expect(await sql.unsafe('SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2',
+          [schema, 'records'])).toEqual([{ column_name: 'title' }])
+        expect(await ownerMigrationStatus(options)).toMatchObject({ state: 'pending', applied: 0 })
+      })
+    } finally { await fixture.dispose() }
+  }, 30_000)
+
   test('isolates histories and schema changes, guards cross-owner DDL, and supports latest reversible rollback', async () => {
     const fixture = await migrationFolder()
     const alpha = join(fixture.folder, 'owners', 'alpha')

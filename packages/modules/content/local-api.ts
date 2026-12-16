@@ -464,7 +464,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }
     if (hasMedia) {
       if (!db.media) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter does not support transactional media references.')
-      await db.media.lockIndex()
+      // Ordinary edits replace only their own usage rows under the source lock.
+      // Keep asset lifecycle, deletion and rebuilds exclusive on the same key.
+      const edit = !model.upload && (action === 'content.update' || action === 'content.autosave')
+      await db.media.lockIndex(edit ? 'edit' : undefined)
     }
     const operationId = input.context?.operationId ?? createOperationId()
     const context = { ...input.context, operationId, correlationId: input.context?.correlationId ?? operationId }

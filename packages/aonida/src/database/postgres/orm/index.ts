@@ -23,6 +23,12 @@ export function databaseOf(em: EntityManager): Database {
   }
 }
 
+// MikroORM resolves ambient transactions by name. Even two pools on the
+// same URL must never inherit one another's transaction or savepoints.
+export function ormContextName(): string {
+  return `aonida-${crypto.randomUUID()}`
+}
+
 export interface OrmOptions {
   readonly url: string
   readonly maxConnections?: number
@@ -35,6 +41,7 @@ export interface OrmOptions {
  */
 export function createOrm(options: OrmOptions): Promise<MikroORM> {
   return MikroORM.init({
+    contextName: ormContextName(),
     clientUrl: options.url,
     entities: [],
     discovery: { warnWhenNoEntities: false },

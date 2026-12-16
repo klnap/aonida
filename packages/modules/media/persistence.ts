@@ -46,7 +46,8 @@ export interface DatabaseMediaOperations {
   listCatalog(input: MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<MediaCatalogPage>
   listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<MediaUsagePage>
   invalidateIndex(): Promise<void>
-  lockIndex(): Promise<void>
+  /** Only source document edits may share the index lock. Maintenance and deletion require exclusivity. */
+  lockIndex(mode?: 'edit'): Promise<void>
   syncDocument(input: DocumentReference): Promise<void>
   rebuildIndex(): Promise<number>
   checkDeletion(input: DocumentReference): Promise<void>

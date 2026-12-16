@@ -69,8 +69,10 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       await operations.lockIndex()
       await db.execute(sql`DELETE FROM aonida_media.media_index_state WHERE id = 'references'`)
     },
-    async lockIndex() {
-      await db.execute(sql`SELECT pg_advisory_xact_lock(741129, 9)`)
+    async lockIndex(mode) {
+      await db.execute(mode === 'edit'
+        ? sql`SELECT pg_advisory_xact_lock_shared(741129, 9)`
+        : sql`SELECT pg_advisory_xact_lock(741129, 9)`)
       await db.execute(sql`DELETE FROM aonida_media.media_index_state WHERE id = 'references' AND schema <> ${fingerprint}`)
     },
     async syncDocument(input) {

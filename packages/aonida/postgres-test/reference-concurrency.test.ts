@@ -5,6 +5,7 @@ import { postgres } from '../src/database/postgres/index.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
 import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { defineModel, media, text } from '../src/models/declarations.js'
 import { createDocumentId } from '../src/models/identity.js'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -80,24 +81,72 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
       const runtime = await createAppServices({ models: versionedModels, database: postgres({ url, maxConnections: 8 }) })
       try {
         const created = await runtime.api.create({ model: 'versioned_records', data: { title: 'Original' } })
+        const version = created.version
+        if (version === undefined) throw new Error('Missing working version')
         let signalReady!: () => void
         let allowCommit!: () => void
         const ready = new Promise<void>(resolve => { signalReady = resolve })
         const hold = new Promise<void>(resolve => { allowCommit = resolve })
         const firstWrite = runtime.api.transaction(async transaction => {
-          await transaction.update({ model: 'versioned_records', id: created.id, expectedVersion: created.version, data: { title: 'First' } })
+          await transaction.update({ model: 'versioned_records', id: created.id, expectedVersion: version, data: { title: 'First' } })
           signalReady()
           await hold
         })
         await ready
-        await expect(runtime.api.update({ model: 'versioned_records', id: created.id, expectedVersion: created.version, data: { title: 'Second' } }))
+        await expect(runtime.api.update({ model: 'versioned_records', id: created.id, expectedVersion: version, data: { title: 'Second' } }))
           .rejects.toMatchObject({ code: 'REFERENCE_BUSY' })
         allowCommit()
         await firstWrite
-        await expect(runtime.api.update({ model: 'versioned_records', id: created.id, expectedVersion: created.version, data: { title: 'Stale' } }))
+        await expect(runtime.api.update({ model: 'versioned_records', id: created.id, expectedVersion: version, data: { title: 'Stale' } }))
           .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
         await expect(runtime.api.findById({ model: 'versioned_records', id: created.id })).resolves.toMatchObject({ title: 'First' })
       } finally { await runtime.close() }
+    })
+  }, 60_000)
+
+  test('independent edits can share a target and Media while a competing source edit is rejected', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const asset = defineModel({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } })
+      const story = defineModel({ name: 'story', localization: 'none', fields: { title: text(), cover: media() } })
+      const config = { models: [...models, asset, story], database: postgres({ url, maxConnections: 4 }) }
+      const schema = compilePostgresSchema(compileAppSchema(config))
+      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+      try { await orm.schema.create() } finally { await orm.close() }
+      const app = await createAppServices(config)
+      const peer = await createAppServices({ ...config, database: postgres({ url, maxConnections: 4 }) })
+      try {
+        const assetId = 'asset_01m9qxh9chen8t6p536wzprsvs'
+        await sql`INSERT INTO asset (id) VALUES (${assetId})`
+        await sql`INSERT INTO aonida_media.media (model,id,storage,object_key,state,kind,created_at)
+          VALUES ('asset',${assetId},'original','image.jpg','ready','image',now())`
+        const cover = { model: 'asset', assetId }
+        const target = await app.api.create({ model: 'reference_targets', data: { title: 'Target' } })
+        const source = () => app.api.create({ model: 'reference_sources', data: { title: 'Before' } })
+        const first = await source()
+        const second = await source()
+        const createStory = () => app.api.create({ model: 'story', data: { title: 'Before' } })
+        const left = await createStory()
+        const right = await createStory()
+        const assign = { model: 'reference_sources', data: { target: target.id } }
+        const attach = { model: 'story', data: { cover } }
+        await app.api.transaction(async tx => {
+          await tx.update({ ...assign, id: first.id })
+          await tx.update({ ...attach, id: left.id })
+          expect(await sql`SELECT pg_try_advisory_xact_lock(741129, 9) AS maintenance`).toEqual([{ maintenance: false }])
+          await peer.api.update({ ...assign, id: second.id })
+          await peer.api.update({ ...attach, id: right.id })
+          await expect(peer.api.update({ model: 'story', id: left.id, data: { title: 'Rejected' } }))
+            .rejects.toMatchObject({ code: 'REFERENCE_BUSY' })
+        })
+        expect(await sql`SELECT pg_try_advisory_xact_lock(741129, 9) AS maintenance`).toEqual([{ maintenance: true }])
+        expect(await peer.api.findById({ model: 'story', id: left.id })).toMatchObject({ title: 'Before', cover })
+        await peer.api.update({ model: 'story', id: left.id, data: { title: 'Reviewed' } })
+        expect(await sql`SELECT count(*)::int AS n FROM aonida_content.content_reference_index
+          WHERE target_id=${target.id} AND source_model='reference_sources'`).toEqual([{ n: 2 }])
+        expect(await sql`SELECT count(*)::int AS n FROM aonida_media.media_reference
+          WHERE asset_id=${assetId} AND owner_model='story'`).toEqual([{ n: 2 }])
+      } finally { await peer.close(); await app.close() }
     })
   }, 60_000)
 
@@ -150,6 +199,16 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
         const source = await runtime.api.create({ model: 'published_sources', locale: 'en', data: { title: 'Source', target: target.id } })
         const targetVersion = (await runtime.api.getLifecycleMetadata({ model: 'published_targets', ids: [target.id] }))[0]!.version
         const publishedTarget = await runtime.api.publish({ model: 'published_targets', id: target.id, locale: 'en', expectedVersion: targetVersion })
+        if (source.version === undefined || publishedTarget.version === undefined) throw new Error('Missing publication version')
+        const edit = { model: 'published_sources', id: source.id, locale: 'en', expectedVersion: source.version }
+        const peer = await createAppServices({ models: publishingModels, database: postgres({ url }) })
+        try {
+          await runtime.api.transaction(async tx => {
+            await tx.update({ ...edit, data: { title: 'Edited' } })
+            await expect(peer.api.publish(edit)).rejects.toMatchObject({ code: 'REFERENCE_BUSY' })
+          })
+          await expect(peer.api.publish(edit)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+        } finally { await peer.close() }
         const sourceVersion = (await runtime.api.getLifecycleMetadata({ model: 'published_sources', ids: [source.id] }))[0]!.version
 
         let signalReady!: () => void
@@ -166,6 +225,8 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
           .rejects.toMatchObject({ code: 'REFERENCE_BUSY' })
         allowCommit()
         await publication
+        expect(await runtime.api.findById({ model: 'published_sources', id: source.id, locale: 'en', stage: 'published' }))
+          .toMatchObject({ title: 'Edited', target: target.id })
         await expect(runtime.api.unpublish({ model: 'published_targets', id: target.id, locale: 'en', expectedVersion: publishedTarget.version }))
           .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         await expect(runtime.api.findById({ model: 'published_targets', id: target.id, locale: 'en', stage: 'published' })).resolves.toMatchObject({ title: 'Target' })
