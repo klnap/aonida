@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Stage 15.3 · Engineering tooling and quality · partial qualification
+
+[Reproduction matrix](quality-gates.md#stage-153-maintainer-checks) · [Engineering evidence](architecture/engineering-hardening.md#stage-153-follow-up)
+
+Repaired the Management schemas, coverage paths, installed dependency graph and instruction discovery. Added private qualification for editor behavior, packed installs, migration SQL, mutation detection and browser accessibility. Fixed concurrent CLI downloads and inaccessible sidebar landmarks. The repository-wide coverage goals, complete compatibility matrix, broad mutation qualification and remaining browser journeys are outstanding. Keep all twelve decisions open (S2, S3, S5, S7, S13, S14, R5, R9, P4, L2, L3, L4). Feature freeze remains active, production Remote MCP is disabled and public release is blocked. Stage 16 has not started.
+
 ## Stage 15.2 · Engineering excellence and security hardening · 2026-12-16
 
 [Engineering evidence](architecture/engineering-hardening.md) · [Security reconciliation](architecture/security-assurance.md#stage-152--control-reconciliation) · [Open decisions](architecture/outstanding-qualification.md#stage-152--review-of-the-twelve-outstanding-decisions)
