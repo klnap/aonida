@@ -154,3 +154,30 @@ test('Media catalog, upload, deletion and reverse usage enforce separate grants'
   expect(decide('getMediaUsage')).toBe(true)
   expect(authorizeMediaAccess([asset, { ...models[1]!, access: { read: false } }], actor, 'getMediaUsage', 'asset').allowed).toBe(false)
 })
+
+test('scoped Management requests enforce field, locale and publication bounds before dispatch', async () => {
+  const article = { ...model('article', ['title', 'note'].map(name => field(name, 'text', { localized: true }))),
+    publishing: true, localization: 'field' as const }
+  const policy = createManagementPolicy({
+    schema: { models: [article] },
+    project: { get: async () => { throw new Error('Unexpected locale lookup') } },
+    translation: { eligibleFields: () => [] },
+    ordering: { sources: async () => { throw new Error('Unexpected ordering lookup') } },
+  }, async request => request.json(), value => JSON.parse(value), async () => undefined)
+  const actor = { type: 'machine', kind: 'secret', id: 'key:editor', name: 'Editor', access: {
+    permissions: ['documents:read', 'documents:write'], models: ['article'], locales: ['pl'],
+    fields: [{ model: 'article', fields: [{ path: 'title', read: true, write: true }] }],
+  } } as const
+  const path = 'http://localhost/api/admin/management/v1/models/article/documents'
+  const list = async (query: string) => (await policy.authorizeRestricted(new Request(path + '?locale=pl&' + query), 'GET', actor)).allowed
+  expect(await list('stage=published&fields=title&sort=title')).toBe(true)
+  expect(await list('fields=title')).toBe(false)
+  for (const extra of ['fields=title,note', 'sort=-note', 'where=' + encodeURIComponent(JSON.stringify({ note: 'hidden' }))])
+    expect(await list('stage=published&' + extra)).toBe(false)
+  const edit = async (patch: object) => (await policy.authorizeRestricted(new Request(path + '/doc', {
+    method: 'PATCH', body: JSON.stringify({ locale: 'pl', scope: 'localized', data: { title: 'New' }, ...patch }),
+  }), 'PATCH', actor)).allowed
+  expect(await edit({})).toBe(true)
+  for (const patch of [{ locale: 'en' }, { scope: 'shared' }, { data: { title: 'New', note: 'private' } }, { data: null }])
+    expect(await edit(patch)).toBe(false)
+})
