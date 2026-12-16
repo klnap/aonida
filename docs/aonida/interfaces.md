@@ -9,13 +9,17 @@ import { createClient } from '@aonida/sdk'
 import type { ContentSchema } from './content.generated.js'
 
 const client = createClient<ContentSchema>({
-  url: process.env.AONIDA_CONTENT_URL!,
+  url: 'http://127.0.0.1:4321',
   locale: 'en',
 })
 const articles = await client.find({ model: 'article', select: { title: true } })
 ```
 
-The SDK maps the public Content API contract and runs independently of the server framework and PostgreSQL.
+Copy the generated type file to the frontend or share it through a types package. Replace the example URL with your server origin. Use your own public configuration in a browser. The SDK supplies the query path and runs independently of the server framework and PostgreSQL.
+
+Use a client-wide locale only if every query supports it. For mixed projects omit the default and pass `locale` on localized queries. A model with `localization: 'none'` rejects an explicit locale with `INVALID_LOCALE`.
+
+The Local API returns `docs` and accepts top-level `page` and `limit`. The SDK returns `items` and uses `pagination: { mode: 'page', page: 2, limit: 10 }`. Public selection, filtering and sorting are separate grants. Inspect the generated field metadata after changing a grant. For example, `integer()` is selectable but has no public range filter or sort. For a new catalogue requiring both, the declaration `number({ min: 0, precision: 0, content: { public: true, filter: ['gte', 'lte'], sort: true } })` supports `where: { price: { gte: 600 } }, sort: '-price'` on a public product model. Review numeric storage and validation needs before choosing a field. Changing existing storage requires migration review.
 
 Use `client.single({ model: 'homepage' })` for a single model. Content requests identify their target with `model` and single reads use `operation: 'single'`. Regenerate SDK types and update saved query source using the former collection or singleton keys before reuse. Management MCP exposes `aonida_get_single` and `aonida_save_single`.
 

@@ -3,34 +3,28 @@
 Import test utilities from the dedicated `aonida/testing` subpath. The normal `aonida` entrypoint does not export them.
 
 ```ts
-import { defineOperation } from 'aonida'
+import assert from 'node:assert/strict'
 import { createTestApp, createTestDatabase } from 'aonida/testing'
-import { z } from 'zod'
+import config from './app.config.js'
 
 const database = await createTestDatabase({
   adminUrl: process.env.TEST_DATABASE_ADMIN_URL!,
   migrations: new URL('./migrations', import.meta.url).pathname,
 })
-const app = await createTestApp({ ...config, database: { ...config.database, url: database.url } })
 try {
-  const operation = defineOperation({
-    name: 'example.read',
-    input: z.object({ id: z.string() }),
-    access: { permission: 'documents:read' },
-    run: async ({ input, ctx }) => ctx.documents.findById({ model: 'article', id: input.id }),
-  })
-
-  // Use a request authenticated through the ordinary Better Auth boundary.
-  const result = await app.as(authenticatedRequest, operation, { id: 'article-1' })
-  await app.jobs.enqueue('example.reindex', { id: 'article-1' })
-  console.log(app.fake.queue.calls.all)
+  const app = await createTestApp({ ...config, database: { ...config.database, url: database.url } })
+  try {
+    assert.equal(app.fake.events.calls.all.length, 0)
+    // Use app.as(authenticatedRequest, operation, input) for a registered Operation.
+  } finally {
+    await app.cleanup()
+  }
 } finally {
-  await app.cleanup()
   await database.dispose()
 }
 ```
 
-`createTestApp()` uses the normal application composition and close lifecycle. `createTestDatabase()` creates a uniquely named database using the explicit PostgreSQL admin URL, applies the supplied application migration directory, and returns an idempotent disposer that can drop only that generated database. The admin role needs `CREATEDB` and permission to drop the created database. Close every test app before disposing its database. It deliberately does not provide an in-memory database substitute. Each app instance owns its fake captures, object map, event listeners, database clients, and cleanup. Tests using an existing database URL remain responsible for choosing an isolated database and applying migrations; `createTestApp()` never runs or drops migrations itself.
+`createTestApp()` uses the normal application composition and close lifecycle. `createTestDatabase()` creates a uniquely named database using the explicit PostgreSQL admin URL, applies the supplied application migration directory, and returns an idempotent disposer that can drop only that generated database. This example assumes application-owned migrations. Apply separately registered owner histories through the project CLI before using those modules in a test. The admin role needs `CREATEDB` and permission to drop the created database. Close every test app before disposing its database. It deliberately does not provide an in-memory database substitute. Each app instance owns its fake captures, object map, event listeners, database clients, and cleanup. Tests using an existing database URL remain responsible for choosing an isolated database and applying migrations; `createTestApp()` never runs or drops migrations itself.
 
 Maintainer PostgreSQL suites normally use the labeled Playground container. To use a separate local disposable cluster, set `AONIDA_TEST_POSTGRES_ADMIN_URL` to a loopback PostgreSQL URL whose database is `postgres` or `template1`. The harness creates a UUID-named database for each test and drops only that generated database. It rejects remote hosts and URLs with query options. Never point it at an application database.
 
