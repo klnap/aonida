@@ -1,6 +1,7 @@
 import { createWriteStream } from 'node:fs'
 import { openAsBlob } from 'node:fs'
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { link, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import * as p from '@clack/prompts'
@@ -316,15 +317,18 @@ async function downloadMedia(c: Context): Promise<unknown> {
   const force = c.options.get('force') === true
   if (!force && await stat(out).then(() => true, () => false)) usage('The output file exists. Use --force to replace it.')
   const response = await exchange(c.target, 'GET', `${api}/media/${segment(c.args[0]!)}/${segment(c.args[1]!)}/file?download=1`, {}, { binary: true, timeoutMs: transferTimeoutMs }) as Response
-  const length = Number(response.headers.get('content-length') ?? NaN)
+  const declared = response.headers.get('content-length')
+  const length = declared && /^[0-9]+$/.test(declared) ? Number(declared) : NaN
   if (!response.body || !Number.isSafeInteger(length) || length > maxDownloadBytes) {
     await response.body?.cancel().catch(() => undefined)
     throw new CLIError('The file has no safe declared size or exceeds the 1 GiB download limit.', 'INVALID_RESPONSE', 3, 'not_applicable', response.status)
   }
-  // Write to a sibling temporary file so an interrupted transfer never leaves a truncated target.
-  const partial = `${out}.part`
+  // Only remove files in a private directory created for this transfer.
+  let directory: string | undefined
   let received = 0
   try {
+    directory = await mkdtemp(join(dirname(out), '.aonida-download-'))
+    const partial = join(directory, 'content')
     await pipeline(Readable.fromWeb(response.body as never), async function* (source: AsyncIterable<Uint8Array>) {
       for await (const chunk of source) {
         received += chunk.byteLength
@@ -333,10 +337,15 @@ async function downloadMedia(c: Context): Promise<unknown> {
       }
     }, createWriteStream(partial, { flags: 'wx' }))
     if (received !== length) throw new Error('response ended early')
-    await rename(partial, out)
+    // The initial stat is only a fast rejection. Publish without replacing a concurrent writer.
+    if (force) await rename(partial, out)
+    else await link(partial, out)
   } catch (error) {
-    await rm(partial, { force: true })
+    await response.body.cancel().catch(() => undefined)
+    if (!force && error instanceof Error && 'code' in error && error.code === 'EEXIST') usage('The output file exists. Use --force to replace it.')
     throw new CLIError(`The download failed: ${safeMessage(error)}`, 'TRANSPORT_ERROR', 3, 'not_applicable')
+  } finally {
+    if (directory) await rm(directory, { recursive: true, force: true })
   }
   return { file: out, bytes: received, contentType: response.headers.get('content-type') }
 }

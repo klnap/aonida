@@ -12020,6 +12020,149 @@
         ],
         "additionalProperties": false
       },
+      "AccountProfileResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "profile": {
+            "type": "object",
+            "properties": {
+              "userId": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "firstName": {
+                "type": "string"
+              },
+              "lastName": {
+                "type": "string"
+              },
+              "profile": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "userId",
+              "email",
+              "name",
+              "firstName",
+              "lastName",
+              "profile",
+              "version"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "contractVersion",
+          "profile"
+        ],
+        "additionalProperties": false
+      },
+      "AccessRoleTeamsResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessTeam"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "teams",
+          "total",
+          "page",
+          "limit"
+        ],
+        "additionalProperties": false
+      },
+      "AccessTeamRolesResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessRole"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "teamId",
+          "roles"
+        ],
+        "additionalProperties": false
+      },
+      "AccessTeamRolesChangeResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "updated": {
+            "const": true
+          }
+        },
+        "required": [
+          "contractVersion",
+          "teamId",
+          "updated"
+        ],
+        "additionalProperties": false
+      },
+      "AccessAssignableTeamRolesResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessRole"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "roles"
+        ],
+        "additionalProperties": false
+      },
       "AccessRoleListResponse": {
         "type": "object",
         "properties": {

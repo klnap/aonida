@@ -32,6 +32,13 @@ requireAcyclicPackages()
 module.exports = {
   forbidden: [
     {
+      name: 'production-not-test-support',
+      comment: 'Move reusable code to a production module. Test fixtures and harnesses must stay outside the distribution.',
+      severity: 'error',
+      from: { path: '^packages/', pathNot: '(?:^|/)(?:test|tests|postgres-test)/|\\.(?:test|spec|type-test)\\.' },
+      to: { path: '^(?:tooling/testing/|packages/.*(?:/(?:test|tests|postgres-test)/|\\.(?:test|spec|type-test)\\.))' },
+    },
+    {
       name: 'dashboard-no-server-environment',
       severity: 'error',
       from: { path: '^(packages/(?:aonida/src/dashboard/|modules/[^/]+/dashboard/)|(?:apps/|starters/|examples/)[^/]+/(?:src/)?dashboard/)' },

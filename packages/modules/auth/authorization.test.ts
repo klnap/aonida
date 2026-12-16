@@ -109,3 +109,16 @@ test('scoped secrets and delegated clients need independent model, locale and dr
     expect(authorizeAccess(elevated, undefined, target).allowed).toBe(false)
   }
 })
+
+test('only legacy unscoped secret keys retain implicit working reads and denials name the missing permission', () => {
+  const operation = { permission: 'documents:read', draft: true } as const
+  const access = { permissions: ['documents:read'], models: '*', locales: '*' } as const
+  const legacy = { type: 'machine', id: 'key:reader', kind: 'secret', name: 'Reader', access } as const
+  expect(authorizeAccess(legacy, operation, {stage:'draft'})).toEqual({allowed:true})
+  for (const actor of [delegated, { ...legacy, kind: 'publishable' as const }, { ...legacy, access: {...access,fields:[]} }]) {
+    expect(authorizeAccess(actor, operation, {stage:'draft'})).toMatchObject({allowed:false,reason:expect.stringContaining('content:draft')})
+  }
+  expect(authorizeAccess(legacy,{...operation,additionalPermissions:['revisions:read']},{})).toMatchObject({
+    allowed:false,reason:expect.stringContaining('revisions:read'),
+  })
+})

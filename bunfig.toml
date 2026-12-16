@@ -1,0 +1,3 @@
+[install]
+# Applies to new workspace resolutions. Urgent reviewed fixes can use --minimum-release-age=0.
+minimumReleaseAge = 259200

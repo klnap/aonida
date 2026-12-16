@@ -5,12 +5,7 @@ import { cpSync, readdirSync, existsSync, readFileSync, mkdirSync, symlinkSync }
 import { dirname, join, relative, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 
-const buildOnly = new Set([
-  '@base-ui/react', '@medusajs/icons', '@medusajs/ui-preset', '@tailwindcss/vite',
-  '@visulima/vite-overlay', '@vitejs/plugin-react', 'cmdk', 'codemirror', 'media-chrome',
-  'react-aria-components', 'react-hook-form', 'react-markdown', 'sonner', 'tailwind-variants',
-  'tailwindcss', 'vite',
-])
+import { excludedFromRuntime } from './runtime-policy.mjs'
 const root = resolve('node_modules')
 const visited = new Set()
 function visit(file) {
@@ -20,7 +15,7 @@ function visit(file) {
   const from = createRequire(file)
   for (const name of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies })) {
     if ((pkg.name === 'aonida' || file === resolve('package.json')) &&
-        (buildOnly.has(name) || name.startsWith('@codemirror/') || name.startsWith('@tanstack/'))) continue
+        excludedFromRuntime(name)) continue
     const manifest = from.resolve.paths(name + '/package.json')?.map(dir => join(dir, name, 'package.json'))
       .find(path => path.startsWith(root + '/') && existsSync(path))
     if (manifest) visit(manifest)

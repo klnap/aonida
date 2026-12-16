@@ -954,7 +954,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
     mobileLabel={settings ? t('settings.navigation') : t('navigation.primary')} mobileDescription={settings ? t('settings.navigationDescription') : t('navigation.navigationDescription')}
     onMobileOpenChangeComplete={onMobileOpenChangeComplete}>
     {settings ? <>
-      <SidebarHeader className="shrink-0 gap-3 p-3 pb-0">
+      <SidebarHeader role="region" aria-label={t('settings.returnToWorkspace')} className="shrink-0 gap-3 p-3 pb-0">
         <SidebarMenuButton className="cursor-pointer gap-2.5 text-base leading-6"
           render={<a href={settings.href} aria-label={t('settings.returnToWorkspace')}
             onClick={event => navigateOnPlainClick(event, settings.back)} />}>
@@ -973,7 +973,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
         </ScrollArea>
       </SidebarContent>
     </> : <>
-      <SidebarHeader className="shrink-0 gap-3 p-3 pb-0 group-data-[collapsible=icon]:gap-2 group-data-[collapsible=icon]:px-2">
+      <SidebarHeader role="region" aria-label={branding.name} className="shrink-0 gap-3 p-3 pb-0 group-data-[collapsible=icon]:gap-2 group-data-[collapsible=icon]:px-2">
         <Link to={dashboardRoutes.home} aria-label={branding.name}
           className="flex min-h-12 w-full min-w-0 items-center rounded-md text-ui-fg-base outline-hidden focus-visible:ring-3 focus-visible:ring-ui-border-interactive group-data-[collapsible=icon]:min-h-8 group-data-[collapsible=icon]:justify-center">
           <span className="flex w-full min-w-0 items-center overflow-hidden group-data-[collapsible=icon]:hidden [&>[data-slot=dashboard-wordmark]]:block [&>[data-slot=dashboard-wordmark]]:h-auto [&>[data-slot=dashboard-wordmark]]:w-full [&>[data-slot=dashboard-wordmark]]:max-w-40 [&_svg:not([data-slot=dashboard-wordmark])]:h-6 [&_svg:not([data-slot=dashboard-wordmark])]:w-auto [&_img]:h-6 [&_img]:w-auto">{branding.logo}</span>
