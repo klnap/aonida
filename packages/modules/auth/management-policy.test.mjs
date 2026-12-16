@@ -356,3 +356,130 @@ test('cross-model access matches grants by model even with heterogeneous fields 
     allowed: true,
   })
 })
+
+test('human releases require the intersection of full model visibility, editorial writes and publication authority', async () => {
+  const permissions = ['documents:read', 'documents:write', 'model.post:read', ...publish]
+  const editor = (permissions) => ({
+    type: 'user',
+    id: 'user:editor',
+    permissions,
+    superAdmin: false,
+  })
+  const path = '/content-releases'
+  expect(await role('GET', path, permissions)).toBe(true)
+  for (const required of permissions)
+    expect(
+      await role(
+        'GET',
+        path,
+        permissions.filter((grant) => grant !== required),
+      ),
+      required,
+    ).toBe(false)
+  expect(policy.releaseScope(editor(permissions))).toEqual([
+    { model: 'post', operation: 'publish', revisions: false },
+  ])
+  const extended = [
+    ...permissions,
+    'publication:unpublish',
+    'model.post:unpublish',
+    'revisions:restore',
+    'model.home:publish',
+  ]
+  expect(policy.releaseScope(editor(extended))).toEqual([
+    { model: 'post', operation: 'publish', revisions: true },
+    { model: 'post', operation: 'unpublish', revisions: true },
+  ])
+  const guarded = createManagementPolicy(
+    { schema: { models: [{ ...model, access: { read: () => true } }] } },
+    async () => ({}),
+    JSON.parse,
+    async () => undefined,
+  )
+  expect(guarded.releaseScope(editor(extended))).toEqual([])
+})
+
+test('schedule lookup uses the stored model even if the request supplies another collection', async () => {
+  const scoped = createManagementPolicy(
+    { schema: { models } },
+    async () => ({}),
+    JSON.parse,
+    async (id) => (id === 'known' ? 'post' : undefined),
+  )
+  const check = async (id, permissions) =>
+    (
+      await scoped.authorizeRoleManagement(
+        request('GET', '/publication-schedules/' + id + '?model=home'),
+        'GET',
+        { type: 'user', id: 'user:editor', permissions, superAdmin: false },
+      )
+    ).allowed
+  const permissions = [
+    'publication:schedule-manage',
+    'documents:read',
+    ...read,
+    'field.post.title:write',
+  ]
+  expect(await check('known', permissions)).toBe(true)
+  expect(await check('missing', permissions)).toBe(false)
+  expect(
+    await check('known', [
+      'publication:schedule-manage',
+      'documents:read',
+      ...home,
+      'field.home.title:write',
+    ]),
+  ).toBe(false)
+  expect(await role('GET', '/publication-schedules', permissions)).toBe(false)
+})
+
+test('Trash previews require every title field and reject singleton and upload collections', async () => {
+  const grants = ['trash:read', ...read]
+  expect(await role('GET', '/trash?model=post', grants)).toBe(true)
+  for (const permission of grants)
+    expect(
+      await role(
+        'GET',
+        '/trash?model=post',
+        grants.filter((value) => value !== permission),
+      ),
+    ).toBe(false)
+  for (const name of ['home', 'photo', 'unknown'])
+    expect(
+      await role('GET', '/trash?model=' + name, [
+        'trash:read',
+        'model.' + name + ':read',
+        'field.' + name + '.title:read',
+      ]),
+    ).toBe(false)
+})
+
+test('bulk asset deletion checks every identity before allowing the batch', async () => {
+  const grants = ['media:delete', 'model.photo:delete']
+  const photo = { model: 'photo', id: 'one' }
+  async function allowed(assets, permissions = grants) {
+    const req = new Request('http://localhost/api/admin/media/delete', {
+      method: 'POST',
+      body: JSON.stringify({ assets }),
+    })
+    return (
+      await policy.authorizeRoleManagement(req, 'POST', {
+        type: 'user',
+        id: 'user:editor',
+        permissions,
+        superAdmin: false,
+      })
+    ).allowed
+  }
+  expect(await allowed([photo])).toBe(true)
+  expect(await allowed([photo], ['media:delete'])).toBe(false)
+  expect(await allowed([photo], ['model.photo:delete'])).toBe(false)
+  for (const assets of [
+    [],
+    [photo, null],
+    [photo, { model: 'photo' }],
+    [photo, { model: 'post', id: 'two' }],
+    Array.from({ length: 101 }, (_, index) => ({ ...photo, id: String(index) })),
+  ])
+    expect(await allowed(assets, [...grants, 'model.post:delete'])).toBe(false)
+})
