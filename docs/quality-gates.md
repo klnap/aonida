@@ -18,7 +18,7 @@ GitHub Actions runs the offline workflow on pushes to `main` and pull requests t
 | --- | --- | --- | --- |
 | Frozen dependencies | `bun install --frozen-lockfile --ignore-scripts` | Hosted Ubuntu runner and local reproduction | Rejects an inconsistent lockfile and skips install lifecycle scripts. |
 | Build, strict TypeScript and public contract declarations | `bun run typecheck` | Offline job and local `check:ci` | Builds the workspace once, checks consumers against fresh output and rejects type errors. |
-| Package export consistency | `bun run check:exports` | Offline job and local `check:ci` after build | Identifies missing exact, wildcard, or executable targets in the three distributable package manifests. Build and consumer tests cover resolution and types separately. |
+| Package export consistency | `bun run check:exports` | Offline job and local `check:ci` after build | Rejects packaged test files and missing exact, wildcard, or executable targets across the three distributions. Build and consumer tests cover resolution and types separately. |
 | Business, security and unit regressions | `bun run test:coverage` | Offline job and local `check:ci` after build | Runs the same unit suite as `bun run test`, with coverage. Authentication tests exercise synthetic policies and credentials. |
 | Coverage regression | Thresholds in `vite.config.ts` | Same unit run | Names the affected file and metric. Run `bun run test:coverage` and open `coverage/index.html` to locate missed branches. |
 | Package ownership, source and browser boundaries | `bun run check:architecture` | Offline job and local `check:ci` after build | Both graphs must pass. Package exports that resolve through built artifacts require the build first. |

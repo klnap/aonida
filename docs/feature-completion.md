@@ -1,5 +1,13 @@
 # Feature Completion Ledger
 
+## Stage 10 · Security and authorization assurance · 2026-12-16
+
+**VERIFIED in local scope** · [Assessment, test selections and release obligations](architecture/security-assurance.md) on Stage 09 `3963b7ce1dc1be4e3dddec763ce4adfc1d9322db` ([PR #4](https://github.com/klnap/tbd-cms/pull/4), [integrated gates](https://github.com/klnap/tbd-cms/actions/runs/49685852732)). The 58 distinct integration cases include current grants, concurrent changes, session expiry, workflow controls and transactional revocation. The authorization suite passed 21 cases and detected 56 of 66 selected mutations. All ten survivors changed denial text only.
+
+`3253cd3` pins the patched localization dependency. Both production and full audits passed. `b7d14a5` adds authorization regressions. `9d96723` removes two CLI test files from the framework package and checks all three distributions. The gate rejected the original inventory and accepted 1,308 framework, six SDK and 34 creator files. The four CLI argument cases still run from source.
+
+**PARTIAL** · Same-session technical review and automated checks only. The delivery PR records hosted checks and integration. Historical ASVS results retain their original scope. Ranked screening remains unmet, Remote MCP remains development-only and deployment assurance is site-specific. Keep [production admission](../SECURITY.md#release-and-deployment-boundaries) and independent pre-release review open. No publication or deployment.
+
 ## Stage 09 · Workflow qualification · 2026-12-16
 
 **VERIFIED** · [Local qualification and ownership matrix](architecture/workflow-qualification.md). Commit `5d9d085` fixes a reproduced failure to accept a second parallel receipt after the first triggered a business rejection. PostgreSQL restart now preserves both decisions and defers the rejection to the worker. The [consumer guide](aonida/workflows.md) covers recovery and bounded journals.

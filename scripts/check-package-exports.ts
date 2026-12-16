@@ -25,6 +25,11 @@ for (const directory of packages) {
     throw new Error(`Expected one package preview for ${manifest.name}`)
   const files = new Set(pack.files.map((file) => file.path))
 
+  for (const file of files) {
+    if (/\.(?:test|type-test)\.(?:js|d\.ts|ts|tsx)$/.test(file))
+      failures.push(`${manifest.name} includes a test file: ${file}`)
+  }
+
   function requireFile(entry: string, target: string) {
     if (!files.has(target))
       failures.push(`${manifest.name} ${entry} is missing from the package: ${target}`)
