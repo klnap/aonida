@@ -2,6 +2,8 @@
 
 This document records the security boundaries implemented by aonida 0.1.0. It is not a production-readiness claim or a substitute for deployment-specific review.
 
+See the [Stage 10 assessment](docs/architecture/security-assurance.md) for the tested scope, known gaps and release obligations. The [access policy](docs/architecture/access-management.md) describes role, field and legacy key behavior.
+
 ## Identity and authorization
 
 - Better Auth is the authentication implementation for the native Auth module. PostgreSQL sessions, credential records, revocation, invitation state, user status, and administrator grants are authoritative.
@@ -9,7 +11,7 @@ This document records the security boundaries implemented by aonida 0.1.0. It is
 - Development setup requires an operator token by default. The writable repository Playground opts into token-free setup on HTTP 127.0.0.1 with a loopback peer when no token is configured. Anyone with local access could claim an uninitialized Playground. Use only on a trusted single-user machine and never proxy or forward this port.
 - Application APIs accept Actors established by authentication or framework-owned system execution. Caller-supplied identity, permission arrays, role names, audit fields, or missing identity never imply administrator authority.
 - Management operations declare access rules and are checked at execution time. Machine keys and delegated OAuth clients retain explicit, scoped grants. Revocation and current grants are rechecked at the server boundary.
-- The public Content API exposes only its published projection and configured credential grants. The Dashboard uses the authenticated Admin API. Internal application operations are not automatically exposed as HTTP routes, CLI commands, or MCP tools.
+- The public Content API defaults to published data. Draft reads require a separate authorized grant. The Dashboard uses the authenticated Admin API. Internal application operations are not automatically exposed as HTTP routes, CLI commands, or MCP tools.
 
 ## Authenticated human sessions
 
@@ -26,6 +28,7 @@ Before rollout stop older writers and follow the session and grant cutover below
 - PostgreSQL constraints and transactions remain authoritative for structural data integrity. Strong logical references are enforced by authorized Content operations inside the same transaction, coordinated by transaction-scoped PostgreSQL locks, and recorded in the Content-owned reverse-reference projection. Direct SQL writes that alter managed documents or the projection bypass those guarantees and are unsupported. Drain older application writers before applying migrations that remove legacy reference constraints. Application migrations are explicit and reviewed; startup does not apply schema changes. Destructive or owner-retirement changes require an explicit reviewed migration.
 - Kysely SQL is parameterized. Database and migration credentials belong to the deployment, not browser code.
 - Transactional Outbox records are written with the owning domain transaction. Delivery is at-least-once; webhook receivers and event consumers must be idempotent.
+- Workflow user grants last at most 90 days and can outlive a session. Each turn intersects the original permission and role ceiling with current active access. An operator retry cannot lend administrator rights. A transactional Operation rechecks authority under lock before settlement. External effects require separate reconciliation. Keep credentials and sensitive payloads out of persisted inputs, outputs, signals and receipts. See [workflow recovery](docs/aonida/workflows.md).
 - Job handlers may execute more than once after an uncertain worker interruption. Do not treat job payloads as a secret store. Use idempotency keys for external effects and honor cancellation signals.
 - Local stdio MCP uses the authorized Management API boundary. Remote MCP uses Better Auth OAuth grants and is unavailable with mandatory production combined login. Tool discovery does not grant authorization.
 
