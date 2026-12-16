@@ -1,4 +1,4 @@
-// Run only against a disposable English starter. This creates and publishes an article.
+// Run only against a disposable English starter. Publishes an article, updates the fixture profile and assigns a new role to an empty team.
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
@@ -68,6 +68,60 @@ try {
   await text('Access Management').click()
   await check('access', text('Users'))
   assert.deepEqual(findings, [])
+  await checkAccessContracts(page)
 } finally {
   await browser.close()
+}
+
+async function checkAccessContracts(page) {
+  const local = createRequire(resolve('package.json'))
+  const Ajv = local('ajv/dist/2020.js').Ajv2020
+  const spec = local('./docs/management-openapi.json')
+  const ajv = new Ajv({ strict: false, validateFormats: false })
+  async function request(path, name, body, method = body ? 'PUT' : 'GET') {
+    const r = await page.request.fetch(origin + '/api/admin/management/v1' + path, {
+      method,
+      headers: { origin },
+      data: body,
+      maxRedirects: 0,
+    })
+    console.log(name, r.status())
+    assert.ok(r.ok())
+    const json = await r.json()
+    const ok = ajv.compile({ components: spec.components, $ref: '#/components/schemas/' + name })
+    if (!ok(json)) {
+      console.log(ok.errors)
+      throw Error(name)
+    }
+    return json
+  }
+  const { profile } = await request('/account/profile', 'AccountProfileResponse')
+  const replacement = {
+    firstName: 'Fixture',
+    lastName: 'Editor',
+    profile: {},
+    expectedVersion: profile.version,
+  }
+  const changed = await request('/account/profile', 'AccountProfileResponse', replacement)
+  assert.equal(changed.profile.version, profile.version + 1)
+  const label = 'Review ' + crypto.randomUUID()
+  const { team } = await request('/access/teams', 'AccessTeamResponse', { name: label }, 'POST')
+  const { role } = await request(
+    '/access/roles',
+    'AccessRoleResponse',
+    { name: label, permissions: ['documents:read'] },
+    'POST',
+  )
+  const { roles } = await request('/access/team-role-options', 'AccessAssignableTeamRolesResponse')
+  assert.ok(roles.some((r) => r.id === role.id))
+  const path = '/access/teams/' + team.id + '/roles'
+  await request(path, 'AccessTeamRolesChangeResponse', { addRoleIds: [role.id], removeRoleIds: [] })
+  assert.deepEqual(
+    (await request(path, 'AccessTeamRolesResponse')).roles.map((r) => r.id),
+    [role.id],
+  )
+  assert.equal(
+    (await request('/access/roles/' + role.id + '/teams', 'AccessRoleTeamsResponse')).teams[0].id,
+    team.id,
+  )
 }
