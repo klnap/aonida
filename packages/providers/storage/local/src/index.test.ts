@@ -145,3 +145,11 @@ test('raw object keys cannot read, list or delete managed objects', async () => 
   expect(await Array.fromAsync(storage.listKeys!())).not.toContain(object)
   await expect(raw.stat('../cover')).rejects.toThrow()
 })
+
+test('reports an unusable Media directory as a provider failure without exposing the path', async () => {
+  const { storage, directory } = await fixture()
+  await writeFile(join(directory, 'objects'), 'existing file')
+  await expect(storage.put({ key, body: body(new Uint8Array([1])), contentType: 'image/png', filename: 'photo.png', maxBytes: 1 }))
+    .rejects.toMatchObject({ code: 'PROVIDER_FAILED', message: '[PROVIDER_FAILED] Cannot prepare local Media storage. Check the directory and write permissions.' })
+  expect(await readFile(join(directory, 'objects'), 'utf8')).toBe('existing file')
+})

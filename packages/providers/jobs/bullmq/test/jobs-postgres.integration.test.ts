@@ -1,4 +1,7 @@
 import { createAppServices } from 'aonida/internal'
+import { Queue } from 'bullmq'
+import { Redis } from 'ioredis'
+import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
@@ -67,27 +70,40 @@ describe('optional BullMQ runner', () => {
         async run({ input }) { return { completed: input.id } },
       })
       const runtime = await createAppServices({ models: [], modules: [{ name: 'bullmqTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
-      const parsed = new URL(redisUrl!)
+      const connection = new Redis(redisUrl!, { maxRetriesPerRequest: null })
       const queueName = `aonida-check-${randomUUID()}`
+      const queue = new Queue(queueName, { connection })
       const runner = await createBullMQRunner({
-        connection: { host: parsed.hostname, port: Number(parsed.port || 6379), ...(parsed.username ? { username: decodeURIComponent(parsed.username) } : {}), ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}), ...(parsed.protocol === 'rediss:' ? { tls: {} } : {}) },
+        connection,
         queueName,
         pollIntervalMs: 1000,
         jobs: runtime.jobs,
       })
-      try {
-        const queued = await runtime.jobs.enqueue('adapter.bullmqCheck', { id: 'verified' })
+      async function verifyExecution(id: string) {
+        const queued = await runtime.jobs.enqueue('adapter.bullmqCheck', { id })
         const deadline = Date.now() + 15_000
         let current = await runtime.jobs.get(queued.id)
         while (current?.status !== 'succeeded' && current?.status !== 'failed' && Date.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, 100))
           current = await runtime.jobs.get(queued.id)
         }
-        expect(current).toMatchObject({ status: 'succeeded', result: { completed: 'verified' }, attemptHistory: [{ status: 'succeeded' }] })
+        expect(current).toMatchObject({ status: 'succeeded', result: { completed: id }, attemptHistory: [{ status: 'succeeded' }] })
+      }
+      try {
+        await verifyExecution('verified')
+        // Drop only this fixture's schedule, then reconnect the runner's shared client.
+        expect(await queue.removeJobScheduler('aonida-native-jobs-poll')).toBe(true)
+        const ready = once(connection, 'ready')
+        connection.disconnect(true)
+        await ready
+        await verifyExecution('reconnected')
+        expect(await queue.getJobSchedulersCount()).toBe(1)
       } finally {
         await runner.close()
+        await queue.close()
+        connection.disconnect()
         await runtime.close()
       }
     })
-  })
+  }, 30_000)
 })

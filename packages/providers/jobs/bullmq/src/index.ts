@@ -44,6 +44,19 @@ export async function createBullMQRunner(options: BullMQRunnerOptions): Promise<
     if (job.name !== wakeName) throw new Error(`Unknown BullMQ wakeup job "${job.name}".`)
     await options.jobs.processBatch({ limit: batchSize, signal: shutdown.signal })
   }
+  const schedule = () => queue.upsertJobScheduler(schedulerId, { every: pollIntervalMs }, {
+    name: wakeName,
+    data: {},
+    opts: { removeOnComplete: 100, removeOnFail: 1000 },
+  })
+  // The backend emits ready again after reconnect, including after a cold Redis restart.
+  // Upsert by the same queue-scoped ID so peers converge on one schedule.
+  const reconnect = () => {
+    void schedule().catch(() => {
+      if (!shutdown.signal.aborted) console.error('BullMQ wakeup registration failed after reconnect. Check Redis and restart a runner.')
+    })
+  }
+  shutdown.signal.addEventListener('abort', () => queue.getBackend().removeListener('ready', reconnect), { once: true })
   let waitForWorker: () => Promise<unknown> = async () => undefined
   let closeWorker: () => Promise<void> = async () => undefined
 
@@ -58,11 +71,8 @@ export async function createBullMQRunner(options: BullMQRunnerOptions): Promise<
       closeWorker = () => worker.close()
     }
     await Promise.all([queue.waitUntilReady(), waitForWorker()])
-    await queue.upsertJobScheduler(schedulerId, { every: pollIntervalMs }, {
-      name: wakeName,
-      data: {},
-      opts: { removeOnComplete: 100, removeOnFail: 1000 },
-    })
+    if (options.backend !== 'postgres') queue.getBackend().on('ready', reconnect)
+    await schedule()
   } catch (error) {
     shutdown.abort()
     await closeResources([closeWorker, () => queue.close()])

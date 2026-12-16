@@ -64,7 +64,11 @@ function createStore(options: LocalStorageOptions, raw: boolean): StorageAdapter
     async put(input: StoragePutInput): Promise<StorageObjectMetadata> {
       const object = physicalKey(input.key)
       if (!Number.isSafeInteger(input.maxBytes) || input.maxBytes < 1) throw new RangeError('maxBytes must be a positive safe integer.')
-      await mkdir(root, { recursive: true, mode: 0o700 })
+      const preparationFailed = (cause: unknown): never => {
+        if (raw) throw cause
+        throw new OperationError('PROVIDER_FAILED', 'Cannot prepare local Media storage. Check the directory and write permissions.', { cause })
+      }
+      await mkdir(root, { recursive: true, mode: 0o700 }).catch(preparationFailed)
       const uploadTempName = `.upload-${object}-${randomUUID()}.tmp`
       const tempPath = inside(uploadTempName)
       let total = 0
@@ -77,7 +81,7 @@ function createStore(options: LocalStorageOptions, raw: boolean): StorageAdapter
             controller.enqueue(chunk)
           },
         })
-        const handle = await open(tempPath, 'wx', 0o600)
+        const handle = await open(tempPath, 'wx', 0o600).catch(preparationFailed)
         try {
           // A locked body can throw before pipeline takes ownership of the file.
           const chunks = input.body.pipeThrough(counting) as unknown as import('node:stream/web').ReadableStream<Uint8Array>

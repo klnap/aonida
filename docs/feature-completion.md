@@ -1,5 +1,13 @@
 # Feature Completion Ledger
 
+## Stage 15.1 · Outstanding qualification closure · 2026-12-16
+
+[Authoritative register, measurements and distribution evidence](architecture/outstanding-qualification.md) · 32 applicable decisions, 20 closed locally, seven site gates, one unmet ranking claim and four publication gates. Two deferred product groups remain frozen.
+
+[Container examples and recovery drill](../examples/production/README.md) · A/B/C, 32 fully logged sustained minutes after warm-up, repeated empty Redis recovery, paired clean restore, read-only Media failure, Chromium and packed consumer verification. Corrected Redis wakeup registration, local storage error mapping and missing packed attribution. Added password and concurrent recovery regressions.
+
+**Public release blocked.** No independent approval. Production Remote MCP remains excluded. Stage 16 has not started.
+
 ## Stage 15 · Production and deployment qualification · 2026-12-16
 
 **VERIFIED locally** · [Profiles, infrastructure, recovery evidence, comparisons and obligation register](architecture/production-qualification.md). One built HTTP process served a published site with PostgreSQL, HTTPS, combined login through captured mail and durable local Media. No Redis or Jobs worker required for that workload. A native worker advanced scheduled work. Two HTTP processes and two BullMQ workers shared durable state on one host.

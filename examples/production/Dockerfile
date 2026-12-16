@@ -1,0 +1,27 @@
+FROM node:26.13.1-bookworm-slim AS tools
+WORKDIR /app
+COPY --chmod=755 bun /usr/local/bin/bun
+COPY package.json bun.lock aonida.tgz ./
+RUN bun install --production --ignore-scripts --frozen-lockfile
+
+FROM tools AS build
+RUN bun install --ignore-scripts --frozen-lockfile
+COPY app.config.ts orders.module.ts tsconfig.json ./
+COPY src src
+COPY models models
+COPY events events
+COPY operations operations
+COPY migrations migrations
+RUN DATABASE_URL=postgres://127.0.0.1:1/build bun run build
+RUN chown node:node /app && chown -R node:node migrations .aonida
+USER node
+
+FROM node:26.13.1-bookworm-slim AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=tools /app/node_modules node_modules
+COPY --from=build /app/.aonida/build .aonida/build
+COPY package.json measure.mjs worker.mjs proxy.mjs probe.mjs ./
+COPY migrations migrations
+USER node
+CMD ["node","--import","./measure.mjs","node_modules/.bin/aonida","start"]

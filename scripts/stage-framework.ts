@@ -107,6 +107,10 @@ for (const entry of await readdir(dist, { recursive: true, withFileTypes: true }
 await Promise.all([
   cp(join(root, 'docs/aonida'), join(dist, 'docs'), { recursive: true }),
   cp(
+    join(root, 'docs/third-party/payload-redirect-MIT.txt'),
+    join(dist, 'third-party/payload-redirect-MIT.txt'),
+  ),
+  cp(
     join(root, 'packages/aonida/src/application/dashboard.html'),
     join(dist, 'packages/aonida/src/application/dashboard.html'),
   ),

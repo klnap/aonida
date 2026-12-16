@@ -1,5 +1,7 @@
 # Stage 10 · Security and authorization assurance
 
+Subsequent evidence and remaining gates are tracked in the [Stage 15.1 register](outstanding-qualification.md). This report retains the original assessment.
+
 2026-12-16 · Private framework qualification on [Stage 09](https://github.com/klnap/tbd-cms/commit/3963b7ce1dc1be4e3dddec763ce4adfc1d9322db). No production target, external identity provider or live delivery service was tested. The implementation agent performed source and evidence review. This provides no independent human approval, certification or release authorization.
 
 ## Scope and evidence continuity

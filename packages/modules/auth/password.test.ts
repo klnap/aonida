@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { expect, test, vi } from 'vite-plus/test'
 import { hashPassword } from 'better-auth/crypto'
 import { isPasswordCompromised } from 'better-auth/plugins/haveibeenpwned'
@@ -33,4 +34,14 @@ test('remote screening requires opt-in and does not silently allow an unavailabl
   expect(await screen(sample)).toBe(true)
   expect(await screen(sample)).toBe(false)
   await expect(screen(sample)).rejects.toThrow('offline')
+})
+
+test('configured exclusions check every digest independently of online screening', async () => {
+  // Synthetic membership only. There is no ranked corpus in the distribution.
+  const values = Array.from({ length: 3000 }, () => crypto.randomUUID())
+  const hashes = values.map(value => createHash('sha256').update(value).digest('hex'))
+  const screen = passwordScreen('localhost', hashes)
+  expect((await Promise.all(values.map(screen))).every(Boolean)).toBe(true)
+  expect(await screen(crypto.randomUUID())).toBe(false)
+  expect(() => passwordScreen('localhost', [...hashes, 'invalid'])).toThrow('SHA-256')
 })

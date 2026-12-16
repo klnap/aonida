@@ -1,5 +1,7 @@
 # Stage 11 · Reliability and recovery
 
+Subsequent evidence and remaining gates are tracked in the [Stage 15.1 register](outstanding-qualification.md). This report retains the original assessment.
+
 2026-12-16 · Local qualification on Stage 10 `d1a69b2f9aa1756f59424cde70b90ada3b6cc82f`. The [workflow qualification](workflow-qualification.md) and [security assessment](security-assurance.md) remain in force. The branch changes App admission and shutdown, translation cancellation and Media processing. It changes no migration, persisted format, execution policy, grant or retry budget.
 
 **VERIFIED** means the named observation held under the stated fault. **PARTIAL** limits the inference to a subset. **FAILED** records a reproduced violation before correction. **BLOCKED** requires a missing prerequisite. **NOT VERIFIED** means no qualifying observation. **UNSUPPORTED** means the contract offers no such guarantee. **NOT APPLICABLE** indicates the component has no such responsibility. Counts overlap across selections.
