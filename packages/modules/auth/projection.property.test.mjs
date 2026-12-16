@@ -179,3 +179,17 @@ test('nested record predicates respect every conjunction, including successful o
     { seed: 153102, numRuns: 150 },
   )
 })
+
+test('an unsupported field blocks publication even alongside fully granted text', () => {
+  const grants = [
+    'documents:read',
+    'model.post:read',
+    ...read,
+    ...read.map((key) => key.replace(':read', ':write')),
+  ]
+  const unsupported = {
+    ...post,
+    fields: [scalar('title'), { ...scalar('meta'), type: 'userReference' }],
+  }
+  expect(canManagePublication(unsupported, [unsupported], grants)).toBe(false)
+})

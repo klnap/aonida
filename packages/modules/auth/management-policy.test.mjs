@@ -313,3 +313,46 @@ test('publication needs both grants while history requires read and a localized 
     await allowed(credential(), '/media/photo/a/metadata', 'PATCH', { data: { title: 'Caption' } }),
   ).toBe(true)
 })
+
+test('omitted target grants fail closed with the correct remediation for each route', async () => {
+  const key = credential()
+  key.access.fields = key.access.fields.filter((grant) => grant.model !== 'home')
+  for (const [path, reason] of [
+    [
+      '/media/photo/a/usage',
+      'Media usage reads require read grants for every field in every model.',
+    ],
+    [
+      '/models/post/documents/a/dependencies?direction=incoming',
+      'This cross-model operation requires read grants for every field.',
+    ],
+  ]) {
+    expect(await policy.authorizeRestricted(request('GET', path), 'GET', key)).toEqual({
+      allowed: false,
+      reason,
+    })
+  }
+  expect(await allowed(credential(), '/models/removed/documents/a/impact?operation=trash')).toBe(
+    false,
+  )
+})
+
+test('cross-model access matches grants by model even with heterogeneous fields and reordered grants', async () => {
+  const subtitle = { ...field, name: 'subtitle', path: 'subtitle' }
+  const schema = { models: [model, { ...models[1], fields: [subtitle] }] }
+  const scoped = createManagementPolicy(
+    { schema },
+    (request) => request.json(),
+    JSON.parse,
+    async () => undefined,
+  )
+  const key = credential()
+  key.access.fields = [
+    { model: 'home', fields: [{ path: 'subtitle', read: true, write: false }] },
+    key.access.fields[0],
+  ]
+  const path = '/models/post/documents/a/dependencies?direction=incoming'
+  expect(await scoped.authorizeRestricted(request('GET', path), 'GET', key)).toEqual({
+    allowed: true,
+  })
+})
