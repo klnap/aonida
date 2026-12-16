@@ -97,7 +97,9 @@ Authentication is the native `auth` module. Better Auth is composed internally b
 
 `app.notifications` owns persistent in-app notifications. Notification email is not currently a registered delivery channel. `app.email.send(...)` performs synchronous provider delivery and resolves with the provider's acceptance result; it does not enqueue mail. Queue delivery must be explicitly scheduled by the calling feature, and a missing email adapter uses a development sink rather than blocking unrelated application startup.
 
-`app.locale` combines project locale management and optional translation suggestions. Localized content remains available without a translation provider; translation requests fail explicitly when no translation adapter is configured. Browser processing, media storage, upload transport, and optional server processing remain separate capabilities.
+`app.locale` combines project locale management and optional translation suggestions. Localized content remains available without a translation provider; translation requests fail explicitly when no translation adapter is configured. A timeout or cancellation stops the local wait and signals the adapter. The provider may still process or bill the request. The framework does not retry or save suggestions automatically.
+
+Browser processing, media storage, upload transport, and optional server processing remain separate capabilities.
 
 Assign `createServerMediaProcessor(...)` from `aonida/media/server-processing` to `media.serverProcessor` to enable explicit server conversion. Browser processing remains the default. Image processing uses the optional Sharp dependency. Audio, video and poster processing use administrator-provisioned FFmpeg and ffprobe executables. Processing policy belongs to `media`; storage and upload transport remain independent provider selections.
 

@@ -463,16 +463,24 @@ async function translateUnits(adapter: TranslationAdapter, units: readonly Trans
 async function callAdapter(adapter: TranslationAdapter, batch: readonly TranslationUnit[], sourceLocale: string, targetLocale: string, timeoutMs: number, caller?: AbortSignal): Promise<string[]> {
   if (caller?.aborted) throw new OperationError('TRANSLATION_FAILED', 'The translation was cancelled before it started.')
   const controller = new AbortController()
-  const abort = () => controller.abort()
-  caller?.addEventListener('abort', abort, { once: true })
+  let abort!: () => void
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    // Provider messages can contain content or credentials, so only the failure kind is reported.
-    const result = await Promise.race([
-      adapter.translate({ sourceLocale, targetLocale, units: batch, signal: controller.signal }),
-      new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new OperationError('TRANSLATION_FAILED', `The translation provider did not respond within ${timeoutMs} ms. The request may still have been processed by the provider.`)) }, timeoutMs) }),
-      new Promise<never>((_, reject) => caller?.addEventListener('abort', () => reject(new OperationError('TRANSLATION_FAILED', 'The translation was cancelled. The provider may still process the request.')), { once: true })),
-    ])
+    // Install cancellation before invoking the adapter, which may abort synchronously.
+    const interrupted = new Promise<never>((_, reject) => {
+      abort = () => {
+        reject(new OperationError('TRANSLATION_FAILED', 'The translation was cancelled. The provider may still process the request.'))
+        controller.abort()
+      }
+      caller?.addEventListener('abort', abort, { once: true })
+      timer = setTimeout(() => {
+        reject(new OperationError('TRANSLATION_FAILED', `The translation provider did not respond within ${timeoutMs} ms. The request may still have been processed by the provider.`))
+        controller.abort()
+      }, timeoutMs)
+    })
+    // Keep synchronous throws inside the race, including a throw immediately after cancellation.
+    const translate = async () => adapter.translate({ sourceLocale, targetLocale, units: batch, signal: controller.signal })
+    const result = await Promise.race([interrupted, translate()])
     return validateResult(batch, result)
   } catch (error) {
     if (error instanceof OperationError) throw error

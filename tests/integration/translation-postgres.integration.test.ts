@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events'
 import { createAppServices, actorOperationContext } from 'aonida/internal'
 import { expect, test } from 'vite-plus/test'
 import { createTableRowId, deterministicTranslationProvider, table } from 'aonida'
@@ -128,3 +129,51 @@ test('translation requires opt-in before using an external or undeclared provide
     finally { await runtime.close() }
   }
 })
+
+test('translation releases cancellation listeners across failure, timeout and recovery', async () => {
+  await withDatabase(async url => {
+    await migrate({ url, folder: playgroundMigrations })
+    const caller = new AbortController()
+    const signals: AbortSignal[] = []
+    const provider: TranslationProvider = {
+      dataBoundary: 'local',
+      translate(request) {
+        signals.push(request.signal)
+        switch (signals.length) {
+          case 1: throw new Error('private provider details')
+          case 2: return Promise.resolve({ units: [] })
+          case 3: return new Promise<never>(() => {})
+          case 4: return deterministicTranslationProvider().translate(request)
+          default:
+            caller.abort()
+            throw new Error('synchronous provider failure after cancellation')
+        }
+      },
+    }
+    const runtime = await createAppServices({
+      models: [{ id: 'categories', publishing: true, localization: 'field', fields: [
+        { name: 'identifier', type: 'text', localized: false }, { name: 'name', type: 'text', localized: true },
+      ] }],
+      translation: { timeoutMs: 200 }, providers: { translation: provider }, database: postgres({ url }),
+    })
+    try {
+      const context: OperationContext = { actor: { type: 'user', id: 'user:owner' }, authorization: { superAdmin: true, permissions: [], roles: [] } }
+      const { id } = await runtime.api.create({ model: 'categories', locale: 'en', context, data: { name: 'Name', identifier: 'probe' } })
+      const translate = () => runtime.translation.translateField({
+        model: 'categories', id, field: 'name', sourceLocale: 'en', targetLocale: 'pl', context, signal: caller.signal,
+      })
+      for (const reason of ['provider failed', 'invalid result', 'did not respond']) {
+        await expect(translate()).rejects.toMatchObject({ code: 'TRANSLATION_FAILED', message: expect.stringContaining(reason) })
+        expect(getEventListeners(caller.signal, 'abort')).toHaveLength(0)
+      }
+      // The third deadline also passes the deadlines of both earlier calls.
+      expect(signals.map(signal => signal.aborted)).toEqual([false, false, true])
+      await expect(translate()).resolves.toMatchObject({ values: { name: '[pl] Name' } })
+      expect(getEventListeners(caller.signal, 'abort')).toHaveLength(0)
+      await expect(translate()).rejects.toThrow('cancelled. The provider may still process the request.')
+      expect(signals).toHaveLength(5)
+      expect(signals[4]!.aborted).toBe(true)
+      expect(await runtime.api.findById({ model: 'categories', id, locale: 'pl', stage: 'draft', context })).toBeNull()
+    } finally { await runtime.close() }
+  })
+}, 25_000)
