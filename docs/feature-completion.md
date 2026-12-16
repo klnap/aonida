@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Stage 15.2 · Engineering excellence and security hardening · 2026-12-16
+
+[Engineering evidence](architecture/engineering-hardening.md) · [Security reconciliation](architecture/security-assurance.md#stage-152--control-reconciliation) · [Open decisions](architecture/outstanding-qualification.md#stage-152--review-of-the-twelve-outstanding-decisions)
+
+Corrected malformed authentication configuration and the MCP analysis mapping. Added source-resolved coverage, archive and notice checks, provider and access regressions. Offline 441/441, integrated source 626/626, 17 targeted mutations detected. The 548.85 MB image passed the private three-profile, recovery and 30-minute post-warm-up mixed workload checks. Coverage targets remain uneven. Twelve decisions remain open, including four release gates. Public release remains blocked. Feature freeze and the production Remote MCP restriction continue. Stage 16 has not started.
+
 ## Stage 15.1 · Outstanding qualification closure · 2026-12-16
 
 [Authoritative register, measurements and distribution evidence](architecture/outstanding-qualification.md) · 32 applicable decisions, 20 closed locally, seven site gates, one unmet ranking claim and four publication gates. Two deferred product groups remain frozen.
