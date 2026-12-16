@@ -120,3 +120,79 @@ test('localized updates keep the submitted version and policy changes compare th
     ],
   ])
 })
+
+test('translation writes only an explicit suggestion file and never saves the document', async () => {
+  const suggestion = {
+    version: 9,
+    targetExists: true,
+    fields: [
+      { field: 'title', status: 'proposed', value: 'Private draft' },
+      { field: 'intro', status: 'skipped', reason: 'existing' },
+    ],
+  }
+  const send = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => Response.json({ contractVersion: 1, suggestion }))
+  const file = join(dir, 'suggestion.json')
+  const args = [
+    'translation',
+    'field',
+    'post',
+    'abc',
+    '--from',
+    'en',
+    '--to',
+    'pl',
+    '--field',
+    'title',
+    '--output',
+    file,
+  ]
+  expect(await invoke(...args)).toBe(0)
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(suggestion)
+  const output = String(vi.mocked(process.stdout.write).mock.calls[0]?.[0])
+  expect(output).not.toContain('Private draft')
+  expect(JSON.parse(output)).toMatchObject({
+    version: 9,
+    proposed: ['title'],
+    skipped: ['intro: existing'],
+  })
+  await writeFile(file, 'owner edits')
+  expect(await invoke(...args)).toBe(2)
+  expect(await readFile(file, 'utf8')).toBe('owner edits')
+  expect(await invoke(...args, '--overwrite', '--replace-existing')).toBe(0)
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(suggestion)
+  const body = { sourceLocale: 'en', targetLocale: 'pl', field: 'title' }
+  expect(
+    send.mock.calls.map(([url, init]) => [
+      String(url),
+      init?.method,
+      JSON.parse(String(init?.body)),
+    ]),
+  ).toEqual(
+    [body, body, { ...body, overwrite: true }].map((input) => [
+      base + '/api/admin/management/v1/models/post/documents/abc/translation/field',
+      'POST',
+      input,
+    ]),
+  )
+})
+
+test('locale metadata patches distinguish omission and explicit clearing', async () => {
+  const send = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => Response.json({ contractVersion: 1 }))
+  expect(await invoke('locales', 'update', 'ar', '--direction', 'vertical')).toBe(2)
+  expect(await invoke('locales', 'update', 'ar', '--flag', 'EG', '--clear-flag')).toBe(2)
+  expect(send).not.toHaveBeenCalled()
+  expect(
+    await invoke('locales', 'add', 'ar', '--direction', 'rtl', '--label', 'Arabic', '--flag', 'EG'),
+  ).toBe(0)
+  expect(await invoke('locales', 'update', 'ar', '--clear-flag')).toBe(0)
+  expect(send.mock.calls.map(([, init]) => [init?.method, JSON.parse(String(init?.body))])).toEqual(
+    [
+      ['POST', { code: 'ar', direction: 'rtl', label: 'Arabic', flag: 'EG' }],
+      ['PUT', { flag: null }],
+    ],
+  )
+})
