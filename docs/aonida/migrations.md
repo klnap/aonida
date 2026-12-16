@@ -66,3 +66,13 @@ The framework's application migration history uses the coordinated history maint
 The Super Admin is the single protected grant created during initial setup. Existing installations retain the same grant in `cms_administrators` with its historical `first-administrator` origin. Existing credentials and user IDs remain valid, and no data migration or repeat setup is required for this change.
 
 When upgrading a project from the former framework package, update its existing TypeScript migration imports to `aonida/migrations`. Keep the migration filenames, classes and SQL unchanged. History matching uses the existing migration names and verifies legacy SQL hashes.
+
+## Recovering application data and media
+
+1. Stop admission, scheduled invocations and workers. Await App closure and finish or reconcile outstanding transfers. Keep writes paused across both snapshots. A PostgreSQL dump alone cannot capture stored objects.
+2. Save a custom-format PostgreSQL dump and a matching copy or versioned snapshot of the complete storage namespace. Record the application revision, owner histories and object checksums. Protect both copies and retain the required configuration and encryption keys separately.
+3. Restore into an empty isolated database with `pg_restore --exit-on-error --single-transaction`. Restore objects under the same keys in an isolated storage root. Keep outbound delivery and worker polling disabled. Preserve the originals if a restore fails.
+4. Use the matching application build. Compare migration histories and run `bun run aonida migration:status --json`. Investigate pending or divergent histories before starting traffic. Check Doctor, readiness, a fresh sign-in and representative authorized downloads against saved bytes.
+5. Compare pending Jobs, Outbox deliveries and Workflow receipts with downstream records before restarting workers. Restoring an older snapshot can make a delivered effect appear pending again. Reconcile uncertain outcomes using stable identifiers. Resume traffic only after verifying progress and data consistency.
+
+After an interrupted migration, inspect both schema and recorded history before rerunning a pending step. A lost connection during commit leaves the outcome unknown. A confirmed rollback permits a reviewed retry. Never edit applied migrations to force history to match.
