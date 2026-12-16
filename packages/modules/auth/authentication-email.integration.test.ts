@@ -404,3 +404,25 @@ test('only explicit activity renews a live human session and rotation preserves 
     } finally { await auth.close() }
   })
 }, 30_000)
+
+test('setup identifies failed project initialization before account creation without disclosing the cause', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    const auth = createAuthentication({
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: false,
+      secret: crypto.randomUUID(), logger: () => {},
+    })
+    const input = { name: 'Owner', email: 'owner@example.test', password: crypto.randomUUID() }
+    try {
+      await expect(auth.provisionSuperAdmin(input, async () => {
+        throw new Error('private database details')
+      })).rejects.toMatchObject({
+        code: 'UNAVAILABLE',
+        message: 'Project initialization failed. Check project settings and model migrations before retrying setup.',
+      })
+      expect(await sql.unsafe('select id from auth."user"')).toHaveLength(0)
+      await auth.provisionSuperAdmin(input, async () => {})
+    } finally { await auth.close() }
+  })
+})

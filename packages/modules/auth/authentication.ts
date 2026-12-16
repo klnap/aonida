@@ -793,7 +793,12 @@ export function createAuthentication(options: AuthenticationOptions) {
           await new Promise(resolve => setTimeout(resolve, 250))
         }
         if ((await client.query('SELECT 1 FROM auth.cms_administrators LIMIT 1')).rowCount) throw new ProvisioningError('ALREADY_PROVISIONED', 'A Super Admin already exists. The setup credential no longer provisions accounts.')
-        await beforeAccount?.()
+        try { await beforeAccount?.() }
+        catch (error) {
+          if (error instanceof ProvisioningError) throw error
+          options.logger({ level: 'error', component: 'authentication', event: 'provisioning.failed', code: 'PROJECT_INITIALIZATION_FAILED' })
+          throw new ProvisioningError('UNAVAILABLE', 'Project initialization failed. Check project settings and model migrations before retrying setup.')
+        }
         // An earlier interrupted attempt may have left a user without a grant. No other creation path exists, so it is replaced.
         await client.query('DELETE FROM "user" WHERE lower(email) = $1 AND id NOT IN (SELECT user_id FROM auth.cms_administrators)', [email])
         const created = await provisioningAuth.api.signUpEmail({ body: { name, email, password: input.password } })
