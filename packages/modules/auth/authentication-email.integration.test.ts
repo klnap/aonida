@@ -426,3 +426,48 @@ test('setup identifies failed project initialization before account creation wit
     } finally { await auth.close() }
   })
 })
+
+test('two operators share one expiring approval and require fresh proof after interruption', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    // Application-owned proof store. Consumption must be atomic across independent processes.
+    await sql.unsafe('create table trial_approval (account text primary key, deadline timestamptz not null)')
+    const email = 'owner@example.test'
+    const origin = 'https://cms.example.test'
+    const secret = crypto.randomUUID()
+    let interrupted = false
+    const open = () => createAuthentication({
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true,
+      secret, logger: () => {}, requireEmailCode: true,
+      email: createAuthenticationEmailService(createEmailService({
+        from: 'cms@example.test',
+        adapter: { name: 'capture', delivers: true, async send() { return { accepted: true } } },
+      })),
+      async authorizePasswordRecovery(account) {
+        if (account.email !== email) return false
+        const rows = await sql.unsafe('delete from trial_approval where account = $1 and deadline > now() returning account', [account.userId])
+        if (interrupted) throw new Error('proof response lost')
+        return rows.length === 1
+      },
+    })
+    const first = open()
+    const second = open()
+    try {
+      await first.provisionSuperAdmin({ name: 'Owner', email, password: crypto.randomUUID() })
+      await sql.unsafe('insert into trial_approval select id, now() from auth."user"')
+      const reset = (auth: typeof first) => auth.operatorResetPassword(email, crypto.randomUUID())
+      await expect(reset(first)).rejects.toThrow('identity proof')
+      await sql.unsafe("update trial_approval set deadline = now() + interval '1 minute'")
+      interrupted = true
+      await expect(reset(first)).rejects.toThrow('identity proof')
+      interrupted = false
+      await expect(reset(second)).rejects.toThrow('identity proof')
+      await sql.unsafe(`insert into trial_approval select id, now() + interval '1 minute' from auth."user"`)
+      const results = await Promise.allSettled([reset(first), reset(second)])
+      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+      const denied = results.find(result => result.status === 'rejected')
+      expect(denied?.reason.message).toContain('identity proof')
+      expect(await sql.unsafe('select account from trial_approval')).toHaveLength(0)
+    } finally { await Promise.all([first.close(), second.close()]) }
+  })
+}, 30_000)
