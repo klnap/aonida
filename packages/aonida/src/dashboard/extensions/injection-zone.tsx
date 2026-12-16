@@ -9,11 +9,11 @@ export type InjectionZoneProps<Zone extends DashboardInjectionZoneName> = { read
     : { readonly context?: DashboardInjectionContext })
 
 class ContributionBoundary extends Component<{ readonly children: ReactNode }, { readonly failed: boolean }> {
-  state = { failed: false }
+  override state = { failed: false }
 
   static getDerivedStateFromError() { return { failed: true } }
 
-  render() { return this.state.failed ? null : this.props.children }
+  override render() { return this.state.failed ? null : this.props.children }
 }
 
 function Contribution({ widget, context }: { widget: DashboardWidget; context: DashboardInjectionContext }) {

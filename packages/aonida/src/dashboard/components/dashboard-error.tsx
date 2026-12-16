@@ -45,11 +45,11 @@ function DashboardError({ retry }: { retry: () => void }) {
 }
 
 export class DashboardErrorBoundary extends Component<PropsWithChildren, { failed: boolean }> {
-  state = { failed: false }
+  override state = { failed: false }
 
   static getDerivedStateFromError() { return { failed: true } }
 
-  render() {
+  override render() {
     return this.state.failed
       ? <DashboardError retry={() => this.setState({ failed: false })} />
       : this.props.children
