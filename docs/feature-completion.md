@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Stage 08 · Integrated · 2026-12-16
+
+**VERIFIED** · [PR #3](https://github.com/klnap/tbd-cms/pull/3) merged accepted head `bb5f6d3a1bff1b9d022c164b9fddb150cae74e0c` into `main` at [e3d9e47459a7dedcca535f20889bee654faa083f](https://github.com/klnap/tbd-cms/commit/e3d9e47459a7dedcca535f20889bee654faa083f). The trees match. [PR checks](https://github.com/klnap/tbd-cms/actions/runs/49677660267) and [integrated checks](https://github.com/klnap/tbd-cms/actions/runs/49681057639) passed. Local and remote main were synchronized.
+
+The final automated technical review accepted F01–F04. The owner authorized private autonomous delivery under the [project instructions](../AGENTS.md), removing the separate manual sign-off requirement where permitted. No independent human or external security approval was recorded. Earlier review requests below describe the pre-integration state.
+
 ## Stage 08 · Parallel failure recovery · 2026-12-16
 
 **PARTIAL** · [PR #3](https://github.com/klnap/tbd-cms/pull/3) awaits independent review. The [consumer guide](aonida/workflows.md) and [settlement contract](architecture/native-workflows.md) describe recovery.
