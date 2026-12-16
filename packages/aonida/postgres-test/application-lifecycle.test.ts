@@ -346,3 +346,41 @@ test('failed setup cancels and drains admitted work before disposing dependencie
     expect(calls).toEqual(['started', 'drained', 'disposed'])
   })
 }, 30_000)
+
+test('shutdown drains provider work and refuses new calls on a retained App', async () => {
+  await withDatabase(async url => {
+    await migrate({ url, folder: playgroundMigrations })
+    let accept!: () => void
+    let entered!: () => void
+    const started = new Promise<void>(resolve => { entered = resolve })
+    const pending = new Promise<void>(resolve => { accept = resolve })
+    const calls: string[] = []
+    const host = await createAppHost({
+      models: [], database: { url, migrations: playgroundMigrations },
+      providers: { email: {
+        name: 'controlled', delivers: true, defaultFrom: 'sender@example.test',
+        async send() {
+          entered()
+          await pending
+          calls.push('accepted')
+          return { accepted: true }
+        },
+        close() { calls.push('closed') },
+      } },
+    }, { root: aonidaRepositoryRoot, production: false })
+    const message = { to: 'recipient@example.test', subject: 'Test', text: 'Test' }
+    try {
+      const delivery = host.app.email.send(message)
+      await started
+      const closing = host.close()
+      const late = host.app.email.send(message)
+      accept()
+      await expect(late).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await expect(delivery).resolves.toMatchObject({ accepted: true })
+      await closing
+      expect(calls).toEqual(['accepted', 'closed'])
+      await expect(host.app.notifications.prune()).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await expect(host.app.locale.get()).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    } finally { accept(); await host.close() }
+  })
+}, 30_000)

@@ -413,6 +413,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       })
     })
   }
+  const tracked = <Args extends unknown[], Result>(method: (...args: Args) => Promise<Result>) =>
+    (...args: Args) => track(() => method(...args))
+  const notifications = testHooks?.notify?.(services.notifications) ?? services.notifications
+  const { project, translation } = services
   const publicApp = Object.freeze<App>({
     api: Object.freeze<AppAPI>({
       execute,
@@ -427,8 +431,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       const result = await authentication.actor(request)
       return result.status === 'forbidden' && !request.headers.has('x-api-key') ? authentication.roleActor(request) : result
     }), status: () => track(() => authentication.status()) }),
-    notifications: testHooks?.notify?.(services.notifications) ?? services.notifications,
-    email: services.email,
+    notifications: Object.freeze({
+      ...notifications, send: tracked(notifications.send), prune: tracked(notifications.prune),
+    }),
+    email: Object.freeze({ ...services.email, send: tracked(services.email.send) }),
     media: Object.freeze<Media>({
       upload: ({ file, model, data = {} }, options) => {
         const uploads = services.schema.models.filter(candidate => candidate.upload)
@@ -457,7 +463,27 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     }),
     ...(services.importExport ? { importExport: bindImportExport(services, track) } : {}),
     storage: createStorageAPI(services.config.providers?.storage ?? {}, track),
-    locale: Object.freeze(Object.assign({}, services.project, services.translation)),
+    locale: Object.freeze({
+      get: tracked(project.get),
+      initialize: tracked(project.initialize),
+      registerLocale: tracked(project.registerLocale),
+      updateLocale: tracked(project.updateLocale),
+      setDefaultLocale: tracked(project.setDefaultLocale),
+      setDefaultSchedulingTimeZone: tracked(project.setDefaultSchedulingTimeZone),
+      deleteLocale: tracked(project.deleteLocale),
+      getModelLocalePolicy: tracked(project.getModelLocalePolicy),
+      listModelLocalePolicies: tracked(project.listModelLocalePolicies),
+      setModelLocalePolicy: tracked(project.setModelLocalePolicy),
+      resetModelLocalePolicy: tracked(project.resetModelLocalePolicy),
+      exportConfiguration: tracked(project.exportConfiguration),
+      planConfiguration: tracked(project.planConfiguration),
+      applyConfiguration: tracked(project.applyConfiguration),
+      status: translation.status,
+      eligibleFields: translation.eligibleFields,
+      translateField: tracked(translation.translateField),
+      translateDocument: tracked(translation.translateDocument),
+      translateMissing: tracked(translation.translateMissing),
+    }),
     events: Object.freeze({
       async emit<Input>(event: AppEvent<Input>, raw: unknown): Promise<void> {
         await track(async () => {
