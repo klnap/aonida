@@ -99,3 +99,9 @@ dispose
 ```
 
 Keep only protected evidence and approved backup material. Never publish the trial keys, dumps, cookies, mail or build context. See the [qualification record](../../docs/architecture/outstanding-qualification.md) for limitations.
+
+## Runtime distribution and verification
+
+The project image owns source, Bun, type checking inputs and the build toolchain. Use it for migration and maintenance commands. The Node runtime serves the compiled project and runs workers. The server stage follows installed production dependencies, optional packages and peers from the fixture, preserving nested resolution. It skips selected direct browser and build dependencies, TypeScript declarations and JS source maps. It keeps runtime dependencies even when the browser also uses them, plus top-level notices from omitted packages under /app/notices. This selection is specific to the compiled fixture. Revisit it on dependency, configuration or provider changes. Run all three profiles, the browser check and restore against the resulting image before adoption. Keep the matching builder for diagnostics and source maps.
+
+From a new context after sourcing trial.sh, run `source inspect.sh` once. It compares an instrumented rebuild with the unmodified Dashboard and records Vite license text, installed build and runtime paths and their intersection with the bundle. Keep the generated evidence private for review. Root notice detection and version matches cannot establish redistribution rights. The soak driver now ships one distinct order per minute including warm-up. Compare the increase in accepted deliveries and persisted shipped orders with completed windows.

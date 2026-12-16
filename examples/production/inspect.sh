@@ -10,16 +10,18 @@ test ! -e dashboard-licenses.json
   cat /tmp/report
 ' >dashboard-licenses.json
 "$engine" run --network none -i --rm "$IMAGE" node --input-type=module <inventory.mjs >packages.tsv
+"$engine" run --network none -i --rm "$BUILDER" node --input-type=module <inventory.mjs >build-packages.tsv
 node --input-type=module <<'JS'
 import { readFileSync, writeFileSync } from 'node:fs'
 const licenses = JSON.parse(readFileSync('dashboard-licenses.json'))
 const names = new Set(licenses.map(row => row.name + '@' + row.version))
 const found = new Set()
-const rows = readFileSync('packages.tsv', 'utf8').trimEnd().split('\n').map((line, index) => {
+const runtime = new Set(readFileSync('packages.tsv', 'utf8').trimEnd().split('\n'))
+const rows = readFileSync('build-packages.tsv', 'utf8').trimEnd().split('\n').map((line, index) => {
   const [path, version] = line.split('\t')
   const key = path.split('node_modules/').at(-1) + '@' + version
   if (names.has(key)) found.add(key)
-  return line + '\t' + (index === 0 ? 'dashboard_version_match' : names.has(key) ? 'yes' : '-')
+  return line + '\t' + (index === 0 ? 'runtime' : runtime.has(line) ? 'yes' : '-') + '\t' + (index === 0 ? 'dashboard_version_match' : names.has(key) ? 'yes' : '-')
 })
 if (found.size !== names.size || licenses.some(row => !row.text)) throw Error('Review missing packages or license text')
 writeFileSync('distribution.tsv', rows.join('\n') + '\n')

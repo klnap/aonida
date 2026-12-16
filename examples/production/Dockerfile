@@ -16,10 +16,14 @@ RUN DATABASE_URL=postgres://127.0.0.1:1/build bun run build
 RUN chown node:node /app && chown -R node:node migrations .aonida
 USER node
 
+FROM tools AS server
+COPY runtime-dependencies.mjs ./
+RUN node runtime-dependencies.mjs
+
 FROM node:26.13.1-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=tools /app/node_modules node_modules
+COPY --from=server /runtime/ ./
 COPY --from=build /app/.aonida/build .aonida/build
 COPY package.json measure.mjs worker.mjs proxy.mjs probe.mjs ./
 COPY migrations migrations

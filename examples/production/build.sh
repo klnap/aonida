@@ -10,7 +10,7 @@ cp -r "$here"/../../packages/create-aonida/starter/{src,tsconfig.json,migrations
 cp -r "$here"/../orders/{models,operations,events,orders.module.ts} context/
 cp -r "$here"/../orders/migrations/owners context/migrations/
 cp "$here"/Migration*.ts context/migrations/orm/
-cp "$here"/{*.mjs,*.sh,compose.yaml,Dockerfile,app.config.ts} context/
+cp "$here"/{*.mjs,*.sh,.dockerignore,compose.yaml,Dockerfile,app.config.ts} context/
 cd context
 sed -i 's/"aonida": "[^"]*"/"aonida": "file:.\/aonida.tgz"/' package.json
 bun install --ignore-scripts --lockfile-only
