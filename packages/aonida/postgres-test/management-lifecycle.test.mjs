@@ -1,3 +1,4 @@
+import { DashboardClient } from '../src/dashboard/api/client.js'
 import { expect, test } from 'vite-plus/test'
 import { createAppHost } from '../src/application/instance.js'
 import { createAdminAPI } from '../src/api/admin-api.js'
@@ -43,7 +44,7 @@ async function scenario(exercise) {
         production: false,
         allowLocalMutations: true,
       })
-      async function login(address) {
+      async function login(address, dashboard = false) {
         const response = await authentication.handle(
           new Request(origin + '/api/auth/sign-in/email', {
             method: 'POST',
@@ -53,12 +54,21 @@ async function scenario(exercise) {
           '127.0.0.1',
         )
         expect(response.status).toBe(200)
-        return client(
+        return (dashboard ? dashboardClient : client)(
           response.headers
             .getSetCookie()
             .map((value) => value.split(';', 1)[0])
             .join('; '),
         )
+      }
+      function dashboardClient(cookie) {
+        return new DashboardClient(origin + '/api/admin', (url, init) => {
+          const headers = new Headers(init.headers)
+          headers.set('cookie', cookie)
+          headers.set('origin', origin)
+          headers.set('host', new URL(origin).host)
+          return api.request(new Request(url, { ...init, headers }))
+        })
       }
       function client(cookie) {
         return async (path, method = 'GET', body, status = 200, headers = {}) => {
@@ -84,6 +94,7 @@ async function scenario(exercise) {
       }
       await exercise({
         request: await login(email),
+        dashboard: () => login(email, true),
         anonymous: client(''),
         login,
         services,
@@ -296,6 +307,208 @@ test(
       await request(path + '/unpublish', 'POST', { locale, expectedVersion: restored.version })
       expect(await read('published')).toBeNull()
       expect((await read('draft')).name).toBe('Markets')
+    }),
+  120000,
+)
+
+test(
+  'bulk preview binds literal replacements to selected versions and protects reviewed publication transitions',
+  () =>
+    scenario(async ({ dashboard, services }) => {
+      const client = await dashboard()
+      const model = 'categories',
+        locale = 'en'
+      const create = async (name, slug) =>
+        (await client.createDocument(model, { locale, data: { name, slug, identifier: slug } }))
+          .document
+      const first = await create('Q.1 and q.1', 'first')
+      const second = await create('QX1', 'second')
+      const ids = [first.id, second.id]
+      const read = (id, stage = 'draft') => services.api.findById({ model, id, locale, stage })
+      const change = {
+        kind: 'replace',
+        field: 'name',
+        locale,
+        find: 'Q.1',
+        replacement: 'Q2',
+        caseSensitive: false,
+      }
+      const preview = await client.changeCollection(model, ids, change)
+      expect(preview.records).toMatchObject([
+        { id: first.id, status: 'ready', after: 'Q2 and Q2', matches: 2 },
+        { id: second.id, status: 'unchanged' },
+      ])
+      expect((await read(first.id)).name).toBe(first.name)
+      const reviewed = { token: preview.token, confirmShared: false }
+      await expect(
+        client.changeCollection(model, ids, { ...change, replacement: 'Other' }, reviewed),
+      ).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      await client.updateDocument(model, second.id, {
+        locale,
+        scope: 'localized',
+        expectedVersion: second.version,
+        data: { name: 'New q.1' },
+        mode: 'autosave',
+      })
+      await expect(client.changeCollection(model, ids, change, reviewed)).rejects.toMatchObject({
+        code: 'CONCURRENCY_CONFLICT',
+      })
+      expect((await read(first.id)).name).toBe(first.name)
+      async function apply(input) {
+        const { token } = await client.changeCollection(model, ids, input)
+        const execution = await client.changeCollection(model, ids, input, {
+          token,
+          confirmShared: true,
+        })
+        expect(execution.records.map((row) => row.status)).toEqual(['completed', 'completed'])
+      }
+      await apply(change)
+      expect((await read(first.id)).name).toBe('Q2 and Q2')
+      expect((await read(second.id)).name).toBe('New Q2')
+      await apply({ kind: 'publish-all' })
+      expect((await read(first.id, 'published')).name).toBe('Q2 and Q2')
+      await apply({ kind: 'set', locale, field: 'name', value: 'Revised' })
+      expect((await read(second.id, 'published')).name).toBe('New Q2')
+      await apply({ kind: 'publish', locale })
+      expect((await read(second.id, 'published')).name).toBe('Revised')
+      await apply({ kind: 'unpublish', locale })
+      expect(await read(first.id, 'published')).toBeNull()
+      for (const invalid of [
+        { ...change, locale: 'xx' },
+        { ...change, field: 'identifier' },
+        { ...change, find: '' },
+        { kind: 'trash', locale },
+        { kind: 'publish' },
+        { kind: 'set', field: 'name', locale, value: 12 },
+      ]) {
+        await expect(client.changeCollection(model, ids, invalid)).rejects.toMatchObject({
+          code: 'INVALID_OPERATION',
+        })
+      }
+      await expect(
+        client.changeCollection(model, [first.id, first.id], change),
+      ).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await apply({ kind: 'trash' })
+      expect(await read(first.id)).toBeNull()
+      expect((await client.listTrash({ model, page: 1 })).total).toBe(2)
+    }),
+  120000,
+)
+
+test(
+  'Dashboard history and trash restore the reviewed version without reviving stale edits',
+  () =>
+    scenario(async ({ dashboard }) => {
+      const client = await dashboard()
+      const model = 'categories',
+        locale = 'en'
+      const { document } = await client.createDocument(model, {
+        locale,
+        data: { name: 'Initial', slug: 'initial', identifier: 'initial' },
+      })
+      const id = document.id
+      const { document: edited } = await client.updateDocument(model, id, {
+        locale,
+        scope: 'localized',
+        data: { name: 'Changed' },
+        expectedVersion: document.version,
+      })
+      const results = await client.listDocuments(model, {
+        locale,
+        page: 1,
+        limit: 10,
+        search: 'Changed',
+      })
+      expect(results.docs).toMatchObject([{ id, name: 'Changed' }])
+      const history = await client.getRevisions(model, id, locale)
+      const original = history.docs.find(
+        (item) => item.locale === locale && item.version === document.version,
+      )
+      expect(original).toBeDefined()
+      const revision = await client.getRevision(model, id, original.id)
+      expect(revision.snapshot).toMatchObject({ name: 'Initial' })
+      await client.saveRevisionCheckpoint(model, id, original.id, 'First draft')
+      expect(JSON.stringify(await client.getRevisionCheckpoint(model, id, original.id))).toContain(
+        'First draft',
+      )
+      const { document: restored } = await client.restoreRevision(model, id, original.id, {
+        locale,
+        expectedVersion: edited.version,
+      })
+      expect(restored.name).toBe('Initial')
+      const { trashReceipt } = await client.moveToTrash(model, id, restored.version)
+      expect((await client.listTrash({ model, page: 1 })).entries).toMatchObject([
+        { id, trashedAt: trashReceipt.trashedAt },
+      ])
+      const receipt = {
+        model,
+        id,
+        trashedAt: trashReceipt.trashedAt,
+        expectedVersion: trashReceipt.version,
+      }
+      await expect(
+        client.restoreTrash({ ...receipt, expectedVersion: restored.version }),
+      ).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect(await client.restoreTrash(receipt)).toBe(true)
+      expect((await client.listTrash({ model, page: 1 })).total).toBe(0)
+      expect((await client.getDocument(model, id, locale)).document.name).toBe('Initial')
+    }),
+  120000,
+)
+
+test(
+  'locale policy conflicts and missing translations never overwrite the existing locale',
+  () =>
+    scenario(async ({ dashboard }) => {
+      const client = await dashboard()
+      const model = 'categories'
+      const code = 'nl'
+      await client.registerLocale({ code, label: 'Dutch' })
+      expect(await client.updateLocale({ code, label: 'Nederlands' })).toMatchObject({
+        code,
+        label: 'Nederlands',
+      })
+      const initial = await client.getModelLocalePolicy(model)
+      const selected = { mode: 'selected', locales: ['en', code] }
+      await client.setModelLocalePolicy(model, selected, initial.policy)
+      await expect(
+        client.setModelLocalePolicy(model, { mode: 'selected', locales: ['en'] }, initial.policy),
+      ).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect((await client.getModelLocalePolicy(model)).policy).toEqual(selected)
+      const { document } = await client.createDocument(model, {
+        locale: 'en',
+        data: { name: 'Weather', identifier: 'weather', slug: 'weather' },
+      })
+      const id = document.id
+      const change = { kind: 'set', field: 'name', value: 'Overwrite', locale: code }
+      expect((await client.changeCollection(model, [id], change)).records).toMatchObject([
+        { id, status: 'blocked' },
+      ])
+      const { document: translation } = await client.createLocale(model, id, {
+        locale: code,
+        expectedVersion: document.version,
+        data: { name: 'Weer', slug: 'weer' },
+      })
+      expect(translation).toMatchObject({ name: 'Weer', identifier: 'weather' })
+      expect((await client.getDocument(model, id, 'en')).document.name).toBe('Weather')
+      const publication = await client.publishAll(model, id, translation.version, true)
+      expect(publication.publishedLocales.sort()).toEqual(['en', code])
+      await expect(client.deleteLocale(model, id, code, publication.version)).rejects.toMatchObject(
+        { code: 'RELATIONSHIP_CONFLICT' },
+      )
+      expect(
+        (await client.getDocument(model, id, code, undefined, 'published')).document.name,
+      ).toBe('Weer')
+      await client.lifecycleAction(model, id, 'unpublish', {
+        locale: code,
+        expectedVersion: publication.version,
+      })
+      const current = await client.getDocument(model, id, code)
+      expect(await client.deleteLocale(model, id, code, current.document.version)).toBe(true)
+      expect(
+        (await client.getDocument(model, id, 'en', undefined, 'published')).document.name,
+      ).toBe('Weather')
+      expect((await client.resetModelLocalePolicy(model, selected)).policy).toEqual({ mode: 'all' })
     }),
   120000,
 )
