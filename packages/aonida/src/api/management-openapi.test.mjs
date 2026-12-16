@@ -194,11 +194,19 @@ test.each(['machine', 'delegated'])(
   },
 )
 
-test.each(['inactive', 'missing', 'expired'])(
+test.each(['inactive', 'missing', 'expired', 'unavailable', 'promoted'])(
   'a %s role session cannot reach account services',
   async (state) => {
     const getOwnProfile = vi.fn()
-    const resolveUser = vi.fn(async () => (state === 'inactive' ? { status: 'inactive' } : null))
+    // The primary check already refused administrative access. A promotion between the
+    // two lookups must not turn a role-only fallback into an administrator session.
+    const resolveUser = vi.fn(async () => {
+      if (state === 'promoted')
+        return { status: 'active', superAdmin: true, permissions: [], roles: [] }
+      return state === 'inactive' ? { status: 'inactive' } : null
+    })
+    const runRequest = vi.fn()
+    const unavailable = state === 'expired' || state === 'unavailable'
     const api = createAdminAPI(
       {
         execution: createExecutionScope(),
@@ -212,21 +220,33 @@ test.each(['inactive', 'missing', 'expired'])(
         authentication: {
           actor: async () => ({ status: 'forbidden' }),
           sessionIdentity: async () =>
-            state === 'expired'
-              ? { status: 'unauthenticated' }
-              : { status: 'ok', user: { id: 'u' }, setCookies: [] },
+            unavailable
+              ? { status: state === 'expired' ? 'unauthenticated' : 'unavailable' }
+              : {
+                  status: 'ok',
+                  user: { id: 'u', name: 'Sam', email: 'sam@example.test' },
+                  setCookies: ['refresh=private'],
+                },
         },
         production: false,
-        runRequest: vi.fn(),
+        runRequest,
       },
     )
-    for (const path of ['/account/profile', '/access/team-role-options']) {
-      const response = await api.request('http://localhost' + prefix + path, {
+    for (const path of [
+      prefix + '/account/profile',
+      prefix + '/access/team-role-options',
+      '/api/admin/notifications',
+      '/api/admin/perspectives/notes',
+    ]) {
+      const response = await api.request('http://localhost' + path, {
         headers: { host: 'localhost' },
       })
       expect(response.status).toBe(403)
+      expect(response.headers.has('set-cookie')).toBe(false)
+      expect((await response.json()).error.code).toBe('FORBIDDEN')
     }
-    expect(resolveUser).toHaveBeenCalledTimes(state === 'expired' ? 0 : 2)
+    expect(resolveUser).toHaveBeenCalledTimes(unavailable ? 0 : 4)
+    expect(runRequest).not.toHaveBeenCalled()
     expect(getOwnProfile).not.toHaveBeenCalled()
   },
 )
