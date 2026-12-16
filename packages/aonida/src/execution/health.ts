@@ -114,7 +114,15 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
   }).slice(0, 5) : []
   const location = frames[0]
   const detail = known?.message.slice(0, 500).replace(/^\[[A-Z_]+\] /, '')
-  // Retain identifier-only declaration templates. Never echo user-defined validator text.
+  // Allow only fixed startup messages and bounded declaration templates. Never echo validator text.
+  const startup = root && code === 'INVALID_CONFIG' ? [
+    'Production requires authentication.baseURL or AUTH_BASE_URL with the public HTTPS origin.',
+    'The authentication base URL must be an absolute HTTP(S) origin.',
+    'The authentication base URL must be an HTTP(S) origin without credentials or a path; production requires HTTPS.',
+    'Production LocalStorage requires an explicitly configured durable filesystem provider.',
+    'Production authentication requires BETTER_AUTH_SECRET (at least 32 random characters).',
+    'BETTER_AUTH_SECRET must contain at least 32 characters.',
+  ].find(message => message === detail) : undefined
   const configurationMessages = [
     'Unknown declaration property.',
     'Expected an object declaration.',
@@ -129,7 +137,7 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
     'Invalid storage provider configuration.',
   ]
   const declaration = detail && (configurationMessages.includes(detail) || /^(?:(?:Circular module dependency|Missing module dependency): [\w.-]+(?: -> [\w.-]+)*|Model id "[\w-]+" (?:is registered more than once|from module "[\w-]+" conflicts with an existing model)|Field "[\w.\[\]-]+" references missing model "[\w-]+"|Invalid configuration for field "[\w.\[\]-]+"|Unknown field type "[\w-]+" at [\w.\[\]-]+|Set DATABASE_URL and pass it as database.url in app.config.ts|database.url must (?:be a PostgreSQL connection URL|use postgres:\/\/ or postgresql:\/\/))\.$/.test(detail)) ? detail : undefined
-  return { code, severity: 'error', capability: 'application', status, message: declaration ?? workflow ?? message, remediation,
+  return { code, severity: 'error', capability: 'application', status, message: startup ?? declaration ?? workflow ?? message, remediation,
     ...hint,
     ...(storageField ? { subject: storageField } : {}),
     ...(selectField ? { subject: selectField } : {}),

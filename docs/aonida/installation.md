@@ -47,8 +47,42 @@ Human browser sessions require fresh sign-in after 60 minutes without server-acc
 
 Set `NODE_ENV=production` on all production processes including maintenance commands. Run `bun run aonida config:validate --json` with that environment before cutover. Verify delivery, independent mailbox protection, trusted ingress, enrollment and recovery proofing. Stop old writers and revoke old sessions and grants before admitting users. Configuration validation cannot verify those operational controls.
 
-Run `bun run build` in the project root. Retain `.aonida/build/`, installed dependencies and the migration directory. A built application can run in production with Bun or with Node.js. For Node.js, supply the project environment and run:
+## Deploy a built application
+
+Start with one HTTP process and PostgreSQL. Supply independent email delivery and recovery proofing even for a small editorial team. Add durable storage for uploads. Ordinary manual publication and published reads need neither Redis nor a Jobs process.
+
+| Setting | Where it belongs |
+| --- | --- |
+| `DATABASE_URL` → `database.url` | Server only. The starter evaluates it at build and runtime. A syntactically valid placeholder can be used for an offline build if your own configuration performs no queries. Supply the actual database at migration and runtime. |
+| `BETTER_AUTH_SECRET` | High-entropy server secret shared across processes of one installation. Explicit `authentication.secret` takes precedence. Do not hard-code it in the server bundle. |
+| `AUTH_BASE_URL` | Public HTTPS origin including any nonstandard port. No credentials, subpath, query or fragment. Explicit `authentication.baseURL` takes precedence. Trusted origins default to this origin. |
+| `NODE_ENV`, `PORT` | Set production explicitly. HTTP listens on 127.0.0.1, port 4173 by default. Give each local replica a different port. |
+| `AONIDA_SETUP_TOKEN` | Temporary bootstrap secret on the trusted setup host only. |
+| `providers.email`, `authentication` | Supply a delivering adapter with sender, server-side credentials if needed, combined login and the independent recovery callback above. Use `smtpAdapter` from `aonida/email/smtp` for SMTP. Protect delivery with TLS. |
+| `providers.storage` | For local Media, import `localStorage` from `aonida/storage/local`. Set `storage: { media: localStorage({ directory: '/srv/cms/media', durable: true }) }` under providers only after mounting persistent storage there. The flag asserts durability. It cannot provide it. |
+
+Keep secrets out of client modules, project archives, command arguments and logs. A server build includes your configuration code. Read deployment values at runtime. Review both browser and server output before transfer.
+
+From a project with a reviewed lockfile, after bootstrap and configuration, build with Bun in a separate directory from any running version.
 
 ```sh
-node node_modules/.bin/aonida start
+export NODE_ENV=production
+bun install --frozen-lockfile
+bun run aonida config:validate --json
+bun run build
+bun run aonida migration:status --json
 ```
+
+Check each history for pending or incompatible entries even when the status command exits zero. Follow the [upgrade procedure](migrations.md#native-installations-and-upgrades) before starting the new version. Run the following in a fresh runtime directory containing the matching package manifest, lockfile, migration tree, complete `.aonida/build/` directory and any application-owned runtime files. Keep relative paths intact. Local tarball dependencies must be available during installation.
+
+```sh
+export NODE_ENV=production
+bun install --production --frozen-lockfile
+bun start
+```
+
+For a Node.js HTTP process with the same dependencies and environment, use `node node_modules/.bin/aonida start` with a symlinked executable. Build with Bun even when another package manager installs dependencies. Keep a matching full project for the worker and maintenance commands. They load `app.config.ts` and its source imports. Never run migrations from a newer source checkout against a different deployed schema.
+
+Terminate TLS on a trusted proxy that can reach the same loopback interface. A separate container normally has its own loopback. Preserve Host, paths, request bodies and Set-Cookie headers. Strip untrusted forwarding headers. Set `authentication.trustedProxyHeader` only for an address header overwritten by the trusted proxy. Otherwise rate limiting can see the proxy as one client. Limit streamed and fixed-size requests at ingress, including uploads. Keep the listener private, route only required paths and avoid shared caching of authenticated responses.
+
+Before opening traffic, run `bun run aonida doctor --json` from the full project. Verify [readiness and workers](application.md#operating-an-app), a fresh Dashboard sign-in, a known published query and an authorized Media read. Drain and signal the old process with SIGTERM. Give handlers time to finish and check that database sessions close. Keep the previous build and a [paired backup](migrations.md#recovering-application-data-and-media).

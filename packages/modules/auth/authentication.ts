@@ -252,11 +252,11 @@ export function createAuthentication(options: AuthenticationOptions) {
   if (options.production && (base.protocol !== 'https:' || !options.trustedOrigins.length)) throw new Error('Production authentication requires an https base URL and explicit trusted origins.')
   let secret = options.secret
   if (!secret) {
-    if (options.production) throw new Error('Production authentication requires BETTER_AUTH_SECRET (at least 32 random characters).')
+    if (options.production) throw new OperationError('INVALID_CONFIG', 'Production authentication requires BETTER_AUTH_SECRET (at least 32 random characters).')
     // Development only: sessions end when the process restarts.
     secret = randomBytes(32).toString('base64url')
     options.logger({ level: 'warn', component: 'authentication', event: 'ephemeral-secret', message: 'BETTER_AUTH_SECRET is not set; using a development-only secret. Sessions end on restart.' })
-  } else if (secret.length < 32) throw new Error('BETTER_AUTH_SECRET must contain at least 32 characters.')
+  } else if (secret.length < 32) throw new OperationError('INVALID_CONFIG', 'BETTER_AUTH_SECRET must contain at least 32 characters.')
 
   const requireEmailCode = options.requireEmailCode === true
   const authorizeRecovery = options.authorizePasswordRecovery
@@ -793,7 +793,12 @@ export function createAuthentication(options: AuthenticationOptions) {
           await new Promise(resolve => setTimeout(resolve, 250))
         }
         if ((await client.query('SELECT 1 FROM auth.cms_administrators LIMIT 1')).rowCount) throw new ProvisioningError('ALREADY_PROVISIONED', 'A Super Admin already exists. The setup credential no longer provisions accounts.')
-        await beforeAccount?.()
+        try { await beforeAccount?.() }
+        catch (error) {
+          if (error instanceof ProvisioningError) throw error
+          options.logger({ level: 'error', component: 'authentication', event: 'provisioning.failed', code: 'PROJECT_INITIALIZATION_FAILED' })
+          throw new ProvisioningError('UNAVAILABLE', 'Project initialization failed. Check project settings and model migrations before retrying setup.')
+        }
         // An earlier interrupted attempt may have left a user without a grant. No other creation path exists, so it is replaced.
         await client.query('DELETE FROM "user" WHERE lower(email) = $1 AND id NOT IN (SELECT user_id FROM auth.cms_administrators)', [email])
         const created = await provisioningAuth.api.signUpEmail({ body: { name, email, password: input.password } })

@@ -13,6 +13,13 @@ Application migration files live in `migrations/orm/`. Startup never applies mig
 
 ## Native installations and upgrades
 
+Provision PostgreSQL with `pg_trgm` and `unaccent` in `public` or permit the migration role to install them. Hierarchy also uses `ltree`. The migration role must be able to create and change the managed schemas and objects.
+
+1. Pin the framework and application revisions separately. Review generated starter changes, configuration, permissions and worker compatibility. Preserve existing project history. Rehearse on an isolated paired restore with delivery blocked.
+2. Apply pending, reviewed native and registered owner prerequisites before generating new model changes. Run `bun run aonida migration:create <name>` on that copy. Inspect SQL, lock scope and data conversions. Stop on a changed reference projection and reconcile explicitly. An up-to-date journal cannot detect a missing generation step.
+3. Apply the reviewed files to the copy and repeat generation to check for drift. Test existing identities, both content stages, locales, references, object bytes, module records and pending work. Commit the reviewed migration with the application.
+4. Quiesce production writers and consumers, take a paired backup and run `bun run aonida migrate` once from the matching project. Check every history with `bun run aonida migration:status --json`. Start and verify the replacement before enabling traffic and workers. Roll back binaries only if the previous version can safely read and write the resulting schema and durable state. Otherwise use a reviewed forward correction or coordinated restore.
+
 The current framework requires the complete native baseline. A historical SQL journal alone can be replayed for inspection but cannot start a current App. The bundled starter history is used for bare installations. Preserve your original project history and add the reviewed missing framework migrations when upgrading an older project.
 
 Stop older writers and workers. Test the upgrade on a restored database first. Check for custom SQL targeting public native tables, including pending application migrations. After the managed Media migration, `bun run aonida migrate` transfers the enumerated native tables in place and records each transition in that schema's MikroORM history. Auth and IAM share `auth`. Other native schemas use `aonida_<id>`. Run `bun run aonida migration:status --json` and inspect each owner before starting the App. Reconcile duplicate tables or missing history against the backup. Never insert migration rows manually.
