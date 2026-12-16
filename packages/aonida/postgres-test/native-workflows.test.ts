@@ -770,3 +770,40 @@ test('partial reconciliation preserves the forward failure through cancellation 
     expect(calls).toBe(4)
   })
 },60000)
+
+test('reconciliation validates the admitted calls before advancing a completed parallel sibling',async () => {
+  const calls: string[] = []
+  const send = defineStep({ name: 'supplier.send',mode: 'external',input: z.string(),output: z.string(),
+    async run({ input }) { calls.push(input); throw Error('lost response') } })
+  const flow = defineWorkflow({ name: 'supplier.batch',version: 1,input: z.string(),access,
+    async run({ step,input }) {
+      return step.parallel('batch',[
+        async b => {
+          const receipt = await b.run('first',send,input)
+          if (receipt === 'rejected') throw Error('business rejection after receipt')
+          return receipt
+        },
+        b => b.run('second',send,'second'),
+      ])
+    } })
+  const feature = { name: 'supplier',workflows: [flow] }
+  await fixture(feature,async ({ app,actor,reopen,sql }) => {
+    const id = await app.workflows.start(flow,'first',{ actor })
+    await processReady(app)
+    const snapshot = await app.workflows.get(id,{ actor })
+    if (snapshot?.status !== 'reconcile') throw Error('Expected two unresolved calls')
+    const [first,second] = snapshot.pendingInvocations
+    const receipt = { actor,...first!,outcome: 'committed' as const,output: 'rejected',evidence: 'receipt-1' }
+    expect(await app.workflows.reconcile(id,receipt)).toMatchObject({ status: 'reconcile',pendingInvocations: [second] })
+    const fresh = await reopen(feature)
+    const decision = { actor: fresh.actor,...second!,outcome: 'committed' as const,evidence: 'receipt-2' }
+    await expect(fresh.app.workflows.reconcile(id,{ ...decision,output: 123 })).rejects.toThrow()
+    expect(await fresh.app.workflows.reconcile(id,{ ...decision,output: 'accepted' })).toMatchObject({
+      status: 'queued',committedEffects: 2,
+    })
+    await processReady(fresh.app)
+    expect(await fresh.app.workflows.get(id,fresh)).toMatchObject({ status: 'failed',code: 'WORKFLOW_FAILED',committedEffects: 2 })
+    expect((await persisted(sql,id)).body.resolutions).toHaveLength(2)
+    expect(calls).toEqual(['first','second'])
+  })
+},30000)

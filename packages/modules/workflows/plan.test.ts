@@ -100,3 +100,23 @@ test('parallel admission bounds the whole frontier and protects branch and child
   await expect(inspect(run,nested(7,2))).rejects.toThrow(Incompatible)
   await expect(inspect(history(),nested(8))).rejects.toThrow(Incompatible)
 })
+
+test('reconciliation consumes earlier receipts and suspends exactly at each admitted sibling',async () => {
+  const flow = { ...timer,async run({ step }: Parameters<typeof timer.run>[0]) {
+    await step.sleep('prepare',1)
+    await step.parallel('fork',[
+      async b => { await b.sleep('first',2); throw Error('after first') },
+      b => b.sleep('second',3),
+    ])
+    return 42
+  } }
+  const run = history()
+  const preparation = await inspect(run,flow)
+  Object.assign(preparation.tasks[0]!.command,{ done: true,result: null })
+  const fork = await inspect(run,flow)
+  Object.assign(fork.tasks[0]!.command,{ done: true,result: null })
+  run.status = 'reconcile'
+  expect((await inspect(run,flow)).tasks.map(t => t.command.key)).toEqual(['["fork","1","second"]'])
+  run.status = 'queued'
+  await expect(inspect(run,flow)).rejects.toThrow('after first')
+})
