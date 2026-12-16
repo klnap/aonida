@@ -432,6 +432,41 @@ test('personal table perspectives isolate identities and enforce revisions', asy
         expect(await auth.layouts.getTable(scope, 'perspective-one')).toEqual({ revision: 1, preference })
         expect(await auth.layouts.getTable(scope, 'perspective-two')).toEqual({ revision: null, preference: { version: 1, items: [] } })
         expect(await auth.layouts.saveTable(scope, 'perspective-one', preference, null)).toBe('conflict')
+        const empty = { version: 1, items: [] } as const
+        expect(await auth.layouts.saveTable(scope, 'perspective-one', empty, 1)).toEqual({ revision: 2, preference: empty })
+        expect(await auth.layouts.saveTable(scope, 'perspective-one', preference, 1)).toBe('conflict')
+        expect(await auth.layouts.getTable(scope, 'perspective-one')).toEqual({ revision: 2, preference: empty })
+
+        const first = 'perspective-one'
+        const second = 'perspective-two'
+        const base = { version: 1, zones: { main: ['title'] }, hidden: [] } as const
+        const custom = { ...base, hidden: ['summary'] }
+        expect(await auth.layouts.get(scope, first)).toEqual({})
+        expect(await auth.layouts.saveProject(scope, first, base, null)).toEqual({ preference: base, revision: 1 })
+        expect(await auth.layouts.saveProject(scope, second, custom, null)).toBe('conflict')
+        const personal = await auth.layouts.savePersonal(scope, first, custom)
+        expect(personal).toEqual({ preference: custom, revision: 1 })
+        const project = { preference: base, revision: 1 }
+        expect(await auth.layouts.get(scope, first)).toEqual({ project, personal })
+        expect(await auth.layouts.get(scope, second)).toEqual({ project })
+
+        const writers = await Promise.all([
+          auth.layouts.saveProject(scope, first, custom, 1),
+          auth.layouts.saveProject(scope, second, base, 1),
+        ])
+        expect(writers.filter(result => result === 'conflict')).toHaveLength(1)
+        const winner = { preference: writers[0] === 'conflict' ? base : custom, revision: 2 }
+        expect(await auth.layouts.deleteProject(scope, 1)).toBe('conflict')
+        expect(await auth.layouts.get(scope, second)).toEqual({ project: winner })
+        expect(await auth.layouts.savePersonal(scope, first, base)).toEqual({ preference: base, revision: 2 })
+        await sql`UPDATE auth.layout_preference SET payload = '{"version":99}'::jsonb WHERE scope = ${scope} AND "userId" = ${first}`
+        expect(await auth.layouts.get(scope, first)).toEqual({ project: winner })
+        await auth.layouts.deletePersonal(scope, first)
+        expect(await auth.layouts.savePersonal(scope, first, custom)).toEqual(personal)
+        expect(await auth.layouts.deleteProject(scope, 2)).toBe('ok')
+        expect(await auth.layouts.get(scope, first)).toEqual({ personal })
+        expect(await auth.layouts.get(scope, second)).toEqual({})
+        expect(await auth.layouts.getTable(scope, first)).toEqual({ revision: 2, preference: empty })
       } finally { await auth.close() }
     })
   } finally { await migrations.dispose() }
