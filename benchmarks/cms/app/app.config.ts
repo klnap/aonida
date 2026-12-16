@@ -1,0 +1,93 @@
+import {
+  defineConfig,
+  defineModel,
+  text,
+  textarea,
+  richText,
+  json,
+  reference,
+  defineOperation,
+  defineJob,
+} from 'aonida'
+import { z } from 'zod'
+
+const visible = { public: true }
+const title = () => text({ required: true, content: visible })
+const model = (name, fields, extra = {}) =>
+  defineModel({ name, localization: 'none', content: visible, fields, ...extra })
+const ref = (to, many = false) => reference({ to, many, localized: false, content: visible })
+const methods = [
+  'findById',
+  'findOne',
+  'count',
+  'update',
+  'delete',
+  'createLocale',
+  'publish',
+  'unpublish',
+  'restoreRevision',
+  'findRevisions',
+  'getLifecycleMetadata',
+]
+const operations = methods.map((method) =>
+  defineOperation({
+    name: 'probe.' + method,
+    access: { permission: 'documents:read' },
+    input: z.record(z.string(), z.unknown()),
+    run: ({ input, ctx }) => ctx.documents[method](input),
+  }),
+)
+operations.push(
+  defineOperation({
+    name: 'probe.echo',
+    access: { permission: 'documents:read' },
+    input: z.number(),
+    run: ({ input }) => input,
+  }),
+)
+export default defineConfig({
+  database: { url: process.env.DATABASE_URL },
+  authentication: { baseURL: 'https://bench.example.test' },
+  models: [
+    model('product', {
+      slug: text({
+        required: true,
+        unique: true,
+        content: { ...visible, sort: true, filter: ['equals'] },
+      }),
+      title: title(),
+      segment: text({ required: true, content: { ...visible, filter: ['equals'] } }),
+      description: textarea({ content: visible }),
+    }),
+    model('variant', { title: title(), product: ref('product') }),
+    model('asset', { title: title(), mime: title() }),
+    model('author', { title: title(), portrait: ref('asset') }),
+    model('category', { title: title() }),
+    model(
+      'article',
+      {
+        title: text({ required: true, localized: true, content: visible }),
+        story: richText({ localized: true, content: visible }),
+        layout: json({ localized: true, content: visible }),
+        author: ref('author'),
+        categories: ref('category', true),
+      },
+      { localization: 'field', publishing: true },
+    ),
+  ],
+  modules: [
+    {
+      name: 'probe',
+      operations,
+      jobs: [
+        defineJob({
+          name: 'probe.job',
+          input: z.object({}),
+          async run() {
+            return 42
+          },
+        }),
+      ],
+    },
+  ],
+})

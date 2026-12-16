@@ -1,5 +1,13 @@
 # Feature Completion Ledger
 
+## Stage 12 · Comparative performance · 2026-12-16
+
+**MEASURED locally** · [Report and equivalence matrix](architecture/comparative-performance.md), [reproduction](../benchmarks/cms/README.md) and [samples](../benchmarks/cms/evidence/samples.jsonl) on Stage 11 `f1f561c3931d59b674c5a9d00b8364f482fa251e` ([PR #6](https://github.com/klnap/tbd-cms/pull/6), [PR checks](https://github.com/klnap/tbd-cms/actions/runs/49801932434), [main checks](https://github.com/klnap/tbd-cms/actions/runs/49802752837)). Three process trials at 1k, 10k and 100k plus selected 1M probes. Stable Payload 3.96.0 led ordinary reads. Payload 4.0.0-beta.14 has separate results. No overall score.
+
+**CORRECTED** · `fe3250b` limits JSON conversion to the requested unlocalized page, skips unnecessary locale reads and removes count hydration. Local last-page p50 at 100k went from 246.58 to 55.01 ms. Structural regressions, frozen checks with 414 offline tests and packed Orders passed.
+
+**PARTIAL** · Public sorting costs, 503s under load, the pre-existing Playground reference transfer diff and the limits of short local probes remain visible. No production capacity claim. Preserve Stage 10 security obligations and Stage 11 limits. Same-session technical review only. The delivery PR records hosted CI and integration. No release or deployment.
+
 ## Stage 11 · Reliability and resilience · 2026-12-16
 
 **VERIFIED in local scope** · [Failure matrix, corrections, recovery drills and reproduction](architecture/reliability-resilience.md) on Stage 10 `d1a69b2f9aa1756f59424cde70b90ada3b6cc82f` ([PR #5](https://github.com/klnap/tbd-cms/pull/5), [PR checks](https://github.com/klnap/tbd-cms/actions/runs/49689921632), [main checks](https://github.com/klnap/tbd-cms/actions/runs/49690448344)). Corrected failed setup ordering, calls admitted during shutdown, translation cancellation and cancelled rendition persistence. Verified PostgreSQL recovery, interrupted migration and compensation, optional Redis restart, Mailpit and paired database and object restore. The frozen gate passed 412 offline tests. Installed Orders and Chromium checks passed.
