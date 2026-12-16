@@ -1,0 +1,83 @@
+name: aonida-trial
+x-env: &env
+  PROFILE: ${PROFILE:-C}
+  AUTH_BASE_URL: https://cms:8443
+  KEY_FILE: /keys/secret
+  NODE_EXTRA_CA_CERTS: /keys/tls.crt
+x-runtime: &runtime
+  image: ${IMAGE:?supply local image tag}
+  pull_policy: never
+  environment: *env
+  entrypoint: ["/bin/sh", "-ec", 'export DATABASE_URL="postgres://cms:$$(cat /keys/db)@db/cms"; exec "$$@"', "--"]
+  user: "1000:1000"
+  read_only: true
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+  volumes: ["keys:/keys:ro", "media:/media"]
+  stop_grace_period: 30s
+x-http: &http
+  <<: *runtime
+  command: ["node", "--import", "./measure.mjs", "node_modules/.bin/aonida", "start"]
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/health/ready').then(r=>process.exit(r.ok?0:1))"]
+    interval: 15s
+    timeout: 5s
+    start_period: 10s
+x-worker: &worker
+  <<: *runtime
+  command: ["node", "--import", "./measure.mjs", "worker.mjs"]
+x-proxy: &proxy
+  image: ${IMAGE}
+  pull_policy: never
+  user: "1000:1000"
+  read_only: true
+  volumes: ["keys:/keys:ro"]
+  command: ["node", "proxy.mjs"]
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: cms
+      POSTGRES_PASSWORD_FILE: /keys/db
+    volumes: ["database:/var/lib/postgresql", "keys:/keys:ro"]
+  mail:
+    image: axllent/mailpit:v1.27.4
+  redis:
+    image: redis:7-alpine
+    profiles: [advanced]
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+  cms: *http
+  edge:
+    <<: *proxy
+    network_mode: service:cms
+  peer:
+    <<: *http
+    profiles: [advanced]
+  edge2:
+    <<: *proxy
+    network_mode: service:peer
+    profiles: [advanced]
+  worker:
+    <<: *worker
+    profiles: [standard, advanced]
+  worker2:
+    <<: *worker
+    profiles: [advanced]
+  client:
+    <<: *runtime
+    init: true
+    command: ["sleep", "infinity"]
+    profiles: [tools]
+  project:
+    <<: *runtime
+    image: ${BUILDER:?supply local build image tag}
+    read_only: false
+    init: true
+    command: ["sleep", "infinity"]
+    profiles: [tools]
+networks:
+  default:
+    internal: true
+volumes:
+  keys: { external: true, name: "${COMPOSE_PROJECT_NAME}_keys" }
+  media: { external: true, name: "${COMPOSE_PROJECT_NAME}_media" }
+  database:
