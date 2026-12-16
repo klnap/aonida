@@ -17,7 +17,7 @@ RUN chown node:node /app && chown -R node:node migrations .aonida
 USER node
 
 FROM tools AS server
-COPY runtime-dependencies.mjs ./
+COPY runtime-dependencies.mjs runtime-policy.mjs ./
 RUN node runtime-dependencies.mjs
 
 FROM node:26.13.1-bookworm-slim AS runtime

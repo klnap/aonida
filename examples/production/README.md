@@ -106,7 +106,17 @@ The project image owns source, Bun, type checking inputs and the build toolchain
 
 From a new context after sourcing trial.sh, run `source inspect.sh` once. It compares an instrumented rebuild with the unmodified Dashboard and records Vite license text, installed build and runtime paths and their intersection with the bundle. Keep the generated evidence private for review. Root notice detection and version matches cannot establish redistribution rights. The soak driver now ships one distinct order per minute including warm-up. Compare the increase in accepted deliveries and persisted shipped orders with completed windows.
 
-The inspection also writes a deterministic CycloneDX 1.6 application component list to `application.cdx.json`. Rebuild it with `node sbom.mjs >application.cdx.json` beside distribution.tsv. Path-specific references keep nested copies distinct. Dashboard matches are conservative name/version matches. A match does not imply the package's entire contents were bundled. Pair it with the image ID, Node version, base OS inventory, lockfile, tarball hashes and Dashboard license report. It does not attest a release.
+Inspection writes a CycloneDX 1.6 application BOM to `application.cdx.json`. Run
+`node sbom.mjs` beside `distribution.tsv` and `runtime-graph.json` to reproduce it.
+Validate locally with `cyclonedx validate --input-file application.cdx.json --input-version v1_6 --fail-on-errors`
+(CycloneDX CLI 0.33.1). Check `sha256sum -c inspection.sha256` in the same directory.
+The root and installed manifest edges follow the fixture's production selection and
+path resolution, including present optional and peer dependencies. Missing optional
+dependencies and absent peers add no edge. Aliases and linked installs are unsupported.
+Runtime nodes must agree with the builder inventory. A different layout requires review.
+Dashboard-only matches are conservative component evidence with unknown edges.
+The graph does not attest dynamic imports, licenses, provenance or release readiness.
+Keep OS, binary and Dashboard evidence alongside the BOM.
 
 ### Surviving a terminal disconnect
 
