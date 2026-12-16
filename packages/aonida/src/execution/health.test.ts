@@ -142,3 +142,20 @@ test('limits hostile causes and retains a nested connectivity diagnosis without 
     expect(diagnosticFromError(thrown).code).toBe('APPLICATION_ERROR')
   }
 })
+
+test('local startup diagnostics identify production prerequisites without reflecting configuration values', () => {
+  for (const message of [
+    'Production requires authentication.baseURL or AUTH_BASE_URL with the public HTTPS origin.',
+    'The authentication base URL must be an absolute HTTP(S) origin.',
+    'The authentication base URL must be an HTTP(S) origin without credentials or a path; production requires HTTPS.',
+    'Production LocalStorage requires an explicitly configured durable filesystem provider.',
+    'Production authentication requires BETTER_AUTH_SECRET (at least 32 random characters).',
+    'BETTER_AUTH_SECRET must contain at least 32 characters.',
+  ]) {
+    const error = new OperationError('INVALID_CONFIG', message)
+    expect(diagnosticFromError(error, process.cwd())).toMatchObject({ code: 'INVALID_CONFIG', message })
+    expect(diagnosticFromError(error).message).not.toContain(message)
+    const unsafe = new OperationError('INVALID_CONFIG', message + ' private-value')
+    expect(JSON.stringify(diagnosticFromError(unsafe, process.cwd()))).not.toContain('private-value')
+  }
+})
