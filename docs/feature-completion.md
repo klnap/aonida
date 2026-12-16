@@ -1,5 +1,15 @@
 # Feature Completion Ledger
 
+## Stage 14 · Agent Experience and MCP qualification · 2026-12-16
+
+**Qualified for supervised local use** · [Interface matrix, scenarios, measurements, comparative review and backlog](architecture/agent-experience.md). Packed coding workflows and scoped editorial tasks passed the sampled checks. Scripted SDK clients exercised stdio and development-only OAuth. Model-driven autonomy was not evaluated.
+
+**Corrected** · Translation availability and field forwarding, MCP schemas and errors, restricted action hints, select diagnostics, generated instructions and recovery guidance. No new tools or grants.
+
+**Evidence** · Frozen install, 14 build tasks, public TypeScript, architecture, exports, i18n, coverage and 425 offline tests passed. Integration passed 75 module, 147 framework PostgreSQL, six cross-package, four upload adapter and 17 migration tests. The queue suite skipped one case without Redis. Both passed separately with disposable Redis. Both dependency audits were clean. Two targeted mutations were detected. Single-agent diff and authorization review with automated checks provides no independent human or external security approval.
+
+**Limits** · Field-restricted discovery and translation remain constrained. Unknown writes require reconciliation. Stage 10 security obligations and Stage 11 recovery limits remain open. FEATURE FREEZE continues. Stage 15 awaits a separately approved specification.
+
 ## Stage 13 · Developer experience and public API ergonomics · 2026-12-16
 
 **VERIFIED for the sampled tasks** · [External consumer matrix, methodology, comparative sources and decisions](architecture/developer-experience.md). Started from integrated [PR #8](https://github.com/klnap/tbd-cms/pull/8). Packed website, editorial, catalogue and modular Orders applications exercised ordinary setup and explicit migrations. Standalone SDK queries passed in Bun, Node and Chromium.
