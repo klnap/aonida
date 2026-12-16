@@ -229,3 +229,87 @@ test('localized writes reject query/body disagreements, scope overrides and unde
       await role('PATCH', '/models/post/documents/a?locale=pl', grants, { ...update, ...invalid }),
     ).toBe(false)
 })
+
+const credential = (except, read = true, write = true) => ({
+  type: 'machine',
+  kind: 'secret',
+  id: 'key:test',
+  access: {
+    permissions: [
+      'documents:read',
+      'documents:write',
+      'content:draft',
+      'references:read',
+      'revisions:read',
+      'publication:publish',
+      'media:read',
+      'media:write',
+      'trash:read',
+    ],
+    models: '*',
+    locales: '*',
+    fields: models.map((m) => ({
+      model: m.id,
+      fields: [{ path: 'title', read: m.id !== except || read, write: m.id !== except || write }],
+    })),
+  },
+})
+async function allowed(actor, path, method = 'GET', body) {
+  return (await policy.authorizeRestricted(request(method, path, body), method, actor)).allowed
+}
+test.each([
+  '/media/photo/a/usage',
+  '/models/post/documents/a/dependencies?direction=incoming',
+  '/models/post/documents/a/impact?operation=trash',
+])('cross-model inspection checks every target for %s', async (path) => {
+  expect(await allowed(credential(), path)).toBe(true)
+  for (const target of ['photo', 'post', 'home'])
+    expect(await allowed(credential(target, false), path), target).toBe(false)
+})
+
+test('secret keys must select readable collections and cannot traverse denied fields via filters or sort', async () => {
+  const actor = credential()
+  for (const [path, ok] of [
+    ['/trash', false],
+    ['/trash?model=photo', false],
+    ['/trash?model=home', false],
+    ['/trash?model=post', true],
+    ['/media', false],
+    ['/media?models=photo', true],
+    ['/media?models=photo,post', false],
+    ['/models/post/documents?fields=title&sort=-title', true],
+    ['/models/post/documents?fields=secret', false],
+    ['/models/post/documents?where=bad', false],
+    [
+      '/models/post/documents?where=' +
+        encodeURIComponent(
+          JSON.stringify({ or: [{ title: { eq: 'a' } }, { secret: { eq: 'b' } }] }),
+        ),
+      false,
+    ],
+    ['/models/post/documents?sort=title,-secret', false],
+    ['/models/missing/documents', false],
+  ]) {
+    expect(await allowed(actor, path), path).toBe(ok)
+  }
+  expect(await allowed(credential('photo', false), '/media?models=photo')).toBe(false)
+  expect(await allowed(credential('post', false), '/trash?model=post')).toBe(false)
+})
+
+test('publication needs both grants while history requires read and a localized edit requires write', async () => {
+  const base = '/models/post/documents/a'
+  for (const read of [true, false])
+    for (const write of [true, false]) {
+      const key = credential('post', read, write)
+      expect(await allowed(key, base + '/publish', 'POST', { locale: 'en' })).toBe(read && write)
+      expect(await allowed(key, base + '/revisions?locale=en')).toBe(read)
+      expect(await allowed(key, base, 'PATCH', update)).toBe(write)
+    }
+  for (const body of [{}, { data: null }, { data: { unknown: 'x' } }]) {
+    expect(await allowed(credential(), base, 'PATCH', body)).toBe(false)
+    expect(await allowed(credential(), '/media/photo/a/metadata', 'PATCH', body)).toBe(false)
+  }
+  expect(
+    await allowed(credential(), '/media/photo/a/metadata', 'PATCH', { data: { title: 'Caption' } }),
+  ).toBe(true)
+})

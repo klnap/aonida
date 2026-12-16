@@ -230,3 +230,50 @@ test.each(['inactive', 'missing', 'expired'])(
     expect(getOwnProfile).not.toHaveBeenCalled()
   },
 )
+
+test('field-restricted inspection is denied before cross-model data is loaded', async () => {
+  const inspectDependencies = vi.fn()
+  const previewImpact = vi.fn()
+  const execution = createExecutionScope()
+  const actor = {
+    type: 'machine',
+    kind: 'secret',
+    id: 'key:test',
+    access: {
+      permissions: ['references:read'],
+      models: '*',
+      locales: '*',
+      fields: [{ model: 'post', fields: [{ path: 'title', read: true, write: false }] }],
+    },
+  }
+  const api = createAdminAPI(
+    {
+      execution,
+      logger: () => {},
+      config: {},
+      modules: { ordered: [] },
+      api: { inspectDependencies, previewImpact },
+      schema: {
+        models: ['post', 'author'].map((id) => ({
+          id,
+          fields: [{ name: 'title', path: 'title', type: 'text' }],
+        })),
+      },
+    },
+    {
+      authentication: { actor: async () => ({ status: 'ok', actor, setCookies: [] }) },
+      production: false,
+      runRequest: (actor, source, work) =>
+        execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor)),
+    },
+  )
+  for (const suffix of ['dependencies?direction=incoming', 'impact?operation=trash']) {
+    const response = await api.request(
+      'http://localhost' + prefix + '/models/post/documents/a/' + suffix,
+      { headers: { host: 'localhost' } },
+    )
+    expect(response.status).toBe(403)
+  }
+  expect(inspectDependencies).not.toHaveBeenCalled()
+  expect(previewImpact).not.toHaveBeenCalled()
+})
