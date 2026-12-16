@@ -1,0 +1,195 @@
+import { readFileSync } from 'node:fs'
+import { expect, test, vi } from 'vite-plus/test'
+import { Ajv2020 } from 'ajv/dist/2020.js'
+import schema from '@apidevtools/openapi-schemas/schemas/v3.1/schema.json'
+import { actorOperationContext, createExecutionScope } from 'aonida/internal'
+import { managementOperations } from 'aonida/contracts/management'
+import { createAdminAPI } from './admin-api.js'
+import { managementOpenApi } from './management-openapi.js'
+
+const prefix = '/api/admin/management/v1'
+const spec = JSON.parse(JSON.stringify(managementOpenApi()))
+// Ajv resolves nested dynamic anchors against the enclosing Parameter or Response.
+// Bind OpenAPI's sole schema extension point to the project's fixed 2020-12 dialect.
+const structuralSchema = JSON.parse(JSON.stringify(schema), (_, node) =>
+  node?.$dynamicRef === '#meta' ? { $ref: 'https://json-schema.org/draft/2020-12/schema' } : node,
+)
+const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(structuralSchema)
+
+function check(document) {
+  // Resolve only the local JSON Pointer subset emitted by the generator.
+  JSON.stringify(document, (key, value) => {
+    if (key === '$ref') {
+      if (typeof value !== 'string' || !value.startsWith('#/'))
+        throw Error('Unsupported reference ' + value)
+      let target = document
+      for (const token of decodeURIComponent(value.slice(2)).split('/')) {
+        const name = token.replaceAll('~1', '/').replaceAll('~0', '~')
+        if (/~(?![01])/.test(token) || !target || !Object.hasOwn(target, name))
+          throw Error('Unresolved ' + value)
+        target = target[name]
+      }
+    }
+    return value
+  })
+  if (!validate(document)) throw Error(JSON.stringify(validate.errors.slice(0, 3)))
+  const ids = new Set()
+  for (const path of Object.values(document.paths)) {
+    for (const { operationId } of Object.values(path)) {
+      if (!operationId || ids.has(operationId)) throw Error('Invalid operationId ' + operationId)
+      ids.add(operationId)
+    }
+  }
+  expect(ids).toEqual(new Set([...managementOperations.map((op) => op.id), 'headMediaFile']))
+  expect(ids.size).toBe(managementOperations.length + 1)
+  for (const op of managementOperations) {
+    const route = document.paths[prefix + op.path][op.method]
+    expect(route.operationId).toBe(op.id)
+    const success = route.responses[op.status ?? 200]
+    if (op.response !== 'binary')
+      expect(success.content['application/json'].schema.$ref).toBe(
+        '#/components/schemas/' + op.response,
+      )
+  }
+}
+
+test('Management OpenAPI is complete, deterministic and matches the tracked document', () => {
+  check(spec)
+  const snapshot = readFileSync(
+    new URL('../../../../docs/management-openapi.json', import.meta.url),
+    'utf8',
+  )
+  expect(JSON.stringify(managementOpenApi(), null, 2) + '\n').toBe(snapshot)
+  expect(JSON.stringify(spec, null, 2) + '\n').toBe(snapshot)
+})
+
+test('broken nested references, external references, duplicate IDs and invalid structures fail locally', () => {
+  for (const ref of ['#/components/schemas/Missing', 'https://example.invalid/schema']) {
+    const copy = structuredClone(spec)
+    copy.components.schemas.AccessTeamListResponse.properties.teams.items.$ref = ref
+    expect(() => check(copy)).toThrow(/Unresolved|Unsupported/)
+  }
+  const copy = structuredClone(spec)
+  copy.paths[prefix + '/account/profile'].get.operationId = 'updateOwnProfile'
+  expect(() => check(copy)).toThrow(/operationId/)
+  expect(() => check({ ...spec, paths: [] })).toThrow(/paths/)
+})
+
+const profile = {
+  userId: 'u',
+  name: 'A B',
+  firstName: 'A',
+  lastName: 'B',
+  email: 'a@example.test',
+  profile: {},
+  version: 1,
+}
+const role = {
+  id: 'r',
+  name: 'Editor',
+  description: '',
+  version: 1,
+  createdAt: '2026-01-01',
+  updatedAt: '2026-01-01',
+  permissions: [],
+}
+const { permissions, ...common } = role
+const team = { ...common, id: 't', memberCount: 2 }
+
+function fixture(type = 'user') {
+  const user = { ...profile, superAdmin: true, permissions, roles: [role] }
+  const accessManagement = {
+    getOwnProfile: vi.fn(async () => user),
+    updateOwnProfile: vi.fn(async () => ({ ...user, version: 2 })),
+    listRoleTeams: vi.fn(async () => ({ teams: [team], total: 1 })),
+    listTeamRoles: vi.fn(async () => [role]),
+    listAssignableTeamRoles: vi.fn(async () => [role]),
+    changeTeamRoles: vi.fn(),
+  }
+  const actor = {
+    ...user,
+    type,
+    id: 'u',
+    access: { permissions: ['teams:read', 'teams:write'], models: '*', locales: '*' },
+  }
+  const execution = createExecutionScope()
+  const api = createAdminAPI(
+    {
+      execution,
+      accessManagement,
+      logger: () => {},
+      config: {},
+      modules: { ordered: [] },
+      schema: { models: [] },
+    },
+    {
+      authentication: { actor: async () => ({ status: 'ok', actor, setCookies: [] }) },
+      production: false,
+      allowLocalMutations: true,
+      runRequest: (actor, source, work) =>
+        execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor)),
+    },
+  )
+  const request = (path, body) =>
+    api.request('http://localhost' + prefix + path, {
+      headers: {
+        host: 'localhost',
+        origin: 'http://localhost',
+        'content-type': 'application/json',
+      },
+      ...(body && { method: 'PUT', body: JSON.stringify(body) }),
+    })
+  return { request, accessManagement }
+}
+
+const cases = [
+  ['/account/profile', undefined, 'AccountProfileResponse', { profile }],
+  [
+    '/account/profile',
+    { expectedVersion: 1, firstName: 'A', lastName: 'B', profile: {} },
+    'AccountProfileResponse',
+    { profile: { ...profile, version: 2 } },
+  ],
+  [
+    '/access/roles/r/teams?q=Ed',
+    undefined,
+    'AccessRoleTeamsResponse',
+    { teams: [team], total: 1, page: 1, limit: 20 },
+  ],
+  ['/access/teams/t/roles', undefined, 'AccessTeamRolesResponse', { teamId: 't', roles: [role] }],
+  [
+    '/access/teams/t/roles',
+    { addRoleIds: ['r'], removeRoleIds: [] },
+    'AccessTeamRolesChangeResponse',
+    { teamId: 't', updated: true },
+  ],
+  ['/access/team-role-options', undefined, 'AccessAssignableTeamRolesResponse', { roles: [role] }],
+]
+test('served specification and access responses match the declared contract', async () => {
+  const { request } = fixture()
+  expect(await (await request('/openapi.json')).json()).toEqual(spec)
+  const ajv = new Ajv2020({ strict: false, validateFormats: false })
+  for (const [path, body, name, expected] of cases) {
+    const response = await request(path, body)
+    const result = await response.json()
+    expect(result).toEqual({ contractVersion: 1, ...expected })
+    const accepts = ajv.compile({
+      components: spec.components,
+      $ref: '#/components/schemas/' + name,
+    })
+    expect(accepts(result)).toBe(true)
+    expect(accepts({ ...result, contractVersion: 2 })).toBe(false)
+  }
+})
+
+test.each(['machine', 'delegated'])(
+  '%s cannot invoke human-only access operations',
+  async (type) => {
+    const { request, accessManagement } = fixture(type)
+    for (const [path, body] of cases) {
+      if (path.startsWith('/access/roles/') || (!body && path.endsWith('/roles'))) continue
+      expect((await request(path, body)).status).toBe(403)
+    }
+    for (const handler of Object.values(accessManagement)) expect(handler).not.toHaveBeenCalled()
+  },
+)

@@ -5,9 +5,11 @@
     "": {
       "name": "aonida-workspace",
       "devDependencies": {
+        "@apidevtools/openapi-schemas": "2.1.0",
         "@types/node": "^26.6.11",
         "@types/pg": "8.23.1",
         "@vitest/coverage-v8": "5.1.2",
+        "ajv": "8.20.0",
         "aonida": "workspace:*",
         "dependency-cruiser": "^18.9.0",
         "i18next-cli": "1.97.0",
@@ -363,6 +365,8 @@
     "@aonida/translation-deepl": ["@aonida/translation-deepl@workspace:packages/providers/translation/deepl"],
 
     "@aonida/web": ["@aonida/web@workspace:apps/web"],
+
+    "@apidevtools/openapi-schemas": ["@apidevtools/openapi-schemas@2.1.0", "", {}, "sha512-Zc1AlqrJlX3SlpupFGpiLi2EbteyP7fXmUOGup6/DnkRgjP9bgMM/ag+n91rsv0U1Gpz0H3VILA/o3bW7Ua6BQ=="],
 
     "@babel/code-frame": ["@babel/code-frame@7.29.17", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.17", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA=="],
 
