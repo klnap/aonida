@@ -38,7 +38,10 @@ function interrupted(code) {
     save: vi.fn(),
     closeSignals: vi.fn(),
   }
-  const services = { api: { transaction: (work) => work({}, { jobs, workflows }) } }
+  const services = {
+    modules: { getWorkflow: () => undefined },
+    api: { transaction: (work) => work({}, { jobs, workflows }) },
+  }
   return { run, jobs, workflows, deliver: () => resume(services, run.id, ctx) }
 }
 
@@ -104,4 +107,22 @@ test('stale deliveries cannot modify the journal and store failures stay retryab
   expect(jobs.enqueue).not.toHaveBeenCalled()
   expect(workflows.save).not.toHaveBeenCalled()
   expect(workflows.closeSignals).not.toHaveBeenCalled()
+})
+
+test('an interrupted delivery without a recorded failure rechecks the workflow definition before replay', async () => {
+  const { jobs, workflows, deliver, run } = interrupted()
+  delete run.error
+  run.name = 'retired.import'
+  run.version = 1
+  run.attempts.shift()
+  run.commands.shift()
+  await deliver()
+  expect(jobs.enqueue).not.toHaveBeenCalled()
+  expect(workflows.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      status: 'failed',
+      error: expect.objectContaining({ code: 'INCOMPATIBLE' }),
+      job: null,
+    }),
+  )
 })
