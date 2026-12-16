@@ -1,0 +1,16 @@
+{
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "node_modules/.bin/vp test packages/sdk/test packages/aonida/src/models/exact-number packages/modules/auth/authorization.test.ts --maxWorkers=1"
+  },
+  "coverageAnalysis": "off",
+  "mutate": [
+    "packages/sdk/src/transport.ts:139-142",
+    "packages/aonida/src/models/exact-number.ts:16-19",
+    "packages/modules/auth/authorization.ts:125-129"
+  ],
+  "reporters": ["clear-text", "json"],
+  "concurrency": 2,
+  "timeoutMS": 30000,
+  "plugins": []
+}

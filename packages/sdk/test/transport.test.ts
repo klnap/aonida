@@ -138,3 +138,31 @@ test('server errors omit internal fields and invalid correlation identifiers', a
   expect(error.problem).toEqual({ status: 503 })
   expect(error.message).not.toContain('private')
 })
+
+test('pagination rejects mixed modes, fractional page numbers and non-string continuation tokens', async () => {
+  for (const [mode, overrides] of [
+    ['cursor', { mode: 'page' }],
+    ['cursor', { nextCursor: ['token'] }],
+    ['page', { mode: 'cursor' }],
+    ['page', { page: 1.5 }],
+  ] as const) {
+    const pageInfo = Object.assign(
+      {
+        mode,
+        limit: 1,
+        page: 1,
+        hasPreviousPage: false,
+        hasNextPage: true,
+        nextCursor: 'token',
+      },
+      overrides,
+    )
+    const read = createContentTransport({
+      url,
+      fetch: async () => Response.json({ items: [], pageInfo }),
+    })
+    await expect(read({ pagination: { mode } })).rejects.toMatchObject({
+      category: 'invalid_response',
+    })
+  }
+})

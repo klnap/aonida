@@ -31,3 +31,13 @@ test('half-even ties choose the nearest even integer and never produce signed ze
     { seed: 15302, numRuns: 400 },
   )
 })
+
+test('rounding decisions depend on the retained digit, full remainder and tie mode', () => {
+  expect(normalizeDecimal('1.35', 4, 1, 'half-even')).toBe('1.4')
+  expect(normalizeDecimal('1.134', 4, 2, 'half-even')).toBe('1.13')
+  expect(normalizeDecimal('102.5', 4, 0, 'half-even')).toBe('102')
+  expect(normalizeDecimal('1.125', 4, 2, 'half-even')).toBe('1.12')
+  expect(normalizeDecimal('1.124', 4, 2, 'half-up')).toBe('1.12')
+  expect(normalizeDecimal('1.126', 4, 2, 'half-even')).toBe('1.13')
+  expect(normalizeDecimal('1.123', 4, 2, 'half-even')).toBe('1.12')
+})
