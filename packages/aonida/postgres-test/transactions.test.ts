@@ -74,7 +74,7 @@ describe('one transaction for managed entities and SQL', () => {
 
   test('read-only transactions refuse writes', async () => {
     await withOrm(async orm => {
-      await expect(databaseOf(orm.em).transaction(tx => tx.execute(tagged`INSERT INTO ledger (id, note) VALUES ('x', 'x')`), { readOnly: true })).rejects.toThrow()
+      await expect(databaseOf(orm.em).transaction(async tx => tx.execute(tagged`INSERT INTO ledger (id, note) VALUES ('x', 'x')`), { readOnly: true })).rejects.toThrow()
       expect(await count(orm, 'ledger')).toBe(0)
     })
   })
