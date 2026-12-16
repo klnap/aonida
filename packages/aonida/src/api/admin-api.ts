@@ -142,10 +142,13 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   }
   const recordCapabilities = async (model: string, id: string, locale: string | undefined, stage: 'draft' | 'published', trashed = false) => {
     const compiled = runtime.schema.models.find(candidate => candidate.id === model)
+    const actor = currentActor()
+    const restricted = actor && actor.type !== 'user' && compiled
+      ? managementPolicy.restrictedRecordCapabilities(actor, compiled, locale) : undefined
     const can = async (operation: 'update' | 'delete' | 'restore' | 'publish' | 'unpublish'): Promise<boolean> => {
       if (trashed && operation !== 'restore') return false
       if ((operation === 'publish' || operation === 'unpublish') && !compiled?.publishing) return false
-      const actor = currentActor()
+      if (restricted && !restricted[operation]) return false
       if (actor?.type === 'user' && !actor.superAdmin && compiled) {
         const grants = roleFieldScope(compiled, runtime.schema.models, actor.permissions)
         const resource = 'model.' + permissionSegment(model)

@@ -54,6 +54,8 @@ test('translation authorizes both locale snapshots and reviews selected structur
     })
     const owner: OperationContext = { actor: { type: 'user', id: 'user:owner' }, authorization: { superAdmin: true, permissions: [], roles: [] } }
     try {
+      expect(runtime.translation.status().available).toBe(true)
+      expect(requests).toEqual([])
       const row = createTableRowId()
       const document = await runtime.api.create({ model: 'categories', locale: 'en', context: owner, data: {
         name: 'Name', identifier: 'shared', details: { subtitle: 'Subtitle' },

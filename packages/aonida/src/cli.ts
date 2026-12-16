@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ReferenceProjectionError } from './database/postgres/reference-pairs.js'
 import { createRegisteredMigrations, migrateRegisteredOwners, registeredOwners } from './database/postgres/registered-owners.js'
 import { randomUUID } from 'node:crypto'
-import { updateAgentRules } from './application/agent-rules.js'
+import { InvalidAgentMarkers, updateAgentRules } from './application/agent-rules.js'
 import * as p from '@clack/prompts'
 import { collectDiagnostics, diagnosticCheck, diagnosticFromError } from './execution/health.js'
 
@@ -408,6 +408,10 @@ function present(value: unknown, title: string): void {
 
 function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
   const check = diagnosticFromError(error, root)
+  if (error instanceof InvalidAgentMarkers) return {
+    ...check, message: 'AGENTS.md has malformed or duplicate aonida managed-section markers.',
+    remediation: 'Preserve your instructions and repair the BEGIN and END markers before rerunning agents:update.',
+  }
   if (error instanceof ReferenceProjectionError) return {
     ...check, code: 'COMMAND_FAILED', message: 'Migration generation stopped because a reference projection changed or is incomplete.',
     remediation: 'Compare the model and its backing records, views and pair tables on an isolated copy. Review a forward migration before proceeding. Never edit applied migrations.',

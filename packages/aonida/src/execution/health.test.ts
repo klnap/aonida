@@ -23,6 +23,14 @@ describe('shared runtime diagnostics', () => {
     expect(JSON.stringify(diagnosticFromError(other, process.cwd()))).not.toContain('submitted-value')
   })
 
+  test('identifies invalid select options without returning their values', () => {
+    const error = new OperationError('INVALID_FIELD', 'Select options at "article.kind" need non-empty labels and unique non-empty values.')
+    expect(diagnosticFromError(error, process.cwd())).toMatchObject({
+      code: 'INVALID_FIELD', subject: 'article.kind', remediation: expect.stringContaining('option objects'),
+    })
+    expect(diagnosticFromError(error).subject).toBeUndefined()
+  })
+
   test('distinguishes intentionally disabled features from unavailable infrastructure', async () => {
     const report = await collectDiagnostics({ database: undefined, storageConfigured: false, translationConfigured: false })
     expect(report.checks.find(item => item.capability === 'database')?.status).toBe('unavailable')

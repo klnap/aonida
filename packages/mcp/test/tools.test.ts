@@ -1,0 +1,49 @@
+import { InMemoryTransport } from '@modelcontextprotocol/server'
+import { expect, test } from 'vite-plus/test'
+import { createManagementMcpServer, ManagementClientError } from '../src/index.js'
+
+test('advertises valid tool contracts and preserves translation field limits', async () => {
+  const bodies: unknown[] = []
+  const server = createManagementMcpServer({
+    allowWrites: true, allowTranslation: true,
+    async call<T>(_method: string, path: string, body: unknown) {
+      bodies.push(body)
+      if (path.endsWith('/models')) throw new ManagementClientError('Denied', 'FORBIDDEN', 1, 'not_applicable', 403)
+      return { contractVersion: 1 } as T
+    },
+  })
+  const [client, peer] = InMemoryTransport.createLinkedPair()
+  let id = 0
+  async function send<T = unknown>(method: string, params: Record<string, unknown>) {
+    const result = new Promise<T>((resolve, reject) => {
+      client.onmessage = message => {
+        if ('result' in message) resolve(message.result as T)
+        else reject(new Error('Expected an MCP result'))
+      }
+    })
+    await client.send({ jsonrpc: '2.0', id: ++id, method, params })
+    return result
+  }
+  try {
+    await server.connect(peer)
+    await client.start()
+    await send('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
+    await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    type Tool = { inputSchema: { required?: string[] }; outputSchema: { required: string[] } }
+    const { tools } = await send<{ tools: Tool[] }>('tools/list', {})
+    const args = { model: 'article', id: 'article_1', sourceLocale: 'en', targetLocale: 'pl', fields: ['title'] }
+    for (const mode of ['document', 'missing']) {
+      const result = await send<{ isError?: boolean }>('tools/call', { name: 'aonida_translate', arguments: { ...args, mode } })
+      expect(result.isError).toBeFalsy()
+      expect(bodies.at(-1)).toEqual({ sourceLocale: 'en', targetLocale: 'pl', fields: ['title'] })
+    }
+    const denied = await send<{ content: [{ text: string }]; structuredContent: unknown }>('tools/call', { name: 'aonida_list_models', arguments: {} })
+    expect(denied).toMatchObject({ isError: true, structuredContent: { contractVersion: 1, error: { code: 'FORBIDDEN' } } })
+    expect(JSON.parse(denied.content[0].text)).toEqual(denied.structuredContent)
+    for (const tool of tools) {
+      const required = tool.inputSchema.required ?? []
+      expect(required).toEqual([...new Set(required)])
+      expect(tool.outputSchema.required).toEqual(['contractVersion'])
+    }
+  } finally { await server.close(); await client.close() }
+})

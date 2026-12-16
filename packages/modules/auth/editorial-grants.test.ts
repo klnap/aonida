@@ -107,3 +107,24 @@ test('mixed groups authorize each submitted leaf in the selected edit scope', ()
   expect(canWrite({ headline: 'Hidden' }, false)).toBe(false)
   expect(canWrite({ protected: 'Denied' }, false)).toBe(false)
 })
+
+test('record hints respect machine and delegated operation, field and locale limits', () => {
+  const post = { ...model('post', [field('title', 'text', { localized: true }), field('slug', 'text')]), publishing: true, localization: 'field' as const }
+  const policy = createManagementPolicy({
+    schema: { models: [post] },
+    project: { get: async () => { throw new Error('Unexpected locale lookup') } },
+    translation: { eligibleFields: () => [] },
+    ordering: { sources: async () => { throw new Error('Unexpected ordering lookup') } },
+  }, async request => request.json(), () => ({}), async () => undefined)
+  const reader = { type: 'machine', kind: 'secret', id: 'key:reader', name: 'Reader',
+    access: { permissions: ['documents:read'], models: ['post'], locales: '*' } } as const
+  const none = { update: false, delete: false, restore: false, publish: false, unpublish: false }
+  expect(policy.restrictedRecordCapabilities(reader, post, 'en')).toEqual(none)
+  const editor = { ...reader, access: { ...reader.access, permissions: ['documents:write', 'publication:publish', 'trash:write'],
+    fields: [{ model: 'post', fields: [{ path: 'title', read: true, write: true }] }] } } as const
+  expect(policy.restrictedRecordCapabilities(editor, post, 'en')).toEqual({ ...none, update: true })
+  const grant = { type: 'delegated', id: 'grant:editor', name: 'Editor', clientId: 'editor', grantedBy: 'user:editor',
+    access: { permissions: editor.access.permissions, models: ['post'], locales: ['en'] } } as const
+  expect(policy.restrictedRecordCapabilities(grant, post, 'pl')).toEqual(none)
+  expect(policy.restrictedRecordCapabilities(grant, post, 'en')).toEqual({ ...none, update: true })
+})
