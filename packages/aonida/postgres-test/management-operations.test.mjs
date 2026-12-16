@@ -181,3 +181,100 @@ test(
     }),
   60000,
 )
+test(
+  'release review guards stale revisions and scheduling never publishes until execution',
+  () =>
+    scenario(async ({ dashboard, services }) => {
+      const client = await dashboard(),
+        model = 'categories',
+        locale = 'en'
+      const { document } = await client.createDocument(model, {
+        locale,
+        data: { name: 'Economy', identifier: 'economy', slug: 'economy' },
+      })
+      const read = () =>
+        services.api.findById({ model, id: document.id, locale, stage: 'published' })
+      const entries = [
+        {
+          model,
+          documentId: document.id,
+          operation: 'publish',
+          locales: [locale],
+          expectedVersion: document.version,
+          includeShared: true,
+        },
+      ]
+      const draft = await client.createContentRelease({ name: 'Morning', entries })
+      const updated = await client.updateContentRelease(draft.id, {
+        expectedVersion: draft.version,
+        name: 'Evening',
+        entries,
+      })
+      await expect(client.publishContentRelease(draft.id, draft.version)).rejects.toMatchObject({
+        code: 'CONCURRENCY_CONFLICT',
+        status: 409,
+      })
+      expect((await client.reviewContentRelease(draft.id, updated.version)).review.ready).toBe(true)
+      const at = new Date(Date.now() + 86400000).toISOString()
+      const scheduled = await client.scheduleContentRelease(draft.id, updated.version, at, 'UTC')
+      expect(scheduled.status).toBe('scheduled')
+      expect(await read()).toBeNull()
+      expect(await client.listContentReleases({ status: 'scheduled' })).toMatchObject([
+        { id: draft.id },
+      ])
+      const cancelled = await client.cancelContentRelease(draft.id, scheduled.version)
+      expect(await read()).toBeNull()
+      expect((await client.getContentRelease(draft.id)).version).toBe(cancelled.version)
+      const next = await client.createContentRelease({ name: 'Immediate', entries })
+      const completed = await client.publishContentRelease(next.id, next.version)
+      expect(completed.status).toBe('completed')
+      await expect(
+        client.publishContentRelease(completed.id, completed.version),
+      ).rejects.toMatchObject({ code: 'INVALID_OPERATION', status: 400 })
+      expect((await read()).name).toBe('Economy')
+    }),
+  60000,
+)
+
+test(
+  'a document change after release review returns a conflict without publishing stale data',
+  () =>
+    scenario(async ({ dashboard, services }) => {
+      const client = await dashboard(),
+        model = 'categories',
+        locale = 'en'
+      const { document } = await client.createDocument(model, {
+        locale,
+        data: { name: 'First', identifier: 'first', slug: 'first' },
+      })
+      const id = document.id
+      const draft = await client.createContentRelease({
+        name: 'Morning',
+        entries: [
+          {
+            model,
+            documentId: id,
+            operation: 'publish',
+            locales: [locale],
+            expectedVersion: document.version,
+            includeShared: true,
+          },
+        ],
+      })
+      expect((await client.reviewContentRelease(draft.id, draft.version)).review.ready).toBe(true)
+      await client.updateDocument(model, id, {
+        locale,
+        scope: 'localized',
+        expectedVersion: document.version,
+        data: { name: 'Newer' },
+      })
+      await expect(client.publishContentRelease(draft.id, draft.version)).rejects.toMatchObject({
+        status: 409,
+        code: 'CONCURRENCY_CONFLICT',
+      })
+      expect(await services.api.findById({ model, id, locale, stage: 'published' })).toBeNull()
+      expect((await client.getDocument(model, id, locale)).document.name).toBe('Newer')
+      expect((await client.getContentRelease(draft.id)).status).toBe('conflict')
+    }),
+  60000,
+)
