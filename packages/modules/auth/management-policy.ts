@@ -184,19 +184,16 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
       })) return { allowed: false, reason: 'Secret Key Media reads require explicit upload models and read grants for every asset field.' }
       return { allowed: true }
     }
-    if (operation === 'getMediaUsage') {
+    // These routes identify a source model but can reveal records from other models.
+    if (operation === 'getMediaUsage' || operation === 'listDocumentDependencies' || operation === 'previewDocumentImpact') {
       const allReadable = runtime.schema.models.every(model => roleHasEveryFieldGrant(model.id, model.fields,
         secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, actor.access.models), 'read'))
-      return allReadable ? { allowed: true } : { allowed: false, reason: 'Media usage reads require read grants for every field in every model.' }
+      if (!allReadable) return { allowed: false, reason: operation === 'getMediaUsage'
+        ? 'Media usage reads require read grants for every field in every model.'
+        : 'This cross-model operation requires read grants for every field.' }
+      if (operation === 'getMediaUsage') return { allowed: true }
     }
-    if (!matched.params.model) {
-      if (operation === 'listDocumentDependencies' || operation === 'previewDocumentImpact') {
-        const allReadable = runtime.schema.models.every(model => roleHasEveryFieldGrant(model.id, model.fields,
-          secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, actor.access.models), 'read'))
-        return allReadable ? { allowed: true } : { allowed: false, reason: 'This cross-model operation requires read grants for every field in every model.' }
-      }
-      return decision
-    }
+    if (!matched.params.model) return decision
     const model = runtime.schema.models.find(candidate => candidate.id === matched.params.model)
     if (!model) return { allowed: false, reason: 'The credential model no longer exists.' }
     const grants = secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, actor.access.models)

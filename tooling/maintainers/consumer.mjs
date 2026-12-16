@@ -206,6 +206,8 @@ createClient({})
         options,
       )
     console.log(manager, 'verified', origin)
+    // Release the completed installation and its private cache before the next manager.
+    await rm(home, { recursive: true, force: true })
   }
 } finally {
   registry.close()

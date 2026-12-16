@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Stage 15.3.1 · Behavioral coverage and runtime qualification · partial
+
+[Evidence and gaps](architecture/behavioral-qualification.md) · [Local reproduction](quality-gates.md#stage-1531-local-qualification)
+
+Corrected cross-model inspection authorization, bounded temporary consumer storage and updated the private runtime. Global lines 15,300/45,492, behavioral lines 15,300/45,463. The critical and core coverage targets remain open. No external approval. S2, S3, S5, S7, S13, S14, R5, R9, P4, L2, L3 and L4 remain open. Feature freeze continues, production Remote MCP is disabled and public release is blocked. Stage 16 has not started.
+
 ## Stage 15.3 · Engineering tooling and quality · partial qualification
 
 [Reproduction matrix](quality-gates.md#stage-153-maintainer-checks) · [Engineering evidence](architecture/engineering-hardening.md#stage-153-follow-up)
