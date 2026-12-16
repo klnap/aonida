@@ -56,6 +56,39 @@ describe('module lifecycle', () => {
     ])
   })
 
+  test('continues past failed disposers and reports every failure once', async () => {
+    const calls: string[] = []
+    const unsubscribe = new Error('unsubscribe failed')
+    const dispose = new Error('dispose failed')
+    const lifecycle = createModuleLifecycle()
+    await lifecycle.initialize(
+      [
+        { name: 'empty' },
+        { name: 'base', setup: () => () => { calls.push('base') } },
+        {
+          name: 'feature',
+          setup: () => async () => {
+            calls.push('dispose')
+            throw dispose
+          },
+          subscriptions: [
+            () => undefined,
+            () => () => {
+              calls.push('unsubscribe')
+              throw unsubscribe
+            },
+          ],
+        },
+      ],
+      {} as App,
+      new AbortController().signal,
+    )
+    const closing = lifecycle.close()
+    await expect(closing).rejects.toMatchObject({ errors: [unsubscribe, dispose] })
+    expect(lifecycle.close()).toBe(closing)
+    expect(calls).toEqual(['unsubscribe', 'dispose', 'base'])
+  })
+
   test('cleans initialized modules when a later setup fails', async () => {
     const calls: string[] = []
     const lifecycle = createModuleLifecycle()

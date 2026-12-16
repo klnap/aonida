@@ -70,6 +70,43 @@ describe('managed application lifecycle', () => {
     })
   }, 30_000)
 
+  test('drains an admitted request before disposal and rejects new dispatch during close', async () => {
+    await withDatabase(async url => {
+      await migrate({ url, folder: playgroundMigrations })
+      const calls: string[] = []
+      const managed = await createAppHost({
+        models: [],
+        modules: [{ name: 'requestOwner', setup: () => () => { calls.push('dispose') } }],
+        database: { url, migrations: playgroundMigrations },
+        authentication: { baseURL: 'http://127.0.0.1:4178', secret: 'request-drain-lifecycle-test-secret' },
+      }, { root: aonidaRepositoryRoot, production: false })
+      let release!: () => void
+      const barrier = new Promise<void>(resolve => { release = resolve })
+      let started!: () => void
+      const admitted = new Promise<void>(resolve => { started = resolve })
+      try {
+        const request = managed.dispatch(async () => {
+          started()
+          await barrier
+          calls.push('response')
+          return 42
+        })
+        await admitted
+        const closing = managed.close()
+        expect(await managed.ready()).toBe(false)
+        await expect(managed.dispatch(() => calls.push('late'))).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+        expect(calls).toEqual([])
+        release()
+        await expect(request).resolves.toBe(42)
+        await closing
+        expect(calls).toEqual(['response', 'dispose'])
+      } finally {
+        release()
+        await managed.close()
+      }
+    })
+  }, 30_000)
+
   test('shutdown interrupts a running handler and a peer retries with the same idempotency key', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
