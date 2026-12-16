@@ -21,6 +21,8 @@ COPY runtime-dependencies.mjs runtime-policy.mjs ./
 RUN node runtime-dependencies.mjs
 
 FROM node:26.13.1-bookworm-slim AS runtime
+# Only the Node runtime is needed after packaging.
+RUN rm /usr/local/bin/npm /usr/local/bin/npx && rm -r /usr/local/lib/node_modules/npm
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=server /runtime/ ./

@@ -1,6 +1,7 @@
 # Source trial.sh first. Attribute the exact installed dependency graph and browser bundle.
 # Never modify the deployable image. Only the ephemeral inspection container is writable.
 test ! -e dashboard-licenses.json
+"$engine" run --network none --rm "$IMAGE" sh -ec 'test ! -e /usr/local/lib/node_modules/npm && ! command -v npm && ! command -v npx'
 "$engine" run --network none --rm --user 0:0 "$BUILDER" sh -ec '
   mv .aonida/build /tmp/orig
   sed -i "s/emptyOutDir: true/emptyOutDir: true, license: { fileName: \\x27licenses.json\\x27 }/" node_modules/aonida/dist/packages/aonida/src/application/dashboard-build.js
