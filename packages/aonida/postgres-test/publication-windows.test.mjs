@@ -264,3 +264,117 @@ publication(
     })
   },
 )
+
+const executions = (sql) =>
+  sql`SELECT id, status, scheduled_at FROM aonida_jobs.cms_job_execution WHERE job_name='cms.publication.execute' ORDER BY id`
+
+publication(
+  'invalid edits preserve the reviewed window and both queued executions',
+  async ({ schedules, owner, review, sql }) => {
+    const pending = await schedules.create({ ...(await review()), endsAt: future(10) }, owner)
+    const before = await executions(sql)
+    expect(before).toHaveLength(2)
+    for (const change of [
+      {},
+      { startsAt: future(-1) },
+      { endsAt: pending.startsAt },
+      { startsAt: pending.endsAt },
+      { startsAt: '' },
+      { endsAt: '' },
+    ]) {
+      await expect(
+        schedules.update(pending.id, { expectedVersion: pending.version, ...change }, owner),
+      ).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      expect(await schedules.get(pending.id)).toEqual(pending)
+      expect(await executions(sql)).toEqual(before)
+    }
+  },
+)
+
+publication(
+  'competing edits commit one replacement window and no orphan executions',
+  async ({ schedules, owner, review, sql, jobs, run, live }) => {
+    const pending = await schedules.create({ ...(await review()), endsAt: future(10) }, owner)
+    const edits = [12, 22].map((minutes) => ({
+      startsAt: future(minutes),
+      endsAt: future(minutes + 5),
+    }))
+    const results = await Promise.allSettled(
+      edits.map((edit) =>
+        schedules.update(pending.id, { expectedVersion: pending.version, ...edit }, owner),
+      ),
+    )
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    expect(results.find((result) => result.status === 'rejected').reason.code).toBe(
+      'CONCURRENCY_CONFLICT',
+    )
+    const current = await schedules.get(pending.id)
+    expect(current).toMatchObject({
+      ...edits[results.findIndex((result) => result.status === 'fulfilled')],
+      generation: pending.generation + 1,
+      version: pending.version + 1,
+    })
+    expect((await executions(sql)).map((row) => row.id).sort()).toEqual(
+      [
+        pending.startExecutionId,
+        pending.endExecutionId,
+        current.startExecutionId,
+        current.endExecutionId,
+      ].sort(),
+    )
+    for (const id of [pending.startExecutionId, pending.endExecutionId])
+      expect((await jobs.get(id)).status).toBe('cancelled')
+    const active = await run(current)
+    expect(await live()).toMatchObject({ name: 'Reviewed' })
+    expect((await run(active, 'end')).status).toBe('completed')
+    expect(await live()).toBeNull()
+  },
+)
+
+publication(
+  'a rejected cancellation rolls back the replacement jobs and permits removing the end on retry',
+  async ({ schedules, owner, review, sql, run, live }) => {
+    const pending = await schedules.create({ ...(await review()), endsAt: future(10) }, owner)
+    const before = await executions(sql)
+    const removeEnd = () =>
+      schedules.update(pending.id, { expectedVersion: pending.version, endsAt: null }, owner)
+    await sql`ALTER TABLE aonida_jobs.cms_job_execution ADD CONSTRAINT reject_cancel CHECK (status <> 'cancelled') NOT VALID`
+    try {
+      await expect(removeEnd()).rejects.toThrow()
+    } finally {
+      await sql`ALTER TABLE aonida_jobs.cms_job_execution DROP CONSTRAINT reject_cancel`
+    }
+    expect(await schedules.get(pending.id)).toEqual(pending)
+    expect(await executions(sql)).toEqual(before)
+    const saved = await removeEnd()
+    expect(saved.endsAt).toBeUndefined()
+    expect(saved.endExecutionId).toBeUndefined()
+    expect(
+      (await executions(sql)).filter((row) => row.status === 'queued').map((row) => row.id),
+    ).toEqual([saved.startExecutionId])
+    expect((await run(saved)).status).toBe('completed')
+    expect(await live()).toMatchObject({ name: 'Reviewed' })
+  },
+)
+
+publication(
+  'removing the end after publication completes the schedule without withdrawing content',
+  async ({ schedules, owner, review, run, live, jobs }) => {
+    const pending = await schedules.create({ ...(await review()), endsAt: future(10) }, owner)
+    const active = await run(pending)
+    expect(active.status).toBe('active')
+    const before = await live()
+    const saved = await schedules.update(
+      active.id,
+      { expectedVersion: active.version, endsAt: null },
+      owner,
+    )
+    expect(saved.status).toBe('completed')
+    expect(saved.endsAt).toBeUndefined()
+    expect(saved.endExecutionId).toBeUndefined()
+    expect(saved.endImpactTokens).toBeUndefined()
+    expect((await jobs.get(active.endExecutionId)).status).toBe('cancelled')
+    expect(await schedules.list({ documentId: active.documentId, status: 'active' })).toEqual([])
+    expect(await live()).toEqual(before)
+  },
+)

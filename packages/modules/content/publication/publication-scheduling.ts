@@ -338,8 +338,8 @@ export function createPublicationScheduling(options: {
       }
       if (input.startsAt === undefined && input.endsAt === undefined) throw new OperationError('INVALID_OPERATION', 'Change the publication or window end time.')
       if (record.status === 'active' && input.startsAt !== undefined) throw new OperationError('INVALID_OPERATION', 'An active publication window can only have its unpublication time changed.')
-      const startsAt = input.startsAt ? validateTime(input.startsAt, record.timeZone, 'startsAt') : record.startsAt
-      const endsAt = input.endsAt === null ? undefined : input.endsAt ? validateTime(input.endsAt, record.timeZone, 'endsAt') : record.endsAt
+      const startsAt = input.startsAt !== undefined ? validateTime(input.startsAt, record.timeZone, 'startsAt') : record.startsAt
+      const endsAt = input.endsAt === null ? undefined : input.endsAt !== undefined ? validateTime(input.endsAt, record.timeZone, 'endsAt') : record.endsAt
       if (endsAt && record.action !== 'publish') throw new OperationError('INVALID_OPERATION', 'Only a publication can start a publication window.')
       if (record.status === 'scheduled' && Date.parse(startsAt) <= Date.now() || record.status === 'active' && endsAt && Date.parse(endsAt) <= Date.now() || endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) throw new OperationError('INVALID_OPERATION', 'Updated times must remain in the future and a window end must follow its start.')
       const generation = record.generation + 1
@@ -352,8 +352,10 @@ export function createPublicationScheduling(options: {
         const endExecutionId = endsAt ? randomUUID() : undefined
         if (startExecutionId) await enqueue(database, id, record.action, generation, startsAt, `publication:${id}:start:${generation}`, startExecutionId)
         if (endExecutionId) await enqueue(database, id, 'unpublish', generation, endsAt!, `publication:${id}:end:${generation}`, endExecutionId)
-        const saved = await schedules.update({ id, expectedVersion: input.expectedVersion, status: current.status,
-          ...(input.startsAt ? { startsAt } : {}), ...(input.endsAt !== undefined ? { endsAt: endsAt ?? null } : {}), generation,
+        const finishWindow = current.status === 'active' && input.endsAt === null
+        const saved = await schedules.update({ id, expectedVersion: input.expectedVersion, status: finishWindow ? 'completed' : current.status,
+          ...(finishWindow ? { endImpactTokens: null } : {}),
+          ...(input.startsAt !== undefined ? { startsAt } : {}), ...(input.endsAt !== undefined ? { endsAt: endsAt ?? null } : {}), generation,
           ...(startExecutionId ? { startExecutionId } : {}), ...(current.status === 'active' || current.endsAt || input.endsAt !== undefined ? { endExecutionId: endExecutionId ?? null } : {}) })
         if (!saved) throw new OperationError('CONCURRENCY_CONFLICT', 'This schedule changed during the update.')
         if (current.startExecutionId) await database.jobs.requestCancel(current.startExecutionId)
