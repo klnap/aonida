@@ -289,7 +289,7 @@ function parseProjection(schema: CompiledSchema, model: CompiledModel, value: un
     return withComputedSources(schema, model, { fields: [{ name: 'id', mode: 'identity', identity: true }, ...fields] }, key)
   }
   if (!isRecord(value) || !isPlainRecord(value)) invalid('select must be an object.', key, 'select')
-  return withComputedSources(schema, model, parseSelection(schema, model, model.fields, value as ContentSelect, key, 'select', 1, true, 0), key)
+  return parseSelection(schema, model, model.fields, value as ContentSelect, key, 'select', 1, true, 0)
 }
 
 function withComputedSources(schema: CompiledSchema, model: CompiledModel, projection: ContentProjection, key?: string): ContentProjection {
@@ -361,7 +361,7 @@ function parseSelection(schema: CompiledSchema, model: CompiledModel, fields: re
     output.push(projectField(schema, model, field, selection === true ? undefined : selection as ContentNestedSelect, key, `${path}.${name}`, depth + 1, relationDepth))
   }
   if (!entries.length) invalid('select must contain at least one field.', key, path)
-  return { fields: output }
+  return fields === model.fields ? withComputedSources(schema, model, { fields: output }, key) : { fields: output }
 }
 
 function projectField(schema: CompiledSchema, model: CompiledModel, field: CompiledField, selection: ContentNestedSelect | undefined,
