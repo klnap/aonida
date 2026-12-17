@@ -411,7 +411,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
           const metadata = await storage.put({ key: staged.objectKey, body: stream, contentType: expected, filename,
             maxBytes: model.upload!.maxSizeBytes })
           const details: Pick<MediaFileDetails, 'width' | 'height' | 'orientation' | 'format'> = dimensions(sample, detected.mime)
-          const mediaDetails = recipe.kind === 'image' ? {} : await inspectStoredAudioVideo(storage, metadata.key, metadata.size)
+          let mediaDetails: Awaited<ReturnType<typeof inspectStoredAudioVideo>> = {}
+          if (recipe.kind !== 'image') mediaDetails = await inspectStoredAudioVideo(storage, metadata.key, metadata.size)
           if (recipe.kind === 'image' && (!details.width || !details.height) ||
             recipe.kind === 'video' && (!mediaDetails.videoCodec || !mediaDetails.width || !mediaDetails.height || !mediaDetails.duration) ||
             recipe.kind === 'audio' && (!mediaDetails.audioCodec || !mediaDetails.duration)) {
