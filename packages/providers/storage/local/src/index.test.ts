@@ -153,3 +153,38 @@ test('reports an unusable Media directory as a provider failure without exposing
     .rejects.toMatchObject({ code: 'PROVIDER_FAILED', message: '[PROVIDER_FAILED] Cannot prepare local Media storage. Check the directory and write permissions.' })
   expect(await readFile(join(directory, 'objects'), 'utf8')).toBe('existing file')
 })
+
+test('incomplete and inconsistent on-disk pairs are never served, including ranged reads', async () => {
+  const { storage, directory } = await fixture()
+  const metadata = await storage.put({ key, body: body(new Uint8Array([1, 2, 3])), filename: 'asset', contentType: 'image/png', maxBytes: 3 })
+  const object = join(directory, 'objects', key)
+  const manifest = object + '.meta.json'
+  async function unavailable() {
+    expect(await storage.stat(key)).toBeNull()
+    expect(await storage.get({ key, start: 0, end: 0 })).toBeNull()
+  }
+  for (const patch of [{ key: 'other' }, { size: -1 }, { size: 2.5 }, { size: 4 }]) {
+    await writeFile(manifest, JSON.stringify({ ...metadata, ...patch }))
+    await unavailable()
+  }
+  await writeFile(manifest, JSON.stringify(metadata))
+  await rm(object)
+  await unavailable()
+  await storage.delete(key)
+  expect(await readdir(join(directory, 'objects'))).toEqual([])
+})
+
+test('raw keys preserve Unicode identities and enforce the byte limit before any write', async () => {
+  const { storage } = await fixture()
+  const raw = storage.raw!
+  const name = 'ż'.repeat(70)
+  const put = (key: string) => raw.put({ key, body: body(new Uint8Array([7])), filename: 'file', contentType: 'text/plain', maxBytes: 1 })
+  for (const invalid of [name + 'a', 'dir//file', '/file', 'dir/.', 'dir/..', 'a\0b', '\ud800']) {
+    await expect(put(invalid)).rejects.toThrow(/key/)
+  }
+  await put(name)
+  expect(await Array.fromAsync(raw.listKeys!())).toEqual([name])
+  expect(await raw.stat(name)).toMatchObject({ key: name, size: 1 })
+  await raw.delete(name)
+  expect(await Array.fromAsync(raw.listKeys!())).toEqual([])
+})
