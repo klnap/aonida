@@ -462,7 +462,7 @@ function validateUserProfile(value: Readonly<Record<string, JsonValue>>, options
   let serialized: string
   try { serialized = JSON.stringify(value) }
   catch { throw new OperationError('INVALID_OPERATION', 'User profile fields must be serializable JSON.') }
-  if (serialized.length > 32_768) throw new OperationError('INVALID_OPERATION', 'User profile fields must be a JSON object no larger than 32 KB.')
+  if (new TextEncoder().encode(serialized).byteLength > 32_768) throw new OperationError('INVALID_OPERATION', 'User profile fields must be a JSON object no larger than 32 KB.')
   return splitAndValidateDocument(options.userFields ?? [], value, {
     complete: false,
     defaults: false,

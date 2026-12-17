@@ -21,7 +21,14 @@ export async function scenario(
   delivery,
   comments,
   providers,
-  { models = [Categories], translationDrift, queryPlayground = false, discovery = false, contentAPI } = {},
+  {
+    models = [Categories],
+    translationDrift,
+    queryPlayground = false,
+    discovery = false,
+    contentAPI,
+    accessManagement,
+  } = {},
 ) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
@@ -41,6 +48,7 @@ export async function scenario(
       {
         models,
         ...(contentAPI ? { contentAPI } : {}),
+        ...(accessManagement ? { accessManagement } : {}),
         modules,
         ...(translationDrift ? { translationDrift } : {}),
         ...(delivery ? { delivery } : {}),
