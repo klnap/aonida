@@ -1,0 +1,205 @@
+import { expect, test } from 'vite-plus/test'
+import { scenario, customScenario } from './testing/management.mjs'
+import { defineModel, text, group } from '../src/models/declarations.js'
+import { fieldPermissionId } from '../../modules/auth/permissions.js'
+
+const model = 'bulletins'
+const bulletins = defineModel({
+  name: model,
+  localization: 'none',
+  fields: {
+    details: group({ fields: { title: text({}), notes: text({}) } }),
+    code: text({}),
+  },
+})
+test(
+  'an active editor sees only granted group children, with current write metadata',
+  () =>
+    customScenario(
+      [bulletins],
+      async ({ request, deliveries, anonymous, password, login, services }) => {
+        const permissions = [
+          'schema:read',
+          'documents:read',
+          'model.bulletins:read',
+          fieldPermissionId(model, 'details', 'read'),
+          fieldPermissionId(model, 'details.title', 'read'),
+        ]
+        const { role } = await request('access/roles', 'POST', { name: 'Writer', permissions }, 201)
+        const email = 'editor@example.test'
+        await request(
+          'access/invitations',
+          'POST',
+          { email, roleIds: [role.id], expiresInDays: 1 },
+          201,
+        )
+        await anonymous(
+          '/api/invitations/accept',
+          'POST',
+          { token: deliveries[0].token, password, firstName: 'Desk', lastName: 'Staff' },
+          201,
+        )
+        const editor = await login(email)
+        const bootstrap = () => editor('/api/admin/bootstrap')
+        const shell = await bootstrap()
+        expect(shell).toMatchObject({
+          administrator: false,
+          authentication: { status: 'authenticated' },
+        })
+        expect(shell).not.toHaveProperty('jobs')
+        expect(shell.models).toHaveLength(1)
+        const [visible] = shell.models
+        expect(visible.access).toMatchObject({
+          read: true,
+          update: false,
+          create: false,
+          trash: false,
+          publication: false,
+        })
+        expect(visible.fields.map((field) => field.name)).toEqual(['details'])
+        expect(visible.fields[0].fields.map((field) => field.name)).toEqual(['title'])
+        const document = await services.api.create({
+          model,
+          data: { details: { title: 'Title', notes: 'Hidden notes' }, code: 'Private code' },
+        })
+        const collection = '/api/admin/models/bulletins/documents'
+        const list = await editor(collection)
+        expect(list.docs).toMatchObject([{ id: document.id, details: { title: 'Title' } }])
+        expect(list.docs[0]).not.toHaveProperty('code')
+        expect(list.docs[0].details).not.toHaveProperty('notes')
+        for (const query of ['sort=code', 'filter.code=Private', 'q=Private']) {
+          await editor(collection + '?' + query, 'GET', undefined, 403)
+        }
+        const path = 'models/bulletins'
+        expect((await editor('models')).models.map((m) => m.id)).toEqual([model])
+        const { model: first } = await editor(path)
+        expect(first.fields.map((f) => f.name)).toEqual(['details'])
+        expect(first.fields[0]).toMatchObject({
+          readOnly: true,
+          fields: [{ name: 'title', readOnly: true }],
+        })
+        const { role: second } = await request('access/roles/' + role.id, 'PUT', {
+          name: role.name,
+          expectedVersion: role.version,
+          permissions: [
+            ...permissions,
+            'documents:write',
+            'model.bulletins:update',
+            fieldPermissionId(model, 'details', 'write'),
+            fieldPermissionId(model, 'details.title', 'write'),
+          ],
+        })
+        const [writable] = (await bootstrap()).models
+        expect(writable.access).toMatchObject({ update: true, create: false })
+        expect(writable.fields[0].readOnly).not.toBe(true)
+        const editable = (await editor(path)).model.fields[0]
+        expect(editable.fields.map((f) => f.name)).toEqual(['title'])
+        expect(editable.fields[0].readOnly).not.toBe(true)
+        await request('access/roles/' + role.id, 'PUT', {
+          name: role.name,
+          expectedVersion: second.version,
+          permissions: ['schema:read'],
+        })
+        expect((await editor('models')).total).toBe(0)
+        await editor(path, 'GET', undefined, 404)
+        expect(await bootstrap()).toMatchObject({
+          models: [],
+          authentication: { status: 'authenticated' },
+          workspaceIdentity: shell.workspaceIdentity,
+        })
+        await editor(collection, 'GET', undefined, 403)
+      },
+    ),
+  60000,
+)
+
+test(
+  'invitation guards reject invalid origins, oversized requests and replay without consuming a valid invitation',
+  () =>
+    scenario(async (f) => {
+      const { request, anonymous, password, deliveries, sql } = f
+      const email = 'invitee@example.test'
+      const { role } = await request(
+        'access/roles',
+        'POST',
+        { name: 'Reader', permissions: ['schema:read'] },
+        201,
+      )
+      await request(
+        'access/invitations',
+        'POST',
+        { email, roleIds: [role.id], expiresInDays: 1 },
+        201,
+      )
+      const accept = (status, headers) =>
+        anonymous(
+          '/api/invitations/accept',
+          'POST',
+          { token: deliveries[0].token, password, firstName: 'Editorial', lastName: 'Staff' },
+          status,
+          headers,
+        )
+      for (const headers of [
+        { origin: 'https://example.test' },
+        { 'sec-fetch-site': 'cross-site' },
+        { origin: '' },
+      ]) {
+        await accept(403, headers)
+      }
+      await accept(413, { 'content-length': '16385' })
+      expect(await sql`SELECT id FROM auth."user" WHERE email=${email}`).toEqual([])
+      expect((await request('access/invitations?status=pending')).total).toBe(1)
+      expect(await accept(201, { 'sec-fetch-site': 'same-origin' })).toEqual({ accepted: true })
+      await accept(400)
+      expect((await request('access/invitations?status=accepted')).total).toBe(1)
+      expect(await sql`SELECT id FROM auth."user" WHERE email=${email}`).toHaveLength(1)
+    }),
+  60000,
+)
+
+test(
+  'a session can only be revoked for its actual owner and a retry leaves other sessions alive',
+  () =>
+    scenario(async (f) => {
+      const { request, anonymous, password, deliveries, login } = f
+      const email = 'reader@example.test'
+      const { role } = await request(
+        'access/roles',
+        'POST',
+        { name: 'Reader', permissions: ['schema:read'] },
+        201,
+      )
+      await request(
+        'access/invitations',
+        'POST',
+        { email, roleIds: [role.id], expiresInDays: 1 },
+        201,
+      )
+      await anonymous(
+        '/api/invitations/accept',
+        'POST',
+        { token: deliveries[0].token, password, firstName: 'Desk', lastName: 'Staff' },
+        201,
+      )
+      const admin = await f.dashboard()
+      const reader = await login(email, true)
+      const { userId } = await reader.getOwnProfile()
+      const [session] = await admin.listAccessUserSessions(userId)
+      expect(session).not.toHaveProperty('token')
+      const other = await login(email, true)
+      await expect(reader.listAccessUserSessions(userId)).rejects.toMatchObject({ status: 403 })
+      await expect(reader.revokeAccessUserSession(userId, session.id)).rejects.toMatchObject({
+        status: 403,
+      })
+      expect(
+        await admin.revokeAccessUserSession((await admin.getOwnProfile()).userId, session.id),
+      ).toBe(false)
+      expect((await reader.getOwnProfile()).userId).toBe(userId)
+      expect(await admin.revokeAccessUserSession(userId, session.id)).toBe(true)
+      expect(await admin.revokeAccessUserSession(userId, session.id)).toBe(false)
+      await expect(reader.getOwnProfile()).rejects.toMatchObject({ status: 401 })
+      expect((await other.getOwnProfile()).userId).toBe(userId)
+      expect(await admin.listAccessUserSessions(userId)).toHaveLength(1)
+    }),
+  60000,
+)
