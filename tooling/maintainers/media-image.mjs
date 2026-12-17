@@ -54,9 +54,23 @@ try {
       () => false,
       (error) => error.name === 'AbortError',
     )
+    const early = new AbortController()
+    const reason = new Error('editor closed')
+    const cancelledBeforeDecode = await process(new Blob(['not an image']), base, {
+      signal: early.signal,
+      onProgress: () => early.abort(reason),
+    }).then(
+      () => false,
+      (error) => error === reason,
+    )
+    const webp = await process(blob, { ...base, output: { format: 'image/webp', quality: 0.9 } })
+    const adjusted = await pixels({ saturation: 0 })
     const left = { x: 0, y: 0, width: 0.5, height: 1 }
     return {
       cancelled,
+      cancelledBeforeDecode,
+      encoded: { type: webp.type, signature: await webp.slice(8, 12).text() },
+      adjusted,
       progress,
       cover: await pixels({ resize: { width: 2, height: 2, fit: 'cover' } }),
       contain: await pixels({ resize: { width: 4, height: 4, fit: 'contain' } }),
@@ -70,6 +84,12 @@ try {
     }
   })
   assert.ok(result.cancelled && result.progress.length && !result.progress.includes(1))
+  assert.ok(result.cancelledBeforeDecode)
+  assert.deepEqual(result.encoded, { type: 'image/webp', signature: 'WEBP' })
+  for (let i = 0; i < result.adjusted.rgba.length; i += 4) {
+    const [r, g, b, a] = result.adjusted.rgba.slice(i, i + 4)
+    assert.ok(r === g && g === b && a === 255)
+  }
   const red = [255, 0, 0, 255],
     green = [0, 255, 0, 255],
     white = [255, 255, 255, 255]

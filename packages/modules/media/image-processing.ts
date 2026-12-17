@@ -42,8 +42,13 @@ export async function processImageInBrowser(source: Blob, recipeInput: MediaImag
   if (source.size < 1 || source.size > MAX_INPUT_BYTES) throw new OperationError('INVALID_OPERATION', 'Image processing accepts source files up to 25 MB.', { errorReason: 'imageExportSourceSize' })
   throwIfAborted(options.signal)
   options.onProgress?.(.05)
-  const bitmap = await createImageBitmap(source, { imageOrientation: 'from-image' })
+  throwIfAborted(options.signal)
+  const bitmap = await createImageBitmap(source, { imageOrientation: 'from-image' }).catch(error => {
+    throwIfAborted(options.signal)
+    throw error
+  })
   try {
+    throwIfAborted(options.signal)
     const orientedWidth = recipe.rotation === 1 || recipe.rotation === 3 ? bitmap.height : bitmap.width
     const orientedHeight = recipe.rotation === 1 || recipe.rotation === 3 ? bitmap.width : bitmap.height
     if (orientedWidth * orientedHeight > MAX_PIXELS) throw new OperationError('INVALID_OPERATION', 'Image dimensions exceed the safe 20 megapixel processing limit.', { errorReason: 'imageExportPixelLimit' })
@@ -79,13 +84,20 @@ export async function processImageInBrowser(source: Blob, recipeInput: MediaImag
     context.drawImage(oriented, sx, sy, cropWidth, cropHeight, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight)
     throwIfAborted(options.signal)
     options.onProgress?.(.55)
+    throwIfAborted(options.signal)
     applyColorAdjustments(context, outWidth, outHeight, recipe)
     throwIfAborted(options.signal)
     options.onProgress?.(.8)
     const result = await canvasBlob(canvas, recipe.output.format, recipe.output.quality, options.signal)
     throwIfAborted(options.signal)
+    if (!result.size || result.type !== recipe.output.format) {
+      throw new OperationError('INVALID_OPERATION', 'The browser could not encode the requested image format.')
+    }
     options.onProgress?.(1)
     return result
+  } catch (error) {
+    throwIfAborted(options.signal)
+    throw error
   } finally { bitmap.close() }
 }
 
