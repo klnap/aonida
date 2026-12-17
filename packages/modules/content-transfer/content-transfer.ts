@@ -347,7 +347,7 @@ async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, fi
     try {
       if (item.model !== model.id) throw new TypeError(`This item targets model "${item.model}"; expected "${model.id}".`)
       assertTransferShape(model, item)
-      const localeEntries = model.localization === 'none' ? [] : Object.entries(item.locales ?? (input.locale && item.data ? { [input.locale]: item.data } : {}))
+      const localeEntries = selectedImportLocales(model, item, input.locale)
       if (model.localization !== 'none' && localeEntries.length === 0) throw new TypeError('This document has no locale representation. Select a locale or provide locale values in the transfer file.')
       if (model.localization !== 'none' && input.locales) {
         const allowed = new Set(await input.locales(model))
@@ -426,6 +426,12 @@ function hasRelationshipContent(fields: CompiledModel['fields'], values: Readonl
     if (field.type === 'group' && values[field.name] && typeof values[field.name] === 'object' && !Array.isArray(values[field.name])) return hasRelationshipContent(field.fields ?? [], values[field.name] as Record<string, JsonValue>)
     return false
   })
+}
+
+function selectedImportLocales(model: CompiledModel, item: ImportExportDocument, locale?: string) {
+  if (model.localization === 'none') return []
+  const entries = Object.entries(item.locales ?? {})
+  return locale ? entries.filter(([code]) => code === locale) : entries
 }
 
 function assertTransferShape(model: CompiledModel, item: ImportExportDocument): void {
@@ -809,7 +815,7 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
       const file = source.kind === 'json' ? source.file : tabularToTransfer(model, source.rows, input.mapping ?? suggestTransferMapping(model, source.headers), {
         ...(input.idColumn ? { idColumn: input.idColumn } : {}), ...(input.localeColumn ? { localeColumn: input.localeColumn } : {}), ...(input.locale ? { locale: input.locale } : {}), ...(input.emptyCell ? { emptyCell: input.emptyCell } : {}),
       })
-      return executeImport(api, schema, file, { mode: input.mode, ...(input.matchField ? { match: { field: input.matchField } } : {}), ...(input.locale ? { locale: input.locale } : {}), authorization: input.authorization, ...(options.locales ? { locales: options.locales } : {}), ...(input.context ? { context: input.context } : {}), ...(input.signal ? { signal: input.signal } : {}), ...(input.onProgress ? { onProgress: input.onProgress } : {}) })
+      return executeImport(api, schema, file, { targetModel: model.id, mode: input.mode, ...(input.matchField ? { match: { field: input.matchField } } : {}), ...(input.locale ? { locale: input.locale } : {}), authorization: input.authorization, ...(options.locales ? { locales: options.locales } : {}), ...(input.context ? { context: input.context } : {}), ...(input.signal ? { signal: input.signal } : {}), ...(input.onProgress ? { onProgress: input.onProgress } : {}) })
     },
     async importJson({ text, options: importOptions, limits }) {
       const file = parseImportExportJson(text, limits)
@@ -872,7 +878,7 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
 }
 
 /** Bounded, per-document writes; every write runs through the authoritative Local API. No publish/delete operations occur. */
-export async function executeImport(api: LocalAPI, schema: CompiledSchema, file: ImportExportFile, options: ImportOptions): Promise<ImportResult> {
+export async function executeImport(api: LocalAPI, schema: CompiledSchema, file: ImportExportFile, options: ImportOptions & { readonly targetModel?: string }): Promise<ImportResult> {
   const outcomes: ImportItemResult[] = []; let created = 0, updated = 0, failed = 0, unknown = 0, cancelled = false, stoppedAfterUnknown = false
   const seen = new Set<string>()
   for (let index = 0; index < file.documents.length; index++) {
@@ -880,11 +886,11 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
     if (options.signal?.aborted) { cancelled = true; break }
     let transactionCallbackCompleted = false
     try {
+      if (options.targetModel !== undefined && item.model !== options.targetModel) throw new TypeError(`This item targets model "${item.model}"; expected "${options.targetModel}".`)
       const model = schema.models.find(candidate => candidate.id === item.model)
       if (!model || model.singleton || model.upload) throw new Error('Transfer supports registered non-upload collections only.')
-      const localeEntries = model.localization === 'none' ? [] : Object.entries(item.locales ?? {})
       assertTransferShape(model, item)
-      const selectedLocales = options.locale ? localeEntries.filter(([locale]) => locale === options.locale) : localeEntries
+      const selectedLocales = selectedImportLocales(model, item, options.locale)
       if (model.localization !== 'none' && !selectedLocales.length) throw new Error('Transfer item does not contain the selected registered locale.')
       if (model.localization !== 'none' && options.locales) {
         const allowed = new Set(await options.locales(model))

@@ -1,0 +1,72 @@
+import { expect, test } from 'vite-plus/test'
+import { defineModel, text } from '../src/models/declarations.js'
+import { importExportModule } from '../../modules/content-transfer/module.js'
+import { scenario } from './testing/management.mjs'
+
+const file = (documents) =>
+  new File([JSON.stringify({ format: 'aonida-content', version: 1, documents })], 'records.json', {
+    type: 'application/json',
+  })
+const config = { mode: 'create' }
+
+test('a model-scoped import applies only the rows accepted for that collection', () => {
+  const models = ['notices', 'bulletins'].map((name) =>
+    defineModel({ name, localization: 'none', fields: { title: text() } }),
+  )
+  return scenario(
+    async ({ services, dashboard }) => {
+      const client = await dashboard()
+      const input = file([
+        { model: 'bulletins', data: { title: 'Out of scope' } },
+        { model: 'notices', data: { title: 'In scope' } },
+      ])
+      expect(await client.validateContentTransfer('notices', input, config)).toMatchObject({
+        valid: 1,
+        invalid: 1,
+      })
+      const result = await client.importContentTransfer('notices', input, config)
+      expect.soft(result).toMatchObject({ created: 1, failed: 1 })
+      expect((await services.api.find({ model: 'notices' })).docs).toMatchObject([
+        { title: 'In scope' },
+      ])
+      expect((await services.api.find({ model: 'bulletins' })).docs).toEqual([])
+    },
+    [importExportModule],
+    undefined,
+    undefined,
+    undefined,
+    { models },
+  )
+}, 30000)
+
+test(
+  'preview counts only the locale selected for execution',
+  () =>
+    scenario(
+      async ({ services, dashboard }) => {
+        const client = await dashboard()
+        const input = file([
+          {
+            model: 'categories',
+            shared: { identifier: 'missing' },
+            locales: { pl: { name: 'Missing' } },
+          },
+          {
+            model: 'categories',
+            shared: { identifier: 'selected' },
+            locales: { pl: { name: 'Inne' }, en: { name: 'Selected' } },
+          },
+        ])
+        const preview = await client.validateContentTransfer('categories', input, config, 'en')
+        const result = await client.importContentTransfer('categories', input, config, 'en')
+        expect(result).toMatchObject({ created: 1, failed: 1 })
+        expect((await services.api.find({ model: 'categories', locale: 'en' })).docs).toMatchObject(
+          [{ name: 'Selected' }],
+        )
+        expect((await services.api.find({ model: 'categories', locale: 'pl' })).docs).toEqual([])
+        expect(preview).toMatchObject({ valid: 1, invalid: 1, creates: 1 })
+      },
+      [importExportModule],
+    ),
+  30000,
+)
