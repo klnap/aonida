@@ -8,7 +8,7 @@ import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost } from '../src/application/instance.js'
-import { defineModel, text } from '../src/models/declarations.js'
+import { defineModel, text, media as mediaField, group } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
@@ -59,7 +59,7 @@ async function session(host, credentials) {
   return { origin, fetch, api }
 }
 
-async function library(run, transport) {
+async function library(run, transport, owners = []) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
@@ -72,6 +72,7 @@ async function library(run, transport) {
         },
         fields: { title: text({ required: true }) },
       }),
+      ...owners,
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
     const orm = await MikroORM.init({
@@ -87,9 +88,15 @@ async function library(run, transport) {
     const storage = fakeStorage()
     const failures = new Set()
     const failedDeletes = new Set()
+    const listing = { keys: [], failed: false, scans: 0 }
     const reads = new Map()
     const adapter = {
       ...storage.adapter,
+      async *listKeys() {
+        listing.scans++
+        yield* listing.keys
+        if (listing.failed) throw new Error('Listing unavailable')
+      },
       ...(transport
         ? {
             capabilities: {
@@ -141,6 +148,7 @@ async function library(run, transport) {
         failures,
         failedDeletes,
         reads,
+        listing,
       })
     } finally {
       await host.close()
@@ -768,3 +776,113 @@ test(
     }),
   60000,
 )
+
+test(
+  'reconciliation distinguishes known objects from duplicate orphans and repairs recovered metadata',
+  () =>
+    library(async ({ media, options, upload, storage, sql, listing }) => {
+      const asset = await upload('original.png', 'Original')
+      const rendition = await derive(media, asset, options)
+      const [original, preview] = storage.calls.all.filter((c) => c.method === 'put')
+      const orphan = 'untracked.png'
+      await storage.adapter.put({
+        key: orphan,
+        body: image(orphan).stream(),
+        filename: orphan,
+        contentType: 'image/png',
+        maxBytes: bytes.length,
+      })
+      listing.keys = [original.key, orphan, preview.key, orphan]
+      listing.failed = true
+      const report = await media.reconcile({}, options)
+      expect(report.issues).toEqual([
+        { storage: 'local', id: orphan, status: 'orphan' },
+        { storage: 'local', id: 'local', status: 'storage-unavailable' },
+      ])
+      expect(report.cleaned).toEqual([])
+      expect(await storage.adapter.stat(orphan)).not.toBeNull()
+      expect(listing.scans).toBe(1)
+      listing.failed = false
+      await storage.adapter.delete(original.key)
+      expect((await media.reconcile({}, options)).issues).toContainEqual(
+        expect.objectContaining({ ...asset, status: 'missing' }),
+      )
+      expect(await sql`SELECT file FROM aonida_media.media WHERE id=${asset.id}`).toEqual([
+        { file: null },
+      ])
+      await storage.adapter.put({
+        ...original,
+        body: image('restored.png').stream(),
+        filename: 'restored.png',
+      })
+      const recovered = await media.reconcile({}, options)
+      expect(recovered.issues).toEqual([{ storage: 'local', id: orphan, status: 'orphan' }])
+      expect((await media.list({ models: ['asset'] }, options)).docs).toMatchObject([
+        { ...asset, filename: 'restored.png' },
+      ])
+      expect(await media.stat(rendition, options)).toMatchObject({ filename: 'preview.png' })
+      expect(await media.reconcile({}, options)).toEqual(recovered)
+    }),
+  60000,
+)
+
+test('asset usage redacts restricted paths and counts only authorized owners before pagination', () => {
+  const gallery = defineModel({
+    name: 'gallery',
+    localization: 'none',
+    access: { read: { title: { eq: 'Visible' } } },
+    fields: {
+      title: text(),
+      cover: mediaField(),
+      info: group({ fields: { internal: mediaField({ trackChanges: false }) } }),
+    },
+  })
+  const localized = defineModel({
+    name: 'localizedGallery',
+    localization: 'field',
+    access: { read: { title: { eq: 'Visible' } } },
+    fields: { title: text({ localized: true }), cover: mediaField({ localized: true }) },
+  })
+  return library(
+    async ({ host, media, options, upload }) => {
+      const asset = await upload('asset.png', 'Asset')
+      const cover = { model: asset.model, assetId: asset.id }
+      const create = (title) =>
+        host.services.api.create({
+          model: 'gallery',
+          data: { title, cover, info: { internal: cover } },
+        })
+      const visible = await create('Visible')
+      await create('Private')
+      await host.services.api.create({
+        model: 'localizedGallery',
+        locale: 'en',
+        data: { title: 'Visible', cover },
+      })
+      const all = await media.usage(asset, options)
+      expect(all.total).toBe(5)
+      expect(JSON.stringify(all.docs)).not.toContain('internal')
+      const read = (page) => host.services.media.usage({ ...asset, page, limit: 1 })
+      const first = await read(1),
+        second = await read(2)
+      for (const page of [first, second])
+        expect(page).toMatchObject({
+          total: 2,
+          working: 2,
+          documents: 1,
+          docs: [{ id: visible.id, title: 'Visible', model: 'gallery' }],
+        })
+      expect([first.docs[0].path, second.docs[0].path].sort()).toEqual([
+        'Restricted field',
+        'cover',
+      ])
+      expect((await read(3)).docs).toEqual([])
+      expect(await media.deleteMany([asset], options)).toMatchObject([
+        { status: 'blocked', reason: 'assetReferenced' },
+      ])
+      expect(await media.stat(asset, options)).not.toBeNull()
+    },
+    undefined,
+    [gallery, localized],
+  )
+}, 60000)
