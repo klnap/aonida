@@ -902,7 +902,8 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
       for (const values of scoped) assertWritableFields(model.fields, values)
       if (Object.keys(shared).length) assertWritableFields(model.fields, shared)
       const matchingData = combineScopes(model.fields, shared, scoped[0] ?? {})
-      for (const [localeValue, data] of model.localization === 'none' ? [[undefined, item.data ?? {}] as const] : selectedLocales) {
+      const writes = model.localization === 'none' ? [[undefined, item.data ?? {}] as const] : selectedLocales
+      for (const [localeValue, data] of writes) {
         const fields = Object.keys(data)
         await options.authorization.assertFields({ model: item.model, fields, values: data, ...(localeValue ? { locale: localeValue } : {}), operation: 'write' })
       }
@@ -953,9 +954,9 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
           const saved = await tx.update({ model: item.model, id: current.id, scope: 'shared', data: shared, ...(version === undefined ? {} : { expectedVersion: version }), mode: 'draft', ...(options.context ? { context: options.context } : {}) })
           version = saved.version
         }
-        for (const [nextLocale, nextData] of selectedLocales) {
-          const variant = await tx.findById({ model: item.model, id: current.id, ...(nextLocale ? { locale: nextLocale } : {}), stage: 'draft', ...(options.context ? { context: options.context } : {}) })
-          if (variant) {
+        for (const [nextLocale, nextData] of writes) {
+          const variant = nextLocale !== undefined && await tx.findById({ model: item.model, id: current.id, locale: nextLocale, stage: 'draft', ...(options.context ? { context: options.context } : {}) })
+          if (variant || nextLocale === undefined) {
             const saved = await tx.update({ model: item.model, id: current.id, ...(nextLocale ? { locale: nextLocale, scope: 'localized' as const } : {}), data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), mode: 'draft', ...(options.context ? { context: options.context } : {}) })
             version = saved.version
           } else {

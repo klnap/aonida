@@ -70,3 +70,39 @@ test(
     ),
   30000,
 )
+
+test('nonlocalized updates persist the previewed row and reject invalid neighbors', () => {
+  const models = [
+    defineModel({ name: 'notices', localization: 'none', fields: { title: text(), note: text() } }),
+  ]
+  return scenario(
+    async ({ services: { api }, dashboard }) => {
+      const client = await dashboard()
+      const model = 'notices'
+      const first = await api.create({ model, data: { title: 'Before', note: 'Retain' } })
+      const second = await api.create({ model, data: { title: 'Untouched' } })
+      const input = file([
+        { model, id: first.id, data: { title: 'After' } },
+        { model, id: second.id, data: { title: { invalid: true } } },
+      ])
+      const options = { mode: 'update' }
+      expect(await client.validateContentTransfer(model, input, options)).toMatchObject({
+        valid: 1,
+        invalid: 1,
+        updates: 1,
+      })
+      const result = await client.importContentTransfer(model, input, options)
+      expect.soft(result).toMatchObject({ updated: 1, failed: 1, created: 0 })
+      expect
+        .soft(await api.findById({ model, id: first.id }))
+        .toMatchObject({ title: 'After', note: 'Retain' })
+      expect(await api.findById({ model, id: second.id })).toEqual(second)
+      expect((await api.find({ model })).totalDocs).toBe(2)
+    },
+    [importExportModule],
+    undefined,
+    undefined,
+    undefined,
+    { models },
+  )
+}, 30000)
