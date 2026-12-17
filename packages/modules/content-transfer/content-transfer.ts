@@ -205,8 +205,8 @@ function tabularToTransfer(model: CompiledModel, rows: readonly Readonly<Record<
         : raw === '' && options.emptyCell === 'empty-string' ? ''
           : transferValue(raw, field.dataType)
       if (model.localization === 'none') setGroupPath(data, mapping.field, value)
-      else if (model.localization === 'document' || field.localized) setGroupPath(localized, mapping.field, value)
-      else setGroupPath(shared, mapping.field, value)
+      else if (model.localization === 'document') setGroupPath(localized, mapping.field, value)
+      else assignScopedCell(field, mapping.field, value, shared, localized)
     }
     if (model.localization === 'none') return { model: model.id, ...(typeof idValue === 'string' && idValue ? { id: idValue } : {}), data }
     if (model.localization === 'document') {
@@ -228,6 +228,23 @@ function tabularToTransfer(model: CompiledModel, rows: readonly Readonly<Record<
     grouped.set(id, { ...previous, locales: { ...(previous.locales ?? {}), ...document.locales } })
   }
   return { format: 'aonida-content', version: 1, documents: [...grouped.values()] }
+}
+
+function assignScopedCell(field: CompiledModel['fields'][number], path: string, value: JsonValue, shared: Record<string, JsonValue>, localized: Record<string, JsonValue>): void {
+  if (field.type === 'group' && isRecord(value)) {
+    const children = field.fields ?? []
+    for (const name of Object.keys(value)) {
+      const child = children.find(candidate => candidate.name === name)
+      if (!child || child.type === 'computed' || child.type === 'generated' || child.readOnly) {
+        throw new OperationError('INVALID_OPERATION', 'Group cells must contain only writable content fields.')
+      }
+    }
+    for (const child of children) {
+      if (Object.hasOwn(value, child.name)) assignScopedCell(child, `${path}.${child.name}`, value[child.name] as JsonValue, shared, localized)
+    }
+    return
+  }
+  setGroupPath(field.localized ? localized : shared, path, value)
 }
 
 function transferValue(value: JsonValue, dataType: string): JsonValue {
@@ -278,6 +295,17 @@ function setGroupPath(target: Record<string, JsonValue>, path: string, value: Js
   object[segments.at(-1)!] = value
 }
 
+// Only declared groups can span both scopes. JSON, arrays and blocks are atomic.
+function combineScopes(fields: CompiledModel['fields'], shared: Readonly<Record<string, JsonValue>>, localized: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
+  const values = { ...shared, ...localized }
+  for (const field of fields) {
+    if (field.type !== 'group') continue
+    const left = shared[field.name], right = localized[field.name]
+    if (isRecord(left) && isRecord(right)) values[field.name] = combineScopes(field.fields ?? [], left as Record<string, JsonValue>, right as Record<string, JsonValue>)
+  }
+  return values
+}
+
 function tabularExport(model: CompiledModel, file: ImportExportFile, fields: readonly string[]): { headers: readonly string[]; rows: readonly Readonly<Record<string, string>>[] } {
   const headers = ['id', ...(model.localization === 'none' ? [] : ['locale']), ...fields]
   const rows: Readonly<Record<string, string>>[] = file.documents.flatMap(document => {
@@ -285,8 +313,10 @@ function tabularExport(model: CompiledModel, file: ImportExportFile, fields: rea
     const localeValues = document.locales ?? {}
     const chosen = Object.entries(localeValues)
     if (!chosen.length) return [{ id: document.id ?? '', locale: '', ...Object.fromEntries(fields.map(field => [field, encodeCell(getPath(document.shared ?? {}, field))])) }]
-    return chosen.map(([locale, localized]) => ({ id: document.id ?? '', locale,
-      ...Object.fromEntries(fields.map(field => [field, encodeCell(getPath(fieldValue(model, field).localized || model.localization === 'document' ? localized : document.shared ?? {}, field))])) }))
+    return chosen.map(([locale, localized]) => {
+      const data = combineScopes(model.fields, document.shared ?? {}, localized)
+      return { id: document.id ?? '', locale, ...Object.fromEntries(fields.map(field => [field, encodeCell(getPath(data, field))])) }
+    })
   })
   return { headers, rows }
 }
@@ -328,7 +358,7 @@ async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, fi
         await input.authorization.assertModel({ model: model.id, ...(locale ? { locale } : {}), operation })
       }
       const shared = model.localization === 'field' ? item.shared ?? {} : {}
-      const scopes = model.localization === 'none' ? [item.data ?? {}] : localeEntries.map(([, data]) => ({ ...shared, ...data }))
+      const scopes = model.localization === 'none' ? [item.data ?? {}] : localeEntries.map(([, data]) => combineScopes(model.fields, shared, data))
       for (const values of scopes) assertWritableFields(model.fields, values)
       if (Object.keys(shared).length) assertWritableFields(model.fields, shared)
       if (model.localization === 'field' && Object.keys(shared).length) splitAndValidateDocument(model.fields, shared, {
@@ -867,7 +897,7 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
       const shared = model.localization === 'field' ? item.shared ?? {} : {}
       for (const values of scoped) assertWritableFields(model.fields, values)
       if (Object.keys(shared).length) assertWritableFields(model.fields, shared)
-      const matchingData = { ...shared, ...(scoped[0] ?? {}) }
+      const matchingData = combineScopes(model.fields, shared, scoped[0] ?? {})
       for (const [localeValue, data] of model.localization === 'none' ? [[undefined, item.data ?? {}] as const] : selectedLocales) {
         const fields = Object.keys(data)
         await options.authorization.assertFields({ model: item.model, fields, values: data, ...(localeValue ? { locale: localeValue } : {}), operation: 'write' })
@@ -907,8 +937,7 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
       if (options.signal?.aborted) { cancelled = true; break }
       const operationResult = await api.transaction(async tx => {
         if (!current) {
-          const firstData = model.localization === 'none' ? item.data ?? {} : { ...shared, ...(selectedLocales[0]?.[1] ?? {}) }
-          const document = await tx.create({ model: item.model, ...(item.id ? { id: item.id } : {}), ...(locale ? { locale } : {}), data: firstData, mode: 'draft', ...(options.context ? { context: options.context } : {}) })
+          const document = await tx.create({ model: item.model, ...(item.id ? { id: item.id } : {}), ...(locale ? { locale } : {}), data: matchingData, mode: 'draft', ...(options.context ? { context: options.context } : {}) })
           let version = document.version
           for (const [nextLocale, nextData] of selectedLocales.slice(1)) {
             const saved = await tx.createLocale({ model: item.model, id: document.id, locale: nextLocale, data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), ...(options.context ? { context: options.context } : {}) })
@@ -962,21 +991,23 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
 
 export function exportContent(model: CompiledModel, documents: readonly LocalDocument[], options: { locales?: readonly string[]; fields?: readonly string[]; state?: 'draft' | 'published' } = {}): ImportExportFile {
   const fields = options.fields ? new Set(options.fields) : undefined
-  const tree = (definitions: CompiledModel['fields'], prefix = ''): CompiledModel['fields'] => definitions.flatMap(field => {
+  const tree = (definitions: CompiledModel['fields'], localized?: boolean, prefix = '', includeAll = !fields): CompiledModel['fields'] => definitions.flatMap(field => {
     const path = prefix ? `${prefix}.${field.name}` : field.name
     if (field.type === 'computed' || field.type === 'generated' || field.readOnly) return []
-    const children = field.type === 'group' ? tree(field.fields ?? [], path) : []
-    if (fields && !fields.has(path) && !children.length) return []
-    return [{ ...field, ...(children.length ? { fields: children } : {}) }]
+    const selected = includeAll || fields?.has(path) === true
+    if (field.type === 'group') {
+      const children = tree(field.fields ?? [], localized, path, selected)
+      return children.length ? [{ ...field, fields: children }] : []
+    }
+    return selected && (localized === undefined || field.localized === localized) ? [field] : []
   })
-  const selected = tree(model.fields)
-  const sharedFields = model.localization === 'field' ? selected.filter(field => !field.localized) : []
-  const localizedFields = model.localization === 'document' ? selected : selected.filter(field => field.localized)
+  const sharedFields = model.localization === 'field' ? tree(model.fields, false) : []
+  const localizedFields = tree(model.fields, model.localization === 'field' ? true : undefined)
   const pick = (data: Readonly<Record<string, JsonValue>>, definitions: CompiledModel['fields']): Record<string, JsonValue> => Object.fromEntries(definitions.filter(field => Object.hasOwn(data, field.name)).map(field => [field.name, field.type === 'group' && field.fields && data[field.name] && typeof data[field.name] === 'object' && !Array.isArray(data[field.name]) ? pick(data[field.name] as Record<string, JsonValue>, field.fields) : data[field.name]!]))
   const grouped = new Map<string, { first: LocalDocument; shared: Record<string, JsonValue>; locales: Record<string, Record<string, JsonValue>> }>()
   for (const document of documents) {
     const data = document as Readonly<Record<string, JsonValue>>
-    if (model.localization === 'none') { grouped.set(document.id, { first: document, shared: {}, locales: { '': pick(data, selected) } }); continue }
+    if (model.localization === 'none') { grouped.set(document.id, { first: document, shared: {}, locales: { '': pick(data, localizedFields) } }); continue }
     const locale = document.locale
     if (locale && options.locales && !options.locales.includes(locale)) continue
     const entry = grouped.get(document.id) ?? { first: document, shared: pick(data, sharedFields), locales: {} }
