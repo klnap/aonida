@@ -789,18 +789,21 @@ function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
 /** Fields that influence selection are protected as reads just like exported values. */
 function transferQueryFields(input: ExportInput): readonly string[] {
   const paths = new Set<string>()
+  const addField = (path: string) => {
+    if (!['id', 'createdAt', 'updatedAt'].includes(path)) paths.add(path)
+  }
   const visit = (where: import('../content/types.js').Where | undefined): void => {
     if (!where) return
     for (const [path, condition] of Object.entries(where)) {
       if (path === 'and' || path === 'or') {
         if (Array.isArray(condition)) for (const child of condition) visit(child)
-      } else if (path !== 'id' && condition !== undefined) paths.add(path)
+      } else if (condition !== undefined) addField(path)
     }
   }
   visit(input.where)
   for (const field of input.sort ?? []) {
     const path = field.startsWith('-') || field.startsWith('+') ? field.slice(1) : field
-    if (path !== 'id') paths.add(path)
+    addField(path)
   }
   return [...paths]
 }
