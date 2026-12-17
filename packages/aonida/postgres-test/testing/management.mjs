@@ -11,7 +11,7 @@ import {
 } from '../../../../tooling/testing/postgres/support.js'
 const origin = 'http://127.0.0.1:4178'
 const base = '/api/admin/management/v1/'
-export async function scenario(exercise, modules = [], delivery, comments) {
+export async function scenario(exercise, modules = [], delivery, comments, providers) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const host = await createAppHost(
@@ -19,6 +19,7 @@ export async function scenario(exercise, modules = [], delivery, comments) {
         models: [Categories],
         modules,
         ...(delivery ? { delivery } : {}),
+        ...(providers ? { providers } : {}),
         database: { url, migrations: playgroundMigrations },
         authentication: { baseURL: origin, secret: crypto.randomUUID() },
       },

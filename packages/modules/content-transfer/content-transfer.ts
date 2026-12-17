@@ -670,7 +670,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       const authorization = await options.authorize(ownerId, parsed.model, parsed.request.locale, parsed.request.stage ?? 'draft', 'export', transferQueryFields(parsed.request))
       const current = await transfer.exportFile({ ...parsed.request, authorization })
       if (!equalBytes(oldBytes, current.bytes) || current.filename !== artifact.filename || current.contentType !== artifact.contentType) return null
-      return { body: streamBytes(oldBytes), size: oldBytes.byteLength, filename: artifact.filename, contentType: artifact.contentType }
+      return { body: streamBytes(oldBytes), count: current.count, size: oldBytes.byteLength, filename: artifact.filename, contentType: artifact.contentType }
     },
     async enqueueExport(input) {
       await input.authorization.assertModel({ model: input.request.model, ...(input.request.locale ? { locale: input.request.locale } : {}), operation: 'read' })
