@@ -41,8 +41,13 @@ async function library(run) {
     }
     const storage = fakeStorage()
     const failures = new Set()
+    const failedDeletes = new Set()
     const adapter = {
       ...storage.adapter,
+      async delete(key) {
+        if (failedDeletes.has(key)) throw new Error('Delete unavailable')
+        return storage.adapter.delete(key)
+      },
       async stat(key) {
         if (failures.has(key)) throw new Error('Storage unavailable')
         return storage.adapter.stat(key)
@@ -65,7 +70,7 @@ async function library(run) {
         const { document } = await media.upload({ file: image(name), data: { title } }, options)
         return { model: 'asset', id: document.id }
       }
-      await run({ sql, options, media, upload, storage, failures })
+      await run({ sql, options, media, upload, storage, failures, failedDeletes })
     } finally {
       await host.close()
     }
@@ -189,6 +194,86 @@ test(
       const retry = await media.reconcile({}, options)
       expect(retry.issues.map((issue) => issue.id)).not.toContain(intact.id)
       expect((await media.list({ models: ['asset'] }, options)).total).toBe(2)
+    }),
+  60000,
+)
+
+async function derive(media, asset, options) {
+  const { renditionId } = await media.createRendition(
+    { ...asset, recipe, body: image('preview.png').stream(), filename: 'preview.png' },
+    options,
+  )
+  return { ...asset, renditionId }
+}
+
+test(
+  'rendition reads never substitute the original when a provider or object disappears',
+  () =>
+    library(async ({ sql, media, options, upload, storage, failures }) => {
+      const asset = await upload('original.png', 'Original')
+      const derived = await derive(media, asset, options)
+      const [, preview] = storage.calls.all.filter((c) => c.method === 'put')
+      expect(await media.stat(derived, options)).toMatchObject({
+        filename: 'preview.png',
+        width: 1,
+        height: 1,
+      })
+      expect(await media.stat({ ...asset, renditionId: 'unknown' }, options)).toBeNull()
+      await sql`UPDATE aonida_media.media_renditions SET storage='retired'`
+      expect(await media.stat(derived, options)).toBeNull()
+      expect(await media.get(derived, options)).toBeNull()
+      expect((await media.reconcile({}, options)).issues).toContainEqual(
+        expect.objectContaining({ id: derived.renditionId, status: 'storage-unavailable' }),
+      )
+      await sql`UPDATE aonida_media.media_renditions SET storage=${storage.adapter.id}`
+      failures.add(preview.key)
+      expect((await media.reconcile({}, options)).issues).toContainEqual(
+        expect.objectContaining({ id: derived.renditionId, status: 'storage-unavailable' }),
+      )
+      failures.clear()
+      await storage.adapter.delete(preview.key)
+      expect(await media.get(derived, options)).toBeNull()
+      expect(await media.stat(derived, options)).toBeNull()
+      expect((await media.reconcile({}, options)).issues).toContainEqual(
+        expect.objectContaining({ id: derived.renditionId, status: 'missing' }),
+      )
+      expect(await media.stat(asset, options)).toMatchObject({ filename: 'original.png' })
+    }),
+  60000,
+)
+
+test(
+  'failed cleanup preserves a retryable journal while unrelated deletes commit',
+  () =>
+    library(async ({ sql, media, options, upload, storage, failedDeletes }) => {
+      const asset = await upload('original.png', 'Original')
+      const derived = await derive(media, asset, options)
+      const other = await upload('other.png', 'Other')
+      const [original, preview, otherObject] = storage.calls.all.filter((c) => c.method === 'put')
+      await expect(media.reconcile({ stagedGraceMs: 999 }, options)).rejects.toThrow(/1000/)
+      await media.reconcile({}, options)
+      failedDeletes.add(preview.key)
+      expect(await media.deleteMany([asset, other], options)).toMatchObject([
+        { ...asset, status: 'pending' },
+        { ...other, status: 'deleted' },
+      ])
+      expect(await storage.adapter.stat(original.key)).toBeNull()
+      expect(await storage.adapter.stat(otherObject.key)).toBeNull()
+      expect(await storage.adapter.stat(preview.key)).not.toBeNull()
+      expect(await media.stat(derived, options)).toBeNull()
+      const report = await media.reconcile({}, options)
+      expect(report.issues).toContainEqual(
+        expect.objectContaining({ id: asset.id, status: 'cleanup-failed' }),
+      )
+      expect(await sql`SELECT state FROM aonida_media.media`).toEqual([{ state: 'pending' }])
+      expect(await sql`SELECT rendition_id FROM aonida_media.media_renditions`).toEqual([
+        { rendition_id: derived.renditionId },
+      ])
+      failedDeletes.clear()
+      expect(await media.reconcile({}, options)).toMatchObject({ cleaned: [asset], issues: [] })
+      expect(await storage.adapter.stat(preview.key)).toBeNull()
+      expect(await sql`SELECT state FROM aonida_media.media_renditions`).toEqual([])
+      expect(await media.reconcile({}, options)).toMatchObject({ cleaned: [], issues: [] })
     }),
   60000,
 )

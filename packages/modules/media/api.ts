@@ -593,7 +593,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
             const adapter = storageFor(current.storage)
             if (!adapter) return 'storage-unavailable' as const
             if (current.state === 'ready' && document) {
-              return await adapter.stat(current.objectKey) ? 'ready' as const : 'missing' as const
+              try { return await adapter.stat(current.objectKey) ? 'ready' as const : 'missing' as const }
+              catch { return 'storage-unavailable' as const }
             }
             if (await adapter.stat(current.objectKey)) await adapter.delete(current.objectKey)
             await media.removeRendition({ model: entry.model, id: entry.id, renditionId: entry.renditionId })
