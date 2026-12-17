@@ -160,9 +160,14 @@ export function useDashboardProductivity(options: {
   const contributed = extensions.flatMap(extension => (extension.actions ?? []).map(action => ({
     ...action, id: `${extension.id}:${action.id}`,
   })))
+  function navigateTo(value: WorkspaceDestination) {
+    opening.current?.abort()
+    if (mode) afterClose(() => options.navigate(value))
+    else options.navigate(value)
+  }
   const navigationActions = options.destinations.flatMap(({ id, value, icon }): Action[] => {
     const binding = navigationShortcuts.find(item => item.kind === value.kind)
-    return binding ? [{ id, label: binding.label, ...(icon ? { icon } : {}), shortcut: binding.shortcut, run: () => options.navigate(value) }] : []
+    return binding ? [{ id, label: binding.label, ...(icon ? { icon } : {}), shortcut: binding.shortcut, run: () => navigateTo(value) }] : []
   })
   const allActions = [palette, shortcuts, favorite, ...contributed, ...(page?.scope === currentScope ? page.actions : []), ...navigationActions]
   const available = allActions.filter(action => isActionAvailable(action, context))
@@ -201,10 +206,7 @@ export function useDashboardProductivity(options: {
     }
   }
   function destination(entry: Omit<CommandEntry, 'run'>, value: WorkspaceDestination): CommandEntry {
-    return { ...entry, run: () => {
-      if (mode) afterClose(() => options.navigate(value))
-      else options.navigate(value)
-    } }
+    return { ...entry, run: () => navigateTo(value) }
   }
 
   const destinations = options.destinations.map(({ value, ...entry }) => destination({
@@ -214,16 +216,12 @@ export function useDashboardProductivity(options: {
   function openDocument(result: Pick<DashboardSearchResult, 'model' | 'id' | 'singleton' | 'stage'>) {
     const model = models.get(result.model)
     if (!searchEnabled || !model || model.upload || model.singleton !== result.singleton || stage !== result.stage) return
-    const navigate = () => options.navigate({ kind: 'model', model: result.model, singleton: result.singleton, id: result.id })
-    if (mode) afterClose(navigate)
-    else navigate()
+    navigateTo({ kind: 'model', model: result.model, singleton: result.singleton, id: result.id })
   }
 
   function openMedia(asset: MediaIdentity) {
     if (!searchEnabled || stage !== 'draft' || !models.get(asset.model)?.upload) return
-    const navigate = () => options.navigate({ ...asset, kind: 'asset' })
-    if (mode) afterClose(navigate)
-    else navigate()
+    navigateTo({ ...asset, kind: 'asset' })
   }
   function preferenceEntries(list: readonly WorkspaceReference[], kind: 'favorite' | 'recent'): readonly WorkspacePreferenceEntry[] {
     return list.flatMap(item => {
@@ -253,6 +251,7 @@ export function useDashboardProductivity(options: {
           void client.resolveSearchReferences({ ids: [{ model: item.model, id: item.id!, ...(item.locale ? { locale: item.locale } : {}) }], stage, allLocales, ...(locale ? { locale } : {}) }, request.signal)
             .then(response => {
               if (request.signal.aborted) return
+              opening.current = undefined
               const current = response.references[0]
               if (current?.available && (model.singleton || current.title) && current.id === item.id && current.model === item.model && current.stage === stage) {
                 if (model.upload) openMedia({ model: current.model, id: current.id })
