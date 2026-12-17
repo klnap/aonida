@@ -1,3 +1,5 @@
+import { createAdminAPI } from '../src/api/admin-api.js'
+import { DashboardClient } from '../src/dashboard/api/client.js'
 import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
@@ -70,7 +72,17 @@ async function library(run) {
         const { document } = await media.upload({ file: image(name), data: { title } }, options)
         return { model: 'asset', id: document.id }
       }
-      await run({ sql, options, media, upload, storage, failures, failedDeletes })
+      await run({
+        host,
+        credentials,
+        sql,
+        options,
+        media,
+        upload,
+        storage,
+        failures,
+        failedDeletes,
+      })
     } finally {
       await host.close()
     }
@@ -274,6 +286,120 @@ test(
       expect(await storage.adapter.stat(preview.key)).toBeNull()
       expect(await sql`SELECT state FROM aonida_media.media_renditions`).toEqual([])
       expect(await media.reconcile({}, options)).toMatchObject({ cleaned: [], issues: [] })
+    }),
+  60000,
+)
+
+test(
+  'Dashboard and Management agree on catalog identities, rendition delivery, byte ranges and post-delete visibility',
+  () =>
+    library(async ({ host, credentials, media, options, upload }) => {
+      const origin = 'http://127.0.0.1:4178'
+      const signIn = await host.authentication.handle(
+        new Request(origin + '/api/auth/sign-in/email', {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/json' },
+          body: JSON.stringify(credentials),
+        }),
+        '127.0.0.1',
+      )
+      expect(signIn.status).toBe(200)
+      const cookie = signIn.headers
+        .getSetCookie()
+        .map((s) => s.split(';')[0])
+        .join('; ')
+      const api = createAdminAPI(host.services, {
+        authentication: host.authentication,
+        runRequest: host.runRequest,
+        production: false,
+        allowLocalMutations: true,
+      })
+      const fetch = (url, init = {}) =>
+        api.request(
+          new Request(url, {
+            ...init,
+            headers: {
+              ...Object.fromEntries(new Headers(init.headers)),
+              cookie,
+              origin,
+              host: new URL(origin).host,
+            },
+          }),
+        )
+      const client = new DashboardClient(origin + '/api/admin', fetch)
+      const { id, model } = await upload('press.png', 'Press')
+      const base = origin + '/api/admin/management/v1/media'
+      const resource = base + '/' + model + '/' + id
+      expect(await client.getAssetMetadata(model, id)).toMatchObject({
+        filename: 'press.png',
+        width: 1,
+        height: 1,
+      })
+      expect(
+        (await client.listAssets(model, { page: 1, search: 'Press', kind: 'image' })).docs,
+      ).toMatchObject([{ document: { id } }])
+      const query = {
+        models: [model],
+        kinds: ['image'],
+        minBytes: bytes.length,
+        maxBytes: bytes.length,
+        page: 1,
+        limit: 10,
+        sort: 'filename',
+      }
+      const catalog = await client.mediaCatalog(query)
+      expect(catalog).toMatchObject({ total: 1, docs: [{ id, model, filename: 'press.png' }] })
+      expect(JSON.stringify(catalog)).not.toContain('objectKey')
+      for (const patch of [
+        { kinds: ['bogus'] },
+        { sort: 'unknown' },
+        { models: [''] },
+        { page: -1 },
+        { limit: 101 },
+      ])
+        await expect(client.mediaCatalog({ ...query, ...patch })).rejects.toMatchObject({
+          status: 400,
+        })
+      expect((await client.mediaUsage({ model, id }, 1)).docs).toEqual([])
+      const preview = await client.createMediaRendition(
+        model,
+        id,
+        recipe,
+        image('preview.png'),
+        'preview.png',
+      )
+      expect(await client.listMediaRenditions(model, id)).toMatchObject([
+        { renditionId: preview.renditionId },
+      ])
+      const rendition = '?rendition=' + preview.renditionId
+      for (const url of [resource + '/file', client.assetDeliveryURL(model, id)]) {
+        const head = await fetch(url + rendition, {
+          method: 'HEAD',
+          headers: { range: 'bytes=1-3' },
+        })
+        expect(head.status).toBe(206)
+        expect(head.headers.get('content-range')).toBe('bytes 1-3/' + bytes.length)
+        expect(head.body).toBeNull()
+        const part = await fetch(url + rendition, { headers: { range: 'bytes=-5' } })
+        expect(part.status).toBe(206)
+        expect(Buffer.from(await part.arrayBuffer())).toEqual(bytes.subarray(-5))
+        const bad = await fetch(url, { headers: { range: 'bytes=9999-' } })
+        expect(bad.status).toBe(416)
+        expect(bad.headers.get('content-range')).toBe('bytes */' + bytes.length)
+      }
+      for (const path of ['/file?download=true', '/file?unknown=1'])
+        expect((await fetch(resource + path)).status).toBe(400)
+      expect(
+        (await fetch(resource + '/file?download=1')).headers.get('content-disposition'),
+      ).toContain('attachment')
+      expect((await fetch(client.assetThumbnailURL(model, id))).status).toBe(200)
+      await media.reconcile({}, options)
+      expect(await client.deleteAssets([{ model, id }])).toMatchObject([
+        { model, id, status: 'deleted' },
+      ])
+      expect((await fetch(client.assetThumbnailURL(model, id))).status).toBe(404)
+      expect((await fetch(resource + '/file' + rendition)).status).toBe(404)
+      expect((await client.mediaCatalog(query)).total).toBe(0)
     }),
   60000,
 )
