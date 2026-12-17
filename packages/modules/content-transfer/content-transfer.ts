@@ -513,6 +513,22 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } })
     return storage.put({ key, body, contentType, filename, maxBytes: maxSize })
   }
+  const bindStorageKey = async (id: string, stagingKey: string, key: string) => {
+    if (key === stagingKey) return
+    // Do not delete a provider key that may already belong to another artifact.
+    if (!key || !await options.artifacts.bindStorageKey?.(id, stagingKey, key)) {
+      throw new Error('The transfer artifact could not acquire its private storage key.')
+    }
+  }
+  const removeReservedArtifact = async (id: string, jobId: string, ownerId: string, purpose: 'input' | 'output') => {
+    // Binding may have committed even if the acknowledgement was lost.
+    try {
+      const current = await options.artifacts.get({ jobId, ownerId, purpose })
+      if (current?.id === id && current.storageId === options.storage.id) {
+        await removeArtifact(options.storage, id, current.storageKey)
+      }
+    } catch (error) { options.onCleanupError?.(error) }
+  }
   const readStoredBytes = async (body: ReadableStream<Uint8Array>, size: number, limit: number) => {
     if (!Number.isSafeInteger(size) || size < 1 || size > limit) throw new RangeError('Private transfer artifact exceeds its configured size limit.')
     const reader = body.getReader()
@@ -633,11 +649,12 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         })
       try {
         const stored = await storeBytes(storage, exported.bytes, exported.filename, exported.contentType, maxOutputBytes, storageKey)
+        await bindStorageKey(artifactId, storageKey, stored.key)
         if (stored.size !== exported.bytes.byteLength) throw new TypeError('The private storage adapter returned an inconsistent file size.')
         signal.throwIfAborted()
         await reportProgress({ percent: 100, phase: 'ready', metadata: { count: exported.count } })
       } catch (error) {
-        await removeArtifact(storage, artifactId, storageKey)
+        await removeReservedArtifact(artifactId, executionId, input.ownerId, 'output')
         throw error
       }
       return { artifactId: executionId, count: exported.count, filename: exported.filename, contentType: exported.contentType }
@@ -657,6 +674,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         await options.artifacts.create({ id: artifactId, jobId, ownerId: input.ownerId, storageId: storage.id, storageKey,
           purpose: 'input', filename: input.filename, contentType: 'application/octet-stream', size: input.bytes.byteLength, expiresAt: new Date(Date.now() + retentionMs).toISOString() })
         const stored = await storeBytes(storage, input.bytes, input.filename, 'application/octet-stream', maxBytes, storageKey)
+        await bindStorageKey(artifactId, storageKey, stored.key)
         if (stored.size !== input.bytes.byteLength) throw new TypeError('The private storage adapter returned an inconsistent file size.')
         registrationStarted = true
         return await options.jobs().enqueue('content-transfer.import', {
@@ -671,7 +689,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         const existing = registrationStarted ? await options.jobs().get(jobId).catch(() => undefined) : null
         if (existing) return existing
         // An unavailable job store cannot establish whether a worker already owns the input.
-        if (existing === null) await removeArtifact(storage, artifactId, storageKey)
+        if (existing === null) await removeReservedArtifact(artifactId, jobId, input.ownerId, 'input')
         throw error
       }
     },

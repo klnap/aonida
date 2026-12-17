@@ -25,6 +25,11 @@ export function postgresImportExportArtifacts(db: Executor, terminalExecution: (
         WHERE job_id = ${input.jobId}::uuid AND owner_id = ${input.ownerId} AND purpose = ${input.purpose}`)
       return rows[0] ? record(rows[0] as Row) : null
     },
+    async bindStorageKey(id, stagingKey, storageKey) {
+      const rows = await db.execute(sql`UPDATE aonida_transfer.cms_transfer_artifact SET storage_key = ${storageKey}
+        WHERE id = ${id}::uuid AND storage_key = ${stagingKey} RETURNING id`)
+      return rows.length === 1
+    },
     async delete(id) {
       const rows = await db.execute(sql`DELETE FROM aonida_transfer.cms_transfer_artifact WHERE id = ${id}::uuid RETURNING id`)
       return rows.length > 0
