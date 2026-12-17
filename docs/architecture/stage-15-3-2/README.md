@@ -84,3 +84,57 @@ Frozen installation, dependency checks and the offline gate passed, including 68
 ### Remaining work
 
 The critical 90% and core 80% milestones remain open. The inventory includes 1,151 unhit lines in the admin API, 334 in the Local API, 323 in the Dashboard client and 179 in the Media API. Prioritize remaining role and operation combinations, background transfer failures, localized writes, provider recovery and switching documents or locales during pending saves. Counts include mixed-purpose code and do not establish which decisions are security-critical.
+
+## Operations and validation after PR #17
+
+The reference is the PR #17 measurement integrated at `6bd4734`. The [domain inventory](coverage-operations.tsv) uses the same source scope and existing classifications. The core-or-unclassified group includes uncertain responsibilities. It cannot certify the core target. The report does not define a separate critical decision denominator.
+
+### Defects and regression evidence
+
+- Fast background transfers could lose their terminal progress report to throttling. One completion can now pass the throttle. A reauthorized export download retains its verified record count.
+- A replaced private upload of the same size could import different records. Workers now check artifact identity, storage key, size and the queued SHA-256 digest before importing. Older jobs without a digest retain identity and size checks only.
+- An unconfirmed upload cancellation through fetch could surface a generic request error. Both Dashboard transports now report an uncertain upload outcome when cancellation cannot be confirmed.
+- Singleton mutations discarded write scope, allowing shared fields through localized edits. Shared edits also depended on an existing translation. The API now preserves scope, validates creation and updates, and permits parent-only writes. Identity lookup respects record visibility when the default translation is absent.
+- Nested public selections returned incomplete computed values because only root projections fetched the dependencies. Each selected model now resolves its own inputs. PostgreSQL tests check exact results for one and many references, including restricted credentials.
+- Schema defaults, document writes and ranges admitted invalid calendar values. They now reuse the checks for computed values, preserving leap days and fractional seconds.
+- Fields declared with only `optionsFrom` lost their choices during compilation. Dynamic single and multiple choices now validate against the current sibling. Ambiguous multi-choice defaults fail at configuration time.
+
+### Other behavioral checks
+
+PostgreSQL scenarios exercise direct-upload claims and retries, owner isolation, transfer cleanup, editorial history, optimistic ordering across locales, rollback on invalid placements and disabled relationship sources. Public query tests cover hierarchy traversal, exact numeric filters, credential scopes, shared admission capacity and error attribution.
+
+Dashboard tests cover concurrent representations, cache invalidation, stale request cancellation and denied navigation. The separate Chromium runner `tooling/maintainers/editor-navigation.mjs` used disposable bilingual drafts and the existing starter Dashboard bundle. It held responses through language changes, queued edits, failed navigation and a late read after leaving the document. Browser interactions do not contribute to source coverage. A PCM round trip checked stereo WAV bytes without qualifying external codecs.
+
+Additional cases exercise stale translation reviews, locale replacement, editorial feeds, search references and session revocation across devices. A follow-up Local API regression exposed implicit defaulting before explicit locale validation. The tracked write now checks the supplied scope before defaulting. Ordinary unscoped updates retain their default locale.
+
+Eleven targeted mutations were detected. They removed or weakened record visibility, key locale restrictions, computed source selection, URL credential rejection, stale feed cancellation, dynamic choices, unique defaults, calendar validation, explicit locale checks, artifact digest checks and terminal progress reporting. Changes were confined to an isolated copy. The implementer reviewed the actual diff and failure evidence. There was no independent human review or external security approval.
+### Matched coverage
+
+| Measure | PR #17 | Operations | Net hits |
+| --- | ---: | ---: | ---: |
+| global lines | 20,291/45,507 (44.59%) | 21,582/45,513 (47.42%) | +1,291 |
+| global statements | 24,579/59,881 (41.05%) | 26,195/59,889 (43.74%) | +1,616 |
+| global functions | 5,174/13,775 (37.56%) | 5,444/13,769 (39.54%) | +270 |
+| global branches | 24,678/64,344 (38.35%) | 26,818/64,371 (41.66%) | +2,140 |
+| behavior lines | 20,289/45,478 (44.61%) | 21,580/45,484 (47.45%) | +1,291 |
+| core-or-unclassified lines | 14,255/22,390 (63.67%) | 15,021/22,402 (67.05%) | +766 |
+| dashboard-logic lines | 1,700/3,095 (54.93%) | 1,907/3,089 (61.74%) | +207 |
+| dashboard-included lines | 1,797/16,882 (10.64%) | 2,004/16,876 (11.87%) | +207 |
+| adapter lines | 2,597/3,927 (66.13%) | 2,905/3,927 (73.98%) | +308 |
+
+Matching uses unchanged source lines, spans and columns, including branch arm and function identity. Replaced locations are counted separately. No coverage counts, exclusions or classifications were changed.
+
+| Counter | Matched gain | Matched loss | New hit / missed | Removed hit / missed |
+| --- | ---: | ---: | ---: | ---: |
+| lines | 1,254 | 0 | 61 / 0 | 24 / 31 |
+| statements | 1,566 | 0 | 78 / 4 | 28 / 46 |
+| functions | 270 | 0 | 5 / 1 | 5 / 7 |
+| branches | 2,048 | 0 | 134 / 10 | 42 / 75 |
+
+The integrated source run passed 973 tests. It exercised 61 of 61 changed executable lines. The global and behavioral reports use the same unedited JSON.
+
+The measured implementation is `29da5b1`. The comparison covers the same 667 files as PR #17. The source run used disposable PostgreSQL and Redis. Frozen installation, dependency checks and the offline gate passed (736 tests) before the final scope correction. The final correction passed TypeScript, focused source tests and compiled checks. The hosted gate checks the complete PR head.
+
+### Remaining gaps
+
+The inventory still includes 843 unhit lines in the admin API, 244 in the Local API, 163 in the Dashboard client and 49 in the Media API. Further work includes filtered management lists, hierarchy relationships, provider failures and stateful editing. Separate critical and core targets remain open. The browser test used existing starter assets and does not qualify every Dashboard build.

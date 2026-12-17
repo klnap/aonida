@@ -80,3 +80,34 @@ test('shutdown cannot turn an independent handler failure into permission to ret
   expect(fail).toHaveBeenCalledWith(expect.objectContaining({ code: 'JOB_FAILED' }))
   expect(fail.mock.calls[0]?.[0]).not.toHaveProperty('retryAt')
 })
+
+test('short jobs persist one completion update without disabling progress throttling or lease fencing', async () => {
+  const events: number[] = []
+  const complete = vi.fn(async () => true)
+  const job = defineJob({
+    name: 'test.progress', input: { parse: () => null },
+    async run({ ctx }) {
+      for (const percent of [0, 25, 50, 100, 100, 100]) await ctx.reportProgress({ percent })
+      return null
+    },
+  })
+  let ownsLease = true
+  const database = { jobs: {
+    processSchedules: async () => 0, pruneExecutions: async () => 0, complete,
+    claim: async () => [{ id: 'execution', name: job.name, input: null, attempts: 1, attemptsInBudget: 1, maxAttempts: 1 }],
+    progress: async ({ progress: { percent } }: { progress: { percent: number } }) => {
+      events.push(percent)
+      return ownsLease || percent !== 100
+    },
+  } } as unknown as DatabaseAdapter
+  const jobs = createJobsAPI([job], database, new AbortController().signal, logger, async (_record, _actor, run) => run())
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    expect(await jobs.processBatch()).toMatchObject({ completed: 1 })
+    expect(events).toEqual([0, 100])
+    ownsLease = false
+    expect(await jobs.processBatch()).toMatchObject({ completed: 0, leaseLost: 1 })
+    expect(events).toEqual([0, 100, 0, 100])
+    expect(complete).toHaveBeenCalledTimes(1)
+  } finally { vi.useRealTimers() }
+})

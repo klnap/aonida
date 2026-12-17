@@ -42,3 +42,15 @@ function isMissingValueIssue(cause: unknown, issue: ValidationIssue, input: unkn
   }
   return current === undefined
 }
+
+export function validDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return false
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+export function validDateTime(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !validDate(value.slice(0, 10))) return false
+  const [hour, minute, second] = value.slice(11, 19).split(':').map(Number)
+  const zone = value.endsWith('Z') ? undefined : value.slice(-6)
+  return hour! <= 23 && minute! <= 59 && second! <= 59 && (!zone || Number(zone.slice(1, 3)) <= 15 && Number(zone.slice(4, 6)) <= 59) && Number.isFinite(Date.parse(value))
+}

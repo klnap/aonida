@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { defineJob, JobError } from '../jobs/jobs.js'
 import { z } from 'zod'
 import { OperationError } from 'aonida/errors'
@@ -505,7 +506,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     sort: z.array(z.string()).optional(), fields: z.array(z.string()).optional(), maxDocuments: z.number().int().positive().optional(),
   }).passthrough()
   const importInput = z.object({ operation: z.literal('import'), jobId: z.string().min(1), ownerId: z.string().min(1), model: z.string().min(1),
-    artifactId: z.string().min(1), filename: z.string().min(1), config: importConfigSchema }).passthrough()
+    artifactId: z.string().min(1), inputSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(), filename: z.string().min(1), config: importConfigSchema }).passthrough()
   const exportInput = z.object({ operation: z.literal('export'), jobId: z.string().min(1), ownerId: z.string().min(1), model: z.string().min(1),
     request: exportRequestSchema }).passthrough()
   const inputSchema = z.discriminatedUnion('operation', [
@@ -523,13 +524,21 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     async run({ input, ctx: { actor, signal, reportProgress } }) {
       if (actor.id !== input.ownerId) throw new OperationError('TRANSFER_ACCESS_DENIED', 'This transfer belongs to another initiating user.')
       const artifact = await options.artifacts.get({ jobId: input.jobId, ownerId: input.ownerId, purpose: 'input' })
-      if (!artifact) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact has expired or is unavailable.')
+      if (!artifact || artifact.id !== input.artifactId) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact has expired or is unavailable.')
       const storage = storageFor(artifact.storageId)
       if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The private import storage adapter is unavailable.')
       const stored = await storage.get({ key: artifact.storageKey })
-      if (!stored || stored.size > maxBytes) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact is unavailable.')
-      const bytes = await readStoredBytes(stored.body, stored.size, maxBytes)
+      if (!stored) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact is unavailable.')
       try {
+        if (stored.size !== artifact.size || stored.size > maxBytes || stored.key !== artifact.storageKey) {
+          await stored.body.cancel().catch(() => undefined)
+          throw new OperationError('INVALID_OPERATION', 'The stored import artifact does not match the queued input.')
+        }
+        const bytes = await readStoredBytes(stored.body, artifact.size, maxBytes)
+        // Older queued jobs predate the digest and still require the original artifact identity and size.
+        if (input.inputSha256 !== undefined && createHash('sha256').update(bytes).digest('hex') !== input.inputSha256) {
+          throw new OperationError('INVALID_OPERATION', 'The stored import artifact does not match the queued input.')
+        }
         const authorization = await options.authorize(input.ownerId, input.model, input.config.locale, 'draft', 'import')
         await reportProgress({ percent: 0, phase: 'validating' })
         const result = await transfer.importFile({
@@ -592,6 +601,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     async enqueueImport(input) {
       await input.authorization.assertModel({ model: input.model, ...(input.locale ? { locale: input.locale } : {}), operation: 'write' })
       if (input.bytes.byteLength > maxBytes) throw new RangeError(`Transfer input exceeds the ${maxBytes}-byte limit.`)
+      const inputSha256 = createHash('sha256').update(input.bytes).digest('hex')
       const storage = options.storage
       const jobId = crypto.randomUUID()
       const artifactId = crypto.randomUUID()
@@ -605,7 +615,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         registrationStarted = true
         return await options.jobs().enqueue('content-transfer.import', {
           operation: 'import', jobId, ownerId: input.ownerId, model: input.model,
-          artifactId, filename: input.filename,
+          artifactId, inputSha256, filename: input.filename,
           config: { ...(input.worksheet ? { worksheet: input.worksheet } : {}), ...(input.mapping ? { mapping: input.mapping } : {}),
             ...(input.idColumn ? { idColumn: input.idColumn } : {}), ...(input.localeColumn ? { localeColumn: input.localeColumn } : {}),
             ...(input.locale ? { locale: input.locale } : {}), mode: input.mode, ...(input.matchField ? { matchField: input.matchField } : {}),
@@ -670,7 +680,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       const authorization = await options.authorize(ownerId, parsed.model, parsed.request.locale, parsed.request.stage ?? 'draft', 'export', transferQueryFields(parsed.request))
       const current = await transfer.exportFile({ ...parsed.request, authorization })
       if (!equalBytes(oldBytes, current.bytes) || current.filename !== artifact.filename || current.contentType !== artifact.contentType) return null
-      return { body: streamBytes(oldBytes), size: oldBytes.byteLength, filename: artifact.filename, contentType: artifact.contentType }
+      return { body: streamBytes(oldBytes), count: current.count, size: oldBytes.byteLength, filename: artifact.filename, contentType: artifact.contentType }
     },
     async enqueueExport(input) {
       await input.authorization.assertModel({ model: input.request.model, ...(input.request.locale ? { locale: input.request.locale } : {}), operation: 'read' })
@@ -703,6 +713,7 @@ interface TransferImportJobInput {
   readonly ownerId: string
   readonly model: string
   readonly artifactId: string
+  readonly inputSha256?: string
   readonly filename: string
   readonly config: Omit<Parameters<ImportExportAPI['importFile']>[0], 'bytes' | 'filename' | 'model' | 'authorization' | 'context' | 'signal' | 'limits'>
 }

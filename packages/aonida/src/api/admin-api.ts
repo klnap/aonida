@@ -2202,6 +2202,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (!file) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Transfer artifact unavailable.')
       return new Response(file.body, { headers: { 'cache-control': 'private, no-store', 'content-type': file.contentType,
         'content-length': String(file.size), 'x-content-type-options': 'nosniff',
+        ...(file.count === undefined ? {} : { 'x-aonida-exported-count': String(file.count) }),
         'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
       } })
     } catch (error) { return handleError(context, error) }

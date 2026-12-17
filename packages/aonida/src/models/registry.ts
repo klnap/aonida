@@ -1,3 +1,4 @@
+import { validDate, validDateTime } from './validation.js'
 import { defineWorkflow, type AnyWorkflow } from '../../../modules/workflows/contracts.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { normalizeDashboardText } from "./i18n.js"
@@ -576,6 +577,10 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
         localValues.add(option.value)
       }
     }
+    if ((field.type === 'multiSelect' || field.type === 'checkboxGroup') && field.defaultValue != null &&
+        (!Array.isArray(field.defaultValue) || new Set(field.defaultValue).size !== field.defaultValue.length)) {
+      fail('INVALID_FIELD', `Default choices at "${path}.${field.name}" must be a list of unique values.`)
+    }
     if (typeof field.defaultValue === 'string' && !optionValues.has(field.defaultValue)) fail('INVALID_FIELD', `Default value is not a choice option at "${path}.${field.name}".`)
     if (Array.isArray(field.defaultValue) && field.defaultValue.some(value => typeof value !== 'string' || !optionValues.has(value))) fail('INVALID_FIELD', `Default value contains an unavailable choice at "${path}.${field.name}".`)
     if (Array.isArray(field.defaultValue) && ('minSelections' in field && field.minSelections !== undefined && field.defaultValue.length < field.minSelections || 'maxSelections' in field && field.maxSelections !== undefined && field.defaultValue.length > field.maxSelections)) fail('INVALID_FIELD', `Default selection count is outside the configured limits at "${path}.${field.name}".`)
@@ -742,20 +747,11 @@ function validateDefault(value: import('./types.js').JsonValue, dataType: FieldT
   if (field.type === 'link' && typeof value === 'string' && value !== '' && !isSafeRichTextUrl(value)) {
     fail('INVALID_FIELD', `Link defaultValue at "${path}.${field.name}" must be a safe URL or content reference.`)
   }
-  if (field.type === 'date' && typeof value === 'string' && !isValidDate(value)) fail('INVALID_FIELD', `date defaultValue at "${path}.${field.name}" must be a valid YYYY-MM-DD date.`)
-  if (field.type === 'datetime' && typeof value === 'string' && !isValidDateTime(value)) fail('INVALID_FIELD', `datetime defaultValue at "${path}.${field.name}" must be an ISO date-time with a timezone.`)
+  if (field.type === 'date' && typeof value === 'string' && !validDate(value)) fail('INVALID_FIELD', `date defaultValue at "${path}.${field.name}" must be a valid YYYY-MM-DD date.`)
+  if (field.type === 'datetime' && typeof value === 'string' && !validDateTime(value)) fail('INVALID_FIELD', `datetime defaultValue at "${path}.${field.name}" must be an ISO date-time with a timezone.`)
 }
 
 function isObject(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
-function isValidDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  const parsed = new Date(`${value}T00:00:00Z`)
-  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value
-}
-function isValidDateTime(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value))
-}
-
 function cloneBlock(block: Block): Block { return { ...block, ...(block.summary ? { summary: [...block.summary] } : {}), fields: block.fields.map(cloneField) } }
 
 function cloneField(field: Field): Field {

@@ -1,3 +1,7 @@
+import { MikroORM } from '@mikro-orm/postgresql'
+import { compileAppSchema } from '../../src/application/app-services.js'
+import { buildEntitySchemas } from '../../src/database/postgres/entities.js'
+import { compilePostgresSchema } from '../../src/database/postgres/schema.js'
 import { DashboardClient } from '../../src/dashboard/api/client.js'
 import { expect } from 'vite-plus/test'
 import { createAppHost } from '../../src/application/instance.js'
@@ -11,14 +15,35 @@ import {
 } from '../../../../tooling/testing/postgres/support.js'
 const origin = 'http://127.0.0.1:4178'
 const base = '/api/admin/management/v1/'
-export async function scenario(exercise, modules = [], delivery, comments) {
+export async function scenario(
+  exercise,
+  modules = [],
+  delivery,
+  comments,
+  providers,
+  { models = [Categories], translationDrift, discovery = false } = {},
+) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
+    const additions = models.filter((model) => model !== Categories)
+    if (additions.length) {
+      const entities = buildEntitySchemas(
+        compilePostgresSchema(compileAppSchema({ models: additions })),
+      )
+      const orm = await MikroORM.init({ clientUrl: url, entities, pool: { min: 0, max: 2 } })
+      try {
+        await orm.schema.create()
+      } finally {
+        await orm.close()
+      }
+    }
     const host = await createAppHost(
       {
-        models: [Categories],
+        models,
         modules,
+        ...(translationDrift ? { translationDrift } : {}),
         ...(delivery ? { delivery } : {}),
+        ...(providers ? { providers } : {}),
         database: { url, migrations: playgroundMigrations },
         authentication: { baseURL: origin, secret: crypto.randomUUID() },
       },
@@ -45,6 +70,8 @@ export async function scenario(exercise, modules = [], delivery, comments) {
         runRequest: host.runRequest,
         production: false,
         allowLocalMutations: true,
+        allowLocalSearch: discovery,
+        allowLocalEditorialFeed: discovery,
         comments,
       })
       async function login(address, dashboard = false) {
@@ -70,7 +97,10 @@ export async function scenario(exercise, modules = [], delivery, comments) {
           headers.set('cookie', cookie)
           headers.set('origin', origin)
           headers.set('host', new URL(origin).host)
-          return api.request(new Request(url, { ...init, headers }))
+          const request = new Request(url, { ...init, headers })
+          return new URL(url).pathname.startsWith('/api/auth/')
+            ? authentication.handle(request, '127.0.0.1')
+            : api.request(request)
         })
       }
       function client(cookie) {
@@ -111,4 +141,8 @@ export async function scenario(exercise, modules = [], delivery, comments) {
       await host.close()
     }
   })
+}
+
+export function customScenario(models, exercise, modules = [], translationDrift) {
+  return scenario(exercise, modules, undefined, undefined, undefined, { models, translationDrift })
 }

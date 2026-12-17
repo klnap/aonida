@@ -127,7 +127,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
       options?.signal?.addEventListener('abort', externalAbort, { once: true })
       if (signal.aborted) abort()
       if (options?.signal?.aborted) externalAbort()
-      let lost = false, lastProgressAt = 0
+      let lost = false, lastProgressAt = 0, reportedCompletion = false
       let renewing = false
       const heartbeat = setInterval(async () => {
         if (renewing || controller.signal.aborted) return
@@ -163,7 +163,9 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
                   if (controller.signal.aborted) throw controller.signal.reason
                   validateProgress(progress)
                   const now = Date.now()
-                  if (now - lastProgressAt < 1000) return
+                  // Admit one completion report even when a short job finishes inside the throttle window.
+                  if (now - lastProgressAt < 1000 && (progress.percent !== 100 || reportedCompletion)) return
+                  if (progress.percent === 100) reportedCompletion = true
                   lastProgressAt = now
                   if (!(await databaseJobs.progress({ id: record.id, owner, progress: JSON.parse(encodeJson(progress, maxProgressBytes, 'Job progress')) as JsonValue }))) {
                     lost = true; controller.abort(new Error('Job lease ownership was lost.')); throw controller.signal.reason

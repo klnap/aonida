@@ -119,7 +119,7 @@ export interface ImportExportBackgroundAPI {
   enqueueExport(input: { readonly ownerId: string; readonly request: ExportInput; readonly authorization: ImportExportAuthorization }): Promise<JobExecution>
   get(input: { readonly jobId: string; readonly ownerId: string }): Promise<JobExecution | null>
   cancel(input: { readonly jobId: string; readonly ownerId: string }): Promise<boolean>
-  download(input: { readonly jobId: string; readonly ownerId: string }): Promise<{ readonly body: ReadableStream<Uint8Array>; readonly size: number; readonly filename: string; readonly contentType: string } | null>
+  download(input: { readonly jobId: string; readonly ownerId: string }): Promise<{ readonly body: ReadableStream<Uint8Array>; readonly size: number; readonly count?: number; readonly filename: string; readonly contentType: string } | null>
   getOutput(input: { readonly jobId: string; readonly ownerId: string }): Promise<ImportExportArtifactRecord | null>
   cleanupExpired(now?: Date, limit?: number): Promise<number>
 }
