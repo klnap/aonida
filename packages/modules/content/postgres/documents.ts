@@ -42,7 +42,9 @@ function trashRecordPredicateSql(predicate: DatabasePredicate, model: PostgresMo
   const expression = trashRecordPredicateExpression(predicate, model)
   if (!localized) return expression
   if (!model.localized) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions require localized storage.')
-  return sql`EXISTS (SELECT 1 FROM ${sql.identifier(model.localized.name)} localized_candidate WHERE localized_candidate.parent_id = candidate.id AND ${expression})`
+  // Trash exposes a document-wide title, locale list and search. Null conditions and empty sets grant no access.
+  return sql`(SELECT bool_and((${expression}) IS TRUE) FROM ${sql.identifier(model.localized.name)} localized_candidate
+    WHERE localized_candidate.parent_id = candidate.id) IS TRUE`
 }
 
 function containsLocalizedPredicate(predicate: DatabasePredicate): boolean {
