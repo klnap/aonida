@@ -967,3 +967,136 @@ test('public delivery requires a ready asset and approved URL without exposing s
     },
   )
 }, 60000)
+
+test('Management pages media and redacted references consistently with the authenticated Dashboard', () => {
+  const gallery = defineModel({
+    name: 'gallery',
+    localization: 'none',
+    fields: { title: text(), photo: mediaField(), internal: mediaField({ trackChanges: false }) },
+  })
+  return library(
+    async ({ host, credentials, upload }) => {
+      const { origin, fetch } = await session(host, credentials)
+      const client = new DashboardClient(origin + '/api/admin', fetch)
+      const base = origin + '/api/admin/management/v1/media'
+      const second = await upload('b.png', 'Second')
+      const first = await upload('a.png', 'First')
+      const photo = { model: first.model, assetId: first.id }
+      const owner = await host.services.api.create({
+        model: 'gallery',
+        data: { title: 'Owner', photo, internal: photo },
+      })
+      const usage = base + '/asset/' + first.id + '/usage'
+      const read = async (url) => {
+        const response = await fetch(url)
+        expect(response.status).toBe(200)
+        expect(response.headers.get('cache-control')).toContain('no-store')
+        return response.json()
+      }
+      const paths = []
+      for (const [page, asset] of [
+        [1, first],
+        [2, second],
+      ]) {
+        const catalog = await read(base + '?sort=filename&models=asset&limit=1&page=' + page)
+        expect(catalog).toMatchObject({ contractVersion: 1, result: { total: 2, docs: [asset] } })
+        expect(catalog.result).toEqual(
+          await client.mediaCatalog({ models: ['asset'], sort: 'filename', limit: 1, page }),
+        )
+        const result = await read(usage + '?limit=1&page=' + page)
+        expect(result).toMatchObject({
+          contractVersion: 1,
+          usage: { total: 2, documents: 1, docs: [{ id: owner.id }] },
+        })
+        paths.push(result.usage.docs[0].path)
+        expect(JSON.stringify(result)).not.toContain('internal')
+      }
+      expect(paths.sort()).toEqual(['Restricted field', 'photo'])
+      expect((await read(usage + '?limit=1&page=3')).usage.docs).toEqual([])
+      for (const url of [
+        usage + '?page=1&page=2',
+        usage + '?limit=51',
+        usage + '?sort=title',
+        base + '?minBytes=2&maxBytes=1',
+        base + '?kinds=image&kinds=video',
+      ]) {
+        expect((await fetch(url)).status, url).toBe(400)
+      }
+      expect((await read(base + '/asset/' + second.id + '/usage')).usage.total).toBe(0)
+    },
+    undefined,
+    [gallery],
+  )
+}, 30000)
+
+test(
+  'Dashboard upload constraints reject incompatible files before storing a usable asset',
+  () =>
+    library(async ({ host, credentials, storage, sql }) => {
+      const { origin, fetch } = await session(host, credentials)
+      const client = new DashboardClient(origin + '/api/admin', fetch)
+      const url = origin + '/api/admin/models/asset/assets'
+      for (const query of [
+        'filename=a.png&kind=bad',
+        'filename=a.png&kind=image&kinds=video',
+        'filename=a.png&kinds=image&kinds=audio',
+        'kind=image',
+      ]) {
+        expect(
+          (await fetch(url + '?' + query, { method: 'POST', body: bytes })).status,
+          query,
+        ).toBe(400)
+      }
+      expect((await fetch(url + '?filename=empty.png', { method: 'POST' })).status).toBe(400)
+      expect(await sql`SELECT state FROM aonida_media.media`).toEqual([])
+      expect(storage.calls.all.filter((call) => call.method === 'put')).toHaveLength(0)
+      const { document } = await client.uploadAsset('asset', image('image + 1.png'), 'image', [
+        'image',
+        'video',
+      ])
+      expect(await client.getAssetMetadata('asset', document.id)).toMatchObject({
+        filename: 'image + 1.png',
+        size: bytes.length,
+      })
+      expect((await host.services.api.find({ model: 'asset' })).docs).toMatchObject([
+        { id: document.id, title: 'image + 1.png' },
+      ])
+      expect(await sql`SELECT state FROM aonida_media.media`).toEqual([{ state: 'ready' }])
+    }),
+  30000,
+)
+
+test(
+  'thumbnail generation releases failed readers and retries without caching failures',
+  () =>
+    library(async ({ host, credentials, upload, storage, reads, media, options }) => {
+      const { origin, fetch } = await session(host, credentials)
+      const asset = await upload('original.png', 'Original')
+      const url = origin + '/api/admin/models/asset/assets/' + asset.id + '/thumbnail'
+      const { key } = storage.calls.all.find((call) => call.method === 'put')
+      const empty = new Blob([]).stream()
+      reads.set(key, empty)
+      expect((await fetch(url)).status).toBe(400)
+      expect(empty.locked).toBe(false)
+      const failed = new ReadableStream({
+        start(controller) {
+          controller.error(new Error('storage interrupted'))
+        },
+      })
+      reads.set(key, failed)
+      expect((await fetch(url)).status).toBe(500)
+      expect(failed.locked).toBe(false)
+      reads.delete(key)
+      const [first, second] = await Promise.all([fetch(url), fetch(url)])
+      expect(first.status).toBe(200)
+      expect(second.status).toBe(200)
+      const thumbnail = Buffer.from(await first.arrayBuffer())
+      expect(thumbnail.readUInt32BE(16)).toBe(64)
+      expect(thumbnail.readUInt32BE(20)).toBe(64)
+      expect(Buffer.from(await second.arrayBuffer())).toEqual(thumbnail)
+      expect(first.headers.get('cache-control')).toContain('no-store')
+      expect(storage.calls.all.filter((call) => call.method === 'get')).toHaveLength(3)
+      expect(await media.stat(asset, options)).toMatchObject({ size: bytes.length })
+    }),
+  30000,
+)
