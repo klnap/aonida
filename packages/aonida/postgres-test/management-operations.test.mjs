@@ -278,3 +278,72 @@ test(
     }),
   60000,
 )
+
+test(
+  'retry after a storage failure publishes exactly once and a later withdrawal leaves the draft intact',
+  () =>
+    scenario(async ({ dashboard, services, sql }) => {
+      const client = await dashboard()
+      const model = 'categories',
+        locale = 'en'
+      const { document } = await client.createDocument(model, {
+        locale,
+        data: { name: 'Business', identifier: 'business', slug: 'business' },
+      })
+      const target = { model, locale, id: document.id }
+      const live = () => services.api.findById({ ...target, stage: 'published' })
+      const entry = {
+        model,
+        documentId: document.id,
+        locales: [locale],
+        expectedVersion: document.version,
+      }
+      const release = await client.createContentRelease({
+        name: 'Business news',
+        entries: [{ ...entry, operation: 'publish', includeShared: true }],
+      })
+      // Reject only the localized snapshot, after the shared write in the same transaction.
+      await sql`ALTER TABLE categories_locales_published ADD CONSTRAINT publication_outage CHECK (false) NOT VALID`
+      await expect(client.publishContentRelease(release.id, release.version)).rejects.toMatchObject(
+        { status: 500 },
+      )
+      expect(await sql`SELECT id FROM categories_published`).toHaveLength(0)
+      expect(await live()).toBeNull()
+      const failed = await client.getContentRelease(release.id)
+      expect(failed.status).toBe('failed')
+      await sql`ALTER TABLE categories_locales_published DROP CONSTRAINT publication_outage`
+      await expect(client.retryContentRelease(release.id, release.version)).rejects.toMatchObject({
+        status: 409,
+      })
+      expect(await live()).toBeNull()
+      const done = await client.retryContentRelease(release.id, failed.version)
+      expect(done.status).toBe('completed')
+      expect(done.history.map((item) => item.status)).toEqual(['failed', 'succeeded'])
+      expect((await live()).name).toBe('Business')
+      await expect(client.retryContentRelease(release.id, done.version)).rejects.toMatchObject({
+        status: 409,
+      })
+      expect((await client.archiveContentRelease(done.id, done.version)).status).toBe('archived')
+      const { document: current } = await client.getDocument(model, document.id, locale)
+      const withdrawal = await client.createContentRelease({
+        name: 'Withdraw business news',
+        entries: [
+          {
+            ...entry,
+            operation: 'unpublish',
+            includeShared: false,
+            expectedVersion: current.version,
+          },
+        ],
+      })
+      await expect(
+        client.archiveContentRelease(withdrawal.id, withdrawal.version),
+      ).rejects.toMatchObject({ status: 400 })
+      expect((await client.publishContentRelease(withdrawal.id, withdrawal.version)).status).toBe(
+        'completed',
+      )
+      expect(await live()).toBeNull()
+      expect((await client.getDocument(model, document.id, locale)).document.name).toBe('Business')
+    }),
+  60000,
+)
