@@ -97,7 +97,10 @@ export async function scenario(
           headers.set('cookie', cookie)
           headers.set('origin', origin)
           headers.set('host', new URL(origin).host)
-          return api.request(new Request(url, { ...init, headers }))
+          const request = new Request(url, { ...init, headers })
+          return new URL(url).pathname.startsWith('/api/auth/')
+            ? authentication.handle(request, '127.0.0.1')
+            : api.request(request)
         })
       }
       function client(cookie) {
