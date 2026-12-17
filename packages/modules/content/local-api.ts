@@ -520,9 +520,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!resourceId) return result
     const deleting = action.endsWith('.delete') || action.endsWith('.deleteLocale')
     const afterDocument = action === 'content.delete' ? null : await read(resourceId)
-    if (afterDocument && ['content.create', 'content.createLocale', 'content.update', 'content.autosave'].includes(action)) {
+    if (afterDocument && ['content.create', 'content.createLocale', 'content.update', 'content.autosave', 'content.restoreRevision'].includes(action)) {
       await validateNativeUserReferences(model.fields,
-      before ? contentData(model, before) : {}, contentData(model, afterDocument), db)
+        before ? contentData(model, before) : {}, contentData(model, afterDocument), db)
     }
     const afterPublished = action === 'content.publish' || action === 'content.unpublish' ? await read(resourceId, 'published') : null
     if (afterDocument && !['content.publish', 'content.unpublish'].includes(action)) {

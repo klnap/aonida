@@ -100,3 +100,44 @@ test(
     }),
   30000,
 )
+
+test(
+  'revision recovery preserves unchanged history but cannot reassign an inactive editor',
+  () =>
+    customScenario([briefs], async ({ services: { api }, sql, owner }) => {
+      const former = 'previous-reviewer'
+      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${former}, 'Former', 'former@example.test', false)`
+      await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name) VALUES (${former}, 'Former', 'Editor')`
+      const draft = await api.create({
+        model,
+        data: { info: { lead: former }, tasks: [{ label: 'Original' }] },
+      })
+      const key = { model, id: draft.id }
+      const original = (await api.findRevisions(key)).docs[0]
+      const edited = await api.update({
+        ...key,
+        expectedVersion: draft.version,
+        data: { tasks: [{ label: 'Changed' }] },
+      })
+      await sql`UPDATE auth.cms_users SET status='inactive' WHERE user_id=${former}`
+      const restore = (expectedVersion) =>
+        api.restoreRevision({ ...key, revisionId: original.id, expectedVersion })
+      const retained = await restore(edited.version)
+      expect(retained).toMatchObject({ info: { lead: former }, tasks: [{ label: 'Original' }] })
+      const changed = await api.update({
+        ...key,
+        expectedVersion: retained.version,
+        data: { info: { lead: owner.id } },
+      })
+      const before = await api.findRevisions(key)
+      await expect(restore(changed.version)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      expect(await api.findById(key)).toMatchObject({
+        version: changed.version,
+        info: { lead: owner.id },
+      })
+      expect(await api.findRevisions(key)).toEqual(before)
+      await sql`UPDATE auth.cms_users SET status='active' WHERE user_id=${former}`
+      expect(await restore(changed.version)).toMatchObject({ info: { lead: former } })
+    }),
+  30000,
+)
