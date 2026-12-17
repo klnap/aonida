@@ -1864,7 +1864,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   function knownReferenceShape(model: CompiledModel, data: unknown): boolean {
     try {
-      splitAndValidateDocument(model.fields, data, { complete: false, defaults: false, richText, validateCustomField, normalizeRichTextIds: false })
+      splitAndValidateDocument(model.fields, data, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField, normalizeRichTextIds: false })
       return true
     } catch (error) {
       if (!(error instanceof OperationError)) throw error
@@ -2050,7 +2050,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const parent = snapshot.working!
     function check(data: Readonly<Record<string, JsonValue>>, locale?: string) {
       try {
-        splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: false, normalizeRichTextIds: false, richText, validateCustomField,
+        splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: false, allowGenerated: true, normalizeRichTextIds: false, richText, validateCustomField,
           scopes: [locale ? 'localized' : 'document'] })
       } catch (error) {
         if (!(error instanceof OperationError)) throw error
@@ -2361,7 +2361,7 @@ function mergeGenerated(fields: readonly CompiledField[], target: Record<string,
   for (const field of fields) {
     if (field.type === 'generated' && (scope === undefined || field.localized === (scope === 'localized'))) {
       const value = getPath(values, field.path.split('.'))
-      if (value !== undefined) setPath(target, field.path.split('.'), value)
+      if (value !== undefined) target[field.name] = value
     } else if (field.type === 'group' && containsComputation(field)) {
       const needsGenerated = (field.fields ?? []).some(child => hasGeneratedInScope(child, scope))
       const group = target[field.name]
@@ -2661,7 +2661,7 @@ function validatePublication(model: CompiledModel, data: Readonly<Record<string,
     ]
     if (issues.length) throw new OperationError('PUBLICATION_VALIDATION_ERROR', 'Resolve the publication validation issues.', { issues })
   }
-  try { splitAndValidateDocument(model.fields, data, { complete: true, defaults: false, richText, validateCustomField, normalizeRichTextIds: false, respectConditions: conditional }) }
+  try { splitAndValidateDocument(model.fields, data, { complete: true, defaults: false, allowGenerated: true, richText, validateCustomField, normalizeRichTextIds: false, respectConditions: conditional }) }
   catch (error) {
     const validation = error instanceof OperationError ? error.validation : undefined
     const rawPath = validation?.path.replace(/^document\./, '')

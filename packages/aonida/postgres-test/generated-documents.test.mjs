@@ -1,0 +1,203 @@
+import { expect, test } from 'vite-plus/test'
+import {
+  defineModel,
+  group,
+  number,
+  computed,
+  generated,
+  reference,
+  text,
+} from '../src/models/declarations.js'
+import { customScenario } from './testing/management.mjs'
+const ref = (path) => ({ op: 'field', path })
+const double = (path) => ({
+  resultType: 'number',
+  expression: { op: 'add', left: ref(path), right: ref(path) },
+})
+const model = 'estimates'
+const estimates = defineModel({
+  name: model,
+  localization: 'none',
+  fields: {
+    label: text({}),
+    units: number({}),
+    subtotal: computed(double('units')),
+    total: generated(double('subtotal')),
+    breakdown: group({ fields: { note: text({}), charge: generated(double('units')) } }),
+  },
+})
+test(
+  'generated prices are materialized at their declared depth and follow virtual dependencies across partial updates',
+  () =>
+    customScenario([estimates], async ({ services: { api } }) => {
+      const item = await api.create({
+        model,
+        data: { label: 'Quote', units: 3, breakdown: { note: 'net' } },
+      })
+      const key = { model, id: item.id }
+      const expected = {
+        label: 'Quote',
+        units: 3,
+        subtotal: 6,
+        total: 12,
+        breakdown: { note: 'net', charge: 6 },
+      }
+      expect(item).toMatchObject(expected)
+      expect((await api.findById(key)).breakdown).toEqual(expected.breakdown)
+      const next = await api.update({ ...key, data: { units: 5 } })
+      expect(next).toMatchObject({
+        units: 5,
+        subtotal: 10,
+        total: 20,
+        breakdown: { note: 'net', charge: 10 },
+      })
+      expect(
+        (await api.find({ model, where: { total: { eq: 20 } } })).docs.map((d) => d.id),
+      ).toEqual([item.id])
+      expect((await api.find({ model, where: { total: { eq: 12 } } })).docs).toEqual([])
+    }),
+  30000,
+)
+
+test(
+  'client-supplied generated values are rejected at every depth without overwriting persisted inputs',
+  () =>
+    customScenario([estimates], async ({ services: { api } }) => {
+      const item = await api.create({ model, data: { units: 4, label: 'Original' } })
+      const key = { model, id: item.id }
+      for (const forged of [{ total: 1 }, { breakdown: { charge: 1 } }]) {
+        await expect(api.update({ ...key, data: { units: 10, ...forged } })).rejects.toMatchObject({
+          code: 'INVALID_OPERATION',
+        })
+        await expect(api.create({ model, data: { units: 10, ...forged } })).rejects.toMatchObject({
+          code: 'INVALID_OPERATION',
+        })
+      }
+      const { docs } = await api.find({ model })
+      expect(docs).toMatchObject([{ id: item.id, units: 4, total: 16, breakdown: { charge: 8 } }])
+    }),
+  30000,
+)
+
+const catalog = defineModel({
+  name: 'offers',
+  localization: 'field',
+  publishing: true,
+  fields: {
+    stock: number({ localized: false }),
+    price: number({ localized: true }),
+    costs: group({
+      fields: {
+        shared: generated({ ...double('stock'), localized: false }),
+        local: generated({ ...double('price'), localized: true }),
+      },
+    }),
+  },
+})
+test(
+  'localized generated amounts change independently of shared quantities and retain their published snapshot',
+  () =>
+    customScenario([catalog], async ({ services: { api } }) => {
+      const model = 'offers'
+      const saved = await api.create({ model, locale: 'en', data: { stock: 5, price: 7 } })
+      const key = { model, id: saved.id }
+      const pl = await api.createLocale({
+        ...key,
+        locale: 'pl',
+        expectedVersion: saved.version,
+        data: { price: 31 },
+      })
+      const read = async (locale, stage = 'draft') =>
+        (await api.findById({ ...key, locale, stage })).costs
+      expect(await read('en')).toEqual({ shared: 10, local: 14 })
+      expect(await read('pl')).toEqual({ shared: 10, local: 62 })
+      const live = await api.publish({ ...key, locale: 'pl', expectedVersion: pl.version })
+      const changed = await api.update({
+        ...key,
+        locale: 'pl',
+        scope: 'localized',
+        expectedVersion: live.version,
+        data: { price: 37 },
+      })
+      await api.update({
+        ...key,
+        scope: 'shared',
+        expectedVersion: changed.version,
+        data: { stock: 6 },
+      })
+      expect(await read('pl')).toEqual({ shared: 12, local: 74 })
+      expect(await read('pl', 'published')).toEqual({ shared: 10, local: 62 })
+      expect(await read('en')).toEqual({ shared: 12, local: 14 })
+    }),
+  30000,
+)
+
+test(
+  'stored generated values do not obstruct trash recovery or misclassify unrelated revision history',
+  () =>
+    customScenario([catalog], async ({ services: { api } }) => {
+      const model = 'offers'
+      const create = (price) => api.create({ model, locale: 'en', data: { stock: 2, price } })
+      const keep = await create(15)
+      const item = await create(8)
+      const key = { model, id: item.id }
+      await api.delete({ ...key, expectedVersion: item.version })
+      const {
+        entries: [receipt],
+      } = await api.listTrash({ model, query: item.id })
+      const restore = await api.previewImpact({ ...key, operation: 'restore' })
+      const purge = await api.previewImpact({ ...key, operation: 'purge' })
+      expect({ restore: restore.issues, purge: purge.issues }).toEqual({ restore: [], purge: [] })
+      expect(purge.permanentDeletion.historicalReferences).toBe(0)
+      await api.restoreTrash({
+        ...key,
+        trashedAt: receipt.trashedAt,
+        expectedVersion: receipt.version,
+        impactToken: restore.token,
+      })
+      for (const [id, local] of [
+        [item.id, 16],
+        [keep.id, 30],
+      ]) {
+        expect((await api.findById({ model, id, locale: 'en' })).costs).toEqual({
+          shared: 4,
+          local,
+        })
+      }
+    }),
+  30000,
+)
+
+test('generated documents still block deleting live dependencies and report retained historical references after unlinking', () => {
+  const orders = defineModel({
+    name: 'quotes',
+    publishing: true,
+    localization: 'none',
+    fields: {
+      count: number({}),
+      amount: generated(double('count')),
+      offer: reference({ to: 'offers' }),
+    },
+  })
+  return customScenario([catalog, orders], async ({ services: { api } }) => {
+    const target = await api.create({ model: 'offers', locale: 'en', data: { stock: 2, price: 8 } })
+    const key = { model: 'offers', id: target.id }
+    const quote = await api.create({ model: 'quotes', data: { count: 3, offer: target.id } })
+    const impact = await api.previewImpact({ ...key, operation: 'trash' })
+    expect(impact.status).toBe('blocked')
+    expect(impact.issues).toContainEqual(expect.objectContaining({ reason: 'TRASH_REFERENCED' }))
+    await api.update({
+      model: 'quotes',
+      id: quote.id,
+      expectedVersion: quote.version,
+      data: { offer: null },
+    })
+    await api.delete({ ...key, expectedVersion: target.version })
+    const purge = await api.previewImpact({ ...key, operation: 'purge' })
+    expect(purge.status).toBe('warnings')
+    expect(purge.issues).toContainEqual(
+      expect.objectContaining({ reason: 'HISTORICAL_REFERENCES' }),
+    )
+    expect(purge.permanentDeletion.historicalReferences).toBe(1)
+  })
+}, 30000)
