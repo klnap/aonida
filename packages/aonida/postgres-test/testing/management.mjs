@@ -21,7 +21,7 @@ export async function scenario(
   delivery,
   comments,
   providers,
-  { models = [Categories], translationDrift, discovery = false } = {},
+  { models = [Categories], translationDrift, queryPlayground = false, discovery = false, contentAPI } = {},
 ) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
@@ -40,6 +40,7 @@ export async function scenario(
     const host = await createAppHost(
       {
         models,
+        ...(contentAPI ? { contentAPI } : {}),
         modules,
         ...(translationDrift ? { translationDrift } : {}),
         ...(delivery ? { delivery } : {}),
@@ -70,6 +71,7 @@ export async function scenario(
         runRequest: host.runRequest,
         production: false,
         allowLocalMutations: true,
+        allowQueryPlayground: queryPlayground,
         allowLocalSearch: discovery,
         allowLocalEditorialFeed: discovery,
         comments,
@@ -126,6 +128,7 @@ export async function scenario(
         }
       }
       await exercise({
+        url,
         sql,
         request: await login(email),
         dashboard: () => login(email, true),

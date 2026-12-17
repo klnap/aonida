@@ -39,6 +39,7 @@ export async function inspectStoredAudioVideo(adapter: StorageAdapter, key: stri
           }
         } finally {
           await reader.cancel().catch(() => undefined)
+          reader.releaseLock()
         }
         if (offset !== length) throw new Error('Storage returned an incomplete byte range.')
         return result

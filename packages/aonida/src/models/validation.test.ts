@@ -77,3 +77,26 @@ describe('Zod-backed model rules', () => {
     expect(Object.keys(model.fields[0]!).includes('rules')).toBe(false)
   })
 })
+
+test('identical rule messages distinguish omitted draft fields from invalid supplied values', () => {
+  const required = z.string({ error: 'Enter text.' })
+  const rules = z.object({ rows: z.array(z.object({ label: required })) })
+  for (const [rows, index] of [[[{}, { label: 17 }], 1], [[{ label: 17 }, {}], 0]] as const) {
+    expect(() => validateRules(rules, { rows }, 'document', true)).toThrow(
+      expect.objectContaining({ validationIssues: [
+        { path: `document.rows[${index}].label`, code: 'invalid_type', message: 'Enter text.' },
+      ] }),
+    )
+  }
+})
+
+test('the issue display limit cannot hide invalid supplied data behind omitted draft fields', () => {
+  const rules = z.object({ rows: z.array(z.object({ label: z.string() })) })
+  const rows = [...Array.from({ length: 50 }, () => ({})), { label: false }]
+  expect(() => validateRules(rules, { rows }, 'document', true)).toThrow(
+    expect.objectContaining({ validationIssues: [
+      expect.objectContaining({ path: 'document.rows[50].label', code: 'invalid_type' }),
+    ] }),
+  )
+  expect(() => validateRules(rules, { rows: rows.slice(0, 50) }, 'document', true)).not.toThrow()
+})

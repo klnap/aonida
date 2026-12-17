@@ -42,7 +42,9 @@ function trashRecordPredicateSql(predicate: DatabasePredicate, model: PostgresMo
   const expression = trashRecordPredicateExpression(predicate, model)
   if (!localized) return expression
   if (!model.localized) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions require localized storage.')
-  return sql`EXISTS (SELECT 1 FROM ${sql.identifier(model.localized.name)} localized_candidate WHERE localized_candidate.parent_id = candidate.id AND ${expression})`
+  // Trash exposes a document-wide title, locale list and search. Null conditions and empty sets grant no access.
+  return sql`(SELECT bool_and((${expression}) IS TRUE) FROM ${sql.identifier(model.localized.name)} localized_candidate
+    WHERE localized_candidate.parent_id = candidate.id) IS TRUE`
 }
 
 function containsLocalizedPredicate(predicate: DatabasePredicate): boolean {
@@ -531,6 +533,9 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         const predicates: SQL[] = [sql`${sql.identifier('document_id')} = ${input.id}`]
+        if (input.allowedLocales) predicates.push(input.allowedLocales.length
+          ? sql`(scope = 'shared' OR locale IN (${sql.join(input.allowedLocales.map(code => sql`${code}`), sql`, `)}))`
+          : sql`scope = 'shared'`)
         if (input.locale !== undefined && input.scope === undefined) predicates.push(sql`(${sql.identifier('locale')} = ${input.locale} OR ${sql.identifier('scope')} = 'shared')`)
         else if (input.locale !== undefined && input.scope !== 'shared') predicates.push(sql`${sql.identifier('locale')} = ${input.locale}`)
         if (input.scope !== undefined) predicates.push(sql`${sql.identifier('scope')} = ${input.scope}`)

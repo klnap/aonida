@@ -167,7 +167,7 @@ function inspectExpression(
         : value.field ? findFieldPath(relation.fields ?? [], value.field) : undefined
       if (operation !== 'count' && !value.field && relation.type !== 'primitiveList') invalid(`Aggregate ${String(operation)} at "${model.id}.${owner.path}" requires a field.`)
       if (relationship && value.field && (!targetField || !isComputationScalar(targetField))) invalid(`Relationship aggregate at "${model.id}.${owner.path}" requires a scalar target field.`)
-      if (operation !== 'count' && (!source || !isComputationScalar(source))) invalid(`Aggregate at "${model.id}.${owner.path}" requires a scalar source.`)
+      if (operation !== 'count' && (!source || source.type !== 'money' && !isComputationScalar(source))) invalid(`Aggregate at "${model.id}.${owner.path}" requires a scalar source.`)
       if (relationship && targetField) dependency(target!, targetField)
       const scalar = source ? resultType(source) : 'number'
       if (operation === 'count') return 'number'
@@ -378,7 +378,7 @@ async function evaluate(
       case 'equal': case 'notEqual': case 'lessThan': case 'lessThanOrEqual': case 'greaterThan': case 'greaterThanOrEqual': {
         const [left, right] = await Promise.all([evaluate(expression.left, context, data, budget, lookup, depth + 1), evaluate(expression.right, context, data, budget, lookup, depth + 1)])
         if (left == null || right == null) return null
-        const comparison = compareValues(left, right, expressionType(context.model, expression.left))
+        const comparison = compareValues(left, right, expressionType(context, expression.left))
         if (comparison === undefined) return null
         return expression.op === 'equal' ? comparison === 0 : expression.op === 'notEqual' ? comparison !== 0 : expression.op === 'lessThan' ? comparison < 0 : expression.op === 'lessThanOrEqual' ? comparison <= 0 : expression.op === 'greaterThan' ? comparison > 0 : comparison >= 0
       }
@@ -440,16 +440,25 @@ async function evaluate(
   } finally { /* The immutable depth argument bounds each branch. */ }
 }
 
-function expressionType(model: CompiledModel, expression: ComputationExpression): import("../../aonida/src/models/types.js").ComputationResultType | undefined {
+function expressionType(context: ComputationContext, expression: ComputationExpression): import("../../aonida/src/models/types.js").ComputationResultType | undefined {
+  const { model } = context
+  if (expression.op === 'lookup' || expression.op === 'aggregate') {
+    if (expression.op === 'aggregate' && expression.operation === 'count') return 'number'
+    const relation = findFieldPath(model.fields, expression.relation)
+    const fields = relation?.relationTo ? context.models?.get(relation.relationTo)?.fields : relation?.fields
+    const source = fields && expression.field ? findFieldPath(fields, expression.field) : undefined
+    const scalar = source ? resultType(source) : relation?.itemType
+    return expression.op === 'aggregate' && expression.operation === 'average' && scalar === 'bigInteger' ? 'decimal' : scalar
+  }
   if (expression.op === 'literal') return expression.valueType
   if (expression.op === 'field') {
     const field = findFieldPath(model.fields, expression.path)
     return field ? resultType(field) : undefined
   }
-  if (expression.op === 'coalesce') return expression.values[0] ? expressionType(model, expression.values[0]) : undefined
-  if (expression.op === 'if') return expressionType(model, expression.then)
+  if (expression.op === 'coalesce') return expression.values[0] ? expressionType(context, expression.values[0]) : undefined
+  if (expression.op === 'if') return expressionType(context, expression.then)
   if (expression.op === 'add' || expression.op === 'subtract' || expression.op === 'multiply' || expression.op === 'divide') {
-    const left = expressionType(model, expression.left), right = expressionType(model, expression.right)
+    const left = expressionType(context, expression.left), right = expressionType(context, expression.right)
     if (left === 'number' && right === 'number') return 'number'
     if (left === 'money' && right === 'money' && (expression.op === 'add' || expression.op === 'subtract')) return 'money'
     return left === 'bigInteger' && right === 'bigInteger' && expression.op !== 'divide' ? 'bigInteger' : 'decimal'

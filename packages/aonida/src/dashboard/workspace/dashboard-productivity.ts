@@ -3,7 +3,7 @@ import { icons as dashboardIcons } from '../components/icons.js'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import type { UseHotkeyDefinition } from '@tanstack/react-hotkeys'
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DashboardExtensionsContext, DashboardModelIconsContext, dashboardModelIcon, isActionAvailable } from '../extensions/dashboard-actions.js'
 import type { DashboardAction, DashboardActionContext, DashboardShortcut, RegisteredPageAction } from '../extensions/dashboard-actions.js'
@@ -76,9 +76,14 @@ export function useDashboardProductivity(options: {
     canWrite: stage === 'draft' && bootstrap?.mutationsAllowed === true && (options.surface !== 'document' || Boolean(openedId)),
   }
   const searchEnabled = bootstrap?.dashboardSearch === true
-  const currentScope = JSON.stringify([bootstrap?.workspaceIdentity, stage, locale, allLocales, model?.id, options.documentId, openedId, options.pathname])
+  const access = workspaceAccess(bootstrap?.models ?? [], stage)
+  const currentScope = JSON.stringify([
+    client.recoveryEndpoint, bootstrap?.workspaceIdentity, stage, locale, options.locale, allLocales,
+    model?.id, options.documentId, openedId, options.pathname, searchEnabled,
+    access.models.map(item => [item.id, item.singleton, Boolean(item.upload)]),
+  ])
   const opening = useRef<AbortController | null>(null)
-  useEffect(() => () => opening.current?.abort(), [currentScope])
+  useLayoutEffect(() => () => opening.current?.abort(), [currentScope])
   const [page, setPage] = useState<{ scope: string; actions: readonly RegisteredPageAction[] }>()
   const register = useCallback((scope: string, actions: readonly RegisteredPageAction[]) => {
     const entry = { scope, actions }
@@ -92,7 +97,6 @@ export function useDashboardProductivity(options: {
   }, [options.pathname])
   const scope = workspacePreferenceScope(client.recoveryEndpoint, bootstrap?.workspaceIdentity)
   const preferences = useWorkspacePreferences(scope)
-  const access = workspaceAccess(bootstrap?.models ?? [], stage)
   const models = new Map(access.models.map(item => [item.id, item]))
   const documentFavorite = Boolean(options.documentId || model?.singleton)
   const preferenceReference: WorkspaceReference | undefined = model && options.canFavorite && scope

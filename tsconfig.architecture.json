@@ -205,6 +205,9 @@
       "aonida/contracts/filter-expression": [
         "./packages/aonida/src/contracts/filter-expression.ts"
       ],
+      "aonida/models/validation": [
+        "./packages/aonida/src/models/validation.ts"
+      ],
       "aonida/models/types": [
         "./packages/aonida/src/models/types.ts"
       ],
