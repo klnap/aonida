@@ -343,3 +343,101 @@ test('money aggregates preserve currency and scale, ignore absent prices and rej
     average: null,
   })
 })
+
+test('single references require visibility for counts and field access for numeric aggregates', async () => {
+  const author = field('author', 'relationship', { relationTo: 'people' })
+  const run = prepare(
+    [
+      author,
+      computed('size', 'number', { op: 'aggregate', relation: 'author', operation: 'count' }),
+      computed('score', 'number', {
+        op: 'aggregate',
+        relation: 'author',
+        operation: 'sum',
+        field: 'points',
+      }),
+    ],
+    [{ id: 'people', fields: [field('points', 'number')] }],
+  )
+  const resolver = {
+    visible: async ({ reference, stage }) => reference === 'listed' && stage === 'draft',
+    read: async ({ reference, field, stage }) =>
+      reference === 'listed' && field === 'points' && stage === 'draft' ? 7 : null,
+  }
+  expect(await run({ author: 'listed' }, {}, ['size'])).toMatchObject({ size: 0 })
+  expect(await run({ author: 'listed' }, { resolver })).toMatchObject({ size: 0, score: null })
+  expect(await run({ author: 'listed' }, { resolver, stage: 'draft' })).toMatchObject({
+    size: 1,
+    score: 7,
+  })
+  expect(await run({ author: null }, { resolver, stage: 'draft' })).toMatchObject({
+    size: 0,
+    score: null,
+  })
+})
+
+test('visibility checks and field lookups share a per-evaluation relationship read limit', async () => {
+  const run = prepare(
+    [
+      field('team', 'relationship', { relationTo: 'people', hasMany: true }),
+      field('lead', 'relationship', { relationTo: 'people' }),
+      computed('size', 'number', { op: 'aggregate', relation: 'team', operation: 'count' }),
+      computed('name', 'string', { op: 'lookup', relation: 'lead', field: 'name' }),
+    ],
+    [{ id: 'people', fields: [field('name', 'string')] }],
+  )
+  let reads = 0
+  const resolver = {
+    visible: async () => {
+      reads++
+      return false
+    },
+    read: async () => {
+      reads++
+      return 'Alice'
+    },
+  }
+  const team = Array.from({ length: 1000 }, (_, i) => String(i))
+  await expect(run({ team, lead: 'owner' }, { resolver })).rejects.toThrow(
+    /relationship read limit/,
+  )
+  expect(reads).toBe(1000)
+  reads = 0
+  expect(await run({ team: team.slice(1), lead: 'owner' }, { resolver })).toMatchObject({
+    name: 'Alice',
+    size: 0,
+  })
+  expect(reads).toBe(1000)
+})
+
+test('row counts distinguish absent cell values from invalid aggregate paths', async () => {
+  const rows = field('items', 'array', { fields: [field('sku', 'string')] })
+  const count = (name, path) =>
+    computed(name, 'number', {
+      op: 'aggregate',
+      relation: 'items',
+      operation: 'count',
+      ...(path === undefined ? {} : { field: path }),
+    })
+  const run = prepare([rows, count('total'), count('identified', 'sku')])
+  expect(await run({ items: [{}, { sku: 'abc' }, { sku: null }] })).toMatchObject({
+    total: 3,
+    identified: 1,
+  })
+  for (const path of ['missing', 'sku.invalid', '']) {
+    expect.soft(() => prepare([rows, count('identified', path)])).toThrow(/aggregate/i)
+  }
+})
+
+test('relationship counts reject an empty target field instead of counting records', () => {
+  const members = field('members', 'relationship', { relationTo: 'people', hasMany: true })
+  const count = computed('count', 'number', {
+    op: 'aggregate',
+    relation: 'members',
+    operation: 'count',
+    field: '',
+  })
+  expect(() =>
+    prepare([members, count], [{ id: 'people', fields: [field('name', 'string')] }]),
+  ).toThrow(/aggregate/i)
+})

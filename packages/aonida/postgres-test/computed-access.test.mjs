@@ -39,6 +39,13 @@ const models = [
         expression: { op: 'lookup', relation: 'lead', field: 'name' },
       },
       {
+        name: 'leadCount',
+        type: 'computed',
+        localized: true,
+        resultType: 'number',
+        expression: { op: 'aggregate', relation: 'lead', operation: 'count' },
+      },
+      {
         name: 'contributors',
         type: 'computed',
         localized: true,
@@ -95,6 +102,7 @@ test(
         const grants = [
           'model.stories',
           'field.stories.lead',
+          'field.stories.leadCount',
           'field.stories.credits',
           'field.stories.byline',
           'field.stories.contributors',
@@ -122,10 +130,14 @@ test(
           read('translator', 'pl', undefined, ['pl']),
           read('guest', 'en', 'model.writers'),
         ])
-        expect(en).toMatchObject({ byline: 'Alice', contributors: 2 })
+        expect(en).toMatchObject({ leadCount: 1, byline: 'Alice', contributors: 2 })
         expect(pl).toMatchObject({ byline: 'Alicja', contributors: 1 })
-        expect(restricted).toMatchObject({ byline: null, contributors: 0 })
+        expect.soft(restricted).toMatchObject({ leadCount: 0, byline: null, contributors: 0 })
+        expect
+          .soft(await read('limited', 'en', 'field.stories.lead'))
+          .toMatchObject({ leadCount: 0 })
         expect(await read('limited', 'en', 'field.writers.name')).toMatchObject({
+          leadCount: 1,
           byline: null,
           contributors: 2,
         })
@@ -138,7 +150,11 @@ test(
           contributors: 0,
         })
         await api.update({ model: 'writers', id: lead.id, locale: 'en', data: { listed: false } })
-        expect(await read('editor', 'en')).toMatchObject({ byline: null, contributors: 1 })
+        expect(await read('editor', 'en')).toMatchObject({
+          leadCount: 0,
+          byline: null,
+          contributors: 1,
+        })
       } finally {
         await runtime.close()
       }

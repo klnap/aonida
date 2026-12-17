@@ -165,6 +165,7 @@ function inspectExpression(
       const source = relationship ? targetField : relation.type === 'primitiveList'
         ? ({ ...relation, dataType: relation.itemType ?? 'string' } as CompiledField)
         : value.field ? findFieldPath(relation.fields ?? [], value.field) : undefined
+      if (value.field !== undefined && !source) invalid(`Aggregate at "${model.id}.${owner.path}" references an unknown field "${value.field}".`)
       if (operation !== 'count' && !value.field && relation.type !== 'primitiveList') invalid(`Aggregate ${String(operation)} at "${model.id}.${owner.path}" requires a field.`)
       if (relationship && value.field && (!targetField || !isComputationScalar(targetField))) invalid(`Relationship aggregate at "${model.id}.${owner.path}" requires a scalar target field.`)
       if (operation !== 'count' && (!source || source.type !== 'money' && !isComputationScalar(source))) invalid(`Aggregate at "${model.id}.${owner.path}" requires a scalar source.`)
@@ -271,12 +272,14 @@ export async function evaluateComputedFields(
   const data: Record<string, JsonValue> = { ...source }
   const fields = computationOrder(context.model.fields, include, onlyPaths)
   let reads = 0
+  const chargeRead = () => {
+    if (++reads > COMPUTATION_LIMITS.relationshipReads) throw new RangeError('Computed relationship read limit exceeded.')
+  }
   for (const field of fields) {
     if (field.type === 'generated' && include === 'all' && Object.hasOwn(source, field.name)) continue
-    const budget = { nodes: 0 }
+    const budget = { nodes: 0, chargeRead }
     const result = await evaluate(field.expression!, { ...context, ...(field.precision !== undefined ? { precision: field.precision } : {}), ...(field.scale !== undefined ? { scale: field.scale } : {}), ...(field.roundingMode !== undefined ? { roundingMode: field.roundingMode } : {}) }, data, budget, async (relation, reference, targetField) => {
-      reads++
-      if (reads > COMPUTATION_LIMITS.relationshipReads) throw new RangeError('Computed relationship read limit exceeded.')
+      chargeRead()
       if (!context.resolver) throw new RangeError(`Computed field "${field.name}" requires relationship access.`)
       return context.resolver.read({ relation, reference, field: targetField, ...(field.localized && context.locale ? { locale: context.locale } : {}), stage: context.stage })
     })
@@ -348,7 +351,7 @@ async function evaluate(
   expression: ComputationExpression,
   context: ComputationContext,
   data: Readonly<Record<string, JsonValue>>,
-  budget: { nodes: number },
+  budget: { nodes: number; chargeRead(): void },
   lookup: (relation: CompiledField, reference: JsonValue, targetField: string) => Promise<JsonValue | null>,
   depth = 0,
 ): Promise<unknown> {
@@ -416,24 +419,26 @@ async function evaluate(
         const sourceType = relation?.type === 'primitiveList' ? relation.itemType : sourceField ? resultType(sourceField) : undefined
         const value = readPath(data, expression.relation)
         if (value == null) return expression.operation === 'count' ? 0 : null
-        if (Array.isArray(value) && !(relation?.type === 'relationship' && relation.hasMany)) {
+        if (Array.isArray(value) && relation?.type !== 'relationship') {
           if (value.length > COMPUTATION_LIMITS.collectionItems) throw new RangeError('Computed aggregate collection limit exceeded.')
           const values = expression.operation === 'count' && !expression.field ? value : value.map(item => expression.field ? readPath(isRecord(item) ? item : {}, expression.field) : item)
           return aggregate(expression.operation, values, context, sourceType)
         }
-        if (relation?.type === 'relationship' && relation.hasMany) {
-          if (!Array.isArray(value) || value.length > COMPUTATION_LIMITS.collectionItems) throw new RangeError('Computed relationship aggregate limit exceeded.')
+        if (relation?.type === 'relationship') {
+          const references = relation.hasMany ? value : [value]
+          if (!Array.isArray(references) || references.length > COMPUTATION_LIMITS.collectionItems) throw new RangeError('Computed relationship aggregate limit exceeded.')
           if (expression.operation === 'count' && !expression.field) {
             if (!context.resolver?.visible) return 0
-            const visible = await Promise.all(value.map(reference => isJson(reference)
-              ? context.resolver!.visible!({ relation, reference, ...(relation.localized && context.locale ? { locale: context.locale } : {}), stage: context.stage })
-              : false))
+            const visible = await Promise.all(references.map(async reference => {
+              if (!isJson(reference)) return false
+              budget.chargeRead()
+              return context.resolver!.visible!({ relation, reference, ...(relation.localized && context.locale ? { locale: context.locale } : {}), stage: context.stage })
+            }))
             return visible.filter(Boolean).length
           }
-          const values = await Promise.all(value.map(reference => isJson(reference) ? lookup(relation, reference, expression.field!) : Promise.resolve(null)))
+          const values = await Promise.all(references.map(reference => isJson(reference) ? lookup(relation, reference, expression.field!) : Promise.resolve(null)))
           return aggregate(expression.operation, values, context, sourceType)
         }
-        if (relation?.type === 'relationship' && expression.field) return aggregate(expression.operation, [isJson(value) ? await lookup(relation, value, expression.field) : null], context, sourceType)
         return aggregate(expression.operation, [expression.field ? readPath(isRecord(value) ? value : {}, expression.field) : value], context, sourceType)
       }
     }
