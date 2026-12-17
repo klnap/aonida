@@ -1,0 +1,141 @@
+import { expect, test } from 'vite-plus/test'
+import { z } from 'zod'
+import { defineModel, group, text } from '../src/models/declarations.js'
+import { customScenario } from './testing/management.mjs'
+
+const model = 'leaflets'
+function declaration(single = false, access) {
+  return defineModel({
+    name: model,
+    ...(access ? { access } : {}),
+    ...(single ? { single: true } : {}),
+    localization: 'field',
+    publishing: true,
+    fields: {
+      info: group({
+        fields: { code: text({ localized: false }), label: text({ localized: true }) },
+      }),
+    },
+    rules: z
+      .object({ info: z.object({ code: z.string(), label: z.string() }) })
+      .superRefine(({ info }, ctx) => {
+        if (info.code === info.label)
+          ctx.addIssue({
+            code: 'custom',
+            path: ['info', 'label'],
+            message: 'Label must differ from the code.',
+          })
+      }),
+  })
+}
+const invalid = {
+  code: 'VALIDATION_FAILED',
+  validationIssues: [{ path: 'document.info.label', message: 'Label must differ from the code.' }],
+}
+const input = (label) => ({ model, locale: 'en', data: { info: { code: 'ABC', label } } })
+
+test(
+  'collection creation evaluates model rules against both halves of a localized group',
+  () =>
+    customScenario([declaration()], async ({ services: { api } }) => {
+      await expect(api.create(input('ABC'))).rejects.toMatchObject(invalid)
+      expect(await api.count({ model, locale: 'en' })).toBe(0)
+      expect(await api.create(input('Brochure'))).toMatchObject(input('Brochure').data)
+    }),
+  60000,
+)
+
+test(
+  'singleton creation rejects cross-scope group violations before allocating a record',
+  () =>
+    customScenario([declaration(true)], async ({ services: { api } }) => {
+      await expect(api.update(input('ABC'))).rejects.toMatchObject(invalid)
+      expect(await api.get({ model, locale: 'en' })).toBeNull()
+      expect(await api.update(input('Brochure'))).toMatchObject(input('Brochure').data)
+    }),
+  60000,
+)
+
+test(
+  'translation creation validates against the persisted shared child without consuming a version on rejection',
+  () =>
+    customScenario([declaration()], async ({ services: { api } }) => {
+      const original = await api.create(input('Brochure'))
+      const identity = { model, id: original.id }
+      const add = (label) =>
+        api.createLocale({
+          ...identity,
+          locale: 'pl',
+          expectedVersion: original.version,
+          data: { info: { label } },
+        })
+      await expect(add('ABC')).rejects.toMatchObject(invalid)
+      expect(await api.findById({ ...identity, locale: 'pl' })).toBeNull()
+      expect(await api.findById({ ...identity, locale: 'en' })).toMatchObject(original)
+      expect(await add('Ulotka')).toMatchObject({
+        info: { code: 'ABC', label: 'Ulotka' },
+        version: original.version + 1,
+      })
+    }),
+  60000,
+)
+
+test(
+  'publication maps missing nested rule inputs to the correct scope and preserves incomplete drafts',
+  () =>
+    customScenario([declaration()], async ({ services: { api } }) => {
+      for (const [info, field, scope] of [
+        [{ code: 'ABC' }, 'info.label', 'localized'],
+        [{ label: 'Title' }, 'info.code', 'shared'],
+      ]) {
+        const draft = await api.create({ model, locale: 'en', data: { info } })
+        const identity = { model, id: draft.id, locale: 'en' }
+        await expect(
+          api.publish({ ...identity, expectedVersion: draft.version, includeShared: true }),
+        ).rejects.toMatchObject({
+          code: 'PUBLICATION_VALIDATION_ERROR',
+          issues: [
+            {
+              documentId: draft.id,
+              field,
+              scope,
+              ...(scope === 'localized' ? { locale: 'en' } : {}),
+              validation: { path: field },
+            },
+          ],
+        })
+        expect(await api.findById(identity)).toMatchObject(draft)
+        expect(await api.findById({ ...identity, stage: 'published' })).toBeNull()
+      }
+    }),
+  60000,
+)
+
+test('record policy sees shared and translated group children on creation and translation', () => {
+  const access = {
+    create: ({ data }) => !(data.info?.code === 'ABC' && data.info?.label === 'Restricted'),
+  }
+  return customScenario([declaration(false, access)], async ({ services: { api } }) => {
+    await expect(api.create(input('Restricted'))).rejects.toMatchObject({
+      code: 'RECORD_ACCESS_DENIED',
+    })
+    expect(await api.count({ model, locale: 'en' })).toBe(0)
+    const { id, version } = await api.create(input('Public'))
+    const identity = { model, id, locale: 'pl' }
+    await expect(
+      api.createLocale({
+        ...identity,
+        expectedVersion: version,
+        data: { info: { label: 'Restricted' } },
+      }),
+    ).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect(await api.findById(identity)).toBeNull()
+    expect(
+      await api.createLocale({
+        ...identity,
+        expectedVersion: version,
+        data: { info: { label: 'Publiczne' } },
+      }),
+    ).toMatchObject({ info: { code: 'ABC', label: 'Publiczne' } })
+  })
+}, 60000)

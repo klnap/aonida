@@ -283,3 +283,26 @@ test('bulk editing excludes unsafe fields and rejects ambiguous or invalid value
   ])
     expect(() => parse(type, value)).toThrow()
 })
+
+test.each([
+  [{ publication: 'modified' }, { publishing: true, localization: 'field' }, 'published'],
+  [{ publication: 'draft' }, { publishing: false, localization: 'field' }, 'draft'],
+  [{ translation: 'exists' }, { publishing: true, localization: 'none' }, 'draft'],
+  [{ translation: 'missing' }, { publishing: false, localization: 'none' }, 'draft'],
+  [{ translation: 'unpublished' }, { publishing: false, localization: 'field' }, 'draft'],
+])('saved views require confirmation before dropping the only restriction %j', (state, model, stage) => {
+  const view = { state: Object.freeze({ ...state }) }
+  const reduced = prepareSavedView(view, [], collectionFilterPerspective(model, stage), [])
+  expect(reduced.state[Object.keys(state)[0]]).toBeUndefined()
+  expect(reduced.criteriaUnavailable).toBe(true)
+  const restored = collectionFilterPerspective({ publishing: true, localization: 'field' }, 'draft')
+  expect(prepareSavedView(view, [], restored, [])).toMatchObject({ state, criteriaUnavailable: false })
+})
+
+test('translation presence survives loss of publishing without prompting', () => {
+  const state = { translation: 'exists', q: 'review' }
+  const perspective = collectionFilterPerspective({ publishing: false, localization: 'field' }, 'draft')
+  expect(prepareSavedView({ state }, [], perspective, [])).toMatchObject({
+    state, criteriaUnavailable: false,
+  })
+})

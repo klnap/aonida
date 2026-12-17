@@ -8,6 +8,10 @@ export function humanize(value: string): string { return value.replace(/([a-z0-9
 export const collectionBatchLimit = 50
 const numericFieldTypes = ['number', 'integer', 'percentage', 'slider', 'rating', 'duration']
 
+export function isNumericCollectionField(field: DashboardField): boolean {
+  return numericFieldTypes.includes(field.type)
+}
+
 const numericFilterOperators = ['eq', 'gt', 'gte', 'lt', 'lte'] as const
 export type NumericFilterOperator = typeof numericFilterOperators[number]
 
@@ -43,7 +47,7 @@ export function collectionSortFields(fields: readonly DashboardField[], prefix =
 
 export function isCollectionFilterValue(field: DashboardField, value: string): boolean {
   if (!value.trim()) return false
-  if (numericFieldTypes.includes(field.type)) return Boolean(readNumericCollectionFilter(value, field))
+  if (isNumericCollectionField(field)) return Boolean(readNumericCollectionFilter(value, field))
   if (field.type === 'select') return Boolean(field.options?.some(option => option.value === value))
   if (field.type === 'checkbox') return value === 'true' || value === 'false'
   if (field.type === 'relationship') return isDocumentId(value)

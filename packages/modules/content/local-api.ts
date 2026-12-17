@@ -620,8 +620,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     assertReadonlyFields(model.fields, materialized, {})
     const split = splitAndValidateDocument(model.fields, materialized, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
     const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, generateIdentifiers: true, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
-    validateRules(model.rules, { ...split.document, ...localized }, 'document', true)
-    requireRecordAccess(model, 'create', input.context, undefined, { ...split.document, ...localized }, locale, 'draft', true)
+    const candidate = mergeFieldData(model.fields, split.document, localized)
+    validateRules(model.rules, candidate, 'document', true)
+    requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
     await connection.createDocument({ model: model.id, id, data: split.document })
     if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: localized })
     await hierarchy?.place({ model: model.id, id, parentId: input.parentId ?? null, ...(placementLocale ? { locale: placementLocale } : {}) })
@@ -659,11 +660,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     assertInputScope(model.fields, materialized, 'localized')
     assertReadonlyFields(model.fields, materialized, {})
     const split = splitAndValidateDocument(model.fields, materialized, { complete: !model.publishing, defaults: !input.explicitOnly && !model.publishing, allowGenerated: true, generateIdentifiers: true, scopes: ['localized'], richText, validateCustomField })
-    validateRules(model.rules, { ...parent.data, ...split.locale }, 'document', true)
+    const candidate = mergeFieldData(model.fields, parent.data, split.locale)
+    validateRules(model.rules, candidate, 'document', true)
     if (input.explicitOnly && !hasLocalizedContent(model.fields, split.locale)) {
       throw new OperationError('INVALID_OPERATION', 'Enter localized content before starting a translation.', { errorReason: 'translationContentRequired' })
     }
-    requireRecordAccess(model, 'create', input.context, undefined, { ...parent.data, ...split.document, ...split.locale }, locale, 'draft', true)
+    requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
     await connection.createLocalizedDocument({ model: model.id, parentId: input.id, id: createLocalizedDocumentId(), locale, data: split.locale })
     await hierarchyFor(model, connection)?.place({ model: model.id, id: input.id, parentId: null, locale })
     const result = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
@@ -744,8 +746,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       assertReadonlyFields(model.fields, materialized, {})
       const split = splitAndValidateDocument(model.fields, materialized, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
       const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, generateIdentifiers: true, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
-      validateRules(model.rules, { ...split.document, ...localized }, 'document', true)
-      requireRecordAccess(model, 'create', input.context, undefined, { ...split.document, ...localized }, locale, 'draft', true)
+      const candidate = mergeFieldData(model.fields, split.document, localized)
+      validateRules(model.rules, candidate, 'document', true)
+      requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
       const id = createDocumentId(model.idPrefix)
       await connection.createDocument({ model: model.id, id, data: split.document })
       if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: localized })

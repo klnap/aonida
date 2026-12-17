@@ -21,7 +21,7 @@ export async function scenario(
   delivery,
   comments,
   providers,
-  { models = [Categories], translationDrift, discovery = false, contentAPI } = {},
+  { models = [Categories], translationDrift, queryPlayground = false, discovery = false, contentAPI } = {},
 ) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
@@ -71,6 +71,7 @@ export async function scenario(
         runRequest: host.runRequest,
         production: false,
         allowLocalMutations: true,
+        allowQueryPlayground: queryPlayground,
         allowLocalSearch: discovery,
         allowLocalEditorialFeed: discovery,
         comments,
