@@ -11,12 +11,16 @@ const config = {
 }
 const file = (rows) =>
   new File(['identifier,name,slug\n' + rows.join('\n')], 'categories.csv', { type: 'text/csv' })
-function transfers(run) {
+function transfers(run, read = (object) => object) {
   const storage = fakeStorage('archive')
   let offline = false
   const provider = {
     ...storage.adapter,
     durable: true,
+    async get(input) {
+      const object = await storage.adapter.get(input)
+      return object ? read(object) : null
+    },
     async delete(key) {
       if (offline) throw Error('Storage unavailable')
       return storage.adapter.delete(key)
@@ -306,6 +310,143 @@ test(
         })
         expect(await all()).toEqual(before)
       }
+    }),
+  30000,
+)
+
+test('a stream exceeding its declared import size is cancelled and its artifact removed', async () => {
+  let cancelled = 0
+  let body
+  await transfers(
+    async ({ client, execute, all, artifacts }) => {
+      const job = await client.queueContentImport(
+        model,
+        file(['travel,Travel,travel']),
+        config,
+        locale,
+      )
+      expect(await execute()).toMatchObject({ failed: 1 })
+      expect(await client.contentTransferJob(job.id)).toMatchObject({
+        status: 'failed',
+        retryAvailable: false,
+      })
+      expect(await all()).toEqual([])
+      expect(await artifacts()).toEqual([])
+      expect(body.locked).toBe(false)
+      expect(cancelled).toBe(1)
+    },
+    (object) => {
+      body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(object.size + 1))
+        },
+        cancel() {
+          cancelled++
+        },
+      })
+      return { ...object, body }
+    },
+  )
+}, 30000)
+
+test.each(['wrong key', 'oversized', 'wrong size'])(
+  'export download rejects %s storage metadata and closes the unread stream',
+  async (fault) => {
+    let cancelled = 0
+    let body
+    await transfers(
+      async ({ client, execute, services }) => {
+        const doc = await services.api.create({ model, locale, data: { name: 'Report' } })
+        const job = await client.queueContentExport(model, {
+          format: 'csv',
+          scope: 'selected',
+          ids: [doc.id],
+          fields: ['name'],
+          locale,
+        })
+        expect(await execute()).toMatchObject({ completed: 1 })
+        await expect(client.downloadContentTransferJob(job.id)).rejects.toMatchObject({
+          status: 404,
+        })
+        expect(body.locked).toBe(false)
+        expect(cancelled).toBe(1)
+      },
+      (object) => {
+        body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(1))
+          },
+          pull(controller) {
+            controller.close()
+          },
+          cancel() {
+            cancelled++
+          },
+        })
+        const metadata =
+          fault === 'wrong key'
+            ? { key: 'other' }
+            : { size: fault === 'oversized' ? 33554433 : object.size + 1 }
+        return { ...object, ...metadata, body }
+      },
+    )
+  },
+  30000,
+)
+
+test(
+  'an expired queued import cannot run when storage cleanup is temporarily unavailable',
+  () =>
+    transfers(async ({ client, sql, services, execute, all, artifacts, failDeletes, storage }) => {
+      const job = await client.queueContentImport(
+        model,
+        file(['travel,Travel,travel']),
+        config,
+        locale,
+      )
+      const [input] = await artifacts()
+      await sql`UPDATE aonida_transfer.cms_transfer_artifact SET expires_at = now() - interval '1 minute' WHERE job_id = ${job.id}::uuid`
+      failDeletes(true)
+      const outcome = await execute()
+      expect(storage.calls.all.some((call) => call.method === 'get')).toBe(false)
+      expect.soft(await all()).toEqual([])
+      expect.soft(outcome).toMatchObject({ failed: 1, completed: 0 })
+      expect
+        .soft(await client.contentTransferJob(job.id))
+        .toMatchObject({ status: 'failed', retryAvailable: false })
+      expect(await artifacts()).toEqual([input])
+      failDeletes(false)
+      expect(await services.importExportBackground.cleanupExpired()).toBe(1)
+      expect(await storage.adapter.stat(input.storage_key)).toBeNull()
+      expect(await artifacts()).toEqual([])
+    }),
+  30000,
+)
+
+test(
+  'failed job registration removes the private file and leaves no import to claim',
+  () =>
+    transfers(async ({ client, sql, storage, artifacts, all, execute }) => {
+      await sql`ALTER TABLE aonida_jobs.cms_job_execution ADD CONSTRAINT reject_import CHECK (job_name <> 'content-transfer.import') NOT VALID`
+      const queue = () => client.queueContentImport(model, file(['news,News,news']), config, locale)
+      try {
+        await expect(queue()).rejects.toMatchObject({ status: 500 })
+      } finally {
+        await sql`ALTER TABLE aonida_jobs.cms_job_execution DROP CONSTRAINT reject_import`
+      }
+      const uploads = storage.calls.all.filter((call) => call.method === 'put')
+      expect(uploads).toHaveLength(1)
+      expect(await storage.adapter.stat(uploads[0].key)).toBeNull()
+      expect(await artifacts()).toEqual([])
+      expect(await execute()).toMatchObject({ claimed: 0 })
+      expect(await all()).toEqual([])
+      const next = await queue()
+      expect(await execute()).toMatchObject({ completed: 1 })
+      expect(await client.contentTransferJob(next.id)).toMatchObject({
+        result: { created: 1, failed: 0 },
+      })
+      expect(await all()).toMatchObject([{ name: 'News' }])
+      expect(await artifacts()).toEqual([])
     }),
   30000,
 )

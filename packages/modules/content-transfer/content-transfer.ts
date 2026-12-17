@@ -520,6 +520,9 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         if (total > limit || total > size) throw new RangeError('Private transfer artifact exceeded its declared size.')
         chunks.push(value)
       }
+    } catch (error) {
+      await reader.cancel(error).catch(() => undefined)
+      throw error
     } finally { reader.releaseLock() }
     if (total !== size) throw new TypeError('Private transfer artifact size does not match its stored metadata.')
     const bytes = new Uint8Array(total)
@@ -561,7 +564,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     async run({ input, ctx: { actor, signal, reportProgress } }) {
       if (actor.id !== input.ownerId) throw new OperationError('TRANSFER_ACCESS_DENIED', 'This transfer belongs to another initiating user.')
       const artifact = await options.artifacts.get({ jobId: input.jobId, ownerId: input.ownerId, purpose: 'input' })
-      if (!artifact || artifact.id !== input.artifactId) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact has expired or is unavailable.')
+      if (!artifact || artifact.id !== input.artifactId || artifact.expiresAt <= new Date().toISOString()) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact has expired or is unavailable.')
       const storage = storageFor(artifact.storageId)
       if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The private import storage adapter is unavailable.')
       const stored = await storage.get({ key: artifact.storageKey })
@@ -712,7 +715,11 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       const storage = storageFor(artifact.storageId)
       if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) return null
       const stored = await storage.get({ key: artifact.storageKey })
-      if (!stored || stored.size > maxOutputBytes) return null
+      if (!stored) return null
+      if (stored.key !== artifact.storageKey || stored.size !== artifact.size || stored.size > maxOutputBytes) {
+        await stored.body.cancel().catch(() => undefined)
+        return null
+      }
       const oldBytes = await readStoredBytes(stored.body, stored.size, maxOutputBytes)
       const authorization = await options.authorize(ownerId, parsed.model, parsed.request.locale, parsed.request.stage ?? 'draft', 'export', transferQueryFields(parsed.request))
       const current = await transfer.exportFile({ ...parsed.request, authorization })

@@ -141,3 +141,37 @@ test(
     }),
   120000,
 )
+
+test(
+  'team candidate search respects current grants, bounds and the member projection',
+  () =>
+    scenario(async (fixture) => {
+      const { request, login } = fixture
+      const { alice, bob } = await setup(fixture)
+      const client = await login('alice@example.test', true)
+      const candidates = (input) => client.listAccessTeamCandidates(input)
+      await expect(candidates({ query: 'bob' })).rejects.toMatchObject({ status: 403 })
+      const { role } = await request(
+        'access/roles',
+        'POST',
+        { name: 'Membership editor', permissions: ['teams:read', 'teams:write'] },
+        201,
+      )
+      const assign = (addRoleIds, removeRoleIds) =>
+        request(bulkRoles, 'PUT', { userIds: [alice], addRoleIds, removeRoleIds })
+      await assign([role.id], [])
+      expect(await candidates({ query: '  BOB@Example.test ' })).toEqual([
+        { userId: bob, name: 'Bob Member', email: 'bob@example.test', status: 'active' },
+      ])
+      expect((await candidates({ query: 'Member', limit: 1 })).map((user) => user.userId)).toEqual([
+        alice,
+      ])
+      expect(await candidates({ query: 'unmatched' })).toEqual([])
+      for (const input of [{ limit: 0 }, { limit: 101 }, { query: 'x'.repeat(121) }]) {
+        await expect(candidates(input)).rejects.toMatchObject({ status: 400 })
+      }
+      await assign([], [role.id])
+      await expect(candidates({ query: 'bob' })).rejects.toMatchObject({ status: 403 })
+    }),
+  30000,
+)
