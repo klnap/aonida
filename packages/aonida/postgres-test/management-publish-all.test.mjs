@@ -104,3 +104,86 @@ test(
     }),
   30000,
 )
+
+test(
+  'an unchanged publish-all preview is usable with default options and cannot be replayed after edits',
+  () =>
+    run(async ({ services: { api }, request }) => {
+      const { id, version, read, path } = await drafts(api, { title: 'Wieści' })
+      const preview = async () =>
+        (await request(path.replace('/publish-all', '/impact?operation=publish-all'))).impact
+      const initial = await preview()
+      expect(initial.locales.sort()).toEqual(['en', 'pl'])
+      const saved = await api.update({
+        model,
+        id,
+        locale: 'en',
+        scope: 'localized',
+        expectedVersion: version,
+        data: { title: 'Latest' },
+      })
+      const expectedVersion = saved.version
+      const stale = await request(
+        path,
+        'POST',
+        { expectedVersion, impactToken: initial.token },
+        409,
+      )
+      expect(stale.error.code).toBe('IMPACT_CHANGED')
+      expect(await read('en')).toBeNull()
+      expect(await read('pl')).toBeNull()
+      const fresh = await preview()
+      expect(fresh.token).not.toEqual(initial.token)
+      const { result } = await request(path, 'POST', { expectedVersion, impactToken: fresh.token })
+      expect(result.publishedLocales.sort()).toEqual(['en', 'pl'])
+      expect(await read('en')).toMatchObject({ title: 'Latest' })
+      expect(await read('pl')).toMatchObject({ title: 'Wieści' })
+    }),
+  30000,
+)
+
+test(
+  'default single-locale impact leaves changed shared content in draft and binds the reviewed locale',
+  () =>
+    run(async ({ services: { api, project }, request }) => {
+      const { id, version, read, path } = await drafts(api, { title: 'Wieści' })
+      const initial = await api.publishAll({
+        model,
+        id,
+        expectedVersion: version,
+        confirmShared: true,
+      })
+      const shared = await api.update({
+        model,
+        id,
+        scope: 'shared',
+        expectedVersion: initial.version,
+        data: { code: 'next' },
+      })
+      const updated = await api.update({
+        model,
+        id,
+        locale: 'en',
+        scope: 'localized',
+        expectedVersion: shared.version,
+        data: { title: 'Latest' },
+      })
+      const base = path.replace('publish-all', '')
+      const { impact } = await request(base + 'impact?operation=publish&locale=en')
+      const { defaultLocale } = await project.get()
+      const implicit = await request(base + 'impact?operation=publish')
+      const explicit = await request(base + 'impact?operation=publish&locale=' + defaultLocale)
+      expect(implicit.impact).toEqual(explicit.impact)
+      expect.soft(impact.sharedImpact).toBe(false)
+      expect.soft(impact.locales).toEqual(['en'])
+      const input = { impactToken: impact.token, expectedVersion: updated.version }
+      await request(base + 'publish', 'POST', { ...input, locale: 'pl' }, 409)
+      await request(base + 'publish', 'POST', { ...input, locale: 'en', includeShared: true }, 409)
+      expect(await read('en')).toMatchObject({ title: 'News', code: 'first' })
+      await request(base + 'publish', 'POST', { ...input, locale: 'en' })
+      expect(await read('en')).toMatchObject({ title: 'Latest', code: 'first' })
+      expect(await read('pl')).toMatchObject({ title: 'Wieści', code: 'first' })
+      expect(await read('en', 'draft')).toMatchObject({ code: 'next' })
+    }),
+  30000,
+)
