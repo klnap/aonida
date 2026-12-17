@@ -1,3 +1,5 @@
+import { createAdminAPI } from '../src/api/admin-api.js'
+import { DashboardClient } from '../src/dashboard/api/client.js'
 import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
@@ -41,8 +43,13 @@ async function library(run) {
     }
     const storage = fakeStorage()
     const failures = new Set()
+    const failedDeletes = new Set()
     const adapter = {
       ...storage.adapter,
+      async delete(key) {
+        if (failedDeletes.has(key)) throw new Error('Delete unavailable')
+        return storage.adapter.delete(key)
+      },
       async stat(key) {
         if (failures.has(key)) throw new Error('Storage unavailable')
         return storage.adapter.stat(key)
@@ -65,7 +72,17 @@ async function library(run) {
         const { document } = await media.upload({ file: image(name), data: { title } }, options)
         return { model: 'asset', id: document.id }
       }
-      await run({ sql, options, media, upload, storage, failures })
+      await run({
+        host,
+        credentials,
+        sql,
+        options,
+        media,
+        upload,
+        storage,
+        failures,
+        failedDeletes,
+      })
     } finally {
       await host.close()
     }
@@ -189,6 +206,200 @@ test(
       const retry = await media.reconcile({}, options)
       expect(retry.issues.map((issue) => issue.id)).not.toContain(intact.id)
       expect((await media.list({ models: ['asset'] }, options)).total).toBe(2)
+    }),
+  60000,
+)
+
+async function derive(media, asset, options) {
+  const { renditionId } = await media.createRendition(
+    { ...asset, recipe, body: image('preview.png').stream(), filename: 'preview.png' },
+    options,
+  )
+  return { ...asset, renditionId }
+}
+
+test(
+  'rendition reads never substitute the original when a provider or object disappears',
+  () =>
+    library(async ({ sql, media, options, upload, storage, failures }) => {
+      const asset = await upload('original.png', 'Original')
+      const derived = await derive(media, asset, options)
+      const [, preview] = storage.calls.all.filter((c) => c.method === 'put')
+      expect(await media.stat(derived, options)).toMatchObject({
+        filename: 'preview.png',
+        width: 1,
+        height: 1,
+      })
+      expect(await media.stat({ ...asset, renditionId: 'unknown' }, options)).toBeNull()
+      await sql`UPDATE aonida_media.media_renditions SET storage='retired'`
+      expect(await media.stat(derived, options)).toBeNull()
+      expect(await media.get(derived, options)).toBeNull()
+      expect((await media.reconcile({}, options)).issues).toContainEqual(
+        expect.objectContaining({ id: derived.renditionId, status: 'storage-unavailable' }),
+      )
+      await sql`UPDATE aonida_media.media_renditions SET storage=${storage.adapter.id}`
+      failures.add(preview.key)
+      expect((await media.reconcile({}, options)).issues).toContainEqual(
+        expect.objectContaining({ id: derived.renditionId, status: 'storage-unavailable' }),
+      )
+      failures.clear()
+      await storage.adapter.delete(preview.key)
+      expect(await media.get(derived, options)).toBeNull()
+      expect(await media.stat(derived, options)).toBeNull()
+      expect((await media.reconcile({}, options)).issues).toContainEqual(
+        expect.objectContaining({ id: derived.renditionId, status: 'missing' }),
+      )
+      expect(await media.stat(asset, options)).toMatchObject({ filename: 'original.png' })
+    }),
+  60000,
+)
+
+test(
+  'failed cleanup preserves a retryable journal while unrelated deletes commit',
+  () =>
+    library(async ({ sql, media, options, upload, storage, failedDeletes }) => {
+      const asset = await upload('original.png', 'Original')
+      const derived = await derive(media, asset, options)
+      const other = await upload('other.png', 'Other')
+      const [original, preview, otherObject] = storage.calls.all.filter((c) => c.method === 'put')
+      await expect(media.reconcile({ stagedGraceMs: 999 }, options)).rejects.toThrow(/1000/)
+      await media.reconcile({}, options)
+      failedDeletes.add(preview.key)
+      expect(await media.deleteMany([asset, other], options)).toMatchObject([
+        { ...asset, status: 'pending' },
+        { ...other, status: 'deleted' },
+      ])
+      expect(await storage.adapter.stat(original.key)).toBeNull()
+      expect(await storage.adapter.stat(otherObject.key)).toBeNull()
+      expect(await storage.adapter.stat(preview.key)).not.toBeNull()
+      expect(await media.stat(derived, options)).toBeNull()
+      const report = await media.reconcile({}, options)
+      expect(report.issues).toContainEqual(
+        expect.objectContaining({ id: asset.id, status: 'cleanup-failed' }),
+      )
+      expect(await sql`SELECT state FROM aonida_media.media`).toEqual([{ state: 'pending' }])
+      expect(await sql`SELECT rendition_id FROM aonida_media.media_renditions`).toEqual([
+        { rendition_id: derived.renditionId },
+      ])
+      failedDeletes.clear()
+      expect(await media.reconcile({}, options)).toMatchObject({ cleaned: [asset], issues: [] })
+      expect(await storage.adapter.stat(preview.key)).toBeNull()
+      expect(await sql`SELECT state FROM aonida_media.media_renditions`).toEqual([])
+      expect(await media.reconcile({}, options)).toMatchObject({ cleaned: [], issues: [] })
+    }),
+  60000,
+)
+
+test(
+  'Dashboard and Management agree on catalog identities, rendition delivery, byte ranges and post-delete visibility',
+  () =>
+    library(async ({ host, credentials, media, options, upload }) => {
+      const origin = 'http://127.0.0.1:4178'
+      const signIn = await host.authentication.handle(
+        new Request(origin + '/api/auth/sign-in/email', {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/json' },
+          body: JSON.stringify(credentials),
+        }),
+        '127.0.0.1',
+      )
+      expect(signIn.status).toBe(200)
+      const cookie = signIn.headers
+        .getSetCookie()
+        .map((s) => s.split(';')[0])
+        .join('; ')
+      const api = createAdminAPI(host.services, {
+        authentication: host.authentication,
+        runRequest: host.runRequest,
+        production: false,
+        allowLocalMutations: true,
+      })
+      const fetch = (url, init = {}) =>
+        api.request(
+          new Request(url, {
+            ...init,
+            headers: {
+              ...Object.fromEntries(new Headers(init.headers)),
+              cookie,
+              origin,
+              host: new URL(origin).host,
+            },
+          }),
+        )
+      const client = new DashboardClient(origin + '/api/admin', fetch)
+      const { id, model } = await upload('press.png', 'Press')
+      const base = origin + '/api/admin/management/v1/media'
+      const resource = base + '/' + model + '/' + id
+      expect(await client.getAssetMetadata(model, id)).toMatchObject({
+        filename: 'press.png',
+        width: 1,
+        height: 1,
+      })
+      expect(
+        (await client.listAssets(model, { page: 1, search: 'Press', kind: 'image' })).docs,
+      ).toMatchObject([{ document: { id } }])
+      const query = {
+        models: [model],
+        kinds: ['image'],
+        minBytes: bytes.length,
+        maxBytes: bytes.length,
+        page: 1,
+        limit: 10,
+        sort: 'filename',
+      }
+      const catalog = await client.mediaCatalog(query)
+      expect(catalog).toMatchObject({ total: 1, docs: [{ id, model, filename: 'press.png' }] })
+      expect(JSON.stringify(catalog)).not.toContain('objectKey')
+      for (const patch of [
+        { kinds: ['bogus'] },
+        { sort: 'unknown' },
+        { models: [''] },
+        { page: -1 },
+        { limit: 101 },
+      ])
+        await expect(client.mediaCatalog({ ...query, ...patch })).rejects.toMatchObject({
+          status: 400,
+        })
+      expect((await client.mediaUsage({ model, id }, 1)).docs).toEqual([])
+      const preview = await client.createMediaRendition(
+        model,
+        id,
+        recipe,
+        image('preview.png'),
+        'preview.png',
+      )
+      expect(await client.listMediaRenditions(model, id)).toMatchObject([
+        { renditionId: preview.renditionId },
+      ])
+      const rendition = '?rendition=' + preview.renditionId
+      for (const url of [resource + '/file', client.assetDeliveryURL(model, id)]) {
+        const head = await fetch(url + rendition, {
+          method: 'HEAD',
+          headers: { range: 'bytes=1-3' },
+        })
+        expect(head.status).toBe(206)
+        expect(head.headers.get('content-range')).toBe('bytes 1-3/' + bytes.length)
+        expect(head.body).toBeNull()
+        const part = await fetch(url + rendition, { headers: { range: 'bytes=-5' } })
+        expect(part.status).toBe(206)
+        expect(Buffer.from(await part.arrayBuffer())).toEqual(bytes.subarray(-5))
+        const bad = await fetch(url, { headers: { range: 'bytes=9999-' } })
+        expect(bad.status).toBe(416)
+        expect(bad.headers.get('content-range')).toBe('bytes */' + bytes.length)
+      }
+      for (const path of ['/file?download=true', '/file?unknown=1'])
+        expect((await fetch(resource + path)).status).toBe(400)
+      expect(
+        (await fetch(resource + '/file?download=1')).headers.get('content-disposition'),
+      ).toContain('attachment')
+      expect((await fetch(client.assetThumbnailURL(model, id))).status).toBe(200)
+      await media.reconcile({}, options)
+      expect(await client.deleteAssets([{ model, id }])).toMatchObject([
+        { model, id, status: 'deleted' },
+      ])
+      expect((await fetch(client.assetThumbnailURL(model, id))).status).toBe(404)
+      expect((await fetch(resource + '/file' + rendition)).status).toBe(404)
+      expect((await client.mediaCatalog(query)).total).toBe(0)
     }),
   60000,
 )

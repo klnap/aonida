@@ -32,9 +32,10 @@ export function postgresRedirects(executor: Executor, namespace = 'public'): Red
       if (!row) throw new Error('Redirect scope insert returned no row.')
       return redirectScope(row)
     },
+    // API tokens expose milliseconds. Match legacy microseconds and advance even on same-tick writes.
     async updateScope(id: string, input: Omit<RedirectScopeInput, 'key'>, expectedUpdatedAt: string) {
-      const [row] = await executor.execute(sql`UPDATE ${scopes} SET name = ${input.name}, description = ${input.description ?? null}, updated_at = clock_timestamp()
-        WHERE id = ${id}::uuid AND updated_at = ${expectedUpdatedAt}::timestamptz RETURNING *`)
+      const [row] = await executor.execute(sql`UPDATE ${scopes} SET name = ${input.name}, description = ${input.description ?? null}, updated_at = greatest(clock_timestamp(), updated_at + interval '1 millisecond')
+        WHERE id = ${id}::uuid AND date_trunc('milliseconds', updated_at) = ${expectedUpdatedAt}::timestamptz RETURNING *`)
       return row ? redirectScope(row) : null
     },
     async deleteScope(id: string) {
@@ -99,8 +100,8 @@ export function postgresRedirects(executor: Executor, namespace = 'public'): Red
     async update(id: string, input: RedirectRecordInput, expectedUpdatedAt?: string) {
       const [row] = await executor.execute(sql`UPDATE ${rules} SET
         source_path = ${input.sourcePath}, destination_path = ${input.destinationPath}, status_code = ${input.statusCode},
-        enabled = ${input.enabled}, origin = ${input.origin}, notes = ${input.notes ?? null}, updated_at = clock_timestamp()
-        WHERE id = ${id}::uuid AND scope_id = ${input.scopeId}::uuid AND (${expectedUpdatedAt ?? null}::timestamptz IS NULL OR updated_at = ${expectedUpdatedAt ?? '1970-01-01T00:00:00.000Z'}::timestamptz) RETURNING id`)
+        enabled = ${input.enabled}, origin = ${input.origin}, notes = ${input.notes ?? null}, updated_at = greatest(clock_timestamp(), updated_at + interval '1 millisecond')
+        WHERE id = ${id}::uuid AND scope_id = ${input.scopeId}::uuid AND (${expectedUpdatedAt ?? null}::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = ${expectedUpdatedAt ?? '1970-01-01T00:00:00.000Z'}::timestamptz) RETURNING id`)
       return row ? this.findById(String(row.id)) : null
     },
     async delete(id: string) {

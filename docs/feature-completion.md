@@ -4,7 +4,7 @@
 
 [Coverage, regressions and gaps](architecture/stage-15-3-2/README.md) · [Domain counts](architecture/stage-15-3-2/coverage.tsv)
 
-Global lines increased from 33.63% to 40.04% and behavioral lines from 33.65% to 40.06%. Fixed interactive publication conflicts and workflow retry status. All 11 changed executable lines ran. Critical and core targets remain open. The freeze, disabled production Remote MCP, public release block and all twelve outstanding decisions continue.
+PR #16 raised global lines from 33.63% to 40.04% and behavioral lines from 33.65% to 40.06%, fixing publication conflicts and workflow retries. The [continuation](architecture/stage-15-3-2/coverage-continuation.tsv) reached 44.59% global and 44.61% behavioral with 897 tests and 19/19 changed executable lines hit. It corrected stale query results, media error handling, redirect version checks and localized imports. Critical and core targets remain open. The freeze, disabled production Remote MCP, public release block and all twelve outstanding decisions continue.
 
 ## Stage 15.3.1 · Behavioral coverage and runtime qualification · partial
 

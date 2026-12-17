@@ -323,9 +323,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
       (personalTablePreference || ownNotifications || commentRequest || presenceRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
         requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
-      const sessionActor = authentication.roleActor
-        ? await authentication.roleActor(context.req.raw)
-        : await authentication.sessionIdentity(context.req.raw).then(async identity => {
+      const roleResolution = authentication.roleActor
+        ? authentication.roleActor(context.req.raw)
+        : authentication.sessionIdentity(context.req.raw).then(async identity => {
           if (identity.status !== 'ok') return identity
           const effective = await runtime.accessManagement.resolveUser(identity.user.id)
           return effective?.status === 'active' ? { status: 'ok' as const, actor: Object.freeze({
@@ -333,6 +333,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
             superAdmin: effective.superAdmin, permissions: Object.freeze([...effective.permissions]), roles: Object.freeze(effective.roles.map(role => role.id)),
           }), setCookies: identity.setCookies } : { status: 'forbidden' as const }
         })
+      const sessionActor = await roleResolution
       if (sessionActor.status === 'ok' && !sessionActor.actor.superAdmin) {
           const roleActor = sessionActor.actor
           let rolePath = requestUrl.pathname.replace('/api/admin/models/', '/api/admin/management/v1/models/')

@@ -31,8 +31,56 @@ The largest gains included Management and other API routes (+787), Content (+582
 - Dashboard tests cover saved queries, cache isolation, bulk validation, IndexedDB upgrades and quota recovery. A separate local Chromium check exercised the 50-draft limit, deletion and scoped recovery. CLI checks protect existing files, binary uploads and mutation preconditions.
 - A PostgreSQL constraint rejected the localized snapshot. The shared write rolled back. A stale retry was refused, a current retry recorded exactly one successful attempt, and subsequent withdrawal preserved the draft.
 
-## Limits and next gaps
+## Limits and gaps at PR #16
 
 The first integrated run was rejected. At `packages/aonida/src/api/admin-api.ts:336` the V8 converter inferred a negative implicit else count from 56 condition hits and 60 body hits after the two asynchronous session resolution paths. Additional denial tests independently assert 403, no cookie refresh and no dispatch for unavailable sessions and concurrent promotion, including personal routes. The final unedited report passed validation. Execution frequencies here remain unreliable. The two outcomes are protected by request assertions. No counter, threshold or source map was patched.
 
-Priority gaps remain in computed relationship visibility and locale access (`local-api.ts:94-104`), thumbnail queue saturation and coalescing (`admin-api.ts:62-89`), unavailable rendition objects and cleanup failures (`modules/media/api.ts:90-127`), and stateful editing in `model-form.tsx` and `document-view.tsx`. These need realistic multi-actor, storage and interaction scenarios. Critical 90% and core 80% remain open. Dashboard groups include mixed presentation. Group rows overlap and must not be summed.
+The first report identified gaps in computed relationship visibility and locale access (`local-api.ts:94-104`), thumbnail queue saturation and coalescing (`admin-api.ts:62-89`), unavailable rendition objects and cleanup failures (`modules/media/api.ts:90-127`), and stateful editing in `model-form.tsx` and `document-view.tsx`. These need realistic multi-actor, storage and interaction scenarios. Critical 90% and core 80% remain open. Dashboard groups include mixed presentation. Group rows overlap and must not be summed.
+
+## Continuation after PR #16
+
+The previous implementation at `db675c4` reached `main` through `8d835ae` with only evidence changes. The continuation uses that saved report as its baseline. [Continuation counts by package and domain](coverage-continuation.tsv) come from one source-resolved run at `0a8e54d`. The table shows net differences.
+
+| Measure | PR #16 | Continuation | Net hits |
+| --- | ---: | ---: | ---: |
+| global lines | 18,217/45,497 (40.04%) | 20,291/45,507 (44.59%) | +2,074 |
+| global statements | 21,930/59,872 (36.63%) | 24,579/59,881 (41.05%) | +2,649 |
+| global functions | 4,629/13,774 (33.61%) | 5,174/13,775 (37.56%) | +545 |
+| global branches | 21,815/64,344 (33.9%) | 24,678/64,344 (38.35%) | +2,863 |
+| behavior lines | 18,215/45,468 (40.06%) | 20,289/45,478 (44.61%) | +2,074 |
+| core-or-unclassified lines | 13,476/22,383 (60.21%) | 14,255/22,390 (63.67%) | +779 |
+| dashboard-logic lines | 921/3,093 (29.78%) | 1,700/3,095 (54.93%) | +779 |
+| dashboard-included lines | 1,018/16,880 (6.03%) | 1,797/16,882 (10.64%) | +779 |
+| adapter lines | 2,108/3,926 (53.69%) | 2,597/3,927 (66.13%) | +489 |
+
+All 897 tests passed across 174 files. Both measurements include the same 667 production files. Matching unchanged source lines found 2,059 new hits and zero lost hits. All 19 changed executable lines ran, replacing four previously hit lines. Matching statement spans, function declarations and branch locations by aligned source coordinates found 2,630 newly hit statements, 545 functions and 2,837 branch outcomes. Edits can change mapping boundaries, so those counts exclude unmatched locations. The net column includes replacements and additions.
+
+Framework gains were concentrated in API (+489 lines), Dashboard (+352) and models (+102). Module gains included Dashboard (+427), Content (+341), Media (+124), comments (+108), taxonomy (+41), notifications (+24), redirects (+19) and transfer (+16). Local storage gained two lines and Sanity storage gained 24.
+
+### Session instrumentation
+
+Two continuation runs passed their tests but failed coverage validation at the historical session decision. Both reported 81 hits and a negative implicit else count of −11. Direct role denial tests independently check that revoked, expired, unavailable and newly promoted sessions cannot dispatch requests, refresh cookies or reuse an earlier identity. Rejected machine credentials cannot borrow browser permissions.
+
+A focused comparison selected the direct resolver 53 times and the identity fallback 20 times. V8 counted only the latter group at the next condition, yielding 21 and −1 for the outcomes. The middleware now selects the same promise and awaits it once before applying the same authorization predicate. The resolver split stayed 53 and 20, and the decision counts became 21 and 52. This is a measurement correction, not an additional access-control fix. No coverage data, thresholds, classifications or source maps were edited. The final unedited report passed both validators with 64 direct and 70 fallback resolutions, and 81 and 53 decision outcomes.
+
+### Defects reproduced and corrected
+
+- A pending Query Playground request could refill a cleared result cache after visibility changed. Cancelling it invalidates its eventual response. A focused Stryker run on `session.ts:79-86` detected 10 of 11 mutations. The survivor also cancels on first schema assignment, before normal workspace requests start. The earlier workflow result remains separate.
+- A failed storage probe for a ready rendition was reported as failed cleanup. Reconciliation now distinguishes storage outage, missing object and deletion failure. Partial removal retains the journal until retry succeeds.
+- An unsuccessful waveform request left its response body open. The client now cancels the body and preserves the preview error even if cancellation fails.
+- Redirect writes compared a millisecond API token with a microsecond PostgreSQL timestamp. Matching at API precision and advancing by at least one millisecond allows the first edit and rejects stale writers. A fixed future timestamp forces this boundary. Only one competing scope write succeeds.
+- Import reused the original draft version across new translations. The next write now uses the version returned by the previous one, both on creation and on update. PostgreSQL verifies three translations and a subsequent mixed insert and edit without publication.
+- Duplicate locale rows and conflicting shared values returned HTTP 500. Both now return 400 before any document write. Errors identify the input row without echoing the supplied ID.
+
+### Additional evidence and limits
+
+- Content tests compare localized lookup and aggregate results across readers. Public output checks cover link visibility, media posters, declared rich text attributes, hidden headings and request budgets. PostgreSQL tests check that divergent hierarchies require a reference locale and that rejected merges leave both drafts intact.
+- Management tests hold an active thumbnail read while 64 requests queue. Duplicates share work, overflow fails, failures drain and retries succeed. Other tests cover metadata changes, ranged downloads, versioned comments, presence, publication, trash, personal layouts and inbox isolation.
+- Model and provider tests cover schema and extension rejection, lifecycle cleanup, local object consistency and bounded remote storage responses. Dashboard tests exercise navigation permissions, query planning, session persistence, hierarchy moves and media previews.
+- Separate Chromium verification held a real autosave response during a later edit, rejected a save, retried it, reloaded the draft and simulated an uncertain write. It used the existing disposable starter Dashboard build with unchanged form and document view code. Browser execution contributes no V8 hits.
+
+Frozen installation, dependency checks and the offline gate passed, including 687 offline tests. Focused runs without source aliases also passed. The implementing agent reviewed the diff and regression evidence. This technical review carries no independent human or external security approval.
+
+### Remaining work
+
+The critical 90% and core 80% milestones remain open. The inventory includes 1,151 unhit lines in the admin API, 334 in the Local API, 323 in the Dashboard client and 179 in the Media API. Prioritize remaining role and operation combinations, background transfer failures, localized writes, provider recovery and switching documents or locales during pending saves. Counts include mixed-purpose code and do not establish which decisions are security-critical.

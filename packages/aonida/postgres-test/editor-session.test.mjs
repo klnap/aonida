@@ -1,0 +1,253 @@
+import { expect, test } from 'vite-plus/test'
+import { scenario } from './testing/management.mjs'
+
+const model = 'categories',
+  locale = 'en'
+async function create(client, slug = 'city') {
+  return (
+    await client.createDocument(model, { locale, data: { name: 'City', slug, identifier: slug } })
+  ).document
+}
+
+test('thread mutations verify identities, protect stale edits and never edit the content itself', async () => {
+  let writable = true
+  await scenario(
+    async ({ dashboard }) => {
+      const client = await dashboard()
+      const { id, version } = await create(client)
+      const anchor = { scope: 'localized', locale, path: ['name'] }
+      const change = (input, stage = 'draft') =>
+        client.changeComment(model, id, stage, input, locale)
+      const text = (value) => [{ type: 'text', text: value }]
+      const createThread = (content) => change({ action: 'create', anchor, content })
+      const counts = () => client.commentCounts(model, id, 'draft', undefined, locale)
+      expect(await counts()).toMatchObject({ total: 0, writable: true })
+      const people = await client.mentionSuggestions(
+        model,
+        id,
+        'draft',
+        anchor,
+        ' OWN ',
+        undefined,
+        locale,
+      )
+      expect(people).toMatchObject([{ name: 'Owner' }])
+      for (const content of [
+        [],
+        text('  '),
+        text('x'.repeat(4001)),
+        text('bad\0value'),
+        [{ type: 'mention', id: 'unknown' }],
+        [{ type: 'text', text: 'a', html: 'x' }],
+      ])
+        await expect(createThread(content)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      const { threadId, commentId } = await createThread([
+        { type: 'mention', id: people[0].id, label: 'Forged' },
+        ...text(' verify'),
+      ])
+      const thread = async () =>
+        (await client.commentThread(model, id, 'draft', threadId, undefined, locale)).thread
+      expect(await thread()).toMatchObject({
+        anchor,
+        root: { id: commentId, content: [{ type: 'mention', label: 'Owner' }, ...text(' verify')] },
+        writable: true,
+      })
+      const list = (status) =>
+        client.commentThreads(model, id, {
+          stage: 'draft',
+          locale,
+          scope: 'fields',
+          anchor,
+          status,
+          offset: 0,
+        })
+      expect((await list('open')).items).toHaveLength(1)
+      const edit = { action: 'edit', threadId, commentId, version: 1, content: text('Edited') }
+      await change(edit)
+      await expect(change(edit)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      const reply = {
+        action: 'reply',
+        threadId,
+        content: text('Agreed'),
+        replyToCommentId: commentId,
+      }
+      const posted = await change(reply)
+      expect(
+        (
+          await client.commentReplies(
+            model,
+            id,
+            'draft',
+            threadId,
+            0,
+            undefined,
+            posted.commentId,
+            locale,
+          )
+        ).items,
+      ).toMatchObject([{ replyToCommentId: commentId, content: text('Agreed') }])
+      const resolve = { action: 'resolve', threadId, version: (await thread()).version }
+      await change(resolve)
+      expect((await list('open')).items).toEqual([])
+      expect((await list('resolved')).items).toMatchObject([
+        { root: { version: 2, content: text('Edited') } },
+      ])
+      await expect(change(reply)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      await expect(change({ ...resolve, action: 'reopen' })).rejects.toMatchObject({
+        code: 'CONCURRENCY_CONFLICT',
+      })
+      await change({ ...resolve, action: 'reopen', version: (await thread()).version })
+      await change({ action: 'delete', threadId, commentId: posted.commentId, version: 1 })
+      expect((await thread()).replies).toBe(0)
+      writable = false
+      expect(await counts()).toMatchObject({ total: 1, writable: false })
+      for (const stage of ['draft', 'published'])
+        await expect(change(reply, stage)).rejects.toMatchObject({ code: 'COMMENT_ACCESS_DENIED' })
+      expect((await client.getDocument(model, id, locale)).document).toMatchObject({
+        version,
+        name: 'City',
+      })
+    },
+    [],
+    undefined,
+    (_request, actor) => {
+      const identity = { id: actor.id, name: actor.name }
+      return {
+        actor: identity,
+        allows: (_subject, action) => action === 'read' || writable,
+        mentionable: async () => [identity],
+      }
+    },
+  )
+}, 60000)
+
+test(
+  'presence follows the authenticated session and field, while competing autosaves require reconciliation',
+  () =>
+    scenario(async ({ dashboard }) => {
+      const a = await dashboard(),
+        b = await dashboard()
+      const { id, version } = await create(a)
+      const clientId = crypto.randomUUID()
+      const beat = { clientId, locale, fieldPath: ['name'] }
+      const presence = () => b.editorPresence(model, id, locale)
+      await a.heartbeatEditorPresence(model, id, beat)
+      await b.leaveEditorPresence(model, id, clientId, locale)
+      expect(await presence()).toMatchObject([{ locale, fieldPath: ['name'], activity: 'editing' }])
+      await expect(
+        a.heartbeatEditorPresence(model, id, { ...beat, clientId: 'invalid' }),
+      ).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await expect(
+        a.heartbeatEditorPresence(model, id, { ...beat, locale: 'xx' }),
+      ).rejects.toMatchObject({ code: 'INVALID_LOCALIZATION' })
+      await a.leaveEditorPresence(model, id, clientId, locale)
+      expect(await presence()).toEqual([])
+      const save = (client, expectedVersion, data) =>
+        client.updateDocument(model, id, {
+          locale,
+          mode: 'autosave',
+          scope: 'localized',
+          expectedVersion,
+          data,
+        })
+      const remote = await save(b, version, { slug: 'remote' })
+      const pending = { name: 'Local' }
+      await expect(save(a, version, pending)).rejects.toMatchObject({
+        code: 'CONCURRENCY_CONFLICT',
+        status: 409,
+      })
+      const latest = (await a.getDocument(model, id, locale)).document
+      expect(latest).toMatchObject({
+        name: 'City',
+        slug: 'remote',
+        version: remote.document.version,
+      })
+      const saved = (await save(a, latest.version, pending)).document
+      expect(saved).toMatchObject({ name: 'Local', slug: 'remote' })
+      const pl = (
+        await a.createLocale(model, id, {
+          locale: 'pl',
+          expectedVersion: saved.version,
+          data: { name: 'Miasto', slug: 'miasto' },
+        })
+      ).document
+      expect((await b.getDocument(model, id, locale)).document.name).toBe('Local')
+      await expect(a.publishAll(model, id, saved.version, true)).rejects.toMatchObject({
+        code: 'CONCURRENCY_CONFLICT',
+      })
+      const published = await a.publishAll(model, id, pl.version, true)
+      expect(published.publishedLocales.sort()).toEqual(['en', 'pl'])
+      expect((await b.getDocument(model, id, 'pl', undefined, 'published')).document.name).toBe(
+        'Miasto',
+      )
+    }),
+  60000,
+)
+
+test(
+  'calendar uses half-open UTC ranges, reviewed release titles and separate publication boundaries',
+  () =>
+    scenario(async ({ dashboard }) => {
+      const c = await dashboard()
+      const { id, version } = await create(c)
+      const other = await create(c, 'evening')
+      const day = (n) => new Date(Date.now() + n * 86400000).toISOString()
+      const from = day(1),
+        at = day(2),
+        end = day(3),
+        to = day(4)
+      const impact = await c.previewImpact({
+        model,
+        id,
+        locale,
+        operation: 'publish',
+        includeShared: true,
+      })
+      const schedule = await c.createPublicationSchedule(model, id, {
+        action: 'publish',
+        locales: [locale],
+        startsAt: from,
+        endsAt: end,
+        timeZone: 'UTC',
+        expectedVersion: version,
+        includeShared: true,
+        impactTokens: [{ locale, token: impact.token }],
+      })
+      const release = await c.createContentRelease({
+        name: 'Evening edition',
+        entries: [
+          {
+            model,
+            documentId: other.id,
+            operation: 'publish',
+            locales: [locale],
+            includeShared: true,
+            expectedVersion: other.version,
+          },
+        ],
+      })
+      await c.scheduleContentRelease(release.id, release.version, at, 'UTC')
+      const list = async (input) => (await c.listEditorialCalendar({ from, to, ...input })).events
+      expect(await list({ model, locale })).toMatchObject([
+        { scheduleId: schedule.id, type: 'publish', boundary: 'start', at: from, title: 'City' },
+        { releaseId: release.id, type: 'release', title: 'Evening edition', at },
+        { scheduleId: schedule.id, type: 'unpublish', boundary: 'end', at: end },
+      ])
+      expect(await list({ to: at })).toMatchObject([{ type: 'publish' }])
+      expect(await list({ type: 'unpublish', from: at })).toMatchObject([{ at: end }])
+      for (const query of [{ locale: 'pl' }, { model: 'unrelated' }, { status: 'failed' }])
+        expect(await list(query)).toEqual([])
+      for (const query of [
+        { from: to },
+        { from: '2026-01-01' },
+        { to: day(65) },
+        { type: 'unknown' },
+        { status: 'other' },
+        { locale: 'en/gb' },
+      ])
+        await expect(list(query)).rejects.toMatchObject({ code: 'QUERY_VALIDATION_ERROR' })
+      await c.cancelPublicationSchedule(schedule.id, schedule.version)
+      expect(await list({ status: 'scheduled' })).toMatchObject([{ releaseId: release.id }])
+    }),
+  60000,
+)

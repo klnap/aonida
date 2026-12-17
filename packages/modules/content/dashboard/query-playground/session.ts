@@ -78,7 +78,10 @@ export function createSession(scope: string) {
     },
     applyVisibility(schema: unknown) {
       const current = JSON.stringify(schema)
-      if (visibility !== undefined && visibility !== current) results.clear()
+      if (visibility !== undefined && visibility !== current) {
+        session.cancel()
+        results.clear()
+      }
       visibility = current
     },
     get persistenceAvailable() { return persistenceAvailable },
