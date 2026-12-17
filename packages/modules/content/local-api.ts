@@ -28,7 +28,7 @@ import { evaluateComputedFields, expressionFieldPaths } from './computation.js'
 import { fieldPermissionId } from "../auth/permissions.js"
 import { assertInputScope, splitAndValidateDocument } from './validation.js'
 import { validateRules } from 'aonida/models/validation'
-import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, UpdateInput } from './types.js'
+import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, SingletonUpdateInput, UpdateInput } from './types.js'
 
 const purgeAction = 'content.purge'
 
@@ -722,12 +722,17 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return document
   }
 
-  const updateSingletonInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: { readonly model: string; readonly locale?: string; readonly metadata?: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>; readonly data: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>; readonly expectedVersion?: number; readonly mode?: 'draft' | 'autosave'; readonly context?: import('./types.js').OperationContext }): Promise<LocalDocument> => {
+  const updateSingletonInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: SingletonUpdateInput & Pick<UpdateInput, 'scope'>): Promise<LocalDocument> => {
     const model = resolveModel(input.model)
-    const locale = await resolveLocale(model, input.locale, connection)
+    const scope = input.scope
+    if (scope && (model.localization === 'none' || (scope === 'shared' && input.locale !== undefined) || (scope === 'localized' && input.locale === undefined))) {
+      throw new OperationError('INVALID_LOCALIZATION', 'Pass a registered locale for localized writes and omit it for shared writes.')
+    }
+    const locale = scope === 'shared' ? undefined : await resolveLocale(model, input.locale, connection)
     const current = await connection.getSingleton({ model: model.id, ...(locale ? { locale } : {}) })
     if (!current) {
       const data = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
+      if (scope) assertInputScope(model.fields, data, scope === 'shared' ? 'document' : 'localized')
       assertNoGeneratedInput(model.fields, data)
       const defaults = splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
       const materialized = await withGenerated(model, mergeFieldInput(model.fields, defaults.document, data), locale, connection, undefined, input.context)
@@ -745,14 +750,15 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       if (!created) throw new OperationError('DATABASE_OPERATION_ERROR', `Created singleton "${model.id}" could not be read back.`)
       const document = composeDocument(model, created)
       if (model.publishing) {
-        await recordRevision(connection, model.id, id, locale ? 'locale' : 'document', locale, 'create', 1, locale ? localized : split.document, input.context?.operationId)
+        await recordRevision(connection, model.id, id, locale ? 'locale' : scope === 'shared' ? 'shared' : 'document', locale, 'create', 1, locale ? localized : split.document, input.context?.operationId)
         if (locale && Object.keys(split.document).length) await recordRevision(connection, model.id, id, 'shared', undefined, 'create', 1, split.document, input.context?.operationId)
       }
       await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
       return document
     }
-    if (locale && !current.localeDocument) throw new OperationError('OPERATION_NOT_FOUND', `Singleton "${model.id}" has no locale "${locale}"; use createLocale after the singleton exists.`)
-    return updateInternal(connection, after, { model: model.id, id: current.document.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), ...(input.expectedVersion !== undefined ? { expectedVersion: input.expectedVersion } : {}), ...(input.mode ? { mode: input.mode } : {}), ...(input.context ? { context: input.context } : {}), data: input.data })
+    if (scope !== 'shared' && locale && !current.localeDocument) throw new OperationError('OPERATION_NOT_FOUND', `Singleton "${model.id}" has no locale "${locale}"; use createLocale after the singleton exists.`)
+    return updateInternal(connection, after, { ...input, id: current.document.id,
+      ...(scope !== 'shared' && locale ? { locale } : {}) })
   }
 
   const deleteInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: FindByIdInput): Promise<boolean> => {
@@ -1331,8 +1337,20 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   async function getSingletonIdentity(input: { readonly model: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<{ readonly id: string; readonly version?: number } | null> {
-    const document = await getSingleton(input, transaction)
-    return document ? { id: document.id, ...(document.version === undefined ? {} : { version: document.version }) } : null
+    const model = resolveModel(input.model)
+    if (!model.singleton) throw new OperationError('INVALID_OPERATION', `Model "${model.id}" is not a singleton.`)
+    if (model.access?.read === undefined && model.localization !== 'none' && resolveStage(model, input.stage) === 'draft') {
+      const connection = transaction ?? requireDatabase().documents
+      const parent = (await connection.getSingleton({ model: model.id, stage: 'draft' }))?.document
+      return parent ? { id: parent.id, ...(parent.version === undefined ? {} : { version: parent.version }) } : null
+    }
+    // Resolve only the identity through a readable translation. Never substitute its content for a missing locale.
+    const locales = model.localization === 'none' ? [undefined] : await modelLocales(model, transaction)
+    for (const locale of locales) {
+      const document = await getSingleton({ ...input, ...(locale ? { locale } : {}) }, transaction)
+      if (document) return { id: document.id, ...(document.version === undefined ? {} : { version: document.version }) }
+    }
+    return null
   }
 
   async function getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<readonly TranslationCounts[]> {

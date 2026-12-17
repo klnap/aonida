@@ -340,9 +340,9 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       return safeOperation('read singleton', async () => {
         const model = stageModel(getModel(models, input.model), input.stage)
         if (!model.model.singleton) throw new OperationError('DATABASE_OPERATION_ERROR', `Model "${input.model}" is not a singleton.`)
-        if (model.localized) {
+        // Shared singleton mutations need the parent independently of translation availability.
+        if (model.localized && input.locale !== undefined) {
           const locale = input.locale
-          if (!locale) throw new OperationError('DATABASE_OPERATION_ERROR', `Singleton "${input.model}" requires a locale.`)
           assertModelLocaleAllowed(model.model, await localization.read(), locale)
           const row = firstRow(await executor.execute(singletonSelect(model, true, locale)))
           if (!row) return null
