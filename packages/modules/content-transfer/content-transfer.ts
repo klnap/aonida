@@ -7,7 +7,7 @@ import type { JobDefinition } from '../jobs/jobs.js'
 import type { JsonValue } from 'aonida/models'
 import type { LocalAPI, LocalDocument } from '../content/types.js'
 import type { StorageAdapter } from 'aonida/storage'
-import { splitAndValidateDocument } from '../content/validation.js'
+import { assertInputScope, splitAndValidateDocument } from '../content/validation.js'
 import type { ImportExportAPI, ImportExportBackgroundAPI, ImportExportDocument, ImportExportFile, ImportExportOptions, ImportItemResult, ImportOptions, ImportResult, ImportExportAuthorization, ExportInput, ImportFieldMapping, ImportExportIssue, TransferJobOptions, ImportExportLimits, ImportMode, ImportValidationResult } from './contracts.js'
 import { columnToIndex, detectSpreadsheetFormat, openXlsx, writeXlsx } from 'openjsxl'
 import type { CellValue, Worksheet } from 'openjsxl'
@@ -431,12 +431,18 @@ function hasRelationshipContent(fields: CompiledModel['fields'], values: Readonl
 function selectedImportLocales(model: CompiledModel, item: ImportExportDocument, locale?: string) {
   if (model.localization === 'none') return []
   const entries = Object.entries(item.locales ?? {})
-  return locale ? entries.filter(([code]) => code === locale) : entries
+  const selected = locale ? entries.filter(([code]) => code === locale) : entries
+  // Check each side before combining them, while conflicting values are still visible.
+  if (model.localization === 'field') {
+    assertInputScope(model.fields, item.shared ?? {}, 'document')
+    for (const [, values] of selected) assertInputScope(model.fields, values, 'localized')
+  }
+  return selected
 }
 
 function assertTransferShape(model: CompiledModel, item: ImportExportDocument): void {
   if (model.localization === 'none' && (item.shared || item.locales)) throw new TypeError('This model has no locale scopes; provide data only.')
-  if (model.localization === 'field' && item.data) throw new TypeError('Field-localized models use shared and locales scopes, not data.')
+  if (model.localization !== 'none' && item.data) throw new TypeError('Localized models use locale scopes, not data.')
   if (model.localization === 'document' && item.shared) throw new TypeError('Document-localized models store every field inside a locale; shared values are unsupported.')
 }
 
