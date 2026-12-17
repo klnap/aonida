@@ -132,3 +132,33 @@ test('corrupt and unavailable storage cannot break editing or introduce invalid 
   expect(() => preferences.toggleFavorite({ model: 'articles' })).not.toThrow()
   expect(() => save(grid)).not.toThrow()
 })
+
+test('independent form and navigation writers preserve recent documents, outline state and favorites', () => {
+  const shell = reopen(alice).preferences
+  const form = reopen(alice).preferences
+  const article = { model: 'articles', id: 'one', locale: 'pl' }
+  const second = { model: 'articles', id: 'two', locale: 'en' }
+  shell.recordView(article)
+  form.setOutlineOpen(true)
+  expect(reopen(alice).preferences.recents).toEqual([article])
+  shell.toggleFavorite(article)
+  form.setEditorialTab('viewed')
+  shell.recordView(second)
+  expect(reopen(alice).preferences).toMatchObject({
+    recents: [second, article],
+    favorites: [article],
+    outlineOpen: true,
+    editorialTab: 'viewed',
+  })
+  expect(reopen(other[1]).preferences.recents).toEqual([])
+})
+
+test('changing one collection does not restore stale columns for another model', () => {
+  const articles = reopen(alice).preferences
+  const books = reopen(alice).preferences
+  const title = { order: ['title'], visibility: { title: true } }
+  const author = { order: ['author'], visibility: { author: false } }
+  articles.setCollectionColumnPreference('articles', title)
+  books.setCollectionColumnPreference('books', author)
+  expect(reopen(alice).preferences.collectionColumns).toEqual({ articles: title, books: author })
+})

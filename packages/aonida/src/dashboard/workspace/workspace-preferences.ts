@@ -39,7 +39,7 @@ function decodeList(value: unknown): readonly WorkspaceReference[] {
   return [...entries.values()]
 }
 
-function read(scope: string | undefined): Preferences {
+function read(scope: string | undefined, fallback = empty): Preferences {
   if (!scope) return empty
   try {
     const value = JSON.parse(localStorage.getItem(scope) ?? 'null')
@@ -50,7 +50,7 @@ function read(scope: string | undefined): Preferences {
       outlineOpen: typeof value.outlineOpen === 'boolean' ? value.outlineOpen : undefined,
       ...(collectionColumns === undefined ? {} : { collectionColumns }) }
   } catch {
-    return empty
+    return fallback
   }
 }
 
@@ -118,24 +118,31 @@ export function useTranslationGridPreference(scope: string | undefined, model: s
 }
 
 export function useWorkspacePreferences(scope: string | undefined) {
-  const [state, setState] = useState(() => ({ scope, preferences: read(scope) }))
+  const [state, setState] = useState(() => ({ scope, preferences: read(scope), unsaved: false }))
   const preferences = state.scope === scope ? state.preferences : read(scope)
 
+  // The shell and editor mount independently and share one storage key.
+  function latest() {
+    return !scope || state.scope === scope && state.unsaved ? preferences : read(scope, preferences)
+  }
+
   function persist(next: Preferences) {
-    setState({ scope, preferences: next })
+    let unsaved = false
     if (scope) {
-      try { localStorage.setItem(scope, JSON.stringify(next)) } catch { /* In-memory preference remains available. */ }
+      try { localStorage.setItem(scope, JSON.stringify(next)) } catch { unsaved = true }
     }
+    setState({ scope, preferences: next, unsaved })
   }
 
   function update(key: 'favorites' | 'recents', reference: WorkspaceReference, toggle: boolean) {
     if (!scope) return
-    const current = preferences[key]
+    const previous = latest()
+    const current = previous[key]
     const id = referenceKey(reference)
     if (!toggle && current[0] && referenceKey(current[0]) === id && current[0].locale === reference.locale) return
     const rest = current.filter(item => referenceKey(item) !== id)
     const list = toggle && current.length !== rest.length ? rest : [reference, ...rest].slice(0, workspacePreferenceLimit)
-    persist({ ...preferences, [key]: list })
+    persist({ ...previous, [key]: list })
   }
 
   return {
@@ -150,14 +157,17 @@ export function useWorkspacePreferences(scope: string | undefined) {
     },
     setCollectionColumnPreference: (model: string, preference: { readonly visibility: Readonly<Record<string, boolean>>; readonly order: readonly string[] }) => {
       if (!scope) return
-      const collectionColumns = { ...(preferences.collectionColumns ?? {}), [model]: preference }
-      persist({ ...preferences, collectionColumns })
+      const previous = latest()
+      const collectionColumns = { ...(previous.collectionColumns ?? {}), [model]: preference }
+      persist({ ...previous, collectionColumns })
     },
     setEditorialTab: (editorialTab: EditorialTab) => {
-      if (preferences.editorialTab !== editorialTab) persist({ ...preferences, editorialTab })
+      const previous = latest()
+      if (previous.editorialTab !== editorialTab) persist({ ...previous, editorialTab })
     },
     setOutlineOpen: (outlineOpen: boolean) => {
-      if (preferences.outlineOpen !== outlineOpen) persist({ ...preferences, outlineOpen })
+      const previous = latest()
+      if (previous.outlineOpen !== outlineOpen) persist({ ...previous, outlineOpen })
     },
     toggleFavorite: (reference: WorkspaceReference) => update('favorites', reference, true),
     recordView: (reference: WorkspaceReference) => update('recents', reference, false),
