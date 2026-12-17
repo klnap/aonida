@@ -1,3 +1,7 @@
+import {
+  signSanityUploadReceipt,
+  verifySanityUploadTicket,
+} from '../../modules/media/protocol/sanity-upload.js'
 import { createAdminAPI } from '../src/api/admin-api.js'
 import { DashboardClient } from '../src/dashboard/api/client.js'
 import { MikroORM } from '@mikro-orm/postgresql'
@@ -19,7 +23,43 @@ const bytes = Buffer.from(
 const image = (name) => new File([bytes], name, { type: 'image/png' })
 const recipe = { kind: 'image', output: { format: 'image/png' } }
 
-async function library(run) {
+async function session(host, credentials) {
+  const origin = 'http://127.0.0.1:4178'
+  const signIn = await host.authentication.handle(
+    new Request(origin + '/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify(credentials),
+    }),
+    '127.0.0.1',
+  )
+  expect(signIn.status).toBe(200)
+  const cookie = signIn.headers
+    .getSetCookie()
+    .map((s) => s.split(';')[0])
+    .join('; ')
+  const api = createAdminAPI(host.services, {
+    authentication: host.authentication,
+    runRequest: host.runRequest,
+    production: false,
+    allowLocalMutations: true,
+  })
+  const fetch = (url, init = {}) =>
+    api.request(
+      new Request(url, {
+        ...init,
+        headers: {
+          ...Object.fromEntries(new Headers(init.headers)),
+          cookie,
+          origin,
+          host: new URL(origin).host,
+        },
+      }),
+    )
+  return { origin, fetch, api }
+}
+
+async function library(run, transport) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
@@ -46,6 +86,16 @@ async function library(run) {
     const failedDeletes = new Set()
     const adapter = {
       ...storage.adapter,
+      ...(transport
+        ? {
+            capabilities: {
+              ...storage.adapter.capabilities,
+              directUpload: true,
+              directUploadProtocols: [transport.protocol],
+            },
+            directUploadContext: { projectId: 'testproject', dataset: 'testdataset' },
+          }
+        : {}),
       async delete(key) {
         if (failedDeletes.has(key)) throw new Error('Delete unavailable')
         return storage.adapter.delete(key)
@@ -59,7 +109,7 @@ async function library(run) {
       {
         models,
         database: { url, migrations: playgroundMigrations },
-        providers: { storage: { default: adapter } },
+        providers: { storage: { default: adapter }, ...(transport ? { upload: transport } : {}) },
       },
       { production: false },
     )
@@ -294,38 +344,7 @@ test(
   'Dashboard and Management agree on catalog identities, rendition delivery, byte ranges and post-delete visibility',
   () =>
     library(async ({ host, credentials, media, options, upload }) => {
-      const origin = 'http://127.0.0.1:4178'
-      const signIn = await host.authentication.handle(
-        new Request(origin + '/api/auth/sign-in/email', {
-          method: 'POST',
-          headers: { origin, 'content-type': 'application/json' },
-          body: JSON.stringify(credentials),
-        }),
-        '127.0.0.1',
-      )
-      expect(signIn.status).toBe(200)
-      const cookie = signIn.headers
-        .getSetCookie()
-        .map((s) => s.split(';')[0])
-        .join('; ')
-      const api = createAdminAPI(host.services, {
-        authentication: host.authentication,
-        runRequest: host.runRequest,
-        production: false,
-        allowLocalMutations: true,
-      })
-      const fetch = (url, init = {}) =>
-        api.request(
-          new Request(url, {
-            ...init,
-            headers: {
-              ...Object.fromEntries(new Headers(init.headers)),
-              cookie,
-              origin,
-              host: new URL(origin).host,
-            },
-          }),
-        )
+      const { origin, fetch } = await session(host, credentials)
       const client = new DashboardClient(origin + '/api/admin', fetch)
       const { id, model } = await upload('press.png', 'Press')
       const base = origin + '/api/admin/management/v1/media'
@@ -402,4 +421,161 @@ test(
       expect((await client.mediaCatalog(query)).total).toBe(0)
     }),
   60000,
+)
+
+function directUploads(run) {
+  const secret = crypto.randomUUID() + crypto.randomUUID()
+  const transport = {
+    id: 'cloudflare',
+    endpoint: 'https://uploads.test',
+    storage: 'local',
+    protocol: 'sanity-assets-v1',
+    secret,
+    maxSizeBytes: bytes.length,
+  }
+  return library(async ({ host, credentials, storage }) => {
+    const { origin, fetch, api } = await session(host, credentials)
+    const base = origin + '/api/admin/media/upload-intents'
+    const post = async (path, data, status = 200) => {
+      const response = await fetch(base + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(data),
+      })
+      const body = await response.json()
+      expect(response.status, body.error?.message).toBe(status)
+      if (status < 400) expect(response.headers.get('cache-control')).toContain('no-store')
+      else expect(body.error.code).toBeTruthy()
+      return body
+    }
+    const input = {
+      model: 'asset',
+      filename: 'photo.png',
+      size: bytes.length,
+      contentType: 'image/png',
+    }
+    async function reserve() {
+      const { ticket, id, endpoint } = await post('', input, 201)
+      const claims = await verifySanityUploadTicket(ticket, secret, { audience: endpoint })
+      const path = '/asset/' + id
+      const key = 'image-' + crypto.randomUUID().replaceAll('-', '') + '-1x1-png'
+      const receipt = (
+        await signSanityUploadReceipt(
+          {
+            assetId: key,
+            audience: endpoint,
+            dataset: claims.dataset,
+            filename: claims.filename,
+            issuedAt: Date.now(),
+            mimeType: claims.mimeType,
+            nonce: claims.nonce,
+            projectId: claims.projectId,
+            size: bytes.length,
+            version: claims.version,
+          },
+          secret,
+        )
+      ).token
+      return {
+        subject: claims.subject,
+        ticket,
+        id,
+        receipt,
+        claim: async (token = ticket) =>
+          (
+            await api.request(claims.claimEndpoint, {
+              method: 'POST',
+              headers: { host: new URL(origin).host, authorization: 'Bearer ' + token },
+            })
+          ).status,
+        cancel: (status, token = ticket) => post(path + '/cancel', { ticket: token }, status),
+        finish: (status, proof = receipt) =>
+          post(path + '/finalize', { ticket, receipt: proof }, status),
+        seed: (data = bytes) =>
+          storage.adapter.put({
+            key,
+            contentType: input.contentType,
+            filename: input.filename,
+            maxBytes: bytes.length,
+            body: new Blob([data]).stream(),
+          }),
+        read: () => host.services.api.findById({ model: 'asset', id }),
+        remove: () => storage.adapter.delete(key),
+      }
+    }
+    await run({ input, post, reserve, host })
+  }, transport)
+}
+
+test(
+  'direct uploads bind claims and cancellation to one reservation and never create cancelled assets',
+  () =>
+    directUploads(async ({ input, post, reserve }) => {
+      for (const invalid of [
+        { size: 0 },
+        { size: bytes.length + 1 },
+        { size: 1.5 },
+        { contentType: 'text/html' },
+        { contentType: 'image' },
+        { subject: 'other' },
+      ])
+        await post('', { ...input, ...invalid }, 400)
+      const a = await reserve(),
+        b = await reserve()
+      expect(await a.claim(b.ticket)).toBe(400)
+      await a.cancel(400, b.ticket)
+      expect(await a.claim()).toBe(201)
+      expect(await a.claim()).toBe(201)
+      for (const transfer of [a, b]) {
+        expect(await transfer.cancel()).toMatchObject({ cancelled: true })
+        expect(await transfer.cancel()).toMatchObject({ cancelled: true })
+        expect(await transfer.claim()).toBe(400)
+        await transfer.finish(400)
+        expect(await transfer.read()).toBeNull()
+      }
+    }),
+  30000,
+)
+
+test(
+  'finalization checks provider bytes, survives retry and recovers a completed upload without duplicating it',
+  () =>
+    directUploads(async ({ reserve, host }) => {
+      const a = await reserve()
+      await a.finish(400)
+      expect(await a.claim()).toBe(201)
+      await a.finish(400)
+      await a.seed(bytes.subarray(1))
+      await a.finish(400)
+      await a.seed(Buffer.alloc(bytes.length))
+      await a.finish(400)
+      expect(await a.read()).toBeNull()
+      await a.seed()
+      await expect(
+        host.services.media.completeUploadTransfer({
+          model: 'asset',
+          id: a.id,
+          ticket: a.ticket,
+          receipt: a.receipt,
+          subject: 'another',
+        }),
+      ).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      const result = await a.finish()
+      expect(result.document).toMatchObject({ id: a.id, title: 'photo.png' })
+      expect(await a.cancel()).toMatchObject({ cancelled: false })
+      expect(await a.claim()).toBe(201)
+      expect((await a.finish()).document).toEqual(result.document)
+      expect((await host.services.api.find({ model: 'asset' })).totalDocs).toBe(1)
+      await a.remove()
+      await expect(
+        host.services.media.completeUploadTransfer({
+          model: 'asset',
+          id: a.id,
+          ticket: a.ticket,
+          receipt: a.receipt,
+          subject: a.subject,
+        }),
+      ).rejects.toMatchObject({ code: 'UPLOAD_FAILED' })
+    }),
+  30000,
 )
