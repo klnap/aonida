@@ -66,7 +66,10 @@ async function library(run, transport) {
       defineModel({
         name: 'asset',
         localization: 'none',
-        upload: { mimeTypes: ['image/png'] },
+        upload: {
+          mimeTypes: ['image/png'],
+          ...(transport ? { maxSizeBytes: transport.maxSizeBytes } : {}),
+        },
         fields: { title: text({ required: true }) },
       }),
     ]
@@ -84,6 +87,7 @@ async function library(run, transport) {
     const storage = fakeStorage()
     const failures = new Set()
     const failedDeletes = new Set()
+    const reads = new Map()
     const adapter = {
       ...storage.adapter,
       ...(transport
@@ -96,6 +100,10 @@ async function library(run, transport) {
             directUploadContext: { projectId: 'testproject', dataset: 'testdataset' },
           }
         : {}),
+      async get(input) {
+        const stored = await storage.adapter.get(input)
+        return stored && reads.has(input.key) ? { ...stored, body: reads.get(input.key) } : stored
+      },
       async delete(key) {
         if (failedDeletes.has(key)) throw new Error('Delete unavailable')
         return storage.adapter.delete(key)
@@ -132,6 +140,7 @@ async function library(run, transport) {
         storage,
         failures,
         failedDeletes,
+        reads,
       })
     } finally {
       await host.close()
@@ -433,7 +442,7 @@ function directUploads(run) {
     secret,
     maxSizeBytes: bytes.length,
   }
-  return library(async ({ host, credentials, storage }) => {
+  return library(async ({ host, credentials, storage, reads }) => {
     const { origin, fetch, api } = await session(host, credentials)
     const base = origin + '/api/admin/media/upload-intents'
     const post = async (path, data, status = 200) => {
@@ -500,6 +509,7 @@ function directUploads(run) {
             body: new Blob([data]).stream(),
           }),
         read: () => host.services.api.findById({ model: 'asset', id }),
+        overrideRead: (body) => (body ? reads.set(key, body) : reads.delete(key)),
         remove: () => storage.adapter.delete(key),
       }
     }
@@ -638,4 +648,123 @@ test(
       expect(await read()).toBeUndefined()
     }),
   30000,
+)
+
+test(
+  'upload verification releases the source reader on success, rejection and interrupted reads',
+  () =>
+    library(async ({ host, sql }) => {
+      const send = (body) =>
+        host.services.media.upload({
+          model: 'asset',
+          body,
+          filename: 'source.png',
+          data: { title: 'Original' },
+        })
+      const valid = image('valid.png').stream()
+      const saved = await send(valid)
+      expect(saved.file.size).toBe(bytes.length)
+      expect.soft(valid.locked).toBe(false)
+      let cancelled = 0
+      const invalid = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(256 * 1024))
+        },
+        cancel() {
+          cancelled++
+        },
+      })
+      await expect(send(invalid)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      expect(cancelled).toBe(1)
+      expect.soft(invalid.locked).toBe(false)
+      const failure = new Error('upstream disconnected')
+      for (const size of [32, 256 * 1024]) {
+        const interrupted = new ReadableStream({
+          start(controller) {
+            const chunk = new Uint8Array(size)
+            chunk.set(bytes.subarray(0, size))
+            controller.enqueue(chunk)
+          },
+          pull() {
+            throw failure
+          },
+        })
+        await expect(send(interrupted)).rejects.toThrow('upstream disconnected')
+        expect.soft(interrupted.locked).toBe(false)
+      }
+      expect(await sql`SELECT id FROM aonida_media.media WHERE state='ready'`).toEqual([
+        { id: saved.document.id },
+      ])
+    }),
+  60000,
+)
+
+test(
+  'invalid renditions remain invisible and cleanup retries after storage recovers',
+  () =>
+    library(async ({ media, options, upload, sql, storage, failedDeletes }) => {
+      const asset = await upload('original.png', 'Original')
+      const render = (body) =>
+        media.createRendition({ ...asset, recipe, body, filename: 'preview.png' }, options)
+      for (const [data, errorReason] of [
+        [new Uint8Array(), 'emptyUpload'],
+        [Buffer.from('GIF89a'), 'mediaFormatInvalid'],
+        [bytes.subarray(0, 8), 'mediaFormatInvalid'],
+      ]) {
+        const body = new Blob([data]).stream()
+        await expect(render(body)).rejects.toMatchObject({ code: 'INVALID_OPERATION', errorReason })
+        expect.soft(body.locked).toBe(false)
+      }
+      expect(await media.renditions(asset, options)).toEqual([])
+      const staged =
+        await sql`SELECT rendition_id,object_key FROM aonida_media.media_renditions WHERE state='staged'`
+      expect(staged).toHaveLength(3)
+      const [, preview] = storage.calls.all.filter((c) => c.method === 'put')
+      const stale = staged.find((r) => r.object_key === preview.key)
+      expect(stale).toBeDefined()
+      await sql`UPDATE aonida_media.media_renditions SET created_at=now()-interval '2 hours'`
+      failedDeletes.add(preview.key)
+      expect((await media.reconcile({}, options)).issues).toContainEqual(
+        expect.objectContaining({ id: stale.rendition_id, status: 'cleanup-failed' }),
+      )
+      expect(await sql`SELECT rendition_id FROM aonida_media.media_renditions`).toEqual([
+        { rendition_id: stale.rendition_id },
+      ])
+      failedDeletes.clear()
+      expect((await media.reconcile({}, options)).issues).toEqual([])
+      expect(await storage.adapter.stat(preview.key)).toBeNull()
+      expect(await sql`SELECT state FROM aonida_media.media_renditions`).toEqual([])
+      expect(await media.stat(asset, options)).toMatchObject({ size: bytes.length })
+      const valid = await derive(media, asset, options)
+      expect(await media.renditions(asset, options)).toMatchObject([valid])
+    }),
+  60000,
+)
+
+test(
+  'finalization cancels an oversized provider stream and keeps a valid receipt retryable',
+  () =>
+    directUploads(async ({ reserve }) => {
+      const transfer = await reserve()
+      expect(await transfer.claim()).toBe(201)
+      await transfer.seed()
+      let cancelled = false
+      const oversized = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(256 * 1024))
+        },
+        cancel() {
+          cancelled = true
+        },
+      })
+      transfer.overrideRead(oversized)
+      await transfer.finish(400)
+      expect(cancelled).toBe(true)
+      expect(oversized.locked).toBe(false)
+      expect(await transfer.read()).toBeNull()
+      transfer.overrideRead()
+      const finished = await transfer.finish()
+      expect(finished.document.id).toBe(transfer.id)
+    }),
+  60000,
 )
