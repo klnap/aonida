@@ -117,23 +117,32 @@ export function validateAndNormalizeRichText(value: unknown, extensions: Extensi
   const identityTypes = new Set(extensions.find(extension => extension.name === 'uniqueID')?.options.types === 'all'
     ? Object.keys(schema.nodes).filter(type => type !== 'doc' && type !== 'text')
     : extensions.find(extension => extension.name === 'uniqueID')?.options.types ?? [])
+  let assignedId = false
   const normalize = (node: JSONContent): JSONContent => {
     const nodeSchema = node.type ? schema!.nodes[node.type] : undefined
     const attrs = node.attrs ? { ...node.attrs } : {}
-    if (node.type && identityTypes.has(node.type) && nodeSchema?.spec.attrs?.id && (attrs.id === undefined || attrs.id === null || attrs.id === '')) attrs.id = globalThis.crypto.randomUUID()
+    if (node.type && identityTypes.has(node.type) && nodeSchema?.spec.attrs?.id && (attrs.id === undefined || attrs.id === null || attrs.id === '')) {
+      attrs.id = globalThis.crypto.randomUUID()
+      assignedId = true
+    }
     return {
       ...node,
       ...(Object.keys(attrs).length ? { attrs } : {}),
       ...(node.content ? { content: node.content.map(normalize) } : {}),
     }
   }
-  return normalize(normalized)
+  const result = normalize(normalized)
+  if (assignedId && utf8Length(JSON.stringify(result)) > limits.maxBytes) {
+    throw new RichTextValidationError(`Rich text exceeds the ${limits.maxBytes} byte limit after assigning node IDs.`)
+  }
+  return result
 }
 
 /** Reject pathological/non-JSON values before serialization or ProseMirror parsing. */
 function preflightJson(value: unknown, limits: RichTextLimits): void {
   const stack: { value: unknown; depth: number; exit?: boolean }[] = [{ value, depth: 0 }]
   const ancestors = new WeakSet<object>()
+  // Count a lower bound before serialization. The exact check includes JSON escapes.
   let estimatedBytes = 0
   let entries = 0
   while (stack.length) {
@@ -141,7 +150,7 @@ function preflightJson(value: unknown, limits: RichTextLimits): void {
     if (current.exit) { ancestors.delete(current.value as object); continue }
     if (current.depth > limits.maxDepth + 8) throw new RichTextValidationError(`Rich text exceeds the ${limits.maxDepth} level nesting limit.`)
     const item = current.value
-    if (item === null || typeof item === 'boolean') { estimatedBytes += 5; continue }
+    if (item === null || typeof item === 'boolean') { estimatedBytes += item === false ? 5 : 4; continue }
     if (typeof item === 'string') { estimatedBytes += utf8Length(item) + 2; if (estimatedBytes > limits.maxBytes) throw new RichTextValidationError(`Rich text exceeds the ${limits.maxBytes} byte limit.`); continue }
     if (typeof item === 'number') { if (!Number.isFinite(item)) throw new RichTextValidationError('Rich text must contain only finite numbers.'); estimatedBytes += String(item).length; continue }
     if (typeof item !== 'object') throw new RichTextValidationError('Rich text must contain only JSON values.')
@@ -151,13 +160,13 @@ function preflightJson(value: unknown, limits: RichTextLimits): void {
     entries++
     if (entries > limits.maxNodes * 8) throw new RichTextValidationError('Rich text contains too many JSON properties.')
     if (Array.isArray(item)) {
-      estimatedBytes += 2 + item.length
+      estimatedBytes += 2 + Math.max(0, item.length - 1)
       for (let index = item.length - 1; index >= 0; index--) stack.push({ value: item[index], depth: current.depth + 1 })
     } else {
       const prototype = Object.getPrototypeOf(item)
       if (prototype !== Object.prototype && prototype !== null) throw new RichTextValidationError('Rich text must contain plain JSON objects.')
       const keys = Object.keys(item)
-      estimatedBytes += keys.length * 4 + 2
+      estimatedBytes += 2 + Math.max(0, keys.length - 1)
       for (const key of keys) estimatedBytes += utf8Length(key) + 3
       for (let index = keys.length - 1; index >= 0; index--) { const key = keys[index]!; stack.push({ value: (item as Record<string, unknown>)[key], depth: current.depth + 1 }) }
     }
