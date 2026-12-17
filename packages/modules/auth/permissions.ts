@@ -57,7 +57,7 @@ export class PermissionRegistry {
     for (const module of modules) for (const definition of module.permissions ?? []) {
       validatePermission(definition, module.name)
       if (entries.has(definition.id)) fail('INVALID_CONFIG', `Permission "${definition.id}" from module "${module.name}" is already registered.`)
-      entries.set(definition.id, { ...definition })
+      entries.set(definition.id, copyPermission(definition))
       owners.set(definition.id, module.name)
     }
     this.#byId = entries
@@ -68,10 +68,10 @@ export class PermissionRegistry {
   has(id: string): boolean { return this.#byId.has(id) }
   get(id: string): PermissionDefinition | undefined {
     const definition = this.#byId.get(id)
-    return definition ? { ...definition } : undefined
+    return definition ? copyPermission(definition) : undefined
   }
   ownerOf(id: string): string | undefined { return this.#ownerById.get(id) }
-  all(): readonly PermissionDefinition[] { return [...this.#byId.values()].map(definition => ({ ...definition })) }
+  all(): readonly PermissionDefinition[] { return [...this.#byId.values()].map(copyPermission) }
   forResource(resource: string): readonly PermissionDefinition[] {
     return this.all().filter(definition => definition.resource === resource)
   }
@@ -211,4 +211,9 @@ function validLabel(value: unknown): boolean {
   return value !== null && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).length > 0 && Object.entries(value).every(([locale, label]) =>
       /^[A-Za-z0-9-]{2,35}$/.test(locale) && typeof label === 'string' && label.trim().length > 0)
+}
+
+function copyPermission(definition: PermissionDefinition): PermissionDefinition {
+  const { label } = definition
+  return { ...definition, label: typeof label === 'string' ? label : { ...label } }
 }
