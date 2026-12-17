@@ -584,3 +584,125 @@ test(
     ),
   30000,
 )
+
+for (const fault of [
+  'size mismatch',
+  'cleanup lookup unavailable',
+  'cleanup storage unavailable',
+]) {
+  test(
+    'failed private export recovers from ' + fault + ' without making bytes downloadable',
+    () =>
+      transfers(
+        async ({ client, services, storage, execute, artifacts, failDeletes }) => {
+          const doc = await services.api.create({ model, locale, data: { name: 'Report' } })
+          const request = {
+            format: 'json',
+            scope: 'selected',
+            ids: [doc.id],
+            fields: ['name'],
+            locale,
+          }
+          const job = await client.queueContentExport(model, request)
+          const repository = services.database.importExportArtifacts
+          const get = repository.get
+          if (fault === 'cleanup lookup unavailable')
+            repository.get = async () => {
+              throw Error('offline')
+            }
+          failDeletes(fault === 'cleanup storage unavailable')
+          try {
+            await execute()
+          } finally {
+            repository.get = get
+            failDeletes(false)
+          }
+          expect(await services.jobs.get(job.id)).toMatchObject({ status: 'failed' })
+          await expect(client.downloadContentTransferJob(job.id)).rejects.toMatchObject({
+            status: 404,
+          })
+          const key = storage.calls.all.find((call) => call.method === 'put').key
+          if (fault === 'size mismatch') {
+            expect(await artifacts()).toEqual([])
+            expect(await storage.adapter.stat(key)).toBeNull()
+          } else {
+            expect(await artifacts()).toEqual([{ storage_key: key, purpose: 'output' }])
+            expect(await storage.adapter.stat(key)).not.toBeNull()
+            expect(await services.importExportBackground.cleanupExpired()).toBe(0)
+            expect(
+              await services.importExportBackground.cleanupExpired(new Date('2099-01-01')),
+            ).toBe(1)
+          }
+          expect(await storage.adapter.stat(key)).toBeNull()
+          expect(await artifacts()).toEqual([])
+          expect(await services.importExportBackground.cleanupExpired(new Date('2099-01-01'))).toBe(
+            0,
+          )
+        },
+        undefined,
+        async (adapter, input) => ({ ...(await assignedKey(adapter, input)), size: 1 }),
+      ),
+    30000,
+  )
+}
+
+test(
+  'a replaced reservation cannot be claimed or removed by a stale uploader',
+  () =>
+    transfers(
+      async ({ client, services, storage, sql, execute, all, artifacts }) => {
+        const repository = services.database.importExportArtifacts
+        const bind = repository.bindStorageKey
+        let claimed
+        repository.bindStorageKey = async (id, staging, key) => {
+          await sql`UPDATE aonida_transfer.cms_transfer_artifact SET id=gen_random_uuid(), storage_key=${key} WHERE id=${id}::uuid`
+          claimed = await bind(id, staging, key)
+          return claimed
+        }
+        try {
+          await expect(
+            client.queueContentImport(model, file(['news,News,news']), config, locale),
+          ).rejects.toMatchObject({ status: 500 })
+        } finally {
+          repository.bindStorageKey = bind
+        }
+        expect(claimed).toBe(false)
+        expect(await execute()).toMatchObject({ claimed: 0 })
+        expect(await all()).toEqual([])
+        const key = storage.calls.all.find((call) => call.method === 'put').key
+        expect(await artifacts()).toEqual([{ storage_key: key, purpose: 'input' }])
+        expect(await storage.adapter.stat(key)).not.toBeNull()
+        expect(await services.importExportBackground.cleanupExpired(new Date('2099-01-01'))).toBe(1)
+        expect(await storage.adapter.stat(key)).toBeNull()
+      },
+      undefined,
+      assignedKey,
+    ),
+  30000,
+)
+
+test('a short private input cannot commit a valid prefix or leave a locked stream', async () => {
+  let body
+  await transfers(
+    async ({ client, services, execute, artifacts, all, sql }) => {
+      const job = await client.queueContentImport(
+        model,
+        file(['news,News,news', 'other,Other,other']),
+        config,
+        locale,
+      )
+      // Isolate the byte-count check from digest verification for legacy jobs.
+      await sql`UPDATE aonida_jobs.cms_job_execution SET input = input - 'inputSha256' WHERE id = ${job.id}::uuid`
+      await execute()
+      expect(await services.jobs.get(job.id)).toMatchObject({ status: 'failed' })
+      expect(body.locked).toBe(false)
+      expect(await all()).toEqual([])
+      expect(await artifacts()).toEqual([])
+    },
+    async (object) => {
+      await object.body.cancel()
+      body = new Blob(['identifier,name,slug\nnews,News,news']).stream()
+      return { ...object, body }
+    },
+  )
+}, 30000)
