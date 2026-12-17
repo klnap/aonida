@@ -176,6 +176,12 @@ describe('PostgreSQL content releases', () => {
         const failure = (await runtime.publicationSchedules.get(denied.id))!
         editorCanPublishEnglish = true
         await expect(runtime.publicationSchedules.retry(denied.id, denied.version, editorId)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+        await expect(runtime.publicationSchedules.retry(denied.id, failure.version, editorId)).rejects.toMatchObject({
+          code: 'INVALID_OPERATION', message: expect.stringContaining('publication:schedule-retry'),
+        })
+        expect(await runtime.publicationSchedules.get(denied.id)).toMatchObject({
+          status: 'failed', version: failure.version, startExecutionId: failure.startExecutionId,
+        })
         const retry = await runtime.publicationSchedules.retry(denied.id, failure.version, ownerId)
         expect(retry.startExecutionId).not.toBe(failure.startExecutionId)
         expect(retry.failure).toBeUndefined()
