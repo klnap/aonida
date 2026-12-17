@@ -89,6 +89,11 @@ function parseCsvTable(input: string, options: { delimiter?: ',' | ';' | '\t'; m
   const source = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input
   const records: string[][] = []; let record: string[] = [], value = '', quoted = false, afterQuote = false
   const pushCell = () => { if (new TextEncoder().encode(value).byteLength > options.maxCellBytes) throw new RangeError('CSV cell exceeds the byte limit.'); record.push(value); value = '' }
+  const pushRecord = () => {
+    if (record.some(cell => cell !== '') || !records.length) records.push(record)
+    if (records.length > options.maxRows + 1) throw new RangeError('CSV row count exceeds the limit.')
+    record = []
+  }
   for (let i = 0; i < source.length; i++) {
     const char = source[i]!
     if (quoted) {
@@ -102,14 +107,12 @@ function parseCsvTable(input: string, options: { delimiter?: ',' | ';' | '\t'; m
     else if (char === '\r' || char === '\n') {
       if (char === '\r' && source[i + 1] === '\n') i++
       pushCell(); afterQuote = false
-      if (record.some(cell => cell !== '') || !records.length) records.push(record)
-      record = []
-      if (records.length > options.maxRows + 1) throw new RangeError('CSV row count exceeds the limit.')
+      pushRecord()
     } else value += char
     if (value.length > options.maxCellBytes) throw new RangeError('CSV cell exceeds the byte limit.')
   }
   if (quoted) throw new TypeError('CSV contains an unterminated quoted value.')
-  if (value.length || record.length || afterQuote) { pushCell(); if (record.some(cell => cell !== '')) records.push(record) }
+  if (value.length || record.length || afterQuote) { pushCell(); pushRecord() }
   if (!records.length) return { headers: [], rows: [] }
   const headers = records[0]!.map(header => header.trim())
   if (headers.length > options.maxColumns || headers.some(header => !header) || new Set(headers).size !== headers.length) throw new TypeError('CSV headers must be non-empty, unique, and within the column limit.')
@@ -153,7 +156,7 @@ async function readWorksheet(sheet: Worksheet, worksheets: readonly string[], li
   const headerIndex = allRows.findIndex(row => row?.some(value => value !== undefined && value !== ''))
   if (headerIndex < 0) return { kind: 'tabular', format: 'xlsx', headers: [], rows: [], worksheets }
   const headerCells = allRows[headerIndex]!
-  const headers = headerCells.map(value => typeof value === 'string' ? value.trim() : value == null ? '' : String(value))
+  const headers = Array.from(headerCells, value => typeof value === 'string' ? value.trim() : value == null ? '' : String(value))
   if (headers.length > maxColumns || headers.some(value => !value) || new Set(headers).size !== headers.length) throw new TypeError('Worksheet headers must be non-empty, unique text values.')
   const rows = allRows.slice(headerIndex + 1).filter(row => row?.some(value => value !== undefined && value !== '' && value !== null)).map((row, i) => {
     if (row.length > headers.length && row.slice(headers.length).some(value => value !== undefined && value !== '' && value !== null)) throw new TypeError(`Worksheet row ${headerIndex + i + 2} has values outside the header columns.`)
