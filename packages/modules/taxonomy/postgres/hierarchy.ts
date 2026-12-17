@@ -83,7 +83,7 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
       return atomic(async tx => {
         const scope = await lockHierarchy(tx, input.model, input.locale)
         if (scope.version !== input.expectedVersion) throw staleVersion(input.model, scope.version)
-        if (scope.mode === input.mode) return { model: input.model, mode: scope.mode, version: scope.version, nodes: await decorateNodes(tx, getModel(input.model), await resolveDisplayLocale(tx, input.locale), 'draft', await readRows(input.model, scope.locale, 'draft', tx)) }
+        if (scope.mode === input.mode) return { model: input.model, mode: scope.mode, version: scope.version, nodes: await decorateNodes(tx, getModel(input.model), await resolveDisplayLocale(tx, input.locale), 'draft', await readRowsFor(tx, input.model, scope.locale, 'draft')) }
         const locales = [...new Set(input.locales)]
         if (input.mode === 'per-locale') {
           if (!locales.length) throw new OperationError('INVALID_LOCALIZATION', 'Register at least one locale before splitting the hierarchy.')
@@ -115,7 +115,7 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
         await tx.execute(sql`INSERT INTO aonida_hierarchy.cms_hierarchy_settings (model, mode, version) VALUES (${input.model}, ${input.mode}, 1)
           ON CONFLICT (model) DO UPDATE SET mode = EXCLUDED.mode, version = cms_hierarchy_settings.version + 1, updated_at = clock_timestamp()`)
         const nextLocale = input.mode === 'global' ? '' : input.locale ?? locales[0]!
-        const nodes = await decorateNodes(tx, getModel(input.model), await resolveDisplayLocale(tx, input.locale), 'draft', await readRows(input.model, nextLocale, 'draft', tx))
+        const nodes = await decorateNodes(tx, getModel(input.model), await resolveDisplayLocale(tx, input.locale), 'draft', await readRowsFor(tx, input.model, nextLocale, 'draft'))
         await validatePostgresPaths(tx, models, input.model, input.mode === 'global' ? undefined : input.locale, 'draft')
         await validateAssignmentsAfterMove(tx, models, input.model, input.mode === 'global' ? undefined : input.locale)
         return { model: input.model, mode: input.mode, version: scope.version + 1, nodes }
