@@ -45,8 +45,9 @@ export async function registerDashboardResources(instance: i18n, installation: s
   const consumerResources = resourceEntries(config.translations, 'Dashboard translations')
   const builtInResources = Object.entries(builtInDashboardTranslations).filter(([language]) => language !== 'en' && supported.includes(language))
   validateDashboardOverrides([...builtInResources, ...consumerResources], moduleResources.map(([, resource]) => resource))
-  // Fast Refresh can keep the initialized i18next instance while replacing its source dictionary.
-  instance.addResourceBundle('en', dashboardNamespace, en, true, true)
+  // Replace only the Dashboard namespace after validating the entire incoming configuration.
+  for (const language of Object.keys(instance.store.data)) instance.removeResourceBundle(language, dashboardNamespace)
+  instance.addResourceBundle('en', dashboardNamespace, structuredClone(en), true, true)
   for (const [language, messages] of [...builtInResources, ...moduleResources, ...consumerResources]) {
     instance.addResourceBundle(language, dashboardNamespace, messages, true, true)
   }
