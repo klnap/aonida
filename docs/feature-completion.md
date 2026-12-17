@@ -12,6 +12,8 @@ The [management and lifecycle batch](architecture/stage-15-3-2/README.md#managem
 
 The [recovery checkpoint](architecture/stage-15-3-2/README.md#recovery-through-the-computation-checks) at `1c9c354` measured 51.54% global lines, 51.57% behavioral lines and 73.79% Dashboard logic across 1,205 tests. Both raw coverage validators passed. The matched comparison gained 982 lines and lost four branches. Critical and core targets remain open.
 
+The [serial integration checkpoint](architecture/stage-15-3-2/README.md#serial-integration-through-pr-37) at `fffe81c` reached 52.02% global lines, 52.04% behavioral lines and 74.08% Dashboard logic with 1,275 integrated tests. The feature freeze and release blockers remain active.
+
 ## Stage 15.3.1 · Behavioral coverage and runtime qualification · partial
 
 [Evidence and gaps](architecture/behavioral-qualification.md) · [Local reproduction](quality-gates.md#stage-1531-local-qualification)

@@ -279,3 +279,41 @@ nine targeted mutations failed the expected assertions across worker ownership,
 drain and retry budgets, transfer persistence, stream cancellation, expiry,
 retry history and terminal publication failure. Initial module-loading failures
 were excluded. The feature freeze and release blockers remain in effect.
+
+## Serial integration through PR #37
+
+At `fffe81c`, the offline gates passed 893 tests. The integrated source run
+passed 1,275 tests in 243 files. Both coverage validators and the raw integer
+counter check passed. The [domain inventory](coverage-consolidated.tsv)
+includes all 670 measured files. No files dropped out since PR #19. The
+three additional browser harness files remain in the denominator.
+
+| Measure | PR #19 | PR #37 | Net hits |
+| --- | ---: | ---: | ---: |
+| global lines | 22,448/45,543 (49.29%) | 23,779/45,715 (52.02%) | +1,331 |
+| global statements | 27,379/59,922 (45.69%) | 29,184/60,134 (48.53%) | +1,805 |
+| global functions | 5,692/13,772 (41.33%) | 6,014/13,819 (43.52%) | +322 |
+| global branches | 28,158/64,414 (43.71%) | 30,699/64,600 (47.52%) | +2,541 |
+| behavior lines | 22,446/45,514 (49.32%) | 23,777/45,686 (52.04%) | +1,331 |
+| core-or-unclassified lines | 15,388/22,423 (68.63%) | 16,241/22,507 (72.16%) | +853 |
+| dashboard-logic lines | 2,174/3,098 (70.17%) | 2,361/3,187 (74.08%) | +187 |
+| dashboard-included lines | 2,271/16,885 (13.45%) | 2,458/16,974 (14.48%) | +187 |
+
+Relative to PR #19, matched locations gained 1,173 lines, 1,587 statements,
+286 functions and 2,288 branches. There were no matched line or function
+losses. Two statements and two branches in release execution lost hits after
+the draft-only guard moved earlier. One conditional branch in the Local API
+also lost a hit. New and removed locations account for the difference between
+matched and net results. The 89-file critical-path proxy reached 7,868/9,662
+lines. Core includes unclassified files. Both targets remain open.
+
+The changed-line inventory against `b5b804bd` reports 284/351. Against
+`38719ef` immediately before PR #27, 87/90 changed executable lines ran.
+The three gaps involved private artifact ownership and compensation. Subsequent
+tests for these paths are outside this measurement.
+
+The integrated fixes cover publication intent and recovery, profile validation,
+query planning, Dashboard cancellation and resource identity, transfer metadata
+authorization, failed key rotation and private storage identity. Key rotation
+compensation still requires database availability. Storage objects whose keys
+were never returned or persisted require reconciliation.
