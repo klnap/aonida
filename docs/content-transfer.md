@@ -60,6 +60,8 @@ The synchronous inspection, validation, import and export routes retain their re
 
 Background input files and generated exports use private storage keys with ownership and retention recorded in PostgreSQL. Jobs re-resolve the initiating editor and check the current scopes before processing. Import cancellation is cooperative between document transactions. Imports with uncertain committed outcomes require reconciliation before a new import and cannot be replayed through Jobs retry. The native Inbox receives completion and failure notifications.
 
+A private storage provider may return a different key from `put()`. PostgreSQL binds that key to the reserved artifact before import registration or export completion. Custom artifact stores paired with such providers must implement `bindStorageKey` with an ownership check and unique storage keys. Providers that retain the requested key need no change. Cleanup uses the recorded key. If a provider writes an object but never returns its key, or the database cannot record the new key, reconcile the provider inventory before removing any untracked object.
+
 Only the initiating editor can retrieve a transfer job or its export. Downloads apply current authorization to the original selection and stream the stored artifact only if its bytes still match the authorized export. The worker prunes completed inputs and expired artifacts. Outputs expire after seven days.
 
 ## Management API

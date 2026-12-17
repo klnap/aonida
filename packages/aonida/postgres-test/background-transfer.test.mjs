@@ -11,12 +11,13 @@ const config = {
 }
 const file = (rows) =>
   new File(['identifier,name,slug\n' + rows.join('\n')], 'categories.csv', { type: 'text/csv' })
-function transfers(run, read = (object) => object) {
+function transfers(run, read = (object) => object, put = (adapter, input) => adapter.put(input)) {
   const storage = fakeStorage('archive')
   let offline = false
   const provider = {
     ...storage.adapter,
     durable: true,
+    put: (input) => put(storage.adapter, input),
     async get(input) {
       const object = await storage.adapter.get(input)
       return object ? read(object) : null
@@ -448,5 +449,138 @@ test(
       expect(await all()).toMatchObject([{ name: 'News' }])
       expect(await artifacts()).toEqual([])
     }),
+  30000,
+)
+
+const assignedKey = (adapter, input) => adapter.put({ ...input, key: 'private/' + input.key })
+
+test(
+  'queued import reads and removes the stable provider key after failed cleanup is retried',
+  () =>
+    transfers(
+      async ({ client, execute, storage, artifacts, all, failDeletes, services }) => {
+        const job = await client.queueContentImport(model, file(['news,News,news']), config, locale)
+        const key = storage.calls.all.find((call) => call.method === 'put').key
+        expect((await artifacts())[0].storage_key).toBe(key)
+        failDeletes(true)
+        expect(await execute()).toMatchObject({ completed: 1 })
+        expect(await all()).toMatchObject([{ name: 'News' }])
+        expect((await client.contentTransferJob(job.id)).result.created).toBe(1)
+        expect(await storage.adapter.stat(key)).not.toBeNull()
+        failDeletes(false)
+        expect(await services.importExportBackground.cleanupExpired()).toBe(1)
+        expect(await storage.adapter.stat(key)).toBeNull()
+        expect(await artifacts()).toEqual([])
+      },
+      undefined,
+      assignedKey,
+    ),
+  30000,
+)
+
+test(
+  'private export uses the provider key for downloads and expiry',
+  () =>
+    transfers(
+      async ({ client, execute, services, storage, artifacts }) => {
+        const doc = await services.api.create({ model, locale, data: { name: 'Stable' } })
+        const job = await client.queueContentExport(model, {
+          format: 'json',
+          scope: 'selected',
+          ids: [doc.id],
+          fields: ['name'],
+          locale,
+        })
+        expect(await execute()).toMatchObject({ completed: 1 })
+        const output = await client.downloadContentTransferJob(job.id)
+        expect(JSON.parse(await output.blob.text()).documents).toMatchObject([
+          { locales: { en: { name: 'Stable' } } },
+        ])
+        const key = storage.calls.all.find((call) => call.method === 'put').key
+        expect((await artifacts())[0].storage_key).toBe(key)
+        expect(await services.importExportBackground.cleanupExpired(new Date('2099-01-01'))).toBe(1)
+        expect(await storage.adapter.stat(key)).toBeNull()
+        await expect(client.downloadContentTransferJob(job.id)).rejects.toMatchObject({
+          status: 404,
+        })
+      },
+      undefined,
+      assignedKey,
+    ),
+  30000,
+)
+
+test(
+  'inconsistent size after key assignment cleans up the provider object before job registration',
+  () =>
+    transfers(
+      async ({ client, storage, artifacts, execute, all }) => {
+        await expect(
+          client.queueContentImport(model, file(['news,News,news']), config, locale),
+        ).rejects.toMatchObject({ status: 500 })
+        const key = storage.calls.all.find((call) => call.method === 'put').key
+        expect(await storage.adapter.stat(key)).toBeNull()
+        expect(await artifacts()).toEqual([])
+        expect(await execute()).toMatchObject({ claimed: 0 })
+        expect(await all()).toEqual([])
+      },
+      undefined,
+      async (adapter, input) => ({ ...(await assignedKey(adapter, input)), size: 1 }),
+    ),
+  30000,
+)
+
+test('a provider returning an occupied key cannot redirect or delete another queued input', async () => {
+  let first
+  await transfers(
+    async ({ client, storage, artifacts, execute, all }) => {
+      const queue = (name) =>
+        client.queueContentImport(model, file([name + ',' + name + ',' + name]), config, locale)
+      await queue('news')
+      const before = await artifacts()
+      await expect(queue('more')).rejects.toMatchObject({ status: 500 })
+      expect(await artifacts()).toEqual(before)
+      expect(await storage.adapter.stat(first.key)).not.toBeNull()
+      expect(await execute()).toMatchObject({ completed: 1 })
+      expect(await all()).toMatchObject([{ name: 'news' }])
+      expect(await execute()).toMatchObject({ claimed: 0 })
+    },
+    undefined,
+    async (adapter, input) => {
+      if (!first) first = await assignedKey(adapter, input)
+      else await input.body.cancel()
+      return first
+    },
+  )
+}, 30000)
+
+test(
+  'lost acknowledgement after provider key binding cleans the committed object without queueing',
+  () =>
+    transfers(
+      async ({ client, services, storage, execute, artifacts }) => {
+        const repository = services.database.importExportArtifacts
+        const bind = repository.bindStorageKey
+        let committed = false
+        repository.bindStorageKey = async (...args) => {
+          committed = await bind(...args)
+          throw Error('lost acknowledgement')
+        }
+        try {
+          await expect(
+            client.queueContentImport(model, file(['news,News,news']), config, locale),
+          ).rejects.toMatchObject({ status: 500 })
+        } finally {
+          repository.bindStorageKey = bind
+        }
+        expect(committed).toBe(true)
+        const key = storage.calls.all.find((call) => call.method === 'put').key
+        expect(await storage.adapter.stat(key)).toBeNull()
+        expect(await artifacts()).toEqual([])
+        expect(await execute()).toMatchObject({ claimed: 0 })
+      },
+      undefined,
+      assignedKey,
+    ),
   30000,
 )
