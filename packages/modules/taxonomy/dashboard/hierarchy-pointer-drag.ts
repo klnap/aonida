@@ -109,7 +109,7 @@ export function useHierarchyPointerDrag({ enabled, tree, nodes, visibleRows, row
     if (preview.style.visibility !== 'visible') preview.style.visibility = 'visible'
   }
 
-  useLayoutEffect(cancel, [cancel, nodes])
+  useLayoutEffect(cancel, [cancel, nodes, visibleRows, enabled, rowSize, indentWidth])
 
   useLayoutEffect(() => {
     const current = session.current
