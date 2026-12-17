@@ -916,11 +916,7 @@ export class DashboardClient {
       request.onerror = () => { finish(); reject(new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.')) }
       request.onabort = () => {
         finish()
-        if (transfer) {
-          void this.#cancelUploadTransfer(transfer).then(cancelled => {
-            reject(cancelled ? new DOMException('The upload was cancelled.', 'AbortError') : new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'The upload may have completed before cancellation. Retry to recover the same asset.'))
-          }, () => reject(new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'Cancellation could not be confirmed. Retry to recover the same asset.')))
-        } else reject(new DOMException('The upload was cancelled.', 'AbortError'))
+        void this.#abortUpload(transfer).catch(reject)
       }
       request.onload = () => {
         finish()
@@ -949,11 +945,7 @@ export class DashboardClient {
       }
       if (signal?.aborted) {
         finish()
-        if (transfer) void this.#cancelUploadTransfer(transfer).then(cancelled => reject(cancelled
-          ? new DOMException('The upload was cancelled.', 'AbortError')
-          : new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'The upload may have completed before cancellation. Retry to recover the same asset.')),
-        () => reject(new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'Cancellation could not be confirmed. Retry to recover the same asset.')))
-        else reject(new DOMException('The upload was cancelled.', 'AbortError'))
+        void this.#abortUpload(transfer).catch(reject)
         return
       }
       signal?.addEventListener('abort', abort, { once: true })
@@ -969,15 +961,7 @@ export class DashboardClient {
       }, body: file, ...(signal ? { signal } : {}) })
     } catch (error) {
       if (signal?.aborted) {
-        if (transfer) {
-          try {
-            if (await this.#cancelUploadTransfer(transfer)) throw new DOMException('The upload was cancelled.', 'AbortError')
-            throw new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'The upload may have completed before cancellation. Retry to recover the same asset.')
-          } catch (cancelError) {
-            if (cancelError instanceof DOMException || cancelError instanceof DashboardRequestError) throw cancelError
-            throw new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'Cancellation could not be confirmed. Retry to recover the same asset.')
-          }
-        }
+        if (transfer) return this.#abortUpload(transfer)
         throw error
       }
       throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.')
@@ -996,6 +980,16 @@ export class DashboardClient {
     if (!isDocumentResult(body)) throw new DashboardRequestError(response.status, 'INVALID_RESPONSE', 'Dashboard API returned an invalid response.')
     onProgress?.(file.size, file.size)
     return body
+  }
+
+  async #abortUpload(transfer?: UploadTransfer): Promise<never> {
+    if (transfer) {
+      let cancelled: boolean
+      try { cancelled = await this.#cancelUploadTransfer(transfer) }
+      catch { throw new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'Cancellation could not be confirmed. Retry to recover the same asset.') }
+      if (!cancelled) throw new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'The upload may have completed before cancellation. Retry to recover the same asset.')
+    }
+    throw new DOMException('The upload was cancelled.', 'AbortError')
   }
 
   async #cancelUploadTransfer(transfer: UploadTransfer): Promise<boolean> {
