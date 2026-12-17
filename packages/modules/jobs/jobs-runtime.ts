@@ -65,7 +65,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     catch { logger({ level: 'warn', component: 'jobs', event: 'notification.failed', jobId: record.id }) }
   }
   const registry = new Map(definitions.map(definition => [definition.name, definition]))
-  const activeExecutions = new Set<Promise<string>>()
+  const activeBatches = new Set<ReturnType<JobsAPI['processBatch']>>()
   const toExecution = (record: StoredJobExecution) => executionResult(record, registry)
   const validate = (name: string, value: unknown) => {
     const definition = registry.get(name)
@@ -101,7 +101,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     succeeded: group.succeeded, failed: group.failed, cancelled: group.cancelled,
     ...(group.kind === 'chain' ? { completedSteps: group.completedSteps, currentStep: group.currentStep } : {}),
   })
-  const processBatch: JobsAPI['processBatch'] = async options => {
+  const runBatch: JobsAPI['processBatch'] = async options => {
     if (signal.aborted || options?.signal?.aborted) return { claimed: 0, completed: 0, failed: 0, leaseLost: 0, schedules: 0 }
     const limit = options?.limit ?? 10, leaseMs = options?.leaseMs ?? 30_000
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Job batch limit must be between 1 and 100.')
@@ -230,9 +230,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
         options?.signal?.removeEventListener('abort', externalAbort)
       }
     })
-    for (const promise of executionPromises) activeExecutions.add(promise)
     const settled = await Promise.allSettled(executionPromises)
-    for (const promise of executionPromises) activeExecutions.delete(promise)
     const outcomes = settled.map(result => {
       if (result.status === 'rejected') throw result.reason
       return result.value
@@ -294,13 +292,19 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     },
     cancelSchedule: id => store().cancelSchedule(id),
     listSchedules: () => store().listSchedules(),
-    processBatch,
+    async processBatch(options) {
+      // Shutdown can begin while the store is still acquiring a lease.
+      const batch = runBatch(options)
+      activeBatches.add(batch)
+      try { return await batch }
+      finally { activeBatches.delete(batch) }
+    },
     async drain(timeoutMs = 5000) {
       if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 30_000) throw new RangeError('Job drain timeout must be between 0 and 30000 milliseconds.')
-      if (!activeExecutions.size || timeoutMs === 0) return
+      if (!activeBatches.size || timeoutMs === 0) return
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
-        await Promise.race([Promise.allSettled([...activeExecutions]), new Promise<void>(resolve => { timer = setTimeout(resolve, timeoutMs) })])
+        await Promise.race([Promise.allSettled([...activeBatches]), new Promise<void>(resolve => { timer = setTimeout(resolve, timeoutMs) })])
       } finally { clearTimeout(timer) }
     },
   }

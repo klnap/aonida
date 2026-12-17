@@ -120,8 +120,9 @@ export function importExportAuthorization(runtime: {
   }
   const transferPermission = `transfer:${mode}` as const
   const deny = () => { throw new OperationError('TRANSFER_ACCESS_DENIED', 'This operation would access content outside the current transfer grant.') }
-  const fields = actorFieldPermissions(actor, modelId, model)
-  const check = (operation: 'read' | 'create' | 'update' | 'write', locale?: string) => {
+  const fields = actorFieldPermissions(actor, modelId, model, runtime.schema.models)
+  const check = (requestedModel: string, operation: 'read' | 'create' | 'update' | 'write', locale?: string) => {
+    if (requestedModel !== modelId) deny()
     const permission = operation === 'read' ? 'documents:read' : 'documents:write'
     const selectedLocale = locale ?? defaultLocale
     if (!authorizeAccess(actor, { permission: transferPermission, model: true, locale: 'query' }, { model: modelId, ...(selectedLocale ? { locale: selectedLocale } : {}) }).allowed ||
@@ -130,13 +131,13 @@ export function importExportAuthorization(runtime: {
   }
   return {
     context,
-    assertModel: input => check(input.operation, input.locale),
+    assertModel: input => check(input.model, input.operation, input.locale),
     async assertDocument(input) {
-      check(input.operation, input.locale)
+      check(input.model, input.operation, input.locale)
       await runtime.api.assertRecordAccess({ ...input, stage: input.stage ?? stage, context })
     },
     assertFields(input) {
-      check(input.operation, input.locale)
+      check(input.model, input.operation, input.locale)
       if (!fields) return
       for (const path of input.fields) {
         const segments = path.split('.')

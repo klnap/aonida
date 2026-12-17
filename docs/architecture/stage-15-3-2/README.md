@@ -195,3 +195,29 @@ HTML media rendering now reuses the already validated poster instead of resolvin
 ### Remaining gaps
 
 The largest net gains include Dashboard logic (+267), API routes (+227), Content (+190), Localization (+59), Taxonomy (+37), Content Transfer (+33), Media (+25) and Auth (+20). The admin API still has 623 uncovered lines, Local API 214, authentication 130, Dashboard client 94 and Media API 48. Follow-up probes identified session revocation on rejected status changes, stale navigation after permission changes, missing saved-view warnings and duplicated query recovery slots. These remain outside this measurement.
+
+### Collection query coverage integrity
+
+The measurements at 1fdf2ef and 9325551 are invalid. The collection query guard in
+`admin-api.ts` had implicit else counts of −2 and −3. Node 26.13.1 reproduces the
+range error without workers, transforms or source maps. In an async function,
+`plain ? undefined : await resolve()` extended the second arm's V8 range through
+the next guard. With four plain denials and one localized success, V8 reported
+one guard entry and four returns. The Istanbul converter subtracts the latter
+from the former. Adding localized requests alone hid the negative count.
+
+Keep the awaited arm first. The same four management security tests exercised
+14 plain and seven localized queries. The guard changed from seven entries
+and [5, 2] to 21 entries and [5, 16], matching the 16 continuations. Both arms
+remain measured. This diagnostic is separate from integrated qualification.
+
+The combined run at `fd897d4` passed 1,163 tests in 230 files. The collection
+guard reported 5 denials and 58 continuations, but the report failed validation
+at the rendition metadata guard in `packages/modules/media/api.ts` with
+`[1, -1]`. Its global percentages are not accepted. The same standalone Node
+reproduction with four image requests and one missing dimension showed that
+the unexecuted audio/video arm extended into the image guard. Reversing the
+ternary still reported seven guard entries for five stored images in the
+four-test PostgreSQL subset. An explicit conditional inspection instead
+reported five entries, one rejection and four successful deliveries. Both
+inspection paths remain instrumented. The tests also verify staged cleanup. No counters or thresholds were edited.

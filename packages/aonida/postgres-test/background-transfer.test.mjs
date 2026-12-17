@@ -217,3 +217,95 @@ test(
     }),
   30000,
 )
+
+test(
+  'unique matching never lets a repeated document ID overwrite an earlier import row',
+  () =>
+    transfers(async ({ client, all }) => {
+      await client.importContentTransfer(
+        model,
+        file(['original,Original,original']),
+        config,
+        locale,
+      )
+      const [original] = await all()
+      const rows = new File(
+        [
+          'id,identifier,name,slug\n' +
+            [original.id, 'first', 'First', 'first'].join(',') +
+            '\n' +
+            [original.id, 'second', 'Second', 'second'].join(','),
+        ],
+        'changes.csv',
+      )
+      const options = { ...config, mode: 'update', idColumn: 'id', matchField: 'identifier' }
+      const preview = await client.validateContentTransfer(model, rows, options, locale)
+      expect(await all()).toEqual([original])
+      const result = await client.importContentTransfer(model, rows, options, locale)
+      expect.soft(preview).toMatchObject({ valid: 1, invalid: 1, updates: 1 })
+      expect.soft(result).toMatchObject({ updated: 1, failed: 1, unknown: 0 })
+      expect(await all()).toMatchObject([{ id: original.id, identifier: 'first', name: 'First' }])
+    }),
+  30000,
+)
+
+test(
+  'upsert matches one existing row, creates a new row and rejects a repeated key',
+  () =>
+    transfers(async ({ client, all, execute }) => {
+      await client.importContentTransfer(model, file(['news,Before,news']), config, locale)
+      const [before] = await all()
+      const input = file(['news,After,news', 'sport,Sport,sport', 'news,Duplicate,other'])
+      const options = { ...config, mode: 'upsert', matchField: 'identifier' }
+      expect(await client.validateContentTransfer(model, input, options, locale)).toMatchObject({
+        valid: 2,
+        invalid: 1,
+        creates: 1,
+        updates: 1,
+      })
+      const job = await client.queueContentImport(model, input, options, locale)
+      expect(await all()).toEqual([before])
+      expect(await execute()).toMatchObject({ completed: 1 })
+      expect(await client.contentTransferJob(job.id)).toMatchObject({
+        result: { created: 1, updated: 1, failed: 1, unknown: 0 },
+      })
+      const docs = await all()
+      expect(docs).toHaveLength(2)
+      expect(docs.find((d) => d.id === before.id)).toMatchObject({ name: 'After', slug: 'news' })
+      expect(docs.find((d) => d.id !== before.id)).toMatchObject({
+        name: 'Sport',
+        identifier: 'sport',
+      })
+    }),
+  30000,
+)
+
+test(
+  'invalid match rules never create records or overwrite an unrelated document',
+  () =>
+    transfers(async ({ client, all }) => {
+      await client.importContentTransfer(model, file(['a,Alpha,a', 'b,Beta,b']), config, locale)
+      const before = await all()
+      const input = new File(
+        ['id,identifier,name,slug\n' + before[0].id + ',' + before[1].identifier + ',Wrong,wrong'],
+        'conflict.csv',
+      )
+      for (const matchField of ['identifier', 'name', 'group.child']) {
+        const options = { ...config, mode: 'upsert', idColumn: 'id', matchField }
+        expect(await client.validateContentTransfer(model, input, options, locale)).toMatchObject({
+          valid: 0,
+          invalid: 1,
+          creates: 0,
+          updates: 0,
+        })
+        expect(await client.importContentTransfer(model, input, options, locale)).toMatchObject({
+          created: 0,
+          updated: 0,
+          failed: 1,
+          unknown: 0,
+        })
+        expect(await all()).toEqual(before)
+      }
+    }),
+  30000,
+)

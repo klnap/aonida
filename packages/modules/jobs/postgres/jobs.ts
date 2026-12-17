@@ -210,6 +210,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
     async complete({ id, owner, result }) {
       return transaction(async tx => {
         const rows = await tx(sql`UPDATE aonida_jobs.cms_job_execution SET status = 'succeeded', result = ${result === null ? null : JSON.stringify(result)}::jsonb,
+          error_code = NULL, error_message = NULL,
           completed_at = clock_timestamp(), lease_owner = NULL, lease_until = NULL, updated_at = clock_timestamp()
           WHERE id = ${id}::uuid AND status = 'running' AND lease_owner = ${owner} AND lease_until > clock_timestamp() RETURNING attempts, group_id`)
         if (!rows[0]) return false

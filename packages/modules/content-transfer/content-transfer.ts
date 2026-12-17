@@ -347,7 +347,7 @@ async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, fi
     try {
       if (item.model !== model.id) throw new TypeError(`This item targets model "${item.model}"; expected "${model.id}".`)
       assertTransferShape(model, item)
-      const localeEntries = model.localization === 'none' ? [] : Object.entries(item.locales ?? (input.locale && item.data ? { [input.locale]: item.data } : {}))
+      const localeEntries = selectedImportLocales(model, item, input.locale)
       if (model.localization !== 'none' && localeEntries.length === 0) throw new TypeError('This document has no locale representation. Select a locale or provide locale values in the transfer file.')
       if (model.localization !== 'none' && input.locales) {
         const allowed = new Set(await input.locales(model))
@@ -380,9 +380,7 @@ async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, fi
       if (input.matchField) {
         await input.authorization.assertFields({ model: model.id, fields: [input.matchField], ...(locale ? { locale } : {}), operation: 'read' })
       }
-      const identityKey = `${input.matchField ?? 'id'}\0${input.matchField ? JSON.stringify(match) : item.id ?? `row:${index}`}`
-      if (identities.has(identityKey)) throw new TypeError('Duplicate document identity or matching value in this transfer file.')
-      identities.add(identityKey)
+      assertDistinctIdentity(identities, item, match)
       let existing = item.id ? await api.findById({ model: model.id, id: item.id, ...(locale ? { locale } : {}), stage: 'draft', ...(context ? { context } : {}) }) : null
       if (item.id && model.localization !== 'none' && !existing) {
         const translations = await api.getTranslations({ model: model.id, id: item.id, stage: 'draft', ...(context ? { context } : {}) })
@@ -428,6 +426,12 @@ function hasRelationshipContent(fields: CompiledModel['fields'], values: Readonl
     if (field.type === 'group' && values[field.name] && typeof values[field.name] === 'object' && !Array.isArray(values[field.name])) return hasRelationshipContent(field.fields ?? [], values[field.name] as Record<string, JsonValue>)
     return false
   })
+}
+
+function selectedImportLocales(model: CompiledModel, item: ImportExportDocument, locale?: string) {
+  if (model.localization === 'none') return []
+  const entries = Object.entries(item.locales ?? {})
+  return locale ? entries.filter(([code]) => code === locale) : entries
 }
 
 function assertTransferShape(model: CompiledModel, item: ImportExportDocument): void {
@@ -811,7 +815,7 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
       const file = source.kind === 'json' ? source.file : tabularToTransfer(model, source.rows, input.mapping ?? suggestTransferMapping(model, source.headers), {
         ...(input.idColumn ? { idColumn: input.idColumn } : {}), ...(input.localeColumn ? { localeColumn: input.localeColumn } : {}), ...(input.locale ? { locale: input.locale } : {}), ...(input.emptyCell ? { emptyCell: input.emptyCell } : {}),
       })
-      return executeImport(api, schema, file, { mode: input.mode, ...(input.matchField ? { match: { field: input.matchField } } : {}), ...(input.locale ? { locale: input.locale } : {}), authorization: input.authorization, ...(options.locales ? { locales: options.locales } : {}), ...(input.context ? { context: input.context } : {}), ...(input.signal ? { signal: input.signal } : {}), ...(input.onProgress ? { onProgress: input.onProgress } : {}) })
+      return executeImport(api, schema, file, { targetModel: model.id, mode: input.mode, ...(input.matchField ? { match: { field: input.matchField } } : {}), ...(input.locale ? { locale: input.locale } : {}), authorization: input.authorization, ...(options.locales ? { locales: options.locales } : {}), ...(input.context ? { context: input.context } : {}), ...(input.signal ? { signal: input.signal } : {}), ...(input.onProgress ? { onProgress: input.onProgress } : {}) })
     },
     async importJson({ text, options: importOptions, limits }) {
       const file = parseImportExportJson(text, limits)
@@ -874,7 +878,7 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
 }
 
 /** Bounded, per-document writes; every write runs through the authoritative Local API. No publish/delete operations occur. */
-export async function executeImport(api: LocalAPI, schema: CompiledSchema, file: ImportExportFile, options: ImportOptions): Promise<ImportResult> {
+export async function executeImport(api: LocalAPI, schema: CompiledSchema, file: ImportExportFile, options: ImportOptions & { readonly targetModel?: string }): Promise<ImportResult> {
   const outcomes: ImportItemResult[] = []; let created = 0, updated = 0, failed = 0, unknown = 0, cancelled = false, stoppedAfterUnknown = false
   const seen = new Set<string>()
   for (let index = 0; index < file.documents.length; index++) {
@@ -882,11 +886,11 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
     if (options.signal?.aborted) { cancelled = true; break }
     let transactionCallbackCompleted = false
     try {
+      if (options.targetModel !== undefined && item.model !== options.targetModel) throw new TypeError(`This item targets model "${item.model}"; expected "${options.targetModel}".`)
       const model = schema.models.find(candidate => candidate.id === item.model)
       if (!model || model.singleton || model.upload) throw new Error('Transfer supports registered non-upload collections only.')
-      const localeEntries = model.localization === 'none' ? [] : Object.entries(item.locales ?? {})
       assertTransferShape(model, item)
-      const selectedLocales = options.locale ? localeEntries.filter(([locale]) => locale === options.locale) : localeEntries
+      const selectedLocales = selectedImportLocales(model, item, options.locale)
       if (model.localization !== 'none' && !selectedLocales.length) throw new Error('Transfer item does not contain the selected registered locale.')
       if (model.localization !== 'none' && options.locales) {
         const allowed = new Set(await options.locales(model))
@@ -898,15 +902,14 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
       for (const values of scoped) assertWritableFields(model.fields, values)
       if (Object.keys(shared).length) assertWritableFields(model.fields, shared)
       const matchingData = combineScopes(model.fields, shared, scoped[0] ?? {})
-      for (const [localeValue, data] of model.localization === 'none' ? [[undefined, item.data ?? {}] as const] : selectedLocales) {
+      const writes = model.localization === 'none' ? [[undefined, item.data ?? {}] as const] : selectedLocales
+      for (const [localeValue, data] of writes) {
         const fields = Object.keys(data)
         await options.authorization.assertFields({ model: item.model, fields, values: data, ...(localeValue ? { locale: localeValue } : {}), operation: 'write' })
       }
       if (Object.keys(shared).length) await options.authorization.assertFields({ model: item.model, fields: Object.keys(shared), values: shared, ...(locale ? { locale } : {}), operation: 'write' })
       const match = options.match ? matchValue(model, item, matchingData, options.match.field) : undefined
-      const duplicateKey = `${item.model}\0${options.match ? `${options.match.field}:${JSON.stringify(match)}` : item.id ?? `row:${index}`}`
-      if (seen.has(duplicateKey)) throw new Error('Duplicate matching identity in transfer input.')
-      seen.add(duplicateKey)
+      assertDistinctIdentity(seen, item, match)
       if (options.match) {
         await options.authorization.assertModel({ model: item.model, ...(locale ? { locale } : {}), operation: 'read' })
         await options.authorization.assertFields({ model: item.model, fields: [options.match.field], ...(locale ? { locale } : {}), operation: 'read' })
@@ -951,9 +954,9 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
           const saved = await tx.update({ model: item.model, id: current.id, scope: 'shared', data: shared, ...(version === undefined ? {} : { expectedVersion: version }), mode: 'draft', ...(options.context ? { context: options.context } : {}) })
           version = saved.version
         }
-        for (const [nextLocale, nextData] of selectedLocales) {
-          const variant = await tx.findById({ model: item.model, id: current.id, ...(nextLocale ? { locale: nextLocale } : {}), stage: 'draft', ...(options.context ? { context: options.context } : {}) })
-          if (variant) {
+        for (const [nextLocale, nextData] of writes) {
+          const variant = nextLocale !== undefined && await tx.findById({ model: item.model, id: current.id, locale: nextLocale, stage: 'draft', ...(options.context ? { context: options.context } : {}) })
+          if (variant || nextLocale === undefined) {
             const saved = await tx.update({ model: item.model, id: current.id, ...(nextLocale ? { locale: nextLocale, scope: 'localized' as const } : {}), data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), mode: 'draft', ...(options.context ? { context: options.context } : {}) })
             version = saved.version
           } else {
@@ -1017,6 +1020,14 @@ export function exportContent(model: CompiledModel, documents: readonly LocalDoc
   return { format: 'aonida-content', version: 1, documents: [...grouped].map(([id, entry]) => model.localization === 'none'
     ? { model: model.id, id, state: options.state ?? 'draft', data: entry.locales[''] ?? {} }
     : { model: model.id, id, state: options.state ?? 'draft', ...(model.localization === 'field' ? { shared: entry.shared } : {}), ...(Object.keys(entry.locales).length ? { locales: entry.locales } : {}) }) }
+}
+
+function assertDistinctIdentity(seen: Set<string>, item: ImportExportDocument, match: JsonValue | undefined): void {
+  const keys: string[] = []
+  if (item.id) keys.push(JSON.stringify([item.model, 'id', item.id]))
+  if (match !== undefined) keys.push(JSON.stringify([item.model, 'match', match]))
+  if (keys.some(key => seen.has(key))) throw new TypeError('Duplicate document identity or matching value in this transfer file.')
+  for (const key of keys) seen.add(key)
 }
 
 function matchValue(model: CompiledModel, item: ImportExportDocument, data: Readonly<Record<string, JsonValue>>, path: string): JsonValue {
