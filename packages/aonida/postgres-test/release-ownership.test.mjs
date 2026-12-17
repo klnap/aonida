@@ -171,3 +171,59 @@ test(
     }),
   60000,
 )
+
+test(
+  'failed release commits roll back publication and expose no database details in history',
+  () =>
+    scenario(async ({ dashboard, services, sql }) => {
+      const client = await dashboard()
+      const { release, document } = await scheduledRelease(client)
+      await sql.unsafe(`CREATE FUNCTION reject_release_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ IF NEW.status='completed' THEN RAISE EXCEPTION 'private-database-detail'; END IF;
+ RETURN NEW;
+ END $$;
+ CREATE TRIGGER reject_release_commit BEFORE UPDATE ON aonida_publication.cms_content_release FOR EACH ROW EXECUTE FUNCTION reject_release_commit()`)
+      await sql`UPDATE aonida_publication.cms_content_release SET scheduled_at=clock_timestamp() WHERE id=${release.id}`
+      await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${release.executionId}`
+      await services.jobs.processBatch({ limit: 10 })
+      const failed = await client.getContentRelease(release.id)
+      expect(failed).toMatchObject({
+        status: 'failed',
+        history: [{ status: 'failed' }],
+        execution: { status: 'failed' },
+      })
+      expect(
+        await services.api.findById({
+          model: 'categories',
+          id: document.id,
+          locale: 'en',
+          stage: 'published',
+        }),
+      ).toBeNull()
+      expect(JSON.stringify(failed)).not.toContain('private-database-detail')
+      expect(JSON.stringify(await client.listContentReleases({ status: 'failed' }))).not.toContain(
+        'private-database-detail',
+      )
+      await sql.unsafe(
+        'DROP TRIGGER reject_release_commit ON aonida_publication.cms_content_release',
+      )
+      const retried = await client.retryContentRelease(release.id, failed.version)
+      expect(retried).toMatchObject({
+        status: 'completed',
+        history: [{ status: 'failed' }, { status: 'succeeded' }],
+      })
+      expect(retried.failure).toBeUndefined()
+      expect(
+        (
+          await services.api.findById({
+            model: 'categories',
+            id: document.id,
+            locale: 'en',
+            stage: 'published',
+          })
+        ).name,
+      ).toBe('Embargo')
+    }),
+  60000,
+)
