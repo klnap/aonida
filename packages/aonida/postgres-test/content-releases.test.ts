@@ -28,7 +28,7 @@ describe('PostgreSQL content releases', () => {
       ] }], database: postgres({ url, maxConnections: 4 }) })
       try {
         expect((await runtime.project.get()).locales.map(locale => locale.code)).toContain('pl')
-        const editorRole = await runtime.accessManagement.createRole({ name: 'Release publisher', permissions: ['publication:publish', 'publication:schedule', 'model.categories:publish'], actorId: ownerId })
+        const editorRole = await runtime.accessManagement.createRole({ name: 'Release publisher', permissions: ['publication:publish', 'publication:schedule', 'publication:schedule-manage', 'model.categories:publish'], actorId: ownerId })
         await runtime.accessManagement.assignRoles({ userId: editorId, roleIds: [editorRole.id], actorId: ownerId })
         const first = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'First', identifier: 'one' } })
         if (first.version === undefined) throw new Error('Expected a version for the first publishing document.')
@@ -151,10 +151,12 @@ describe('PostgreSQL content releases', () => {
         expect((await sql`SELECT count(*)::int AS count FROM aonida_publication.cms_publication_schedule`)[0]?.count).toBe(schedulesBeforeFailedEnqueue!.count)
         expect((await sql`SELECT count(*)::int AS count FROM aonida_jobs.cms_job_execution WHERE job_name = 'cms.publication.execute'`)[0]?.count).toBe(publicationJobsBeforeFailedEnqueue!.count)
         const permitted = await schedule('scoped-schedule')
+        await expect(runtime.publicationSchedules.update(permitted.id, { expectedVersion: permitted.version, endsAt: new Date(Date.now() + 60_000).toISOString() }, editorId)).rejects.toMatchObject({ code: 'INVALID_OPERATION', message: expect.stringContaining('publication:schedule-unpublish') })
+        expect(await runtime.publicationSchedules.get(permitted.id)).toMatchObject({ version: permitted.version, startExecutionId: permitted.startExecutionId })
         const [jobsBeforeFailedReschedule] = await sql`SELECT count(*)::int AS count FROM aonida_jobs.cms_job_execution WHERE job_name = 'cms.publication.execute'`
         await sql.unsafe(`CREATE FUNCTION fail_publication_schedule_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture schedule update failure'; END $$`)
         await sql.unsafe('CREATE TRIGGER fail_publication_schedule_update BEFORE UPDATE ON aonida_publication.cms_publication_schedule FOR EACH ROW EXECUTE FUNCTION fail_publication_schedule_update()')
-        await expect(runtime.publicationSchedules.update(permitted.id, { expectedVersion: permitted.version, startsAt: new Date(Date.now() + 60_000).toISOString() }, editorId)).rejects.toThrow()
+        await expect(runtime.publicationSchedules.update(permitted.id, { expectedVersion: permitted.version, startsAt: new Date(Date.now() + 60_000).toISOString() }, editorId)).rejects.toMatchObject({ code: 'DATABASE_TRANSACTION_ERROR', message: expect.stringContaining('P0001') })
         await sql.unsafe('DROP TRIGGER fail_publication_schedule_update ON aonida_publication.cms_publication_schedule')
         await sql.unsafe('DROP FUNCTION fail_publication_schedule_update()')
         expect(await runtime.publicationSchedules.get(permitted.id)).toMatchObject({ status: 'scheduled', version: permitted.version, startsAt: permitted.startsAt })
@@ -170,6 +172,22 @@ describe('PostgreSQL content releases', () => {
         await runtime.jobs.processBatch({ limit: 10 })
         expect(await runtime.publicationSchedules.get(denied.id)).toMatchObject({ status: 'failed', failure: { code: 'RECORD_ACCESS_DENIED' } })
         expect(await runtime.api.findById({ model: 'categories', id: denied.documentId, locale: 'en', stage: 'published' })).toBeNull()
+
+        const failure = (await runtime.publicationSchedules.get(denied.id))!
+        editorCanPublishEnglish = true
+        await expect(runtime.publicationSchedules.retry(denied.id, denied.version, editorId)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+        await expect(runtime.publicationSchedules.retry(denied.id, failure.version, editorId)).rejects.toMatchObject({
+          code: 'INVALID_OPERATION', message: expect.stringContaining('publication:schedule-retry'),
+        })
+        expect(await runtime.publicationSchedules.get(denied.id)).toMatchObject({
+          status: 'failed', version: failure.version, startExecutionId: failure.startExecutionId,
+        })
+        const retry = await runtime.publicationSchedules.retry(denied.id, failure.version, ownerId)
+        expect(retry.startExecutionId).not.toBe(failure.startExecutionId)
+        expect(retry.failure).toBeUndefined()
+        await runtime.jobs.processBatch({ limit: 10 })
+        expect(await runtime.publicationSchedules.get(denied.id)).toMatchObject({ status: 'completed', lastExecutionId: retry.startExecutionId })
+        expect(await runtime.api.findById({ model: 'categories', id: denied.documentId, locale: 'en', stage: 'published' })).toMatchObject({ name: 'revoked-record-schedule' })
 
         const permissionDocument = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'Permission check', identifier: 'permission-check' } })
         const permissionRelease = await runtime.contentReleases.create({ name: 'Revoked publisher', entries: [{

@@ -29,6 +29,27 @@ describe('content transfer formats', () => {
     expect(serializeImportExportCsv(['value'], [{ value: '=1+1' }], { spreadsheetSafe: true })).toBe("value\r\n'=1+1\r\n")
   })
 
+  test('enforces the same CSV record budget with or without a terminal line break', async () => {
+    const source = 'title,body\r\nOne,"multiple\nlines"\r\n\r\nTwo,"last"'
+    const transfer = createImportExportAPI({} as never, { models: [] } as never)
+    for (const ending of ['\r\n', '\n', '\r', '']) {
+      const text = source + ending
+      expect(parseImportExportCsv(text, { maxRows: 2 })).toEqual([
+        { title: 'One', body: 'multiple\nlines' }, { title: 'Two', body: 'last' },
+      ])
+      expect(() => parseImportExportCsv(text, { maxRows: 1 })).toThrow(/row count/)
+      await expect(transfer.inspect({
+        filename: 'articles.csv', bytes: new TextEncoder().encode(text), limits: { maxDocuments: 1 },
+      })).rejects.toThrow(/row count/)
+    }
+  })
+
+  test('rejects a missing middle worksheet header even without data rows', async () => {
+    const transfer = createImportExportAPI({} as never, { models: [] } as never)
+    const bytes = await writeXlsx({ sheets: [{ name: 'Data', rows: [['name', null, 'amount']] }] })
+    await expect(transfer.inspect({ bytes, filename: 'sparse.xlsx' })).rejects.toThrow(/headers/)
+  })
+
   test('inspects XLSX worksheet values without rounding exact numbers', async () => {
     const bytes = await writeXlsx({ sheets: [{ name: 'Data', rows: [
       ['title', 'exact', 'active'],

@@ -349,7 +349,7 @@ export class DashboardClient {
   }
   updateAccessTeam(id: string, input: { name: string; description: string; expectedVersion: number }): Promise<AccessTeam> {
     return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}`, 'PUT', input,
-      (value): value is { contractVersion: 1; team: AccessTeam } => isRecord(value) && value.contractVersion === 1 && isAccessTeam(value.team)).then(result => result.team)
+      (value): value is { contractVersion: 1; team: AccessTeam } => isRecord(value) && value.contractVersion === 1 && isAccessTeam(value.team) && value.team.id === id).then(result => result.team)
   }
   deleteAccessTeam(id: string): Promise<void> {
     return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}`, 'DELETE', {},
@@ -406,7 +406,7 @@ export class DashboardClient {
   }
   updateAccessRole(id: string, input: { name: string; description: string; permissions: readonly string[]; expectedVersion: number }): Promise<AccessRole> {
     return this.#mutation(`/management/v1/access/roles/${encodeURIComponent(id)}`, 'PUT', input,
-      (value): value is { contractVersion: 1; role: AccessRole } => isRecord(value) && value.contractVersion === 1 && isAccessRole(value.role)).then(result => result.role)
+      (value): value is { contractVersion: 1; role: AccessRole } => isRecord(value) && value.contractVersion === 1 && isAccessRole(value.role) && value.role.id === id).then(result => result.role)
   }
   deleteAccessRole(id: string): Promise<unknown> {
     return this.#mutation(`/management/v1/access/roles/${encodeURIComponent(id)}`, 'DELETE', {},
@@ -426,11 +426,11 @@ export class DashboardClient {
   }
   setUserStatus(userId: string, expectedVersion: number, status: 'active' | 'inactive'): Promise<AccessUser> {
     return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/status`, 'PUT', { expectedVersion, status },
-      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user)).then(result => result.user)
+      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user) && value.user.userId === userId).then(result => result.user)
   }
   updateAccessUser(userId: string, input: { expectedVersion: number; firstName: string; lastName: string; profile: Readonly<Record<string, unknown>> }): Promise<AccessUser> {
     return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}`, 'PUT', input,
-      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user)).then(result => result.user)
+      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user) && value.user.userId === userId).then(result => result.user)
   }
   listAccessInvitations(status: AccessInvitation['status'] = 'pending', signal?: AbortSignal): Promise<AccessInvitationList> {
     const params = new URLSearchParams({ status, page: '1', limit: '100' })
@@ -1455,9 +1455,10 @@ function isDashboardField(value: unknown): boolean {
       (block.summary === undefined || Array.isArray(block.summary) && block.summary.every(isString)) && Array.isArray(block.fields) && block.fields.every(isDashboardField)))
 }
 function isDashboardFieldAdmin(value: unknown, fieldType: string): boolean {
-  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section', 'currency', 'readOnly', 'hidden'].includes(key)) ||
+  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section', 'currency', 'readOnly', 'hidden', 'translate'].includes(key)) ||
     value.order !== undefined && (!isNumber(value.order) || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000) ||
     value.currency !== undefined && (fieldType !== 'number' || !isString(value.currency) || !/^[A-Za-z]{3}$/.test(value.currency)) ||
+    value.translate !== undefined && typeof value.translate !== 'boolean' ||
     value.readOnly !== undefined && typeof value.readOnly !== 'boolean' || value.hidden !== undefined && typeof value.hidden !== 'boolean' ||
     value.conditionDescription !== undefined && !isString(value.conditionDescription)) return false
   if (value.section !== undefined && (!isRecord(value.section) || Object.keys(value.section).some(key => !['id', 'label', 'description', 'dashboardText'].includes(key)) ||

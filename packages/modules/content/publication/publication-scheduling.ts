@@ -335,12 +335,13 @@ export function createPublicationScheduling(options: {
       await checkEditor(record, actorId, 'manage')
       if (record.createdBy === actorId) {
         await requirePermission(actorId, record.action, record.model)
-        if (record.endsAt) await requirePermission(actorId, 'unpublish', record.model)
+        if (record.endsAt || input.endsAt) await requirePermission(actorId, 'unpublish', record.model)
       }
       if (input.startsAt === undefined && input.endsAt === undefined) throw new OperationError('INVALID_OPERATION', 'Change the publication or window end time.')
       if (record.status === 'active' && input.startsAt !== undefined) throw new OperationError('INVALID_OPERATION', 'An active publication window can only have its unpublication time changed.')
       const startsAt = input.startsAt ? validateTime(input.startsAt, record.timeZone, 'startsAt') : record.startsAt
       const endsAt = input.endsAt === null ? undefined : input.endsAt ? validateTime(input.endsAt, record.timeZone, 'endsAt') : record.endsAt
+      if (endsAt && record.action !== 'publish') throw new OperationError('INVALID_OPERATION', 'Only a publication can start a publication window.')
       if (record.status === 'scheduled' && Date.parse(startsAt) <= Date.now() || record.status === 'active' && endsAt && Date.parse(endsAt) <= Date.now() || endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) throw new OperationError('INVALID_OPERATION', 'Updated times must remain in the future and a window end must follow its start.')
       const generation = record.generation + 1
       const updated = await options.api.transaction(async (_transaction, database) => {

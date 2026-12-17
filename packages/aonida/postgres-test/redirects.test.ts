@@ -6,6 +6,38 @@ import { DEFAULT_REDIRECT_SCOPE_ID, redirectsSchemaStatements, redirectsScopeUpg
 import { withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 describe('PostgreSQL Redirects persistence', () => {
+  test('a peer committing after the scope read wins over a stale conditional write', async () => {
+    await withDatabase(async (url, raw) => {
+      for (const statement of redirectsSchemaStatements) await raw.unsafe(statement)
+      const orm = await createOrm({ url, maxConnections: 4 })
+      try {
+        const root = databaseOf(orm.em.fork())
+        const peer = postgresRedirects(databaseOf(orm.em.fork()))
+        const original = await peer.createScope({ key: 'library', name: 'Books' })
+        const api = createRedirectAPI({
+          transaction: callback => root.transaction(tx => {
+            const store = postgresRedirects(tx)
+            return callback({ redirects: {
+              ...store,
+              async findScopeById(id) {
+                const snapshot = await store.findScopeById(id)
+                // Interleave a real second connection between the read and the guarded UPDATE.
+                await peer.updateScope(id, { name: 'Peer' }, original.updatedAt)
+                return snapshot
+              },
+            } })
+          }),
+        }, true)!
+        await expect(api.scopes.update(original.id, {
+          name: 'Stale', expectedUpdatedAt: original.updatedAt,
+        })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+        const saved = await peer.findScopeById(original.id)
+        expect(saved?.name).toBe('Peer')
+        expect(saved?.updatedAt).not.toBe(original.updatedAt)
+      } finally { await orm.close(true) }
+    })
+  })
+
   test('enforces source uniqueness and serializes opposing graph writes in real transactions', async () => {
     await withDatabase(async (url, raw) => {
       for (const statement of redirectsSchemaStatements) await raw.unsafe(statement)

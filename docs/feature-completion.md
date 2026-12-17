@@ -8,6 +8,8 @@ PR #16 raised global lines from 33.63% to 40.04% and behavioral lines from 33.65
 
 The [operations batch](architecture/stage-15-3-2/README.md#operations-and-validation-after-pr-17) reached 47.42% global, 47.45% behavioral and 61.74% Dashboard logic coverage. The 973-test run added 1,254 matched lines with no matched losses. All 61 changed executable lines ran. Corrections cover scoped writes, transfer integrity, cancellation, related computed values, dates and dynamic choices. [Domain counts](architecture/stage-15-3-2/coverage-operations.tsv).
 
+The [management and lifecycle batch](architecture/stage-15-3-2/README.md#management-and-lifecycle-after-pr-18) measured 49.29% global lines, 49.32% behavioral lines and 70.17% Dashboard logic across 1,058 tests. It protects generated data, publication windows, translation exclusions, bulk access changes, nested transfers and browser recovery. [Domain counts](architecture/stage-15-3-2/coverage-management.tsv).
+
 ## Stage 15.3.1 · Behavioral coverage and runtime qualification · partial
 
 [Evidence and gaps](architecture/behavioral-qualification.md) · [Local reproduction](quality-gates.md#stage-1531-local-qualification)

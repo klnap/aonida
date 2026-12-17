@@ -332,9 +332,10 @@ function plan(field: CompiledField, source: unknown, target: unknown, operation:
 
 /** Copies the source structure, identities and non-text values, and registers every translatable string. */
 function build(field: CompiledField, value: JsonValue, operation: Operation, assign: (value: JsonValue) => void): void {
+  if (excluded(field)) { assign(structuredClone(value)); return }
   if (value === null || value === undefined) { assign(value); return }
   if (field.type === 'text' || field.type === 'textarea' || field.dataType === 'string' && field.admin?.translate === true) {
-    if (typeof value !== 'string' || excluded(field) || !hasText(value)) { assign(value); return }
+    if (typeof value !== 'string' || !hasText(value)) { assign(value); return }
     const lead = /^\s*/.exec(value)![0]
     const trail = /\s*$/.exec(value.slice(lead.length))![0]
     register(operation, value.trim(), undefined, text => assign(`${lead}${text}${trail}`))
@@ -407,7 +408,7 @@ function protectPlaceholders(text: string, unitIndex: number): { text: string; r
     restore(translated) {
       for (const { value, token } of tokens) {
         if (translated.split(token).length - 1 !== 1) throw new OperationError('TRANSLATION_FAILED', 'The translation provider changed a protected placeholder. Nothing was applied.')
-        translated = translated.replace(token, value)
+        translated = translated.replace(token, () => value)
       }
       return translated
     },
