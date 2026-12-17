@@ -577,6 +577,10 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
         localValues.add(option.value)
       }
     }
+    if ((field.type === 'multiSelect' || field.type === 'checkboxGroup') && field.defaultValue != null &&
+        (!Array.isArray(field.defaultValue) || new Set(field.defaultValue).size !== field.defaultValue.length)) {
+      fail('INVALID_FIELD', `Default choices at "${path}.${field.name}" must be a list of unique values.`)
+    }
     if (typeof field.defaultValue === 'string' && !optionValues.has(field.defaultValue)) fail('INVALID_FIELD', `Default value is not a choice option at "${path}.${field.name}".`)
     if (Array.isArray(field.defaultValue) && field.defaultValue.some(value => typeof value !== 'string' || !optionValues.has(value))) fail('INVALID_FIELD', `Default value contains an unavailable choice at "${path}.${field.name}".`)
     if (Array.isArray(field.defaultValue) && ('minSelections' in field && field.minSelections !== undefined && field.defaultValue.length < field.minSelections || 'maxSelections' in field && field.maxSelections !== undefined && field.defaultValue.length > field.maxSelections)) fail('INVALID_FIELD', `Default selection count is outside the configured limits at "${path}.${field.name}".`)
