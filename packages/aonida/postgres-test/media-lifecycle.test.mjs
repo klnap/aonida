@@ -579,3 +579,63 @@ test(
     }),
   30000,
 )
+
+test(
+  'Management raw uploads enforce kind constraints and conditional metadata updates preserve the file',
+  () =>
+    library(async ({ host, credentials, storage, media, options }) => {
+      const { origin, fetch } = await session(host, credentials)
+      const base = origin + '/api/admin/management/v1/media/asset/'
+      const upload = (query) =>
+        fetch(base + 'upload?' + query, {
+          method: 'POST',
+          headers: { 'content-type': 'image/png' },
+          body: bytes,
+        })
+      for (const query of ['kind=image', 'filename=a.png&kind=bad', 'filename=a.png&kinds=video']) {
+        const res = await upload(query)
+        expect(res.status, await res.text()).toBe(400)
+      }
+      expect(storage.calls.all.filter((c) => c.method === 'put')).toHaveLength(0)
+      const res = await upload('filename=original.png&kind=image')
+      const created = await res.json()
+      expect(res.status, JSON.stringify(created.error)).toBe(201)
+      expect(created.file).toMatchObject({ filename: 'original.png', width: 1, height: 1 })
+      const url = base + created.id
+      const read = async () =>
+        (
+          await (
+            await fetch(origin + '/api/admin/management/v1/models/asset/documents/' + created.id)
+          ).json()
+        ).document
+      const original = await read()
+      const write = (expectedUpdatedAt, title) =>
+        fetch(url + '/metadata', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ expectedUpdatedAt, data: { title } }),
+        })
+      const updated = await write(original.updatedAt, 'First')
+      expect(updated.status, await updated.clone().text()).toBe(200)
+      const saved = await updated.json()
+      expect((await write(original.updatedAt, 'Stale')).status).toBe(409)
+      expect((await write('bad', 'Invalid')).status).toBe(400)
+      expect(await read()).toMatchObject({ updatedAt: saved.updatedAt, title: 'First' })
+      expect(Buffer.from(await (await fetch(url + '/file')).arrayBuffer())).toEqual(bytes)
+      const remove = () =>
+        fetch(url, {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        })
+      const blocked = await remove()
+      expect(blocked.status).toBe(409)
+      expect(await read()).toMatchObject({ title: 'First' })
+      expect(await blocked.json()).toMatchObject({ error: { code: 'RELATIONSHIP_CONFLICT' } })
+      await media.reconcile({}, options)
+      expect((await remove()).status).toBe(200)
+      expect((await fetch(url + '/metadata')).status).toBe(404)
+      expect(await read()).toBeUndefined()
+    }),
+  30000,
+)
