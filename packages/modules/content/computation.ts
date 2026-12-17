@@ -165,6 +165,7 @@ function inspectExpression(
       const source = relationship ? targetField : relation.type === 'primitiveList'
         ? ({ ...relation, dataType: relation.itemType ?? 'string' } as CompiledField)
         : value.field ? findFieldPath(relation.fields ?? [], value.field) : undefined
+      if (value.field !== undefined && !source) invalid(`Aggregate at "${model.id}.${owner.path}" references an unknown field "${value.field}".`)
       if (operation !== 'count' && !value.field && relation.type !== 'primitiveList') invalid(`Aggregate ${String(operation)} at "${model.id}.${owner.path}" requires a field.`)
       if (relationship && value.field && (!targetField || !isComputationScalar(targetField))) invalid(`Relationship aggregate at "${model.id}.${owner.path}" requires a scalar target field.`)
       if (operation !== 'count' && (!source || source.type !== 'money' && !isComputationScalar(source))) invalid(`Aggregate at "${model.id}.${owner.path}" requires a scalar source.`)

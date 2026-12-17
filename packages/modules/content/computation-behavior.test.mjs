@@ -409,3 +409,35 @@ test('visibility checks and field lookups share a per-evaluation relationship re
   })
   expect(reads).toBe(1000)
 })
+
+test('row counts distinguish absent cell values from invalid aggregate paths', async () => {
+  const rows = field('items', 'array', { fields: [field('sku', 'string')] })
+  const count = (name, path) =>
+    computed(name, 'number', {
+      op: 'aggregate',
+      relation: 'items',
+      operation: 'count',
+      ...(path === undefined ? {} : { field: path }),
+    })
+  const run = prepare([rows, count('total'), count('identified', 'sku')])
+  expect(await run({ items: [{}, { sku: 'abc' }, { sku: null }] })).toMatchObject({
+    total: 3,
+    identified: 1,
+  })
+  for (const path of ['missing', 'sku.invalid', '']) {
+    expect.soft(() => prepare([rows, count('identified', path)])).toThrow(/aggregate/i)
+  }
+})
+
+test('relationship counts reject an empty target field instead of counting records', () => {
+  const members = field('members', 'relationship', { relationTo: 'people', hasMany: true })
+  const count = computed('count', 'number', {
+    op: 'aggregate',
+    relation: 'members',
+    operation: 'count',
+    field: '',
+  })
+  expect(() =>
+    prepare([members, count], [{ id: 'people', fields: [field('name', 'string')] }]),
+  ).toThrow(/aggregate/i)
+})
