@@ -94,3 +94,98 @@ test(
     }),
   30000,
 )
+
+test(
+  'locale lookups normalize registered codes and never resolve unknown codes to the default',
+  () =>
+    scenario(async ({ request }) => {
+      const locale = { code: 'fr-CA', label: 'French', direction: 'ltr' }
+      await request('locales', 'POST', locale, 201)
+      expect((await request('locales/fr-ca')).locale).toEqual(locale)
+      await request('locales/fr', 'GET', undefined, 404)
+      await request('locales/invalid_code', 'GET', undefined, 400)
+      await request('locales/fr-CA', 'DELETE')
+      await request('locales/fr-ca', 'GET', undefined, 404)
+    }),
+  30000,
+)
+
+test(
+  'Management and Dashboard agree on translated drafts, conflicts and deletion retries',
+  () =>
+    scenario(async ({ request, services: { api } }) => {
+      const model = 'categories'
+      const { id, version } = await api.create({
+        model,
+        locale: 'en',
+        data: { name: 'First', identifier: 'first', slug: 'first' },
+      })
+      const identity = { model, id }
+      const variants = 'models/categories/documents/' + id + '/locales'
+      const summaries = '/api/admin/models/categories/documents/' + id + '/translations'
+      const languages = async () =>
+        (await request(summaries)).translations.map((item) => item.locale).sort()
+      expect(await languages()).toEqual(['en'])
+      await request(summaries + '?stage=published', 'GET', undefined, 404)
+      const input = {
+        locale: 'pl',
+        expectedVersion: version,
+        data: { name: 'Pierwszy', slug: 'pierwszy' },
+      }
+      await request(variants, 'POST', { ...input, locale: 'fr' }, 400)
+      expect(await languages()).toEqual(['en'])
+      const { result } = await request(variants, 'POST', input, 201)
+      expect(result).toMatchObject({ model, id, locale: 'pl', version: version + 1 })
+      const localized = { ...identity, locale: 'pl' }
+      expect(await api.findById(localized)).toMatchObject({ ...input.data, identifier: 'first' })
+      expect(await languages()).toEqual(['en', 'pl'])
+      await request(variants, 'POST', input, 409)
+      await request(variants + '/pl', 'DELETE', { expectedVersion: version }, 409)
+      expect(await languages()).toEqual(['en', 'pl'])
+      const remove = (expectedVersion) => request(variants + '/pl', 'DELETE', { expectedVersion })
+      expect(await remove(result.version)).toMatchObject({
+        ...identity,
+        locale: 'pl',
+        deleted: true,
+      })
+      expect(await languages()).toEqual(['en'])
+      expect(await api.findById(localized)).toBeNull()
+      const remaining = await api.findById({ ...identity, locale: 'en' })
+      expect(remaining).toMatchObject({ name: 'First', version: version + 2 })
+      expect((await remove(remaining.version)).deleted).toBe(false)
+      expect(await api.findById({ ...identity, locale: 'en' })).toEqual(remaining)
+    }),
+  60000,
+)
+
+test(
+  'published translations reject deletion until explicitly unpublished',
+  () =>
+    scenario(async ({ request, services: { api } }) => {
+      const model = 'categories',
+        locale = 'en'
+      const draft = await api.create({
+        model,
+        locale,
+        data: { name: 'First', identifier: 'first', slug: 'first' },
+      })
+      const identity = { model, locale, id: draft.id }
+      const live = await api.publish({
+        ...identity,
+        expectedVersion: draft.version,
+        confirmShared: true,
+      })
+      const path = 'models/categories/documents/' + draft.id + '/locales/en'
+      const response = await request(path, 'DELETE', { expectedVersion: live.version }, 409)
+      expect(response.error.code).toBe('RELATIONSHIP_CONFLICT')
+      expect(await api.findById({ ...identity, stage: 'published' })).toMatchObject({
+        name: 'First',
+      })
+      expect((await api.findById(identity)).version).toBe(live.version)
+      await api.unpublish({ ...identity, expectedVersion: live.version })
+      const { version } = await api.findById(identity)
+      expect((await request(path, 'DELETE', { expectedVersion: version })).deleted).toBe(true)
+      expect(await api.findById(identity)).toBeNull()
+    }),
+  60000,
+)

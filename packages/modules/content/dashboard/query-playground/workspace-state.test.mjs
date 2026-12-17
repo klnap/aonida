@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vite-plus/test'
+import { createSession } from './session.js'
 import { createWorkspace } from './workspace-state.js'
 afterEach(() => vi.unstubAllGlobals())
 
@@ -141,4 +142,35 @@ test('recovery normalizes draft identities and bounds cursor positions without c
     expandedGroups: ['articles'],
     responseWrap: undefined,
   })
+})
+
+test('disposing during lock acquisition flushes only to a claimed replacement slot', async () => {
+  const { rows } = storage()
+  const inherited = crypto.randomUUID()
+  const original = 'desk:' + inherited
+  const owner = createWorkspace(original)
+  expect(await owner.save(draft('owner'))).toBe(true)
+  const pending = Promise.withResolvers()
+  const released = Promise.withResolvers()
+  const keys = new Map([['tbd-query-tab:desk', inherited]])
+  vi.stubGlobal('sessionStorage', { getItem: key => keys.get(key), setItem: (key, id) => keys.set(key, id) })
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('navigator', { locks: {
+    async request(name, options, run) {
+      await pending.promise
+      if (name.endsWith(inherited)) return run(null)
+      await run({ name })
+      released.resolve(name)
+    },
+  } })
+  const copy = createSession('desk')
+  copy.update(draft('copy'), () => {})
+  copy.dispose()
+  pending.resolve()
+  const lock = await released.promise
+  const replacement = 'desk:' + keys.get('tbd-query-tab:desk')
+  expect(lock).toBe('tbd-query-workspace:' + replacement)
+  expect(rows.size).toBe(2)
+  expect((await createWorkspace(original).load()).working[id].querySource).toBe('owner')
+  expect((await createWorkspace(replacement).load()).working[id].querySource).toBe('copy')
 })

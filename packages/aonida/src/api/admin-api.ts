@@ -32,7 +32,7 @@ import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText, diagnosticCheck } from 'aonida/internal'
 import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, AppServices, TranslationFilter, Where } from 'aonida/internal'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from 'aonida/contracts/dashboard'
-import { isTableIdentity, layoutScopePattern, parseLayoutPreference, parseTablePerspectives, readNumericCollectionFilter } from 'aonida/contracts/dashboard'
+import { isNumericCollectionField, isTableIdentity, layoutScopePattern, parseLayoutPreference, parseTablePerspectives, readNumericCollectionFilter } from 'aonida/contracts/dashboard'
 import type { LayoutPreference } from 'aonida/contracts/dashboard'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from 'aonida/database'
 import type { EditorialFeedGrant, ModelLocalePolicy } from 'aonida/database'
@@ -748,7 +748,6 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.put('/api/admin/management/v1/access/users/:userId/status', async context => {
     try {
       const input = await managementBody(context.req.raw, 'userStatus')
-      if (input.status === 'active') await authentication.revokeUserSessions(context.req.param('userId'))
       const user = await runtime.accessManagement.setUserStatus({ ...input, userId: context.req.param('userId'), actorId: humanIssuer() })
       if (user.status === 'inactive') await authentication.revokeUserSessions(user.userId)
       return context.json({ contractVersion: 1, user: { ...user, permissions: (await runtime.accessManagement.resolveUser(user.userId))?.permissions ?? [] } })
@@ -3182,7 +3181,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         const field = model.fields.find(candidate => candidate.name === fieldId)
         if (!field) return errorResponse(context, 400, 'INVALID_FILTER', `Unknown filter field "${fieldId}".`)
         if (!isFilterable(field)) return errorResponse(context, 400, 'INVALID_FILTER', `Field "${fieldId}" cannot be filtered in Dashboard.`)
-        if (field.type === 'number') {
+        if (isNumericCollectionField(field)) {
           const filter = readNumericCollectionFilter(rawValue, field)
           if (!filter) return errorResponse(context, 400, 'INVALID_FILTER', `Invalid numeric filter for "${fieldId}".`)
           whereParts.push({ [fieldId]: { [filter.operator]: filter.value } })
@@ -3213,15 +3212,15 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         limit: query.limit,
         context: dashboardContext,
       })
-      if (reader) return context.json({ ...result, docs: result.docs.map(reader.project), translations: {} })
       if (query.selection) {
         const docs = result.docs.map(({ id, createdAt, updatedAt }) => ({ id, createdAt, updatedAt }))
         return context.json({ ...result, docs, translations: {} })
       }
       if (query.relationship) {
-        const docs = result.docs.map(({ id, createdAt, updatedAt, title, name, label }) => ({ id, createdAt, updatedAt, title, name, label }))
+        const docs = (reader ? result.docs.map(reader.project) : result.docs).map(({ id, createdAt, updatedAt, title, name, label }) => ({ id, createdAt, updatedAt, title, name, label }))
         return context.json({ ...result, docs, translations: {} })
       }
+      if (reader) return context.json({ ...result, docs: result.docs.map(reader.project), translations: {} })
       const ids = result.docs.map(document => document.id)
       const [counts, lifecycle] = await Promise.all([
         model.localization === 'none' ? [] : runtime.api.getTranslationCounts({ model: model.id, ids, stage, context: dashboardContext }),
@@ -3840,6 +3839,7 @@ function projectField(field: CompiledField): DashboardField {
     ...(field.min !== undefined ? { min: field.min } : {}),
     ...(field.max !== undefined ? { max: field.max } : {}),
     ...(field.step !== undefined ? { step: field.step } : {}),
+    ...(field.unit !== undefined ? { unit: field.unit } : {}),
     ...(field.precision !== undefined ? { precision: field.precision } : {}),
     ...(field.scale !== undefined ? { scale: field.scale } : {}),
     ...(field.roundingMode !== undefined ? { roundingMode: field.roundingMode } : {}),

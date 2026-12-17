@@ -91,6 +91,7 @@ export function prepareSavedView(view: SavedView, fields: readonly DashboardFiel
   const previous = renameViewState(view.state, collectionFieldRenames(fields))
   const state = stateForPerspective(sanitizeState(previous, viewFields(fields), viewSorts(fields), columns), availability)
   const criteriaUnavailable = Object.keys(state.filters ?? {}).length !== Object.keys(previous.filters ?? {}).length ||
+    previous.publication !== state.publication || previous.translation !== state.translation ||
     (previous.filterExpression?.length ?? 0) !== (state.filterExpression?.length ?? 0) ||
     Boolean(previous.sort && previous.sort !== '-updatedAt' && previous.sort !== state.sort) ||
     Boolean(Array.isArray(previous.columnOrder) && previous.columnOrder.some(id => !columns.includes(id))) ||

@@ -14,10 +14,15 @@ export function validateRules(rules: import('zod').ZodType | undefined, value: u
   }
 }
 
-export function validationError(cause: unknown, issues = validationIssuesFrom(cause), pathPrefix = '', allowMissing = false, input?: unknown): ValidationError | undefined {
-  const formatted = issues.filter(issue => !(allowMissing && isMissingValueIssue(cause, issue, input)))
-    .map(issue => ({ ...issue, path: prefixPath(pathPrefix, issue.path) }))
-  if (!formatted.length) return allowMissing && issues.length > 0 ? undefined : new ValidationError('The supplied value does not satisfy its validation rules.', { cause })
+export function validationError(cause: unknown, issues?: readonly ValidationIssue[], pathPrefix = '', allowMissing = false, input?: unknown): ValidationError | undefined {
+  // Check each original path before applying the public issue limit. Messages can repeat across rows.
+  if (allowMissing && cause && typeof cause === 'object' && 'issues' in cause && Array.isArray(cause.issues)) {
+    const supplied = cause.issues.filter(issue => !isMissingValueIssue(issue, input))
+    if (cause.issues.length && !supplied.length) return
+    issues ??= validationIssuesFrom({ issues: supplied })
+  }
+  const formatted = (issues ?? validationIssuesFrom(cause)).map(issue => ({ ...issue, path: prefixPath(pathPrefix, issue.path) }))
+  if (!formatted.length) return new ValidationError('The supplied value does not satisfy its validation rules.', { cause })
   const first = formatted[0]
   return new ValidationError('The supplied value does not satisfy its validation rules.', {
     ...(cause === undefined ? {} : { cause }),
@@ -30,13 +35,13 @@ function prefixPath(prefix: string, path: string): string {
   return prefix ? path ? `${prefix}.${path}` : prefix : path
 }
 
-function isMissingValueIssue(cause: unknown, issue: ValidationIssue, input: unknown): boolean {
-  if (!issue.path || typeof cause !== 'object' || cause === null || !('issues' in cause) || !Array.isArray(cause.issues)) return false
-  const source = cause.issues.find(item => typeof item === 'object' && item !== null && 'code' in item && item.code === issue.code &&
-    'message' in item && item.message === issue.message && 'path' in item && Array.isArray(item.path)) as { code?: unknown; path?: readonly (string | number)[] } | undefined
-  if (source?.code !== 'invalid_type' || !source.path?.length) return false
+function isMissingValueIssue(source: unknown, input: unknown): boolean {
+  if (!source || typeof source !== 'object' || !('code' in source) || source.code !== 'invalid_type' ||
+      !('message' in source) || typeof source.message !== 'string' ||
+      !('path' in source) || !Array.isArray(source.path) || !source.path.length) return false
   let current = input
   for (const segment of source.path) {
+    if (typeof segment !== 'string' && !Number.isSafeInteger(segment)) return false
     if (typeof current !== 'object' || current === null || !Object.hasOwn(current, segment)) return true
     current = (current as Record<string | number, unknown>)[segment]
   }
