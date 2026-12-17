@@ -2259,7 +2259,16 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const projectName = requiredString(body.projectName, 'projectName')
       // The administrator is validated and locked first; the project is initialized inside that lock. If the account
       // step then fails, the project stays initialized and the administrator-only route finishes the setup.
-      await authentication.provisionSuperAdmin(administrator, async () => { await runtime.project.initialize({ projectName, locale }) })
+      await authentication.provisionSuperAdmin(administrator, async () => {
+        try {
+          await runtime.project.initialize({ projectName, locale })
+        } catch (error) {
+          if (error instanceof OperationError && (error.code === 'INVALID_OPERATION' || error.code === 'INVALID_LOCALIZATION')) {
+            throw new ProvisioningError('INVALID', error.message)
+          }
+          throw error
+        }
+      })
       return context.json({ provisioned: true })
     } catch (error) { return provisioningFailure(context, error) }
   })
