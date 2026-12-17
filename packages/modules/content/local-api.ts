@@ -1915,7 +1915,14 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const model = resolveModel(input.model)
     const identity = { model: model.id, id: input.id }
     assertTypeId(input.id, 'doc')
-    if (input.locale) await resolveLocale(model, input.locale, db)
+    // Bind the preview to the same effective options used when verifying the write.
+    if (input.operation === 'publish') {
+      const locale = await resolveLocale(model, input.locale, db)
+      input = { ...input, ...(locale ? { locale } : {}), includeShared: input.includeShared === true }
+    } else {
+      if (input.locale) await resolveLocale(model, input.locale, db)
+      if (input.operation === 'publish-all') input = { ...input, includeShared: input.includeShared === true }
+    }
     if (input.context) await assertRecordAccess({ operation: 'read', model: model.id, id: input.id, ...(input.locale ? { locale: input.locale } : {}), context: input.context }, db)
     const issues: IntegrityIssue[] = []
     let locales: readonly string[] = []
@@ -1939,11 +1946,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const metadata = (await getLifecycleMetadata({ model: model.id, ids: [input.id], ...(input.locale ? { locale: input.locale } : {}),
         publicationPreview: input.operation === 'publish-all' ? 'all' : 'selected', ...(input.includeShared !== undefined ? { includeShared: input.includeShared } : {}) }, tx))[0]!
       if (!metadata || metadata.version !== snapshot.working.version) throw new OperationError('CONCURRENCY_CONFLICT', 'The document changed while evaluating publication readiness.')
-      const selected = await resolveLocale(model, input.locale, db)
+      const selected = input.locale
       const targets = metadata.locales.filter(variant => variant.working && (input.operation === 'publish-all' ? !variant.published || variant.hasLocalizedChanges : variant.locale === selected))
       const published = metadata.locales.filter(variant => variant.published)
       const changed = published.some(variant => variant.hasSharedChanges)
-      const includeShared = input.operation === 'publish-all' ? changed : input.includeShared ?? changed
+      const includeShared = input.operation === 'publish-all' ? changed : input.includeShared === true
       sharedImpact = includeShared && changed && published.length > 0 && (input.operation === 'publish-all' || targets.length > 0)
       locales = [...new Set([...targets, ...(sharedImpact ? published : [])].map(variant => variant.locale))]
       if (model.localization !== 'none' && !locales.length) add('REQUIRED_FIELD', input.operation === 'publish-all' ? 'There are no locale changes to publish.' : 'There is no draft in the selected locale.', input.operation === 'publish-all' ? 'NO_LOCALE_CHANGES' : 'NO_LOCALE_DRAFT')
