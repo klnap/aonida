@@ -59,7 +59,7 @@ async function session(host, credentials) {
   return { origin, fetch, api }
 }
 
-async function library(run, transport, owners = [], contentAPI) {
+async function library(run, transport, owners = [], contentAPI, enumerate = true) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
@@ -120,6 +120,7 @@ async function library(run, transport, owners = [], contentAPI) {
         return storage.adapter.stat(key)
       },
     }
+    if (!enumerate) delete adapter.listKeys
     const host = await createAppHost(
       {
         models,
@@ -1098,5 +1099,32 @@ test(
       expect(storage.calls.all.filter((call) => call.method === 'get')).toHaveLength(3)
       expect(await media.stat(asset, options)).toMatchObject({ size: bytes.length })
     }),
+  30000,
+)
+
+test(
+  'storage without key enumeration still detects missing originals and rebuilds deletion safety',
+  () =>
+    library(
+      async ({ media, options, upload, storage, listing }) => {
+        const missing = await upload('missing.png', 'Missing')
+        const intact = await upload('intact.png', 'Intact')
+        const [first, second] = storage.calls.all.filter((call) => call.method === 'put')
+        await storage.adapter.delete(first.key)
+        const report = await media.reconcile({}, options)
+        expect(report.issues).toMatchObject([{ ...missing, status: 'missing' }])
+        expect(listing.scans).toBe(0)
+        expect(await media.stat(missing, options)).toBeNull()
+        expect(await media.stat(intact, options)).toMatchObject({ filename: 'intact.png' })
+        expect(await media.deleteMany([intact], options)).toMatchObject([
+          { ...intact, status: 'deleted' },
+        ])
+        expect(await storage.adapter.stat(second.key)).toBeNull()
+      },
+      undefined,
+      [],
+      undefined,
+      false,
+    ),
   30000,
 )

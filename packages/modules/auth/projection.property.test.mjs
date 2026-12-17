@@ -1,6 +1,7 @@
 import { expect, test } from 'vite-plus/test'
 import fc from 'fast-check'
 import {
+  actorFieldPermissions,
   projectRoleDocument,
   projectRoleWorkspace,
   roleReadableFields,
@@ -192,4 +193,23 @@ test('an unsupported field blocks publication even alongside fully granted text'
     fields: [scalar('title'), { ...scalar('meta'), type: 'userReference' }],
   }
   expect(canManagePublication(unsupported, [unsupported], grants)).toBe(false)
+})
+
+test('missing target schemas remove relationship access without discarding independent scalar grants', () => {
+  const link = { name: 'author', type: 'relationship', relationTo: 'people' }
+  const source = { id: 'post', fields: [scalar('title'), link] }
+  const target = { id: 'people', fields: [scalar('name')] }
+  const permissions = [
+    'field.post.title:read',
+    'field.post.author:read',
+    'field.post.author:write',
+    'model.people:read',
+    'field.people.name:read',
+  ]
+  const actor = { type: 'user', superAdmin: false, permissions }
+  const scoped = actorFieldPermissions(actor, 'post', source)
+  expect(scoped).toContain('field.post.title:read')
+  expect(scoped).not.toContain('field.post.author:read')
+  expect(scoped).not.toContain('field.post.author:write')
+  expect(actorFieldPermissions(actor, 'post', source, [target])).toEqual(permissions)
 })
