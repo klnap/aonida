@@ -967,3 +967,64 @@ test('public delivery requires a ready asset and approved URL without exposing s
     },
   )
 }, 60000)
+
+test('Management pages media and redacted references consistently with the authenticated Dashboard', () => {
+  const gallery = defineModel({
+    name: 'gallery',
+    localization: 'none',
+    fields: { title: text(), photo: mediaField(), internal: mediaField({ trackChanges: false }) },
+  })
+  return library(
+    async ({ host, credentials, upload }) => {
+      const { origin, fetch } = await session(host, credentials)
+      const client = new DashboardClient(origin + '/api/admin', fetch)
+      const base = origin + '/api/admin/management/v1/media'
+      const second = await upload('b.png', 'Second')
+      const first = await upload('a.png', 'First')
+      const photo = { model: first.model, assetId: first.id }
+      const owner = await host.services.api.create({
+        model: 'gallery',
+        data: { title: 'Owner', photo, internal: photo },
+      })
+      const usage = base + '/asset/' + first.id + '/usage'
+      const read = async (url) => {
+        const response = await fetch(url)
+        expect(response.status).toBe(200)
+        expect(response.headers.get('cache-control')).toContain('no-store')
+        return response.json()
+      }
+      const paths = []
+      for (const [page, asset] of [
+        [1, first],
+        [2, second],
+      ]) {
+        const catalog = await read(base + '?sort=filename&models=asset&limit=1&page=' + page)
+        expect(catalog).toMatchObject({ contractVersion: 1, result: { total: 2, docs: [asset] } })
+        expect(catalog.result).toEqual(
+          await client.mediaCatalog({ models: ['asset'], sort: 'filename', limit: 1, page }),
+        )
+        const result = await read(usage + '?limit=1&page=' + page)
+        expect(result).toMatchObject({
+          contractVersion: 1,
+          usage: { total: 2, documents: 1, docs: [{ id: owner.id }] },
+        })
+        paths.push(result.usage.docs[0].path)
+        expect(JSON.stringify(result)).not.toContain('internal')
+      }
+      expect(paths.sort()).toEqual(['Restricted field', 'photo'])
+      expect((await read(usage + '?limit=1&page=3')).usage.docs).toEqual([])
+      for (const url of [
+        usage + '?page=1&page=2',
+        usage + '?limit=51',
+        usage + '?sort=title',
+        base + '?minBytes=2&maxBytes=1',
+        base + '?kinds=image&kinds=video',
+      ]) {
+        expect((await fetch(url)).status, url).toBe(400)
+      }
+      expect((await read(base + '/asset/' + second.id + '/usage')).usage.total).toBe(0)
+    },
+    undefined,
+    [gallery],
+  )
+}, 30000)
