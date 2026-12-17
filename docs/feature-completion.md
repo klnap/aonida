@@ -6,6 +6,8 @@
 
 PR #16 raised global lines from 33.63% to 40.04% and behavioral lines from 33.65% to 40.06%, fixing publication conflicts and workflow retries. The [continuation](architecture/stage-15-3-2/coverage-continuation.tsv) reached 44.59% global and 44.61% behavioral with 897 tests and 19/19 changed executable lines hit. It corrected stale query results, media error handling, redirect version checks and localized imports. Critical and core targets remain open. The freeze, disabled production Remote MCP, public release block and all twelve outstanding decisions continue.
 
+The [operations batch](architecture/stage-15-3-2/README.md#operations-and-validation-after-pr-17) reached 47.42% global, 47.45% behavioral and 61.74% Dashboard logic coverage. The 973-test run added 1,254 matched lines with no matched losses. All 61 changed executable lines ran. Corrections cover scoped writes, transfer integrity, cancellation, related computed values, dates and dynamic choices. [Domain counts](architecture/stage-15-3-2/coverage-operations.tsv).
+
 ## Stage 15.3.1 · Behavioral coverage and runtime qualification · partial
 
 [Evidence and gaps](architecture/behavioral-qualification.md) · [Local reproduction](quality-gates.md#stage-1531-local-qualification)
