@@ -1455,9 +1455,10 @@ function isDashboardField(value: unknown): boolean {
       (block.summary === undefined || Array.isArray(block.summary) && block.summary.every(isString)) && Array.isArray(block.fields) && block.fields.every(isDashboardField)))
 }
 function isDashboardFieldAdmin(value: unknown, fieldType: string): boolean {
-  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section', 'currency', 'readOnly', 'hidden'].includes(key)) ||
+  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section', 'currency', 'readOnly', 'hidden', 'translate'].includes(key)) ||
     value.order !== undefined && (!isNumber(value.order) || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000) ||
     value.currency !== undefined && (fieldType !== 'number' || !isString(value.currency) || !/^[A-Za-z]{3}$/.test(value.currency)) ||
+    value.translate !== undefined && typeof value.translate !== 'boolean' ||
     value.readOnly !== undefined && typeof value.readOnly !== 'boolean' || value.hidden !== undefined && typeof value.hidden !== 'boolean' ||
     value.conditionDescription !== undefined && !isString(value.conditionDescription)) return false
   if (value.section !== undefined && (!isRecord(value.section) || Object.keys(value.section).some(key => !['id', 'label', 'description', 'dashboardText'].includes(key)) ||
