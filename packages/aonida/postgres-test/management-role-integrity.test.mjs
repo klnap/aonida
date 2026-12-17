@@ -1,0 +1,232 @@
+import { expect, test } from 'vite-plus/test'
+import { scenario } from './testing/management.mjs'
+
+const roles = 'access/roles'
+const users = 'access/users'
+const permissions = ['documents:read']
+async function create(request, name, grants = permissions) {
+  return (await request(roles, 'POST', { name, permissions: grants }, 201)).role
+}
+for (const [kind, path] of [
+  ['role', roles],
+  ['team', 'access/teams'],
+]) {
+  test(
+    kind +
+      ' creation and renaming report case-insensitive collisions without replacing the original',
+    () =>
+      scenario(async ({ request }) => {
+        const add = (name, status = 201) =>
+          request(path, 'POST', { name, ...(kind === 'role' ? { permissions } : {}) }, status)
+        const first = (await add('Editors'))[kind]
+        const second = (await add('Authors'))[kind]
+        const before = await request(path)
+        expect((await add(' eDITORS ', 400)).error.code).toBe('INVALID_OPERATION')
+        const rename = await request(
+          path + '/' + second.id,
+          'PUT',
+          {
+            name: first.name.toLowerCase(),
+            expectedVersion: second.version,
+            ...(kind === 'role' ? { permissions: [] } : {}),
+          },
+          400,
+        )
+        expect(rename.error.code).toBe('INVALID_OPERATION')
+        expect(await request(path)).toEqual(before)
+      }),
+    60000,
+  )
+}
+
+async function member({ request, anonymous, password, deliveries }, role) {
+  const email = 'editor@example.test'
+  await request('access/invitations', 'POST', { email, roleIds: [role.id], expiresInDays: 1 }, 201)
+  await anonymous(
+    '/api/invitations/accept',
+    'POST',
+    { token: deliveries.at(-1).token, password, firstName: 'Content', lastName: 'Editor' },
+    201,
+  )
+  const { users: matches } = await request(users + '?q=editor')
+  expect(matches).toHaveLength(1)
+  return { email, id: matches[0].userId, path: users + '/' + matches[0].userId }
+}
+
+test(
+  'direct and team role composition is reflected immediately on an existing session',
+  () =>
+    scenario(async (f) => {
+      const { request, login } = f
+      const role = await create(request, 'Editorial', [
+        'schema:read',
+        'documents:read',
+        'model.categories:read',
+        'field.categories.name:read',
+      ])
+      const target = await member(f, role)
+      const current = await login(target.email)
+      const data = { name: 'Visible', slug: 'restricted', identifier: 'private' }
+      await f.services.api.create({ model: 'categories', locale: 'en', data })
+      const documents = '/api/admin/models/categories/documents?locale=en'
+      const fields = async () => {
+        const { docs } = await current(documents)
+        expect(docs).toHaveLength(1)
+        return Object.keys(data).filter((name) => Object.hasOwn(docs[0], name))
+      }
+      expect(await fields()).toEqual(['name'])
+      const path = roles + '/' + role.id
+      const { team } = await request('access/teams', 'POST', { name: 'Editors' }, 201)
+      const teamPath = 'access/teams/' + team.id
+      await request(teamPath + '/roles', 'PUT', { addRoleIds: [role.id], removeRoleIds: [] })
+      await request(teamPath + '/members', 'PUT', { addUserIds: [target.id], removeUserIds: [] })
+      expect((await request(path + '/members')).members.map((item) => item.id)).toEqual([target.id])
+      const filter = (mode) => request(users + '?roleId=' + role.id + '&roleAssignment=' + mode)
+      expect((await filter('effective')).total).toBe(1)
+      await request(target.path + '/roles', 'PUT', { roleIds: [] })
+      expect((await filter('direct')).users).toEqual([])
+      expect((await request(path + '/members')).members).toEqual([])
+      expect((await filter('effective')).users.map((user) => user.userId)).toEqual([target.id])
+      expect(await fields()).toEqual(['name'])
+      await request(path, 'DELETE', undefined, 400)
+      const change = {
+        expectedVersion: role.version,
+        name: 'Updated',
+        permissions: role.permissions.map((id) => id.replace('.name:', '.slug:')),
+      }
+      await request(path, 'PUT', change)
+      expect(await fields()).toEqual(['slug'])
+      await request(path, 'PUT', { ...change, permissions: role.permissions }, 409)
+      expect(await fields()).toEqual(['slug'])
+      await request(teamPath + '/roles', 'PUT', { addRoleIds: [], removeRoleIds: [role.id] })
+      await current(documents, 'GET', undefined, 403)
+      await request(path, 'DELETE')
+      await request(path + '/members', 'GET', undefined, 404)
+    }),
+  60000,
+)
+
+test(
+  'revoking a session requires the matching account and preserves other sessions',
+  () =>
+    scenario(async (f) => {
+      const { request, login, owner } = f
+      const role = await create(request, 'Reader')
+      const target = await member(f, role)
+      const first = await login(target.email, true)
+      const sessions = async () => (await request(target.path + '/sessions')).sessions
+      const [row] = await sessions()
+      expect(Object.keys(row).sort()).toEqual([
+        'createdAt',
+        'expiresAt',
+        'id',
+        'ipAddress',
+        'userAgent',
+      ])
+      const second = await login(target.email, true)
+      expect(await sessions()).toHaveLength(2)
+      const revoke = (id) => request(users + '/' + id + '/sessions/' + row.id, 'DELETE')
+      expect((await revoke(owner.id)).revoked).toBe(false)
+      expect((await first.getOwnProfile()).userId).toBe(target.id)
+      expect((await revoke(target.id)).revoked).toBe(true)
+      expect((await revoke(target.id)).revoked).toBe(false)
+      await expect(first.getOwnProfile()).rejects.toMatchObject({ status: 401 })
+      expect((await second.getOwnProfile()).userId).toBe(target.id)
+      expect(await sessions()).toHaveLength(1)
+    }),
+  60000,
+)
+
+test(
+  'pending invitations pin both roles and teams until revocation',
+  () =>
+    scenario(async ({ request, services, deliveries }) => {
+      const role = await create(request, 'Shared')
+      const { team } = await request('access/teams', 'POST', { name: 'Shared' }, 201)
+      const { invitation } = await request(
+        'access/invitations',
+        'POST',
+        { email: 'pending@example.test', roleIds: [role.id], teamIds: [team.id], expiresInDays: 1 },
+        201,
+      )
+      const paths = [roles + '/' + role.id, 'access/teams/' + team.id]
+      for (const path of paths) await request(path, 'DELETE', undefined, 400)
+      const inspect = () => services.accessManagement.inspectInvitation(deliveries[0].token)
+      expect(await inspect()).toMatchObject({ roleIds: [role.id], teamIds: [team.id] })
+      await request('access/invitations/' + invitation.id, 'DELETE')
+      expect(await inspect()).toBeNull()
+      for (const path of paths) {
+        expect(await request(path, 'DELETE')).toMatchObject({ deleted: true })
+        await request(path, 'DELETE', undefined, 404)
+      }
+    }),
+  60000,
+)
+
+test(
+  'competing role replacements commit exactly one coherent permission set and version',
+  () =>
+    scenario(async ({ request, owner, services, sql }) => {
+      const role = await create(request, 'Initial')
+      const changes = [
+        { name: 'Review', permissions: ['documents:read', 'schema:read'] },
+        { name: 'Edit', permissions: ['documents:write'] },
+      ]
+      const results = await Promise.allSettled(
+        changes.map((input) =>
+          services.accessManagement.updateRole({
+            ...input,
+            id: role.id,
+            actorId: owner.id,
+            expectedVersion: role.version,
+          }),
+        ),
+      )
+      const winner = results.findIndex((result) => result.status === 'fulfilled')
+      expect(winner).toBeGreaterThanOrEqual(0)
+      expect(results[1 - winner]).toMatchObject({
+        status: 'rejected',
+        reason: { code: 'CONCURRENCY_CONFLICT' },
+      })
+      const [stored] =
+        await sql`SELECT name,permissions,version FROM auth.cms_roles WHERE id=${role.id}`
+      expect(stored).toEqual({ ...changes[winner], version: role.version + 1 })
+      expect((await request(roles)).roles.find((row) => row.id === role.id)).toMatchObject(stored)
+    }),
+  60000,
+)
+
+test(
+  'role team pages preserve counts and exclude unrelated and removed memberships',
+  () =>
+    scenario(async ({ request }) => {
+      const role = await create(request, 'Review')
+      const teams = []
+      for (const name of ['Zulu', 'Alpha', 'Beta']) {
+        const { team } = await request('access/teams', 'POST', { name }, 201)
+        teams.push(team)
+        if (name !== 'Beta')
+          await request('access/teams/' + team.id + '/roles', 'PUT', {
+            addRoleIds: [role.id],
+            removeRoleIds: [],
+          })
+      }
+      const path = roles + '/' + role.id + '/teams'
+      for (const [page, names] of [
+        [1, ['Alpha']],
+        [2, ['Zulu']],
+        [3, []],
+      ]) {
+        const result = await request(path + '?limit=1&page=' + page)
+        expect(result.total).toBe(2)
+        expect(result.teams.map((team) => team.name)).toEqual(names)
+      }
+      expect(await request(path + '?q=ALP')).toMatchObject({ total: 1, teams: [{ name: 'Alpha' }] })
+      await request('access/teams/' + teams[0].id, 'DELETE')
+      expect(await request(path)).toMatchObject({ total: 1, teams: [{ name: 'Alpha' }] })
+      for (const query of ['limit=101', 'page=0', 'q=' + 'a'.repeat(121)])
+        await request(path + '?' + query, 'GET', undefined, 400)
+      await request(roles + '/' + crypto.randomUUID() + '/teams', 'GET', undefined, 404)
+    }),
+  60000,
+)
