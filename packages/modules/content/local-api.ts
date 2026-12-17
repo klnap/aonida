@@ -2689,7 +2689,7 @@ function validatePublication(model: CompiledModel, data: Readonly<Record<string,
     ]
     if (issues.length) throw new OperationError('PUBLICATION_VALIDATION_ERROR', 'Resolve the publication validation issues.', { issues })
   }
-  try { splitAndValidateDocument(model.fields, data, { complete: true, defaults: false, allowGenerated: true, richText, validateCustomField, normalizeRichTextIds: false, respectConditions: conditional }) }
+  try { splitAndValidateDocument(model.fields, data, { complete: true, publication: true, defaults: false, allowGenerated: true, richText, validateCustomField, normalizeRichTextIds: false, respectConditions: conditional }) }
   catch (error) {
     const validation = error instanceof OperationError ? error.validation : undefined
     const rawPath = validation?.path.replace(/^document\./, '')
