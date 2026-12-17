@@ -34,7 +34,7 @@ export function mediaObjectPosition(crop: ReturnType<typeof resolveMediaCrop>): 
 export function mediaRenderSpec(kind: 'image' | 'video', usage: AssetUsage, resolve?: MediaResolver): DOMOutputSpec {
   const resolved = resolveRenderableMedia(kind, usage, resolve)
   if (!resolved) return ['figure', { 'data-media-unavailable': kind }, usage.caption ?? 'Media unavailable']
-  const content = kind === 'image' ? image(resolved.asset, usage.framing, usage.alt ?? '') : video(resolved.asset, usage, resolve)
+  const content = kind === 'image' ? image(resolved.asset, usage.framing, usage.alt ?? '') : video(resolved.asset, usage, resolved.poster)
   return usage.caption ? ['figure', {}, content, ['figcaption', {}, usage.caption]] : ['figure', {}, content]
 }
 
@@ -52,14 +52,13 @@ function image(asset: ResolvedMedia, framing: MediaFraming | undefined, alt: str
     ['img', { src: asset.url, alt, loading: 'lazy', style: `position:absolute;max-width:none;object-fit:fill;left:${left};top:${top};width:${width};height:${height}` }]]
 }
 
-function video(asset: ResolvedMedia, usage: AssetUsage, resolve?: MediaResolver): DOMOutputSpec {
+function video(asset: ResolvedMedia, usage: AssetUsage, poster?: ResolvedMedia): DOMOutputSpec {
   const { aspectRatio, objectPosition } = mediaGeometry(asset.width, asset.height, usage.framing)
   const player: DOMOutputSpec = ['video', {
     src: asset.url, controls: true, playsInline: true, preload: 'metadata',
     style: `display:block;width:100%;aspect-ratio:${aspectRatio};object-fit:cover;object-position:${objectPosition}`,
   }]
-  const poster = usage.poster && resolve?.(usage.poster)
-  if (!usable(poster, 'image')) return player
+  if (!poster) return player
   return ['details', {}, ['summary', {}, 'Play video', image(poster, usage.poster?.framing, '')], player]
 }
 
