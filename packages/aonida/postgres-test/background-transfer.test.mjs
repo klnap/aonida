@@ -422,3 +422,31 @@ test(
     }),
   30000,
 )
+
+test(
+  'failed job registration removes the private file and leaves no import to claim',
+  () =>
+    transfers(async ({ client, sql, storage, artifacts, all, execute }) => {
+      await sql`ALTER TABLE aonida_jobs.cms_job_execution ADD CONSTRAINT reject_import CHECK (job_name <> 'content-transfer.import') NOT VALID`
+      const queue = () => client.queueContentImport(model, file(['news,News,news']), config, locale)
+      try {
+        await expect(queue()).rejects.toMatchObject({ status: 500 })
+      } finally {
+        await sql`ALTER TABLE aonida_jobs.cms_job_execution DROP CONSTRAINT reject_import`
+      }
+      const uploads = storage.calls.all.filter((call) => call.method === 'put')
+      expect(uploads).toHaveLength(1)
+      expect(await storage.adapter.stat(uploads[0].key)).toBeNull()
+      expect(await artifacts()).toEqual([])
+      expect(await execute()).toMatchObject({ claimed: 0 })
+      expect(await all()).toEqual([])
+      const next = await queue()
+      expect(await execute()).toMatchObject({ completed: 1 })
+      expect(await client.contentTransferJob(next.id)).toMatchObject({
+        result: { created: 1, failed: 0 },
+      })
+      expect(await all()).toMatchObject([{ name: 'News' }])
+      expect(await artifacts()).toEqual([])
+    }),
+  30000,
+)
