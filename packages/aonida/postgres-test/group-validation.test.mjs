@@ -139,3 +139,41 @@ test('record policy sees shared and translated group children on creation and tr
     ).toMatchObject({ info: { code: 'ABC', label: 'Publiczne' } })
   })
 }, 60000)
+
+test('unexpected validation failures block publication without exposing the cause or changing the draft', () => {
+  let unavailable = false
+  const rules = z.object({ title: z.string() }).superRefine(() => {
+    if (unavailable) throw new Error('private validation detail')
+  })
+  const item = defineModel({
+    name: 'bulletins',
+    localization: 'field',
+    publishing: true,
+    fields: { title: text({ localized: true }) },
+    rules,
+  })
+  return customScenario([item], async ({ services: { api }, request }) => {
+    const model = 'bulletins'
+    const draft = await api.create({ model, locale: 'en', data: { title: 'Ready' } })
+    const identity = { model, id: draft.id, locale: 'en' }
+    const path = 'models/' + model + '/documents/' + draft.id
+    const before = await api.findById(identity)
+    unavailable = true
+    const { impact } = await request(path + '/impact?operation=publish&locale=en')
+    expect(impact).toMatchObject({
+      status: 'blocked',
+      issues: [{ field: '', scope: 'localized', locale: 'en', reason: 'SAVED_CONTENT_INVALID' }],
+    })
+    const input = { locale: 'en', expectedVersion: draft.version }
+    const rejected = await request(path + '/publish', 'POST', input, 400)
+    expect(rejected.error.code).toBe('PUBLICATION_VALIDATION_ERROR')
+    expect(JSON.stringify({ impact, rejected })).not.toContain('private validation detail')
+    expect(await api.findById({ ...identity, stage: 'published' })).toBeNull()
+    expect(await api.findById(identity)).toEqual(before)
+    unavailable = false
+    await request(path + '/publish', 'POST', input)
+    expect(await api.findById({ ...identity, stage: 'published' })).toMatchObject({
+      title: 'Ready',
+    })
+  })
+}, 30000)
