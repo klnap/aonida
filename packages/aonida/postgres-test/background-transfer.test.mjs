@@ -11,12 +11,16 @@ const config = {
 }
 const file = (rows) =>
   new File(['identifier,name,slug\n' + rows.join('\n')], 'categories.csv', { type: 'text/csv' })
-function transfers(run) {
+function transfers(run, read = (object) => object) {
   const storage = fakeStorage('archive')
   let offline = false
   const provider = {
     ...storage.adapter,
     durable: true,
+    async get(input) {
+      const object = await storage.adapter.get(input)
+      return object ? read(object) : null
+    },
     async delete(key) {
       if (offline) throw Error('Storage unavailable')
       return storage.adapter.delete(key)
@@ -307,5 +311,85 @@ test(
         expect(await all()).toEqual(before)
       }
     }),
+  30000,
+)
+
+test('a stream exceeding its declared import size is cancelled and its artifact removed', async () => {
+  let cancelled = 0
+  let body
+  await transfers(
+    async ({ client, execute, all, artifacts }) => {
+      const job = await client.queueContentImport(
+        model,
+        file(['travel,Travel,travel']),
+        config,
+        locale,
+      )
+      expect(await execute()).toMatchObject({ failed: 1 })
+      expect(await client.contentTransferJob(job.id)).toMatchObject({
+        status: 'failed',
+        retryAvailable: false,
+      })
+      expect(await all()).toEqual([])
+      expect(await artifacts()).toEqual([])
+      expect(body.locked).toBe(false)
+      expect(cancelled).toBe(1)
+    },
+    (object) => {
+      body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(object.size + 1))
+        },
+        cancel() {
+          cancelled++
+        },
+      })
+      return { ...object, body }
+    },
+  )
+}, 30000)
+
+test.each(['wrong key', 'oversized', 'wrong size'])(
+  'export download rejects %s storage metadata and closes the unread stream',
+  async (fault) => {
+    let cancelled = 0
+    let body
+    await transfers(
+      async ({ client, execute, services }) => {
+        const doc = await services.api.create({ model, locale, data: { name: 'Report' } })
+        const job = await client.queueContentExport(model, {
+          format: 'csv',
+          scope: 'selected',
+          ids: [doc.id],
+          fields: ['name'],
+          locale,
+        })
+        expect(await execute()).toMatchObject({ completed: 1 })
+        await expect(client.downloadContentTransferJob(job.id)).rejects.toMatchObject({
+          status: 404,
+        })
+        expect(body.locked).toBe(false)
+        expect(cancelled).toBe(1)
+      },
+      (object) => {
+        body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(1))
+          },
+          pull(controller) {
+            controller.close()
+          },
+          cancel() {
+            cancelled++
+          },
+        })
+        const metadata =
+          fault === 'wrong key'
+            ? { key: 'other' }
+            : { size: fault === 'oversized' ? 33554433 : object.size + 1 }
+        return { ...object, ...metadata, body }
+      },
+    )
+  },
   30000,
 )

@@ -520,6 +520,9 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
         if (total > limit || total > size) throw new RangeError('Private transfer artifact exceeded its declared size.')
         chunks.push(value)
       }
+    } catch (error) {
+      await reader.cancel(error).catch(() => undefined)
+      throw error
     } finally { reader.releaseLock() }
     if (total !== size) throw new TypeError('Private transfer artifact size does not match its stored metadata.')
     const bytes = new Uint8Array(total)
@@ -712,7 +715,11 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       const storage = storageFor(artifact.storageId)
       if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) return null
       const stored = await storage.get({ key: artifact.storageKey })
-      if (!stored || stored.size > maxOutputBytes) return null
+      if (!stored) return null
+      if (stored.key !== artifact.storageKey || stored.size !== artifact.size || stored.size > maxOutputBytes) {
+        await stored.body.cancel().catch(() => undefined)
+        return null
+      }
       const oldBytes = await readStoredBytes(stored.body, stored.size, maxOutputBytes)
       const authorization = await options.authorize(ownerId, parsed.model, parsed.request.locale, parsed.request.stage ?? 'draft', 'export', transferQueryFields(parsed.request))
       const current = await transfer.exportFile({ ...parsed.request, authorization })
