@@ -261,3 +261,43 @@ test('array limits and media selections follow the server projection contract', 
     expect.soft(() => validateQuery(query, exposed), JSON.stringify(select)).toThrow()
   }
 })
+
+test('Playground preserves hierarchy order and limits traversal independently from selection depth', () => {
+  const tree = { version: 1, models: [{ ...model('topics', [text('title')]), hierarchy: true }] }
+  const exposed = publicQuerySchema(tree, true, { locales: ['en'] })
+  const traversal = (depth) =>
+    Array.from({ length: depth }).reduce((select) => ({ parent: select }), { id: true })
+  const predicate = { title: { equals: 'A' } }
+  for (const select of [
+    { children: { id: true, $limit: 1, $where: predicate } },
+    { descendants: { title: true, $where: predicate }, ancestors: { id: true } },
+    traversal(4),
+  ]) {
+    const query = { model: 'topics', select }
+    expect(createContentQueryPlan(tree, query).queries).toHaveLength(1)
+    validateQuery(query, exposed)
+  }
+  for (const select of [
+    { children: { id: true, $sort: 'title' } },
+    { descendants: { id: true, $sort: '-title' } },
+    { ancestors: { title: true, $limit: 1 } },
+    { ancestors: { id: true, $where: predicate } },
+    { parent: { id: true, $limit: 1 } },
+    traversal(5),
+  ]) {
+    const query = { model: 'topics', select }
+    expect(() => createContentQueryPlan(tree, query)).toThrow(ContentError)
+    expect.soft(() => validateQuery(query, exposed), JSON.stringify(select)).toThrow()
+  }
+})
+
+test('sort fields cannot repeat in opposite directions at either query level', () => {
+  for (const patch of [
+    { sort: ['slug', '-slug'] },
+    { select: { reviewers: { name: true, $sort: ['-name', 'name'] } } },
+  ]) {
+    const query = { model: 'news', ...patch }
+    expect(() => createContentQueryPlan(schema, query)).toThrow(ContentError)
+    expect.soft(() => validateQuery(query, visible)).toThrow('badSort')
+  }
+})
