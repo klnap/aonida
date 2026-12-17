@@ -860,7 +860,7 @@ export class DashboardClient {
     if (stage !== 'draft') params.set('stage', stage)
     if (allLocales) params.set('workspace', 'all')
     const query = params.size ? `?${params}` : ''
-    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}${query}`, signal, isDocumentResult)
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}${query}`, signal, documentFor(id, locale))
   }
 
   getSingleton(model: string, locale?: string, signal?: AbortSignal, stage: 'draft' | 'published' = 'draft', allLocales = false): Promise<DashboardDocumentResult> {
@@ -869,15 +869,16 @@ export class DashboardClient {
     if (stage !== 'draft') params.set('stage', stage)
     if (allLocales) params.set('workspace', 'all')
     const query = params.size ? `?${params}` : ''
-    return this.#request(`/models/${encodeURIComponent(model)}/singleton${query}`, signal, isDocumentResult)
+    return this.#request(`/models/${encodeURIComponent(model)}/singleton${query}`, signal, documentFor(undefined, locale))
   }
 
   getTranslations(model: string, id: string, signal?: AbortSignal, stage: 'draft' | 'published' = 'draft'): Promise<DashboardTranslationDetails> {
-    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/translations?stage=${stage}`, signal, isTranslationDetails)
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/translations?stage=${stage}`, signal,
+      (value): value is DashboardTranslationDetails => isTranslationDetails(value) && value.id === id && (!value.lifecycle || value.lifecycle.id === id))
   }
 
   createDocument(model: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; parentId?: string | null }): Promise<DashboardDocumentResult> {
-    return this.#mutation(`/models/${encodeURIComponent(model)}/documents`, 'POST', input, isDocumentResult)
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents`, 'POST', input, documentFor(undefined, input.locale))
   }
 
   async uploadAsset(model: string, file: File, kind?: MediaKind, kinds?: readonly MediaKind[], options: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void; onTransfer?: (transfer: UploadTransfer) => void; transfer?: UploadTransfer } = {}): Promise<DashboardDocumentResult> {
@@ -1071,15 +1072,15 @@ export class DashboardClient {
   }
 
   createSingleton(model: string, input: { locale?: string; data: Readonly<Record<string, unknown>> }): Promise<DashboardDocumentResult> {
-    return this.#mutation(`/models/${encodeURIComponent(model)}/singleton`, 'POST', input, isDocumentResult)
+    return this.#mutation(`/models/${encodeURIComponent(model)}/singleton`, 'POST', input, documentFor(undefined, input.locale))
   }
 
   updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized' }): Promise<DashboardDocumentResult> {
-    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'PATCH', input, isDocumentResult)
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'PATCH', input, documentFor(id, input.locale))
   }
 
   createLocale(model: string, id: string, input: { locale: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; explicitOnly?: boolean }): Promise<DashboardDocumentResult> {
-    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/locales`, 'POST', input, isDocumentResult)
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/locales`, 'POST', input, documentFor(id, input.locale))
   }
 
   async reviewTranslation(model: string, id: string, input: { locale: string; field: string; baseline: string; expectedVersion: number }): Promise<void> {
@@ -1090,11 +1091,13 @@ export class DashboardClient {
   /** Requests a suggestion. Nothing is saved; the caller decides what to apply. */
   translate(model: string, id: string, input: { mode: 'field' | 'document' | 'missing'; field?: string; fields?: readonly string[]; sourceLocale: string; targetLocale: string; overwrite?: boolean }, signal?: AbortSignal): Promise<TranslationSuggestion> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/translate`, 'POST', input,
-      (value): value is TranslationSuggestion => isRecord(value) && isString(value.id) && Array.isArray(value.fields) && isRecord(value.values) && typeof value.targetExists === 'boolean', {}, signal)
+      (value): value is TranslationSuggestion => isRecord(value) && value.model === model && value.id === id &&
+        sameLocale(input.sourceLocale, value.sourceLocale) && sameLocale(input.targetLocale, value.targetLocale) &&
+        Array.isArray(value.fields) && isRecord(value.values) && typeof value.targetExists === 'boolean', {}, signal)
   }
 
   lifecycleAction(model: string, id: string, action: 'publish' | 'unpublish' | 'discard', input: { locale?: string; expectedVersion?: number; includeShared?: boolean; impactToken?: string }): Promise<DashboardDocumentResult> {
-    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/${action}`, 'POST', input, isDocumentResult)
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/${action}`, 'POST', input, documentFor(id, input.locale))
   }
 
   publishAll(model: string, id: string, expectedVersion: number, confirmShared: boolean, impactToken?: string): Promise<PublishAllResult> {
@@ -1128,11 +1131,14 @@ export class DashboardClient {
   getRevisions(model: string, id: string, locale?: string, page = 1, signal?: AbortSignal): Promise<DashboardRevisionResult> {
     const query = new URLSearchParams({ page: String(page), limit: '20' })
     if (locale) query.set('locale', locale)
-    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions?${query}`, signal, isRevisionResult)
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions?${query}`, signal,
+      (value): value is DashboardRevisionResult => isRevisionResult(value) && value.docs.every(row =>
+        row.model === model && row.documentId === id && (row.scope !== 'locale' || !locale || sameLocale(locale, row.locale))))
   }
 
   getRevision(model: string, id: string, revisionId: string, signal?: AbortSignal): Promise<DashboardRevision> {
-    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}`, signal, isRevision)
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}`, signal,
+      (value): value is DashboardRevision => isRevision(value) && value.model === model && value.documentId === id && value.id === revisionId)
   }
 
   getRevisionCheckpoint(model: string, id: string, revision: string, signal?: AbortSignal): Promise<CheckpointResponse> {
@@ -1160,7 +1166,7 @@ export class DashboardClient {
   }
 
   restoreRevision(model: string, id: string, revisionId: string, input: { locale?: string; expectedVersion: number; includeShared?: boolean }): Promise<DashboardDocumentResult> {
-    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}/restore`, 'POST', input, isDocumentResult)
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}/restore`, 'POST', input, documentFor(id, input.locale))
   }
 
   listRedirects(input: { page: number; limit: number; scopeKey?: string; query?: string; statusCode?: 301 | 302; origin?: 'manual' | 'automatic'; enabled?: boolean; sort?: string }, signal?: AbortSignal) {
@@ -1404,6 +1410,20 @@ function isMediaRendition(value: unknown): value is MediaRendition {
     isString(value.file.filename) && isString(value.file.contentType) && isNumber(value.file.size) &&
     optionalNumber(value.file, ['width', 'height', 'duration', 'orientation', 'rotation', 'trackCount']) &&
     optionalString(value.file, ['format', 'videoCodec', 'audioCodec']) && isString(value.createdAt)
+}
+function sameLocale(requested: string, received: unknown): boolean {
+  if (typeof received !== 'string') return false
+  if (requested === received) return true
+  try { return Intl.getCanonicalLocales(requested)[0] === Intl.getCanonicalLocales(received)[0] } catch { return false }
+}
+function documentFor(id: string | undefined, locale?: string) {
+  return (value: unknown): value is DashboardDocumentResult => {
+    if (!isDocumentResult(value)) return false
+    const expected = id ?? value.document?.id ?? value.workspace?.id
+    return (!value.document || value.document.id === expected &&
+      (!locale || locale === 'all' || value.document.locale === undefined || sameLocale(locale, value.document.locale))) &&
+      (!value.workspace || value.workspace.id === expected) && (!value.lifecycle || value.lifecycle.id === expected)
+  }
 }
 function isDocumentResult(value: unknown): value is DashboardDocumentResult { return isRecord(value) && (value.document === null || isDocument(value.document)) && Array.isArray(value.translations) && value.translations.every(isTranslation) && (value.workspace === undefined || isWorkspace(value.workspace)) }
 function isWorkspace(value: unknown): boolean {
