@@ -733,11 +733,13 @@ export class DashboardClient {
   }
 
   async #downloadTransfer(path: string, request: RequestInit, defaultFilename: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string; count: number }> {
+    signal?.throwIfAborted()
     let response: Response
     try { response = await this.fetcher(`${this.#baseUrl}${path}`, { ...request, ...(signal ? { signal } : {}) }) }
     catch (error) { if (signal?.aborted) throw error; throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.') }
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => undefined)
+      signal?.throwIfAborted()
       const payload = isErrorBody(body) ? body.error : { code: 'HTTP_ERROR', message: `Dashboard API returned HTTP ${response.status}.` }
       throw new DashboardRequestError(response.status, payload.code, payload.message)
     }
@@ -745,7 +747,9 @@ export class DashboardClient {
     const encodedFilename = /filename\*=UTF-8''([^;]{1,480})/i.exec(disposition)?.[1]
     let filename = /filename="([^"]{1,160})"/i.exec(disposition)?.[1] ?? defaultFilename
     try { if (encodedFilename) filename = decodeURIComponent(encodedFilename) } catch { /* Retain the plain filename. */ }
-    return { blob: await response.blob(), filename, count: Number(response.headers.get('x-aonida-exported-count') ?? 0) }
+    const blob = await response.blob()
+    signal?.throwIfAborted()
+    return { blob, filename, count: Number(response.headers.get('x-aonida-exported-count') ?? 0) }
   }
 
   listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/modules/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
@@ -1227,6 +1231,7 @@ export class DashboardClient {
       throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.')
     }
     const body: unknown = await response.json().catch(() => undefined)
+    if (!write) signal?.throwIfAborted()
     // A session that ended while the Dashboard is open: let the gate show sign-in again.
     if (response.status === 401 && isErrorBody(body) && body.error.code === 'UNAUTHENTICATED' && typeof window !== 'undefined') window.dispatchEvent(new Event('aonida-auth-required'))
     if (!response.ok) {
