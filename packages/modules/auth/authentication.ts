@@ -925,10 +925,13 @@ export function createAuthentication(options: AuthenticationOptions) {
           ...(expirySeconds === null ? {} : { expiresIn: expirySeconds }), prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: replacementPermissions,
           metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind }, userId: String(row.referenceId) } })
         const created = { id: replacement.id, secret: replacement.key }
-        const updated = await pool.query('UPDATE apikey SET enabled = false WHERE id = $1 AND enabled = true', [id])
-        if (updated.rowCount !== 1) {
-          await auth.api.updateApiKey({ body: { keyId: created.id, userId: String(row.referenceId), enabled: false } })
-          throw new Error('The previous key could not be revoked; the new key was revoked as well.')
+        try {
+          const updated = await pool.query('UPDATE apikey SET enabled = false WHERE id = $1 AND enabled = true', [id])
+          if (updated.rowCount !== 1) throw new Error('The previous key could not be revoked.')
+        } catch (error) {
+          // The replacement has not been issued. A failed UPDATE may also reject disabling it.
+          await pool.query('DELETE FROM apikey WHERE id = $1 AND "referenceId" = $2', [created.id, row.referenceId])
+          throw error
         }
         options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
         return created

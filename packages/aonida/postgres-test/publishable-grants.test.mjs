@@ -88,3 +88,69 @@ test(
     }),
   60000,
 )
+
+test(
+  'credential mutations respect the same lock without blocking independent keys',
+  () =>
+    scenario(async ({ dashboard, sql }) => {
+      const client = await dashboard()
+      const { credential } = await client.createCredential(issue)
+      const other = await client.createCredential({ ...issue, name: 'Other' })
+      const id = credential.id
+      await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 17291))`
+        for (const change of [
+          () => client.updateCredential(id, { ...input, name: 'Blocked' }),
+          () => client.rotateCredential(id),
+          () => client.revokeCredential(id),
+        ])
+          await expect(change()).rejects.toMatchObject({
+            status: 409,
+            code: 'CONCURRENCY_CONFLICT',
+          })
+        await client.revokeCredential(other.credential.id)
+      })
+      const records = await client.listCredentials()
+      expect(records).toHaveLength(2)
+      expect(records.find((item) => item.id === id)).toEqual(credential)
+      expect(records.find((item) => item.id === other.credential.id).status).toBe('revoked')
+      await client.updateCredential(id, { ...input, name: 'Unlocked' })
+      expect((await client.listCredentials()).find((item) => item.id === id).name).toBe('Unlocked')
+    }),
+  30000,
+)
+
+for (const failure of ['exception', 'skipped update'])
+  test(
+    'rotation with ' + failure + ' leaves only the original usable and permits retry',
+    () =>
+      scenario(async ({ dashboard, sql }) => {
+        const client = await dashboard()
+        const { credential } = await client.createCredential(issue)
+        if (failure === 'skipped update')
+          await client.updateCredential(credential.id, { ...input, name: 'Skip' })
+        const active = () => sql`SELECT id FROM auth.apikey WHERE enabled`
+        await sql`CREATE FUNCTION auth.reject_retirement() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF OLD.name = 'News reader' THEN RAISE EXCEPTION 'private retirement failure'; END IF; RETURN NULL; END $$`
+        await sql`CREATE TRIGGER reject_retirement BEFORE UPDATE ON auth.apikey
+      FOR EACH ROW WHEN (OLD.enabled AND NOT NEW.enabled)
+      EXECUTE FUNCTION auth.reject_retirement()`
+        try {
+          await expect(client.rotateCredential(credential.id)).rejects.toMatchObject({
+            status: 500,
+          })
+        } finally {
+          await sql`DROP TRIGGER reject_retirement ON auth.apikey`
+        }
+        expect(await active()).toEqual([{ id: credential.id }])
+        expect((await client.listCredentials()).map((item) => item.id)).toEqual([credential.id])
+        const replacement = await client.rotateCredential(credential.id)
+        expect(await active()).toEqual([{ id: replacement.credential.id }])
+        await expect(client.rotateCredential(credential.id)).rejects.toMatchObject({ status: 404 })
+        await expect(client.updateCredential(credential.id, input)).rejects.toMatchObject({
+          status: 404,
+        })
+        expect(await active()).toEqual([{ id: replacement.credential.id }])
+      }),
+    30000,
+  )
