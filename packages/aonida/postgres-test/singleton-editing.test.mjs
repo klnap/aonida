@@ -109,6 +109,15 @@ test(
         { scope: 'localized', locale: 'en', data: { brand: 'Unwanted' } },
         400,
       )
+      // A caller bypassing HTTP must not implicitly choose the default locale for a scoped write.
+      for (const input of [
+        { scope: 'localized', data: { headline: 'Unspecified' } },
+        { scope: 'shared', locale: 'en', data: { brand: 'Wrong scope' } },
+      ]) {
+        await expect(services.api.update({ model, ...input })).rejects.toMatchObject({
+          code: 'INVALID_LOCALIZATION',
+        })
+      }
       expect(await services.api.getSingletonIdentity({ model })).toBeNull()
       await request(path, 'PUT', { locale: 'en', data: { brand: 'Gallery', headline: 'First' } })
       const doc = await services.api.get({ model, locale: 'en' })
@@ -259,6 +268,49 @@ test(
           400,
         )
         expect((await services.api.get({ model })).version).toBe(updated.version)
+      },
+    ),
+  30000,
+)
+
+test(
+  'scoped collection edits and autosaves require an explicit locale and leave the default draft intact',
+  () =>
+    customScenario(
+      [
+        defineModel({
+          name: 'bulletin',
+          publishing: true,
+          localization: 'field',
+          fields: { headline: text({ localized: true }) },
+        }),
+      ],
+      async ({ services: { api } }) => {
+        const model = 'bulletin'
+        const { id, version } = await api.create({
+          model,
+          locale: 'pl',
+          data: { headline: 'Pierwszy' },
+        })
+        for (const mode of ['draft', 'autosave']) {
+          await expect(
+            api.update({
+              model,
+              id,
+              mode,
+              scope: 'localized',
+              expectedVersion: version,
+              data: { headline: 'Unspecified' },
+            }),
+          ).rejects.toMatchObject({ code: 'INVALID_LOCALIZATION' })
+        }
+        expect(await api.findById({ model, id, locale: 'pl', stage: 'draft' })).toMatchObject({
+          version,
+          headline: 'Pierwszy',
+        })
+        expect(
+          await api.update({ model, id, expectedVersion: version, data: { headline: 'Drugi' } }),
+        ).toMatchObject({ locale: 'pl', headline: 'Drugi', version: version + 1 })
       },
     ),
   30000,

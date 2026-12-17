@@ -451,7 +451,13 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       await repository.lockConfiguration(false)
       await repository.lockModelLocalePolicy(model.id, false)
     }
-    const sharedScope = 'scope' in input && input.scope === 'shared'
+    // Validate the caller's scope before a missing locale can be replaced by the project default.
+    const scope = 'scope' in input ? input.scope : undefined
+    if ((action === 'content.update' || action === 'content.autosave') && scope &&
+        (model.localization === 'none' || (scope === 'shared' && input.locale !== undefined) || (scope === 'localized' && input.locale === undefined))) {
+      throw new OperationError('INVALID_LOCALIZATION', 'Pass a registered locale for localized writes and omit it for shared writes.')
+    }
+    const sharedScope = scope === 'shared'
     const wholeDocumentTrash = action === 'content.delete' && input.locale === undefined
     // Trash is document-scoped. Preserve the existing default-locale hook context when it
     // applies, but do not make a whole-document lifecycle operation depend on that default.
@@ -673,9 +679,6 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     assertTypeId(input.id, 'doc')
     await lockForRecordPolicy(connection, model, input.id, 'update')
     const scope = input.scope
-    if (scope && (model.localization === 'none' || (scope === 'shared' && input.locale !== undefined) || (scope === 'localized' && input.locale === undefined))) {
-      throw new OperationError('INVALID_LOCALIZATION', 'Pass a registered locale for localized writes and omit it for shared writes.')
-    }
     const locale = scope === 'shared' ? undefined : await resolveLocale(model, input.locale, connection)
     const version = model.publishing ? await lockVersion(connection, model.id, input.id, input.expectedVersion) : undefined
     const current: StoredDocumentResult | null = locale
@@ -725,9 +728,6 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   const updateSingletonInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: SingletonUpdateInput & Pick<UpdateInput, 'scope'>): Promise<LocalDocument> => {
     const model = resolveModel(input.model)
     const scope = input.scope
-    if (scope && (model.localization === 'none' || (scope === 'shared' && input.locale !== undefined) || (scope === 'localized' && input.locale === undefined))) {
-      throw new OperationError('INVALID_LOCALIZATION', 'Pass a registered locale for localized writes and omit it for shared writes.')
-    }
     const locale = scope === 'shared' ? undefined : await resolveLocale(model, input.locale, connection)
     const current = await connection.getSingleton({ model: model.id, ...(locale ? { locale } : {}) })
     if (!current) {
