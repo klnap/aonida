@@ -15,7 +15,7 @@ export function validateQuery(input: unknown, schema: PublicQuerySchema): void {
   const fail = (code: QueryValidationError['code']): never => { throw new QueryValidationError(code) }
   const modelFor = (id: unknown, singleton: boolean) => schema.models.find(item => item.id === id && item.single === singleton)
   const target = (field: PublicQueryField) => modelFor(field.relationTo, false) ?? modelFor(field.relationTo, true)
-  const select = (value: unknown, fields: readonly PublicQueryField[], identity: boolean, depth = 1): void => {
+  const select = (value: unknown, fields: readonly PublicQueryField[], identity: boolean, depth = 1, relationDepth = 0): void => {
     if (depth > CONTENT_QUERY_LIMITS.selectionDepth) fail('queryBudget')
     if (!record(value) || !Object.keys(value).length) return fail('badSelection')
     for (const [key, nested] of Object.entries(value)) {
@@ -33,19 +33,25 @@ export function validateQuery(input: unknown, schema: PublicQuerySchema): void {
         for (const [id, branch] of Object.entries(nested.$on)) {
           const block = field.blocks?.find(item => item.id === id)
           if (!block) return fail('badField')
-          select(branch, block.fields, false, depth + 1)
+          select(branch, block.fields, false, depth + 1, relationDepth)
         }
       } else if (field.media) {
-        if (!Object.entries(nested).every(([name, value]) => field.media!.includes(name) && value === true)) fail('badSelection')
+        if (!Object.keys(nested).length || !Object.entries(nested).every(([name, value]) => field.media!.includes(name) && value === true)) fail('badSelection')
       } else {
         const related = target(field)
         const directives = Object.keys(nested).filter(name => name.startsWith('$'))
-        if (directives.some(name => !['$where', '$sort', '$limit'].includes(name)) || directives.length && !(related && field.hasMany)) fail('badSelection')
+        if (related && relationDepth >= CONTENT_QUERY_LIMITS.relationDepth) fail('queryBudget')
+        const hierarchy = field.hierarchyOperation
+        const allowed = hierarchy === 'children' || hierarchy === 'descendants' ? ['$where', '$limit']
+          : hierarchy ? []
+          : related && field.hasMany ? ['$where', '$sort', '$limit']
+          : field.type === 'array' ? ['$limit'] : []
+        if (directives.some(name => !allowed.includes(name))) fail('badSelection')
         if (related && nested.$sort !== undefined) sort(nested.$sort, related.fields)
         if (related && nested.$where !== undefined) where(nested.$where, related.fields, true)
         if (nested.$limit !== undefined && !integer(nested.$limit, 1, CONTENT_QUERY_LIMITS.nestedLimit)) fail('badPagination')
         const projection = Object.fromEntries(Object.entries(nested).filter(([name]) => !name.startsWith('$')))
-        select(projection, related?.fields ?? field.fields ?? [], Boolean(related), depth + 1)
+        select(projection, related?.fields ?? field.fields ?? [], Boolean(related), depth + 1, relationDepth + (related ? 1 : 0))
       }
     }
   }
@@ -98,9 +104,13 @@ export function validateQuery(input: unknown, schema: PublicQuerySchema): void {
           if (typeof operand !== 'boolean') fail('badFilter')
           continue
         }
-        const accepts = (item: unknown) => item === null
-          ? ['equals', 'notEquals', 'in'].includes(operator)
-          : typeof item === (['date', 'datetime'].includes(field.dataType) ? 'string' : field.dataType)
+        const accepts = (item: unknown) => {
+          if (item === null) return ['equals', 'notEquals', 'in'].includes(operator)
+          // Precision, scale and rounding are private model settings checked by the server.
+          if (field.dataType === 'bigInteger') return typeof item === 'string' && /^[+-]?\d+$/.test(item)
+          if (field.dataType === 'decimal') return typeof item === 'string' && /^[+-]?\d+(?:\.\d+)?$/.test(item)
+          return typeof item === (['date', 'datetime'].includes(field.dataType) ? 'string' : field.dataType)
+        }
         if (operator === 'in') {
           if (!Array.isArray(operand) || !operand.length || operand.length > 100 || !operand.every(accepts)) fail('badFilter')
         } else if (!accepts(operand)) fail('badFilter')
@@ -110,9 +120,13 @@ export function validateQuery(input: unknown, schema: PublicQuerySchema): void {
   function sort(value: unknown, fields: readonly PublicQueryField[]) {
     const list = typeof value === 'string' ? [value] : value
     if (!Array.isArray(list) || !list.length) return fail('badSort')
+    const seen = new Set<string>()
     for (const entry of list) {
       if (typeof entry !== 'string') return fail('badSort')
-      const path = entry.replace(/^-/, '').split('.')
+      const name = entry.replace(/^-/, '')
+      if (seen.has(name)) fail('badSort')
+      seen.add(name)
+      const path = name.split('.')
       let level = fields
       let field: PublicQueryField | undefined
       for (const [index, segment] of path.entries()) {

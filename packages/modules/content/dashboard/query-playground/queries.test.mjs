@@ -175,3 +175,129 @@ test('editor and server both reject unauthorized projections, invalid operators 
     expect(() => createContentQueryPlan(schema, input)).toThrow(ContentError)
   }
 })
+
+test('Playground preserves exact numeric filter strings through parsing and server planning', () => {
+  const numeric = (name, type) => ({
+    ...text(name),
+    type,
+    dataType: type,
+    content: { public: true, filter: ['in', 'gte', 'equals'] },
+  })
+  const prices = {
+    version: 1,
+    models: [model('prices', [numeric('cost', 'decimal'), numeric('serial', 'bigInteger')])],
+  }
+  const schema = publicQuerySchema(prices, true, { locales: ['en'] })
+  for (const where of [
+    { cost: { gte: '-123.4500' } },
+    { serial: { in: ['9007199254740993', '+42', null] } },
+    { and: [{ cost: { in: ['0.25', '10', null] } }, { serial: { equals: '-1' } }] },
+  ]) {
+    const query = JSON.parse(
+      parseQuerySource('{model:"prices",where:$filter}', JSON.stringify({ filter: where })),
+    )
+    expect(query.where).toEqual(where)
+    expect(createContentQueryPlan(prices, query).queries).toHaveLength(1)
+    expect.soft(() => validateQuery(query, schema)).not.toThrow()
+  }
+  for (const where of [
+    { serial: { equals: 1 } },
+    { cost: { in: ['1', 1.25] } },
+    { serial: { equals: '1.0' } },
+    { cost: { gte: '1e2' } },
+  ]) {
+    const query = { model: 'prices', where }
+    expect(() => createContentQueryPlan(prices, query)).toThrow(ContentError)
+    expect(() => validateQuery(query, schema)).toThrow('badFilter')
+  }
+})
+
+test('array limits and media selections follow the server projection contract', () => {
+  const structured = (name, type) => ({
+    ...text(name),
+    type,
+    dataType: type,
+    content: { public: true },
+    fields: [text('caption')],
+  })
+  const collection = {
+    version: 1,
+    models: [
+      model('stories', [
+        structured('rows', 'array'),
+        structured('summary', 'group'),
+        {
+          ...text('cover'),
+          type: 'assetUsage',
+          dataType: 'json',
+          content: { public: true, media: ['alt'] },
+        },
+      ]),
+    ],
+  }
+  const exposed = publicQuerySchema(collection, true, { locales: ['en'] })
+  for (const select of [
+    { rows: { $limit: 1, caption: true }, cover: { alt: true } },
+    { summary: { caption: true }, cover: true },
+  ]) {
+    const query = { model: 'stories', select }
+    expect(createContentQueryPlan(collection, query).queries).toHaveLength(1)
+    expect.soft(() => validateQuery(query, exposed)).not.toThrow()
+  }
+  for (const select of [
+    { rows: { $limit: 0, caption: true } },
+    { rows: { $limit: 1 } },
+    { rows: { $sort: 'caption', caption: true } },
+    { rows: { $where: { caption: { equals: 'x' } }, caption: true } },
+    { summary: { $limit: 1, caption: true } },
+    { cover: { url: true } },
+    { cover: { alt: false } },
+    { cover: {} },
+  ]) {
+    const query = { model: 'stories', select }
+    expect(() => createContentQueryPlan(collection, query), JSON.stringify(select)).toThrow(
+      ContentError,
+    )
+    expect.soft(() => validateQuery(query, exposed), JSON.stringify(select)).toThrow()
+  }
+})
+
+test('Playground preserves hierarchy order and limits traversal independently from selection depth', () => {
+  const tree = { version: 1, models: [{ ...model('topics', [text('title')]), hierarchy: true }] }
+  const exposed = publicQuerySchema(tree, true, { locales: ['en'] })
+  const traversal = (depth) =>
+    Array.from({ length: depth }).reduce((select) => ({ parent: select }), { id: true })
+  const predicate = { title: { equals: 'A' } }
+  for (const select of [
+    { children: { id: true, $limit: 1, $where: predicate } },
+    { descendants: { title: true, $where: predicate }, ancestors: { id: true } },
+    traversal(4),
+  ]) {
+    const query = { model: 'topics', select }
+    expect(createContentQueryPlan(tree, query).queries).toHaveLength(1)
+    validateQuery(query, exposed)
+  }
+  for (const select of [
+    { children: { id: true, $sort: 'title' } },
+    { descendants: { id: true, $sort: '-title' } },
+    { ancestors: { title: true, $limit: 1 } },
+    { ancestors: { id: true, $where: predicate } },
+    { parent: { id: true, $limit: 1 } },
+    traversal(5),
+  ]) {
+    const query = { model: 'topics', select }
+    expect(() => createContentQueryPlan(tree, query)).toThrow(ContentError)
+    expect.soft(() => validateQuery(query, exposed), JSON.stringify(select)).toThrow()
+  }
+})
+
+test('sort fields cannot repeat in opposite directions at either query level', () => {
+  for (const patch of [
+    { sort: ['slug', '-slug'] },
+    { select: { reviewers: { name: true, $sort: ['-name', 'name'] } } },
+  ]) {
+    const query = { model: 'news', ...patch }
+    expect(() => createContentQueryPlan(schema, query)).toThrow(ContentError)
+    expect.soft(() => validateQuery(query, visible)).toThrow('badSort')
+  }
+})
