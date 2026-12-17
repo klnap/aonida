@@ -1,0 +1,161 @@
+import { expect, test, vi } from 'vite-plus/test'
+import {
+  bootstrapKey,
+  createDashboardQueryClient,
+  documentOptions,
+  editorialFeedKey,
+  prefetchDocument,
+  prefetchCollection,
+  prefetchMedia,
+  refreshEditorialFeed,
+  refreshMediaQueries,
+  refreshWorkspaceSearch,
+} from './dashboard-queries.js'
+import { mediaQueryKey, mediaUsageKey } from './media-state.js'
+
+function workspace(client, models = []) {
+  const queryClient = createDashboardQueryClient()
+  queryClient.setQueryData(bootstrapKey, { models, locales: ['en', 'pl'], defaultLocale: 'en' })
+  return { client, queryClient }
+}
+const article = {
+  id: 'article',
+  publishing: true,
+  localization: 'field',
+  fields: [{ name: 'headline', previousName: 'title' }],
+}
+test('delayed document reads coalesce within one view and cannot replace another locale, stage or singleton', async () => {
+  const gate = Promise.withResolvers()
+  const client = {
+    getDocument: vi.fn(async (model, id, locale, signal, stage, all) =>
+      id === 'first' && locale === 'en' && stage === 'draft' && !all
+        ? gate.promise
+        : { model, id, locale, stage, all },
+    ),
+    getSingleton: vi.fn(async () => ({ singleton: true })),
+  }
+  const { queryClient } = workspace(client)
+  const options = (id, locale = 'en', stage = 'draft', all = false) =>
+    documentOptions(client, 'article', id, locale, stage, all)
+  const first = options('first')
+  const pending = [queryClient.fetchQuery(first), queryClient.fetchQuery(first)]
+  const others = [
+    options('second'),
+    options('first', 'pl'),
+    options('first', 'en', 'published'),
+    options('first', 'en', 'draft', true),
+    options(undefined),
+  ]
+  const views = await Promise.all(others.map((o) => queryClient.fetchQuery(o)))
+  expect(views).toMatchObject([
+    { id: 'second' },
+    { locale: 'pl' },
+    { stage: 'published' },
+    { all: true },
+    { singleton: true },
+  ])
+  gate.resolve({ id: 'first' })
+  expect(await Promise.all(pending)).toEqual([{ id: 'first' }, { id: 'first' }])
+  expect(others.map((o) => queryClient.getQueryData(o.queryKey))).toEqual(views)
+  expect(client.getDocument).toHaveBeenCalledTimes(5)
+  queryClient.clear()
+})
+test('navigation skips forbidden perspectives, unsupported languages and incompatible routes', async () => {
+  const client = {
+    getDocument: vi.fn(async () => ({})),
+    getSingleton: vi.fn(async () => ({})),
+    listDocuments: vi.fn(async () => ({})),
+  }
+  const context = workspace(client, [
+    { ...article, effectiveLocales: ['pl'], access: { published: false } },
+    { ...article, id: 'hidden', access: { read: false } },
+    { ...article, id: 'home', singleton: true },
+  ])
+  for (const [model, id, search] of [
+    ['article', 'id', { locale: 'en' }],
+    ['article', 'id', { locale: 'pl', stage: 'published' }],
+    ['hidden', 'id', {}],
+    ['home', 'id', {}],
+    ['article', undefined, {}],
+    ['missing', 'id', {}],
+  ])
+    prefetchDocument(context, model, id, search)
+  prefetchCollection(context, 'home', {}, false)
+  for (const request of Object.values(client)) expect(request).not.toHaveBeenCalled()
+  prefetchDocument(context, 'home', undefined, { locale: 'pl' })
+  expect(client.getSingleton).toHaveBeenCalledWith(
+    'home',
+    'pl',
+    expect.any(AbortSignal),
+    'draft',
+    false,
+  )
+  prefetchCollection(
+    context,
+    'article',
+    { locale: 'all', filters: { title: 'A' }, sort: '-title', translation: 'missing' },
+    false,
+  )
+  expect(client.listDocuments).toHaveBeenCalledWith(
+    'article',
+    expect.objectContaining({
+      locale: 'pl',
+      allLocales: true,
+      filters: { headline: 'A' },
+      sort: '-headline',
+      translation: 'missing',
+    }),
+    expect.any(AbortSignal),
+  )
+  context.queryClient.clear()
+})
+test('refresh cancels a stale editorial feed before a newer response populates the cache', async () => {
+  const { queryClient } = workspace({})
+  const gate = Promise.withResolvers()
+  const key = [...editorialFeedKey, 'activity']
+  let observed
+  const pending = queryClient
+    .fetchQuery({
+      queryKey: key,
+      queryFn: ({ signal }) => {
+        observed = signal
+        return gate.promise
+      },
+    })
+    .catch(() => undefined)
+  await refreshEditorialFeed(queryClient)
+  expect(observed.aborted).toBe(true)
+  queryClient.setQueryData(key, ['new'])
+  gate.resolve(['old'])
+  await pending
+  expect(queryClient.getQueryData(key)).toEqual(['new'])
+  queryClient.clear()
+})
+test('media usage, asset changes and workspace search invalidate only dependent results', async () => {
+  const client = { mediaCatalog: vi.fn(async () => ({ items: [] })) }
+  const context = workspace(client, [article, { ...article, id: 'images', upload: {} }])
+  const { queryClient } = context
+  prefetchMedia(context, { minBytes: 80, maxBytes: 40 })
+  expect(client.mediaCatalog).not.toHaveBeenCalled()
+  prefetchMedia(context, { q: 'cats', kind: 'image' })
+  expect(client.mediaCatalog).toHaveBeenCalledWith(
+    expect.objectContaining({ models: ['images'], search: 'cats', kinds: ['image'] }),
+    expect.any(AbortSignal),
+  )
+  const keys = [
+    mediaUsageKey,
+    mediaQueryKey,
+    ['dashboard', 'global-search'],
+    ['dashboard', 'search-references'],
+    bootstrapKey,
+  ].map((k) => [...k, 'item'])
+  keys.forEach((key) => queryClient.setQueryData(key, []))
+  const stale = () => keys.map((key) => queryClient.getQueryState(key).isInvalidated)
+  refreshMediaQueries(queryClient)
+  expect(stale()).toEqual([true, false, false, false, false])
+  await refreshWorkspaceSearch(queryClient)
+  expect(stale()).toEqual([true, false, true, true, false])
+  refreshMediaQueries(queryClient, true)
+  expect(stale()).toEqual([true, true, true, true, false])
+  queryClient.clear()
+})
