@@ -564,7 +564,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     async run({ input, ctx: { actor, signal, reportProgress } }) {
       if (actor.id !== input.ownerId) throw new OperationError('TRANSFER_ACCESS_DENIED', 'This transfer belongs to another initiating user.')
       const artifact = await options.artifacts.get({ jobId: input.jobId, ownerId: input.ownerId, purpose: 'input' })
-      if (!artifact || artifact.id !== input.artifactId) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact has expired or is unavailable.')
+      if (!artifact || artifact.id !== input.artifactId || artifact.expiresAt <= new Date().toISOString()) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact has expired or is unavailable.')
       const storage = storageFor(artifact.storageId)
       if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The private import storage adapter is unavailable.')
       const stored = await storage.get({ key: artifact.storageKey })

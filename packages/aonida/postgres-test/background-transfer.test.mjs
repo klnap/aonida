@@ -393,3 +393,32 @@ test.each(['wrong key', 'oversized', 'wrong size'])(
   },
   30000,
 )
+
+test(
+  'an expired queued import cannot run when storage cleanup is temporarily unavailable',
+  () =>
+    transfers(async ({ client, sql, services, execute, all, artifacts, failDeletes, storage }) => {
+      const job = await client.queueContentImport(
+        model,
+        file(['travel,Travel,travel']),
+        config,
+        locale,
+      )
+      const [input] = await artifacts()
+      await sql`UPDATE aonida_transfer.cms_transfer_artifact SET expires_at = now() - interval '1 minute' WHERE job_id = ${job.id}::uuid`
+      failDeletes(true)
+      const outcome = await execute()
+      expect(storage.calls.all.some((call) => call.method === 'get')).toBe(false)
+      expect.soft(await all()).toEqual([])
+      expect.soft(outcome).toMatchObject({ failed: 1, completed: 0 })
+      expect
+        .soft(await client.contentTransferJob(job.id))
+        .toMatchObject({ status: 'failed', retryAvailable: false })
+      expect(await artifacts()).toEqual([input])
+      failDeletes(false)
+      expect(await services.importExportBackground.cleanupExpired()).toBe(1)
+      expect(await storage.adapter.stat(input.storage_key)).toBeNull()
+      expect(await artifacts()).toEqual([])
+    }),
+  30000,
+)
