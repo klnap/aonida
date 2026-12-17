@@ -442,7 +442,7 @@ function selectedImportLocales(model: CompiledModel, item: ImportExportDocument,
 
 function assertTransferShape(model: CompiledModel, item: ImportExportDocument): void {
   if (model.localization === 'none' && (item.shared || item.locales)) throw new TypeError('This model has no locale scopes; provide data only.')
-  if (model.localization === 'field' && item.data) throw new TypeError('Field-localized models use shared and locales scopes, not data.')
+  if (model.localization !== 'none' && item.data) throw new TypeError('Localized models use locale scopes, not data.')
   if (model.localization === 'document' && item.shared) throw new TypeError('Document-localized models store every field inside a locale; shared values are unsupported.')
 }
 

@@ -140,3 +140,46 @@ test(
     ),
   30000,
 )
+
+test('document-localized imports never discard misplaced data and update only selected variants', () => {
+  const model = 'notices'
+  const models = [defineModel({ name: model, localization: 'document', fields: { title: text() } })]
+  return scenario(
+    async ({ services: { api }, dashboard }) => {
+      const client = await dashboard()
+      const locales = { en: { title: 'Original' }, pl: { title: 'Pierwszy' } }
+      const input = file([
+        { model, data: { title: 'Lost' }, locales: { en: { title: 'Misplaced' } } },
+        { model, locales },
+      ])
+      expect
+        .soft(await client.validateContentTransfer(model, input, config))
+        .toMatchObject({ creates: 1, invalid: 1 })
+      expect
+        .soft(await client.importContentTransfer(model, input, config))
+        .toMatchObject({ created: 1, failed: 1 })
+      const english = await api.find({ model, locale: 'en' })
+      expect.soft(english.docs).toMatchObject([{ title: 'Original' }])
+      const { id } = english.docs.find((doc) => doc.title === 'Original')
+      const update = file([
+        { model, id, locales: { en: { title: 'Updated' }, pl: { title: 'Changed' } } },
+      ])
+      const options = { mode: 'update' }
+      expect(await client.validateContentTransfer(model, update, options, 'en')).toMatchObject({
+        updates: 1,
+        invalid: 0,
+      })
+      expect(await client.importContentTransfer(model, update, options, 'en')).toMatchObject({
+        updated: 1,
+        failed: 0,
+      })
+      expect(await api.findById({ model, id, locale: 'en' })).toMatchObject({ title: 'Updated' })
+      expect(await api.findById({ model, id, locale: 'pl' })).toMatchObject({ title: 'Pierwszy' })
+    },
+    [importExportModule],
+    undefined,
+    undefined,
+    undefined,
+    { models },
+  )
+}, 30000)
