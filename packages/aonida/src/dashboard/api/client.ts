@@ -349,7 +349,7 @@ export class DashboardClient {
   }
   updateAccessTeam(id: string, input: { name: string; description: string; expectedVersion: number }): Promise<AccessTeam> {
     return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}`, 'PUT', input,
-      (value): value is { contractVersion: 1; team: AccessTeam } => isRecord(value) && value.contractVersion === 1 && isAccessTeam(value.team)).then(result => result.team)
+      (value): value is { contractVersion: 1; team: AccessTeam } => isRecord(value) && value.contractVersion === 1 && isAccessTeam(value.team) && value.team.id === id).then(result => result.team)
   }
   deleteAccessTeam(id: string): Promise<void> {
     return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}`, 'DELETE', {},
@@ -406,7 +406,7 @@ export class DashboardClient {
   }
   updateAccessRole(id: string, input: { name: string; description: string; permissions: readonly string[]; expectedVersion: number }): Promise<AccessRole> {
     return this.#mutation(`/management/v1/access/roles/${encodeURIComponent(id)}`, 'PUT', input,
-      (value): value is { contractVersion: 1; role: AccessRole } => isRecord(value) && value.contractVersion === 1 && isAccessRole(value.role)).then(result => result.role)
+      (value): value is { contractVersion: 1; role: AccessRole } => isRecord(value) && value.contractVersion === 1 && isAccessRole(value.role) && value.role.id === id).then(result => result.role)
   }
   deleteAccessRole(id: string): Promise<unknown> {
     return this.#mutation(`/management/v1/access/roles/${encodeURIComponent(id)}`, 'DELETE', {},
@@ -426,11 +426,11 @@ export class DashboardClient {
   }
   setUserStatus(userId: string, expectedVersion: number, status: 'active' | 'inactive'): Promise<AccessUser> {
     return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/status`, 'PUT', { expectedVersion, status },
-      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user)).then(result => result.user)
+      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user) && value.user.userId === userId).then(result => result.user)
   }
   updateAccessUser(userId: string, input: { expectedVersion: number; firstName: string; lastName: string; profile: Readonly<Record<string, unknown>> }): Promise<AccessUser> {
     return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}`, 'PUT', input,
-      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user)).then(result => result.user)
+      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user) && value.user.userId === userId).then(result => result.user)
   }
   listAccessInvitations(status: AccessInvitation['status'] = 'pending', signal?: AbortSignal): Promise<AccessInvitationList> {
     const params = new URLSearchParams({ status, page: '1', limit: '100' })
