@@ -66,7 +66,11 @@ export function createWorkspace(scope: string) {
         const tx = database.transaction(storeName, 'readwrite')
         const store = tx.objectStore(storeName)
         const stored = await request<StoredRecord | undefined>(store.get(scope))
-        if (stored?.updatedAt !== loadedStamp) { available = false; return false }
+        const expired = stored && stored.scope === scope && Date.now() - stored.updatedAt > maxAge
+        if (stored?.updatedAt !== loadedStamp || stored && !expired && (stored.scope !== scope || !validRecord(stored))) {
+          available = false
+          return false
+        }
         const all = await request<StoredRecord[]>(store.getAll())
         const now = Date.now()
         for (const item of all) {
