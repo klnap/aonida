@@ -375,3 +375,37 @@ test('single references require visibility for counts and field access for numer
     score: null,
   })
 })
+
+test('visibility checks and field lookups share a per-evaluation relationship read limit', async () => {
+  const run = prepare(
+    [
+      field('team', 'relationship', { relationTo: 'people', hasMany: true }),
+      field('lead', 'relationship', { relationTo: 'people' }),
+      computed('size', 'number', { op: 'aggregate', relation: 'team', operation: 'count' }),
+      computed('name', 'string', { op: 'lookup', relation: 'lead', field: 'name' }),
+    ],
+    [{ id: 'people', fields: [field('name', 'string')] }],
+  )
+  let reads = 0
+  const resolver = {
+    visible: async () => {
+      reads++
+      return false
+    },
+    read: async () => {
+      reads++
+      return 'Alice'
+    },
+  }
+  const team = Array.from({ length: 1000 }, (_, i) => String(i))
+  await expect(run({ team, lead: 'owner' }, { resolver })).rejects.toThrow(
+    /relationship read limit/,
+  )
+  expect(reads).toBe(1000)
+  reads = 0
+  expect(await run({ team: team.slice(1), lead: 'owner' }, { resolver })).toMatchObject({
+    name: 'Alice',
+    size: 0,
+  })
+  expect(reads).toBe(1000)
+})
