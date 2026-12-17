@@ -1,0 +1,177 @@
+import { expect, test } from 'vite-plus/test'
+import { formatQuerySource, parseQuerySource, variableNames, QuerySyntaxError } from './syntax.js'
+import { examples, validateQuery } from './validation.js'
+import { publicQuerySchema } from '../../public/query-presets.js'
+import { createContentQueryPlan } from '../../public/plan.js'
+import { ContentError } from '../../public/types.js'
+
+const text = (name) => ({
+  name,
+  path: name,
+  type: 'text',
+  dataType: 'string',
+  localized: false,
+  content: { public: true, filter: ['equals', 'in', 'exists'], sort: true },
+})
+const relation = (name, hasMany) => ({
+  ...text(name),
+  type: 'relationship',
+  dataType: 'relationship',
+  relationTo: 'people',
+  hasMany,
+})
+const model = (id, fields, singleton = false) => ({
+  id,
+  fields,
+  singleton,
+  contentPublic: true,
+  publishing: true,
+  localization: 'none',
+})
+const schema = {
+  version: 1,
+  models: [
+    model('news', [
+      text('slug'),
+      relation('author', false),
+      relation('reviewers', true),
+      { ...text('body'), type: 'richText', content: { public: true } },
+      {
+        ...text('sections'),
+        type: 'blocks',
+        content: { public: true },
+        blocks: [{ id: 'quote', fields: [text('caption')] }],
+      },
+      { ...text('internal'), content: { public: false } },
+    ]),
+    model('people', [text('name')]),
+    model('settings', [text('title')], true),
+    { ...model('private', [text('email')]), contentPublic: false },
+  ],
+}
+const visible = publicQuerySchema(schema, true, { locales: ['en', 'pl'] })
+
+test('formatting preserves comments and structural variables without interpreting their text as code', () => {
+  const source =
+    '{ // browse\n model:"news", where:{slug:{in:$slugs}}, pagination:{mode:"page",limit:$size}, }'
+  const variables = '{slugs:["a", "b", "$size"],size:2}'
+  const formatted = formatQuerySource(source, 'query')
+  expect(formatted).toContain('// browse')
+  expect(variableNames(variables)).toEqual(['slugs', 'size'])
+  expect(variableNames('{x:')).toEqual([])
+  expect(JSON.parse(parseQuerySource(formatted, variables))).toEqual({
+    model: 'news',
+    where: { slug: { in: ['a', 'b', '$size'] } },
+    pagination: { mode: 'page', limit: 2 },
+  })
+  expect(JSON.parse(parseQuerySource('{a: [-1, null, false, true]}', '{}'))).toEqual({
+    a: [-1, null, false, true],
+  })
+})
+
+test('duplicate keys, executable expressions and oversized variable expansions fail before dispatch', () => {
+  for (const source of [
+    '{a:1,"a":2}',
+    '{a:fn()}',
+    '{a:1+2}',
+    '{a:[,]}',
+    '{a:1e400}',
+    '{a:$missing}',
+    '{a:{constructor:1}}',
+    '{["key"]:true}',
+    '{a:true} {}',
+    '[]',
+    '{a:' + '['.repeat(25) + ']'.repeat(25) + '}',
+  ])
+    expect(() => parseQuerySource(source, '{}'), source).toThrow(QuerySyntaxError)
+  expect(() => parseQuerySource('{a:$x}', JSON.stringify({ x: 'ż'.repeat(8200) }))).toThrow('limit')
+  expect(() =>
+    parseQuerySource('{a:[$x,$x,$x,$x,$x]}', JSON.stringify({ x: 'a'.repeat(14000) })),
+  ).toThrow('limit')
+  expect(() => parseQuerySource('{a:[$x,$x]}', JSON.stringify({ x: Array(510).fill(1) }))).toThrow(
+    'limit',
+  )
+})
+
+test('public schema examples remain executable and never recommend hidden fields or models', () => {
+  expect(visible.models.map((m) => m.id)).toEqual(['news', 'people', 'settings'])
+  expect(visible.models[0].fields.map((f) => f.name)).not.toContain('internal')
+  const choices = examples(visible)
+  expect(choices.map((c) => c.name)).toEqual(
+    expect.arrayContaining(['variables', 'composite', 'cursor', 'relationship', 'lookup']),
+  )
+  for (const { source, variables } of choices) {
+    const input = JSON.parse(parseQuerySource(source, variables ?? '{}'))
+    validateQuery(input, visible)
+    expect(createContentQueryPlan(schema, input).queries.map((q) => q.model.id)).toEqual(
+      input.queries ? ['news', 'settings', 'news'] : [input.model],
+    )
+  }
+  expect(examples({ ...visible, cursor: false }).some((item) => item.name === 'cursor')).toBe(false)
+})
+
+test('relationship filters, block projections and nested limits survive planning', () => {
+  const input = {
+    model: 'news',
+    select: {
+      id: true,
+      body: { toc: true },
+      sections: { $on: { quote: { caption: true } } },
+      reviewers: { name: true, $sort: '-name', $limit: 2, $where: { name: { equals: 'Ada' } } },
+    },
+    where: {
+      and: [
+        { reviewers: { some: { name: { equals: 'Ada' } } } },
+        { not: { slug: { in: ['old', null] } } },
+      ],
+    },
+    pagination: { mode: 'page', page: 5001, limit: 20, includeTotal: true },
+  }
+  validateQuery(input, visible)
+  const [plan] = createContentQueryPlan(schema, input).queries
+  expect(plan.pagination).toEqual(input.pagination)
+  expect(plan.where.kind).toBe('and')
+  expect(plan.projection.fields).toEqual(
+    expect.arrayContaining([expect.objectContaining({ limit: 2 })]),
+  )
+  expect(() =>
+    createContentQueryPlan(schema, { ...input, pagination: { mode: 'page', limit: 100 } }),
+  ).toThrow(/budget/)
+})
+
+test('editor and server both reject unauthorized projections, invalid operators and out-of-budget pages', () => {
+  const bad = [
+    ['badModel', { model: 'private' }],
+    ['badField', { select: { internal: true } }],
+    ['badField', { select: { author: { email: true } } }],
+    ['badSelection', { select: { author: { $limit: 1, id: true } } }],
+    ['badSelection', { select: { body: { html: true } } }],
+    ['badField', { select: { sections: { $on: { other: { caption: true } } } } }],
+    ['badPagination', { select: { reviewers: { id: true, $limit: 101 } } }],
+    ['badFilter', { where: { id: { in: ['wrong'] } } }],
+    ['badOperator', { where: { reviewers: { name: { equals: 'A' } } } }],
+    ['badFilter', { where: { slug: { exists: 1 } } }],
+    ['badOperator', { where: { slug: { gt: 'x' } } }],
+    ['badFilter', { where: { slug: { in: [] } } }],
+    ['badSort', { sort: 'author.name' }],
+    ['badPagination', { pagination: { mode: 'page', page: 1002, limit: 100 } }],
+    ['badPagination', { pagination: { mode: 'cursor', after: 'ż'.repeat(1025) } }],
+    ['invalidQuery', { operation: 'count', select: { id: true } }],
+    ['invalidQuery', { operation: 'findById', id: 'invalid' }],
+    ['queryBudget', { where: { or: Array(101).fill({ slug: { equals: 'item' } }) } }],
+  ]
+  for (const [code, patch] of bad) {
+    const input = { model: 'news', ...patch }
+    expect(() => validateQuery(input, visible), JSON.stringify(patch)).toThrow(code)
+    expect(() => createContentQueryPlan(schema, input), JSON.stringify(patch)).toThrow(ContentError)
+  }
+  for (const input of [
+    { queries: {} },
+    { queries: { bad: { model: 'news', draft: true } } },
+    { queries: { 'bad key': { model: 'news' } } },
+    { queries: { a: { queries: {} } } },
+  ]) {
+    expect(() => validateQuery(input, visible)).toThrow()
+    expect(() => createContentQueryPlan(schema, input)).toThrow(ContentError)
+  }
+})
