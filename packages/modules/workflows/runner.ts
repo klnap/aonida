@@ -81,6 +81,7 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
           return
         }
         delete run.error
+        if (!undo) run.status = 'queued'
         await queue(db,run,Date.now() + 1000)
         await db.workflows.save(run)
         return

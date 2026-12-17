@@ -225,6 +225,19 @@ export function createContentReleases(options: {
       throw error
     }
   }
+  // Keep the worker's terminal job codes while reporting interactive conflicts without internal review details.
+  const publishReviewed = async (id: string, version: number, actorId: string) => {
+    try {
+      const result = await run(id, version, actorId)
+      if (!('id' in result)) throw new OperationError('INVALID_OPERATION', `Release is already ${result.outcome}.`)
+      return executions(result)
+    } catch (error) {
+      if (error instanceof JobError && ['RELEASE_STALE', 'RELEASE_CONFLICT', 'RELEASE_CONTENT_STALE', 'RELEASE_REVIEW_REQUIRED'].includes(error.options.code ?? '')) {
+        throw new OperationError('CONCURRENCY_CONFLICT', 'Reload the release and review its contents before publishing.')
+      }
+      throw error
+    }
+  }
   const job = defineJob<JobInput, JsonValue>({ name: jobName, input, run: async ({ input: data, ctx: { executionId, signal } }) => {
     const record = await store().get(data.releaseId)
     if (!record) return { outcome: 'missing' }
@@ -271,9 +284,7 @@ export function createContentReleases(options: {
     async publish(id, expectedVersion, actorId) {
       const current = await store().get(id)
       if (current) await assertManager(current, actorId)
-      const result = await run(id, expectedVersion, actorId)
-      if (!('id' in result)) throw new OperationError('INVALID_OPERATION', `Release is already ${result.outcome}.`)
-      return executions(result)
+      return publishReviewed(id, expectedVersion, actorId)
     },
     async retry(id, expectedVersion, actorId) {
       const current = await store().get(id)
@@ -281,9 +292,7 @@ export function createContentReleases(options: {
       await assertManager(current, actorId)
       const reset = await store().update({ id, expectedVersion, status: 'draft', failure: null })
       if (!reset) throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed before retry.')
-      const result = await run(id, reset.version, actorId)
-      if (!('id' in result)) throw new OperationError('INVALID_OPERATION', `Release is already ${result.outcome}.`)
-      return executions(result)
+      return publishReviewed(id, reset.version, actorId)
     },
     async schedule(id, expectedVersion, at, timeZone, actorId) {
       if (!Number.isFinite(at.getTime()) || at.getTime() <= Date.now()) throw new OperationError('INVALID_OPERATION', 'Scheduled release time must be in the future.')

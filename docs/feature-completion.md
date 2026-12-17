@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Stage 15.3.2 · Behavioral test expansion · partial
+
+[Coverage, regressions and gaps](architecture/stage-15-3-2/README.md) · [Domain counts](architecture/stage-15-3-2/coverage.tsv)
+
+Global lines increased from 33.63% to 40.04% and behavioral lines from 33.65% to 40.06%. Fixed interactive publication conflicts and workflow retry status. All 11 changed executable lines ran. Critical and core targets remain open. The freeze, disabled production Remote MCP, public release block and all twelve outstanding decisions continue.
+
 ## Stage 15.3.1 · Behavioral coverage and runtime qualification · partial
 
 [Evidence and gaps](architecture/behavioral-qualification.md) · [Local reproduction](quality-gates.md#stage-1531-local-qualification)

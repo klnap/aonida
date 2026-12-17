@@ -1,0 +1,270 @@
+import { expect, test } from 'vite-plus/test'
+import {
+  validateComputationGraph,
+  evaluateComputedFields,
+  canReadLocalComputation,
+} from './computation.js'
+
+const field = (name, type, options = {}) => ({
+  name,
+  path: name,
+  type,
+  dataType: type,
+  localized: false,
+  ...options,
+})
+const computed = (name, resultType, expression, options = {}) =>
+  field(name, 'computed', { resultType, dataType: resultType, expression, ...options })
+const ref = (path) => ({ op: 'field', path })
+const literal = (value, valueType = typeof value) => ({ op: 'literal', value, valueType })
+const binary = (op, left, right) => ({ op, left, right })
+function prepare(fields, targets = []) {
+  const model = { id: 'orders', fields }
+  validateComputationGraph([model, ...targets])
+  const models = new Map(targets.map((target) => [target.id, target]))
+  return (data, options = {}, paths) =>
+    evaluateComputedFields({ model, models, stage: 'published', ...options }, data, 'all', paths)
+}
+
+test('invoice calculations preserve exact values and reject unrepresentable totals', async () => {
+  const run = prepare([
+    field('price', 'decimal'),
+    field('quantity', 'bigInteger'),
+    field('discount', 'decimal'),
+    computed('total', 'decimal', binary('subtract', ref('gross'), ref('discount')), {
+      scale: 2,
+      precision: 8,
+    }),
+    computed('gross', 'decimal', binary('multiply', ref('price'), ref('quantity'))),
+    computed('unitDiscount', 'decimal', binary('divide', ref('discount'), ref('quantity')), {
+      scale: 2,
+    }),
+    computed(
+      'serial',
+      'bigInteger',
+      binary('add', ref('quantity'), literal('9007199254740992', 'bigInteger')),
+    ),
+    computed(
+      'eligible',
+      'boolean',
+      binary('greaterThanOrEqual', ref('total'), literal('10', 'decimal')),
+    ),
+  ])
+  expect(await run({ price: '3.55', discount: '0.60', quantity: '3' })).toMatchObject({
+    gross: '10.650000000000000000',
+    total: '10.05',
+    eligible: true,
+    unitDiscount: '0.20',
+    serial: '9007199254740995',
+  })
+  expect(await run({ price: '3.55', discount: '1', quantity: '3' })).toMatchObject({
+    eligible: false,
+    unitDiscount: null,
+  })
+  expect(await run({ price: '3.55', discount: '-0.01', quantity: '0' })).toMatchObject({
+    total: '0.01',
+    unitDiscount: null,
+  })
+  expect(await run({ price: '999999', discount: '1', quantity: '2' })).toMatchObject({
+    total: null,
+    eligible: null,
+  })
+})
+
+test('credits never produce a balance in a different currency', async () => {
+  const run = prepare([
+    field('due', 'money'),
+    field('credit', 'money'),
+    computed('balance', 'money', binary('subtract', ref('due'), ref('credit'))),
+  ])
+  const due = { amount: '10.05', currency: 'EUR' }
+  expect((await run({ due, credit: { amount: '2.15', currency: 'EUR' } })).balance).toEqual({
+    amount: '7.90',
+    currency: 'EUR',
+  })
+  expect((await run({ due, credit: { amount: '2.15', currency: 'USD' } })).balance).toBeNull()
+})
+
+test.each([
+  [
+    'decimal',
+    ['10.2', '2.1', '-0.2'],
+    ['-0.200000000000000000', '10.200000000000000000', '12.100000000000000000', null],
+  ],
+  [
+    'bigInteger',
+    ['9007199254740993', '9'],
+    ['9', '9007199254740993', '9007199254741002', '4503599627370501.000000000000000000'],
+  ],
+  ['number', [0, -2, 11], [-2, 11, 9, 3]],
+])(
+  'aggregates %s lists without lexical ordering or implicit rounding',
+  async (itemType, items, expected) => {
+    const run = prepare([
+      field('samples', 'primitiveList', { itemType }),
+      ...['min', 'max', 'sum', 'average', 'count'].map((operation) =>
+        computed(
+          operation,
+          operation === 'count'
+            ? 'number'
+            : operation === 'average' && itemType === 'bigInteger'
+              ? 'decimal'
+              : itemType,
+          { op: 'aggregate', relation: 'samples', operation },
+        ),
+      ),
+    ])
+    const [min, max, sum, average] = expected
+    expect(await run({ samples: items })).toMatchObject({
+      min,
+      max,
+      sum,
+      average,
+      count: items.length,
+    })
+    expect(await run({ samples: [] })).toMatchObject({
+      min: null,
+      max: null,
+      sum: null,
+      average: null,
+      count: 0,
+    })
+  },
+)
+
+test('unknown approval retains three-valued logic and fails closed in a conditional', async () => {
+  const fields = [
+    field('approved', 'boolean'),
+    field('verified', 'boolean'),
+    ...['and', 'or'].map((op) =>
+      computed(op, 'boolean', { op, values: [ref('approved'), ref('verified')] }),
+    ),
+    computed('label', 'string', {
+      op: 'if',
+      condition: ref('and'),
+      then: literal('ready'),
+      else: literal('hold'),
+    }),
+    computed('pending', 'boolean', { op: 'not', value: ref('approved') }),
+  ]
+  const run = prepare(fields)
+  expect(await run({ verified: false })).toMatchObject({
+    and: false,
+    or: null,
+    pending: null,
+    label: 'hold',
+  })
+  expect(await run({ verified: true })).toMatchObject({
+    and: null,
+    or: true,
+    pending: null,
+    label: 'hold',
+  })
+  expect(await run({ approved: true, verified: true })).toMatchObject({
+    and: true,
+    or: true,
+    pending: false,
+    label: 'ready',
+  })
+  expect(canReadLocalComputation(fields, fields[4], (path) => path !== 'verified')).toBe(false)
+  expect(canReadLocalComputation(fields, fields[4], () => true)).toBe(true)
+})
+
+test('localized projections resolve only necessary relationships and count visible references', async () => {
+  const localized = { localized: true }
+  const author = field('author', 'relationship', { ...localized, relationTo: 'people' })
+  const members = field('members', 'relationship', {
+    ...author,
+    name: 'members',
+    path: 'members',
+    hasMany: true,
+  })
+  const fallback = computed(
+    'byline',
+    'string',
+    { op: 'coalesce', values: [ref('alias'), { op: 'lookup', relation: 'author', field: 'name' }] },
+    localized,
+  )
+  const fields = [
+    author,
+    members,
+    field('alias', 'string', localized),
+    fallback,
+    computed(
+      'size',
+      'number',
+      { op: 'aggregate', operation: 'count', relation: 'members' },
+      localized,
+    ),
+    computed(
+      'points',
+      'number',
+      { op: 'aggregate', operation: 'sum', relation: 'members', field: 'score' },
+      localized,
+    ),
+  ]
+  const targets = [
+    {
+      id: 'people',
+      fields: [field('name', 'string', localized), field('score', 'number', localized)],
+    },
+  ]
+  const run = prepare(fields, targets)
+  const data = { author: 'a', members: ['a', 'b'] }
+  const reads = []
+  const resolver = {
+    visible: async (input) =>
+      input.locale === 'pl' && input.stage === 'published' && input.reference === 'a',
+    read: async (input) => {
+      reads.push(input)
+      return input.reference === 'b' ? null : input.field === 'name' ? 'Anna' : 12
+    },
+  }
+  const options = { resolver, locale: 'pl' }
+  expect(await run({ ...data, alias: 'Editorial' }, options, ['byline'])).toEqual({
+    ...data,
+    alias: 'Editorial',
+    byline: 'Editorial',
+  })
+  expect(reads).toEqual([])
+  expect(await run(data, options)).toMatchObject({ byline: 'Anna', size: 1, points: 12 })
+  expect(reads[0]).toEqual({
+    relation: author,
+    reference: 'a',
+    stage: 'published',
+    locale: 'pl',
+    field: 'name',
+  })
+  expect((await run(data, {}, ['size'])).size).toBe(0)
+  expect(canReadLocalComputation(fields, fallback, () => true)).toBe(false)
+  await expect(run({ ...data, members: Array(1001).fill('a') }, options, ['size'])).rejects.toThrow(
+    /limit/,
+  )
+  expect(() =>
+    prepare(
+      [...fields, computed('stored', 'string', ref('byline'), { ...localized, type: 'generated' })],
+      targets,
+    ),
+  ).toThrow(/another document/)
+})
+
+test('invalid computation graphs fail at configuration time', () => {
+  const result = (expression, type = 'boolean') => computed('result', type, expression)
+  const a = literal(true),
+    b = literal(1)
+  for (const [expression, error] of [
+    [ref('result'), /cycle/],
+    [ref('unknown'), /unavailable/],
+    [{ op: 'if', condition: b, then: a, else: a }, /boolean condition/],
+    [{ op: 'if', condition: a, then: b, else: a }, /matching result/],
+    [{ op: 'not', value: b }, /boolean operand/],
+    [{ op: 'or', values: [a] }, /boolean operands/],
+    [{ op: 'coalesce', values: [a, b] }, /matching operand/],
+    [binary('lessThan', a, a), /compatible scalar/],
+    [binary('add', a, b), /compatible numeric/],
+    [literal('2025-02-29', 'date'), /literal/],
+    [literal('not-a-date', 'datetime'), /literal/],
+    [literal(1), /resultType/],
+  ])
+    expect(() => prepare([result(expression)])).toThrow(error)
+})

@@ -1,0 +1,349 @@
+import { expect, test } from 'vite-plus/test'
+import { scenario } from './testing/management.mjs'
+import { defineJob } from '../../modules/jobs/jobs.js'
+import { z } from 'zod'
+
+test('operators can retry a failed job but cannot supply input to private schedules', async () => {
+  let runs = 0
+  const job = defineJob({
+    name: 'reports.publish',
+    input: z.object({ label: z.string() }),
+    dashboard: { input: true },
+    maxAttempts: 1,
+    async run({ input }) {
+      if (++runs === 1) throw new Error('Temporary error')
+      return { label: input.label }
+    },
+  })
+  const hidden = defineJob({
+    name: 'reports.internal',
+    input: z.object({}),
+    async run() {
+      return null
+    },
+  })
+  await scenario(
+    async ({ dashboard, services, request }) => {
+      const client = await dashboard()
+      const { jobs } = services
+      const item = await jobs.enqueue(job.name, { label: 'Weekly' })
+      await jobs.processBatch()
+      expect(await client.getJob(item.id)).toMatchObject({ status: 'failed', retryAvailable: true })
+      expect(await client.listJobs({ status: 'failed' })).toMatchObject([{ id: item.id }])
+      expect((await client.retryJob(item.id)).changed).toBe(true)
+      await jobs.processBatch()
+      expect(await client.getJob(item.id)).toMatchObject({
+        status: 'succeeded',
+        result: { label: 'Weekly' },
+      })
+      await expect(client.retryJob(item.id)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      const later = await jobs.schedule(
+        job.name,
+        { label: 'Later' },
+        new Date(Date.now() + 3600000),
+      )
+      expect(await client.cancelJob(later.id)).toMatchObject({
+        changed: true,
+        job: { status: 'cancelled' },
+      })
+      expect(runs).toBe(2)
+      for (const query of ['limit=101', 'before=broken', 'status=unknown'])
+        await request('jobs?' + query, 'GET', undefined, 400)
+      await expect(
+        client.createJobSchedule({ name: hidden.name, input: {}, everyMs: 60000 }),
+      ).rejects.toMatchObject({ status: 403 })
+      expect(await client.listSchedules()).toEqual([])
+      const schedule = await client.createJobSchedule({
+        name: job.name,
+        input: { label: 'Schedule' },
+        everyMs: 60000,
+      })
+      await client.setJobScheduleActive(schedule.id, false)
+      await client.updateJobSchedule(schedule.id, { everyMs: 120000 })
+      expect(await client.listSchedules()).toMatchObject([
+        { id: schedule.id, active: false, recurrence: { kind: 'interval', everyMs: 120000 } },
+      ])
+      expect(await client.cancelJobSchedule(schedule.id)).toBe(true)
+      expect(await jobs.listSchedules()).toEqual([])
+    },
+    [{ name: 'reports', jobs: [job, hidden] }],
+  )
+}, 60000)
+
+test('Outbox retry affects only the selected failed target and cannot replay accepted delivery', async () => {
+  let retry = false
+  const deliveries = []
+  const delivery = {
+    outbox: {
+      source: 'https://cms.test/',
+      targets: ['site', 'search'],
+      dispatcher: {
+        async dispatch({ targets }) {
+          deliveries.push(...targets)
+          return {
+            status: retry ? 'accepted' : 'failed',
+            results: targets.map((target) =>
+              target === 'site' || retry
+                ? { target, status: 'accepted' }
+                : {
+                    target,
+                    status: 'failed',
+                    retryable: false,
+                    error: { code: 'INVALID_PAYLOAD', message: 'Rejected' },
+                  },
+            ),
+          }
+        },
+      },
+    },
+  }
+  await scenario(
+    async ({ request, services }) => {
+      const eventId = crypto.randomUUID()
+      const event = {
+        id: eventId,
+        type: 'content.changed',
+        source: 'https://cms.test/',
+        time: new Date().toISOString(),
+        specversion: '1.0',
+        data: {},
+      }
+      await services.database.transaction((tx) => tx.outbox.append([event]))
+      const outbox = services.database.outbox
+      await outbox.process({ limit: 10 })
+      const failures = () => request('outbox/failures?page=1&limit=5')
+      expect((await failures()).failures).toMatchObject([
+        { eventId, target: 'search', status: 'rejected' },
+      ])
+      await request('outbox/failures?limit=51', 'GET', undefined, 400)
+      await request('outbox/retry', 'POST', { eventId, target: 'site' }, 409)
+      await request('outbox/retry', 'POST', { eventId: crypto.randomUUID(), target: 'search' }, 404)
+      expect(await request('outbox/retry', 'POST', { eventId, target: 'search' })).toMatchObject({
+        retried: true,
+        eventId,
+        target: 'search',
+      })
+      retry = true
+      expect(await outbox.process({ limit: 10 })).toMatchObject({ accepted: 1 })
+      expect((await failures()).failures).toEqual([])
+      expect(deliveries.sort()).toEqual(['search', 'search', 'site'])
+    },
+    [],
+    delivery,
+  )
+}, 60000)
+
+test(
+  'scheduled publication keeps reviewed targets unchanged on stale edits and cancellation',
+  () =>
+    scenario(async ({ dashboard, services }) => {
+      const client = await dashboard(),
+        model = 'categories',
+        locale = 'en'
+      const { document } = await client.createDocument(model, {
+        locale,
+        data: { name: 'Report', identifier: 'report', slug: 'report' },
+      })
+      const id = document.id
+      const impact = await client.previewImpact({
+        model,
+        id,
+        operation: 'publish',
+        locale,
+        includeShared: true,
+      })
+      const future = (days) => new Date(Date.now() + days * 86400000).toISOString()
+      const input = {
+        action: 'publish',
+        locales: [locale],
+        startsAt: future(1),
+        timeZone: 'UTC',
+        expectedVersion: document.version,
+        includeShared: true,
+        impactTokens: [{ locale, token: impact.token }],
+      }
+      const schedule = await client.createPublicationSchedule(model, id, input)
+      const change = { expectedVersion: schedule.version, startsAt: future(2) }
+      const updated = await client.updatePublicationSchedule(schedule.id, change)
+      await expect(client.updatePublicationSchedule(schedule.id, change)).rejects.toMatchObject({
+        code: 'CONCURRENCY_CONFLICT',
+      })
+      expect(await client.getPublicationSchedule(schedule.id)).toMatchObject({
+        startsAt: change.startsAt,
+      })
+      expect(await client.listPublicationSchedules({ model, documentId: id })).toMatchObject([
+        { id: schedule.id },
+      ])
+      expect((await client.cancelPublicationSchedule(schedule.id, updated.version)).status).toBe(
+        'cancelled',
+      )
+      expect(await services.api.findById({ model, id, locale, stage: 'published' })).toBeNull()
+    }),
+  60000,
+)
+test(
+  'release review guards stale revisions and scheduling never publishes until execution',
+  () =>
+    scenario(async ({ dashboard, services }) => {
+      const client = await dashboard(),
+        model = 'categories',
+        locale = 'en'
+      const { document } = await client.createDocument(model, {
+        locale,
+        data: { name: 'Economy', identifier: 'economy', slug: 'economy' },
+      })
+      const read = () =>
+        services.api.findById({ model, id: document.id, locale, stage: 'published' })
+      const entries = [
+        {
+          model,
+          documentId: document.id,
+          operation: 'publish',
+          locales: [locale],
+          expectedVersion: document.version,
+          includeShared: true,
+        },
+      ]
+      const draft = await client.createContentRelease({ name: 'Morning', entries })
+      const updated = await client.updateContentRelease(draft.id, {
+        expectedVersion: draft.version,
+        name: 'Evening',
+        entries,
+      })
+      await expect(client.publishContentRelease(draft.id, draft.version)).rejects.toMatchObject({
+        code: 'CONCURRENCY_CONFLICT',
+        status: 409,
+      })
+      expect((await client.reviewContentRelease(draft.id, updated.version)).review.ready).toBe(true)
+      const at = new Date(Date.now() + 86400000).toISOString()
+      const scheduled = await client.scheduleContentRelease(draft.id, updated.version, at, 'UTC')
+      expect(scheduled.status).toBe('scheduled')
+      expect(await read()).toBeNull()
+      expect(await client.listContentReleases({ status: 'scheduled' })).toMatchObject([
+        { id: draft.id },
+      ])
+      const cancelled = await client.cancelContentRelease(draft.id, scheduled.version)
+      expect(await read()).toBeNull()
+      expect((await client.getContentRelease(draft.id)).version).toBe(cancelled.version)
+      const next = await client.createContentRelease({ name: 'Immediate', entries })
+      const completed = await client.publishContentRelease(next.id, next.version)
+      expect(completed.status).toBe('completed')
+      await expect(
+        client.publishContentRelease(completed.id, completed.version),
+      ).rejects.toMatchObject({ code: 'INVALID_OPERATION', status: 400 })
+      expect((await read()).name).toBe('Economy')
+    }),
+  60000,
+)
+
+test(
+  'a document change after release review returns a conflict without publishing stale data',
+  () =>
+    scenario(async ({ dashboard, services }) => {
+      const client = await dashboard(),
+        model = 'categories',
+        locale = 'en'
+      const { document } = await client.createDocument(model, {
+        locale,
+        data: { name: 'First', identifier: 'first', slug: 'first' },
+      })
+      const id = document.id
+      const draft = await client.createContentRelease({
+        name: 'Morning',
+        entries: [
+          {
+            model,
+            documentId: id,
+            operation: 'publish',
+            locales: [locale],
+            expectedVersion: document.version,
+            includeShared: true,
+          },
+        ],
+      })
+      expect((await client.reviewContentRelease(draft.id, draft.version)).review.ready).toBe(true)
+      await client.updateDocument(model, id, {
+        locale,
+        scope: 'localized',
+        expectedVersion: document.version,
+        data: { name: 'Newer' },
+      })
+      await expect(client.publishContentRelease(draft.id, draft.version)).rejects.toMatchObject({
+        status: 409,
+        code: 'CONCURRENCY_CONFLICT',
+      })
+      expect(await services.api.findById({ model, id, locale, stage: 'published' })).toBeNull()
+      expect((await client.getDocument(model, id, locale)).document.name).toBe('Newer')
+      expect((await client.getContentRelease(draft.id)).status).toBe('conflict')
+    }),
+  60000,
+)
+
+test(
+  'retry after a storage failure publishes exactly once and a later withdrawal leaves the draft intact',
+  () =>
+    scenario(async ({ dashboard, services, sql }) => {
+      const client = await dashboard()
+      const model = 'categories',
+        locale = 'en'
+      const { document } = await client.createDocument(model, {
+        locale,
+        data: { name: 'Business', identifier: 'business', slug: 'business' },
+      })
+      const target = { model, locale, id: document.id }
+      const live = () => services.api.findById({ ...target, stage: 'published' })
+      const entry = {
+        model,
+        documentId: document.id,
+        locales: [locale],
+        expectedVersion: document.version,
+      }
+      const release = await client.createContentRelease({
+        name: 'Business news',
+        entries: [{ ...entry, operation: 'publish', includeShared: true }],
+      })
+      // Reject only the localized snapshot, after the shared write in the same transaction.
+      await sql`ALTER TABLE categories_locales_published ADD CONSTRAINT publication_outage CHECK (false) NOT VALID`
+      await expect(client.publishContentRelease(release.id, release.version)).rejects.toMatchObject(
+        { status: 500 },
+      )
+      expect(await sql`SELECT id FROM categories_published`).toHaveLength(0)
+      expect(await live()).toBeNull()
+      const failed = await client.getContentRelease(release.id)
+      expect(failed.status).toBe('failed')
+      await sql`ALTER TABLE categories_locales_published DROP CONSTRAINT publication_outage`
+      await expect(client.retryContentRelease(release.id, release.version)).rejects.toMatchObject({
+        status: 409,
+      })
+      expect(await live()).toBeNull()
+      const done = await client.retryContentRelease(release.id, failed.version)
+      expect(done.status).toBe('completed')
+      expect(done.history.map((item) => item.status)).toEqual(['failed', 'succeeded'])
+      expect((await live()).name).toBe('Business')
+      await expect(client.retryContentRelease(release.id, done.version)).rejects.toMatchObject({
+        status: 409,
+      })
+      expect((await client.archiveContentRelease(done.id, done.version)).status).toBe('archived')
+      const { document: current } = await client.getDocument(model, document.id, locale)
+      const withdrawal = await client.createContentRelease({
+        name: 'Withdraw business news',
+        entries: [
+          {
+            ...entry,
+            operation: 'unpublish',
+            includeShared: false,
+            expectedVersion: current.version,
+          },
+        ],
+      })
+      await expect(
+        client.archiveContentRelease(withdrawal.id, withdrawal.version),
+      ).rejects.toMatchObject({ status: 400 })
+      expect((await client.publishContentRelease(withdrawal.id, withdrawal.version)).status).toBe(
+        'completed',
+      )
+      expect(await live()).toBeNull()
+      expect((await client.getDocument(model, document.id, locale)).document.name).toBe('Business')
+    }),
+  60000,
+)
