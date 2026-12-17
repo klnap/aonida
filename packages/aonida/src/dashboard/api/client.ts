@@ -193,7 +193,7 @@ export class DashboardClient {
 
   notification(id: string): Promise<{ item: NotificationRecord }> {
     return this.#request(`/notifications/${encodeURIComponent(id)}`, undefined,
-      (value): value is { item: NotificationRecord } => isRecord(value) && isNotificationRecord(value.item))
+      (value): value is { item: NotificationRecord } => isRecord(value) && isNotificationRecord(value.item) && value.item.id === id)
   }
 
   updateNotificationReadState(input: { action: 'read' | 'unread'; ids: readonly string[] } | { action: 'allRead' }): Promise<{ changed: number }> {
@@ -510,7 +510,7 @@ export class DashboardClient {
   }
   getPublicationSchedule(id: string, signal?: AbortSignal): Promise<DashboardPublicationSchedule> {
     return this.#request(`/management/v1/publication-schedules/${encodeURIComponent(id)}`, signal,
-      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule)).then(value => value.schedule)
+      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule) && value.schedule.id === id).then(value => value.schedule)
   }
   createPublicationSchedule(model: string, documentId: string, input: Omit<DashboardPublicationScheduleInput, 'model' | 'documentId'>): Promise<DashboardPublicationSchedule> {
     return this.#mutation(`/management/v1/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(documentId)}/publication-schedules`, 'POST', input,
@@ -518,15 +518,15 @@ export class DashboardClient {
   }
   updatePublicationSchedule(id: string, input: { expectedVersion: number; startsAt?: string; endsAt?: string | null }): Promise<DashboardPublicationSchedule> {
     return this.#mutation(`/management/v1/publication-schedules/${encodeURIComponent(id)}`, 'PUT', input,
-      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule)).then(value => value.schedule)
+      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule) && value.schedule.id === id).then(value => value.schedule)
   }
   cancelPublicationSchedule(id: string, expectedVersion: number): Promise<DashboardPublicationSchedule> {
     return this.#mutation(`/management/v1/publication-schedules/${encodeURIComponent(id)}/cancel`, 'POST', { expectedVersion },
-      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule)).then(value => value.schedule)
+      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule) && value.schedule.id === id).then(value => value.schedule)
   }
   retryPublicationSchedule(id: string, expectedVersion: number): Promise<DashboardPublicationSchedule> {
     return this.#mutation(`/management/v1/publication-schedules/${encodeURIComponent(id)}/retry`, 'POST', { expectedVersion },
-      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule)).then(value => value.schedule)
+      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule) && value.schedule.id === id).then(value => value.schedule)
   }
   listContentReleases(input: { limit?: number; status?: string } = {}, signal?: AbortSignal): Promise<readonly DashboardContentRelease[]> {
     const query = new URLSearchParams()
@@ -537,7 +537,7 @@ export class DashboardClient {
   }
   getContentRelease(id: string, signal?: AbortSignal): Promise<DashboardContentRelease> {
     return this.#request(`/management/v1/content-releases/${encodeURIComponent(id)}`, signal,
-      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release) && value.release.id === id).then(value => value.release)
   }
   createContentRelease(input: { name: string; description?: string; entries: readonly DashboardContentReleaseEntry[] }): Promise<DashboardContentRelease> {
     return this.#mutation('/management/v1/content-releases', 'POST', input,
@@ -545,31 +545,31 @@ export class DashboardClient {
   }
   updateContentRelease(id: string, input: { expectedVersion: number; name: string; description?: string; entries: readonly DashboardContentReleaseEntry[] }): Promise<DashboardContentRelease> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}`, 'PUT', input,
-      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release) && value.release.id === id).then(value => value.release)
   }
   reviewContentRelease(id: string, expectedVersion: number): Promise<{ release: DashboardContentRelease; review: { ready: boolean; issues: readonly string[] } }> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/review`, 'POST', { expectedVersion },
-      (value): value is { release: DashboardContentRelease; review: { ready: boolean; issues: readonly string[] } } => isRecord(value) && isContentRelease(value.release) && isRecord(value.review) && typeof value.review.ready === 'boolean' && Array.isArray(value.review.issues)).then(value => ({ release: value.release, review: { ready: value.review.ready, issues: value.review.issues as string[] } }))
+      (value): value is { release: DashboardContentRelease; review: { ready: boolean; issues: readonly string[] } } => isRecord(value) && isContentRelease(value.release) && value.release.id === id && isRecord(value.review) && typeof value.review.ready === 'boolean' && Array.isArray(value.review.issues) && value.review.issues.every(isString)).then(value => ({ release: value.release, review: { ready: value.review.ready, issues: value.review.issues as string[] } }))
   }
   publishContentRelease(id: string, expectedVersion: number): Promise<DashboardContentRelease> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/publish`, 'POST', { expectedVersion },
-      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release) && value.release.id === id).then(value => value.release)
   }
   retryContentRelease(id: string, expectedVersion: number): Promise<DashboardContentRelease> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/retry`, 'POST', { expectedVersion },
-      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release) && value.release.id === id).then(value => value.release)
   }
   scheduleContentRelease(id: string, expectedVersion: number, at: string, timeZone: string, reschedule = false): Promise<DashboardContentRelease> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/schedule`, reschedule ? 'PUT' : 'POST', { expectedVersion, at, timeZone },
-      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release) && value.release.id === id).then(value => value.release)
   }
   cancelContentRelease(id: string, expectedVersion: number): Promise<DashboardContentRelease> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/cancel`, 'POST', { expectedVersion },
-      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release) && value.release.id === id).then(value => value.release)
   }
   archiveContentRelease(id: string, expectedVersion: number): Promise<DashboardContentRelease> {
     return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/archive`, 'POST', { expectedVersion },
-      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release) && value.release.id === id).then(value => value.release)
   }
   listSchedules(signal?: AbortSignal): Promise<readonly JobSchedule[]> {
     return this.#request('/management/v1/schedules', signal,
@@ -721,11 +721,11 @@ export class DashboardClient {
   }
 
   contentTransferJob(id: string, signal?: AbortSignal): Promise<JobExecution> {
-    return this.#request(`/management/v1/content-transfer/jobs/${encodeURIComponent(id)}`, signal, isJobResponse).then(value => value.job)
+    return this.#request(`/management/v1/content-transfer/jobs/${encodeURIComponent(id)}`, signal, (value): value is { job: JobExecution } => isJobResponse(value) && value.job.id === id).then(value => value.job)
   }
 
   cancelContentTransferJob(id: string): Promise<JobExecution> {
-    return this.#mutation(`/management/v1/content-transfer/jobs/${encodeURIComponent(id)}/cancel`, 'POST', {}, isJobResponse).then(value => value.job)
+    return this.#mutation(`/management/v1/content-transfer/jobs/${encodeURIComponent(id)}/cancel`, 'POST', {}, (value): value is { job: JobExecution } => isJobResponse(value) && value.job.id === id).then(value => value.job)
   }
 
   downloadContentTransferJob(id: string, signal?: AbortSignal) {
@@ -733,11 +733,13 @@ export class DashboardClient {
   }
 
   async #downloadTransfer(path: string, request: RequestInit, defaultFilename: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string; count: number }> {
+    signal?.throwIfAborted()
     let response: Response
     try { response = await this.fetcher(`${this.#baseUrl}${path}`, { ...request, ...(signal ? { signal } : {}) }) }
     catch (error) { if (signal?.aborted) throw error; throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.') }
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => undefined)
+      signal?.throwIfAborted()
       const payload = isErrorBody(body) ? body.error : { code: 'HTTP_ERROR', message: `Dashboard API returned HTTP ${response.status}.` }
       throw new DashboardRequestError(response.status, payload.code, payload.message)
     }
@@ -745,7 +747,9 @@ export class DashboardClient {
     const encodedFilename = /filename\*=UTF-8''([^;]{1,480})/i.exec(disposition)?.[1]
     let filename = /filename="([^"]{1,160})"/i.exec(disposition)?.[1] ?? defaultFilename
     try { if (encodedFilename) filename = decodeURIComponent(encodedFilename) } catch { /* Retain the plain filename. */ }
-    return { blob: await response.blob(), filename, count: Number(response.headers.get('x-aonida-exported-count') ?? 0) }
+    const blob = await response.blob()
+    signal?.throwIfAborted()
+    return { blob, filename, count: Number(response.headers.get('x-aonida-exported-count') ?? 0) }
   }
 
   listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/modules/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
@@ -1227,6 +1231,7 @@ export class DashboardClient {
       throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.')
     }
     const body: unknown = await response.json().catch(() => undefined)
+    if (!write) signal?.throwIfAborted()
     // A session that ended while the Dashboard is open: let the gate show sign-in again.
     if (response.status === 401 && isErrorBody(body) && body.error.code === 'UNAUTHENTICATED' && typeof window !== 'undefined') window.dispatchEvent(new Event('aonida-auth-required'))
     if (!response.ok) {
