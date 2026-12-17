@@ -146,6 +146,7 @@ export function createContentReleases(options: {
     const record = await store().get(id)
     const recoveringExecution = !!executionId && record?.status === 'executing' && record.executionId === executionId && record.version === expectedVersion + 1
     if (!record || record.version !== expectedVersion && !recoveringExecution) throw new JobError('Release definition changed after review.', { code: 'RELEASE_STALE', retryable: false })
+    if (!executionId && record.status !== 'draft') throw new OperationError('INVALID_OPERATION', 'Only a draft release can be published immediately.')
     if (record.status !== 'draft' && record.status !== 'scheduled' && record.status !== 'executing') return { outcome: record.status }
     const activeExecutionId = executionId ?? randomUUID()
     const startedAt = new Date().toISOString()
