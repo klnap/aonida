@@ -31,17 +31,22 @@ export function createSession(scope: string) {
   // A duplicated tab can inherit sessionStorage. An exclusive browser lock gives it its own recovery slot.
   const ready = new Promise<void>(resolve => {
     if (!navigator.locks) { resolve(); return }
-    void navigator.locks.request('tbd-query-workspace:' + scope + ':' + tab, { ifAvailable: true }, lock => {
-      if (disposed) { resolve(); return }
-      if (!lock) {
-        const replacement = crypto.randomUUID()
-        storage = createWorkspace(scope + ':' + replacement)
-        try { sessionStorage.setItem('tbd-query-tab:' + scope, replacement) } catch { /* In-memory recovery remains available. */ }
-        resolve()
-        return
-      }
-      return new Promise<void>(unlock => { release = unlock; resolve() })
-    }).catch(() => resolve())
+    function claim(id: string): void {
+      void navigator.locks.request('tbd-query-workspace:' + scope + ':' + id, { ifAvailable: true }, lock => {
+        if (disposed && !snapshot) { resolve(); return }
+        if (!lock) {
+          // A copy can itself be duplicated. Claim the replacement before sharing its ID.
+          claim(crypto.randomUUID())
+          return
+        }
+        if (id !== tab) {
+          storage = createWorkspace(scope + ':' + id)
+          try { sessionStorage.setItem('tbd-query-tab:' + scope, id) } catch { /* In-memory recovery remains available. */ }
+        }
+        return new Promise<void>(unlock => { release = unlock; resolve() })
+      }).catch(() => resolve())
+    }
+    claim(tab)
   })
   let visibility: string | undefined
   let snapshot: QueryWorkspaceSnapshot | undefined
@@ -115,6 +120,7 @@ export function createSession(scope: string) {
       const saving = revision
       if (!latest || disposed || saving === durableRevision) return pendingWrite
       pendingWrite = pendingWrite.then(async () => {
+        await ready
         if (saving <= durableRevision) return true
         persistenceAvailable = await storage.save(latest)
         if (persistenceAvailable) durableRevision = saving
