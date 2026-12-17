@@ -211,3 +211,53 @@ test('Playground preserves exact numeric filter strings through parsing and serv
     expect(() => validateQuery(query, schema)).toThrow('badFilter')
   }
 })
+
+test('array limits and media selections follow the server projection contract', () => {
+  const structured = (name, type) => ({
+    ...text(name),
+    type,
+    dataType: type,
+    content: { public: true },
+    fields: [text('caption')],
+  })
+  const collection = {
+    version: 1,
+    models: [
+      model('stories', [
+        structured('rows', 'array'),
+        structured('summary', 'group'),
+        {
+          ...text('cover'),
+          type: 'assetUsage',
+          dataType: 'json',
+          content: { public: true, media: ['alt'] },
+        },
+      ]),
+    ],
+  }
+  const exposed = publicQuerySchema(collection, true, { locales: ['en'] })
+  for (const select of [
+    { rows: { $limit: 1, caption: true }, cover: { alt: true } },
+    { summary: { caption: true }, cover: true },
+  ]) {
+    const query = { model: 'stories', select }
+    expect(createContentQueryPlan(collection, query).queries).toHaveLength(1)
+    expect.soft(() => validateQuery(query, exposed)).not.toThrow()
+  }
+  for (const select of [
+    { rows: { $limit: 0, caption: true } },
+    { rows: { $limit: 1 } },
+    { rows: { $sort: 'caption', caption: true } },
+    { rows: { $where: { caption: { equals: 'x' } }, caption: true } },
+    { summary: { $limit: 1, caption: true } },
+    { cover: { url: true } },
+    { cover: { alt: false } },
+    { cover: {} },
+  ]) {
+    const query = { model: 'stories', select }
+    expect(() => createContentQueryPlan(collection, query), JSON.stringify(select)).toThrow(
+      ContentError,
+    )
+    expect.soft(() => validateQuery(query, exposed), JSON.stringify(select)).toThrow()
+  }
+})

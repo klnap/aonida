@@ -36,11 +36,12 @@ export function validateQuery(input: unknown, schema: PublicQuerySchema): void {
           select(branch, block.fields, false, depth + 1)
         }
       } else if (field.media) {
-        if (!Object.entries(nested).every(([name, value]) => field.media!.includes(name) && value === true)) fail('badSelection')
+        if (!Object.keys(nested).length || !Object.entries(nested).every(([name, value]) => field.media!.includes(name) && value === true)) fail('badSelection')
       } else {
         const related = target(field)
         const directives = Object.keys(nested).filter(name => name.startsWith('$'))
-        if (directives.some(name => !['$where', '$sort', '$limit'].includes(name)) || directives.length && !(related && field.hasMany)) fail('badSelection')
+        const allowed = related && field.hasMany ? ['$where', '$sort', '$limit'] : field.type === 'array' ? ['$limit'] : []
+        if (directives.some(name => !allowed.includes(name))) fail('badSelection')
         if (related && nested.$sort !== undefined) sort(nested.$sort, related.fields)
         if (related && nested.$where !== undefined) where(nested.$where, related.fields, true)
         if (nested.$limit !== undefined && !integer(nested.$limit, 1, CONTENT_QUERY_LIMITS.nestedLimit)) fail('badPagination')
