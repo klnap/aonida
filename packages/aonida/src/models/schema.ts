@@ -2,7 +2,6 @@ import { unknownDeclaration } from '../declaration-checks.js'
 import { defaultDocumentIdPrefix } from './identity.js'
 import { normalizeDashboardText } from "./i18n.js"
 import type { LocalizedDashboardText } from "./i18n.js"
-import { hasFlag } from 'country-flag-icons'
 import * as flagSvgs from 'country-flag-icons/string/3x2'
 import { fail } from '../errors.js'
 import { BlockRegistry, isJsonValue } from './registry.js'
@@ -178,11 +177,11 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     }
     for (const [code, metadata] of Object.entries(localization.localeMetadata ?? {})) {
       const canonical = canonicalLocaleCode(code)
-      if (!canonicalLocales.includes(canonical) || canonical !== code ||
-        (metadata.label !== undefined && !metadata.label.trim()) ||
-        (metadata.flag !== undefined && (!/^[A-Z]{2}$/.test(metadata.flag) || !hasFlag(metadata.flag)))) {
+      if (!canonicalLocales.includes(canonical) || canonical !== code || !metadata || typeof metadata !== 'object' ||
+        Array.isArray(metadata) || metadata.flag === null) {
         fail('INVALID_LOCALIZATION', `Invalid locale metadata for "${code}".`)
       }
+      prepareContentLocale({ ...metadata, code })
     }
     if (localization.locales.length === 0) {
       fail('INVALID_LOCALIZATION', 'Legacy localization initialization input must contain at least one locale.')
