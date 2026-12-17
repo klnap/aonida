@@ -201,3 +201,77 @@ test('generated documents still block deleting live dependencies and report reta
     expect(purge.permanentDeletion.historicalReferences).toBe(1)
   })
 }, 30000)
+
+test(
+  'revision restore and discard recompute only the chosen scope and never change the published prices',
+  () =>
+    customScenario([catalog], async ({ services: { api } }) => {
+      const model = 'offers'
+      const saved = await api.create({ model, locale: 'en', data: { stock: 2, price: 7 } })
+      const key = { model, id: saved.id }
+      const en = { ...key, locale: 'en' }
+      const pl = await api.createLocale({
+        ...key,
+        locale: 'pl',
+        expectedVersion: saved.version,
+        data: { price: 31 },
+      })
+      const initial = async (scope) =>
+        (
+          await api.findRevisions({
+            ...key,
+            ...(scope === 'locale' ? { locale: 'en' } : {}),
+            scope,
+            includeSummaries: true,
+          })
+        ).docs.find((r) => r.operation === 'create').id
+      const localRevision = await initial('locale')
+      const sharedRevision = await initial('shared')
+      const changed = await api.update({
+        ...en,
+        expectedVersion: pl.version,
+        data: { price: 11, stock: 5 },
+      })
+      const published = await api.publish({
+        ...en,
+        expectedVersion: changed.version,
+        includeShared: true,
+      })
+      const edit = await api.update({
+        ...en,
+        expectedVersion: published.version,
+        data: { price: 13, stock: 8 },
+      })
+      const restore = { ...en, expectedVersion: edit.version, revisionId: localRevision }
+      await expect(api.restoreRevision({ ...restore, locale: 'pl' })).rejects.toMatchObject({
+        code: 'INVALID_REVISION',
+      })
+      await expect(
+        api.restoreRevision({ ...restore, revisionId: sharedRevision }),
+      ).rejects.toMatchObject({ code: 'INVALID_REVISION' })
+      const restored = await api.restoreRevision(restore)
+      expect(restored).toMatchObject({ price: 7, stock: 8, costs: { local: 14, shared: 16 } })
+      const shared = await api.restoreRevision({
+        ...key,
+        revisionId: sharedRevision,
+        includeShared: true,
+        expectedVersion: restored.version,
+      })
+      expect(shared).toMatchObject({ stock: 2, costs: { shared: 4 } })
+      expect(await api.findById({ ...key, locale: 'pl' })).toMatchObject({
+        price: 31,
+        costs: { local: 62, shared: 4 },
+      })
+      const live = { price: 11, stock: 5, costs: { local: 22, shared: 10 } }
+      expect(await api.findById({ ...en, stage: 'published' })).toMatchObject(live)
+      const discarded = await api.discardDraft({ ...en, expectedVersion: shared.version })
+      expect(discarded).toMatchObject({ price: 11, stock: 2, costs: { local: 22, shared: 4 } })
+      await api.discardDraft({ ...en, expectedVersion: discarded.version, includeShared: true })
+      expect(await api.findById(en)).toMatchObject(live)
+      expect(await api.findById({ ...key, locale: 'pl' })).toMatchObject({
+        price: 31,
+        costs: { local: 62, shared: 10 },
+      })
+    }),
+  30000,
+)
