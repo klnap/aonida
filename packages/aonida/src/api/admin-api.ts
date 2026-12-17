@@ -3212,15 +3212,15 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         limit: query.limit,
         context: dashboardContext,
       })
-      if (reader) return context.json({ ...result, docs: result.docs.map(reader.project), translations: {} })
       if (query.selection) {
         const docs = result.docs.map(({ id, createdAt, updatedAt }) => ({ id, createdAt, updatedAt }))
         return context.json({ ...result, docs, translations: {} })
       }
       if (query.relationship) {
-        const docs = result.docs.map(({ id, createdAt, updatedAt, title, name, label }) => ({ id, createdAt, updatedAt, title, name, label }))
+        const docs = (reader ? result.docs.map(reader.project) : result.docs).map(({ id, createdAt, updatedAt, title, name, label }) => ({ id, createdAt, updatedAt, title, name, label }))
         return context.json({ ...result, docs, translations: {} })
       }
+      if (reader) return context.json({ ...result, docs: result.docs.map(reader.project), translations: {} })
       const ids = result.docs.map(document => document.id)
       const [counts, lifecycle] = await Promise.all([
         model.localization === 'none' ? [] : runtime.api.getTranslationCounts({ model: model.id, ids, stage, context: dashboardContext }),

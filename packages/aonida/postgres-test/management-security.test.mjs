@@ -67,7 +67,12 @@ test(
         expect(list.docs).toMatchObject([{ id: document.id, details: { title: 'Title' } }])
         expect(list.docs[0]).not.toHaveProperty('code')
         expect(list.docs[0].details).not.toHaveProperty('notes')
-        for (const query of ['sort=code', 'filter.code=Private', 'q=Private']) {
+        const expression =
+          'filterExpression=' +
+          encodeURIComponent(
+            JSON.stringify([{ field: 'code', operator: 'eq', value: 'Private code' }]),
+          )
+        for (const query of ['sort=code', 'filter.code=Private', 'q=Private', expression]) {
           await editor(collection + '?' + query, 'GET', undefined, 403)
         }
         const path = 'models/bulletins'
@@ -83,12 +88,42 @@ test(
           expectedVersion: role.version,
           permissions: [
             ...permissions,
+            fieldPermissionId(model, 'code', 'read'),
             'documents:write',
             'model.bulletins:update',
             fieldPermissionId(model, 'details', 'write'),
             fieldPermissionId(model, 'details.title', 'write'),
           ],
         })
+        const other = await services.api.create({
+          model,
+          data: { details: { title: 'Second', notes: 'Hidden notes' }, code: 'Alternate' },
+        })
+        for (const [query, ids] of [
+          ['sort=code&limit=1', [other.id]],
+          ['sort=-code&limit=1', [document.id]],
+          ['sort=code&limit=1&page=2', [document.id]],
+          ['filter.code=Altern', [other.id]],
+          ['q=private', [document.id]],
+          [expression, [document.id]],
+          ['filter.code=Altern&' + expression, []],
+        ]) {
+          const result = await editor(collection + '?' + query)
+          expect(
+            result.docs.map((item) => item.id),
+            query,
+          ).toEqual(ids)
+          expect(result.totalDocs).toBe(query.startsWith('sort') ? 2 : ids.length)
+          expect(JSON.stringify(result)).not.toContain('Hidden notes')
+          expect(result.translations).toEqual({})
+        }
+        for (const view of ['selection', 'relationship']) {
+          const projected = await editor(collection + '?view=' + view + '&sort=code')
+          expect(projected.docs.map((row) => Object.keys(row).sort())).toEqual([
+            ['createdAt', 'id', 'updatedAt'],
+            ['createdAt', 'id', 'updatedAt'],
+          ])
+        }
         const [writable] = (await bootstrap()).models
         expect(writable.access).toMatchObject({ update: true, create: false })
         expect(writable.fields[0].readOnly).not.toBe(true)
