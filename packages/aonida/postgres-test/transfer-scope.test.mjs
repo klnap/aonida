@@ -106,3 +106,37 @@ test('nonlocalized updates persist the previewed row and reject invalid neighbor
     { models },
   )
 }, 30000)
+
+test(
+  'misplaced JSON values cannot move shared data into a locale or overwrite translations',
+  () =>
+    scenario(
+      async ({ services: { api }, dashboard }) => {
+        const client = await dashboard()
+        const model = 'categories'
+        const input = file([
+          {
+            model,
+            shared: { name: 'Wrong scope', identifier: 'bad' },
+            locales: { en: { name: 'Conflicting' } },
+          },
+          {
+            model,
+            shared: { identifier: 'first' },
+            locales: { en: { name: 'Other', identifier: 'second' } },
+          },
+          { model, shared: { identifier: 'valid' }, locales: { en: { name: 'Correct' } } },
+        ])
+        const preview = await client.validateContentTransfer(model, input, config, 'en')
+        expect.soft(preview).toMatchObject({ valid: 1, invalid: 2, creates: 1 })
+        expect
+          .soft(await client.importContentTransfer(model, input, config, 'en'))
+          .toMatchObject({ created: 1, failed: 2 })
+        expect((await api.find({ model, locale: 'en' })).docs).toMatchObject([
+          { identifier: 'valid', name: 'Correct' },
+        ])
+      },
+      [importExportModule],
+    ),
+  30000,
+)
