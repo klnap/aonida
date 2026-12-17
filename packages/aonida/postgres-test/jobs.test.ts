@@ -1,7 +1,7 @@
 import { createAppServices } from 'aonida/internal'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
-import { defineJob } from "../../modules/jobs/jobs.js"
+import { defineJob, JobError } from "../../modules/jobs/jobs.js"
 import { z } from 'zod'
 import type { JobRecurrence } from 'aonida/internal'
 import { CronExpressionParser } from 'cron-parser'
@@ -136,6 +136,40 @@ describe('PostgreSQL jobs', () => {
         const queued = await runtime.jobs.enqueue('test.timeout', {})
         await runtime.jobs.processBatch({ limit: 1 })
         expect(await runtime.jobs.get(queued.id)).toMatchObject({ status: 'failed', error: { code: 'JOB_TIMEOUT' } })
+      } finally { await runtime.close() }
+    })
+  })
+
+  test('an automatic retry keeps the original failure only in attempt history after success', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const keys: string[] = []
+      const job = defineJob({
+        name: 'test.transient', maxAttempts: 2, input: z.object({}),
+        async run({ ctx }) {
+          keys.push(ctx.idempotencyKey)
+          if (ctx.attempt === 1) throw new JobError('Try later', { code: 'BUSY', retryable: true })
+          return { accepted: true }
+        },
+      })
+      const runtime = await createAppServices({ models: [], modules: [{ name: 'retryTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
+      try {
+        const { id } = await runtime.jobs.enqueue(job.name, {})
+        expect(await runtime.jobs.processBatch()).toMatchObject({ failed: 1 })
+        expect(await runtime.jobs.get(id)).toMatchObject({ status: 'queued', attempts: 1, retryAvailable: false })
+        await sql.unsafe('UPDATE aonida_jobs.cms_job_execution SET scheduled_at = clock_timestamp() WHERE id = $1', [id])
+        expect(await runtime.jobs.processBatch()).toMatchObject({ completed: 1 })
+        expect(keys).toEqual([id, id])
+        const done = await runtime.jobs.get(id)
+        expect(done).toMatchObject({
+          status: 'succeeded', result: { accepted: true }, attempts: 2,
+          attemptHistory: [{ status: 'retrying', error: { code: 'BUSY' } }, { status: 'succeeded' }],
+        })
+        expect(done).not.toHaveProperty('error')
+        const listed = (await runtime.jobs.list({ status: 'succeeded' })).find(item => item.id === id)
+        expect(listed).toMatchObject({ result: { accepted: true } })
+        expect(listed).not.toHaveProperty('error')
+        expect(await runtime.jobs.processBatch()).toMatchObject({ claimed: 0 })
       } finally { await runtime.close() }
     })
   })
