@@ -144,13 +144,15 @@ export function createContentReleases(options: {
   }
   const run = async (id: string, expectedVersion: number, actorId: string, executionId?: string, signal?: AbortSignal): Promise<StoredContentRelease | { readonly outcome: string }> => {
     const record = await store().get(id)
-    const recoveringExecution = !!executionId && record?.status === 'executing' && record.executionId === executionId && record.version === expectedVersion + 1
+    const recoveringExecution = !!executionId && record?.status === 'executing' && record.executionId === executionId && record.version > expectedVersion
     if (!record || record.version !== expectedVersion && !recoveringExecution) throw new JobError('Release definition changed after review.', { code: 'RELEASE_STALE', retryable: false })
     if (!executionId && record.status !== 'draft') throw new OperationError('INVALID_OPERATION', 'Only a draft release can be published immediately.')
     if (record.status !== 'draft' && record.status !== 'scheduled' && record.status !== 'executing') return { outcome: record.status }
     const activeExecutionId = executionId ?? randomUUID()
-    const startedAt = new Date().toISOString()
-    const history: ContentReleaseExecutionRecord[] = [...(record.history ?? []), { id: activeExecutionId, status: 'running', startedAt }]
+    const previous = record.history ?? []
+    const history: readonly ContentReleaseExecutionRecord[] = previous.some(item => item.id === activeExecutionId)
+      ? previous
+      : [...previous, { id: activeExecutionId, status: 'running', startedAt: new Date().toISOString() }]
     // Permission and content checks happen before the atomic publication transaction.
     // Persist their terminal outcome too, so scheduled failures are visible in release
     // history even when no document operation was attempted.
@@ -166,7 +168,7 @@ export function createContentReleases(options: {
         id,
         expectedVersion: record.version,
         status,
-        history: [...(record.history ?? []), { id: activeExecutionId, status, startedAt, completedAt, error: { code, message } }],
+        history: history.map(item => item.id === activeExecutionId ? { ...item, status, completedAt, error: { code, message } } : item),
         failure: { code, message },
       })
       throw error
