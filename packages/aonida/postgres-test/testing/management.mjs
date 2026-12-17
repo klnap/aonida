@@ -127,6 +127,7 @@ export async function scenario(
         }
       }
       await exercise({
+        url,
         sql,
         request: await login(email),
         dashboard: () => login(email, true),
