@@ -110,3 +110,64 @@ for (const [claims, changed] of [
     60000,
   )
 }
+
+test(
+  'a replaced publisher cannot fail the newer claim after its document write rolls back',
+  () =>
+    scenario(async ({ dashboard, services, sql }) => {
+      const client = await dashboard()
+      const { release, document } = await scheduledRelease(client)
+      await sql`UPDATE aonida_publication.cms_content_release SET scheduled_at=clock_timestamp() WHERE id=${release.id}`
+      await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${release.executionId}`
+      let worker
+      try {
+        await sql.begin(async (tx) => {
+          await tx`SELECT id FROM public.categories WHERE id=${document.id} FOR UPDATE`
+          worker = services.jobs.processBatch({ limit: 10 })
+          const deadline = AbortSignal.timeout(10000)
+          while (
+            !(
+              await tx`SELECT pid FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`
+            ).length
+          )
+            deadline.throwIfAborted()
+          // Simulate the replacement worker taking the lease and reclaiming this execution.
+          const claims =
+            await tx`UPDATE aonida_publication.cms_content_release SET version=version+1 WHERE id=${release.id} AND status='executing' AND execution_id=${release.executionId} RETURNING version`
+          expect(claims).toHaveLength(1)
+          await tx`UPDATE aonida_jobs.cms_job_execution SET lease_owner=gen_random_uuid() WHERE id=${release.executionId}`
+        })
+      } finally {
+        await worker
+      }
+      const current = await client.getContentRelease(release.id)
+      expect(current).toMatchObject({
+        status: 'executing',
+        version: release.version + 2,
+        history: [{ status: 'running', id: release.executionId }],
+      })
+      expect(
+        await services.api.findById({
+          model: 'categories',
+          id: document.id,
+          locale: 'en',
+          stage: 'published',
+        }),
+      ).toBeNull()
+      await sql`UPDATE aonida_jobs.cms_job_execution SET lease_until=clock_timestamp()-interval '1 second' WHERE id=${release.executionId}`
+      await services.jobs.processBatch({ limit: 10 })
+      expect(await client.getContentRelease(release.id)).toMatchObject({
+        status: 'completed',
+        history: [{ status: 'succeeded', id: release.executionId }],
+      })
+      expect(
+        await services.api.findById({
+          model: 'categories',
+          id: document.id,
+          locale: 'en',
+          stage: 'published',
+        }),
+      ).toMatchObject({ name: 'Embargo' })
+    }),
+  60000,
+)

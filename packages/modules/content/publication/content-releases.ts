@@ -217,14 +217,12 @@ export function createContentReleases(options: {
       })
       return completed
     } catch (error) {
-      const latest = await store().get(id)
-      if (latest && latest.status !== 'completed' && latest.status !== 'cancelled') {
-        const completedAt = new Date().toISOString()
-        const code = error instanceof JobError ? error.options.code ?? 'RELEASE_CONFLICT' : 'RELEASE_FAILED'
-        const message = (error instanceof Error ? error.message : 'Release failed.').slice(0, 1000)
-        const failedHistory = (latest.history ?? history).map(item => item.id === activeExecutionId ? { ...item, status: error instanceof JobError ? 'conflict' as const : 'failed' as const, completedAt, error: { code, message } } : item)
-        await store().update({ id, expectedVersion: latest.version, status: error instanceof JobError ? 'conflict' : 'failed', history: failedHistory, failure: { code, message } })
-      }
+      // A replacement worker or a cancellation may already own a newer version.
+      const completedAt = new Date().toISOString()
+      const code = error instanceof JobError ? error.options.code ?? 'RELEASE_CONFLICT' : 'RELEASE_FAILED'
+      const message = (error instanceof Error ? error.message : 'Release failed.').slice(0, 1000)
+      const failedHistory = (claimed.history ?? history).map(item => item.id === activeExecutionId ? { ...item, status: error instanceof JobError ? 'conflict' as const : 'failed' as const, completedAt, error: { code, message } } : item)
+      await store().update({ id, expectedVersion: claimed.version, status: error instanceof JobError ? 'conflict' : 'failed', history: failedHistory, failure: { code, message } })
       throw error
     }
   }
