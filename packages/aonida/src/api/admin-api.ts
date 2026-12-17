@@ -32,7 +32,7 @@ import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText, diagnosticCheck } from 'aonida/internal'
 import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, AppServices, TranslationFilter, Where } from 'aonida/internal'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from 'aonida/contracts/dashboard'
-import { isTableIdentity, layoutScopePattern, parseLayoutPreference, parseTablePerspectives, readNumericCollectionFilter } from 'aonida/contracts/dashboard'
+import { isNumericCollectionField, isTableIdentity, layoutScopePattern, parseLayoutPreference, parseTablePerspectives, readNumericCollectionFilter } from 'aonida/contracts/dashboard'
 import type { LayoutPreference } from 'aonida/contracts/dashboard'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from 'aonida/database'
 import type { EditorialFeedGrant, ModelLocalePolicy } from 'aonida/database'
@@ -3181,7 +3181,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         const field = model.fields.find(candidate => candidate.name === fieldId)
         if (!field) return errorResponse(context, 400, 'INVALID_FILTER', `Unknown filter field "${fieldId}".`)
         if (!isFilterable(field)) return errorResponse(context, 400, 'INVALID_FILTER', `Field "${fieldId}" cannot be filtered in Dashboard.`)
-        if (field.type === 'number') {
+        if (isNumericCollectionField(field)) {
           const filter = readNumericCollectionFilter(rawValue, field)
           if (!filter) return errorResponse(context, 400, 'INVALID_FILTER', `Invalid numeric filter for "${fieldId}".`)
           whereParts.push({ [fieldId]: { [filter.operator]: filter.value } })
@@ -3839,6 +3839,7 @@ function projectField(field: CompiledField): DashboardField {
     ...(field.min !== undefined ? { min: field.min } : {}),
     ...(field.max !== undefined ? { max: field.max } : {}),
     ...(field.step !== undefined ? { step: field.step } : {}),
+    ...(field.unit !== undefined ? { unit: field.unit } : {}),
     ...(field.precision !== undefined ? { precision: field.precision } : {}),
     ...(field.scale !== undefined ? { scale: field.scale } : {}),
     ...(field.roundingMode !== undefined ? { roundingMode: field.roundingMode } : {}),

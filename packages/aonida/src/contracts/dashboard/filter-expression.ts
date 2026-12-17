@@ -1,6 +1,6 @@
 import { isDocumentId } from "../../models/identity.js"
 import type { FieldCondition, Where } from "../../../../modules/content/types.js"
-import { canFilterCollectionField, isCollectionFilterValue, readNumericCollectionFilter } from './collection.js'
+import { canFilterCollectionField, isNumericCollectionField, isCollectionFilterValue, readNumericCollectionFilter } from './collection.js'
 import type { DashboardField } from './types.js'
 
 export { filterConditionLimit, filterExpressionLimit, filterGroups, filterOperandKind, isFilterOperator, parseFilterExpression, prependFilterConditions } from "../filter-expression.js"
@@ -12,14 +12,14 @@ export function filterOperators(field: DashboardField): readonly FilterOperator[
   if (!canFilterCollectionField(field)) return []
   if (field.type === 'checkbox') return booleanOperators
   if (field.type === 'select' || field.type === 'relationship') return choiceOperators
-  if (field.type === 'number' || field.type === 'date' || field.type === 'datetime') return orderedOperators
+  if (isNumericCollectionField(field) || field.type === 'date' || field.type === 'datetime') return orderedOperators
   return textOperators
 }
 
 export function legacyFilterCondition(field: DashboardField, raw: string): FilterCondition | undefined {
-  if (field.type === 'number') {
+  if (isNumericCollectionField(field)) {
     const numeric = readNumericCollectionFilter(raw, field)
-    if (numeric) return { field: field.name, operator: numeric.operator, value: String(numeric.value) }
+    if (numeric) return { field: field.name, operator: numeric.operator, value: field.type === 'duration' ? raw.slice(raw.indexOf(':') + 1) : String(numeric.value) }
     return
   }
   if (field.type === 'checkbox') return raw === 'true' || raw === 'false'
@@ -29,7 +29,7 @@ export function legacyFilterCondition(field: DashboardField, raw: string): Filte
 
 function operand(field: DashboardField, value: string): string | number | undefined {
   if (!value.trim() || value.includes('\0')) return
-  if (field.type === 'number') return readNumericCollectionFilter(`eq:${value}`, field)?.value
+  if (isNumericCollectionField(field)) return readNumericCollectionFilter(`eq:${value}`, field)?.value
   if (field.type === 'relationship') return isDocumentId(value) ? value : undefined
   return isCollectionFilterValue(field, value) ? value : undefined
 }

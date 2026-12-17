@@ -36,7 +36,7 @@ import type { DataTableFilteringState } from '../../components/data-table.js'
 import type { TranslationFilter } from '@aonida/modules/browser'
 import type { CollectionNavigation, SearchState } from '../../api/dashboard-queries.js'
 import { CollectionOperations, collectionEditable } from '../components/collection-editing.js'
-import { canFilterCollectionField, canSortCollectionField, collectionBatchLimit, collectionFilterWhere, collectionSortFields, filterGroups, filterOperators, statusFilterWhere, legacyFilterCondition, prependFilterConditions, replaceableText, supportsTrash } from 'aonida/contracts/dashboard'
+import { isNumericCollectionField, canFilterCollectionField, canSortCollectionField, collectionBatchLimit, collectionFilterWhere, collectionSortFields, filterGroups, filterOperators, statusFilterWhere, legacyFilterCondition, prependFilterConditions, replaceableText, supportsTrash } from 'aonida/contracts/dashboard'
 import type { CollectionChange, CollectionChangeRecord } from 'aonida/contracts/dashboard'
 import { useDashboardLayout } from '../../layouts/use-dashboard-layout.js'
 import { DocumentStatus, getDocumentTitle, PageHeading } from '../components/editorial-components.js'
@@ -577,7 +577,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
       validateCondition: (condition: FilterCondition) => collectionFilterWhere(field, condition) !== undefined }
     if (field.type === 'checkbox') filterable.push({ ...definition, type: 'radio', options: [] })
     else if (field.type === 'select' && field.options?.length) filterable.push({ ...definition, type: 'select', options: [...field.options] })
-    else if (field.type === 'number') filterable.push({ ...definition, type: 'number', placeholder: t('collections.filters.enterNumber') })
+    else if (isNumericCollectionField(field)) filterable.push({ ...definition, type: 'number', placeholder: t('collections.filters.enterNumber') })
     else if (field.type === 'date') filterable.push({ ...definition, type: 'date' })
     else if (field.type === 'datetime') filterable.push({ ...definition, type: 'datetime', placeholder: t('collections.filters.enterDateTime') })
     else if (field.type === 'relationship' && field.relationTo) {
