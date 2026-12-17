@@ -720,7 +720,7 @@ function validateFieldAdmin(value: Field['admin'], fieldType: string, path: stri
   }
 }
 
-function isJsonValue(value: unknown, active = new Set<object>()): value is import('./types.js').JsonValue {
+export function isJsonValue(value: unknown, active = new Set<object>()): value is import('./types.js').JsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
   if (typeof value === 'number') return Number.isFinite(value)
   if (typeof value !== 'object') return false

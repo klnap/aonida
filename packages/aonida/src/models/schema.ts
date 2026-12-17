@@ -2,10 +2,9 @@ import { unknownDeclaration } from '../declaration-checks.js'
 import { defaultDocumentIdPrefix } from './identity.js'
 import { normalizeDashboardText } from "./i18n.js"
 import type { LocalizedDashboardText } from "./i18n.js"
-import { hasFlag } from 'country-flag-icons'
 import * as flagSvgs from 'country-flag-icons/string/3x2'
 import { fail } from '../errors.js'
-import { BlockRegistry } from './registry.js'
+import { BlockRegistry, isJsonValue } from './registry.js'
 import { compileModelSearch } from "../../../modules/content/search.js"
 import type { CompiledModelSearch } from "../../../modules/content/search.js"
 import type { ArrayField, Block, BlocksField, AppDefinition, Field, GroupField, LocalizationMode, LogicalDataType, Model, RelationshipField, SelectField } from './types.js'
@@ -178,11 +177,11 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     }
     for (const [code, metadata] of Object.entries(localization.localeMetadata ?? {})) {
       const canonical = canonicalLocaleCode(code)
-      if (!canonicalLocales.includes(canonical) || canonical !== code ||
-        (metadata.label !== undefined && !metadata.label.trim()) ||
-        (metadata.flag !== undefined && (!/^[A-Z]{2}$/.test(metadata.flag) || !hasFlag(metadata.flag)))) {
+      if (!canonicalLocales.includes(canonical) || canonical !== code || !metadata || typeof metadata !== 'object' ||
+        Array.isArray(metadata) || metadata.flag === null) {
         fail('INVALID_LOCALIZATION', `Invalid locale metadata for "${code}".`)
       }
+      prepareContentLocale({ ...metadata, code })
     }
     if (localization.locales.length === 0) {
       fail('INVALID_LOCALIZATION', 'Legacy localization initialization input must contain at least one locale.')
@@ -626,6 +625,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
         if (Object.keys(element).some(key => !allowed.includes(key))) fail('INVALID_MODEL', `${path} contains an unsupported property.`)
         if (element.type === 'heading') { normalizeDashboardText(element.label, `${path}.label`); if (element.description !== undefined) normalizeDashboardText(element.description, `${path}.description`) }
         if (element.type === 'notice') { normalizeDashboardText(element.title, `${path}.title`); normalizeDashboardText(element.body, `${path}.body`); if (element.tone !== undefined && !['info', 'warning', 'success'].includes(element.tone)) fail('INVALID_MODEL', `${path}.tone is invalid.`) }
+        if (element.type === 'extension' && element.props !== undefined && !isJsonValue(element.props)) fail('INVALID_MODEL', `${path}.props must be a JSON value.`)
         if (element.type === 'extension' && (typeof element.extension !== 'string' || !/^[a-z][a-z0-9-]{0,62}\.[a-z][a-z0-9-]{0,62}$/.test(element.extension))) fail('INVALID_MODEL', `${path}.extension must be a module-scoped extension ID.`)
       }
     }
