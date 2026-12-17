@@ -748,7 +748,6 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.put('/api/admin/management/v1/access/users/:userId/status', async context => {
     try {
       const input = await managementBody(context.req.raw, 'userStatus')
-      if (input.status === 'active') await authentication.revokeUserSessions(context.req.param('userId'))
       const user = await runtime.accessManagement.setUserStatus({ ...input, userId: context.req.param('userId'), actorId: humanIssuer() })
       if (user.status === 'inactive') await authentication.revokeUserSessions(user.userId)
       return context.json({ contractVersion: 1, user: { ...user, permissions: (await runtime.accessManagement.resolveUser(user.userId))?.permissions ?? [] } })

@@ -373,6 +373,9 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
           WHERE user_id = ${input.userId} AND version = ${input.expectedVersion}
           RETURNING user_id, first_name, last_name, profile, status, version, created_at, updated_at`)
         if (!row) return 'conflict'
+        // Revoke only after the guarded update succeeds, before activation becomes visible.
+        // A failed deletion rolls activation back. Deactivation must stay committed on cleanup failure.
+        if (input.status === 'active') await tx.execute(sql`DELETE FROM auth.session WHERE "userId" = ${input.userId}`)
         const [identity] = await tx.execute(sql`SELECT email, name FROM auth."user" WHERE id = ${input.userId}`)
         const assigned = await rolesFor(tx, [input.userId])
         const memberships = await teamsFor(tx, [input.userId])
