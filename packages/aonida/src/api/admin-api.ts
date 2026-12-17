@@ -404,6 +404,13 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     return authentication.handle(context.req.raw, server?.requestIP?.(context.req.raw)?.address)
   })
 
+  const provisioningFailure = (context: Parameters<typeof errorResponse>[0], error: unknown) => {
+    if (!(error instanceof ProvisioningError)) return handleError(context, error)
+    return error.code === 'INVALID' ? errorResponse(context, 400, 'INVALID_OPERATION', error.message)
+      : error.code === 'UNAVAILABLE' ? errorResponse(context, 503, 'AUTHENTICATION_UNAVAILABLE', error.message)
+      : errorResponse(context, 409, error.code === 'ALREADY_PROVISIONED' ? 'ADMINISTRATOR_EXISTS' : 'SETUP_BUSY', error.message)
+  }
+
   // Invitation tokens are the only public account-establishment path. Better Auth's ordinary sign-up HTTP endpoint
   // remains disabled, and accepted invitees receive no administrator grant.
   app.use('/api/invitations/*', async (context, next) => {
@@ -431,7 +438,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       await runtime.accessManagement.acceptInvitation({ token: input.token, userId, firstName: input.firstName, lastName: input.lastName })
       context.header('Cache-Control', 'no-store')
       return context.json({ accepted: true }, 201)
-    } catch (error) { return handleError(context, error) }
+    } catch (error) { return provisioningFailure(context, error) }
   })
 
   app.get('/api/admin/bootstrap', async context => {
@@ -2233,13 +2240,6 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     assertKeys(value, ['name', 'email', 'password'])
     return { name: requiredString(value.name, 'name'), email: requiredString(value.email, 'email'), password: requiredString(value.password, 'password') }
   }
-  const setupFailure = (context: Parameters<typeof errorResponse>[0], error: unknown) => {
-    if (!(error instanceof ProvisioningError)) return handleError(context, error)
-    return error.code === 'INVALID' ? errorResponse(context, 400, 'INVALID_OPERATION', error.message)
-      : error.code === 'UNAVAILABLE' ? errorResponse(context, 503, 'AUTHENTICATION_UNAVAILABLE', error.message)
-      : errorResponse(context, 409, error.code === 'ALREADY_PROVISIONED' ? 'ADMINISTRATOR_EXISTS' : 'SETUP_BUSY', error.message)
-  }
-
   // Fresh installation: project, first locale and first administrator.
   if (!setupDisabled) app.post('/api/admin/setup', async context => {
     context.header('Cache-Control', 'no-store')
@@ -2261,7 +2261,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       // step then fails, the project stays initialized and the administrator-only route finishes the setup.
       await authentication.provisionSuperAdmin(administrator, async () => { await runtime.project.initialize({ projectName, locale }) })
       return context.json({ provisioned: true })
-    } catch (error) { return setupFailure(context, error) }
+    } catch (error) { return provisioningFailure(context, error) }
   })
 
   // Existing initialized project that has no administrator yet: provisions the account without touching project, locales or content.
@@ -2275,7 +2275,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (!(await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_NOT_INITIALIZED', 'Initialize the project first.')
       await authentication.provisionSuperAdmin(administrator)
       return context.json({ provisioned: true })
-    } catch (error) { return setupFailure(context, error) }
+    } catch (error) { return provisioningFailure(context, error) }
   })
 
   app.get('/api/admin/locales', async context => {

@@ -582,7 +582,10 @@ export function createAuthentication(options: AuthenticationOptions) {
       const email = input.email.trim().toLowerCase()
       const firstName = input.firstName.trim()
       const lastName = input.lastName.trim()
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || !firstName || firstName.length > 120 || !lastName || lastName.length > 120 || input.password.length < minPasswordLength || input.password.length > 128) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 ||
+          !firstName || firstName.length > 120 || /[\r\n]/.test(input.firstName) ||
+          !lastName || lastName.length > 120 || /[\r\n]/.test(input.lastName) ||
+          input.password.length < minPasswordLength || input.password.length > 128) {
         throw new ProvisioningError('INVALID', `Use valid names and a password of ${minPasswordLength} to 128 characters.`)
       }
       if (await blockedPassword(input.password)) throw new ProvisioningError('INVALID', chooseAnother)
