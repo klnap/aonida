@@ -7,12 +7,13 @@ import type { DelegatedActor, HumanActor } from 'aonida/contracts/actor'
 const query = vi.fn()
 const getSession = vi.fn()
 const verifyApiKey = vi.fn()
+const createApiKey = vi.fn()
 vi.mock('pg', () => ({ Pool: class {
   query = query
   on() {}
   async end() {}
 } }))
-vi.mock('better-auth', () => ({ betterAuth: () => ({ api: { getSession, verifyApiKey } }) }))
+vi.mock('better-auth', () => ({ betterAuth: () => ({ api: { getSession, verifyApiKey, createApiKey } }) }))
 vi.mock('@better-auth/oauth-provider', () => ({ verifyOAuthQueryParams: async () => true }))
 
 const baseURL = 'https://editor.example.test'
@@ -28,6 +29,7 @@ const administrator: HumanActor = {
 beforeEach(() => {
   query.mockReset()
   verifyApiKey.mockReset()
+  createApiKey.mockReset()
   getSession.mockReset()
 })
 
@@ -184,5 +186,147 @@ test('identity coalesces per request while role refresh revokes stale authority'
       { level: 'error', component: 'authentication', event: 'role-actor.failed', code: 'AUTH_UNAVAILABLE' },
       { level: 'error', component: 'authentication', event: 'identity.failed', code: 'AUTH_SCHEMA_MISSING' },
     ])
+  } finally { await auth.close() }
+})
+
+const credential = {
+  name: 'Reader', expiresInDays: 1, permissions: ['documents:read'], models: '*', locales: '*', fieldGrants: [],
+} as const
+const publishable = {
+  ...credential, kind: 'publishable', permissions: ['content:read'], fieldGrants: undefined,
+  contentGrants: [{ model: 'post', locales: '*', operations: ['count'], fields: [] }],
+} as const
+
+test('invalid credential contracts stop before capacity lookup and provider issuance', async () => {
+  const auth = createAuthentication(options)
+  try {
+    for (const change of [
+      { name: '  ' }, { name: 'x'.repeat(33) },
+      ...[0, -1, 1.5, 366, NaN].map(expiresInDays => ({ expiresInDays })),
+      ...[[], ['documents:read', 'unknown:read'], ['documents:read', 'documents:read'], ['content:draft']].map(permissions => ({ permissions })),
+      { models: [] }, { locales: [] }, { models: Array(101).fill('post') }, { locales: Array(101).fill('en') },
+      { fieldGrants: undefined }, { contentGrants: [] },
+    ]) {
+      await expect(auth.createCredential('owner', { ...credential, ...change })).rejects.toMatchObject({
+        name: 'RangeError', message: expect.stringMatching(/\S/),
+      })
+    }
+    for (const change of [
+      { fieldGrants: [] }, { contentGrants: [] }, { contentGrants: undefined },
+      { permissions: ['redirects:resolve'] }, { permissions: ['content:read', 'documents:read'] },
+    ]) {
+      await expect(auth.createCredential('owner', { ...publishable, ...change })).rejects.toMatchObject({
+        name: 'RangeError', message: expect.stringMatching(/\S/),
+      })
+    }
+    expect(query).not.toHaveBeenCalled()
+    expect(createApiKey).not.toHaveBeenCalled()
+  } finally { await auth.close() }
+})
+
+test('issuance preserves scope and expiry boundaries and never logs the returned secret', async () => {
+  const logger = vi.fn()
+  const auth = createAuthentication({ ...options, logger })
+  try {
+    const models = Array.from({ length: 100 }, (_, i) => 'model' + i)
+    const secret = crypto.randomUUID()
+    query.mockResolvedValue({ rows: [{ count: 199 }] })
+    createApiKey.mockResolvedValue({ id: 'key', key: secret })
+    for (const days of [1, 365, null]) {
+      const input = { ...credential, models, name: ' ' + 'x'.repeat(32), expiresInDays: days, permissions: ['content:read', 'content:draft'] }
+      expect(await auth.createCredential('owner', input)).toEqual({ id: 'key', secret })
+      expect(createApiKey).toHaveBeenLastCalledWith({ body: {
+        userId: 'owner', name: 'x'.repeat(32), prefix: 'sk_', permissions: { content: ['read', 'draft'] },
+        metadata: { kind: 'secret', models, locales: '*', fieldGrants: [] },
+        ...(days === null ? {} : { expiresIn: days === 1 ? 86400 : 31536000 }),
+      } })
+    }
+    await auth.createCredential('owner', { ...publishable, permissions: ['content:read', 'redirects:resolve'] })
+    expect(createApiKey).toHaveBeenLastCalledWith({ body: expect.objectContaining({
+      prefix: 'pk_', permissions: { content: ['read'], redirects: ['resolve'] },
+      metadata: { kind: 'publishable', contentGrants: publishable.contentGrants, models: '*', locales: '*' },
+    }) })
+    expect(JSON.stringify(logger.mock.calls)).not.toContain(secret)
+    query.mockResolvedValue({ rows: [{ count: 200 }] })
+    await expect(auth.createCredential('owner', credential)).rejects.toThrow('Too many active credentials')
+    query.mockRejectedValue(new Error('offline'))
+    await expect(auth.createCredential('owner', credential)).rejects.toThrow('offline')
+    expect(createApiKey).toHaveBeenCalledTimes(4)
+  } finally { await auth.close() }
+})
+
+const machineRequest = () => new Request(baseURL, { headers: { 'x-api-key': crypto.randomUUID() } })
+
+test('key verification failures and issuer loss never fall back to a session', async () => {
+  const auth = createAuthentication(options)
+  try {
+    for (const [result, status] of [
+      [{ valid: false, error: { code: 'RATE_LIMITED' } }, 'rate-limited'],
+      [{ valid: false }, 'unauthenticated'], [{ valid: true }, 'unauthenticated'],
+      [{ valid: true, key: {} }, 'forbidden'],
+    ] as const) {
+      verifyApiKey.mockResolvedValue(result)
+      expect(await auth.actor(machineRequest())).toEqual({ status })
+    }
+    expect(query).not.toHaveBeenCalled()
+    verifyApiKey.mockResolvedValue({ valid: true, key: { referenceId: 'owner' } })
+    query.mockResolvedValue({ rowCount: 0 })
+    expect(await auth.actor(machineRequest())).toEqual({ status: 'forbidden' })
+    query.mockRejectedValue(new Error('offline'))
+    expect(await auth.actor(machineRequest())).toEqual({ status: 'unavailable' })
+    verifyApiKey.mockRejectedValue(new Error('unavailable'))
+    expect(await auth.actor(machineRequest())).toEqual({ status: 'unavailable' })
+    expect(getSession).not.toHaveBeenCalled()
+  } finally { await auth.close() }
+})
+
+test('malformed explicit matrices cannot restore legacy draft access on verification or refresh', async () => {
+  const auth = createAuthentication(options)
+  try {
+    const field = { path: 'title', read: true, write: false }
+    const model = { model: 'post', fields: [field] }
+    for (const fieldGrants of [
+      null, 'invalid', {}, [null], [[]], [model, model], [{ ...model, model: '' }],
+      ...[null, [], { ...field, path: '' }, { ...field, read: 1 }, { ...field, write: 'false' }]
+        .map(invalid => [{ ...model, fields: [field, invalid] }]),
+      [{ ...model, fields: [field, field] }],
+    ]) {
+      const key = { id: 'reader', referenceId: 'owner', permissions: JSON.stringify({ documents: ['read', 'read', 1, 'unknown'], extra: true }),
+        metadata: JSON.stringify({ models: ['post'], locales: '*', fieldGrants }) }
+      verifyApiKey.mockResolvedValue({ valid: true, key })
+      query.mockResolvedValue({ rowCount: 1, rows: [key] })
+      const result = await auth.actor(machineRequest())
+      if (result.status !== 'ok') throw new Error('Expected verified identity')
+      for (const actor of [result.actor, await auth.currentActor(result.actor)]) {
+        if (actor?.type !== 'machine') throw new Error('Expected machine')
+        expect(actor.access).toEqual({ permissions: ['documents:read'], models: ['post'], locales: '*', fields: [] })
+        expect(authorizeAccess(actor, { permission: 'documents:read', draft: true }, {}).allowed).toBe(false)
+      }
+    }
+  } finally { await auth.close() }
+})
+
+test('machine revalidation replaces grants from storage and stops trusting a revoked key', async () => {
+  const auth = createAuthentication(options)
+  try {
+    const field = { path: 'title', read: true, write: false }
+    const fields = [{ model: 'post', fields: [field] }]
+    const key = { id: 'editor', referenceId: 'owner', permissions: { documents: ['read', 'write'] },
+      metadata: { models: '*', locales: '*', fieldGrants: JSON.stringify(fields) } }
+    verifyApiKey.mockResolvedValue({ valid: true, key })
+    query.mockResolvedValueOnce({ rowCount: 1 })
+    const result = await auth.actor(machineRequest())
+    if (result.status !== 'ok' || result.actor.type !== 'machine') throw new Error('Expected machine')
+    expect(result.actor.access).toEqual({ permissions: ['documents:read', 'documents:write'], models: '*', locales: '*', fields })
+    expect(await auth.currentActor({ ...result.actor })).toBeUndefined()
+    expect(query).toHaveBeenCalledTimes(1)
+    query.mockResolvedValueOnce({ rows: [{ ...key, permissions: { documents: ['read'] },
+      metadata: { models: ['post'], locales: ['pl'], fieldGrants: [] } }] })
+    const refreshed = await auth.currentActor(result.actor)
+    if (refreshed?.type !== 'machine') throw new Error('Expected refreshed machine')
+    expect(refreshed.access).toEqual({ permissions: ['documents:read'], models: ['post'], locales: ['pl'], fields: [] })
+    expect(authorizeAccess(refreshed, { permission: 'documents:write' }, {}).allowed).toBe(false)
+    query.mockResolvedValue({ rows: [] })
+    expect(await auth.currentActor(refreshed)).toBeUndefined()
   } finally { await auth.close() }
 })
