@@ -2,7 +2,7 @@
 
 ## Autonomous delivery in the private repository
 
-The owner authorizes autonomous internal development and integration within approved scope. Use one agent, one implementation stream and the existing canonical checkout. Preserve owner changes. Start each assignment on a dedicated branch from verified, synchronized `main`. Stage reviewed paths explicitly, make coherent verified commits and integrate through pull requests.
+The owner authorizes autonomous internal development and integration within approved scope. Use one agent, one implementation stream and the existing canonical checkout. Preserve owner changes. Run one batch at a time on one branch from clean, synchronized `main` with one PR directly against `main`. Never stack branches or PRs. Before starting another batch, confirm the prior PR merged and closed, integrated CI passed and the clean checkout matches `origin/main`. Stage reviewed paths explicitly, make coherent verified commits and integrate through pull requests.
 
 For each stage, establish acceptance criteria, examine the implementation and evidence, then research, implement, test and document as needed. Verify architecture, compatibility, security, data integrity and deterministic execution. Review the actual diff and failure evidence in proportion to risk, using isolated review contexts where available. Include negative tests, runtime evidence and security-oriented review for high-risk changes. Correct material defects and repeat affected checks. Record limitations and evidence in the completion ledger. Reopen accepted work only for a material finding.
 
