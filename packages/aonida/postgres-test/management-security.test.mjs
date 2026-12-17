@@ -238,3 +238,81 @@ test(
     }),
   60000,
 )
+
+test(
+  'localized partial readers receive only projected rows across stages, locale gaps and picker views',
+  () =>
+    scenario(async ({ request, deliveries, anonymous, login, password, services: { api } }) => {
+      const model = 'categories'
+      const { role } = await request(
+        'access/roles',
+        'POST',
+        {
+          name: 'Titles',
+          permissions: [
+            'schema:read',
+            'documents:read',
+            'model.categories:read',
+            fieldPermissionId(model, 'name', 'read'),
+          ],
+        },
+        201,
+      )
+      const email = 'titles@example.test'
+      await request(
+        'access/invitations',
+        'POST',
+        { email, roleIds: [role.id], expiresInDays: 1 },
+        201,
+      )
+      await anonymous(
+        '/api/invitations/accept',
+        'POST',
+        { token: deliveries[0].token, password, firstName: 'Title', lastName: 'Reader' },
+        201,
+      )
+      const editor = await login(email)
+      const create = (name, identifier) =>
+        api.create({
+          model,
+          locale: 'en',
+          data: { name, identifier, slug: 'hidden-' + identifier },
+        })
+      const both = await create('First', 'private-first')
+      const only = await create('Second', 'private-second')
+      const id = both.id
+      const saved = await api.createLocale({
+        model,
+        id,
+        locale: 'pl',
+        data: { name: 'Pierwszy', slug: 'hidden-pl' },
+        expectedVersion: both.version,
+      })
+      await api.publish({ model, id, locale: 'en', expectedVersion: saved.version })
+      const path = '/api/admin/models/categories/documents'
+      const list = async (query) => {
+        const result = await editor(path + '?' + query)
+        expect(result.translations).toEqual({})
+        expect(result).not.toHaveProperty('lifecycle')
+        expect(JSON.stringify(result)).not.toMatch(/hidden-|private-/)
+        return result.docs
+      }
+      await editor(path + '?locale=en&stage=published', 'GET', undefined, 403)
+      expect(await list('locale=en&publication=published')).toMatchObject([{ id, name: 'First' }])
+      expect(await list('locale=pl&translation=exists')).toMatchObject([{ id, name: 'Pierwszy' }])
+      await editor(path + '?locale=pl&workspace=all&translation=missing', 'GET', undefined, 403)
+      expect(await list('locale=en&publication=draft')).toMatchObject([
+        { id: only.id, name: 'Second' },
+      ])
+      expect(await list('locale=pl&publication=published')).toEqual([])
+      expect(await list('locale=en&view=relationship&filter.name=Sec')).toMatchObject([
+        { id: only.id, name: 'Second' },
+      ])
+      const [selected] = await list('locale=pl&view=selection')
+      expect(Object.keys(selected).sort()).toEqual(['createdAt', 'id', 'updatedAt'])
+      expect(selected.id).toBe(id)
+      await editor(path + '/' + id + '/translations', 'GET', undefined, 403)
+      await editor(path + '?locale=pl&filter.slug=hidden', 'GET', undefined, 403)
+    }),
+  60000,
+)
