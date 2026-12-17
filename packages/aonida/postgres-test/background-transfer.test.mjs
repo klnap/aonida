@@ -31,6 +31,7 @@ function transfers(run) {
       const all = async () => (await services.api.find({ model, locale })).docs
       await run({
         client,
+        sql,
         services,
         execute,
         artifacts,
@@ -149,6 +150,70 @@ test(
         data: { name: 'Updated' },
       })
       await expect(download()).rejects.toMatchObject({ status: 404 })
+    }),
+  30000,
+)
+
+test.each([
+  ['same length', 'travel,Secret,travel'],
+  ['different length', 'unrelated,Unexpected,unrelated'],
+])(
+  'a replaced private input (%s) cannot import unrelated rows or be retried',
+  (_, row) =>
+    transfers(async ({ client, services, execute, artifacts, all, storage }) => {
+      const job = await client.queueContentImport(
+        model,
+        file(['travel,Travel,travel']),
+        config,
+        locale,
+      )
+      const [input] = await artifacts()
+      const replacement = file([row])
+      await storage.adapter.put({
+        key: input.storage_key,
+        filename: replacement.name,
+        contentType: replacement.type,
+        body: replacement.stream(),
+        maxBytes: replacement.size,
+      })
+      await execute()
+      expect(await all()).toEqual([])
+      expect(await client.contentTransferJob(job.id)).toMatchObject({
+        status: 'failed',
+        attempts: 1,
+        retryAvailable: false,
+      })
+      await expect(services.jobs.retry(job.id)).rejects.toThrow()
+      expect(await execute()).toMatchObject({ claimed: 0 })
+      expect(await artifacts()).toHaveLength(0)
+      expect(await storage.adapter.stat(input.storage_key)).toBeNull()
+    }),
+  30000,
+)
+
+test(
+  'older queued inputs without a digest still require the recorded artifact identity',
+  () =>
+    transfers(async ({ client, sql, execute, all }) => {
+      for (const [name, replace] of [
+        ['Old', false],
+        ['Wrong', true],
+      ]) {
+        const job = await client.queueContentImport(
+          model,
+          file([[name.toLowerCase(), name, name.toLowerCase()].join(',')]),
+          config,
+          locale,
+        )
+        await sql`UPDATE aonida_jobs.cms_job_execution SET input = input - 'inputSha256' WHERE id = ${job.id}::uuid`
+        if (replace)
+          await sql`UPDATE aonida_transfer.cms_transfer_artifact SET id = ${crypto.randomUUID()}::uuid WHERE job_id = ${job.id}::uuid`
+        await execute()
+        expect((await client.contentTransferJob(job.id)).status).toBe(
+          replace ? 'failed' : 'succeeded',
+        )
+      }
+      expect((await all()).map((row) => row.name)).toEqual(['Old'])
     }),
   30000,
 )
