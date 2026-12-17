@@ -259,18 +259,23 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }
   }
 
-  const requireRevisionRecordAccess = async (connection: DatabaseOperations, model: CompiledModel, id: string,
-    context: OperationContext | undefined, requestedLocale?: string): Promise<void> => {
+  const canReadRevisions = async (connection: DatabaseOperations, model: CompiledModel, id: string,
+    context: OperationContext | undefined, requestedLocale?: string): Promise<boolean> => {
     const rule = model.access?.revision
-    if (rule === undefined) return
-    const record = resolveRecordAccessRule(rule, recordAccessContext({ operation: 'revision', model: model.id, context }))
-    if (record === false) throw new OperationError('RECORD_ACCESS_DENIED', 'Revision access is not permitted for this record.')
+    if (rule === undefined) return true
     const locale = await resolveLocale(model, requestedLocale, connection)
+    const record = resolveRecordAccessRule(rule, recordAccessContext({ operation: 'revision', model: model.id, context, locale }))
+    if (record === false) return false
     const byId = compileWhere(model, { id: { eq: id } })
     const condition = typeof record === 'boolean' ? undefined : compileWhere(model, record)
     const where = combinePredicates(byId, condition)
     const visible = await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), where: where!, sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })
-    if (!visible.records.length) throw new OperationError('RECORD_ACCESS_DENIED', 'Revision access is not permitted for this record.')
+    return visible.records.length > 0
+  }
+
+  const requireRevisionRecordAccess = async (connection: DatabaseOperations, model: CompiledModel, id: string,
+    context: OperationContext | undefined, requestedLocale?: string): Promise<void> => {
+    if (!await canReadRevisions(connection, model, id, context, requestedLocale)) throw new OperationError('RECORD_ACCESS_DENIED', 'Revision access is not permitted for this record.')
   }
 
   const readableLocaleCodes = async (connection: DatabaseOperations, model: CompiledModel, id: string,
@@ -1069,6 +1074,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const revision = await connection.getRevision({ model: model.id, id: input.id, revisionId: input.revisionId })
     if (!revision) throw new OperationError('REVISION_NOT_FOUND', `Revision "${input.revisionId}" does not belong to "${input.model}/${input.id}".`)
     if (revision.scope === 'locale' && revision.locale !== locale) throw new OperationError('INVALID_REVISION', `Revision "${revision.id}" belongs to locale "${revision.locale}", not "${locale}".`, { errorReason: 'revisionLocaleMismatch' })
+    if (revision.scope === 'shared') await requireRevisionRecordAccess(connection, model, input.id, input.context)
     if (revision.scope === 'shared' && !input.includeShared) throw new OperationError('INVALID_REVISION', 'Restoring a shared revision requires includeShared: true.', { errorReason: 'revisionSharedConfirmation' })
     if (revision.scope === 'document' && locale) throw new OperationError('INVALID_REVISION', 'A non-localized revision cannot be restored through a localized scope.', { errorReason: 'revisionScopeMismatch' })
     if (revision.operation === 'unpublish') throw new OperationError('INVALID_REVISION', 'An unpublication event has no draft content to restore.', { errorReason: 'revisionUnpublishCannotRestore' })
@@ -2178,7 +2184,19 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (input.locale !== undefined) await resolveLocale(resolveModel(input.model), input.locale, connection)
     await requireRevisionRecordAccess(connection, model, input.id, input.context, input.locale)
     const { page, limit, offset } = validatePage(input.page, input.limit)
-    const result = await connection.listRevisions({ model: input.model, id: input.id, ...(input.locale ? { locale: input.locale } : {}), ...(input.scope ? { scope: input.scope } : {}), limit, offset })
+    // Restrict both the page and its total before loading activity or checkpoint metadata.
+    let scope = input.scope
+    if (input.locale && !scope && !await canReadRevisions(connection, model, input.id, input.context)) scope = 'locale'
+    if (input.locale && scope === 'shared') await requireRevisionRecordAccess(connection, model, input.id, input.context)
+    let allowedLocales: string[] | undefined
+    if (model.access?.revision !== undefined && model.localization !== 'none' && !input.locale && input.scope !== 'shared') {
+      allowedLocales = []
+      for (const code of await modelLocales(model, connection)) {
+        if (await canReadRevisions(connection, model, input.id, input.context, code)) allowedLocales.push(code)
+      }
+    }
+    const result = await connection.listRevisions({ model: input.model, id: input.id, ...(allowedLocales ? { allowedLocales } : {}),
+      ...(input.locale ? { locale: input.locale } : {}), ...(scope ? { scope } : {}), limit, offset })
     const summaries = result.docs.map(revisionSummary)
     if (!input.includeSummaries || !summaries.length) return {
       docs: summaries, totalDocs: result.totalDocs, page, limit, totalPages: Math.ceil(result.totalDocs / limit),
@@ -2215,8 +2233,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const model = requirePublishing(input.model)
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
-    await requireRevisionRecordAccess(connection, model, input.id, input.context)
     const revision = await connection.getRevision(input)
+    await requireRevisionRecordAccess(connection, model, input.id, input.context, revision?.locale)
     return revision ? {
       ...revisionDetail({ ...revision, snapshot: redactHistorySnapshot(model.fields, revision.snapshot, revision.scope) }),
       unavailablePaths: unavailableHistoricalPaths(model.fields, revision.snapshot),
@@ -2227,8 +2245,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const model = requirePublishing(input.model)
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
-    await requireRevisionRecordAccess(connection, model, input.id, input.context)
     const revision = await connection.getRevision(input)
+    await requireRevisionRecordAccess(connection, model, input.id, input.context, revision?.locale)
     if (!revision) throw new OperationError('REVISION_NOT_FOUND', 'Revision does not belong to this document.', { errorReason: 'revisionUnavailable' })
     if (revision.operation === 'unpublish') throw new OperationError('INVALID_REVISION', 'Only saved content revisions can be named.', { errorReason: 'revisionCannotBeNamed' })
     return revision

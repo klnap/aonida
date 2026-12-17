@@ -533,6 +533,9 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         const predicates: SQL[] = [sql`${sql.identifier('document_id')} = ${input.id}`]
+        if (input.allowedLocales) predicates.push(input.allowedLocales.length
+          ? sql`(scope = 'shared' OR locale IN (${sql.join(input.allowedLocales.map(code => sql`${code}`), sql`, `)}))`
+          : sql`scope = 'shared'`)
         if (input.locale !== undefined && input.scope === undefined) predicates.push(sql`(${sql.identifier('locale')} = ${input.locale} OR ${sql.identifier('scope')} = 'shared')`)
         else if (input.locale !== undefined && input.scope !== 'shared') predicates.push(sql`${sql.identifier('locale')} = ${input.locale}`)
         if (input.scope !== undefined) predicates.push(sql`${sql.identifier('scope')} = ${input.scope}`)
