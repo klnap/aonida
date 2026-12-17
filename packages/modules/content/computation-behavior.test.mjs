@@ -343,3 +343,35 @@ test('money aggregates preserve currency and scale, ignore absent prices and rej
     average: null,
   })
 })
+
+test('single references require visibility for counts and field access for numeric aggregates', async () => {
+  const author = field('author', 'relationship', { relationTo: 'people' })
+  const run = prepare(
+    [
+      author,
+      computed('size', 'number', { op: 'aggregate', relation: 'author', operation: 'count' }),
+      computed('score', 'number', {
+        op: 'aggregate',
+        relation: 'author',
+        operation: 'sum',
+        field: 'points',
+      }),
+    ],
+    [{ id: 'people', fields: [field('points', 'number')] }],
+  )
+  const resolver = {
+    visible: async ({ reference, stage }) => reference === 'listed' && stage === 'draft',
+    read: async ({ reference, field, stage }) =>
+      reference === 'listed' && field === 'points' && stage === 'draft' ? 7 : null,
+  }
+  expect(await run({ author: 'listed' }, {}, ['size'])).toMatchObject({ size: 0 })
+  expect(await run({ author: 'listed' }, { resolver })).toMatchObject({ size: 0, score: null })
+  expect(await run({ author: 'listed' }, { resolver, stage: 'draft' })).toMatchObject({
+    size: 1,
+    score: 7,
+  })
+  expect(await run({ author: null }, { resolver, stage: 'draft' })).toMatchObject({
+    size: 0,
+    score: null,
+  })
+})

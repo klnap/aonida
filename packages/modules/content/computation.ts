@@ -416,24 +416,24 @@ async function evaluate(
         const sourceType = relation?.type === 'primitiveList' ? relation.itemType : sourceField ? resultType(sourceField) : undefined
         const value = readPath(data, expression.relation)
         if (value == null) return expression.operation === 'count' ? 0 : null
-        if (Array.isArray(value) && !(relation?.type === 'relationship' && relation.hasMany)) {
+        if (Array.isArray(value) && relation?.type !== 'relationship') {
           if (value.length > COMPUTATION_LIMITS.collectionItems) throw new RangeError('Computed aggregate collection limit exceeded.')
           const values = expression.operation === 'count' && !expression.field ? value : value.map(item => expression.field ? readPath(isRecord(item) ? item : {}, expression.field) : item)
           return aggregate(expression.operation, values, context, sourceType)
         }
-        if (relation?.type === 'relationship' && relation.hasMany) {
-          if (!Array.isArray(value) || value.length > COMPUTATION_LIMITS.collectionItems) throw new RangeError('Computed relationship aggregate limit exceeded.')
+        if (relation?.type === 'relationship') {
+          const references = relation.hasMany ? value : [value]
+          if (!Array.isArray(references) || references.length > COMPUTATION_LIMITS.collectionItems) throw new RangeError('Computed relationship aggregate limit exceeded.')
           if (expression.operation === 'count' && !expression.field) {
             if (!context.resolver?.visible) return 0
-            const visible = await Promise.all(value.map(reference => isJson(reference)
+            const visible = await Promise.all(references.map(reference => isJson(reference)
               ? context.resolver!.visible!({ relation, reference, ...(relation.localized && context.locale ? { locale: context.locale } : {}), stage: context.stage })
               : false))
             return visible.filter(Boolean).length
           }
-          const values = await Promise.all(value.map(reference => isJson(reference) ? lookup(relation, reference, expression.field!) : Promise.resolve(null)))
+          const values = await Promise.all(references.map(reference => isJson(reference) ? lookup(relation, reference, expression.field!) : Promise.resolve(null)))
           return aggregate(expression.operation, values, context, sourceType)
         }
-        if (relation?.type === 'relationship' && expression.field) return aggregate(expression.operation, [isJson(value) ? await lookup(relation, value, expression.field) : null], context, sourceType)
         return aggregate(expression.operation, [expression.field ? readPath(isRecord(value) ? value : {}, expression.field) : value], context, sourceType)
       }
     }
