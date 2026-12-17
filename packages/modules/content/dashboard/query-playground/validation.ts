@@ -98,9 +98,13 @@ export function validateQuery(input: unknown, schema: PublicQuerySchema): void {
           if (typeof operand !== 'boolean') fail('badFilter')
           continue
         }
-        const accepts = (item: unknown) => item === null
-          ? ['equals', 'notEquals', 'in'].includes(operator)
-          : typeof item === (['date', 'datetime'].includes(field.dataType) ? 'string' : field.dataType)
+        const accepts = (item: unknown) => {
+          if (item === null) return ['equals', 'notEquals', 'in'].includes(operator)
+          // Precision, scale and rounding are private model settings checked by the server.
+          if (field.dataType === 'bigInteger') return typeof item === 'string' && /^[+-]?\d+$/.test(item)
+          if (field.dataType === 'decimal') return typeof item === 'string' && /^[+-]?\d+(?:\.\d+)?$/.test(item)
+          return typeof item === (['date', 'datetime'].includes(field.dataType) ? 'string' : field.dataType)
+        }
         if (operator === 'in') {
           if (!Array.isArray(operand) || !operand.length || operand.length > 100 || !operand.every(accepts)) fail('badFilter')
         } else if (!accepts(operand)) fail('badFilter')

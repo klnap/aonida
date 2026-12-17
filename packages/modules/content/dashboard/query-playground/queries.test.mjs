@@ -175,3 +175,39 @@ test('editor and server both reject unauthorized projections, invalid operators 
     expect(() => createContentQueryPlan(schema, input)).toThrow(ContentError)
   }
 })
+
+test('Playground preserves exact numeric filter strings through parsing and server planning', () => {
+  const numeric = (name, type) => ({
+    ...text(name),
+    type,
+    dataType: type,
+    content: { public: true, filter: ['in', 'gte', 'equals'] },
+  })
+  const prices = {
+    version: 1,
+    models: [model('prices', [numeric('cost', 'decimal'), numeric('serial', 'bigInteger')])],
+  }
+  const schema = publicQuerySchema(prices, true, { locales: ['en'] })
+  for (const where of [
+    { cost: { gte: '-123.4500' } },
+    { serial: { in: ['9007199254740993', '+42', null] } },
+    { and: [{ cost: { in: ['0.25', '10', null] } }, { serial: { equals: '-1' } }] },
+  ]) {
+    const query = JSON.parse(
+      parseQuerySource('{model:"prices",where:$filter}', JSON.stringify({ filter: where })),
+    )
+    expect(query.where).toEqual(where)
+    expect(createContentQueryPlan(prices, query).queries).toHaveLength(1)
+    expect.soft(() => validateQuery(query, schema)).not.toThrow()
+  }
+  for (const where of [
+    { serial: { equals: 1 } },
+    { cost: { in: ['1', 1.25] } },
+    { serial: { equals: '1.0' } },
+    { cost: { gte: '1e2' } },
+  ]) {
+    const query = { model: 'prices', where }
+    expect(() => createContentQueryPlan(prices, query)).toThrow(ContentError)
+    expect(() => validateQuery(query, schema)).toThrow('badFilter')
+  }
+})
