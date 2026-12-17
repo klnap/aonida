@@ -221,3 +221,61 @@ ternary still reported seven guard entries for five stored images in the
 four-test PostgreSQL subset. An explicit conditional inspection instead
 reported five entries, one rejection and four successful deliveries. Both
 inspection paths remain instrumented. The tests also verify staged cleanup. No counters or thresholds were edited.
+
+## Recovery through the computation checks
+
+The integrated source run at `1c9c354` passed 1,205 tests in 234 files with
+PostgreSQL and Redis. This snapshot includes PRs #20–25 and predates the later
+media, publication preview and configuration work. The offline run at
+`29a2cc5` passed 855 tests in 145 files before the rendition guard correction.
+The [domain counts](coverage-recovery.tsv) and behavioral report use the same
+unedited source coverage file. Both validators passed. The baseline is the
+accepted PR #19 measurement.
+
+| Measure | PR #19 | Recovery | Net hits |
+| --- | ---: | ---: | ---: |
+| global lines | 22,448/45,543 (49.29%) | 23,541/45,674 (51.54%) | +1,093 |
+| global statements | 27,379/59,922 (45.69%) | 28,841/60,080 (48%) | +1,462 |
+| global functions | 5,692/13,772 (41.33%) | 5,975/13,811 (43.26%) | +283 |
+| global branches | 28,158/64,414 (43.71%) | 30,235/64,531 (46.85%) | +2,077 |
+| behavior lines | 22,446/45,514 (49.32%) | 23,539/45,645 (51.57%) | +1,093 |
+| core-or-unclassified lines | 15,388/22,423 (68.63%) | 16,066/22,482 (71.46%) | +678 |
+| dashboard-logic lines | 2,174/3,098 (70.17%) | 2,340/3,171 (73.79%) | +166 |
+| dashboard-included lines | 2,271/16,885 (13.45%) | 2,437/16,958 (14.37%) | +166 |
+| adapter lines | 3,132/3,927 (79.76%) | 3,368/3,926 (85.79%) | +236 |
+
+The original comparison helper required identical file sets. Comparing the
+union accounts for all 670 measured files. Three new Chromium harnesses for
+preferences, workspace navigation and pointer dragging contributed 51 unhit
+lines. They remain in the totals. Of 261 changed executable lines, 197 ran.
+Browser-only checks receive no source hits.
+
+| Location | Matched gain | Matched loss | Added or relocated, hit / missed | Removed or relocated, hit / missed |
+| --- | ---: | ---: | ---: | ---: |
+| Lines | 982 | 0 | 197 / 64 | 86 / 44 |
+| Statements | 1,312 | 0 | 257 / 90 | 107 / 82 |
+| Functions | 258 | 0 | 42 / 27 | 17 / 13 |
+| Branches | 1,928 | 4 | 286 / 58 | 133 / 94 |
+
+The four matched branch losses concern absent relationship schema context,
+two exception fallbacks in publication validation, and storage adapters without
+key enumeration. A separate path-based check over 89 files in auth, database,
+execution, API, jobs and workflows rose from 7,454/9,643 to 7,802/9,656 lines.
+This proxy does not establish coverage of every critical operation.
+
+The earlier `abacbd1` run passed 1,184 tests but had the same negative media
+counter as `fd897d4`. Both reports remain invalid. At `1c9c354` the rendition
+guard recorded one rejection and seven continuations. All counters passed
+nonnegative integer checks. Positive V8 invocation counts can still include
+requests that threw earlier in a basic block. In a separate set of 18 invalid
+collection requests, 11 failed before locale selection and seven continued.
+V8 attributed all 18 to the downstream guard. The earlier 58 reported
+continuations therefore include 11 earlier exits. No values were adjusted.
+
+Regression scenarios cover current session grants, draft and revision identity,
+transactional restoration, transfer scope, expired private files, worker drain,
+retry history, publication failures and relationship visibility. At `3db8e9f`,
+nine targeted mutations failed the expected assertions across worker ownership,
+drain and retry budgets, transfer persistence, stream cancellation, expiry,
+retry history and terminal publication failure. Initial module-loading failures
+were excluded. The feature freeze and release blockers remain in effect.

@@ -10,6 +10,8 @@ The [operations batch](architecture/stage-15-3-2/README.md#operations-and-valida
 
 The [management and lifecycle batch](architecture/stage-15-3-2/README.md#management-and-lifecycle-after-pr-18) measured 49.29% global lines, 49.32% behavioral lines and 70.17% Dashboard logic across 1,058 tests. It protects generated data, publication windows, translation exclusions, bulk access changes, nested transfers and browser recovery. [Domain counts](architecture/stage-15-3-2/coverage-management.tsv).
 
+The [recovery checkpoint](architecture/stage-15-3-2/README.md#recovery-through-the-computation-checks) at `1c9c354` measured 51.54% global lines, 51.57% behavioral lines and 73.79% Dashboard logic across 1,205 tests. Both raw coverage validators passed. The matched comparison gained 982 lines and lost four branches. Critical and core targets remain open.
+
 ## Stage 15.3.1 · Behavioral coverage and runtime qualification · partial
 
 [Evidence and gaps](architecture/behavioral-qualification.md) · [Local reproduction](quality-gates.md#stage-1531-local-qualification)
