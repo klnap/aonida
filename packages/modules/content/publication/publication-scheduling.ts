@@ -169,8 +169,8 @@ export function createPublicationScheduling(options: {
     const claimed = await database.claim({ id: record.id, phase: input.phase, executionId: context.executionId, now: new Date().toISOString() })
     if (!claimed) return { outcome: (await database.get(record.id))?.status ?? 'missing' }
     record = claimed
-    const model = modelFor(record.model)
     try {
+      const model = modelFor(record.model)
       await requirePermission(record.createdBy, record.action, model.id)
       if (record.endsAt) await requirePermission(record.createdBy, 'unpublish', model.id)
       const actorContext = await activeUserOperationContext(options.accessManagement, record.createdBy, `publication-schedule:${record.id}`)
@@ -258,9 +258,8 @@ export function createPublicationScheduling(options: {
       if (!result) throw new JobError('Unpublication succeeded but schedule state changed while recording the result.', { code: 'PUBLICATION_STATE_RACE', retryable: true })
       return { outcome: result.status }
     } catch (error) {
-      const terminal = error instanceof JobError ? !error.options.retryable : error instanceof OperationError && ['CONCURRENCY_CONFLICT', 'INVALID_OPERATION', 'INVALID_LOCALIZATION', 'OPERATION_NOT_FOUND', 'RECORD_ACCESS_DENIED', 'RELATIONSHIP_CONFLICT', 'PUBLICATION_VALIDATION_ERROR'].includes(error.code)
-      const exhausted = context.attempt >= 10
-      if (terminal || exhausted) {
+      // Jobs requeues only explicitly retryable handler failures.
+      if (!(error instanceof JobError && error.options.retryable) || context.attempt >= 10) {
         const conflict = error instanceof JobError && ['PUBLICATION_CONTENT_CHANGED', 'PUBLICATION_INTENT_CHANGED', 'PUBLICATION_SUPERSEDED', 'PUBLICATION_IMPACT_CHANGED'].includes(error.options.code ?? '')
         const failure = { code: error instanceof JobError ? error.options.code ?? 'PUBLICATION_FAILED' : error instanceof OperationError ? error.code : 'PUBLICATION_FAILED',
           message: safeMessage(error) }

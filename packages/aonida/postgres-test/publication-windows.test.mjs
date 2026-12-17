@@ -9,7 +9,8 @@ function publication(name, exercise) {
   test(
     name,
     () =>
-      scenario(async ({ services: { api, publicationSchedules: schedules, jobs }, owner, sql }) => {
+      scenario(async ({ services, owner, sql, dashboard }) => {
+        const { api, publicationSchedules: schedules, jobs } = services
         const draft = await api.create({ model, locale, data: { name: 'Reviewed' } })
         const key = { model, locale, id: draft.id }
         const live = () => api.findById({ ...key, stage: 'published' })
@@ -48,6 +49,7 @@ function publication(name, exercise) {
           api,
           schedules,
           owner: owner.id,
+          dashboard,
           draft,
           key,
           live,
@@ -185,5 +187,80 @@ publication(
       failure: { code: 'PUBLICATION_INTENT_CHANGED' },
     })
     expect(await live()).toMatchObject({ name: 'Replacement' })
+  },
+)
+
+publication(
+  'a failed audit write rolls back publication and permits one reviewed management retry',
+  async ({ schedules, owner, review, run, live, jobs, dashboard, sql, key }) => {
+    const client = await dashboard()
+    const pending = await schedules.create(await review(), owner)
+    await sql`ALTER TABLE aonida_content.operation_logs ADD CONSTRAINT reject_publication CHECK (action <> 'content.publish') NOT VALID`
+    let failed
+    try {
+      failed = await run(pending)
+    } finally {
+      await sql`ALTER TABLE aonida_content.operation_logs DROP CONSTRAINT reject_publication`
+    }
+    expect(await live()).toBeNull()
+    expect(await jobs.get(pending.startExecutionId)).toMatchObject({ status: 'failed' })
+    expect(failed).toMatchObject({ status: 'failed', lastPhase: 'publish' })
+    const retry = (version) => client.retryPublicationSchedule(failed.id, version)
+    await expect(retry(pending.version)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    expect(await schedules.get(pending.id)).toEqual(failed)
+    const attempts = await Promise.allSettled([retry(failed.version), retry(failed.version)])
+    expect(attempts.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const resumed = await schedules.get(pending.id)
+    expect(resumed.status).toBe('publishing')
+    expect(resumed.startExecutionId).not.toBe(pending.startExecutionId)
+    expect(await jobs.processBatch()).toMatchObject({ claimed: 1, completed: 1 })
+    expect(await schedules.get(pending.id)).toMatchObject({
+      status: 'completed',
+      lastExecutionId: resumed.startExecutionId,
+    })
+    expect(await live()).toMatchObject({ name: 'Reviewed' })
+    expect(
+      await sql`SELECT id FROM aonida_content.operation_logs WHERE action='content.publish' AND resource_id=${key.id}`,
+    ).toHaveLength(1)
+  },
+)
+
+publication(
+  'a failed withdrawal leaves the live snapshot intact and retries only the end of the window',
+  async ({ schedules, owner, review, run, live, jobs, dashboard, sql }) => {
+    const client = await dashboard()
+    const pending = await schedules.create({ ...(await review()), endsAt: future(10) }, owner)
+    const active = await run(pending)
+    expect(active.status).toBe('active')
+    await sql`ALTER TABLE aonida_content.operation_logs ADD CONSTRAINT reject_withdrawal CHECK (action <> 'content.unpublish') NOT VALID`
+    let failed
+    try {
+      failed = await run(active, 'end')
+    } finally {
+      await sql`ALTER TABLE aonida_content.operation_logs DROP CONSTRAINT reject_withdrawal`
+    }
+    expect(failed).toMatchObject({ status: 'failed', lastPhase: 'unpublish' })
+    expect(JSON.stringify(failed.failure)).not.toContain('reject_withdrawal')
+    expect(await live()).toMatchObject({ name: 'Reviewed' })
+    const retry = () => client.retryPublicationSchedule(failed.id, failed.version)
+    await sql`ALTER TABLE aonida_jobs.cms_job_execution ADD CONSTRAINT reject_retry CHECK (job_name <> 'cms.publication.execute') NOT VALID`
+    try {
+      await expect(retry()).rejects.toMatchObject({ status: 500 })
+    } finally {
+      await sql`ALTER TABLE aonida_jobs.cms_job_execution DROP CONSTRAINT reject_retry`
+    }
+    expect(await schedules.get(failed.id)).toEqual(failed)
+    const resumed = await retry()
+    expect(resumed).toMatchObject({
+      status: 'unpublishing',
+      startExecutionId: pending.startExecutionId,
+    })
+    expect(resumed.endExecutionId).not.toBe(pending.endExecutionId)
+    expect(await jobs.processBatch()).toMatchObject({ claimed: 1, completed: 1 })
+    expect(await live()).toBeNull()
+    expect(await schedules.get(failed.id)).toMatchObject({
+      status: 'completed',
+      result: { outcome: 'unpublished' },
+    })
   },
 )
