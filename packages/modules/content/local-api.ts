@@ -2580,12 +2580,12 @@ function activitySummary(record: import("../../aonida/src/database/types.js").St
 }
 
 function redactOperationChanges(changes: readonly JsonValue[], paths: readonly string[]): readonly JsonValue[] {
-  const hidden = new Set(paths)
-  if (!hidden.size) return JSON.parse(JSON.stringify(changes)) as readonly JsonValue[]
+  if (!paths.length) return JSON.parse(JSON.stringify(changes)) as readonly JsonValue[]
   return changes.map(change => {
     if (!isRecord(change) || !Array.isArray(change.path)) return change
     const fieldPath = change.path.flatMap(segment => isRecord(segment) && segment.type === 'field' && typeof segment.name === 'string' ? [segment.name] : []).join('.')
-    if (!hidden.has(fieldPath)) return change
+    // A group change may contain a hidden leaf, and a leaf may belong to a hidden group.
+    if (fieldPath && !paths.some(path => path === fieldPath || fieldPath.startsWith(`${path}.`) || path.startsWith(`${fieldPath}.`))) return change
     return { ...change, before: { kind: 'redacted' }, after: { kind: 'redacted' } } as JsonValue
   })
 }
