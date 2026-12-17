@@ -12,7 +12,7 @@ import { isRichTextRequiredValue, validateAndNormalizeRichText } from './rich-te
 import { normalizeMediaFraming } from '../media/framing.js'
 import { hasFlag } from 'country-flag-icons'
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from 'aonida/models/exact-number'
-import { validateRules } from 'aonida/models/validation'
+import { validDate, validDateTime, validateRules } from 'aonida/models/validation'
 
 const protectedKeys = new Set(['id', 'localeId', 'locale', 'parentId', 'documentId', 'createdAt', 'updatedAt', 'singletonKey'])
 
@@ -230,10 +230,10 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (typeof value !== 'boolean') throw invalid(path, 'expected a boolean', { reason: 'expectedBoolean' })
       break
     case 'date':
-      if (typeof value !== 'string' || !isDate(value)) throw invalid(path, 'expected a valid YYYY-MM-DD date', { reason: 'invalidDate' })
+      if (typeof value !== 'string' || !validDate(value)) throw invalid(path, 'expected a valid YYYY-MM-DD date', { reason: 'invalidDate' })
       break
     case 'datetime':
-      if (typeof value !== 'string' || !isDateTime(value)) throw invalid(path, 'expected an ISO date-time with a timezone', { reason: 'invalidDateTime' })
+      if (typeof value !== 'string' || !validDateTime(value)) throw invalid(path, 'expected an ISO date-time with a timezone', { reason: 'invalidDateTime' })
       break
     case 'json':
       if (field.type === 'union') {
@@ -291,8 +291,8 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       }
       if (field.type === 'dateRange' || field.type === 'dateTimeRange' || field.type === 'timeRange') {
         if (!isRecord(value) || Object.keys(value).some(key => key !== 'start' && key !== 'end') || typeof value.start !== 'string' || typeof value.end !== 'string') throw invalid(path, 'expected a range with start and end values', { reason: 'invalidObject' })
-        const valid = field.type === 'dateRange' ? isDate(value.start) && isDate(value.end)
-          : field.type === 'dateTimeRange' ? isDateTime(value.start) && isDateTime(value.end)
+        const valid = field.type === 'dateRange' ? validDate(value.start) && validDate(value.end)
+          : field.type === 'dateTimeRange' ? validDateTime(value.start) && validDateTime(value.end)
             : isTime(value.start) && isTime(value.end)
         if (!valid) throw invalid(path, 'range values do not match the configured temporal type', { reason: 'invalid' })
         const start = field.type === 'dateTimeRange' ? Date.parse(value.start) : value.start
@@ -532,15 +532,6 @@ function assertPrefixedId(value: string, prefix: 'doc' | 'itm' | 'blk', path: st
   if (prefix === 'doc' ? !isDocumentId(value) : !new RegExp(`^${prefix}_[0-9a-hjkmnp-tv-z]{26}$`).test(value)) throw invalid(path, `expected a TypeID using the "${prefix}" prefix`, { reason: 'invalidIdentity' })
 }
 
-function isDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  const parsed = new Date(`${value}T00:00:00Z`)
-  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value
-}
-
-function isDateTime(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value))
-}
 function isTime(value: string): boolean { return /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value) }
 
 

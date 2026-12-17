@@ -1,3 +1,4 @@
+import { validDate, validDateTime } from './validation.js'
 import { defineWorkflow, type AnyWorkflow } from '../../../modules/workflows/contracts.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { normalizeDashboardText } from "./i18n.js"
@@ -742,20 +743,11 @@ function validateDefault(value: import('./types.js').JsonValue, dataType: FieldT
   if (field.type === 'link' && typeof value === 'string' && value !== '' && !isSafeRichTextUrl(value)) {
     fail('INVALID_FIELD', `Link defaultValue at "${path}.${field.name}" must be a safe URL or content reference.`)
   }
-  if (field.type === 'date' && typeof value === 'string' && !isValidDate(value)) fail('INVALID_FIELD', `date defaultValue at "${path}.${field.name}" must be a valid YYYY-MM-DD date.`)
-  if (field.type === 'datetime' && typeof value === 'string' && !isValidDateTime(value)) fail('INVALID_FIELD', `datetime defaultValue at "${path}.${field.name}" must be an ISO date-time with a timezone.`)
+  if (field.type === 'date' && typeof value === 'string' && !validDate(value)) fail('INVALID_FIELD', `date defaultValue at "${path}.${field.name}" must be a valid YYYY-MM-DD date.`)
+  if (field.type === 'datetime' && typeof value === 'string' && !validDateTime(value)) fail('INVALID_FIELD', `datetime defaultValue at "${path}.${field.name}" must be an ISO date-time with a timezone.`)
 }
 
 function isObject(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
-function isValidDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  const parsed = new Date(`${value}T00:00:00Z`)
-  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value
-}
-function isValidDateTime(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value))
-}
-
 function cloneBlock(block: Block): Block { return { ...block, ...(block.summary ? { summary: [...block.summary] } : {}), fields: block.fields.map(cloneField) } }
 
 function cloneField(field: Field): Field {
