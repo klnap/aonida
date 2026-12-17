@@ -483,3 +483,47 @@ test('bulk asset deletion checks every identity before allowing the batch', asyn
   ])
     expect(await allowed(assets, [...grants, 'model.post:delete'])).toBe(false)
 })
+
+const assetPath = '/models/photo/documents/a'
+const variantPath = '/models/post/documents/a/locales'
+const localizationPath = '/models/post/documents/a/localization'
+const assetWrite = ['media:write', 'model.photo:update', 'field.photo.title:write']
+const createVariant = ['model.post:update', 'field.post.title:read', 'field.post.title:write']
+const deleteVariant = ['model.post:delete', 'field.post.title:read', 'field.post.title:write']
+test.each([
+  ['GET', assetPath, media],
+  ['PATCH', assetPath, assetWrite, { data: { title: 'Caption' } }],
+  ['GET', localizationPath, read],
+  [
+    'GET',
+    localizationPath + '?stage=published',
+    [...read, 'publication:publish', 'model.post:publish'],
+  ],
+  ['POST', variantPath, createVariant, { locale: 'en', data: { title: 'Translation' } }],
+  ['DELETE', variantPath + '/en', deleteVariant],
+])('human policy requires all applicable grants for %s %s', async (method, path, grants, body) => {
+  expect(await role(method, path, grants, body)).toBe(true)
+  for (const grant of grants)
+    expect(
+      await role(
+        method,
+        path,
+        grants.filter((item) => item !== grant),
+        body,
+      ),
+      grant,
+    ).toBe(false)
+})
+
+test('asset and locale writes reject missing payloads and unauthorized keys even when permitted siblings are present', async () => {
+  for (const data of [null, [], { title: 'Allowed', extra: 'Denied' }]) {
+    expect(await role('PATCH', assetPath, assetWrite, { data })).toBe(false)
+    expect(await role('POST', variantPath, createVariant, { locale: 'en', data })).toBe(false)
+  }
+  for (const locale of [undefined, 'invalid_locale', false])
+    expect(
+      await role('POST', variantPath, createVariant, { locale, data: { title: 'Title' } }),
+    ).toBe(false)
+  expect(await role('GET', localizationPath, ['model.post:read'])).toBe(false)
+  expect(await role('GET', '/models/post/documents/a?locale=en&stage=published', read)).toBe(false)
+})

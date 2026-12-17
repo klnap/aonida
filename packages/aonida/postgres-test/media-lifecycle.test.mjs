@@ -8,7 +8,7 @@ import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost } from '../src/application/instance.js'
-import { defineModel, text } from '../src/models/declarations.js'
+import { defineModel, text, media as mediaField, group } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
@@ -59,16 +59,20 @@ async function session(host, credentials) {
   return { origin, fetch, api }
 }
 
-async function library(run, transport) {
+async function library(run, transport, owners = [], contentAPI) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
       defineModel({
         name: 'asset',
         localization: 'none',
-        upload: { mimeTypes: ['image/png'] },
+        upload: {
+          mimeTypes: ['image/png'],
+          ...(transport ? { maxSizeBytes: transport.maxSizeBytes } : {}),
+        },
         fields: { title: text({ required: true }) },
       }),
+      ...owners,
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
     const orm = await MikroORM.init({
@@ -84,8 +88,15 @@ async function library(run, transport) {
     const storage = fakeStorage()
     const failures = new Set()
     const failedDeletes = new Set()
+    const listing = { keys: [], failed: false, scans: 0 }
+    const reads = new Map()
     const adapter = {
       ...storage.adapter,
+      async *listKeys() {
+        listing.scans++
+        yield* listing.keys
+        if (listing.failed) throw new Error('Listing unavailable')
+      },
       ...(transport
         ? {
             capabilities: {
@@ -96,6 +107,10 @@ async function library(run, transport) {
             directUploadContext: { projectId: 'testproject', dataset: 'testdataset' },
           }
         : {}),
+      async get(input) {
+        const stored = await storage.adapter.get(input)
+        return stored && reads.has(input.key) ? { ...stored, body: reads.get(input.key) } : stored
+      },
       async delete(key) {
         if (failedDeletes.has(key)) throw new Error('Delete unavailable')
         return storage.adapter.delete(key)
@@ -108,6 +123,7 @@ async function library(run, transport) {
     const host = await createAppHost(
       {
         models,
+        ...(contentAPI ? { contentAPI } : {}),
         database: { url, migrations: playgroundMigrations },
         providers: { storage: { default: adapter }, ...(transport ? { upload: transport } : {}) },
       },
@@ -132,6 +148,8 @@ async function library(run, transport) {
         storage,
         failures,
         failedDeletes,
+        reads,
+        listing,
       })
     } finally {
       await host.close()
@@ -433,7 +451,7 @@ function directUploads(run) {
     secret,
     maxSizeBytes: bytes.length,
   }
-  return library(async ({ host, credentials, storage }) => {
+  return library(async ({ host, credentials, storage, reads }) => {
     const { origin, fetch, api } = await session(host, credentials)
     const base = origin + '/api/admin/media/upload-intents'
     const post = async (path, data, status = 200) => {
@@ -500,6 +518,7 @@ function directUploads(run) {
             body: new Blob([data]).stream(),
           }),
         read: () => host.services.api.findById({ model: 'asset', id }),
+        overrideRead: (body) => (body ? reads.set(key, body) : reads.delete(key)),
         remove: () => storage.adapter.delete(key),
       }
     }
@@ -639,3 +658,312 @@ test(
     }),
   30000,
 )
+
+test(
+  'upload verification releases the source reader on success, rejection and interrupted reads',
+  () =>
+    library(async ({ host, sql }) => {
+      const send = (body) =>
+        host.services.media.upload({
+          model: 'asset',
+          body,
+          filename: 'source.png',
+          data: { title: 'Original' },
+        })
+      const valid = image('valid.png').stream()
+      const saved = await send(valid)
+      expect(saved.file.size).toBe(bytes.length)
+      expect.soft(valid.locked).toBe(false)
+      let cancelled = 0
+      const invalid = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(256 * 1024))
+        },
+        cancel() {
+          cancelled++
+        },
+      })
+      await expect(send(invalid)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      expect(cancelled).toBe(1)
+      expect.soft(invalid.locked).toBe(false)
+      const failure = new Error('upstream disconnected')
+      for (const size of [32, 256 * 1024]) {
+        const interrupted = new ReadableStream({
+          start(controller) {
+            const chunk = new Uint8Array(size)
+            chunk.set(bytes.subarray(0, size))
+            controller.enqueue(chunk)
+          },
+          pull() {
+            throw failure
+          },
+        })
+        await expect(send(interrupted)).rejects.toThrow('upstream disconnected')
+        expect.soft(interrupted.locked).toBe(false)
+      }
+      expect(await sql`SELECT id FROM aonida_media.media WHERE state='ready'`).toEqual([
+        { id: saved.document.id },
+      ])
+    }),
+  60000,
+)
+
+test(
+  'invalid renditions remain invisible and cleanup retries after storage recovers',
+  () =>
+    library(async ({ media, options, upload, sql, storage, failedDeletes }) => {
+      const asset = await upload('original.png', 'Original')
+      const render = (body) =>
+        media.createRendition({ ...asset, recipe, body, filename: 'preview.png' }, options)
+      for (const [data, errorReason] of [
+        [new Uint8Array(), 'emptyUpload'],
+        [Buffer.from('GIF89a'), 'mediaFormatInvalid'],
+        [bytes.subarray(0, 8), 'mediaFormatInvalid'],
+      ]) {
+        const body = new Blob([data]).stream()
+        await expect(render(body)).rejects.toMatchObject({ code: 'INVALID_OPERATION', errorReason })
+        expect.soft(body.locked).toBe(false)
+      }
+      expect(await media.renditions(asset, options)).toEqual([])
+      const staged =
+        await sql`SELECT rendition_id,object_key FROM aonida_media.media_renditions WHERE state='staged'`
+      expect(staged).toHaveLength(3)
+      const [, preview] = storage.calls.all.filter((c) => c.method === 'put')
+      const stale = staged.find((r) => r.object_key === preview.key)
+      expect(stale).toBeDefined()
+      await sql`UPDATE aonida_media.media_renditions SET created_at=now()-interval '2 hours'`
+      failedDeletes.add(preview.key)
+      expect((await media.reconcile({}, options)).issues).toContainEqual(
+        expect.objectContaining({ id: stale.rendition_id, status: 'cleanup-failed' }),
+      )
+      expect(await sql`SELECT rendition_id FROM aonida_media.media_renditions`).toEqual([
+        { rendition_id: stale.rendition_id },
+      ])
+      failedDeletes.clear()
+      expect((await media.reconcile({}, options)).issues).toEqual([])
+      expect(await storage.adapter.stat(preview.key)).toBeNull()
+      expect(await sql`SELECT state FROM aonida_media.media_renditions`).toEqual([])
+      expect(await media.stat(asset, options)).toMatchObject({ size: bytes.length })
+      const valid = await derive(media, asset, options)
+      expect(await media.renditions(asset, options)).toMatchObject([valid])
+    }),
+  60000,
+)
+
+test(
+  'finalization cancels an oversized provider stream and keeps a valid receipt retryable',
+  () =>
+    directUploads(async ({ reserve }) => {
+      const transfer = await reserve()
+      expect(await transfer.claim()).toBe(201)
+      await transfer.seed()
+      let cancelled = false
+      const oversized = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(256 * 1024))
+        },
+        cancel() {
+          cancelled = true
+        },
+      })
+      transfer.overrideRead(oversized)
+      await transfer.finish(400)
+      expect(cancelled).toBe(true)
+      expect(oversized.locked).toBe(false)
+      expect(await transfer.read()).toBeNull()
+      transfer.overrideRead()
+      const finished = await transfer.finish()
+      expect(finished.document.id).toBe(transfer.id)
+    }),
+  60000,
+)
+
+test(
+  'reconciliation distinguishes known objects from duplicate orphans and repairs recovered metadata',
+  () =>
+    library(async ({ media, options, upload, storage, sql, listing }) => {
+      const asset = await upload('original.png', 'Original')
+      const rendition = await derive(media, asset, options)
+      const [original, preview] = storage.calls.all.filter((c) => c.method === 'put')
+      const orphan = 'untracked.png'
+      await storage.adapter.put({
+        key: orphan,
+        body: image(orphan).stream(),
+        filename: orphan,
+        contentType: 'image/png',
+        maxBytes: bytes.length,
+      })
+      listing.keys = [original.key, orphan, preview.key, orphan]
+      listing.failed = true
+      const report = await media.reconcile({}, options)
+      expect(report.issues).toEqual([
+        { storage: 'local', id: orphan, status: 'orphan' },
+        { storage: 'local', id: 'local', status: 'storage-unavailable' },
+      ])
+      expect(report.cleaned).toEqual([])
+      expect(await storage.adapter.stat(orphan)).not.toBeNull()
+      expect(listing.scans).toBe(1)
+      listing.failed = false
+      await storage.adapter.delete(original.key)
+      expect((await media.reconcile({}, options)).issues).toContainEqual(
+        expect.objectContaining({ ...asset, status: 'missing' }),
+      )
+      expect(await sql`SELECT file FROM aonida_media.media WHERE id=${asset.id}`).toEqual([
+        { file: null },
+      ])
+      await storage.adapter.put({
+        ...original,
+        body: image('restored.png').stream(),
+        filename: 'restored.png',
+      })
+      const recovered = await media.reconcile({}, options)
+      expect(recovered.issues).toEqual([{ storage: 'local', id: orphan, status: 'orphan' }])
+      expect((await media.list({ models: ['asset'] }, options)).docs).toMatchObject([
+        { ...asset, filename: 'restored.png' },
+      ])
+      expect(await media.stat(rendition, options)).toMatchObject({ filename: 'preview.png' })
+      expect(await media.reconcile({}, options)).toEqual(recovered)
+    }),
+  60000,
+)
+
+test('asset usage redacts restricted paths and counts only authorized owners before pagination', () => {
+  const gallery = defineModel({
+    name: 'gallery',
+    localization: 'none',
+    access: { read: { title: { eq: 'Visible' } } },
+    fields: {
+      title: text(),
+      cover: mediaField(),
+      info: group({ fields: { internal: mediaField({ trackChanges: false }) } }),
+    },
+  })
+  const localized = defineModel({
+    name: 'localizedGallery',
+    localization: 'field',
+    access: { read: { title: { eq: 'Visible' } } },
+    fields: { title: text({ localized: true }), cover: mediaField({ localized: true }) },
+  })
+  return library(
+    async ({ host, media, options, upload }) => {
+      const asset = await upload('asset.png', 'Asset')
+      const cover = { model: asset.model, assetId: asset.id }
+      const create = (title) =>
+        host.services.api.create({
+          model: 'gallery',
+          data: { title, cover, info: { internal: cover } },
+        })
+      const visible = await create('Visible')
+      await create('Private')
+      await host.services.api.create({
+        model: 'localizedGallery',
+        locale: 'en',
+        data: { title: 'Visible', cover },
+      })
+      const all = await media.usage(asset, options)
+      expect(all.total).toBe(5)
+      expect(JSON.stringify(all.docs)).not.toContain('internal')
+      const read = (page) => host.services.media.usage({ ...asset, page, limit: 1 })
+      const first = await read(1),
+        second = await read(2)
+      for (const page of [first, second])
+        expect(page).toMatchObject({
+          total: 2,
+          working: 2,
+          documents: 1,
+          docs: [{ id: visible.id, title: 'Visible', model: 'gallery' }],
+        })
+      expect([first.docs[0].path, second.docs[0].path].sort()).toEqual([
+        'Restricted field',
+        'cover',
+      ])
+      expect((await read(3)).docs).toEqual([])
+      expect(await media.deleteMany([asset], options)).toMatchObject([
+        { status: 'blocked', reason: 'assetReferenced' },
+      ])
+      expect(await media.stat(asset, options)).not.toBeNull()
+    },
+    undefined,
+    [gallery, localized],
+  )
+}, 60000)
+
+test('public delivery requires a ready asset and approved URL without exposing storage or unrelated usage properties', () => {
+  const model = 'catalogs'
+  const cover = mediaField({
+    to: 'asset',
+    content: { public: true, media: ['id', 'url', 'width', 'height', 'alt'] },
+  })
+  const catalog = defineModel({
+    name: model,
+    localization: 'none',
+    content: { public: true },
+    fields: {
+      cover,
+      thumbnail: mediaField({ to: 'asset', content: { public: true, media: ['alt'] } }),
+    },
+  })
+  const publicUrl = 'https://images.example.test/photo.png?w=120'
+  let url = publicUrl
+  const resolved = []
+  return library(
+    async ({ host, upload, sql }) => {
+      const asset = await upload('photo.png', 'Private asset record')
+      const { api, content } = host.services
+      const usage = { model: 'asset', assetId: asset.id, alt: 'Portrait', caption: 'Not exposed' }
+      const { id } = await api.create({
+        model,
+        data: { cover: usage, thumbnail: { ...usage, alt: 'Small' } },
+      })
+      const beforeQuery = resolved.length
+      const query = (select = { cover: true, thumbnail: true }) =>
+        content.query({ operation: 'findById', model, id, select })
+      expect(await query()).toEqual({
+        cover: { id: asset.id, url: publicUrl, width: 1, height: 1, alt: 'Portrait' },
+        thumbnail: { alt: 'Small' },
+      })
+      expect(resolved.slice(beforeQuery)).toEqual([asset.id])
+      expect(await query({ cover: { url: true } })).toEqual({ cover: { url: publicUrl } })
+      await expect(query({ cover: { filename: true } })).rejects.toThrow()
+      await expect(
+        content.query({ operation: 'findById', ...asset, select: { title: true } }),
+      ).rejects.toThrow()
+      expect(await content.resolvePublicMedia(asset)).toEqual({
+        id: asset.id,
+        url: publicUrl,
+        filename: 'photo.png',
+        mimeType: 'image/png',
+        width: 1,
+        height: 1,
+        size: bytes.length,
+        duration: null,
+      })
+      for (url of [
+        undefined,
+        'https://images.example.test/photo.png?token=private',
+        'https://images.example.test/photo.png#w',
+        'https://images.example.test/photo.png?w=1&w=2',
+      ]) {
+        expect(await query()).toEqual({ cover: null, thumbnail: null })
+        expect(await content.resolvePublicMedia(asset)).toBeNull()
+      }
+      url = publicUrl
+      const calls = resolved.length
+      await sql`UPDATE aonida_media.media SET state='staged' WHERE id=${asset.id}`
+      expect(await query()).toEqual({ cover: null, thumbnail: null })
+      expect(await content.resolvePublicMedia(asset)).toBeNull()
+      expect(resolved).toHaveLength(calls)
+      await sql`UPDATE aonida_media.media SET state='ready' WHERE id=${asset.id}`
+      expect(await query({ cover: { alt: true } })).toEqual({ cover: { alt: 'Portrait' } })
+    },
+    undefined,
+    [catalog],
+    {
+      publicMediaCollections: ['asset'],
+      publicMediaUrl: (resource) => {
+        resolved.push(resource.id)
+        return url
+      },
+    },
+  )
+}, 60000)

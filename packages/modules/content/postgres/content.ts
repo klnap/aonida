@@ -416,7 +416,11 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     // Bound the root page before acquiring projected nested values.
     const candidateColumns = sql.join(values.map(({ value }, index) => sql`${value} AS ${sql.identifier(`key_${index}`)}`), sql`, `)
     const keyValues = values.map((_, index) => qualified(root.name, `key_${index}`))
-    const keys = page?.mode === 'cursor' ? sql`jsonb_build_array(${sql.join(keyValues, sql`, `)})` : emptyArray
+    // Keep SQL ordering numeric, but preserve exact cursor boundaries through the JSON driver.
+    const keys = page?.mode === 'cursor' ? sql`jsonb_build_array(${sql.join(keyValues.map((key, index) => {
+      const type = input.sort[index]?.field.dataType
+      return type === 'decimal' || type === 'bigInteger' ? sql`(${key})::text` : key
+    }), sql`, `)})` : emptyArray
     const order = values.map(({ direction }, index) => orderBy(keyValues[index]!, direction))
     const rowPosition = sql`row_number() OVER (ORDER BY ${sql.join(order, sql`, `)})`
     const displayed = input.operation === 'findOne' ? sql`count(*) OVER () = 1` : sql`${rowPosition} < ${limit}`

@@ -268,3 +268,78 @@ test('invalid computation graphs fail at configuration time', () => {
   ])
     expect(() => prepare([result(expression)])).toThrow(error)
 })
+
+test('decimal comparisons stay numeric when a sum is nested or the operands are reversed', async () => {
+  const total = { op: 'aggregate', relation: 'prices', operation: 'sum', field: 'amount' }
+  const threshold = literal('9', 'decimal')
+  const run = prepare([
+    field('prices', 'array', { fields: [field('amount', 'decimal')] }),
+    computed('over', 'boolean', binary('greaterThan', total, threshold)),
+    computed('under', 'boolean', binary('lessThan', threshold, total)),
+    computed(
+      'fallback',
+      'boolean',
+      binary(
+        'greaterThan',
+        { op: 'coalesce', values: [total, literal('0', 'decimal')] },
+        threshold,
+      ),
+    ),
+  ])
+  expect(await run({ prices: [{ amount: '2.25' }, { amount: '7.75' }] })).toMatchObject({
+    over: true,
+    under: true,
+    fallback: true,
+  })
+  expect(await run({ prices: [] })).toMatchObject({ over: null, under: null, fallback: false })
+})
+test('lookup and aggregate comparisons use the related field type without converting numeric text', async () => {
+  const lookup = (field) => ({ op: 'lookup', relation: 'quote', field })
+  const sum = { op: 'aggregate', relation: 'quotes', operation: 'sum', field: 'amount' }
+  const run = prepare(
+    [
+      field('quote', 'relationship', { relationTo: 'rates' }),
+      field('quotes', 'relationship', { relationTo: 'rates', hasMany: true }),
+      computed('over', 'boolean', binary('greaterThan', lookup('amount'), literal('9', 'decimal'))),
+      computed('textOrder', 'boolean', binary('lessThan', lookup('code'), literal('9', 'string'))),
+      computed('sumOver', 'boolean', binary('greaterThan', sum, literal('19', 'decimal'))),
+    ],
+    [{ id: 'rates', fields: [field('amount', 'decimal'), field('code', 'string')] }],
+  )
+  expect(
+    await run({ quote: 'one', quotes: ['one', 'two'] }, { resolver: { read: async () => '10' } }),
+  ).toMatchObject({ over: true, textOrder: true, sumOver: true })
+})
+test('money aggregates preserve currency and scale, ignore absent prices and reject mixed currencies', async () => {
+  const run = prepare([
+    field('rows', 'array', { fields: [field('price', 'money')] }),
+    ...['min', 'max', 'average', 'sum', 'count'].map((operation) =>
+      computed(operation, operation === 'count' ? 'number' : 'money', {
+        op: 'aggregate',
+        relation: 'rows',
+        field: 'price',
+        operation,
+      }),
+    ),
+  ])
+  const money = (amount, currency = 'EUR') => ({ amount, currency })
+  const evaluate = (...prices) => run({ rows: prices.map((price) => ({ price })) })
+  expect(await evaluate(money('10'), null, money('2.10'), money('-0.10'))).toMatchObject({
+    min: money('-0.10'),
+    max: money('10.00'),
+    average: money('4.00'),
+    sum: money('12.00'),
+    count: 3,
+  })
+  expect(await evaluate(money('10'), money('2', 'USD'))).toMatchObject({
+    min: null,
+    max: null,
+    sum: null,
+    average: null,
+    count: 2,
+  })
+  expect(await evaluate(money('0.01'), money('0.02'))).toMatchObject({
+    sum: money('0.03'),
+    average: null,
+  })
+})

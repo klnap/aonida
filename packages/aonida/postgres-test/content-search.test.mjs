@@ -1,0 +1,150 @@
+import { expect, test } from 'vite-plus/test'
+import { customScenario } from './testing/management.mjs'
+import { defineModel, text } from '../src/models/declarations.js'
+import { compileAppSchema } from '../src/application/app-services.js'
+import { preparePostgresSearch, backfillPostgresSearch } from '../src/database/postgres/index.js'
+
+const model = 'guides'
+const content = { public: true, search: true }
+const guides = defineModel({
+  name: model,
+  localization: 'document',
+  publishing: true,
+  content: { public: true },
+  search: { fields: { title: 'high', description: 'low', internal: 'high' } },
+  fields: {
+    title: text({ content: { ...content, sort: true, filter: ['equals'] } }),
+    description: text({ content }),
+    internal: text(),
+  },
+})
+function indexed(exercise) {
+  return customScenario([guides], async ({ services: { api, content, search }, sql, url }) => {
+    const locale = 'en'
+    const schema = compileAppSchema({ models: [guides] })
+    const add = async (title, description, publish = true) => {
+      const doc = await api.create({
+        model,
+        locale,
+        data: { title, description, internal: 'quasar' },
+      })
+      if (!publish) return doc
+      return api.publish({
+        model,
+        locale,
+        id: doc.id,
+        expectedVersion: doc.version,
+        includeShared: true,
+      })
+    }
+    const first = await add('Café', 'Coffee café')
+    const second = await add('Bakery', 'Coffee and cakes')
+    const draft = await add('Coffee draft', 'Unreleased', false)
+    const query = (search, extra = {}) =>
+      content.query({ operation: 'find', model, locale, search, select: { id: true }, ...extra })
+    const editor = (query, grant = {}, extra = {}) =>
+      search({
+        query,
+        stage: 'draft',
+        locale,
+        visibility: {
+          grants: [
+            { model, fields: ['title', 'description'], ids: 'all', matchIdentity: true, ...grant },
+          ],
+        },
+        ...extra,
+      })
+    await sql`CREATE EXTENSION IF NOT EXISTS pg_trgm`
+    await sql`CREATE EXTENSION IF NOT EXISTS unaccent`
+    const prepare = () => preparePostgresSearch({ url, schema })
+    const backfill = async () => {
+      const advance = () => backfillPostgresSearch({ url, schema }, 2)
+      const firstBatch = await advance()
+      expect(firstBatch).toMatchObject({ ready: false, rows: 2 })
+      await expect(query('Coffee')).rejects.toMatchObject({ code: 'SEARCH_INCOMPLETE' })
+      let total = firstBatch.rows
+      for (let i = 0; i < 12; i++) {
+        const progress = await advance()
+        total += progress.rows
+        if (progress.ready) break
+      }
+      expect(total).toBe(10)
+      expect(await advance()).toEqual({ ready: true, rows: 0 })
+    }
+    await exercise({ api, sql, first, second, draft, editor, query, prepare, backfill, locale })
+  })
+}
+test(
+  'search fails closed before preparation and backfill, then publishes only eligible matching records',
+  () =>
+    indexed(async ({ api, sql, first, second, query, prepare, backfill, locale }) => {
+      await expect(query('Coffee')).rejects.toMatchObject({ code: 'SEARCH_UNAVAILABLE' })
+      await prepare()
+      await expect(query('Coffee')).rejects.toMatchObject({ code: 'SEARCH_INCOMPLETE' })
+      await backfill()
+      expect(await query('cafe')).toMatchObject({ items: [{ id: first.id }] })
+      for (const term of ['quasar', '!!!', 'Unreleased'])
+        expect((await query(term)).items, term).toEqual([])
+      expect((await query(first.id)).items).toEqual([{ id: first.id }])
+      expect(
+        await query('Coffee', {
+          sort: 'title',
+          pagination: { mode: 'page', page: 1, limit: 1, includeTotal: true },
+        }),
+      ).toMatchObject({ items: [{ id: second.id }], pageInfo: { total: 2, hasNextPage: true } })
+      expect((await query('Coffee', { where: { title: { equals: 'Café' } } })).items).toEqual([
+        { id: first.id },
+      ])
+      const key = { model, id: first.id, locale }
+      const changed = await api.update({
+        ...key,
+        expectedVersion: first.version,
+        data: { title: 'Alpine', description: 'Mountain' },
+      })
+      expect((await query('cafe')).items).toEqual([{ id: first.id }])
+      expect((await query('Alpine')).items).toEqual([])
+      await api.publish({ ...key, expectedVersion: changed.version })
+      expect((await query('Alpine')).items).toEqual([{ id: first.id }])
+      expect((await query('cafe')).items).toEqual([])
+      await sql`UPDATE tbd_search.state SET fingerprint='outdated'`
+      await expect(query('Alpine')).rejects.toMatchObject({ code: 'SEARCH_UNAVAILABLE' })
+    }),
+  60000,
+)
+
+test(
+  'editorial search applies ID and field grants before ranking, limiting and title resolution',
+  () =>
+    indexed(async ({ api, editor, prepare, backfill, first, second, draft, locale }) => {
+      await prepare()
+      await backfill()
+      expect(await editor('Coffee', {}, { limit: 1 })).toMatchObject({
+        truncated: true,
+        results: [{ id: draft.id, title: 'Coffee draft' }],
+      })
+      expect(
+        await editor('Coffee', { ids: [second.id], fields: ['description'] }, { limit: 1 }),
+      ).toMatchObject({ truncated: false, results: [{ id: second.id, title: second.id }] })
+      expect(
+        (await editor('Coffee', { fields: ['title'] }, { stage: 'published' })).results,
+      ).toEqual([])
+      expect((await editor('quasar')).results).toEqual([])
+      expect(
+        (await editor('quasar', { fields: ['internal'], ids: [first.id] })).results,
+      ).toMatchObject([{ id: first.id, title: first.id }])
+      expect((await editor(second.id, { fields: [] })).results).toMatchObject([
+        { id: second.id, tier: 1, title: second.id },
+      ])
+      expect((await editor(second.id, { matchIdentity: false })).results).toEqual([])
+      expect((await editor('Coffee', {}, { locale: 'pl' })).results).toEqual([])
+      await api.delete({ model, id: draft.id, expectedVersion: draft.version })
+      expect((await editor('Coffee', { fields: ['title'] })).results).toEqual([])
+      expect((await editor(draft.id)).results).toEqual([])
+      const abort = new AbortController()
+      abort.abort(new Error('Stopped'))
+      await expect(editor('Coffee', {}, { signal: abort.signal, locale })).rejects.toThrow(
+        'Stopped',
+      )
+    }),
+  60000,
+)

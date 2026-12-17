@@ -150,7 +150,7 @@ export interface DocumentDatabaseOperations {
   deletePublishedLocale(input: { readonly model: string; readonly id: string; readonly locale?: string }): Promise<boolean>
   listPublishedLocales(input: DocumentReference): Promise<readonly string[]>
   insertRevision(input: { readonly id: string; readonly model: string; readonly documentId: string; readonly scope: 'document' | 'shared' | 'locale'; readonly locale?: string; readonly operation: string; readonly version: number; readonly snapshot: DocumentData; readonly createdAt: string; readonly operationId?: string }): Promise<void>
-  listRevisions(input: DocumentReference & { readonly locale?: string; readonly scope?: 'document' | 'shared' | 'locale'; readonly operationId?: string; readonly includeSnapshot?: boolean; readonly limit: number; readonly offset: number }): Promise<{ readonly docs: readonly (Omit<RevisionRecord, 'snapshot'> & { readonly snapshot?: DocumentData })[]; readonly totalDocs: number }>
+  listRevisions(input: DocumentReference & { readonly allowedLocales?: readonly string[]; readonly locale?: string; readonly scope?: 'document' | 'shared' | 'locale'; readonly operationId?: string; readonly includeSnapshot?: boolean; readonly limit: number; readonly offset: number }): Promise<{ readonly docs: readonly (Omit<RevisionRecord, 'snapshot'> & { readonly snapshot?: DocumentData })[]; readonly totalDocs: number }>
   getRevision(input: DocumentReference & { readonly revisionId: string }): Promise<RevisionRecord | null>
   deleteRevisions(input: DocumentReference): Promise<void>
   insertOperationRecord(record: StoredOperationRecord): Promise<void>

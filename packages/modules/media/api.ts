@@ -69,7 +69,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
   database?: DatabaseAdapter, contentOptions?: ContentAPIOptions, serverProcessor?: import('./processor.js').ServerMediaProcessor,
   uploadTransport?: UploadTransport) {
   const models = new Map(schema.models.map(model => [model.id, model]))
-  const storageAdapters = Object.values(storage)
+  const storageAdapters = [...new Set(Object.values(storage))]
   const storageFor = (id: string) => storageAdapters.find(adapter => adapter.id === id)
   const uploadEndpoint = () => `${uploadTransport?.endpoint.replace(/\/$/, '')}/sanity-storage/upload`
   const modelFor = (id: string) => {
@@ -246,6 +246,9 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
         actualSize += item.value.byteLength
         if (actualSize > model.upload!.maxSizeBytes) throw new OperationError('INVALID_OPERATION', 'The provider object exceeds the collection upload limit.', { errorReason: 'uploadTooLarge', params: { limit: model.upload!.maxSizeBytes } })
       }
+    } catch (error) {
+      await reader.cancel(error).catch(() => undefined)
+      throw error
     } finally { reader.releaseLock() }
     if (!sample.byteLength || actualSize !== metadata.size) throw new OperationError('INVALID_OPERATION', 'The provider object was truncated or empty.', { errorReason: 'mediaUploadCompletionInvalid' })
     const detected = sniff(sample)
@@ -800,16 +803,29 @@ async function prefix(source: ReadableStream<Uint8Array>, count: number): Promis
   const reader = source.getReader(); const chunks: Uint8Array[] = []; let size = 0
   try {
     while (size < count) { const result = await reader.read(); if (result.done) break; chunks.push(result.value); size += result.value.byteLength }
-  } catch (error) { await reader.cancel(error).catch(() => undefined); throw error }
+  } catch (error) {
+    await reader.cancel(error).catch(() => undefined)
+    reader.releaseLock()
+    throw error
+  }
   const sample = new Uint8Array(Math.min(size, count)); let offset = 0
   for (const chunk of chunks) { const n = Math.min(chunk.byteLength, sample.byteLength - offset); if (n > 0) sample.set(chunk.subarray(0, n), offset); offset += n }
   let index = 0
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (index < chunks.length) { controller.enqueue(chunks[index++]!); return }
-      const next = await reader.read(); if (next.done) controller.close(); else controller.enqueue(next.value)
+      try {
+        const next = await reader.read()
+        if (next.done) { reader.releaseLock(); controller.close() }
+        else controller.enqueue(next.value)
+      } catch (error) {
+        reader.releaseLock()
+        throw error
+      }
     },
-    async cancel(reason) { await reader.cancel(reason) },
+    async cancel(reason) {
+      try { await reader.cancel(reason) } finally { reader.releaseLock() }
+    },
   })
   return { stream, sample }
 }
