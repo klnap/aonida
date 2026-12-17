@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vite-plus/test'
 import { extractMediaFilmstrip, extractMediaWaveform } from './previews.js'
 import { exportFramedImage } from './image-processing.js'
+import { processAudioInBrowser, processVideoInBrowser } from './av-processing.js'
 
 afterEach(() => vi.unstubAllGlobals())
 const url = 'https://dashboard.example.test/audio'
@@ -116,4 +117,57 @@ test('image export rejects simultaneous decoding and frees the slot after invali
   const png = await exportFramedImage(jpeg, { aspectRatio: 1 })
   expect(png.type).toBe('image/png')
   expect([...new Uint8Array(await png.slice(0, 4).arrayBuffer())]).toEqual([137, 80, 78, 71])
+})
+
+test('browser processing preserves stereo PCM samples and rejects video conversion of audio-only input', async () => {
+  const pcm = wave(16)
+  const source = new Blob([pcm], { type: 'audio/wav' })
+  const progress = []
+  const recipe = { kind: 'audio', output: { format: 'audio/wav' } }
+  const result = await processAudioInBrowser(source, recipe, {
+    onProgress: (value) => progress.push(value),
+  })
+  const encoded = Buffer.from(await result.arrayBuffer())
+  expect(result.type).toBe('audio/wav')
+  expect(encoded.toString('ascii', 0, 4)).toBe('RIFF')
+  const start = encoded.indexOf('data')
+  expect(start).toBeGreaterThan(0)
+  expect(encoded.subarray(start + 8)).toEqual(pcm.subarray(44))
+  expect(progress.at(-1)).toBe(1)
+  await expect(
+    processVideoInBrowser(source, { kind: 'video', output: { format: 'video/mp4' } }),
+  ).rejects.toThrow(/no supported video track/)
+  await expect(
+    processAudioInBrowser(source, { ...recipe, trim: { start: 0, end: 1 } }),
+  ).rejects.toThrow(/duration/)
+})
+
+test('cancelled media never reports completion and subsequent audio conversion remains usable', async () => {
+  const recipe = { kind: 'audio', output: { format: 'audio/wav' } }
+  const source = new Blob([wave(16)])
+  const controller = new AbortController()
+  const reason = new DOMException('Editor closed', 'AbortError')
+  const progress = []
+  await expect(
+    processAudioInBrowser(source, recipe, {
+      signal: controller.signal,
+      onProgress: (fraction) => {
+        progress.push(fraction)
+        if (fraction < 1) controller.abort(reason)
+      },
+    }),
+  ).rejects.toBe(reason)
+  expect(progress).not.toContain(1)
+  for (const [process, input] of [
+    [processAudioInBrowser, recipe],
+    [processVideoInBrowser, { kind: 'video', output: { format: 'video/webm' } }],
+  ]) {
+    const report = vi.fn()
+    await expect(
+      process(source, input, { signal: controller.signal, onProgress: report }),
+    ).rejects.toBe(reason)
+    await expect(process(new Blob(), input, { onProgress: report })).rejects.toThrow(RangeError)
+    expect(report).not.toHaveBeenCalled()
+  }
+  expect((await processAudioInBrowser(source, recipe)).size).toBeGreaterThan(44)
 })
