@@ -35,7 +35,10 @@ export async function extractMediaWaveform(url: string, duration: number, bins =
   const parsed = new URL(url, globalThis.location?.href)
   if (typeof location !== 'undefined' && parsed.origin !== location.origin) throw new Error('Media preview extraction is restricted to this Dashboard origin.')
   const response = await fetch(parsed, { ...(signal ? { signal } : {}), credentials: 'same-origin' })
-  if (!response.ok || response.body === null) throw new Error('The audio preview source could not be read.')
+  if (!response.ok || response.body === null) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new Error('The audio preview source could not be read.')
+  }
   const declaredLength = Number(response.headers.get('content-length'))
   if (Number.isFinite(declaredLength) && declaredLength > 8 * 1024 * 1024) {
     await response.body.cancel()
