@@ -59,7 +59,7 @@ async function session(host, credentials) {
   return { origin, fetch, api }
 }
 
-async function library(run, transport, owners = []) {
+async function library(run, transport, owners = [], contentAPI) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
@@ -123,6 +123,7 @@ async function library(run, transport, owners = []) {
     const host = await createAppHost(
       {
         models,
+        ...(contentAPI ? { contentAPI } : {}),
         database: { url, migrations: playgroundMigrations },
         providers: { storage: { default: adapter }, ...(transport ? { upload: transport } : {}) },
       },
@@ -884,5 +885,85 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
     },
     undefined,
     [gallery, localized],
+  )
+}, 60000)
+
+test('public delivery requires a ready asset and approved URL without exposing storage or unrelated usage properties', () => {
+  const model = 'catalogs'
+  const cover = mediaField({
+    to: 'asset',
+    content: { public: true, media: ['id', 'url', 'width', 'height', 'alt'] },
+  })
+  const catalog = defineModel({
+    name: model,
+    localization: 'none',
+    content: { public: true },
+    fields: {
+      cover,
+      thumbnail: mediaField({ to: 'asset', content: { public: true, media: ['alt'] } }),
+    },
+  })
+  const publicUrl = 'https://images.example.test/photo.png?w=120'
+  let url = publicUrl
+  const resolved = []
+  return library(
+    async ({ host, upload, sql }) => {
+      const asset = await upload('photo.png', 'Private asset record')
+      const { api, content } = host.services
+      const usage = { model: 'asset', assetId: asset.id, alt: 'Portrait', caption: 'Not exposed' }
+      const { id } = await api.create({
+        model,
+        data: { cover: usage, thumbnail: { ...usage, alt: 'Small' } },
+      })
+      const beforeQuery = resolved.length
+      const query = (select = { cover: true, thumbnail: true }) =>
+        content.query({ operation: 'findById', model, id, select })
+      expect(await query()).toEqual({
+        cover: { id: asset.id, url: publicUrl, width: 1, height: 1, alt: 'Portrait' },
+        thumbnail: { alt: 'Small' },
+      })
+      expect(resolved.slice(beforeQuery)).toEqual([asset.id])
+      expect(await query({ cover: { url: true } })).toEqual({ cover: { url: publicUrl } })
+      await expect(query({ cover: { filename: true } })).rejects.toThrow()
+      await expect(
+        content.query({ operation: 'findById', ...asset, select: { title: true } }),
+      ).rejects.toThrow()
+      expect(await content.resolvePublicMedia(asset)).toEqual({
+        id: asset.id,
+        url: publicUrl,
+        filename: 'photo.png',
+        mimeType: 'image/png',
+        width: 1,
+        height: 1,
+        size: bytes.length,
+        duration: null,
+      })
+      for (url of [
+        undefined,
+        'https://images.example.test/photo.png?token=private',
+        'https://images.example.test/photo.png#w',
+        'https://images.example.test/photo.png?w=1&w=2',
+      ]) {
+        expect(await query()).toEqual({ cover: null, thumbnail: null })
+        expect(await content.resolvePublicMedia(asset)).toBeNull()
+      }
+      url = publicUrl
+      const calls = resolved.length
+      await sql`UPDATE aonida_media.media SET state='staged' WHERE id=${asset.id}`
+      expect(await query()).toEqual({ cover: null, thumbnail: null })
+      expect(await content.resolvePublicMedia(asset)).toBeNull()
+      expect(resolved).toHaveLength(calls)
+      await sql`UPDATE aonida_media.media SET state='ready' WHERE id=${asset.id}`
+      expect(await query({ cover: { alt: true } })).toEqual({ cover: { alt: 'Portrait' } })
+    },
+    undefined,
+    [catalog],
+    {
+      publicMediaCollections: ['asset'],
+      publicMediaUrl: (resource) => {
+        resolved.push(resource.id)
+        return url
+      },
+    },
   )
 }, 60000)
