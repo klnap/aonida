@@ -21,7 +21,7 @@ export async function scenario(
   delivery,
   comments,
   providers,
-  models = [Categories],
+  { models = [Categories], translationDrift } = {},
 ) {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
@@ -41,6 +41,7 @@ export async function scenario(
       {
         models,
         modules,
+        ...(translationDrift ? { translationDrift } : {}),
         ...(delivery ? { delivery } : {}),
         ...(providers ? { providers } : {}),
         database: { url, migrations: playgroundMigrations },
@@ -137,6 +138,6 @@ export async function scenario(
   })
 }
 
-export function customScenario(models, exercise, modules = []) {
-  return scenario(exercise, modules, undefined, undefined, undefined, models)
+export function customScenario(models, exercise, modules = [], translationDrift) {
+  return scenario(exercise, modules, undefined, undefined, undefined, { models, translationDrift })
 }
