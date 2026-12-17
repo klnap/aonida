@@ -219,8 +219,8 @@ function tabularToTransfer(model: CompiledModel, rows: readonly Readonly<Record<
     const previous = grouped.get(id)
     if (!previous) { grouped.set(id, document); continue }
     const locale = Object.keys(document.locales ?? {})[0]!
-    if (previous.locales?.[locale]) throw new TypeError(`Duplicate document ID and locale at input row ${index + 2}.`)
-    if (model.localization === 'field' && JSON.stringify(previous.shared ?? {}) !== JSON.stringify(document.shared ?? {})) throw new TypeError(`Shared values disagree across locale rows for document "${id}".`)
+    if (previous.locales?.[locale]) throw new OperationError('INVALID_OPERATION', `Duplicate document ID and locale at input row ${index + 2}.`)
+    if (model.localization === 'field' && JSON.stringify(previous.shared ?? {}) !== JSON.stringify(document.shared ?? {})) throw new OperationError('INVALID_OPERATION', `Shared values disagree across locale rows at input row ${index + 2}.`)
     grouped.set(id, { ...previous, locales: { ...(previous.locales ?? {}), ...document.locales } })
   }
   return { format: 'aonida-content', version: 1, documents: [...grouped.values()] }
@@ -895,7 +895,11 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
         if (!current) {
           const firstData = model.localization === 'none' ? item.data ?? {} : { ...shared, ...(selectedLocales[0]?.[1] ?? {}) }
           const document = await tx.create({ model: item.model, ...(item.id ? { id: item.id } : {}), ...(locale ? { locale } : {}), data: firstData, mode: 'draft', ...(options.context ? { context: options.context } : {}) })
-          for (const [nextLocale, nextData] of selectedLocales.slice(1)) await tx.createLocale({ model: item.model, id: document.id, locale: nextLocale, data: nextData, ...(document.version === undefined ? {} : { expectedVersion: document.version }), ...(options.context ? { context: options.context } : {}) })
+          let version = document.version
+          for (const [nextLocale, nextData] of selectedLocales.slice(1)) {
+            const saved = await tx.createLocale({ model: item.model, id: document.id, locale: nextLocale, data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), ...(options.context ? { context: options.context } : {}) })
+            version = saved.version
+          }
           transactionCallbackCompleted = true
           return { id: document.id, outcome: 'created' as const }
         }
@@ -909,7 +913,10 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
           if (variant) {
             const saved = await tx.update({ model: item.model, id: current.id, ...(nextLocale ? { locale: nextLocale, scope: 'localized' as const } : {}), data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), mode: 'draft', ...(options.context ? { context: options.context } : {}) })
             version = saved.version
-          } else await tx.createLocale({ model: item.model, id: current.id, locale: nextLocale, data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), ...(options.context ? { context: options.context } : {}) })
+          } else {
+            const saved = await tx.createLocale({ model: item.model, id: current.id, locale: nextLocale, data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), ...(options.context ? { context: options.context } : {}) })
+            version = saved.version
+          }
         }
         transactionCallbackCompleted = true
         return { id: current.id, outcome: 'updated' as const }
