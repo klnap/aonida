@@ -1,0 +1,189 @@
+import { expect, test } from 'vite-plus/test'
+import { scenario } from './testing/management.mjs'
+
+const future = (minutes) => new Date(Date.now() + minutes * 60000).toISOString()
+const model = 'categories'
+const locale = 'en'
+
+function publication(name, exercise) {
+  test(
+    name,
+    () =>
+      scenario(async ({ services: { api, publicationSchedules: schedules, jobs }, owner, sql }) => {
+        const draft = await api.create({ model, locale, data: { name: 'Reviewed' } })
+        const key = { model, locale, id: draft.id }
+        const live = () => api.findById({ ...key, stage: 'published' })
+        async function review(action = 'publish', expectedVersion = draft.version) {
+          const includeShared = action === 'publish'
+          const { token } = await api.previewImpact({
+            ...key,
+            operation: action,
+            ...(includeShared ? { includeShared } : {}),
+          })
+          return {
+            model,
+            documentId: draft.id,
+            action,
+            includeShared,
+            expectedVersion,
+            locales: [locale],
+            startsAt: future(5),
+            timeZone: 'Europe/Warsaw',
+            impactTokens: [{ locale, token }],
+          }
+        }
+        // Move both persisted clocks together so the real worker can claim just this phase.
+        async function run(record, phase = 'start') {
+          if (phase === 'end' || phase === 'expired') {
+            await sql`UPDATE aonida_publication.cms_publication_schedule SET starts_at=now()-interval '2 minutes', ends_at=now()-interval '1 minute' WHERE id=${record.id}::uuid`
+          } else {
+            await sql`UPDATE aonida_publication.cms_publication_schedule SET starts_at=now()-interval '1 minute' WHERE id=${record.id}::uuid`
+          }
+          const execution = phase === 'end' ? record.endExecutionId : record.startExecutionId
+          await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now()-interval '1 minute' WHERE id=${execution}::uuid`
+          await jobs.processBatch({ limit: 10 })
+          return schedules.get(record.id)
+        }
+        await exercise({
+          api,
+          schedules,
+          owner: owner.id,
+          draft,
+          key,
+          live,
+          review,
+          run,
+          jobs,
+          sql,
+        })
+      }),
+    30000,
+  )
+}
+
+publication(
+  'a rescheduled window only withdraws its published snapshot at the replacement end',
+  async ({ schedules, owner, review, run, live, jobs }) => {
+    const pending = await schedules.create({ ...(await review()), endsAt: future(10) }, owner)
+    const active = await run(pending)
+    expect(active).toMatchObject({ status: 'active', lastPhase: 'publish' })
+    expect(await live()).toMatchObject({ name: 'Reviewed' })
+    await expect(schedules.cancel(active.id, active.version, owner)).rejects.toMatchObject({
+      code: 'CONCURRENCY_CONFLICT',
+    })
+    await expect(
+      schedules.update(active.id, { expectedVersion: active.version, startsAt: future(3) }, owner),
+    ).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    const moved = await schedules.update(
+      active.id,
+      { expectedVersion: active.version, endsAt: future(20) },
+      owner,
+    )
+    expect(moved.generation).toBe(2)
+    expect(moved.endExecutionId).not.toBe(active.endExecutionId)
+    expect((await jobs.get(active.endExecutionId)).status).toBe('cancelled')
+    expect(await run(moved, 'end')).toMatchObject({
+      status: 'completed',
+      result: { outcome: 'unpublished' },
+    })
+    expect(await live()).toBeNull()
+  },
+)
+
+publication(
+  'a wholly missed window expires without making the draft visible',
+  async ({ schedules, owner, review, run, live }) => {
+    const pending = await schedules.create({ ...(await review()), endsAt: future(10) }, owner)
+    expect(await run(pending, 'expired')).toMatchObject({
+      status: 'expired',
+      failure: { code: 'WINDOW_ELAPSED' },
+    })
+    expect(await run(pending, 'end')).toMatchObject({ status: 'expired' })
+    expect(await live()).toBeNull()
+  },
+)
+
+publication(
+  'a newer draft invalidates the reviewed version and cannot be published by retry',
+  async ({ api, schedules, owner, review, run, live, key, draft }) => {
+    const pending = await schedules.create(await review(), owner)
+    await api.update({ ...key, expectedVersion: draft.version, data: { name: 'Unreviewed' } })
+    const conflict = await run(pending)
+    expect(conflict).toMatchObject({
+      status: 'conflict',
+      failure: { code: 'PUBLICATION_CONTENT_CHANGED' },
+    })
+    await expect(schedules.retry(conflict.id, conflict.version, owner)).rejects.toMatchObject({
+      code: 'INVALID_OPERATION',
+    })
+    expect(await live()).toBeNull()
+    expect(await api.findById(key)).toMatchObject({ name: 'Unreviewed' })
+  },
+)
+
+publication(
+  'standalone withdrawal cannot acquire a second withdrawal through an edit',
+  async ({ api, schedules, owner, review, run, live, key, draft }) => {
+    const published = await api.publish({
+      ...key,
+      expectedVersion: draft.version,
+      includeShared: true,
+    })
+    const pending = await schedules.create(await review('unpublish', published.version), owner)
+    await expect(
+      schedules.update(pending.id, { expectedVersion: pending.version, endsAt: future(10) }, owner),
+    ).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect(await schedules.get(pending.id)).toEqual(pending)
+    expect(await run(pending)).toMatchObject({
+      status: 'completed',
+      result: { outcome: 'unpublished' },
+    })
+    expect(await live()).toBeNull()
+  },
+)
+
+publication(
+  'invalid planning inputs leave neither a scheduled action nor queued jobs',
+  async ({ schedules, owner, review, sql }) => {
+    const input = await review()
+    for (const [changes, code] of [
+      [{ locales: ['en', 'EN'] }, 'INVALID_LOCALIZATION'],
+      [{ locales: ['pl'] }, 'INVALID_LOCALIZATION'],
+      [{ expectedVersion: 0 }, 'CONCURRENCY_CONFLICT'],
+      [{ expectedVersion: input.expectedVersion + 1 }, 'CONCURRENCY_CONFLICT'],
+      [{ timeZone: 'Unknown/Zone' }, 'INVALID_OPERATION'],
+      [{ startsAt: '2026-02-31T12:00:00.000Z' }, 'INVALID_OPERATION'],
+      [{ endsAt: input.startsAt }, 'INVALID_OPERATION'],
+      [{ impactTokens: [] }, 'INVALID_OPERATION'],
+      [{ impactTokens: [{ locale, token: 'stale' }] }, 'IMPACT_CHANGED'],
+    ])
+      await expect(schedules.create({ ...input, ...changes }, owner)).rejects.toMatchObject({
+        code,
+      })
+    expect(await schedules.list({ documentId: input.documentId })).toEqual([])
+    expect(
+      await sql`SELECT id FROM aonida_jobs.cms_job_execution WHERE job_name='cms.publication.execute'`,
+    ).toEqual([])
+  },
+)
+
+publication(
+  'a later editorial publication survives the end of an older window',
+  async ({ schedules, owner, review, run, api, key, live }) => {
+    const pending = await schedules.create({ ...(await review()), endsAt: future(10) }, owner)
+    const active = await run(pending)
+    expect(active.status).toBe('active')
+    const current = await api.findById(key)
+    const changed = await api.update({
+      ...key,
+      expectedVersion: current.version,
+      data: { name: 'Replacement' },
+    })
+    await api.publish({ ...key, expectedVersion: changed.version, includeShared: true })
+    expect(await run(active, 'end')).toMatchObject({
+      status: 'conflict',
+      failure: { code: 'PUBLICATION_INTENT_CHANGED' },
+    })
+    expect(await live()).toMatchObject({ name: 'Replacement' })
+  },
+)
