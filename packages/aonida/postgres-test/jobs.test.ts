@@ -417,6 +417,41 @@ describe('PostgreSQL jobs', () => {
     })
   })
 
+  test('paused schedules retain validated edits and resume once with the latest payload', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const seen: string[] = []
+      const job = defineJob({
+        name: 'test.calendar', input: z.object({ label: z.string().trim().min(1) }),
+        async run({ input }) { seen.push(input.label); return null },
+      })
+      const runtime = await createAppServices({ models: [], modules: [{ name: 'scheduleTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
+      const jobs = runtime.jobs
+      try {
+        const { id } = await jobs.createSchedule({ name: job.name, input: { label: 'first' }, everyMs: 60000 })
+        expect(await jobs.setScheduleActive(id, false)).toBe(true)
+        const cron = `0 9 1 ${(new Date().getUTCMonth() + 6) % 12 + 1} *`
+        expect(await jobs.updateSchedule(id, { cron, timeZone: 'Europe/Warsaw', input: { label: ' new ' } })).toBe(true)
+        const paused = await jobs.listSchedules()
+        expect(paused).toMatchObject([{ id, active: false, recurrence: { kind: 'calendar', cron } }])
+        await expect(jobs.updateSchedule(id, { input: { label: ' ' }, everyMs: 2000 })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+        await expect(jobs.updateSchedule(id, { timeZone: 'Unknown/Zone' })).rejects.toThrow(RangeError)
+        expect(await jobs.listSchedules()).toEqual(paused)
+        await sql.unsafe("UPDATE aonida_jobs.cms_job_schedule SET next_run_at = clock_timestamp() - interval '3 days' WHERE id = $1", [id])
+        expect(await jobs.processBatch()).toMatchObject({ schedules: 0, claimed: 0 })
+        expect(await jobs.setScheduleActive(id, true)).toBe(true)
+        expect(await jobs.processBatch()).toMatchObject({ schedules: 1, completed: 1 })
+        expect(await jobs.processBatch()).toMatchObject({ schedules: 0, claimed: 0 })
+        expect(seen).toEqual(['new'])
+        expect(await jobs.cancelSchedule(id)).toBe(true)
+        expect(await jobs.updateSchedule(id, { everyMs: 2000 })).toBe(false)
+        expect(await jobs.cancelSchedule(id)).toBe(false)
+        expect(await jobs.listSchedules()).toEqual([])
+        expect(await jobs.list({ status: 'succeeded' })).toMatchObject([{ name: job.name, attempts: 1 }])
+      } finally { await runtime.close() }
+    })
+  })
+
   test('project scheduling time zone is validated, persisted, and only defaults new schedules', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
