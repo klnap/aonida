@@ -62,6 +62,10 @@ export class FieldRegistry {
     const definition = this.#types.get(field.type)
     if (!definition) unknownDeclaration('UNKNOWN_FIELD_TYPE', `Unknown field type "${field.type}" at ${path}.${field.name}.`, `${path}.${field.name}.type`, field.type, this.#types.keys())
     validateFieldConfiguration(field, definition, path)
+    if (field.admin?.translate === true && !['text', 'textarea', 'richText'].includes(field.type) &&
+        (this.#owners.get(field.type) === 'core' || definition.dataType !== 'string')) {
+      fail('INVALID_FIELD', `Translation opt-in at "${path}.${field.name}" requires text or a custom string field.`)
+    }
     if ('rules' in field && field.rules !== undefined && (!field.rules || typeof field.rules.safeParse !== 'function')) {
       fail('INVALID_FIELD', `Rules for "${path}.${field.name}" must be a Zod schema.`)
     }
@@ -672,13 +676,13 @@ function validateTableColumnDefault(column: Field, path: string): void {
 
 function validateFieldAdmin(value: Field['admin'], fieldType: string, path: string): void {
   if (!isObject(value)) fail('INVALID_FIELD', `Admin presentation metadata at "${path}" must be an object.`)
-  for (const key of Object.keys(value)) if (!['order', 'section', 'condition', 'conditionDescription', 'currency', 'readOnly', 'hidden'].includes(key)) {
+  for (const key of Object.keys(value)) if (!['order', 'section', 'condition', 'conditionDescription', 'currency', 'readOnly', 'hidden', 'translate'].includes(key)) {
     fail('INVALID_FIELD', `Admin presentation option "${key}" is not supported at "${path}".`)
   }
   if (value.currency !== undefined && (fieldType !== 'number' || typeof value.currency !== 'string' || !/^[A-Za-z]{3}$/.test(value.currency))) {
     fail('INVALID_FIELD', `Admin currency at "${path}.currency" requires a number field and a three-letter currency code.`)
   }
-  for (const key of ['readOnly', 'hidden'] as const) if (value[key] !== undefined && typeof value[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${key}" must be a boolean.`)
+  for (const key of ['readOnly', 'hidden', 'translate'] as const) if (value[key] !== undefined && typeof value[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${key}" must be a boolean.`)
   if (value.order !== undefined && (typeof value.order !== 'number' || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000)) {
     fail('INVALID_FIELD', `Admin presentation order at "${path}.order" must be an integer from -10000 to 10000.`)
   }

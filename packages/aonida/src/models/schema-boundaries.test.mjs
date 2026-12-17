@@ -212,3 +212,16 @@ test('invalid API exposure and provider selections cannot reach database initial
   }
   expect(opened).toBe(0)
 })
+
+test('translation exclusions are boolean and explicit scalar opt-in cannot send built-in non-text data', () => {
+  const field = (type, translate) => ({ type, name: 'caption', admin: { translate } })
+  const schema = (type, translate) =>
+    compile(
+      { fields: [{ type: 'ticker', dataType: 'string', referenceFree: true }] },
+      { ...story, localization: 'document', fields: [field(type, translate)] },
+    )
+  expect(schema('ticker', true).models[0].fields[0].admin.translate).toBe(true)
+  expect(schema('text', false).models[0].fields[0].admin.translate).toBe(false)
+  for (const value of [1, 'false', null]) fails(() => schema('text', value))
+  fails(() => schema('number', true))
+})
