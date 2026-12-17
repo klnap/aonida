@@ -380,9 +380,7 @@ async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, fi
       if (input.matchField) {
         await input.authorization.assertFields({ model: model.id, fields: [input.matchField], ...(locale ? { locale } : {}), operation: 'read' })
       }
-      const identityKey = `${input.matchField ?? 'id'}\0${input.matchField ? JSON.stringify(match) : item.id ?? `row:${index}`}`
-      if (identities.has(identityKey)) throw new TypeError('Duplicate document identity or matching value in this transfer file.')
-      identities.add(identityKey)
+      assertDistinctIdentity(identities, item, match)
       let existing = item.id ? await api.findById({ model: model.id, id: item.id, ...(locale ? { locale } : {}), stage: 'draft', ...(context ? { context } : {}) }) : null
       if (item.id && model.localization !== 'none' && !existing) {
         const translations = await api.getTranslations({ model: model.id, id: item.id, stage: 'draft', ...(context ? { context } : {}) })
@@ -904,9 +902,7 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
       }
       if (Object.keys(shared).length) await options.authorization.assertFields({ model: item.model, fields: Object.keys(shared), values: shared, ...(locale ? { locale } : {}), operation: 'write' })
       const match = options.match ? matchValue(model, item, matchingData, options.match.field) : undefined
-      const duplicateKey = `${item.model}\0${options.match ? `${options.match.field}:${JSON.stringify(match)}` : item.id ?? `row:${index}`}`
-      if (seen.has(duplicateKey)) throw new Error('Duplicate matching identity in transfer input.')
-      seen.add(duplicateKey)
+      assertDistinctIdentity(seen, item, match)
       if (options.match) {
         await options.authorization.assertModel({ model: item.model, ...(locale ? { locale } : {}), operation: 'read' })
         await options.authorization.assertFields({ model: item.model, fields: [options.match.field], ...(locale ? { locale } : {}), operation: 'read' })
@@ -1017,6 +1013,14 @@ export function exportContent(model: CompiledModel, documents: readonly LocalDoc
   return { format: 'aonida-content', version: 1, documents: [...grouped].map(([id, entry]) => model.localization === 'none'
     ? { model: model.id, id, state: options.state ?? 'draft', data: entry.locales[''] ?? {} }
     : { model: model.id, id, state: options.state ?? 'draft', ...(model.localization === 'field' ? { shared: entry.shared } : {}), ...(Object.keys(entry.locales).length ? { locales: entry.locales } : {}) }) }
+}
+
+function assertDistinctIdentity(seen: Set<string>, item: ImportExportDocument, match: JsonValue | undefined): void {
+  const keys: string[] = []
+  if (item.id) keys.push(JSON.stringify([item.model, 'id', item.id]))
+  if (match !== undefined) keys.push(JSON.stringify([item.model, 'match', match]))
+  if (keys.some(key => seen.has(key))) throw new TypeError('Duplicate document identity or matching value in this transfer file.')
+  for (const key of keys) seen.add(key)
 }
 
 function matchValue(model: CompiledModel, item: ImportExportDocument, data: Readonly<Record<string, JsonValue>>, path: string): JsonValue {
