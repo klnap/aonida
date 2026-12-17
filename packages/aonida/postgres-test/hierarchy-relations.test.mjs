@@ -282,3 +282,64 @@ tree(
     expect((await read()).nodes).toEqual(before.nodes)
   },
 )
+
+for (const mode of ['global', 'per-locale']) {
+  tree(
+    `switching to ${mode} returns the same active nodes as a fresh read and retains trashed placements`,
+    async ({ api, client, root }) => {
+      const locale = 'en'
+      const hidden = await api.create({ model, locale, parentId: root, data: { title: 'Removed' } })
+      const key = { model, id: hidden.id }
+      await api.delete({ ...key, expectedVersion: hidden.version })
+      const read = () => client.hierarchy(model, { locale })
+      const initial = await read()
+      const change = async (mode, expectedVersion) =>
+        client.setHierarchyMode(model, { mode, locale, expectedVersion })
+      const result = await change(mode, initial.version)
+      expect(result.nodes.map((n) => n.id)).not.toContain(hidden.id)
+      expect(result).toEqual(await read())
+      expect(result.version).toBe(initial.version + Number(mode !== initial.mode))
+      const {
+        entries: [receipt],
+      } = await api.listTrash({ model, query: hidden.id })
+      const impact = await api.previewImpact({ ...key, operation: 'restore' })
+      await api.restoreTrash({
+        ...key,
+        expectedVersion: receipt.version,
+        trashedAt: receipt.trashedAt,
+        impactToken: impact.token,
+      })
+      expect((await read()).nodes.find((n) => n.id === hidden.id)).toMatchObject({ parentId: root })
+    },
+  )
+}
+
+tree(
+  'a concurrent locale split and placement change commit exactly one version',
+  async ({ client, root, other }) => {
+    const locale = 'en'
+    const read = () => client.hierarchy(model, { locale })
+    const initial = await read()
+    const expectedVersion = initial.version
+    const placements = initial.nodes.map(({ id, parentId, rank }) => ({
+      id,
+      parentId: id === other ? root : parentId,
+      rank: id === other ? 10 : rank,
+    }))
+    const results = await Promise.allSettled([
+      client.setHierarchyMode(model, { mode: 'per-locale', locale, expectedVersion }),
+      client.saveHierarchy(model, { locale, expectedVersion, placements }),
+    ])
+    expect(results.filter((r) => r.status === 'rejected')).toMatchObject([
+      { reason: { status: 409 } },
+    ])
+    const current = await read()
+    expect(current.version).toBe(expectedVersion + 1)
+    const split = results[0].status === 'fulfilled'
+    expect(current.mode).toBe(split ? 'per-locale' : 'global')
+    for (const language of ['en', 'pl']) {
+      const snapshot = await client.hierarchy(model, { locale: language })
+      expect(snapshot.nodes.find((n) => n.id === other).parentId).toBe(split ? null : root)
+    }
+  },
+)
