@@ -289,10 +289,8 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
           if (children.length) throw hierarchyConflict('Move or remove child placements before discarding this unpublished hierarchy node.', [input.id, ...children.map(node => node.id)])
           await tx.execute(sql`DELETE FROM aonida_hierarchy.cms_hierarchy_nodes WHERE model = ${input.model} AND locale = ${scope.locale} AND stage = 'draft' AND document_id = ${input.id}`)
         } else {
-          const placements = orderedPlacements(draft.map(node => node.id === input.id
-            ? { id: node.id, parentId: publishedNode.parentId, rank: publishedNode.rank }
-            : { id: node.id, parentId: node.parentId, rank: node.rank }))
-          await persistPlacements(tx, getModel(input.model).document.name, input.model, scope.locale, placements, draft)
+          const restored = draft.map(node => node.id === input.id ? publishedNode : node)
+          await persistPlacements(tx, getModel(input.model).document.name, input.model, scope.locale, orderedPlacements(restored), restored)
         }
         await tx.execute(sql`UPDATE aonida_hierarchy.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
       })
