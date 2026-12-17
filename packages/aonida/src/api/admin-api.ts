@@ -3163,7 +3163,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const model = requireModel(models, context.req.param('model'))
       if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
       const query = getStrictQuery(context.req.url, model)
-      const locale = model.localization === 'none' ? undefined : await resolveLocale(model, query.locale, runtime)
+      const locale = model.localization !== 'none' ? await resolveLocale(model, query.locale, runtime) : undefined
       const stage = resolveStage(model, query.stage)
       const reader = partialReader(model.id)
       if (reader && (query.q.trim() && (!model.titleField || !reader.queryable(model.titleField)) ||

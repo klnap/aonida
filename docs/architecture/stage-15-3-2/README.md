@@ -195,3 +195,18 @@ HTML media rendering now reuses the already validated poster instead of resolvin
 ### Remaining gaps
 
 The largest net gains include Dashboard logic (+267), API routes (+227), Content (+190), Localization (+59), Taxonomy (+37), Content Transfer (+33), Media (+25) and Auth (+20). The admin API still has 623 uncovered lines, Local API 214, authentication 130, Dashboard client 94 and Media API 48. Follow-up probes identified session revocation on rejected status changes, stale navigation after permission changes, missing saved-view warnings and duplicated query recovery slots. These remain outside this measurement.
+
+### Collection query coverage integrity
+
+The measurements at 1fdf2ef and 9325551 are invalid. The collection query guard in
+`admin-api.ts` had implicit else counts of −2 and −3. Node 26.13.1 reproduces the
+range error without workers, transforms or source maps. In an async function,
+`plain ? undefined : await resolve()` extended the second arm's V8 range through
+the next guard. With four plain denials and one localized success, V8 reported
+one guard entry and four returns. The Istanbul converter subtracts the latter
+from the former. Adding localized requests alone hid the negative count.
+
+Keep the awaited arm first. The same four management security tests exercised
+14 plain and seven localized queries. The guard changed from seven entries
+and [5, 2] to 21 entries and [5, 16], matching the 16 continuations. Both arms
+remain measured. This diagnostic is separate from integrated qualification.
