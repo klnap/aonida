@@ -144,6 +144,7 @@ export function compileAccessUserFields(fields: readonly Field[], fieldTypes: Fi
     assertProfileFieldStorage(field, blocks, new Set())
   }
   const compiled = fields.map(field => compileField(field, modelId, '', false, 'none', fieldTypes, blocks, new Set(), new Set()))
+  validateFieldDefaults(compiled, modelId)
   validateFieldConditions(compiled, compiled, modelId)
   return compiled
 }
