@@ -138,3 +138,60 @@ The measured implementation is `29da5b1`. The comparison covers the same 667 fil
 ### Remaining gaps
 
 The inventory still includes 843 unhit lines in the admin API, 244 in the Local API, 163 in the Dashboard client and 49 in the Media API. Further work includes filtered management lists, hierarchy relationships, provider failures and stateful editing. Separate critical and core targets remain open. The browser test used existing starter assets and does not qualify every Dashboard build.
+
+## Management and lifecycle after PR #18
+
+At `0ee76b1`, the source suite passed 1,058 tests across 207 files with disposable PostgreSQL and Redis. The [domain counts](coverage-management.tsv) and both coverage reports use the same unedited V8 output. The comparison uses the accepted PR #18 measurement at `29da5b1`. Its production sources match integrated `41b63d6`. The same 667 files, classifications, thresholds and instrumentation apply.
+
+| Measure | PR #18 | Management | Net hits |
+| --- | ---: | ---: | ---: |
+| global lines | 21,582/45,513 (47.42%) | 22,448/45,543 (49.29%) | +866 |
+| global statements | 26,195/59,889 (43.74%) | 27,379/59,922 (45.69%) | +1,184 |
+| global functions | 5,444/13,769 (39.54%) | 5,692/13,772 (41.33%) | +248 |
+| global branches | 26,818/64,371 (41.66%) | 28,158/64,414 (43.71%) | +1,340 |
+| behavior lines | 21,580/45,484 (47.45%) | 22,446/45,514 (49.32%) | +866 |
+| core-or-unclassified lines | 15,021/22,402 (67.05%) | 15,388/22,423 (68.63%) | +367 |
+| dashboard-logic lines | 1,907/3,089 (61.74%) | 2,174/3,098 (70.17%) | +267 |
+| dashboard-included lines | 2,004/16,876 (11.87%) | 2,271/16,885 (13.45%) | +267 |
+| adapter lines | 2,905/3,927 (73.98%) | 3,132/3,927 (79.76%) | +227 |
+
+| Counter | Matched gain | Matched loss | New hit / missed | Removed hit / missed |
+| --- | ---: | ---: | ---: | ---: |
+| lines | 815 | 0 | 82 / 10 | 31 / 31 |
+| statements | 1,113 | 0 | 125 / 13 | 54 / 51 |
+| functions | 235 | 0 | 26 / 0 | 13 / 10 |
+| branches | 1,249 | 0 | 151 / 32 | 60 / 80 |
+
+Source alignment compares matching locations independently of the net change. The change report counted 82 of 92 changed executable lines as hit. The remaining ten are in browser image processing. Chromium exercised that code separately. The combined core-or-unclassified bucket does not measure critical or core coverage separately.
+
+Frozen installation, dependency checks and the offline gate passed (782 tests). A separate run against rebuilt packages at `710ee5c` passed 29 PostgreSQL tests across seven files. Technical review covered the diff, negative cases, persisted results and focused mutation failures. This carries no independent human or external security approval.
+
+### Defects reproduced and corrected
+
+- Nested generated amounts were materialized under a duplicated group path. Stored generated values also failed publication, recovery and reference analysis. Internal validation now accepts generated values at those boundaries. Create and update still reject supplied values. Shared and translated revision recovery, discard, published snapshots and retained reference warnings use real PostgreSQL.
+- Translation exclusions stopped at the model registry or failed inside nested rows. The provider now receives only eligible text. Placeholder substitution preserves literal replacement sequences. Dashboard bootstrap accepts boolean translation metadata and rejects malformed policies.
+- Editing a standalone unpublication could enqueue a second withdrawal. Adding an end to a publication now checks withdrawal authority for the owner. The rollback test reaches the PostgreSQL trigger and checks the mapped database failure. A separate denied retry leaves the failed execution intact.
+- Discarding a hierarchy edit left draft metadata behind and kept the document marked modified. Recovery now restores the published node before rebuilding descendant paths.
+- The Dashboard accepted successful access updates for another identity. Mismatched user, team and role receipts now leave the outcome unknown. Query recovery no longer overwrites a still-current workspace in an unreadable format.
+
+### Additional behavior
+
+- Management filters before pagination, rejects unauthorized projections after role changes, protects the default locale and keeps existing translations editable after policy rollback. Media tests cover raw upload validation, stale metadata and file preservation after rejected deletion.
+- Publication windows exercise late starts, replacement end jobs, editorial overrides, stale review, retry after restored access and independent withdrawal. Taxonomy covers direct and subtree lookups by source locale and stage, divergent tree merges and retained trashed placements.
+- History comparisons cover field scopes, row identities, relationship moves, block type changes, Rich Text runs and bounded values. Dashboard tests exercise persisted preferences, extension collisions, sign-in isolation and recovery. Preset tests cover version conflicts, group deletion, duplication and byte limits.
+- Twelve targeted mutations were detected in isolated source copies. They removed change tracking, stale draft protection, schema protection, team identity validation, translation metadata support or preset version advancement. The other six changed the final CSV row count, daylight-saving fold, poster selection, nested generated input guard, group merge or conditional SQL update. The separate [Chromium runner](../../quality-gates.md) drove two real IndexedDB writers, preserved an unknown record format and verified editor recovery after reload with account, document, schema and locale isolation. It used the rebuilt modules and did not contribute to coverage.
+- Two mounted Dashboard writers could erase each other's recent documents, outline state and favorites. Updates now read the latest saved preferences and keep unsaved changes in memory when storage fails. Separate mounted React checks in Chromium 160.0.8195.19 reproduced both losses and verified recovery after two rejected writes. These checks cover sequential writes in one browser context. Concurrent cross-tab transactions remain unverified.
+- Mixed invalid role and membership changes leave all users unchanged. Direct replacement retains inherited permissions. The same signed-in manager gains and loses delegation with changing grants. Document hooks compose replacements before validation. Rejected updates leave revisions and published data intact. A failed removal rolls back trash and both queued jobs, then a retry commits both jobs once.
+- CSV without a trailing line break could exceed the record limit by one. Sparse worksheets could pass inspection with a missing middle header. The parser now counts terminated and unterminated records consistently and checks all worksheet header positions.
+
+### Cross-feature checks
+
+The mixed-group regression reproduced disappearing translations, a generated value in exported JSON and lost shared children on re-import. JSON and XLSX now preserve both locales and shared data. The importing application regenerates derived values and rejects unknown or generated children before writing any rows. A separate PostgreSQL test interleaves a committed scope update between the redirect read and conditional write. The original two-request race may instead hit the earlier version check.
+
+Chromium also reproduced an image crop taken from the opposite side when mirrored, plus transparent output at the bottom right corner. The [browser image runner](../../quality-gates.md) checks RGBA values after orientation, crop, mirror, contain and cover, and verifies mid-operation cancellation. All checks passed with the correction. No browser hits were merged into the V8 report.
+
+HTML media rendering now reuses the already validated poster instead of resolving it twice. Tests also cover safe fallback, escaping and crop geometry. Scheduling tests check earlier instants for repeated local times and rejection of missing dates, half-hour gaps and invalid local input.
+
+### Remaining gaps
+
+The largest net gains include Dashboard logic (+267), API routes (+227), Content (+190), Localization (+59), Taxonomy (+37), Content Transfer (+33), Media (+25) and Auth (+20). The admin API still has 623 uncovered lines, Local API 214, authentication 130, Dashboard client 94 and Media API 48. Follow-up probes identified session revocation on rejected status changes, stale navigation after permission changes, missing saved-view warnings and duplicated query recovery slots. These remain outside this measurement.
