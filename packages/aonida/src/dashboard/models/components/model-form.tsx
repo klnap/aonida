@@ -1092,7 +1092,7 @@ export function DocumentEditor(props: {
   const leaveEditor = async () => {
     if (lifecycleInFlight.current) return false
     if (!hasPendingEdits()) return true
-    if (props.model.publishing || activeSave.current) {
+    if (autosaveInterval !== undefined || activeSave.current) {
       try { await flush(); return true } catch { /* Offer an explicit choice after a failed save. */ }
     }
     if (!await prompt(t => ({ title: t('editor.document.leaveUnsavedTitle'), description: t('editor.document.leaveUnsavedDescription'), confirmText: t('editor.document.discardAndLeave'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger' }))) return false
@@ -1330,6 +1330,9 @@ export function DocumentEditor(props: {
           <IconButton ref={navigationTrigger} type="button" size="small" variant="ghost" aria-label={t('editor.document.outline.title')} aria-description={editorialFilter === 'all' ? undefined : t('editor.document.outline.filterActive')} aria-haspopup="dialog"
             aria-expanded={navigationOpen} onClick={() => preferences.setOutlineOpen(!navigationOpen)}><Icon icon={icons.editor.outline} /></IconButton>
         </Tooltip>
+        {!editingDisabled && props.model.publishing && autosaveInterval === undefined &&
+          <Button type="button" size="sm" variant="secondary" disabled={publishing} loading={state === 'saving'}
+            onClick={() => void flush().catch(() => undefined)}><Icon icon={icons.action.save} />{t('common.actions.save')}</Button>}
         {props.renderHistory?.(publishing)}
       </>}
       primaryAction={reviewOpen ? undefined : primaryAction}
