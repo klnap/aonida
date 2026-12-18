@@ -211,3 +211,37 @@ test('invalid structured edits cannot save the previous value, and cancellation 
     expect.objectContaining({ profile: { settings: { limit: 3 } }, expectedVersion: 4 }),
   )
 })
+
+test('discarding a stale profile draft uses the refreshed version for the next save', async () => {
+  const latest = { ...user, version: 5, firstName: 'Updated' }
+  const saved = { ...latest, version: 6, lastName: 'Normalized' }
+  const updateOwnProfile = vi.fn().mockResolvedValue(saved)
+  await mount(AccountSettings, { updateOwnProfile })
+  const family = () => document.querySelector('[autocomplete=family-name]')
+  await edit(family(), 'Discard')
+  await refresh(profileKey, latest)
+  await click('common.actions.cancel')
+  expect(family().value).toBe('Member')
+  expect(updateOwnProfile).not.toHaveBeenCalled()
+  await edit(family(), 'New name')
+  await click('account.saveProfile')
+  expect(updateOwnProfile).toHaveBeenCalledWith(
+    expect.objectContaining({ expectedVersion: 5, firstName: 'Updated', lastName: 'New name' }),
+  )
+  expect(query.getQueryData(profileKey)).toEqual(saved)
+  expect(family().value).toBe('Normalized')
+  expect(button('common.actions.cancel')).toBeUndefined()
+})
+
+test('member status changes use the current row version without submitting pending profile edits', async () => {
+  const setUserStatus = vi.fn().mockRejectedValue(new Error('conflict'))
+  const updateAccessUser = vi.fn()
+  await mount(AccessManagement, { setUserStatus, updateAccessUser })
+  const family = () => document.querySelectorAll('details form input')[1]
+  await edit(family(), 'Pending')
+  await refresh(usersKey, { users: [{ ...user, version: 5 }], total: 1 })
+  await click('access.deactivate')
+  expect(setUserStatus).toHaveBeenCalledWith(user.userId, 5, 'inactive')
+  expect(updateAccessUser).not.toHaveBeenCalled()
+  expect(family().value).toBe('Pending')
+})
