@@ -85,7 +85,7 @@ describe('PostgreSQL content releases', () => {
         const third = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'Third', identifier: 'three' } })
         const fourth = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'Forced failure', identifier: 'four' } })
         await sql.unsafe(`CREATE FUNCTION fail_release_publication() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name = 'Forced failure' THEN RAISE EXCEPTION 'fixture publication failure'; END IF; RETURN NEW; END $$`)
-        await sql.unsafe('CREATE TRIGGER fail_release_publication BEFORE INSERT OR UPDATE ON categories_locales_published FOR EACH ROW EXECUTE FUNCTION fail_release_publication()')
+        await sql.unsafe('CREATE TRIGGER fail_release_publication BEFORE INSERT OR UPDATE ON categories_locales FOR EACH ROW EXECUTE FUNCTION fail_release_publication()')
         const failedRelease = await runtime.contentReleases.create({ name: 'Rollback release', entries: [third, fourth].map(document => ({
           model: 'categories', documentId: document.id, operation: 'publish' as const, locales: ['en'], expectedVersion: document.version!, includeShared: true,
         })) }, ownerId)

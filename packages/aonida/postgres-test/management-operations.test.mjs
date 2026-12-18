@@ -357,15 +357,15 @@ test(
         entries: [{ ...entry, operation: 'publish', includeShared: true }],
       })
       // Reject only the localized snapshot, after the shared write in the same transaction.
-      await sql`ALTER TABLE categories_locales_published ADD CONSTRAINT publication_outage CHECK (false) NOT VALID`
+      await sql`ALTER TABLE categories_locales ADD CONSTRAINT publication_outage CHECK (false) NOT VALID`
       await expect(client.publishContentRelease(release.id, release.version)).rejects.toMatchObject(
         { status: 500 },
       )
-      expect(await sql`SELECT id FROM categories_published`).toHaveLength(0)
+      expect(await sql`SELECT id FROM categories WHERE published_at IS NOT NULL`).toHaveLength(0)
       expect(await live()).toBeNull()
       const failed = await client.getContentRelease(release.id)
       expect(failed.status).toBe('failed')
-      await sql`ALTER TABLE categories_locales_published DROP CONSTRAINT publication_outage`
+      await sql`ALTER TABLE categories_locales DROP CONSTRAINT publication_outage`
       await expect(client.retryContentRelease(release.id, release.version)).rejects.toMatchObject({
         status: 409,
       })

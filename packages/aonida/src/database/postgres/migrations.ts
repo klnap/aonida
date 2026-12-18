@@ -284,15 +284,10 @@ export function crossOwnerReferenceDropStatements(schema: PostgresSchema, constr
   const internallyOwnedEdges = new Set<string>()
   for (const entry of schema.models) {
     if (entry.localized) internallyOwnedEdges.add(`${entry.localized.name}.parent_id->${entry.document.name}`)
-    if (entry.publishedLocalized) internallyOwnedEdges.add(`${entry.publishedLocalized.name}.parent_id->${entry.document.name}`)
     if (entry.revisionTable) internallyOwnedEdges.add(`${entry.revisionTable}.document_id->${entry.document.name}`)
     for (const relation of entry.relations) internallyOwnedEdges.add(`${relation.name}.source_id->${relation.sourceTable}`)
-    for (const relation of entry.relations) if (relation.publishedName && relation.publishedSourceTable) {
-      internallyOwnedEdges.add(`${relation.publishedName}.source_id->${relation.publishedSourceTable}`)
-    }
   }
-  const ownedTables = new Set(schema.models.flatMap(entry => [entry.document.name, entry.localized?.name, entry.publishedDocument?.name,
-    entry.publishedLocalized?.name, entry.revisionTable, ...entry.relations.flatMap(relation => [relation.name, relation.publishedName])].filter((name): name is string => Boolean(name))))
+  const ownedTables = new Set(schema.models.flatMap(entry => [entry.document.name, entry.localized?.name, entry.revisionTable, ...entry.relations.map(relation => relation.name)].filter((name): name is string => Boolean(name))))
   if (!ownedTables.size) return []
   const quote = (value: string) => `"${value.replaceAll('"', '""')}"`
   return constraints.flatMap(constraint => {
@@ -345,8 +340,8 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
       WHERE relnamespace=to_regnamespace($1) AND relkind IN ('r','p','v','m','f')`, [namespace])
     for (const row of result.rows) catalog.set(row.relname, row.tag)
     const tables = options.schema.models.flatMap(entry => [entry.document.name, entry.localized?.name,
-      entry.publishedDocument?.name, entry.publishedLocalized?.name, entry.revisionTable,
-      ...entry.relations.flatMap(link => [link.name, link.publishedName])]).filter(Boolean)
+      entry.revisionTable,
+      ...entry.relations.map(link => link.name)]).filter(Boolean)
     if (options.schema.redirects) tables.push('cms_redirect_scope', 'cms_redirect_rule')
     if (tables.length) {
       const conflict = await client.query(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -410,11 +405,8 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
       ...options.schema, models: options.schema.models.map(entry => ({
         ...entry, document: stored(entry.document),
         ...(entry.localized && { localized: stored(entry.localized) }),
-        ...(entry.publishedDocument && { publishedDocument: stored(entry.publishedDocument) }),
-        ...(entry.publishedLocalized && { publishedLocalized: stored(entry.publishedLocalized) }),
         relations: entry.relations.filter(link => !pairs.views.has(link.name)).map(link => ({
           ...link, sourceTable: stored({ name: link.sourceTable }).name,
-          ...(link.publishedSourceTable && { publishedSourceTable: stored({ name: link.publishedSourceTable }).name }),
         })),
       })),
     })

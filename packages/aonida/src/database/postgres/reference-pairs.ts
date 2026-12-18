@@ -97,7 +97,7 @@ function edges(schema: PostgresSchema, table: TableName, targetTable: TableName,
   const result: Edge[] = []
   const names = new Map<string, string>()
   for (const model of schema.models) {
-    for (const source of [model.document, model.localized, model.publishedDocument, model.publishedLocalized]) {
+    for (const source of [model.document, model.localized]) {
       if (!source) continue
       const add = (targetId: string, field: Pick<Edge, 'path' | 'many' | 'column' | 'unique' | 'polymorphic' | 'nested'>) => {
         const target = targetsSchema.models.find(item => item.model.id === targetId)
@@ -140,7 +140,7 @@ function edges(schema: PostgresSchema, table: TableName, targetTable: TableName,
           const media = mediaUsageStorage({
             read: owned ? table(physicalIdentifier(source.name + '_' + column.name + '_media')) : undefined,
             model: literal(model.model.id), field: literal(path), localized: source.kind === 'localized',
-            published: source === model.publishedDocument || source === model.publishedLocalized,
+            published: source.status === 'published',
             target: literal(upload.model.id), column: quote(column.name), source: table(source.name),
             upload: targetTable(upload.document.name), many: Boolean(many), scalar: field.type === 'relationship',
           })
@@ -148,14 +148,14 @@ function edges(schema: PostgresSchema, table: TableName, targetTable: TableName,
         } else if (column.relationTo) add(column.relationTo, { path, column: column.name, unique: column.unique })
       }
       for (const relation of model.relations) {
-        const many = relation.sourceTable === source.name ? relation.name : relation.publishedSourceTable === source.name ? relation.publishedName : undefined
+        const many = relation.sourceTable === source.name ? relation.name : undefined
         if (!many) continue
         const upload = targetsSchema.models.find(item => item.model.id === relation.targetModel && item.model.upload)
         if (!upload) add(relation.targetModel, { path: relation.field.path, many })
         else result.push({ source, many, path: relation.field.path, pair: 'media_reference', target: upload.document.name,
           media: mediaListStorage({ read: owned ? table(physicalIdentifier(many + '_media')) : undefined,
             model: literal(model.model.id), field: literal(relation.field.path),
-            published: many === relation.publishedName, localized: source.kind === 'localized', target: literal(upload.model.id),
+            published: source.status === 'published', localized: source.kind === 'localized', target: literal(upload.model.id),
             source: table(source.name), upload: targetTable(upload.document.name), view: table(many),
             insert: table(physicalIdentifier(many + '_insert')) }),
         })
@@ -196,8 +196,7 @@ export function planReferencePairs(schema: PostgresSchema, catalog: ReadonlyMap<
   const statements: string[] = []
   const views = new Map<string, ReadonlySet<string>>()
   const all = edges(schema, table, targetTable, targets, namespace !== 'public')
-  const reserved = new Set(schema.models.flatMap(entry => [entry.document.name, entry.localized?.name, entry.publishedDocument?.name,
-    entry.publishedLocalized?.name, entry.revisionTable, ...entry.relations.flatMap(link => [link.name, link.publishedName])]))
+  const reserved = new Set(schema.models.flatMap(entry => [entry.document.name, entry.localized?.name, entry.revisionTable, ...entry.relations.map(link => link.name)]))
   const pairs = new Set<string>()
   for (const edge of all) {
     if (edge.media || pairs.has(edge.pair)) continue

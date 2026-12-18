@@ -1,3 +1,4 @@
+import { documentSource, localizedSource, relationSource } from 'aonida/database/postgres/document-source'
 import { trashedDocuments } from '../../content/public/trash-queries.js'
 import { registeredLocales, resolveDisplayLocale } from '../../localization/public/locale-queries.js'
 import { OperationError } from "aonida/errors"
@@ -134,26 +135,25 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
       const physicalSource = source!
       const relation = physicalSource.relations.find(item => item.field.path === input.field && item.field.relationTo === input.model)
       const sourceTable = field.localized
-        ? (stage === 'published' ? physicalSource.publishedLocalized ?? physicalSource.localized : physicalSource.localized)
-        : (stage === 'published' ? physicalSource.publishedDocument ?? physicalSource.document : physicalSource.document)
-      const relationTable = relation && stage === 'published' ? relation.publishedName ?? relation.name : relation?.name
+        ? physicalSource.localized
+        : physicalSource.document
       const column = sourceTable?.columns.find(candidate => candidate.fieldPath?.join('.') === field.path)
       if (!sourceTable || (!field.hasMany && !column)) throw new OperationError('INVALID_FIELD', 'The inverse relationship storage is unavailable.')
       const targets = input.scope === 'direct'
         ? sql`ARRAY[${input.id}]::text[]`
         : sql`ARRAY(SELECT document_id FROM aonida_hierarchy.cms_hierarchy_nodes WHERE model = ${input.model} AND locale = ${scope.locale}
           AND stage = ${stage} AND mpath <@ ${root.mpath}::ltree)`
-      if (field.hasMany && !relationTable) throw new OperationError('INVALID_FIELD', 'The inverse relationship storage is unavailable.')
+      if (field.hasMany && !relation) throw new OperationError('INVALID_FIELD', 'The inverse relationship storage is unavailable.')
       const localeCondition = field.localized
         ? sql`AND s.locale = ${input.sourceLocale ?? input.locale ?? (await resolveDisplayLocale(executor))}`
         : sql` `
       if (!field.hasMany && column) {
         const owners = await executor.execute(sql`SELECT DISTINCT ${field.localized ? sql`s.parent_id` : sql`s.id`} AS id
-          FROM ${sql.identifier(sourceTable.name)} s WHERE s.${sql.identifier(column.name)} = ANY(${targets}) ${localeCondition}`) as Row[]
+          FROM ${field.localized ? localizedSource(physicalSource, stage) : documentSource(physicalSource, input.sourceLocale ?? input.locale, stage)} s WHERE s.${sql.identifier(column.name)} = ANY(${targets}) ${localeCondition}`) as Row[]
         return [...new Set(owners.map(row => String(row.id)))].sort()
       }
       const owners = await executor.execute(sql`SELECT DISTINCT ${field.localized ? sql`s.parent_id` : sql`rel.source_id`} AS id
-        FROM ${sql.identifier(relationTable!)} rel
+        FROM ${relationSource(physicalSource, relation!, stage, input.sourceLocale ?? input.locale)} rel
         ${field.localized ? sql`JOIN ${sql.identifier(sourceTable.name)} s ON s.id = rel.source_id` : sql``}
         WHERE rel.target_id = ANY(${targets}) ${localeCondition}`) as Row[]
       return [...new Set(owners.map(row => String(row.id)))].sort()
@@ -222,20 +222,20 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
           WHERE model = ${input.model} AND locale = ${scope.locale} AND stage = 'published' AND parent_id = ${input.id}`) as Row[]
         const childIds = children.map(row => String(row.document_id))
         if (childIds.length) {
-          const childTable = input.locale && entry.publishedLocalized ? entry.publishedLocalized : entry.publishedDocument
+          const childTable = input.locale && entry.localized ? entry.localized : entry.document
           const activeChildren: Row[] = childTable
-            ? await tx.execute(input.locale && entry.publishedLocalized
-              ? sql`SELECT parent_id FROM ${sql.identifier(childTable.name)} WHERE locale = ${input.locale} AND parent_id = ANY(${childIds}::text[])`
-              : sql`SELECT id FROM ${sql.identifier(childTable.name)} WHERE id = ANY(${childIds}::text[])`) as Row[]
+            ? await tx.execute(input.locale && entry.localized
+              ? sql`SELECT parent_id FROM ${sql.identifier(childTable.name)} WHERE published_at IS NOT NULL AND locale = ${input.locale} AND parent_id = ANY(${childIds}::text[])`
+              : sql`SELECT id FROM ${sql.identifier(childTable.name)} WHERE published_at IS NOT NULL AND id = ANY(${childIds}::text[])`) as Row[]
             : childIds.map(id => ({ id }))
           if (activeChildren.length) throw hierarchyConflict('Move or unpublish child documents before unpublishing this hierarchy node.', [input.id, ...activeChildren.map(row => String(row.parent_id ?? row.id))])
         }
-        if (scope.mode === 'global' && input.locale && entry.publishedLocalized) {
-          const [remaining] = await tx.execute(sql`SELECT 1 FROM ${sql.identifier(entry.publishedLocalized.name)}
-            WHERE parent_id = ${input.id} AND locale <> ${input.locale} LIMIT 1`) as Row[]
+        if (scope.mode === 'global' && input.locale && entry.localized) {
+          const [remaining] = await tx.execute(sql`SELECT 1 FROM ${sql.identifier(entry.localized.name)}
+            WHERE published_at IS NOT NULL AND parent_id = ${input.id} AND locale <> ${input.locale} LIMIT 1`) as Row[]
           if (remaining) return true
-          const activeChildIds = childIds.length ? await tx.execute(sql`SELECT DISTINCT child.parent_id AS id FROM ${sql.identifier(entry.publishedLocalized.name)} child
-            WHERE child.parent_id = ANY(${childIds}::text[])`) as Row[] : []
+          const activeChildIds = childIds.length ? await tx.execute(sql`SELECT DISTINCT child.parent_id AS id FROM ${sql.identifier(entry.localized.name)} child
+            WHERE child.published_at IS NOT NULL AND child.parent_id = ANY(${childIds}::text[])`) as Row[] : []
           if (activeChildIds.length) throw hierarchyConflict('Move or unpublish child documents before unpublishing this hierarchy node.', [input.id, ...activeChildIds.map(row => String(row.id))])
         }
         const result = await tx.execute(sql`DELETE FROM aonida_hierarchy.cms_hierarchy_nodes WHERE model = ${input.model} AND locale = ${scope.locale}
@@ -318,14 +318,14 @@ export async function validatePostgresPaths(executor: Executor, models: Readonly
     return
   }
   for (const locale of locales) {
-    const table = stage === 'published' && entry.publishedDocument ? entry.publishedDocument : entry.document
-    const localized = stage === 'published' && entry.publishedLocalized ? entry.publishedLocalized : entry.localized
+    const table = entry.document
+    const localized = entry.localized
     const selectedTable = slugField.localized ? localized : table
     const column = selectedTable?.columns.find(candidate => candidate.fieldPath?.length === 1 && candidate.fieldPath[0] === 'slug')
     if (!selectedTable || !column) continue
     const rows = slugField.localized
-      ? await executor.execute(sql`SELECT parent_id AS id, ${sql.identifier(column.name)} AS slug FROM ${sql.identifier(selectedTable.name)} WHERE locale = ${locale}`) as Row[]
-      : await executor.execute(sql`SELECT id, ${sql.identifier(column.name)} AS slug FROM ${sql.identifier(selectedTable.name)}`) as Row[]
+      ? await executor.execute(sql`SELECT parent_id AS id, ${sql.identifier(column.name)} AS slug FROM ${localizedSource(entry, stage)} WHERE locale = ${locale}`) as Row[]
+      : await executor.execute(sql`SELECT id, ${sql.identifier(column.name)} AS slug FROM ${documentSource(entry, locale, stage)}`) as Row[]
     const paths = rows.flatMap(row => {
       const segment = pathSegment(typeof row.slug === 'string' ? row.slug : undefined)
       return segment ? [{ id: String(row.id), path: `/${segment}` }] : []
@@ -439,8 +439,8 @@ async function copyTree(executor: Executor, model: string, fromLocale: string, t
 async function decorateNodes(executor: Executor, entry: PostgresModelSchema, locale: string, stage: 'draft' | 'published', nodes: readonly HierarchyNode[]): Promise<HierarchyNode[]> {
   if (!nodes.length) return []
   const model = entry.model
-  const published = stage === 'published' && entry.publishedDocument ? entry.publishedDocument : entry.document
-  const localized = stage === 'published' && entry.publishedLocalized ? entry.publishedLocalized : entry.localized
+  const published = entry.document
+  const localized = entry.localized
   const titleField = model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string')
   const slugField = model.path ? model.fields.find(field => field.name === 'slug' && field.dataType === 'string') : undefined
   const fieldColumn = (table: PhysicalTable | undefined, field: CompiledModel['fields'][number] | undefined) =>
@@ -451,8 +451,8 @@ async function decorateNodes(executor: Executor, entry: PostgresModelSchema, loc
   const joinsLocale = Boolean((titleField?.localized || slugField?.localized) && localized && locale)
   const data = selected.length ? await executor.execute(sql`SELECT p.id, ${titleColumn ? sql`${titleField?.localized ? sql`l` : sql`p`}.${sql.identifier(titleColumn.name)} AS title` : sql`NULL::text AS title`},
       ${slugColumn ? sql`${slugField?.localized ? sql`l` : sql`p`}.${sql.identifier(slugColumn.name)} AS slug` : sql`NULL::text AS slug`}
-    FROM ${sql.identifier(published.name)} p
-    ${joinsLocale ? sql`LEFT JOIN ${sql.identifier(localized!.name)} l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``}
+    FROM ${documentSource(entry, locale, stage)} p
+    ${joinsLocale ? sql`LEFT JOIN ${localizedSource(entry, stage)} l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``}
     WHERE p.id = ANY(${nodes.map(node => node.id)}::text[])`) as Row[] : []
   const values = new Map(data.map(row => [String(row.id), { title: typeof row.title === 'string' ? row.title : undefined, slug: typeof row.slug === 'string' ? row.slug : undefined }]))
   const slugFor = async (node: HierarchyNode): Promise<string | null> => {
@@ -490,10 +490,9 @@ export async function validateAssignmentsAfterMove(executor: Executor, models: R
     for (const relation of source.relations) {
       const field = relation.field
       if (relation.targetModel !== targetModel || field.assignment !== 'non-overlapping') continue
-      const relationTable = stage === 'published' ? relation.publishedName ?? relation.name : relation.name
       const sourceTable = field.localized
-        ? (stage === 'published' ? source.publishedLocalized ?? source.localized : source.localized)
-        : (stage === 'published' ? source.publishedDocument ?? source.document : source.document)
+        ? source.localized
+        : source.document
       if (!sourceTable) continue
       const sourceLocales = field.localized ? (requestedLocale ? [requestedLocale] : await registeredLocales(executor)) : ['']
       for (const hierarchyLocale of scopes) {
@@ -501,7 +500,7 @@ export async function validateAssignmentsAfterMove(executor: Executor, models: R
         let conflicts: Row[]
         if (field.hasMany) {
           conflicts = await executor.execute(sql`SELECT DISTINCT a.source_id AS source_id, a.target_id AS left_id, b.target_id AS right_id
-            FROM ${sql.identifier(relationTable)} a JOIN ${sql.identifier(relationTable)} b ON a.source_id = b.source_id AND a.target_id < b.target_id
+            FROM ${relationSource(source, relation, stage, sourceLocale)} a JOIN ${relationSource(source, relation, stage, sourceLocale)} b ON a.source_id = b.source_id AND a.target_id < b.target_id
             JOIN aonida_hierarchy.cms_hierarchy_nodes left_node ON left_node.model = ${targetModel} AND left_node.locale = ${hierarchyLocale} AND left_node.stage = ${stage} AND left_node.document_id = a.target_id
             JOIN aonida_hierarchy.cms_hierarchy_nodes right_node ON right_node.model = ${targetModel} AND right_node.locale = ${hierarchyLocale} AND right_node.stage = ${stage} AND right_node.document_id = b.target_id
             ${field.localized ? sql`JOIN ${sql.identifier(sourceTable.name)} source_doc ON source_doc.id = a.source_id` : sql``}

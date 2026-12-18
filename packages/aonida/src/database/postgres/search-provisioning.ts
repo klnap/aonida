@@ -88,7 +88,7 @@ export async function preparePostgresSearch({ url, schema }: PostgresSearchProvi
       for (const source of sources) {
         const { schema, table, owned } = sourceRelation(source.table, ownerSchema)
         await tx.execute(sql.raw(installSource({ ...source, table: backing.get(source.table) ?? table }, schema, owned)))
-        await tx.execute(sql`INSERT INTO tbd_search.sources (source, handler) VALUES (${source.table}, ${source.handler})`)
+        await tx.execute(sql`INSERT INTO tbd_search.sources (source, handler, done) VALUES (${source.table}, ${source.handler}, ${source.triggerOnly === true})`)
       }
       await tx.execute(sql`INSERT INTO tbd_search.state (fingerprint, source_schema, trigram_schema, unaccent_schema, environment, ready)
         VALUES (${fingerprint}, ${ownerSchema}, ${trigram}, ${unaccent}, ${metadata.environment}, false)

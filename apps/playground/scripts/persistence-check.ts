@@ -61,7 +61,16 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     assert(moduleTable.rows[0]?.id.startsWith('row_') && moduleTable.rows[0]?.cells.amount === 25,
       'an independent consumer module can compose, persist, and validate a native table field')
     const version = created.version as number
-    const attempts = await Promise.allSettled([1, 2, 3, 4, 5].map(index => cms.api.update({ model: 'articles', id: created.id, locale: 'pl', expectedVersion: version, data: { title: `Writer ${index}` } })))
+    const write = (index: number) => cms.api.update({ model: 'articles', id: created.id, locale: 'pl', expectedVersion: version, data: { title: `Writer ${index}` } })
+    const attempts = await Promise.allSettled([1, 2, 3, 4, 5].map(write))
+    assert(attempts.filter(result => result.status === 'fulfilled').length === 1, 'one writer commits before any retry')
+    // A fail-fast reference lock can reject an edit before the version check.
+    // Retry that exact stale request after the winner commits and verify the version conflict.
+    for (const [index, attempt] of attempts.entries()) {
+      if (attempt.status === 'rejected' && attempt.reason instanceof Error && (attempt.reason as OperationError).code === 'REFERENCE_BUSY') {
+        attempts[index] = (await Promise.allSettled([write(index + 1)]))[0]!
+      }
+    }
     const won = attempts.filter(attempt => attempt.status === 'fulfilled')
     const lost = attempts.filter((attempt): attempt is PromiseRejectedResult => attempt.status === 'rejected')
     assert(won.length === 1, `exactly one concurrent writer wins (got ${won.length})`)
@@ -73,7 +82,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const published = await cms.api.publish({ model: 'articles', id: created.id, locale: 'pl', expectedVersion: stored!.version as number })
     const revisions = await cms.api.findRevisions({ model: 'articles', id: created.id, locale: 'pl', limit: 10 })
     assert(revisions.totalDocs >= 1 && published !== null, 'publication wrote a revision')
-    const rows = await sql.unsafe(`SELECT count(*)::int AS n FROM articles_published WHERE id = $1`, [created.id]) as { n: number }[]
+    const rows = await sql.unsafe(`SELECT count(*)::int AS n FROM articles WHERE published_at IS NOT NULL AND id = $1`, [created.id]) as { n: number }[]
     assert(rows[0]!.n === 1, 'publication wrote the published snapshot')
 
     const tableSuffix = Date.now().toString(36)
@@ -120,7 +129,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const englishSpecifications = englishTableDocument?.specifications as unknown as { columns: { id: string }[]; rows: { id: string }[] }
     assert(englishSpecifications.columns[0]?.id === specifications.columns[0]?.id && englishTableDocument?.sizeChart == null,
       'shared dynamic table schema and rows carry across locales while localized fixed table values remain locale-owned')
-    const persistedTables = await sql.unsafe(`SELECT p.specifications, l.size_chart FROM products p JOIN products_locales l ON l.parent_id = p.id WHERE p.id = $1 AND l.locale = 'pl'`, [tableDocument.id]) as { size_chart: unknown; specifications: unknown }[]
+    const persistedTables = await sql.unsafe(`SELECT snapshot->'specifications' AS specifications, snapshot->'sizeChart' AS size_chart FROM products_revisions WHERE document_id = $1 AND locale = 'pl' AND status = 'draft'`, [tableDocument.id]) as { size_chart: unknown; specifications: unknown }[]
     assert((persistedTables[0]?.size_chart as { rows: unknown[] }).rows.length === 1 && (persistedTables[0]?.specifications as { columns: unknown[] }).columns.length === 8,
       'PostgreSQL stores the shared dynamic table and localized fixed table in their native JSONB scopes')
     const importExport = cms.importExport
@@ -184,7 +193,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       data: { specifications: { ...specifications, columns: [...specifications.columns, { id: createTableColumnId(), label: 'Origin', type: 'text' }] } as unknown as JsonValue } })
     const tableActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'products', resourceId: tableDocument.id, limit: 10 })
     assert(JSON.stringify(tableActivity.docs).includes('tableColumn'), 'schema-aware activity diff identifies dynamic column changes')
-    const publishedTable = await sql.unsafe(`SELECT specifications FROM products_published WHERE id = $1`, [tableDocument.id]) as { specifications: unknown }[]
+    const publishedTable = await sql.unsafe(`SELECT specifications FROM products WHERE published_at IS NOT NULL AND id = $1`, [tableDocument.id]) as { specifications: unknown }[]
     assert((publishedTable[0]?.specifications as { columns: unknown[] }).columns.length === 8,
       'publishing preserves the published dynamic table representation')
     assert(nextVersion.version === publishedDraft!.version! + 1, 'draft table changes advance the ordinary document lifecycle version')
@@ -237,7 +246,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const publishedPolish = await cms.api.publish({ model: 'products', id: nestedDocument.id, locale: 'pl', includeShared: true, expectedVersion: prePublishVersion })
     const publishedEnglish = await cms.api.publish({ model: 'products', id: nestedDocument.id, locale: 'en', expectedVersion: publishedPolish!.version as number })
     assert(publishedEnglish !== null, 'nested table values publish independently for each locale')
-    const nestedPublishedRows = await sql.unsafe(`SELECT p.table_group_contents, l.table_rows, l.table_blocks FROM products_published p JOIN products_locales_published l ON l.parent_id = p.id WHERE p.id = $1 AND l.locale = 'pl'`, [nestedDocument.id]) as { table_group_contents: unknown; table_rows: unknown; table_blocks: unknown }[]
+    const nestedPublishedRows = await sql.unsafe(`SELECT p.table_group_contents, l.table_rows, l.table_blocks FROM products p JOIN products_locales l ON l.parent_id = p.id WHERE p.published_at IS NOT NULL AND l.published_at IS NOT NULL AND p.id = $1 AND l.locale = 'pl'`, [nestedDocument.id]) as { table_group_contents: unknown; table_rows: unknown; table_blocks: unknown }[]
     assert((nestedPublishedRows[0]?.table_group_contents as { rows: unknown[] }).rows.length === 1 &&
       (nestedPublishedRows[0]?.table_rows as unknown[]).length === 1 && (nestedPublishedRows[0]?.table_blocks as unknown[]).length === 1,
       'publication stores nested table containers in their shared and localized JSONB scopes')

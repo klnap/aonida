@@ -1,4 +1,4 @@
-import { documentSource } from './document-source.js'
+import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { includesMissingLocale } from '../query.js'
 import { effectiveModelLocales } from '../../localization/localization.js'
 import { ModelNotFoundError, OperationError } from "aonida/errors"
@@ -44,7 +44,7 @@ function trashRecordPredicateSql(predicate: DatabasePredicate, model: PostgresMo
   if (!localized) return expression
   if (!model.localized) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions require localized storage.')
   // Trash exposes a document-wide title, locale list and search. Null conditions and empty sets grant no access.
-  return sql`(SELECT bool_and((${expression}) IS TRUE) FROM ${sql.identifier(model.localized.name)} localized_candidate
+  return sql`(SELECT bool_and((${expression}) IS TRUE) FROM ${localizedSource(model)} localized_candidate
     WHERE localized_candidate.parent_id = candidate.id) IS TRUE`
 }
 
@@ -191,7 +191,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           const source = models.get(access.model)
           if (!source) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization model "${access.model}".`)
           conditions.push(sql`(model <> ${access.model} OR EXISTS (
-            SELECT 1 FROM ${sql.identifier(source.document.name)} candidate
+            SELECT 1 FROM ${documentSource(source)} candidate
             WHERE candidate.id = content_trash.document_id AND ${trashRecordPredicateSql(access.where, source)}))`)
         }
         if (input.query) {
@@ -204,7 +204,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
             const column = table?.columns.find(candidate => candidate.fieldPath?.length === 1 && candidate.fieldPath[0] === field?.name)
             if (!table || !column) continue
             matches.push(sql`(content_trash.model = ${source.model.id} AND EXISTS (
-              SELECT 1 FROM ${sql.identifier(table.name)} candidate
+              SELECT 1 FROM ${field?.localized ? localizedSource(source) : documentSource(source)} candidate
               WHERE candidate.${sql.identifier(field?.localized ? 'parent_id' : 'id')} = content_trash.document_id
               AND strpos(lower(candidate.${sql.identifier(column.name)}), lower(${term})) > 0))`)
           }
@@ -295,8 +295,8 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async getDocument(input) {
       return safeOperation('read document', async () => {
         assertTypeId(input.id, 'doc')
-        const model = stageModel(getModel(models, input.model), input.stage)
-        const row = firstRow(await executor.execute(sql`SELECT p.* FROM ${sql.identifier(model.document.name)} p WHERE p.id = ${input.id} AND ${activeContent(input.model, sql`p.id`)} LIMIT 1`))
+        const model = getModel(models, input.model)
+        const row = firstRow(await executor.execute(sql`SELECT p.* FROM ${documentSource(model, undefined, input.stage)} p WHERE p.id = ${input.id} AND ${activeContent(input.model, sql`p.id`)} LIMIT 1`))
         return row ? storedDocument(executor, input.model, model, model.document, row) : null
       })
     },
@@ -333,7 +333,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = getModel(models, input.model)
         const table = getLocalizedTable(model)
         assertModelLocaleAllowed(model.model, await localization.read(), input.locale)
-        const row = await selectLocalized(executor, table, input.id, input.locale)
+        const row = firstRow(await executor.execute(sql`SELECT * FROM ${localizedSource(model)} WHERE id = ${input.id} AND locale = ${input.locale}`))
         return row ? storedLocalized(executor, input.model, model, table, row) : null
       })
     },
@@ -351,7 +351,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async getDocumentWithLocale(input) {
       return safeOperation('read localized document', async () => {
         assertTypeId(input.id, 'doc')
-        const model = stageModel(getModel(models, input.model), input.stage)
+        const model = getModel(models, input.model)
         getLocalizedTable(model)
         assertModelLocaleAllowed(model.model, await localization.read(), input.locale)
         return readDocumentWithLocale(executor, model, input.id, input.locale, input.stage)
@@ -359,7 +359,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     },
     async getSingleton(input) {
       return safeOperation('read singleton', async () => {
-        const model = stageModel(getModel(models, input.model), input.stage)
+        const model = getModel(models, input.model)
         if (!model.model.singleton) throw new OperationError('DATABASE_OPERATION_ERROR', `Model "${input.model}" is not a singleton.`)
         // Shared singleton mutations need the parent independently of translation availability.
         if (model.localized && input.locale !== undefined) {
@@ -372,7 +372,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           return await storedResult(executor, input.model, model, parent, localized)
         }
         if (input.locale !== undefined) throw new OperationError('DATABASE_OPERATION_ERROR', `Model "${input.model}" does not use localization.`)
-        const row = firstRow(await executor.execute(singletonSelect(model, false)))
+        const row = firstRow(await executor.execute(singletonSelect(model, false, undefined, input.stage)))
         if (!row) return null
         return { document: await storedDocument(executor, input.model, model, model.document, asRow(row.parent_row)) }
       })
@@ -389,28 +389,28 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     },
     async getTranslationCounts(input) {
       return safeOperation('read translation counts', async () => {
-        const model = stageModel(getModel(models, input.model), input.stage)
-        const table = getLocalizedTable(model)
+        const model = getModel(models, input.model)
+        getLocalizedTable(model)
         const state = await localization.read()
         const locales = effectiveModelLocales(model.model, state)
         if (input.ids.length === 0 || locales.length === 0) return []
         for (const id of input.ids) assertTypeId(id, 'doc')
         const parentIds = sql.join(input.ids.map(id => sql`${id}`), sql`, `)
         const activeLocales = sql.join(locales.map(locale => sql`${locale}`), sql`, `)
-        const result = await executor.execute(sql`SELECT ${sql.identifier('parent_id')}, count(*)::int AS translation_count FROM ${sql.identifier(table.name)} WHERE ${sql.identifier('parent_id')} IN (${parentIds}) AND ${sql.identifier('locale')} IN (${activeLocales}) AND ${activeContent(input.model, sql`parent_id`)} GROUP BY ${sql.identifier('parent_id')}`)
+        const result = await executor.execute(sql`SELECT ${sql.identifier('parent_id')}, count(*)::int AS translation_count FROM ${localizedSource(model, input.stage)} WHERE ${sql.identifier('parent_id')} IN (${parentIds}) AND ${sql.identifier('locale')} IN (${activeLocales}) AND ${activeContent(input.model, sql`parent_id`)} GROUP BY ${sql.identifier('parent_id')}`)
         return rowsOf(result).map(row => ({ id: String(row.parent_id), count: Number(row.translation_count) }))
       })
     },
     async getTranslations(input) {
       return safeOperation('read translations', async () => {
         assertTypeId(input.id, 'doc')
-        const model = stageModel(getModel(models, input.model), input.stage)
-        const table = getLocalizedTable(model)
+        const model = getModel(models, input.model)
+        getLocalizedTable(model)
         const state = await localization.read()
         const locales = effectiveModelLocales(model.model, state)
         if (locales.length === 0) return { id: input.id, locales: [] }
         const activeLocales = sql.join(locales.map(locale => sql`${locale}`), sql`, `)
-        const result = await executor.execute(sql`SELECT ${sql.identifier('locale')}, ${sql.identifier('id')} FROM ${sql.identifier(table.name)} WHERE ${sql.identifier('parent_id')} = ${input.id} AND ${sql.identifier('locale')} IN (${activeLocales}) AND ${activeContent(input.model, sql`parent_id`)} ORDER BY ${sql.identifier('locale')}`)
+        const result = await executor.execute(sql`SELECT ${sql.identifier('locale')}, ${sql.identifier('id')} FROM ${localizedSource(model, input.stage)} WHERE ${sql.identifier('parent_id')} = ${input.id} AND ${sql.identifier('locale')} IN (${activeLocales}) AND ${activeContent(input.model, sql`parent_id`)} ORDER BY ${sql.identifier('locale')}`)
         return { id: input.id, locales: rowsOf(result).map(row => ({ locale: String(row.locale), localeId: String(row.id) })) }
       })
     },
@@ -422,7 +422,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         if (ids.length === 0) return []
         const mode = input.includeTrash ? 'all' : 'active'
         const working = await readLifecycleStage(executor, model, ids, 'draft', mode)
-        const published = model.publishedDocument ? await readLifecycleStage(executor, model, ids, 'published', mode) : []
+        const published = model.revisionTable ? await readLifecycleStage(executor, model, ids, 'published', mode) : []
         const byId = new Map<string, { working?: LifecycleStageSnapshot; published?: LifecycleStageSnapshot }>()
         for (const item of working) byId.set(item.id, { working: item })
         for (const item of published) {
@@ -478,7 +478,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async advanceLifecycleVersion(input) {
       return safeOperation('advance lifecycle version', async () => {
         const model = getModel(models, input.model)
-        const row = firstRow(await executor.execute(sql`UPDATE ${sql.identifier(model.document.name)} SET ${sql.identifier('version')} = ${sql.identifier('version')} + 1 WHERE ${sql.identifier('id')} = ${input.id} AND ${sql.identifier('version')} = ${input.expectedVersion} RETURNING ${sql.identifier('version')}`))
+        const row = firstRow(await executor.execute(sql`UPDATE ${sql.identifier(model.document.name)} SET updated_at = clock_timestamp(), ${sql.identifier('version')} = ${sql.identifier('version')} + 1 WHERE ${sql.identifier('id')} = ${input.id} AND ${sql.identifier('version')} = ${input.expectedVersion} RETURNING ${sql.identifier('version')}`))
         if (!row) throw new OperationError('CONCURRENCY_CONFLICT', `Document "${input.id}" has changed since version ${input.expectedVersion}.`)
         return Number(row.version)
       })
@@ -503,54 +503,60 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async writePublishedState(input) {
       return safeOperation('write published state', () => atomic(async transaction => {
         const model = getModel(models, input.model)
-        if (!model.publishedDocument) throw new OperationError('PUBLISHING_DISABLED', `Publishing is not enabled for model "${input.model}".`)
+        if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Publishing is not enabled for model "${input.model}".`)
         const registry = domains.localization(transaction)
         if (model.localized) {
           await registry.lockConfiguration(false)
           await registry.lockModelLocalePolicy(model.model.id, false)
         }
         assertTypeId(input.id, 'doc')
-        const published = stageModel(model, 'published')
-        const existing = await selectOne(transaction, published.document, input.id)
-        if (!existing || input.includeShared || model.model.localization === 'none') {
-          if (existing) await updateDocument(domains, transaction, models, published, published.document, 'document', input.id, undefined, input.shared)
-          else await insertDocument(domains, transaction, models, published, published.document, 'document', input.id, undefined, undefined, input.shared)
-          await transaction.execute(sql`UPDATE ${sql.identifier(published.document.name)} SET ${sql.identifier('published_at')} = ${input.publishedAt} WHERE ${sql.identifier('id')} = ${input.id}`)
+        if (input.includeShared) {
+          await updateDocument(domains, transaction, models, model, model.document, 'document', input.id, undefined, input.shared)
+          await transaction.execute(sql`UPDATE ${sql.identifier(model.document.name)} SET published_at = ${input.publishedAt} WHERE id = ${input.id}`)
         }
         if (input.locale) {
-          const locale = input.locale
-          await assertLocaleAllowed(registry, model.model, locale)
-          if (!input.localeId || !input.localized) throw new OperationError('DATABASE_OPERATION_ERROR', 'Localized publication requires the working locale ID and values.')
-          const current = firstRow(await transaction.execute(sql`SELECT * FROM ${sql.identifier(published.localized!.name)} WHERE ${sql.identifier('parent_id')} = ${input.id} AND ${sql.identifier('locale')} = ${locale} LIMIT 1`))
-          if (current) await updateDocument(domains, transaction, models, published, published.localized!, 'localized', String(current.id), locale, input.localized)
-          else await insertDocument(domains, transaction, models, published, published.localized!, 'localized', input.localeId, input.id, locale, input.localized)
-          await transaction.execute(sql`UPDATE ${sql.identifier(published.localized!.name)} SET ${sql.identifier('published_at')} = ${input.publishedAt} WHERE ${sql.identifier('parent_id')} = ${input.id} AND ${sql.identifier('locale')} = ${locale}`)
+          await assertLocaleAllowed(registry, model.model, input.locale)
+          if (!input.localeId || !input.localized || !model.localized) throw new OperationError('DATABASE_OPERATION_ERROR', 'Localized publication requires a translation.')
+          await updateDocument(domains, transaction, models, model, model.localized, 'localized', input.localeId, input.locale, input.localized)
+          await transaction.execute(sql`UPDATE ${sql.identifier(model.localized.name)} SET published_at = ${input.publishedAt}
+            WHERE parent_id = ${input.id} AND locale = ${input.locale}`)
         }
       }))
     },
     async deletePublishedLocale(input) {
-      return safeOperation('delete published state', () => atomic(async transaction => {
+      return safeOperation('withdraw publication', () => atomic(async transaction => {
         const model = getModel(models, input.model)
-        if (!model.publishedDocument) throw new OperationError('PUBLISHING_DISABLED', `Publishing is not enabled for model "${input.model}".`)
-        if (!input.locale || !model.publishedLocalized) {
-          const result = await transaction.execute(sql`DELETE FROM ${sql.identifier(model.publishedDocument.name)} WHERE ${sql.identifier('id')} = ${input.id} RETURNING ${sql.identifier('id')}`)
-          return rowsOf(result).length > 0
+        if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', 'Publishing is disabled.')
+        const clear = (table: PhysicalTable) => sql.join([sql`published_at = NULL`, ...table.columns.filter(column => column.fieldPath)
+          .map(column => sql`${sql.identifier(column.name)} = NULL`)], sql`, `)
+        const clearPairs = async (table: PhysicalTable, id: string) => {
+          for (const relation of model.relations) {
+            if (relation.sourceTable === table.name) await transaction.execute(sql`DELETE FROM ${sql.identifier(relation.name)} WHERE source_id = ${id}`)
+          }
         }
-        const registry = domains.localization(transaction)
-        await registry.lockLocale(input.locale, false)
-        await assertLocale(registry, input.locale)
-        const result = await transaction.execute(sql`DELETE FROM ${sql.identifier(model.publishedLocalized.name)} WHERE ${sql.identifier('parent_id')} = ${input.id} AND ${sql.identifier('locale')} = ${input.locale} RETURNING ${sql.identifier('id')}`)
-        const hasLocales = firstRow(await transaction.execute(sql`SELECT 1 FROM ${sql.identifier(model.publishedLocalized.name)} WHERE ${sql.identifier('parent_id')} = ${input.id} LIMIT 1`))
-        if (!hasLocales) await transaction.execute(sql`DELETE FROM ${sql.identifier(model.publishedDocument.name)} WHERE ${sql.identifier('id')} = ${input.id}`)
-        return rowsOf(result).length > 0
+        if (input.locale && model.localized) {
+          const registry = domains.localization(transaction)
+          await registry.lockLocale(input.locale, false)
+          await assertLocale(registry, input.locale)
+          const table = sql.identifier(model.localized.name)
+          const changed = await transaction.execute(sql`UPDATE ${table} SET ${clear(model.localized)}
+            WHERE parent_id = ${input.id} AND locale = ${input.locale} AND published_at IS NOT NULL RETURNING id`)
+          if (!rowsOf(changed).length) return false
+          await clearPairs(model.localized, String(firstRow(changed)!.id))
+          if (firstRow(await transaction.execute(sql`SELECT 1 FROM ${table} WHERE parent_id = ${input.id} AND published_at IS NOT NULL LIMIT 1`))) return true
+        }
+        const changed = await transaction.execute(sql`UPDATE ${sql.identifier(model.document.name)}
+          SET ${clear(model.document)} WHERE id = ${input.id} AND published_at IS NOT NULL RETURNING id`)
+        if (rowsOf(changed).length) await clearPairs(model.document, input.id)
+        return rowsOf(changed).length > 0
       }))
     },
     async listPublishedLocales(input) {
       return safeOperation('list published locales', async () => {
         const model = getModel(models, input.model)
-        if (!model.publishedDocument) return []
-        if (!model.publishedLocalized) return await selectOne(executor, model.publishedDocument, input.id) ? [''] : []
-        const result = await executor.execute(sql`SELECT ${sql.identifier('locale')} FROM ${sql.identifier(model.publishedLocalized.name)} WHERE ${sql.identifier('parent_id')} = ${input.id} ORDER BY ${sql.identifier('locale')}`)
+        if (!model.revisionTable) return []
+        if (!model.localized) return firstRow(await executor.execute(sql`SELECT 1 FROM ${documentSource(model, undefined, 'published')} p WHERE id = ${input.id}`)) ? [''] : []
+        const result = await executor.execute(sql`SELECT locale FROM ${localizedSource(model, 'published')} l WHERE parent_id = ${input.id} ORDER BY locale`)
         return rowsOf(result).map(row => String(row.locale))
       })
     },
@@ -559,19 +565,38 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         if (input.locale) await assertLocaleAllowed(domains.localization(transaction), model.model, input.locale)
+        if (input.status === 'draft') await assertIdentifiersAvailable(transaction, model, input.documentId, input.snapshot)
         const table = sql.identifier(model.revisionTable)
         // The document lock serializes changes. Never rewrite a saved payload or its ID.
         const locale = input.locale ?? null
-        const snapshot = JSON.stringify(input.snapshot)
+        // Match the relational reader's null and empty-list semantics even on first save.
+        const payload = structuredClone(input.snapshot) as Record<string, JsonValue>
+        if (input.status === 'draft') {
+          const fill = (path: readonly string[], fallback: JsonValue) => {
+            let value: unknown = payload
+            for (const part of path) value = isRecord(value) ? value[part] : undefined
+            if (value === undefined) setPath(payload, path, fallback)
+          }
+          for (const source of [model.document, ...(input.locale && model.localized ? [model.localized] : [])]) {
+            for (const column of source.columns) if (column.fieldPath) fill(column.fieldPath, null)
+            for (const relation of model.relations) if (relation.sourceTable === source.name) fill(relation.path, [])
+          }
+        }
+        const snapshot = JSON.stringify(payload)
         const identity = sql`document_id = ${input.documentId} AND ${locale ? sql`locale = ${locale}` : sql`locale IS NULL`}`
+        if (model.localized && (input.operation === 'createLocale' || !input.locale && input.status === 'draft')) {
+          await transaction.execute(sql`DELETE FROM ${table} WHERE document_id = ${input.documentId} AND locale IS NULL AND status = 'draft'`)
+        }
+        const status = input.operation === 'unpublish' && !firstRow(await transaction.execute(
+          sql`SELECT 1 FROM ${table} WHERE ${identity} AND status = 'draft'`)) ? 'draft' : input.status
         const matching = input.operation === 'publish' ? sql`AND snapshot = ${snapshot}::jsonb` : sql``
         const retired = input.operation === 'unpublish' ? sql`SELECT NULL::integer AS base_version WHERE false`
           : sql`UPDATE ${table} SET status = 'historical' WHERE ${identity} AND status = 'draft' ${matching} RETURNING base_version`
         await transaction.execute(sql`WITH retired AS (${retired})
           INSERT INTO ${table} (id, document_id, status, locale, operation, operation_id, version, snapshot, created_at, base_version)
-          SELECT ${input.id}, ${input.documentId}, ${input.status}, ${locale}, ${input.operation},
+          SELECT ${input.id}, ${input.documentId}, ${status}, ${locale}, ${input.operation},
             ${input.operationId ?? null}, ${input.version}, ${snapshot}::jsonb, ${input.createdAt},
-            CASE WHEN ${input.status === 'draft'} THEN coalesce((SELECT base_version FROM retired),
+            CASE WHEN ${status === 'draft'} THEN coalesce((SELECT base_version FROM retired),
               (SELECT max(version) FROM ${table} WHERE ${identity} AND operation = 'publish'), 0) END`)
         const transactionMedia = hasUploads ? domains.media(transaction, extractData) : undefined
         await transactionMedia?.insertRevision(input)
@@ -582,6 +607,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         const predicates: SQL[] = [sql`${sql.identifier('document_id')} = ${input.id}`]
+        if (model.localized) predicates.push(sql`locale IS NOT NULL`)
         if (input.allowedLocales) predicates.push(input.allowedLocales.length
           ? sql`locale IN (${sql.join(input.allowedLocales.map(code => sql`${code}`), sql`, `)})`
           : sql`FALSE`)
@@ -686,10 +712,12 @@ async function assertIdentifiersAvailable(executor: Executor, model: PostgresMod
     if (!column) throw new OperationError('DATABASE_OPERATION_ERROR', `Missing storage for identifier "${model.model.id}.${field.name}".`)
     const key = JSON.stringify(['identifier', model.model.id, field.name, value])
     await executor.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`)
-    for (const table of [model.document, model.publishedDocument]) {
-      if (!table) continue
+    {
+      const table = model.document
       const duplicate = firstRow(await executor.execute(sql`SELECT 1 FROM ${sql.identifier(table.name)}
-        WHERE ${sql.identifier(column.name)} = ${value} AND id <> ${id} LIMIT 1`))
+        WHERE ${sql.identifier(column.name)} = ${value} AND id <> ${id}
+        ${model.revisionTable ? sql`UNION ALL SELECT 1 FROM ${sql.identifier(model.revisionTable)}
+          WHERE status = 'draft' AND document_id <> ${id} AND snapshot ->> ${field.name} = ${value}` : sql``} LIMIT 1`))
       if (duplicate) throw new OperationError('UNIQUE_CONFLICT', `Identifier "${field.name}" is already used by another document in "${model.model.id}".`,
         { validation: { path: `document.${field.name}`, reason: 'duplicateIdentifier' } })
     }
@@ -699,15 +727,15 @@ async function assertIdentifiersAvailable(executor: Executor, model: PostgresMod
 async function insertDocument(domains: DocumentDomains, executor: Executor, models: ModelMap, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, parentId: string | undefined, locale: string | undefined, data: DocumentData): Promise<Record<string, unknown>> {
   if (scope === 'document') await assertIdentifiersAvailable(executor, getModel(models, model.model.id), id, data)
   const flattened = flattenDocumentData(model.model.fields, data, scope)
-  const columns = table.columns.filter(column => column.fieldPath && flattened.values.has(pathKey(column.fieldPath)))
+  const columns = table.columns.filter(column => column.fieldPath && (model.revisionTable || flattened.values.has(pathKey(column.fieldPath))))
   const names = ['id', ...(parentId !== undefined ? ['parent_id'] : []), ...(locale !== undefined ? ['locale'] : []), ...columns.map(column => column.name)]
   const values: SQL[] = [sql`${id}`, ...(parentId !== undefined ? [sql`${parentId}`] : []), ...(locale !== undefined ? [sql`${locale}`] : [])]
-  for (const column of columns) values.push(databaseParameter(flattened.values.get(pathKey(column.fieldPath!))!, column))
+  for (const column of columns) values.push(model.revisionTable ? sql`NULL` : databaseParameter(flattened.values.get(pathKey(column.fieldPath!))!, column))
   const query = sql`INSERT INTO ${sql.identifier(table.name)} (${sql.join(names.map(name => sql.identifier(name)), sql`, `)}) VALUES (${sql.join(values, sql`, `)}) RETURNING *`
   const row = firstRow(await executor.execute(query))
   if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', `Insert into "${table.name}" returned no row.`)
   await writeRelations(domains, executor, models, model, model.relations, table, id, locale, flattened.relations)
-  if (model.model.path && flattened.values.has('slug')) await domains.validatePaths(executor, models, model.model.id, locale, model.publishedDocument?.name === table.name || model.publishedLocalized?.name === table.name ? 'published' : 'draft')
+  if (model.model.path && flattened.values.has('slug')) await domains.validatePaths(executor, models, model.model.id, locale, model.revisionTable ? 'published' : 'draft')
   return row
 }
 
@@ -738,7 +766,7 @@ async function updateDocument(domains: DocumentDomains, executor: Executor, mode
   const row = firstRow(await executor.execute(query))
   if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', `No document with id "${id}" exists in "${table.name}".`)
   await writeRelations(domains, executor, models, model, model.relations, table, id, locale, flattened.relations)
-  if (model.model.path && flattened.values.has('slug')) await domains.validatePaths(executor, models, model.model.id, locale, model.publishedDocument?.name === table.name || model.publishedLocalized?.name === table.name ? 'published' : 'draft')
+  if (model.model.path && flattened.values.has('slug')) await domains.validatePaths(executor, models, model.model.id, locale, model.revisionTable ? 'published' : 'draft')
   return row
 }
 
@@ -758,7 +786,7 @@ async function writeRelations(domains: DocumentDomains, executor: Executor, mode
         FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) WITH ORDINALITY AS target(id, ordinal)`)
     }
     if (relation.field.assignment === 'non-overlapping') {
-      const stage = model.publishedDocument?.name === sourceTable.name || model.publishedLocalized?.name === sourceTable.name ? 'published' : 'draft'
+      const stage = model.revisionTable ? 'published' : 'draft'
       await domains.validateAssignments(executor, models, relation.targetModel, locale, stage)
     }
   }
@@ -786,22 +814,21 @@ export async function readEditorialFeed(executor: Executor, models: readonly Pos
     const grant = grants.get(model.model.id)
     if (!grant || model.model.upload ||
         grant.ids !== 'all' && (!Array.isArray(grant.ids) || !grant.ids.length || !grant.ids.every(isDocumentId))) continue
-    const { document, localized, publishedDocument, publishedLocalized } = model
-    if ((published || drafts) && !publishedDocument) continue
+    const { document, localized } = model
+    if ((published || drafts) && !model.revisionTable) continue
     if (drafts && grant.comparePublication !== true) continue
     if (localized ? grant.locales !== 'all' &&
         (!Array.isArray(grant.locales) || !grant.locales.every(locale => locales.includes(locale)))
       : grant.locales !== 'unlocalized') continue
-    if (published && localized && !publishedLocalized) continue
     // The all-locales feed needs a deterministic, authorized title scope for a shared edit.
     if (edited && localized && input.locale === undefined && !defaultLocale) continue
     const allowedLocales = locales.filter(locale => (input.locale === undefined || input.locale === locale) &&
       (grant.locales === 'all' || Array.isArray(grant.locales) && grant.locales.includes(locale)))
     if (localized && !allowedLocales.length) continue
-    const source = published && publishedDocument ? publishedDocument : document
-    const variant = published ? publishedLocalized : localized
-    const workingWithPublication = !published && grant.comparePublication === true && publishedDocument
-    if (workingWithPublication && localized && !publishedLocalized) continue
+    const source = document
+    const variant = localized
+    const workingWithPublication = !published && grant.comparePublication === true && model.revisionTable
+    const stage = published ? 'published' : 'draft'
     const publishedAlias = localized ? 'pl' : 'pp'
     const sharedChanged = workingWithPublication ? differencesBetweenStages(model, document, 'p', 'pp') : sql`FALSE`
     const localeChanged = workingWithPublication && localized ? differencesBetweenStages(model, localized, 'l', 'pl') : sql`FALSE`
@@ -834,13 +861,13 @@ export async function readEditorialFeed(executor: Executor, models: readonly Pos
         ${edited ? sql`activity.id::text` : sql`NULL::text`} AS activity_id,
         ${edited ? sql`activity.locale` : sql`NULL::text`} AS activity_locale,
         ${edited ? sql`activity.has_localized_change` : sql`FALSE`} AS activity_has_localized_change
-      FROM ${sql.identifier(source.name)} p
-      ${variant ? sql`JOIN ${sql.identifier(variant.name)} l ON l.parent_id = p.id AND l.locale = ANY(${textArray(allowedLocales)})` : sql``}
+      FROM ${documentSource(model, input.locale, stage)} p
+      ${variant ? sql`JOIN ${localizedSource(model, stage)} l ON l.parent_id = p.id AND l.locale = ANY(${textArray(allowedLocales)})` : sql``}
       ${edited && variant && input.locale === undefined && defaultLocale
-        ? sql`LEFT JOIN ${sql.identifier(variant.name)} default_title ON default_title.parent_id = p.id AND default_title.locale = ${defaultLocale}` : sql``}
-      ${workingWithPublication ? sql`LEFT JOIN ${sql.identifier(workingWithPublication.name)} pp ON pp.id = p.id` : sql``}
-      ${workingWithPublication && variant && publishedLocalized
-        ? sql`LEFT JOIN ${sql.identifier(publishedLocalized.name)} pl ON pl.parent_id = pp.id AND pl.locale = l.locale` : sql``}
+        ? sql`LEFT JOIN ${localizedSource(model, stage)} default_title ON default_title.parent_id = p.id AND default_title.locale = ${defaultLocale}` : sql``}
+      ${workingWithPublication ? sql`LEFT JOIN ${documentSource(model, undefined, 'published')} pp ON pp.id = p.id` : sql``}
+      ${workingWithPublication && variant
+        ? sql`LEFT JOIN ${localizedSource(model, 'published')} pl ON pl.parent_id = pp.id AND pl.locale = l.locale` : sql``}
       ${edited ? sql`JOIN LATERAL (
           SELECT log.id, log.locale, log.created_at,
             EXISTS (SELECT 1 FROM jsonb_array_elements(log.changes) AS change(value)
@@ -894,7 +921,7 @@ async function selectLocalized(executor: Executor, table: PhysicalTable, id: str
 async function readDocumentWithLocale(executor: Executor, model: PostgresModelSchema, id: string, locale: string, stage: 'draft' | 'published' | undefined): Promise<StoredDocumentResult | null> {
   const localized = model.localized
   if (!localized) throw new OperationError('DATABASE_OPERATION_ERROR', `Model "${model.model.id}" has localization disabled.`)
-  const query = sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(localized, 'l')} AS locale_row FROM ${documentSource(model, locale, stage)} AS p INNER JOIN ${sql.identifier(localized.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} WHERE p.${sql.identifier('id')} = ${id} AND l.${sql.identifier('locale')} = ${locale} AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
+  const query = sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(localized, 'l')} AS locale_row FROM ${documentSource(model, locale, stage)} AS p INNER JOIN ${localizedSource(model, stage)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} WHERE p.${sql.identifier('id')} = ${id} AND l.${sql.identifier('locale')} = ${locale} AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
   const row = firstRow(await executor.execute(query))
   if (!row) return null
   return storedResult(executor, model.model.id, model, asRow(row.parent_row), asRow(row.locale_row))
@@ -902,7 +929,7 @@ async function readDocumentWithLocale(executor: Executor, model: PostgresModelSc
 
 async function findDocuments(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, locales: readonly string[], input: Parameters<DatabaseOperations['findDocuments']>[0]): Promise<{ records: readonly StoredDocumentResult[]; totalDocs: number }> {
   const source = getModel(models, input.model)
-  const model = stageModel(source, input.stage)
+  const model = source
   const localized = model.localized !== undefined
   const locale = input.locale
   if (localized) {
@@ -913,18 +940,23 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   const includeMissing = localized && (input.allLocales || input.translation === 'missing' || input.translation === 'unpublished' || includesMissingLocale(input.where))
   const join = includeMissing ? sql`LEFT JOIN` : sql`INNER JOIN`
   const from = localized
-    ? sql` FROM ${documentSource(model, locale, input.stage ?? 'draft')} AS p ${join} ${sql.identifier(model.localized!.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale}`
-    : sql` FROM ${sql.identifier(model.document.name)} AS p`
+    ? sql` FROM ${documentSource(model, locale, input.stage ?? 'draft')} AS p ${join} ${localizedSource(model, input.stage)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale}`
+    : sql` FROM ${documentSource(model, undefined, input.stage)} AS p`
   const predicates: SQL[] = [activeContent(input.model, sql`p.id`)]
   const statuses = (field: '$translation' | '$publication', value: unknown) => statusPredicate(source, input, field, value)
   if (input.where) predicates.push(predicateSql(input.where, model, statuses))
   if (input.translation) predicates.push(statuses('$translation', input.translation))
-  if (input.stage === 'published' && localized && includeMissing && source.publishedLocalized) {
-    predicates.push(sql`EXISTS (SELECT 1 FROM ${sql.identifier(source.publishedLocalized.name)} AS published WHERE published.parent_id = p.id AND published.locale IN (${sql.join(locales.map(code => sql`${code}`), sql`, `)}))`)
+  if (input.stage === 'published' && localized && includeMissing && source.localized) {
+    predicates.push(sql`EXISTS (SELECT 1 FROM ${localizedSource(source, 'published')} AS published WHERE published.parent_id = p.id AND published.locale IN (${sql.join(locales.map(code => sql`${code}`), sql`, `)}))`)
   }
   if (input.publication) predicates.push(statuses('$publication', input.publication))
   const whereClause = predicates.length ? sql` WHERE ${sql.join(predicates, sql` AND `)}` : sql``
-  const countQuery = sql`SELECT count(*)::int AS total_docs${from}${whereClause}`
+  // The identity and locale rows exist independently of a draft. Avoid looking up
+  // a revision for every matching identity when only metadata determines membership.
+  const identityOnly = model.revisionTable && input.stage !== 'published' && !input.where && !input.translation && !input.publication
+  const identities = identityOnly ? sql` FROM ${sql.identifier(model.document.name)} p
+    ${localized ? sql`${join} ${sql.identifier(model.localized!.name)} l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``}` : from
+  const countQuery = sql`SELECT count(*)::int AS total_docs${identities}${whereClause}`
   const countRow = firstRow(await executor.execute(countQuery))
   const totalDocs = Number(countRow?.total_docs ?? 0)
   // Internal count requests have no page to hydrate.
@@ -937,11 +969,14 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   const page = sql`${from}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}`
   // PostgreSQL evaluates target expressions on skipped rows below Limit. Bound the
   // page first and restate its ordering outside the subquery for deterministic ties.
-  const sourcePage = !localized && input.offset > 0
+  const metadataOrder = identityOnly && input.sort.every(sort => sort.path.length === 1 && ['id', 'createdAt', 'updatedAt'].includes(sort.path[0]!))
+  const sourcePage = metadataOrder
+    ? sql`${from} JOIN (SELECT p.id${identities}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}) selected ON selected.id = p.id${orderClause}`
+    : !localized && input.offset > 0
     ? sql` FROM (SELECT p.*${page}) AS p${orderClause}`
     : page
   const query = localized
-    ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row${page}`
+    ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row${sourcePage}`
     : sql`SELECT ${rowJson(model.document, 'p')} AS parent_row${sourcePage}`
   const rows = rowsOf(await executor.execute(query))
   const parentRows = rows.map(row => asRow(row.parent_row))
@@ -962,16 +997,16 @@ interface LifecycleStageSnapshot {
 }
 
 async function readLifecycleStage(executor: Executor, source: PostgresModelSchema, ids: readonly string[], stage: 'draft' | 'published', mode: 'active' | 'trash' | 'all' = 'active'): Promise<readonly LifecycleStageSnapshot[]> {
-  const model = stageModel(source, stage)
+  const model = source
   const idList = sql.join(ids.map(id => sql`${id}`), sql`, `)
   const active = activeContent(source.model.id, sql`p.id`)
   const trashFlag = mode === 'all' ? sql`, NOT ${active} AS integrity_trashed` : sql``
   const state = mode === 'all' ? sql`TRUE` : mode === 'trash' ? sql`NOT ${active}` : active
-  const parentRows = rowsOf(await executor.execute(sql`SELECT p.* ${trashFlag} FROM ${sql.identifier(model.document.name)} p WHERE p.id IN (${idList}) AND ${state}`))
+  const parentRows = rowsOf(await executor.execute(sql`SELECT p.* ${trashFlag} FROM ${documentSource(model, undefined, stage)} p WHERE p.id IN (${idList}) AND ${state}`))
   if (parentRows.length === 0) return []
   const parentIds = parentRows.map(row => String(row.id))
   const localeRows = model.localized
-    ? rowsOf(await executor.execute(sql`SELECT * FROM ${sql.identifier(model.localized.name)} WHERE ${sql.identifier('parent_id')} IN (${sql.join(parentIds.map(id => sql`${id}`), sql`, `)})`))
+    ? rowsOf(await executor.execute(sql`SELECT * FROM ${localizedSource(model, stage)} l WHERE ${sql.identifier('parent_id')} IN (${sql.join(parentIds.map(id => sql`${id}`), sql`, `)})`))
     : []
   const relationValues = await loadRelationValues(executor, model, parentRows, localeRows)
   const byParent = new Map<string, Map<string, StoredLocalizedDocument>>()
@@ -991,7 +1026,7 @@ async function loadRelationValues(executor: Executor, model: PostgresModelSchema
   const values = new Map<string, ReadonlyMap<string, readonly string[]>>()
   for (const relation of model.relations) {
     const sourceRows = relation.sourceTable === model.document.name ? parentRows : relation.sourceTable === model.localized?.name ? localeRows : []
-    const sourceIds = [...new Set(sourceRows.map(row => String(row.id))) ]
+    const sourceIds = [...new Set(sourceRows.filter(row => !isRecord(row.__draft_links) || !Object.hasOwn(row.__draft_links, relation.field.path)).map(row => String(row.id))) ]
     if (sourceIds.length === 0) continue
     const sourceIdList = sql.join(sourceIds.map(id => sql`${id}`), sql`, `)
     const result = await executor.execute(sql`SELECT ${sql.identifier('source_id')}, ${sql.identifier('target_id')} FROM ${sql.identifier(relation.name)} WHERE ${sql.identifier('source_id')} IN (${sourceIdList}) ORDER BY ${sql.identifier('source_id')}, ${sql.identifier('position')}`)
@@ -1009,9 +1044,9 @@ async function loadRelationValues(executor: Executor, model: PostgresModelSchema
 
 function singletonSelect(model: PostgresModelSchema, localized: boolean, locale?: string, stage?: 'draft' | 'published'): SQL {
   if (localized) {
-    return sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row FROM ${documentSource(model, locale, stage)} AS p LEFT JOIN ${sql.identifier(model.localized!.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale!} WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
+    return sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row FROM ${documentSource(model, locale, stage)} AS p LEFT JOIN ${localizedSource(model, stage)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale!} WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
   }
-  return sql`SELECT ${rowJson(model.document, 'p')} AS parent_row FROM ${sql.identifier(model.document.name)} AS p WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
+  return sql`SELECT ${rowJson(model.document, 'p')} AS parent_row FROM ${documentSource(model, undefined, stage)} AS p WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
 }
 
 function rowJson(table: PhysicalTable, alias: string): SQL {
@@ -1027,9 +1062,9 @@ function differencesBetweenStages(model: PostgresModelSchema, table: PhysicalTab
   const draft = sql.identifier(draftAlias), published = sql.identifier(publishedAlias)
   const columns = table.columns.flatMap(column => column.fieldPath
     ? [sql`${draft}.${sql.identifier(column.name)} IS DISTINCT FROM ${published}.${sql.identifier(column.name)}`] : [])
-  const relations = model.relations.flatMap(relation => relation.sourceTable === table.name && relation.publishedName ? [
-    sql`ARRAY(SELECT target_id FROM ${sql.identifier(relation.name)} WHERE source_id = ${draft}.id ORDER BY position)
-      IS DISTINCT FROM ARRAY(SELECT target_id FROM ${sql.identifier(relation.publishedName)} WHERE source_id = ${published}.id ORDER BY position)`,
+  const relations = model.relations.flatMap(relation => relation.sourceTable === table.name ? [
+    sql`((${draft}.__draft_links -> ${relation.field.path}::text) IS NOT NULL AND (${draft}.__draft_links -> ${relation.field.path}::text)
+      IS DISTINCT FROM to_jsonb(ARRAY(SELECT target_id FROM ${sql.identifier(relation.name)} WHERE source_id = ${published}.id ORDER BY position)))`,
   ] : [])
   return sql`(${sql.join([sql`FALSE`, ...columns, ...relations], sql` OR `)})`
 }
@@ -1041,24 +1076,24 @@ function statusPredicate(source: PostgresModelSchema, input: Parameters<Database
   if (field === '$translation') {
     if (value === 'missing') return sql`l.id IS NULL`
     if (value === 'exists') return sql`l.id IS NOT NULL`
-    const table = source.publishedLocalized
+    const table = source.localized
     if (!table || value !== 'published' && value !== 'unpublished') throw new OperationError('INVALID_LOCALIZATION', 'This model does not publish localized content.')
-    const exists = sql`EXISTS (SELECT 1 FROM ${sql.identifier(table.name)} AS published WHERE published.parent_id = p.id AND published.locale = ${locale})`
+    const exists = sql`EXISTS (SELECT 1 FROM ${sql.identifier(table.name)} AS published WHERE published.published_at IS NOT NULL AND published.parent_id = p.id AND published.locale = ${locale})`
     return value === 'published' ? exists : sql`NOT ${exists}`
   }
-  const published = localized ? source.publishedLocalized : source.publishedDocument
-  if (!published || !source.publishedDocument || input.stage === 'published') throw new OperationError('INVALID_OPERATION', 'Publication filters require the working perspective.')
+  const published = localized ? source.localized : source.document
+  if (!published || !source.revisionTable || input.stage === 'published') throw new OperationError('INVALID_OPERATION', 'Publication filters require the working perspective.')
   const match = localized ? sql`published.parent_id = p.id AND published.locale = ${locale}` : sql`published.id = p.id`
   if (value === 'draft') {
-    const exists = sql`EXISTS (SELECT 1 FROM ${sql.identifier(published.name)} AS published WHERE ${match})`
+    const exists = sql`EXISTS (SELECT 1 FROM ${sql.identifier(published.name)} AS published WHERE published.published_at IS NOT NULL AND ${match})`
     return localized ? sql`l.id IS NOT NULL AND NOT ${exists}` : sql`NOT ${exists}`
   }
   const sharedChanged = differencesBetweenStages(source, source.document, 'p', localized ? 'published_parent' : 'published')
   const localizedChanged = source.localized ? differencesBetweenStages(source, source.localized, 'l', 'published') : sql`FALSE`
   const sharedJoin = localized
-    ? sql`JOIN ${sql.identifier(source.publishedDocument.name)} AS published_parent ON published_parent.id = p.id` : sql``
+    ? sql`JOIN ${sql.identifier(source.document.name)} AS published_parent ON published_parent.id = p.id` : sql``
   const changed = sql`(${sharedChanged} OR ${localizedChanged})`
-  return sql`EXISTS (SELECT 1 FROM ${sql.identifier(published.name)} AS published ${sharedJoin} WHERE ${match}
+  return sql`EXISTS (SELECT 1 FROM ${sql.identifier(published.name)} AS published ${sharedJoin} WHERE published.published_at IS NOT NULL AND ${match}
     AND ${value === 'modified' ? changed : sql`NOT ${changed}`})`
 }
 
@@ -1125,6 +1160,11 @@ async function extractData(executor: Executor, model: PostgresModelSchema, table
   }
   for (const relation of model.relations) {
     if (relation.sourceTable !== table.name) continue
+    if (isRecord(row.__draft_links) && Object.hasOwn(row.__draft_links, relation.field.path)) {
+      const value = row.__draft_links[relation.field.path]
+      setPath(output, relation.path, Array.isArray(value) ? value.map(String) : [])
+      continue
+    }
     const ids = relationValues
       ? [...(relationValues.get(relation.name)?.get(String(row.id)) ?? [])]
       : rowsOf(await executor.execute(sql`SELECT ${sql.identifier('target_id')} FROM ${sql.identifier(relation.name)} WHERE ${sql.identifier('source_id')} = ${String(row.id)} ORDER BY ${sql.identifier('position')}`)).map(target => String(target.target_id))
@@ -1309,18 +1349,6 @@ function getModel(models: ReadonlyMap<string, PostgresModelSchema>, id: string):
   const model = models.get(id)
   if (!model) throw new ModelNotFoundError(id)
   return model
-}
-
-function stageModel(model: PostgresModelSchema, stage: 'draft' | 'published' = 'draft'): PostgresModelSchema {
-  if (stage === 'draft') return model
-  if (!model.publishedDocument) throw new OperationError('PUBLISHING_DISABLED', `Published perspective is not enabled for model "${model.model.id}".`)
-  const relations = model.relations.map(relation => ({
-    ...relation,
-    name: relation.publishedName ?? relation.name,
-    sourceTable: relation.publishedSourceTable ?? relation.sourceTable,
-  }))
-  const { localized: _localized, ...base } = model
-  return { ...base, document: model.publishedDocument, ...(model.publishedLocalized ? { localized: model.publishedLocalized } : {}), relations }
 }
 
 function textArray(values: readonly string[]): SQL {

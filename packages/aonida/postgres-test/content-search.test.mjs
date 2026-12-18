@@ -68,7 +68,8 @@ function indexed(exercise) {
         total += progress.rows
         if (progress.ready) break
       }
-      expect(total).toBe(10)
+      // Three identities and three translations. Current rows also resolve active drafts.
+      expect(total).toBe(6)
       expect(await advance()).toEqual({ ready: true, rows: 0 })
     }
     await exercise({ api, sql, first, second, draft, editor, query, prepare, backfill, locale })

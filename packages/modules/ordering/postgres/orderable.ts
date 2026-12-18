@@ -1,3 +1,4 @@
+import { documentSource, localizedSource, relationSource } from 'aonida/database/postgres/document-source'
 import { trashedDocuments } from '../../content/public/trash-queries.js'
 import { OperationError } from "aonida/errors"
 import { ORDERABLE_RANK_GAP, rankBetween, rebalanceRanks } from '../orderable.js'
@@ -62,37 +63,31 @@ export function postgresOrderable(executor: Executor, models: ReadonlyMap<string
     const field = definition.relationshipField
     const physical = models.get(definition.relationshipModel)!
     const context = models.get(definition.contextModel)!
-    const published = stage === 'published'
-    const relationName = published ? relation?.publishedName ?? relation?.name : relation?.name
-    const relationshipTable = field.localized
-      ? (published ? physical.publishedLocalized ?? physical.localized : physical.localized)
-      : (published ? physical.publishedDocument ?? physical.document : physical.document)
+    const relationshipTable = field.localized ? physical.localized : physical.document
     const column = relationshipTable?.columns.find(candidate => candidate.fieldPath?.join('.') === field.path)
-    if (!relationshipTable || (field.hasMany && !relationName) || (!field.hasMany && !column)) {
+    if (!relationshipTable || (field.hasMany && !relation) || (!field.hasMany && !column)) {
       throw new OperationError('UNSUPPORTED_FIELD_STORAGE', 'This relationship cannot define ranking membership in the current database adapter.')
     }
-    const memberTable = published ? member.publishedDocument ?? member.document : member.document
-    const contextTable = published ? context.publishedDocument ?? context.document : context.document
-    const memberLocaleTable = published ? member.publishedLocalized ?? member.localized : member.localized
+    const memberLocaleTable = member.localized
     const memberAvailability = member.model.localization === 'document' && memberLocaleTable && locale
-      ? sql`JOIN ${sql.identifier(memberLocaleTable.name)} available_locale ON available_locale.parent_id = m.id AND available_locale.locale = ${locale}`
+      ? sql`JOIN ${localizedSource(member, stage)} available_locale ON available_locale.parent_id = m.id AND available_locale.locale = ${locale}`
       : sql``
     const localizedRelationship = field.localized ? locale : undefined
     let rows: Row[]
     if (definition.direction === 'member-to-context') {
       if (field.hasMany) {
         rows = await db.execute(sql`SELECT DISTINCT ${field.localized ? sql`s.parent_id` : sql`rel.source_id`} AS id
-          FROM ${sql.identifier(relationName!)} rel
-          ${field.localized ? sql`JOIN ${sql.identifier(relationshipTable.name)} s ON s.id = rel.source_id` : sql``}
-          JOIN ${sql.identifier(memberTable.name)} m ON m.id = ${field.localized ? sql`s.parent_id` : sql`rel.source_id`}
+          FROM ${relationSource(physical, relation!, stage, locale)} rel
+          ${field.localized ? sql`JOIN ${localizedSource(physical, stage)} s ON s.id = rel.source_id` : sql``}
+          JOIN ${documentSource(member, locale, stage)} m ON m.id = ${field.localized ? sql`s.parent_id` : sql`rel.source_id`}
           ${memberAvailability}
           WHERE rel.target_id = ${identity.contextId} ${localizedRelationship ? sql`AND s.locale = ${localizedRelationship}` : sql``}
             AND NOT EXISTS (SELECT 1 FROM ${trashedDocuments} t WHERE t.model = ${identity.model} AND t.document_id = m.id)
           ORDER BY id`) as Row[]
       } else {
-        rows = await db.execute(sql`SELECT DISTINCT d.id, d.created_at FROM ${sql.identifier(memberTable.name)} d
-          ${field.localized ? sql`JOIN ${sql.identifier(relationshipTable.name)} s ON s.parent_id = d.id ${localizedRelationship ? sql`AND s.locale = ${localizedRelationship}` : sql``}` : sql``}
-          ${member.model.localization === 'document' && memberLocaleTable && locale ? sql`JOIN ${sql.identifier(memberLocaleTable.name)} available_locale ON available_locale.parent_id = d.id AND available_locale.locale = ${locale}` : sql``}
+        rows = await db.execute(sql`SELECT DISTINCT d.id, d.created_at FROM ${documentSource(member, locale, stage)} d
+          ${field.localized ? sql`JOIN ${localizedSource(physical, stage)} s ON s.parent_id = d.id ${localizedRelationship ? sql`AND s.locale = ${localizedRelationship}` : sql``}` : sql``}
+          ${member.model.localization === 'document' && memberLocaleTable && locale ? sql`JOIN ${localizedSource(member, stage)} available_locale ON available_locale.parent_id = d.id AND available_locale.locale = ${locale}` : sql``}
           WHERE ${field.localized ? sql`s.${sql.identifier(column!.name)}` : sql`d.${sql.identifier(column!.name)}`} = ${identity.contextId}
             ${field.localized && localizedRelationship ? sql`AND s.locale = ${localizedRelationship}` : sql``}
             AND NOT EXISTS (SELECT 1 FROM ${trashedDocuments} t WHERE t.model = ${identity.model} AND t.document_id = d.id)
@@ -100,22 +95,22 @@ export function postgresOrderable(executor: Executor, models: ReadonlyMap<string
       }
     } else if (field.hasMany) {
       const sourceContext = field.localized
-        ? sql`JOIN ${sql.identifier(relationshipTable.name)} c ON c.id = rel.source_id`
+        ? sql`JOIN ${localizedSource(physical, stage)} c ON c.id = rel.source_id`
         : sql``
       const sourceCondition = field.localized
         ? sql`c.parent_id = ${identity.contextId} ${localizedRelationship ? sql`AND c.locale = ${localizedRelationship}` : sql``}`
         : sql`rel.source_id = ${identity.contextId}`
-      rows = await db.execute(sql`SELECT DISTINCT rel.target_id AS id FROM ${sql.identifier(relationName!)} rel ${sourceContext}
-        JOIN ${sql.identifier(memberTable.name)} m ON m.id = rel.target_id
+      rows = await db.execute(sql`SELECT DISTINCT rel.target_id AS id FROM ${relationSource(physical, relation!, stage, locale)} rel ${sourceContext}
+        JOIN ${documentSource(member, locale, stage)} m ON m.id = rel.target_id
         ${memberAvailability}
         WHERE ${sourceCondition} AND NOT EXISTS (SELECT 1 FROM ${trashedDocuments} t WHERE t.model = ${identity.model} AND t.document_id = m.id)
         ORDER BY id`) as Row[]
     } else {
       const sourceContext = field.localized
-        ? sql`JOIN ${sql.identifier(relationshipTable.name)} c ON c.parent_id = d.id ${localizedRelationship ? sql`AND c.locale = ${localizedRelationship}` : sql``}`
+        ? sql`JOIN ${localizedSource(physical, stage)} c ON c.parent_id = d.id ${localizedRelationship ? sql`AND c.locale = ${localizedRelationship}` : sql``}`
         : sql``
-      rows = await db.execute(sql`SELECT m.id FROM ${sql.identifier(contextTable.name)} d ${sourceContext}
-        JOIN ${sql.identifier(memberTable.name)} m ON m.id = ${field.localized ? sql`c.${sql.identifier(column!.name)}` : sql`d.${sql.identifier(column!.name)}`}
+      rows = await db.execute(sql`SELECT m.id FROM ${documentSource(context, locale, stage)} d ${sourceContext}
+        JOIN ${documentSource(member, locale, stage)} m ON m.id = ${field.localized ? sql`c.${sql.identifier(column!.name)}` : sql`d.${sql.identifier(column!.name)}`}
         ${memberAvailability}
         WHERE d.id = ${identity.contextId} AND NOT EXISTS (SELECT 1 FROM ${trashedDocuments} t WHERE t.model = ${identity.model} AND t.document_id = m.id)
         ORDER BY m.created_at, m.id`) as Row[]

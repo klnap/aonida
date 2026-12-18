@@ -4,7 +4,7 @@ import { constraintName, physicalIdentifier } from './schema.js'
 import type { PhysicalColumn, PhysicalTable, PostgresSchema } from './schema.js'
 
 /**
- * MikroORM metadata for the tables a model compiles to (documents, locales, published copies, revisions and relation
+ * MikroORM metadata for the tables a model compiles to (documents, locales, revisions and relation
  * tables). It exists so schema differences can be computed and reviewed as migrations; runtime persistence never
  * hydrates these entities. Framework-owned tables (comments, trash, locale registry, outbox, search, authentication)
  * are changed only by hand-written migrations and are not described here.
@@ -125,13 +125,9 @@ export function buildEntitySchemas(schema: PostgresSchema, views: ReadonlyMap<st
     const singleton = Boolean(entry.model.singleton)
     entities.push(modelTable(entry.document, singleton, undefined, ref, views))
     if (entry.localized) entities.push(modelTable(entry.localized, singleton, entry.document.name, ref, views))
-    if (entry.publishedDocument) entities.push(modelTable(entry.publishedDocument, singleton, undefined, ref, views))
-    // The published locale table's parent key references the working document table, as in every existing database.
-    if (entry.publishedLocalized && entry.publishedDocument) entities.push(modelTable(entry.publishedLocalized, singleton, entry.document.name, ref, views))
     if (entry.revisionTable) entities.push(revisionTable(entry.revisionTable, entry.document.name, ref))
     for (const relation of entry.relations) {
       if (!views.has(relation.name)) entities.push(relationTable(relation.name, relation.sourceTable, ref))
-      if (relation.publishedName && relation.publishedSourceTable && !views.has(relation.publishedName)) entities.push(relationTable(relation.publishedName, relation.publishedSourceTable, ref))
     }
   }
   for (const entity of entities) registry.set(entity.meta.className, entity)

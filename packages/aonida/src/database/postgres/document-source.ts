@@ -1,0 +1,69 @@
+import { sql } from './orm/sql.js'
+import type { SQL } from './orm/sql.js'
+import type { PhysicalTable, PostgresModelSchema } from './schema.js'
+
+type Stage = 'draft' | 'published' | undefined
+const types = { text: 'text', doublePrecision: 'double precision', numeric: 'numeric', boolean: 'boolean',
+  date: 'date', timestamp: 'timestamptz', integer: 'integer', smallint: 'smallint' }
+
+export function documentSource(model: PostgresModelSchema, locale?: string, stage?: Stage, fields?: ReadonlySet<string>): SQL {
+  return source(model, model.document, locale, stage, fields)
+}
+
+export function localizedSource(model: PostgresModelSchema, stage?: Stage, fields?: ReadonlySet<string>): SQL {
+  return source(model, model.localized!, undefined, stage, fields)
+}
+
+// Filtering and ordering operate on typed SQL expressions before pagination.
+// A shared edit competes only with changes since its own publication base.
+function source(model: PostgresModelSchema, table: PhysicalTable, locale: string | undefined, stage: Stage, fields?: ReadonlySet<string>): SQL {
+  const name = sql.identifier(table.name)
+  if (!model.revisionTable) return name
+  if (stage === 'published') return sql`(SELECT * FROM ${name} WHERE published_at IS NOT NULL)`
+  const localized = table.kind === 'localized'
+  const revisions = sql.identifier(model.revisionTable)
+  const columns = table.columns.filter(c => !fields || !c.fieldPath || fields.has(c.name)).map(column => {
+    const key = sql.identifier(column.name)
+    if (!column.fieldPath) return sql`r.${key}`
+    const path = sql`ARRAY[${sql.join(column.fieldPath.map(part => sql`${part}`), sql`, `)}]::text[]`
+    const value = sql`d.snapshot #> ${path}`
+    const proposed = column.dataType === 'jsonb' ? sql`NULLIF(${value}, 'null'::jsonb)`
+      : sql`(d.snapshot #>> ${path})::${sql.raw(types[column.dataType])}`
+    const changed = localized ? sql`TRUE` : sql`(r.published_at IS NULL OR b.id IS NULL OR ${value} IS DISTINCT FROM (b.snapshot #> ${path}))`
+    return sql`CASE WHEN d.id IS NOT NULL AND ${changed} THEN ${proposed} ELSE r.${key} END AS ${key}`
+  })
+  const select = localized
+    ? sql`${revisions} d ON d.document_id = r.parent_id AND d.locale = r.locale AND d.status = 'draft'`
+    : model.localized
+      ? sql`LATERAL (SELECT * FROM ${revisions} v WHERE v.document_id = r.id AND v.status = 'draft'
+          AND ((v.locale IS NOT DISTINCT FROM ${locale ?? null}::text AND v.base_version > 0) OR r.published_at IS NULL
+            OR (${locale ? sql`NOT EXISTS (SELECT 1 FROM ${sql.identifier(model.localized.name)} current_locale
+              WHERE current_locale.parent_id = r.id AND current_locale.locale = ${locale} AND current_locale.published_at IS NOT NULL)` : sql`TRUE`} AND v.version > (
+            SELECT coalesce(max(h.version), 0) FROM ${revisions} h WHERE h.document_id = r.id AND h.operation IN ('publish', 'discard'))))
+          ORDER BY (v.locale IS NOT DISTINCT FROM ${locale ?? null}::text AND v.base_version > 0) DESC, v.version DESC, v.id DESC LIMIT 1) d ON TRUE`
+      : sql`${revisions} d ON d.document_id = r.id AND d.locale IS NULL AND d.status = 'draft'`
+  const base = localized ? sql`` : sql`LEFT JOIN ${revisions} b ON b.document_id = d.document_id
+      AND b.locale IS NOT DISTINCT FROM d.locale AND b.version = d.base_version AND b.operation = 'publish'`
+  const relations = model.relations.filter(rel => rel.sourceTable === table.name)
+  const overrides = relations.map(relation => {
+    const path = sql`ARRAY[${sql.join(relation.path.map(part => sql`${part}`), sql`, `)}]::text[]`
+    const changed = localized ? sql`TRUE` : sql`r.published_at IS NULL OR b.id IS NULL OR
+      (d.snapshot #> ${path}) IS DISTINCT FROM (b.snapshot #> ${path})`
+    return sql`CASE WHEN ${changed} THEN jsonb_build_object(${relation.field.path}::text,
+      COALESCE(NULLIF(d.snapshot #> ${path}, 'null'::jsonb), '[]'::jsonb)) ELSE '{}'::jsonb END`
+  })
+  const links = relations.length ? sql`, CASE WHEN d.id IS NOT NULL THEN ${sql.join(overrides, sql` || `)} END AS __draft_links` : sql``
+  return sql`(SELECT ${sql.join(columns, sql`, `)}${links} FROM ${name} r LEFT JOIN ${select} ${base})`
+}
+
+export function relationSource(model: PostgresModelSchema, relation: PostgresModelSchema['relations'][number], stage: Stage, locale?: string): SQL {
+  const pairs = sql.identifier(relation.name)
+  if (!model.revisionTable) return pairs
+  const owners = relation.field.localized ? localizedSource(model, stage) : documentSource(model, locale, stage)
+  if (stage === 'published') return sql`(SELECT p.* FROM ${pairs} p JOIN ${owners} o ON o.id = p.source_id)`
+  const path = relation.field.path
+  return sql`(SELECT o.id AS source_id, links.target_id FROM ${owners} o CROSS JOIN LATERAL (
+    SELECT target_id FROM ${pairs} WHERE source_id = o.id AND (o.__draft_links -> ${path}::text) IS NULL
+    UNION ALL SELECT jsonb_array_elements_text(o.__draft_links -> ${path}::text)
+  ) links)`
+}

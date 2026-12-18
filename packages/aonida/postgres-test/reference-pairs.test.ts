@@ -133,18 +133,31 @@ test('localized pair rows keep the published target and immutable revision when 
       const first = await app.api.create({ model: 'pairTag', data: { title: 'First' } })
       const second = await app.api.create({ model: 'pairTag', data: { title: 'Second' } })
       const { id } = await app.api.create({ model: 'pairStory', locale: 'en', data: { title: 'Story', tag: first.id } })
+      expect(await sql`SELECT title, tag, cover, published_at FROM pair_story_locales WHERE parent_id = ${id}`)
+        .toEqual([{ title: null, tag: null, cover: null, published_at: null }])
+      expect(await sql`SELECT * FROM pair_story_pair_tag`).toEqual([])
+      expect(await sql`SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace
+        AND relname LIKE 'pair_story%published%'`).toEqual([])
       const request = { model: 'pairStory', locale: 'en', id }
       const version = async () => (await app.api.getLifecycleMetadata({ model: 'pairStory', ids: [id] }))[0]!.version
       await app.api.publish({ ...request, expectedVersion: await version() })
+      expect(await sql`SELECT id FROM pair_story_revisions WHERE document_id = ${id} AND status = 'draft'`).toEqual([])
       await app.api.update({ ...request, expectedVersion: await version(), data: { tag: second.id } })
       expect(await app.api.findById(request)).toMatchObject({ tag: second.id })
       expect(await app.api.findById({ ...request, stage: 'published' })).toMatchObject({ tag: first.id })
       const revisions = await app.api.findRevisions({ ...request })
       const original = revisions.docs.find(item => item.operation === 'create')!
       expect(await app.api.findRevision({ model: request.model, id, revisionId: original.id })).toMatchObject({ snapshot: { tag: first.id } })
+      expect(await sql`SELECT snapshot->>'tag' AS tag FROM pair_story_revisions WHERE document_id = ${id} AND status = 'draft'`).toEqual([{ tag: second.id }])
       expect(await sql`SELECT status,target_id FROM pair_story_pair_tag ORDER BY status`).toEqual([
-        { status: 'draft', target_id: second.id }, { status: 'published', target_id: first.id },
+        { status: 'published', target_id: first.id },
       ])
+      await app.api.unpublish({ ...request, expectedVersion: await version() })
+      expect(await sql`SELECT * FROM pair_story_pair_tag`).toEqual([])
+      expect(await sql`SELECT title, tag FROM pair_story_locales WHERE parent_id = ${id}`).toEqual([{ title: null, tag: null }])
+      expect(await app.api.findById(request)).toMatchObject({ title: 'Story', tag: second.id })
+      expect(await sql`SELECT snapshot FROM pair_story_revisions WHERE document_id = ${id} AND operation = 'unpublish'`)
+        .toMatchObject([{ snapshot: { title: 'Story', tag: first.id } }])
     } finally { await app.close() }
   })
 }, 30000)

@@ -211,9 +211,7 @@ describe('migration adoption', () => {
       await withDatabase(async (url, sql) => {
         await migrate({ url, folder: previous.folder })
         await sql`INSERT INTO categories (id,code) VALUES ('rename-category','legacy-category')`
-        await sql`INSERT INTO categories_published (id,code) VALUES ('rename-category','legacy-category')`
         await sql`INSERT INTO products (id,code) VALUES ('rename-product','legacy-product')`
-        await sql`INSERT INTO products_published (id,code) VALUES ('rename-product','legacy-product')`
         await sql`INSERT INTO categories_revisions (id,document_id,status,locale,operation,version,snapshot)
           VALUES ('rename-category-rev','rename-category','historical','en','save',1,'{"code":"legacy-category"}'::jsonb)`
         await sql`INSERT INTO products_revisions (id,document_id,status,locale,operation,version,snapshot)
@@ -229,11 +227,9 @@ describe('migration adoption', () => {
           SELECT id,identifier FROM products WHERE id='rename-product' ORDER BY id`).toEqual([
           { id: 'rename-category', identifier: 'legacy-category' }, { id: 'rename-product', identifier: 'legacy-product' },
         ])
+        expect(await sql`SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace
+          AND relname ~ '^(categories|products)(_locales)?_published($|_)'`).toEqual([])
         expect(draftBefore).toEqual([{ id: 'rename-category', code: 'legacy-category' }, { id: 'rename-product', code: 'legacy-product' }])
-        expect(await sql`SELECT id,identifier FROM categories_published WHERE id='rename-category' UNION ALL
-          SELECT id,identifier FROM products_published WHERE id='rename-product' ORDER BY id`).toEqual([
-          { id: 'rename-category', identifier: 'legacy-category' }, { id: 'rename-product', identifier: 'legacy-product' },
-        ])
         expect(await sql`SELECT id,snapshot FROM categories_revisions WHERE id='rename-category-rev' UNION ALL
           SELECT id,snapshot FROM products_revisions WHERE id='rename-product-rev' ORDER BY id`).toEqual([
           { id: 'rename-category-rev', snapshot: { identifier: 'legacy-category' } },

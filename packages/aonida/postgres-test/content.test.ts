@@ -135,10 +135,10 @@ describe('PostgreSQL Content lifecycle', () => {
           WHERE source_model='articles' AND source_id=${article.id} ORDER BY stage`
         const valid = [{ stage: 'draft', target_id: category.id }, { stage: 'published', target_id: category.id }]
         expect(await projections()).toEqual(valid)
-        await sql`UPDATE categories_locales_published SET locale='pl' WHERE parent_id=${category.id} AND locale='en'`
+        await sql`UPDATE categories_locales SET published_at=NULL WHERE parent_id=${category.id} AND locale='en'`
         await expect(rebuild()).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         expect(await projections()).toEqual(valid)
-        await sql`UPDATE categories_locales_published SET locale='en' WHERE parent_id=${category.id} AND locale='pl'`
+        await sql`UPDATE categories_locales SET published_at=now() WHERE parent_id=${category.id} AND locale='en'`
 
         const currentLifecycle = await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }).then(([value]) => value!)
         const edited = await runtime.api.update({ model: 'articles', id: article.id, locale: 'en', expectedVersion: currentLifecycle.version, data: { title: 'Workshop tools' } })
@@ -160,7 +160,7 @@ describe('PostgreSQL Content lifecycle', () => {
         await runtime.api.publish({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: current!.version })
         await runtime.api.publish({ ...target, locale: 'pl', expectedVersion: requiredVersion(restored) })
         await expect(rebuild()).resolves.toMatchObject({ references: 2 })
-        await sql`DELETE FROM categories_locales_published WHERE parent_id=${category.id} AND locale='pl'`
+        await sql`UPDATE categories_locales SET published_at=NULL WHERE parent_id=${category.id} AND locale='pl'`
         await expect(rebuild()).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         expect(await projections()).toEqual(valid)
       } finally {

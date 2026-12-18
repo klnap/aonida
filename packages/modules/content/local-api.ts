@@ -631,17 +631,15 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const candidate = mergeFieldData(model.fields, split.document, localized)
     validateRules(model.rules, candidate, 'document', true)
     requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
-    await connection.createDocument({ model: model.id, id, data: split.document })
-    if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: localized })
+    await connection.createDocument({ model: model.id, id, data: model.publishing ? {} : split.document })
+    if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : localized })
+    if (model.publishing) await recordRevision(connection, model.id, id, locale, 'create', 1, candidate, input.context?.operationId)
     await hierarchy?.place({ model: model.id, id, parentId: input.parentId ?? null, ...(placementLocale ? { locale: placementLocale } : {}) })
     const result: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id, locale })
       : await connection.getDocument({ model: model.id, id }).then(document => document ? { document } : null)
     if (!result) throw new OperationError('DATABASE_OPERATION_ERROR', `Created document "${id}" could not be read back.`)
     const document = composeDocument(model, result)
-    if (model.publishing) {
-      await recordRevision(connection, model.id, id, locale, 'create', 1, contentData(model, document), input.context?.operationId)
-    }
     await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
@@ -673,13 +671,13 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       throw new OperationError('INVALID_OPERATION', 'Enter localized content before starting a translation.', { errorReason: 'translationContentRequired' })
     }
     requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
-    await connection.createLocalizedDocument({ model: model.id, parentId: input.id, id: createLocalizedDocumentId(), locale, data: split.locale })
+    await connection.createLocalizedDocument({ model: model.id, parentId: input.id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : split.locale })
+    const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
+    if (nextVersion !== undefined) await recordRevision(connection, model.id, input.id, locale, 'createLocale', nextVersion, candidate, input.context?.operationId)
     await hierarchyFor(model, connection)?.place({ model: model.id, id: input.id, parentId: null, locale })
     const result = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
     if (!result) throw new OperationError('DATABASE_OPERATION_ERROR', `Created locale "${locale}" could not be read back.`)
-    const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
     const document = composeDocument(model, result, nextVersion)
-    if (nextVersion !== undefined) await recordRevision(connection, model.id, input.id, locale, 'createLocale', nextVersion, contentData(model, document), input.context?.operationId)
     await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
@@ -720,31 +718,32 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     assertExistingStructureIds(model.fields, materialized, current, model)
     requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, materialized), locale)
     if (model.publishing && isPatchNoop(currentData, materialized)) return composeDocument(model, current, version)
-    if (Object.keys(split.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: split.document })
-    if (Object.keys(split.locale).length) {
-      if (!locale || !current.localeDocument) throw new OperationError('OPERATION_NOT_FOUND', `Locale "${locale}" does not exist for document "${input.id}"; use createLocale first.`)
-      await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument.id, locale, data: split.locale })
+    if (Object.keys(split.locale).length && (!locale || !current.localeDocument)) throw new OperationError('OPERATION_NOT_FOUND', 'Create the translation before editing it.')
+    const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
+    if (nextVersion !== undefined) {
+      const save = async (code: string | undefined, source: StoredDocumentResult) => {
+        const before = contentData(model, composeDocument(model, source))
+        await recordRevision(connection, model.id, input.id, code, input.mode ?? 'save', nextVersion,
+          mergeFieldInput(model.fields, before, mergeFieldData(model.fields, split.document, split.locale)), input.context?.operationId)
+      }
+      if (scope === 'shared' && model.localization !== 'none') {
+        const translations = await connection.getTranslations({ model: model.id, id: input.id })
+        if (!translations.locales.length) await save(undefined, current)
+        for (const translation of translations.locales) {
+          const localized = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale: translation.locale })
+          if (!localized?.localeDocument) throw new OperationError('DATABASE_OPERATION_ERROR', 'Missing translation during shared update.')
+          await save(translation.locale, localized)
+        }
+      } else await save(locale, current)
+    } else {
+      if (Object.keys(split.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: split.document })
+      if (locale && Object.keys(split.locale).length) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument!.id, locale, data: split.locale })
     }
     const updated: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
-    if (!updated) throw new OperationError('DATABASE_OPERATION_ERROR', `Updated document "${input.id}" could not be read back.`)
-    const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    const result = locale && model.publishing
-      ? { ...updated, document: { ...updated.document, data: mergeFieldInput(model.fields, current.document.data, split.document) } }
-      : updated
-    const document = composeDocument(model, result, nextVersion)
-    if (nextVersion !== undefined && scope === 'shared' && model.localization !== 'none') {
-      const translations = await connection.getTranslations({ model: model.id, id: input.id })
-      for (const translation of translations.locales) {
-        const localized = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale: translation.locale })
-        if (!localized?.localeDocument) throw new OperationError('DATABASE_OPERATION_ERROR', 'Missing translation during shared update.')
-        await recordRevision(connection, model.id, input.id, translation.locale, input.mode ?? 'save', nextVersion,
-          contentData(model, composeDocument(model, localized)), input.context?.operationId)
-      }
-    } else if (nextVersion !== undefined) {
-      await recordRevision(connection, model.id, input.id, locale, input.mode ?? 'save', nextVersion, contentData(model, document), input.context?.operationId)
-    }
+    if (!updated) throw new OperationError('DATABASE_OPERATION_ERROR', 'Updated document could not be read back.')
+    const document = composeDocument(model, updated, nextVersion)
     await runAfterHooks(connection, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
@@ -767,16 +766,14 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       validateRules(model.rules, candidate, 'document', true)
       requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
       const id = createDocumentId(model.idPrefix)
-      await connection.createDocument({ model: model.id, id, data: split.document })
-      if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: localized })
+      await connection.createDocument({ model: model.id, id, data: model.publishing ? {} : split.document })
+      if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : localized })
+      if (model.publishing) await recordRevision(connection, model.id, id, locale, 'create', 1, candidate, input.context?.operationId)
       const created: StoredDocumentResult | null = locale
         ? await connection.getDocumentWithLocale({ model: model.id, id, locale })
         : await connection.getDocument({ model: model.id, id }).then(document => document ? { document } : null)
       if (!created) throw new OperationError('DATABASE_OPERATION_ERROR', `Created singleton "${model.id}" could not be read back.`)
       const document = composeDocument(model, created)
-      if (model.publishing && (locale || model.localization === 'none')) {
-        await recordRevision(connection, model.id, id, locale, 'create', 1, contentData(model, document), input.context?.operationId)
-      }
       await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
       return document
     }
@@ -1094,16 +1091,14 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const data = locale && !input.includeShared ? published.localeDocument!.data : contentData(model, composeDocument(model, published))
     const materialized = await withGenerated(model, data, locale, connection, locale && !input.includeShared ? 'localized' : undefined, input.context)
     const split = splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField, ...(locale && !input.includeShared ? { scopes: ['localized'] } : {}) })
-    if (Object.keys(split.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: split.document })
-    if (locale && Object.keys(split.locale).length) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument!.id, locale, data: split.locale })
+    const remaining = mergeFieldData(model.fields, locale && !input.includeShared ? current.document.data : split.document, split.locale)
     await hierarchyFor(model, connection)?.discardDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
+    const status = sameJson(remaining, contentData(model, composeDocument(model, published))) ? 'historical' : 'draft'
+    await recordRevision(connection, model.id, input.id, locale, 'discard', nextVersion, remaining, input.context?.operationId, status)
     const reread: StoredDocumentResult | null = locale ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
       ...(!input.includeShared ? { stage: 'draft' as const } : {}) }) : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!reread) throw new OperationError('DATABASE_OPERATION_ERROR', 'Discarded draft could not be read back.')
-    const remaining = contentData(model, composeDocument(model, reread))
-    const status = sameJson(remaining, contentData(model, composeDocument(model, published))) ? 'historical' : 'draft'
-    await recordRevision(connection, model.id, input.id, locale, 'discard', nextVersion, remaining, input.context?.operationId, status)
     return composeDocument(model, reread, nextVersion)
   }
 
@@ -1122,7 +1117,6 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'draft' })
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!current || (locale && !current.localeDocument)) throw new OperationError('OPERATION_NOT_FOUND', 'The selected working document does not exist.')
-    const currentLocale = current.localeDocument
     const currentRecord = contentData(model, composeDocument(model, current))
     requireRecordAccess(model, 'restore', input.context, currentRecord, undefined, locale)
     // A snapshot predating a field leaves that current value intact. An explicitly
@@ -1138,15 +1132,13 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const restoredSplit = splitAndValidateDocument(model.fields, restoredData, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField, normalizeRichTextIds: false, normalizeRichTextAnchors: true })
     requireUpdateRecordAccess(model, input.context, currentRecord, mergeRecordPatch(currentRecord, restoredData), locale)
     await enforceReferences(connection, model, input.id, analyze(model, restoredData), 'draft', locale)
-    if (!isLocale || input.includeShared) await connection.updateDocument({ model: model.id, id: input.id, data: restoredSplit.document })
-    if (isLocale && currentLocale && locale) await connection.updateLocalizedDocument({ model: model.id, id: currentLocale.id, locale, data: restoredSplit.locale })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
+    await recordRevision(connection, model.id, input.id, locale, 'restoreRevision', nextVersion, mergeFieldInput(model.fields, currentRecord, mergeFieldData(model.fields, restoredSplit.document, restoredSplit.locale)), input.context?.operationId)
     const reread = isLocale && locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
         ...(!input.includeShared ? { stage: 'draft' as const } : {}) })
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!reread) throw new OperationError('DATABASE_OPERATION_ERROR', 'Restored draft could not be read back.')
-    await recordRevision(connection, model.id, input.id, locale, 'restoreRevision', nextVersion, contentData(model, composeDocument(model, reread)), input.context?.operationId)
     return composeDocument(model, reread, nextVersion)
   }
 

@@ -1,3 +1,4 @@
+import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { OperationError } from "aonida/errors"
 import { filterConditionSql } from 'aonida/database/postgres/filter-condition'
 import { sql } from 'aonida/database/postgres/orm/sql'
@@ -104,11 +105,11 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
         if (!entry) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization model "${access.model}".`)
         const workingPredicate = recordPredicateSql(access.where, entry, 'owner')
         const working = sql`(scope = 'working' AND EXISTS (
-          SELECT 1 FROM ${sql.identifier(entry.document.name)} owner
+          SELECT 1 FROM ${documentSource(entry)} owner
           WHERE owner.id = media_reference.owner_id AND ${workingPredicate}))`
-        const published = entry.publishedDocument
+        const published = entry.revisionTable
           ? sql`(scope = 'published' AND EXISTS (
-              SELECT 1 FROM ${sql.identifier(entry.publishedDocument.name)} owner
+              SELECT 1 FROM ${documentSource(entry, undefined, 'published')} owner
               WHERE owner.id = media_reference.owner_id AND ${recordPredicateSql(access.where, entry, 'owner')}))`
           : sql`false`
         ownerAccess.push(sql`(owner_model <> ${access.model} OR ${working} OR ${published})`)
@@ -116,16 +117,17 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       const titleBranches: SQL[] = []
       for (const [model, entry] of models) {
         for (const scope of ['working', 'published', 'revision'] as const) {
-          const root = scope === 'published' ? entry.publishedDocument : entry.document
-          const locale = scope === 'published' ? entry.publishedLocalized : entry.localized
-          if (!root || (scope === 'revision' && !entry.revisionTable)) continue
+          const root = entry.document
+          const stage = scope === 'published' ? 'published' : 'draft'
+          const locale = entry.localized
+          if (scope !== 'working' && !entry.revisionTable) continue
           const localizedTitle = locale ? titleColumn(entry, locale, 'translation') : sql`NULL::text`
           const localized = locale && hasTitle(entry, locale)
-            ? sql`LEFT JOIN ${sql.identifier(locale.name)} translation
+            ? sql`LEFT JOIN ${localizedSource(entry, stage)} translation
                 ON translation.parent_id = ref.owner_id AND translation.locale = ref.locale`
             : sql``
           titleBranches.push(sql`SELECT ref.page_ordinal, COALESCE(${localizedTitle}, ${titleColumn(entry, root)}) AS title
-            FROM page ref JOIN ${sql.identifier(root.name)} asset ON asset.id = ref.owner_id ${localized}
+            FROM page ref JOIN ${documentSource(entry, undefined, stage)} asset ON asset.id = ref.owner_id ${localized}
             WHERE ref.owner_model = ${model} AND ref.scope = ${scope}`)
         }
       }
