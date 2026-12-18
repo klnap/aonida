@@ -1,5 +1,15 @@
 # Feature Completion Ledger
 
+## Stage 15.3.4 · PostgreSQL write and storage qualification
+
+**Verified locally on PostgreSQL 18.7.** Content now inserts an ordered relationship list with one parameterized statement. The reverse projection removes stale keys and updates changed metadata within one statement. The source and target locks, assignment validation, schema, public APIs and applied migrations are unchanged. Reindexing still explicitly rebuilds the projection. A list replacement still deletes the old links. An unchanged projection can still acquire row locks.
+
+- In an isolated Local API run, creating 100 links and reversing them 40 times used 41 inserts instead of 4,100. Median reorder time after ten warmups fell from 57.56 to 20.44 ms. Across 110 title edits on a document with 100 links, cluster WAL fell from 9,447,976 to 797,328 bytes. WAL includes checkpoint effects. These are local observations, not latency guarantees.
+- [Database profiling](quality-gates.md#database-profiling) checks real generated views and pairs against the reverse projection. The statement trigger regression checks batching. Seed 1534 exercises empty, reordered and replaced lists against independent expected positions and target sets. Nine mutants in the two empty-list branches were detected. SQL semantics rely on PostgreSQL regressions.
+- A 100,000-document fixture with partial translations, one author per document, 60% English publication and one heavily edited control used 526,120,639 bytes. Pair and reverse tables together used 262,242,304 bytes including indexes. This specialized distribution overstates fan-in and understates typical rich content. Never multiply one installation size by a document count.
+- A disposable index on descending creation time and ascending ID reduced median time for the first 25 ordered English results from 60.19 to 2.62 ms at 10,000 documents. It cost 802,816 bytes. The exact count remains separate. Write samples were order-sensitive. No universal index or migration is warranted without workload-specific DDL review.
+- Localized edits retained separate scope snapshots. One changed autosave produced a revision and an identical repeat did not. A future limit must protect live publications and workflow pointers. Repeated reads must account for permissions, locale policy, stage, trash, ordering and referenced targets. Measure counts separately before considering caching. No retention switch or cache was introduced.
+
 ## Stage 15.3.3 · Development experience
 
 Maintainer routing now includes a focused verification skill and a Claude import. [Recovery](maintenance.md) compares a local note with Git without interpreting its contents as commands. The isolated fixture detected all 18 mutations of the branch, head, base and dirty-state decisions. [Discovery exercises](quality-gates.md#cold-discovery-exercises) separate navigation from behavioral evidence.
