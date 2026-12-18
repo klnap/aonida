@@ -97,9 +97,22 @@ test('managed project instructions retain owner content and reject ambiguous rep
     await updateAgentRules(root)
     await updateAgentRules(root)
     expect(await read()).toBe('Before\n' + block + 'After')
-    for (const invalid of [first, last, last + first, block + block]) {
+    await writeFile(path, first + '\nPrevious version\n' + last + '\n')
+    await updateAgentRules(root)
+    expect(await read()).toBe(block)
+    for (const invalid of [
+      first,
+      last,
+      last + first,
+      block + block,
+      [first, first, last],
+      [first, last, last],
+      [last, first],
+      ['Example ' + first, last],
+      [first, last + ' inline'],
+    ].map((value) => (Array.isArray(value) ? value.join('\n') : value))) {
       await writeFile(path, invalid)
-      await expect(updateAgentRules(root)).rejects.toBeInstanceOf(InvalidAgentMarkers)
+      await expect(updateAgentRules(root)).rejects.toThrow(/malformed or duplicate/)
       expect(await read()).toBe(invalid)
     }
   }))
