@@ -1124,13 +1124,18 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       return context.json({ contractVersion: 1, events })
     } catch (error) { return handleError(context, error) }
   })
+  // Keep the Local API's range errors private, including details from the cron parser.
+  function scheduleWriteError(error: unknown): never {
+    if (error instanceof RangeError) throw new OperationError('VALIDATION_FAILED', 'Check the schedule recurrence, time zone and input size.')
+    throw error
+  }
   app.post('/api/admin/management/v1/schedules', async context => {
     try {
       const input = await managementBody(context.req.raw, 'jobScheduleCreate')
       const definition = runtime.modules.ordered.flatMap(module => module.jobs ?? []).find(job => job.name === input.name)
       if (!definition) throw new OperationError('OPERATION_NOT_FOUND', `Job "${input.name}" is not registered.`)
       if (!definition.dashboard?.input) return errorResponse(context, 403, 'INVALID_OPERATION', 'This registered job does not allow administrator supplied inputs.')
-      const schedule = await runtime.jobs.createSchedule(input)
+      const schedule = await runtime.jobs.createSchedule(input).catch(scheduleWriteError)
       return context.json({ contractVersion: 1, schedule }, 201)
     } catch (error) { return handleError(context, error) }
   })
@@ -1143,7 +1148,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         const definition = current && runtime.modules.ordered.flatMap(module => module.jobs ?? []).find(job => job.name === current.name)
         if (!definition?.dashboard?.input) return errorResponse(context, 403, 'INVALID_OPERATION', 'This registered job does not allow administrator supplied inputs.')
       }
-      const changed = await runtime.jobs.updateSchedule(id, input)
+      if (input.cron !== undefined && input.everyMs !== undefined) throw new OperationError('VALIDATION_FAILED', 'Choose exactly one schedule recurrence.')
+      const changed = await runtime.jobs.updateSchedule(id, input).catch(scheduleWriteError)
       return context.json({ contractVersion: 1, changed })
     } catch (error) { return handleError(context, error) }
   })

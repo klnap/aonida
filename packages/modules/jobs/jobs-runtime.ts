@@ -7,7 +7,7 @@ import type { JobTransactionAPI } from './jobs.js'
 import { parseJobInput } from './jobs.js'
 import type { JsonValue } from 'aonida/models'
 import type { App } from 'aonida/internal'
-import { OperationError, ValidationError } from "aonida/errors"
+import { OperationError } from "aonida/errors"
 import type { Logger } from 'aonida/logging'
 import { CronExpressionParser } from 'cron-parser'
 
@@ -319,24 +319,24 @@ function encodeJson(value: unknown, limit: number, label: string): string {
 
 function validateTimeZone(timeZone: string): void {
   try { new Intl.DateTimeFormat('en', { timeZone }) }
-  catch { throw new ValidationError(`Unknown schedule time zone "${timeZone}".`) }
+  catch { throw new RangeError(`Unknown schedule time zone "${timeZone}".`) }
 }
 
 function normalizeRecurrence(input: { readonly everyMs?: number; readonly cron?: string }): JobRecurrence {
-  if ((input.everyMs === undefined) === (input.cron === undefined)) throw new ValidationError('Choose exactly one schedule recurrence: everyMs or cron.')
+  if ((input.everyMs === undefined) === (input.cron === undefined)) throw new TypeError('Choose exactly one schedule recurrence: everyMs or cron.')
   if (input.everyMs !== undefined) {
-    if (!Number.isInteger(input.everyMs) || input.everyMs < 1000 || input.everyMs > 31_536_000_000) throw new ValidationError('Job schedules must recur every 1 second to 365 days.')
+    if (!Number.isInteger(input.everyMs) || input.everyMs < 1000 || input.everyMs > 31_536_000_000) throw new RangeError('Job schedules must recur every 1 second to 365 days.')
     return { kind: 'interval', everyMs: input.everyMs }
   }
   const cron = input.cron!.trim()
-  if (!cron || cron.length > 120) throw new ValidationError('Calendar recurrence must be a non-empty cron expression of at most 120 characters.')
+  if (!cron || cron.length > 120) throw new RangeError('Calendar recurrence must be a non-empty cron expression of at most 120 characters.')
   return { kind: 'calendar', cron }
 }
 
 function nextOccurrence(recurrence: JobRecurrence, timeZone: string, after: string): string {
   if (recurrence.kind === 'interval') return new Date(Date.parse(after) + recurrence.everyMs).toISOString()
   try { return CronExpressionParser.parse(recurrence.cron, { currentDate: after, tz: timeZone }).next().toDate().toISOString() }
-  catch (cause) { throw new ValidationError('Invalid calendar recurrence.', { cause }) }
+  catch (error) { throw new RangeError(`Invalid calendar recurrence: ${error instanceof Error ? error.message : 'expression could not be parsed.'}`) }
 }
 
 function nextAfter(recurrence: JobRecurrence, timeZone: string, dueAt: string, now: string): string {
