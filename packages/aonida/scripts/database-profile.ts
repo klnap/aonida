@@ -265,6 +265,32 @@ await withDatabase(async (url, sql) => {
         await app.api.discardDraft({ ...key, expectedVersion: await version() })
         await app.api.restoreRevision({ ...key, revisionId, expectedVersion: await version() })
       })
+      const restricted = await createAppServices({
+        models: models.map(entry => entry.id === model
+          ? { ...entry, access: { read: { slug: { eq: 'control' } } } } : entry),
+        database: postgres({ url, maxConnections: concurrency }),
+      })
+      try {
+        assert.equal((await restricted.api.findById(key))?.id, key.id)
+        await times('record-policy-point', 50, () => restricted.api.findById(key))
+        const hidden = await app.api.create({ model, locale, data: { title: 'Denied', slug: 'private' } })
+        assert.equal(await restricted.api.findById({ ...key, id: hidden.id }), null)
+        assert.equal((await restricted.api.find({ model, locale })).totalDocs, 1)
+      } finally { await restricted.close() }
+      const owner = crypto.randomUUID()
+      await sql`INSERT INTO auth."user" (id,name,email,"emailVerified") VALUES (${owner},'Publisher',${owner + '@example.test'},false)`
+      await sql`INSERT INTO auth.cms_administrators (user_id,origin) VALUES (${owner},'first-administrator')`
+      await sql`INSERT INTO auth.cms_users (user_id,first_name,last_name,status) VALUES (${owner},'Profile','Publisher','active')`
+      const releaseDoc = await app.api.create({ model, locale, data: { title: 'Release', slug: 'release' } })
+      const release = await app.contentReleases.create({ name: 'Concurrent release', entries: [{
+        model, documentId: releaseDoc.id, operation: 'publish', locales: [locale], expectedVersion: releaseDoc.version!, includeShared: true,
+      }] }, owner)
+      const started = performance.now()
+      const publishers = await Promise.allSettled([1, 2].map(() => app.contentReleases.publish(release.id, release.version, owner)))
+      const outcomes = publishers.map(result => result.status === 'fulfilled' ? result.value.status : result.reason.code)
+      emit('release-race', { outcomes, elapsed: performance.now() - started })
+      assert.equal(outcomes.filter(value => value === 'completed').length, 1)
+      assert.equal((await app.contentReleases.get(release.id))?.history?.length, 1)
       emit('pool-end', await sql`SELECT deadlocks,temp_bytes,numbackends FROM pg_stat_database WHERE datname=current_database()`)
       return
     }
