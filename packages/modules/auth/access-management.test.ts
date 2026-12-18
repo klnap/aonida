@@ -244,9 +244,11 @@ describe('bulk direct role assignment', () => {
       { addRoleIds: ids('a', 65) }, { removeRoleIds: ids('r', 65) }, { removeRoleIds: ['a'] },
       { ...input, removeRoleIds: ids('r', 5) },
       ...['userIds', 'addRoleIds', 'removeRoleIds'].flatMap(key =>
-        [null, {}, [''], ['x'.repeat(129)], [12], ['x', 'x']].map(value => ({ [key]: value }))),
+        [null, {}, [''], ['x'.repeat(129)], [12], [['x']], ['x', 'x']].map(value => ({ [key]: value }))),
     ]) {
-      await expect(api.changeUserRoleAssignments({ ...small, ...patch })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await expect(api.changeUserRoleAssignments({ ...small, ...patch })).rejects.toMatchObject({
+        code: 'INVALID_OPERATION', message: expect.stringContaining('non-overlapping direct role'),
+      })
     }
     for (const actorId of ['editor', 'inactive', 'missing']) {
       await expect(api.changeUserRoleAssignments({ ...small, actorId })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
