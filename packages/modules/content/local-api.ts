@@ -145,7 +145,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!authorization || authorization.superAdmin) return true
     const permissions = new Set(authorization.permissions)
     const canReadPath = (owner: CompiledModel, path: string) => {
-      const parts = path.split('.')
+      const parts = path.replaceAll('[]', '').split('.')
+      // Array item paths carry [] in the schema, while permissions use dotted field names.
       return parts.every((_part, index) => permissions.has(fieldPermissionId(owner.id, parts.slice(0, index + 1).join('.'), 'read')))
     }
     const visitField = (owner: CompiledModel, candidate: CompiledField, visiting: Set<string>): boolean => {
@@ -167,7 +168,13 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       }
       if (expression.op === 'lookup' || expression.op === 'aggregate') {
         const relation = typeof expression.relation === 'string' ? fieldAtPath(owner.fields, expression.relation) : undefined
-        if (!relation || relation.type !== 'relationship' || !canReadPath(owner, relation.path)) return false
+        if (!relation || !canReadPath(owner, relation.path)) return false
+        if (expression.op === 'aggregate' && (relation.type === 'array' || relation.type === 'primitiveList')) {
+          if (expression.field === undefined) return true
+          const item = typeof expression.field === 'string' ? fieldAtPath(relation.fields ?? [], expression.field) : undefined
+          return Boolean(item && visitField(owner, item, visiting))
+        }
+        if (relation.type !== 'relationship') return false
         const target = relation.relationTo ? modelMap.get(relation.relationTo) : undefined
         if (!target || !canReadComputedModel(target, context)) return false
         if (expression.op === 'lookup' || expression.field !== undefined) {
