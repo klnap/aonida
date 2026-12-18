@@ -974,7 +974,7 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
       if (options.signal?.aborted) { cancelled = true; break }
       const operationResult = await api.transaction(async tx => {
         if (!current) {
-          const document = await tx.create({ model: item.model, ...(item.id ? { id: item.id } : {}), ...(locale ? { locale } : {}), data: matchingData, mode: 'draft', ...(options.context ? { context: options.context } : {}) })
+          const document = await tx.create({ model: item.model, ...(item.id ? { id: item.id } : {}), ...(locale ? { locale } : {}), data: matchingData, ...(model.publishing ? { mode: 'draft' as const } : {}), ...(options.context ? { context: options.context } : {}) })
           let version = document.version
           for (const [nextLocale, nextData] of selectedLocales.slice(1)) {
             const saved = await tx.createLocale({ model: item.model, id: document.id, locale: nextLocale, data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), ...(options.context ? { context: options.context } : {}) })
@@ -985,13 +985,13 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
         }
         let version = current.version
         if (model.localization === 'field' && Object.keys(shared).length) {
-          const saved = await tx.update({ model: item.model, id: current.id, scope: 'shared', data: shared, ...(version === undefined ? {} : { expectedVersion: version }), mode: 'draft', ...(options.context ? { context: options.context } : {}) })
+          const saved = await tx.update({ model: item.model, id: current.id, scope: 'shared', data: shared, ...(version === undefined ? {} : { expectedVersion: version }), ...(model.publishing ? { mode: 'draft' as const } : {}), ...(options.context ? { context: options.context } : {}) })
           version = saved.version
         }
         for (const [nextLocale, nextData] of writes) {
           const variant = nextLocale !== undefined && await tx.findById({ model: item.model, id: current.id, locale: nextLocale, stage: 'draft', ...(options.context ? { context: options.context } : {}) })
           if (variant || nextLocale === undefined) {
-            const saved = await tx.update({ model: item.model, id: current.id, ...(nextLocale ? { locale: nextLocale, scope: 'localized' as const } : {}), data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), mode: 'draft', ...(options.context ? { context: options.context } : {}) })
+            const saved = await tx.update({ model: item.model, id: current.id, ...(nextLocale ? { locale: nextLocale, scope: 'localized' as const } : {}), data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), ...(model.publishing ? { mode: 'draft' as const } : {}), ...(options.context ? { context: options.context } : {}) })
             version = saved.version
           } else {
             const saved = await tx.createLocale({ model: item.model, id: current.id, locale: nextLocale, data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), ...(options.context ? { context: options.context } : {}) })
