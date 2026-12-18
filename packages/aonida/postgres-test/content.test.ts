@@ -77,7 +77,9 @@ describe('PostgreSQL Content lifecycle', () => {
         const rebuild = () => api.reindexReferences({ model: 'stories', context: { actor: { type: 'system', id: 'test' } } })
         await expect(rebuild()).resolves.toMatchObject({ references: 2 })
         await sql`UPDATE stories SET editor=${createDocumentId('authors')} WHERE id=${story.id}`
-        await expect(rebuild()).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT', issues: [{
+        const failure = rebuild()
+        await expect(failure).rejects.not.toHaveProperty('issues.0.locale')
+        await expect(failure).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT', issues: [{
           documentId: story.id, field: 'editor', scope: 'shared', code: 'REFERENCE_UNAVAILABLE',
         }] })
       } finally { await runtime.close() }
