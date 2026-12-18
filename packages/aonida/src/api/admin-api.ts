@@ -1925,7 +1925,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'private, no-store')
     try {
       const model = requireModel(models, context.req.param('model'))
-      if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
+      if (!model.lifecycle?.revisions) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
       const params = requireSearch(context.req.url, ['locale', 'page', 'limit'])
       const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
       const page = parseInteger(params.get('page'), 1, 'page')
@@ -1940,7 +1940,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'private, no-store')
     try {
       const model = requireModel(models, context.req.param('model'))
-      if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
+      if (!model.lifecycle?.revisions) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
       const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'), context: dashboardContext })
       if (!revision) return errorResponse(context, 404, 'REVISION_NOT_FOUND', 'Revision does not exist for this document.')
       return context.json({ contractVersion: 1, revision })
@@ -1951,7 +1951,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'no-store')
     try {
       const model = requireModel(models, context.req.param('model'))
-      if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not support revision restoration.`)
+      if (!model.lifecycle?.revisions) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not support revision restoration.`)
       const body = await managementBody(context.req.raw, 'revisionRestore')
       if (body.includeShared !== undefined && typeof body.includeShared !== 'boolean') throw new OperationError('INVALID_OPERATION', 'includeShared must be a boolean.')
       const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
@@ -3538,7 +3538,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.get('/api/admin/models/:model/documents/:id/comparison', async context => {
     try {
       const model = requireModel(models, context.req.param('model'))
-      if (!model.publishing) return errorResponse(context, 400, 'PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
+      if (!model.lifecycle?.revisions) return errorResponse(context, 400, 'PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
       const compiled = runtime.schema.models.find(candidate => candidate.id === model.id)
       if (!compiled) throw new OperationError('INVALID_MODEL', `Model "${model.id}" is not compiled.`)
       if (context.req.query('perspective') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision comparisons require the working perspective.')
@@ -3595,7 +3595,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['locale', 'expectedVersion', 'includeShared'])
       const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
-      const document = await runtime.api.restoreRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'), ...(locale ? { locale } : {}), context: dashboardContext, expectedVersion: requiredVersion(body.expectedVersion, model.publishing)!, ...(body.includeShared === true ? { includeShared: true } : {}) })
+      const document = await runtime.api.restoreRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'), ...(locale ? { locale } : {}), context: dashboardContext, expectedVersion: requiredVersion(body.expectedVersion, true)!, ...(body.includeShared === true ? { includeShared: true } : {}) })
       return context.json(await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'))
     } catch (error) { return handleError(context, error) }
   })
@@ -3697,6 +3697,7 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
       effectiveLocales: [...effectiveModelLocales(model, project)],
     } : {}),
     publishing: Boolean(model.publishing),
+    lifecycle: model.lifecycle,
     contentPublic: model.contentPublic,
     searchable: Boolean(model.search),
     ...(model.hierarchy ? { hierarchy: true } : {}),
@@ -3797,8 +3798,8 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
       unpublish: !scopedHierarchy && Boolean(complete && model.publishing && grants.includes('publication:unpublish') && grants.includes(`model.${modelSegment}:unpublish`)),
       discard: !scopedHierarchy && complete && (grants.includes('documents:delete') || grants.includes(`model.${modelSegment}:delete`)) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
       published: canPublish,
-      revisions: !scopedHierarchy && Boolean(complete && model.publishing && grants.includes('revisions:read')),
-      revisionRestore: !scopedHierarchy && Boolean(complete && model.publishing && grants.includes('revisions:restore') && grants.includes(`model.${modelSegment}:update`) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')),
+      revisions: !scopedHierarchy && Boolean(complete && model.lifecycle?.revisions && grants.includes('revisions:read')),
+      revisionRestore: !scopedHierarchy && Boolean(complete && model.lifecycle?.revisions && grants.includes('revisions:restore') && grants.includes(`model.${modelSegment}:update`) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')),
       ...(model.upload ? {
         mediaUpload: canMediaWrite && completeWrite && grants.includes(`model.${modelSegment}:create`),
         mediaDelete: grants.includes('media:delete') && grants.includes(`model.${modelSegment}:delete`),

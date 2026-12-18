@@ -6,7 +6,7 @@ const field = { name: 'title', path: 'title', type: 'text', dataType: 'string', 
 const model = {
   id: 'post',
   fields: [field],
-  publishing: true,
+  publishing: true, lifecycle: { drafts: { autosave: false }, revisions: { max: 0 } },
   localization: 'document',
   upload: false,
   singleton: false,
@@ -19,7 +19,7 @@ const models = [
     id: 'photo',
     upload: true,
     localization: 'none',
-    publishing: false,
+    publishing: false, lifecycle: { drafts: false, revisions: false },
     fields: [{ ...field, localized: false }],
   },
 ]

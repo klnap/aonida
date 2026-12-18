@@ -12,7 +12,7 @@ import { postgresAccessControl, activeUser } from "../../../../modules/auth/post
 import { postgresSearch } from "../../../../modules/content/postgres/search.js"
 import { postgresJobs, terminalExecution, inactiveDelivery } from "../../../../modules/jobs/postgres/jobs.js"
 import { postgresPublicationSchedules } from "../../../../modules/content/publication/postgres/publication-schedules.js"
-import { postgresContentReleases } from "../../../../modules/content/publication/postgres/content-releases.js"
+import { postgresContentReleases, releaseUsesRevision } from "../../../../modules/content/publication/postgres/content-releases.js"
 import { postgresRedirects } from "../../../../modules/redirects/postgres/redirects.js"
 export { postgresPublicSearchMatches } from "../../../../modules/content/postgres/search.js"
 export type { PublicSearchMatchesInput } from "../../../../modules/content/postgres/search.js"
@@ -250,7 +250,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
     ...postgresDocuments(executor, models, atomic, localization, {
       localization: tx => postgresLocalization(tx, models),
       media: (tx, readData) => postgresMedia(tx, models, readData),
-      lockAssignments, removeRankings, removeLocaleRanking, commentCounts, purgeComments,
+      lockAssignments, removeRankings, removeLocaleRanking, commentCounts, purgeComments, releaseUsesRevision,
       validateAssignments: validateAssignmentsAfterMove,
       validatePaths: validatePostgresPaths,
     }),

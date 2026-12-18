@@ -107,7 +107,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
         const working = sql`(scope = 'working' AND EXISTS (
           SELECT 1 FROM ${documentSource(entry)} owner
           WHERE owner.id = media_reference.owner_id AND ${workingPredicate}))`
-        const published = entry.revisionTable
+        const published = entry.model.publishing
           ? sql`(scope = 'published' AND EXISTS (
               SELECT 1 FROM ${documentSource(entry, undefined, 'published')} owner
               WHERE owner.id = media_reference.owner_id AND ${recordPredicateSql(access.where, entry, 'owner')}))`
@@ -120,7 +120,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
           const root = entry.document
           const stage = scope === 'published' ? 'published' : 'draft'
           const locale = entry.localized
-          if (scope !== 'working' && !entry.revisionTable) continue
+          if (scope !== 'working' && !entry.model.publishing) continue
           const localizedTitle = locale ? titleColumn(entry, locale, 'translation') : sql`NULL::text`
           const localized = locale && hasTitle(entry, locale)
             ? sql`LEFT JOIN ${localizedSource(entry, stage)} translation

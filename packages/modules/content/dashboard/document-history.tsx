@@ -40,7 +40,8 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
   const trigger = useRef<HTMLButtonElement>(null)
   const transitioning = useRef(false)
   const [view, setView] = useState<'history' | 'comparison'>()
-  const [tab, setTab] = useState<'revisions' | 'activity'>(model.publishing ? 'revisions' : 'activity')
+  const revisionsEnabled = Boolean(model.lifecycle?.revisions)
+  const [tab, setTab] = useState<'revisions' | 'activity'>(revisionsEnabled ? 'revisions' : 'activity')
   const [selected, setSelected] = useState<DashboardRevision>()
   const [known, setKnown] = useState<readonly DashboardRevision[]>([])
   const [left, setLeft] = useState('published')
@@ -64,7 +65,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
   const revisionsKey = ['dashboard', 'revisions', model.id, document.id] as const
   const revisions = useQuery({ queryKey: [...revisionsKey, scopedLocale, page],
     queryFn: ({ signal }) => client.getRevisions(model.id, document.id, scopedLocale, page, signal),
-    enabled: Boolean(view && model.publishing && !field) })
+    enabled: Boolean(view && revisionsEnabled && !field) })
   useEffect(() => {
     if (!revisions.data) return
     const entries = revisions.data.docs
@@ -167,7 +168,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
     version: revision.version, date: formatDate(revision.createdAt, i18n.language),
   })
   const comparisonLabel = (point: string) => {
-    if (point === 'draft') return t('editor.document.currentDraft')
+    if (point === 'draft') return t(model.publishing ? 'editor.document.currentDraft' : 'editor.document.currentSaved')
     if (point === 'published') return t('editor.document.currentPublished')
     const revision = availableRevisions.find(item => `revision:${item.id}` === point)
     return revision ? revisionLabel(revision) : t('editor.document.historicalRevision')
@@ -187,6 +188,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
       const scope = revision.locale ? localeName(revision.locale, metadata) : t('settings.contentReleases.document')
       return <span>{revision.actorId ?? t('editor.document.unknownAuthor')} · {formatDate(revision.createdAt, i18n.language)} · {t(`editor.document.revisionOperations.${revision.operation}`, { defaultValue: humanize(revision.operation) })} · {scope}</span>
     }
+    if (!model.publishing) return <span>{t('editor.document.currentSaved')}</span>
     const stage = point === 'draft' ? 'draft' : 'published'
     return <span>{t(stage === 'draft' ? 'editor.document.draftContentState' : 'editor.document.publishedContentState')}{comparisonResult?.[side]?.stage ? ` · ${t(`common.status.${comparisonResult[side]!.stage}`)}` : ''}</span>
   }
@@ -210,8 +212,8 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
             {scopedLocale && (field?.localized || !field) ? ` · ${localeName(scopedLocale, metadata)}` : field ? ` · ${t('common.status.shared')}` : ''}</Drawer.Description>
           <div className="grid gap-3">
             {!field && <div className="flex flex-wrap gap-2">
-              {model.publishing && <><Button type="button" size="sm" variant={tab === 'revisions' ? "default" : 'secondary'} onClick={() => { setTab('revisions'); setPage(1) }}><Icon icon={icons.action.history} />{t('editor.document.versionsList')}</Button>
-                <Button type="button" size="sm" variant="secondary" onClick={() => compare()}><Icon icon={icons.content.collection} />{t('editor.document.compareVersions')}</Button></>}
+              {revisionsEnabled && <><Button type="button" size="sm" variant={tab === 'revisions' ? "default" : 'secondary'} onClick={() => { setTab('revisions'); setPage(1) }}><Icon icon={icons.action.history} />{t('editor.document.versionsList')}</Button>
+                {model.publishing && <Button type="button" size="sm" variant="secondary" onClick={() => compare()}><Icon icon={icons.content.collection} />{t('editor.document.compareVersions')}</Button>}</>}
               <Button type="button" size="sm" variant={tab === 'activity' ? "default" : 'secondary'} onClick={() => { setTab('activity'); setPage(1) }}><Icon icon={icons.action.history} />{t('editor.document.changelog')}</Button>
               {workspace && <Select value={historyLocale ?? ''} onValueChange={chooseLocale}><Select.Trigger aria-label={t('editor.document.historyLocale')}><Select.Value placeholder={t('localization.language')} /></Select.Trigger>
                 <Select.Content>{workspace.locales.map(item => <Select.Item key={item.locale} value={item.locale}><LocaleLabel locale={item.locale} metadata={metadata} /></Select.Item>)}</Select.Content></Select>}
@@ -243,13 +245,14 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
                       <Button type="button" size="sm" variant="ghost" onClick={() => compare(revision)}><Icon icon={icons.content.collection} />{t('editor.document.compare')}</Button>
                       {canMutate && canRestoreRevision && (revision.locale ? [false, true] : [false]).map(includeShared =>
                         <Button key={String(includeShared)} type="button" size="sm" variant="ghost" loading={pendingAction === `restore-revision-${revision.id}`} disabled={busy} onClick={() => void run(`restore-revision-${revision.id}`, async () => {
-                        if (!await prompt(t => ({ title: t('editor.document.restoreRevisionTitle'), description: includeShared
+                        if (!await prompt(t => ({ title: t(model.publishing ? 'editor.document.restoreRevisionTitle' : 'editor.document.restoreCurrentTitle'), description: !model.publishing
+                          ? t(includeShared ? 'editor.document.replaceCurrentShared' : 'editor.document.replaceCurrent') : includeShared
                           ? t('editor.document.restoreSharedRevision') : t('editor.document.restoreRecordedValues'),
                         confirmText: t('editor.document.restoreRevisionAction'), confirmIcon: icons.action.restore, cancelText: t('common.actions.cancel') }))) return
                         await restore(revision, revision.locale, includeShared)
                         await queryClient.invalidateQueries({ queryKey: revisionsKey })
                         setView(undefined)
-                      })}><Icon icon={icons.action.restore} />{includeShared ? t('editor.document.restoreDraftWithShared') : t('editor.document.restoreDraft')}</Button>)}
+                      })}><Icon icon={icons.action.restore} />{!model.publishing ? t(includeShared ? 'editor.document.restoreCurrentShared' : 'editor.document.restoreRevisionAction') : includeShared ? t('editor.document.restoreDraftWithShared') : t('editor.document.restoreDraft')}</Button>)}
                     </div>
                     {selected?.id === revision.id && <div className="grid gap-2 rounded-md bg-ui-bg-subtle p-3">
                       <RevisionSnapshot client={client} model={model} document={document} revision={revision} />
@@ -308,7 +311,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
           ] as const).map(({ value, onChange, key }, index) => <div key={key} className="grid min-w-0 gap-1.5">
             <Text size="xsmall" className="font-medium">{t(`editor.document.${key}`)}</Text><Select value={value} onValueChange={onChange}>
               <Select.Trigger aria-label={t(`editor.document.${key}`)}><Select.Value /></Select.Trigger><Select.Content>
-                <Select.Item value="draft">{t('editor.document.currentDraft')}</Select.Item><Select.Item value="published">{t('editor.document.currentPublished')}</Select.Item>
+                <Select.Item value="draft">{t(model.publishing ? 'editor.document.currentDraft' : 'editor.document.currentSaved')}</Select.Item>{model.publishing && <Select.Item value="published">{t('editor.document.currentPublished')}</Select.Item>}
                 {revisionOptions(index === 0 ? right : left).map(revision => <Select.Item key={revision.id} value={`revision:${revision.id}`}>{revisionLabel(revision)}</Select.Item>)}
               </Select.Content></Select><Text size="xsmall" className="min-h-4 text-ui-fg-subtle">{comparisonSource(value, index === 0 ? 'left' : 'right')}</Text></div>)}
             <IconButton type="button" size="small" variant="ghost" aria-label={t('editor.document.swapVersions')} title={t('editor.document.swapVersions')}

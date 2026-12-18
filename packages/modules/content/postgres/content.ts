@@ -45,13 +45,13 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     const { model, columns } = entry
     locale ??= model.localized ? localization.defaultLocale : undefined
     const localePolicyAllows = !model.localized || modelLocales.get(model.model.id)?.has(locale ?? '') === true
-    const grants = draft && model.revisionTable ? context.draftGrant?.resources.filter(grant => grant.model === model.model.id &&
+    const grants = draft && model.model.publishing ? context.draftGrant?.resources.filter(grant => grant.model === model.model.id &&
       (grant.locales === 'all' || (locale !== undefined && grant.locales.includes(locale)))) ?? [] : []
     const branch = (parent: PhysicalTable, localized: PhysicalTable | undefined, working: boolean, gate: SQL): SQL => {
       const stage = working ? 'draft' : 'published'
       const parentSource = documentSource(model, locale, stage, new Set(columns.filter(column => !column.localized).map(column => column.definition.name)))
       const localeJoin = localized ? sql` JOIN ${localizedSource(model, stage, new Set(columns.filter(column => column.localized).map(column => column.definition.name)))} AS l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``
-      const links = (table: PhysicalTable | undefined, alias: string) => working && model.revisionTable && model.relations.some(rel => rel.sourceTable === table?.name)
+      const links = (table: PhysicalTable | undefined, alias: string) => working && model.model.publishing && model.relations.some(rel => rel.sourceTable === table?.name)
         ? qualified(alias, '__draft_links') : sql`NULL::jsonb`
       const fields = columns.map(column => sql`, ${qualified(column.localized ? 'l' : 'p', column.definition.name)} AS ${sql.identifier(column.alias)}`)
       return sql`SELECT p.id AS logical_id, ${localized ? sql`l.id` : sql`NULL::text`} AS locale_id,
@@ -62,7 +62,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     }
     const ids = grants.flatMap(grant => grant.ids === 'all' ? [] : [...grant.ids])
     const permitted = grants.some(grant => grant.ids === 'all') ? sql`TRUE` : ids.length ? sql`p.id = ANY(${array(ids)})` : sql`FALSE`
-    const publicRows = model.revisionTable
+    const publicRows = model.model.publishing
       ? branch(model.document, model.localized, false, sql`NOT (${permitted})`)
       : branch(model.document, model.localized, true, sql`TRUE`)
     const all = grants.length ? sql`${publicRows} UNION ALL ${branch(model.document, model.localized, true, permitted)}` : publicRows

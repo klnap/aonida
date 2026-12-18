@@ -2,7 +2,7 @@ import { nativeStatuses } from './native-owners.js'
 import { compilePostgresSchema } from './schema.js'
 import { createOrm, databaseOf, sql, type Database } from './orm/index.js'
 import { mkdir } from 'node:fs/promises'
-import { planSchema, writeMigration } from './migrations.js'
+import { lifecycleMismatch, planSchema, writeMigration } from './migrations.js'
 import { join } from 'node:path'
 import type { CompiledSchema, MigrationStatus } from '../index.js'
 import { migrateOwner, migrationOwnerSchema, readOwnerStatuses, OwnerMigrationError } from './owner-migrations.js'
@@ -119,6 +119,21 @@ export async function registeredStatus(base: MigrationStatus, schema: CompiledSc
   }
   const states = ['unavailable', 'incompatible', 'pending'] as const
   const state = states.find(value => base.state === value || owners.some(owner => owner.state === value)) ?? 'up-to-date'
+  if (state === 'up-to-date' && physical.models.length) {
+    const attributes = await db.execute(sql`SELECT n.nspname, c.relname, a.attname FROM pg_class c
+      JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid
+      WHERE (n.nspname='public' OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$')
+        AND c.relkind IN ('r','p','v') AND a.attnum>0 AND NOT a.attisdropped
+        AND a.attname IN ('id','published_at','base_snapshot','base_version')`)
+    const columns = new Set(attributes.map(row => [row.nspname, row.relname, row.attname].join('.')))
+    for (const model of physical.models) {
+      const owner = modelOwner(schema, model.model.id)
+      const namespace = owner ? migrationOwnerSchema(owner) : 'public'
+      const has = (table: string, field: string) => columns.has([namespace, table, field].join('.'))
+      if (has(model.document.name, 'id') && lifecycleMismatch(model, has))
+        return { ...base, owners, state: 'incompatible', detail: 'Review lifecycle transition for ' + model.model.id + ' before starting.' }
+    }
+  }
   const problem = owners.find(owner => owner.state === state)
   return { ...base, owners, state,
     applied: (base.applied ?? 0) + owners.reduce((sum, item) => sum + (item.applied ?? 0), 0),

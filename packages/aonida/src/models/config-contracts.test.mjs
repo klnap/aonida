@@ -54,23 +54,23 @@ test('filters require compatible source and target scalars and hierarchy assignm
 
 test('manual ranking and publication completeness require the right publishing scope', () => {
   for (const publicationCompleteness of ['started-locales', 'all-locales']) {
-    const schema = compile({ publishing: true, localization: 'document', publicationCompleteness })
+    const schema = compile({ lifecycle: { drafts: true, revisions: true }, localization: 'document', publicationCompleteness })
     expect(schema.models[0].publicationCompleteness).toBe(publicationCompleteness)
   }
   const rank = { type: 'number', name: 'rank' }
-  const ordered = { publishing: true, fields: [rank], manualOrderField: 'rank' }
+  const ordered = { lifecycle: { drafts: true, revisions: true }, fields: [rank], manualOrderField: 'rank' }
   expect(compile(ordered).models[0].manualOrderField).toBe('rank')
   for (const patch of [
-    { publishing: false },
+    { lifecycle: { drafts: false, revisions: false } },
     { singleton: true },
     { fields: [{ ...rank, unique: true }] },
     { localization: 'document' },
   ])
     invalid(() => compile({ ...ordered, ...patch }), 'INVALID_FIELD')
   for (const patch of [
-    { publishing: true },
+    { lifecycle: { drafts: true, revisions: true } },
     { localization: 'document' },
-    { publishing: true, localization: 'document', publicationCompleteness: 'some' },
+    { lifecycle: { drafts: true, revisions: true }, localization: 'document', publicationCompleteness: 'some' },
   ])
     expect(() => compile({ publicationCompleteness: 'all-locales', ...patch })).toThrow(
       expect.objectContaining({

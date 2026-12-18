@@ -76,7 +76,7 @@ function modelTable(table: PhysicalTable, singleton: boolean, parentTable: strin
   return new EntitySchema({ name: table.name, tableName: projected ? recordTable(table.name) : table.name, properties, indexes, uniques, checks } as never)
 }
 
-function revisionTable(name: string, documentTable: string, ref: EntityReference): EntitySchema {
+function revisionTable(name: string, documentTable: string, ref: EntityReference, inlineBase: boolean): EntitySchema {
   const common = (columnType: string, nullable: boolean) => ({ columnType, nullable })
   return new EntitySchema({
     name, tableName: name,
@@ -84,6 +84,7 @@ function revisionTable(name: string, documentTable: string, ref: EntityReference
       id: { type: 'string', primary: true, ...common('text', false), fieldName: 'id' },
       document_id: { kind: 'm:1', entity: ref(documentTable), fieldName: 'document_id', columnType: 'text', nullable: false, deleteRule: 'cascade', updateRule: 'no action', foreignKeyName: foreignKeyName(name, 'document_id', documentTable), index: false },
       status: { type: 'string', fieldName: 'status', ...common('text', false), default: 'historical' },
+      ...(inlineBase ? { base_snapshot: { type: 'json', fieldName: 'base_snapshot', ...common('jsonb', true) } } : {}),
       base_version: { type: 'number', fieldName: 'base_version', ...common('int', true) },
       locale: { type: 'string', fieldName: 'locale', ...common('text', true) },
       operation: { type: 'string', fieldName: 'operation', ...common('text', false) },
@@ -125,7 +126,7 @@ export function buildEntitySchemas(schema: PostgresSchema, views: ReadonlyMap<st
     const singleton = Boolean(entry.model.singleton)
     entities.push(modelTable(entry.document, singleton, undefined, ref, views))
     if (entry.localized) entities.push(modelTable(entry.localized, singleton, entry.document.name, ref, views))
-    if (entry.revisionTable) entities.push(revisionTable(entry.revisionTable, entry.document.name, ref))
+    if (entry.revisionTable) entities.push(revisionTable(entry.revisionTable, entry.document.name, ref, !entry.model.lifecycle.revisions))
     for (const relation of entry.relations) {
       if (!views.has(relation.name)) entities.push(relationTable(relation.name, relation.sourceTable, ref))
     }

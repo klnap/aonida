@@ -86,3 +86,10 @@ function map(row: Record<string, unknown>): StoredContentRelease {
     createdAt: new Date(String(row.created_at)).toISOString(), updatedAt: new Date(String(row.updated_at)).toISOString(), version: Number(row.version),
   }
 }
+
+// Called under the document write lock. Failed releases may still be retried.
+export function releaseUsesRevision(id: SQL): SQL {
+  return sql`EXISTS (SELECT 1 FROM aonida_publication.cms_content_release r
+    CROSS JOIN LATERAL jsonb_array_elements(r.entries) item
+    WHERE r.status NOT IN ('completed','cancelled','archived') AND (item -> 'revisionIds') ? ${id})`
+}

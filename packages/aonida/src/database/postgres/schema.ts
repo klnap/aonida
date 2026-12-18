@@ -57,7 +57,7 @@ export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
     if (localeName) reserveTable(tableNames, localeName, model.id)
     const document = makeTable(model, tableName, 'document')
     const localized = localeName ? makeTable(model, localeName, 'localized') : undefined
-    const revisionTable = model.publishing ? physicalIdentifier(`${tableName}_revisions`) : undefined
+    const revisionTable = model.publishing || model.lifecycle.revisions ? physicalIdentifier(`${tableName}_revisions`) : undefined
     if (revisionTable) reserveTable(tableNames, revisionTable, `${model.id} revisions`)
     return { model, document, ...(localized ? { localized } : {}), ...(revisionTable ? { revisionTable } : {}) }
   })
@@ -78,7 +78,7 @@ export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
 
 function makeTable(model: CompiledModel, name: string, kind: 'document' | 'localized'): PhysicalTable {
   const columns: PhysicalColumn[] = [{ name: 'id', dataType: 'text', unique: false }]
-  if (model.publishing && kind === 'document') columns.push({ name: 'version', dataType: 'integer', unique: false, defaultValue: 1 })
+  if ((model.publishing || model.lifecycle.revisions) && kind === 'document') columns.push({ name: 'version', dataType: 'integer', unique: false, defaultValue: 1 })
   if (model.publishing) columns.push({ name: 'published_at', dataType: 'timestamp', unique: false })
   if (model.singleton && kind === 'document') columns.push({ name: 'singleton_key', dataType: 'smallint', unique: true, defaultValue: 1 })
   if (kind === 'localized') {

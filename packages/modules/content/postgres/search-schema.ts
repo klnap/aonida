@@ -30,7 +30,8 @@ interface SearchSource {
 
 export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
   const sources: SearchSource[] = []
-  for (const { model, document, localized, revisionTable } of schema.models) {
+  for (const { model, document, localized, revisionTable: revisions } of schema.models) {
+    const revisionTable = model.publishing ? revisions : undefined
     if (!model.search) continue
     for (const [table, stage] of [[document, 'draft'], [localized, 'draft'], [document, 'published'], [localized, 'published']] as const) {
       if (!table || (!revisionTable && stage === 'published')) continue

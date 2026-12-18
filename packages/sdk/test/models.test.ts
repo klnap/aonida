@@ -2,7 +2,7 @@ import { expect, test } from 'vite-plus/test'
 import { createClient } from '../src/index.js'
 
 test('many and single document requests share the model target', async () => {
-  const shape = { fields: [], search: false, searchFields: [], publishing: false, localization: 'none' } as const
+  const shape = { fields: [], search: false, searchFields: [], publishing: false, lifecycle: { drafts: false, revisions: false }, localization: 'none' } as const
   const schema = { cursor: false, locales: [], models: [
     { ...shape, id: 'product', single: false },
     { ...shape, id: 'homepage', single: true },

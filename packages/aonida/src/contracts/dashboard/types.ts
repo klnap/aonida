@@ -236,6 +236,10 @@ export interface DashboardModel {
   readonly localePolicy?: ModelLocalePolicy
   readonly effectiveLocales?: readonly string[]
   readonly publishing: boolean
+  readonly lifecycle?: {
+    readonly drafts: false | { readonly autosave: false | { readonly interval: number } }
+    readonly revisions: false | { readonly max: number }
+  }
   readonly contentPublic?: boolean
   readonly description?: string
   readonly labels?: { readonly singular: string; readonly plural: string }

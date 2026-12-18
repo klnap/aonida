@@ -41,7 +41,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       { model: entry, table: entry.document, scope: 'working', localized: false },
       { model: entry, table: entry.localized, scope: 'working', localized: true },
     ]
-    if (entry.revisionTable) {
+    if (entry.model.publishing) {
       stages.push({ model: entry, table: entry.document, scope: 'published', localized: false },
         { model: entry, table: entry.localized, scope: 'published', localized: true })
     }
@@ -208,6 +208,10 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       writeReferences(models.get(input.model)!, input.documentId, 'revision', input.id, input.locale ?? '', input.snapshot),
     async purgeReferences(input: DocumentReference) {
       await db.execute(sql`DELETE FROM aonida_media.media_reference WHERE owner_model = ${input.model} AND owner_id = ${input.id}`)
+    },
+    async removeRevisionReferences(ids: readonly string[]) {
+      await db.execute(sql`DELETE FROM aonida_media.media_reference WHERE scope = 'revision'
+        AND record_id IN (${sql.join(ids.map(id => sql`${id}`), sql`, `)})`)
     },
     async deleteRevisions(input: DocumentReference) {
       await db.execute(sql`DELETE FROM aonida_media.media_reference WHERE owner_model = ${input.model} AND owner_id = ${input.id} AND scope = 'revision'`)

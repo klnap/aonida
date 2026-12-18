@@ -1,0 +1,118 @@
+import { MikroORM } from '@mikro-orm/postgresql'
+import { expect, test } from 'vite-plus/test'
+import { compileAppSchema, createAppServices } from '../src/application/app-services.js'
+import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { compilePostgresSchema, postgres } from '../src/database/postgres/index.js'
+import { migrate, diffSchema } from '../src/database/postgres/migrations.js'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
+
+for (const drafts of [false, true]) for (const history of [false, true]) {
+  test(`localized lifecycle drafts=${drafts} history=${history}`, async () => {
+    await withDatabase(async (url, sql) => {
+      const model = 'editorial'
+      const models = [{ id: model, localization: 'field' as const,
+        lifecycle: { drafts, revisions: history ? { max: 2 } : false },
+        fields: [{ name: 'title', type: 'text' as const, localized: true },
+          { name: 'slug', type: 'text' as const, localized: false }] }]
+      await migrate({ url, folder: playgroundMigrations })
+      const schema = compilePostgresSchema(compileAppSchema({ models }))
+      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+      try { await orm.schema.create() } finally { await orm.close() }
+      expect(await diffSchema({ url, schema })).toEqual([])
+      const app = await createAppServices({ models, database: postgres({ url }) })
+      const api = app.api
+      try {
+        const created = await api.create({ model, locale: 'en', data: { title: 'First', slug: 'first' } })
+        const key = { model, locale: 'en', id: created.id }
+        expect((await sql`SELECT slug FROM editorial`)[0]!.slug).toBe(drafts ? null : 'first')
+        expect(Boolean((await sql`SELECT to_regclass('editorial_revisions') AS name`)[0]!.name)).toBe(history || drafts)
+        if (!drafts) {
+          await expect(api.publish({ ...key, expectedVersion: 1 })).rejects.toMatchObject({ code: 'PUBLISHING_DISABLED' })
+          await expect(api.update({ ...key, mode: 'autosave', data: { title: 'bad' } })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+        }
+        const changed = (drafts: boolean, revisions: boolean) => compilePostgresSchema(compileAppSchema({
+          models: models.map(entry => ({ ...entry, lifecycle: { drafts, revisions } })),
+        }))
+        await expect(diffSchema({ url, schema: changed(!drafts, history) })).rejects.toThrow(/lifecycle transition/)
+        const incompatible = await postgres({ url, migrations: { folder: playgroundMigrations } }).initialize(compileAppSchema({
+          models: models.map(entry => ({ ...entry, lifecycle: { drafts: !drafts, revisions: history } })),
+        }))
+        try {
+          expect(await incompatible.operations!.migrationStatus()).toMatchObject({
+            state: 'incompatible', detail: expect.stringContaining('lifecycle transition'),
+          })
+        } finally { await incompatible.close?.() }
+        if (drafts || history) await expect(diffSchema({ url, schema: changed(drafts, !history) })).rejects.toThrow(/lifecycle transition/)
+        expect((await api.findById(key))?.title).toBe('First')
+        let version = created.version
+        if (drafts) {
+          await api.publish({ ...key, expectedVersion: 1 })
+          version = 2
+        }
+        const pl = await api.createLocale({ ...key, locale: 'pl', expectedVersion: version, data: { title: 'Polska' } })
+        version = pl.version
+        let protectedId
+        if (history) {
+          protectedId = (await api.findRevisions(key)).docs.at(-1)!.id
+          await api.setRevisionCheckpoint({ ...key, revisionId: protectedId, name: 'First' })
+        } else await expect(api.findRevisions(key)).rejects.toMatchObject({ code: 'PUBLISHING_DISABLED' })
+        let bound: string | undefined
+        for (let i = 0; i < 6; i++) {
+          const saved = await api.update({ ...key, expectedVersion: version, ...(drafts ? { mode: 'autosave' as const } : {}), data: { title: 'Change ' + i } })
+          version = saved.version
+          if (drafts && history && i === 0) {
+            bound = (await api.findRevisions(key)).docs[0]!.id
+            const entries = [{ model, documentId: key.id, operation: 'publish', locales: ['en'], revisionIds: [bound], expectedVersion: version }]
+            await sql`INSERT INTO aonida_publication.cms_content_release (id, name, created_by, status, entries)
+              VALUES (gen_random_uuid(), 'Review', 'owner', 'draft', ${JSON.stringify(entries)}::jsonb)`
+          }
+        }
+        expect((await api.findById(key))?.title).toBe('Change 5')
+        expect((await api.findById({ ...key, locale: 'pl' }))?.title).toBe('Polska')
+        if (version) await expect(api.update({ ...key, expectedVersion: version - 1, data: { title: 'Stale' } })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+        if (drafts) {
+          const repeated = await api.update({ ...key, expectedVersion: version, mode: 'autosave', data: { title: 'Change 5' } })
+          expect(repeated.version).toBe(version)
+          expect((await api.findById({ ...key, stage: 'published' }))?.title).toBe('First')
+          expect(await sql`SELECT id FROM editorial_revisions WHERE status='draft' AND locale='en'`).toHaveLength(1)
+          await api.publish({ ...key, expectedVersion: version! })
+          version = version! + 1
+          expect((await api.findById({ ...key, stage: 'published' }))?.title).toBe('Change 5')
+        }
+        if (history) {
+          const rows = await sql`SELECT snapshot FROM editorial_revisions WHERE status='historical' AND locale='en'`
+          expect(rows).toHaveLength(bound ? 4 : 3)
+          if (bound) {
+            expect((await api.findRevision({ ...key, revisionId: bound }))?.snapshot).toMatchObject({ title: 'Change 0' })
+            await sql`UPDATE aonida_publication.cms_content_release SET status='completed' WHERE name='Review'`
+          }
+          await api.restoreRevision({ ...key, revisionId: protectedId!, expectedVersion: version! })
+          expect((await api.findById(key))?.title).toBe('First')
+          if (bound) expect(await sql`SELECT id FROM editorial_revisions WHERE id=${bound}`).toHaveLength(0)
+        } else if (drafts) expect(await sql`SELECT id FROM editorial_revisions WHERE status='historical'`).toHaveLength(0)
+        if (drafts) {
+          const manual = await createAppServices({ models: models.map(entry => ({ ...entry,
+            lifecycle: { ...entry.lifecycle, drafts: { autosave: false } } })), database: postgres({ url }) })
+          try {
+            await expect(manual.api.update({ ...key, data: { title: 'Unexpected' }, mode: 'autosave', expectedVersion: version }))
+              .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+            expect((await manual.api.findById(key))?.title).toBe(history ? 'First' : 'Change 5')
+          } finally { await manual.close() }
+        }
+        if (drafts && !history) {
+          const polish = { ...key, locale: 'pl' }
+          await api.publish({ ...polish, expectedVersion: version! })
+          await api.update({ ...key, expectedVersion: version! + 1, data: { slug: 'english' } })
+          await api.update({ ...polish, expectedVersion: version! + 2, data: { slug: 'polish' } })
+          await api.publish({ ...polish, expectedVersion: version! + 3, includeShared: true })
+          await api.update({ ...key, expectedVersion: version! + 4, mode: 'autosave', data: { title: 'Edited' } })
+          await expect(api.publish({ ...key, expectedVersion: version! + 5, includeShared: true }))
+            .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+          expect(await api.findById({ ...key, stage: 'published' })).toMatchObject({ slug: 'polish' })
+          expect(await api.findById(key)).toMatchObject({ slug: 'english', title: 'Edited' })
+          expect(await sql`SELECT id FROM editorial_revisions WHERE status='historical'`).toHaveLength(0)
+        }
+      } finally { await app.close() }
+    })
+  }, 60000)
+}

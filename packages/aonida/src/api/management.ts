@@ -221,6 +221,7 @@ export interface ManagementModelSummary {
   readonly localePolicy?: ModelLocalePolicy
   readonly effectiveLocales: readonly string[]
   readonly publishing: boolean
+  readonly lifecycle: import('../models/lifecycle.js').CompiledLifecycle
   readonly contentPublic: boolean
   readonly capabilities: ManagementModelCapabilities
 }
@@ -755,6 +756,7 @@ function managementModelSummary(model: CompiledModel, project: ProjectLocalizati
     ...(localized ? { localePolicy: modelLocalePolicy(model.id, project) } : {}),
     effectiveLocales: localized ? [...effectiveModelLocales(model, project)] : [],
     publishing: model.publishing,
+    lifecycle: model.lifecycle,
     contentPublic: model.contentPublic,
     capabilities: {
       find: true,
@@ -763,7 +765,7 @@ function managementModelSummary(model: CompiledModel, project: ProjectLocalizati
       update: true,
       localizedVariants: localized,
       publication: model.publishing,
-      revisions: model.publishing,
+      revisions: Boolean(model.lifecycle.revisions),
       uploads: Boolean(model.upload),
       search: Boolean(model.search),
     },
