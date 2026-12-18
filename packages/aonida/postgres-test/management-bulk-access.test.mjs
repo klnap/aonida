@@ -175,3 +175,98 @@ test(
     }),
   30000,
 )
+
+test(
+  'inherited delegation expires on the same session and rejects a mixed transfer atomically',
+  () =>
+    scenario(async (fixture) => {
+      const { request, login } = fixture
+      const { alice, bob, writer, access } = await setup(fixture)
+      const { role } = await request(
+        'access/roles',
+        'POST',
+        { name: 'Coordinator', permissions: ['teams:read', 'teams:write'] },
+        201,
+      )
+      await request(bulkRoles, 'PUT', {
+        userIds: [alice],
+        addRoleIds: [role.id],
+        removeRoleIds: [],
+      })
+      const create = async (name) => (await request('access/teams', 'POST', { name }, 201)).team.id
+      const source = await create('Source')
+      const destination = await create('Destination')
+      const staff = await create('Staff')
+      const setWriter = (id, enable) =>
+        request('access/teams/' + id + '/roles', 'PUT', {
+          addRoleIds: enable ? [writer] : [],
+          removeRoleIds: enable ? [] : [writer],
+        })
+      await setWriter(staff, true)
+      await setWriter(destination, true)
+      const inherited = { userId: alice, teamId: staff }
+      const original = { userId: bob, teamId: source }
+      await request(memberships, 'PUT', { add: [inherited, original], remove: [] })
+      const manager = await login('alice@example.test')
+      const options = async () => (await manager('access/team-role-options')).roles.map((r) => r.id)
+      expect(await options()).toContain(writer)
+      await setWriter(staff, false)
+      expect(await options()).not.toContain(writer)
+      const transfer = { add: [{ userId: bob, teamId: destination }], remove: [original] }
+      await manager(memberships, 'PUT', transfer, 400)
+      expect((await access(bob)).teamMemberships.map((t) => t.id)).toEqual([source])
+      await setWriter(staff, true)
+      await manager(memberships, 'PUT', transfer)
+      expect((await access(bob)).teamMemberships.map((t) => t.id)).toEqual([destination])
+      expect((await access(bob)).permissions).toContain('documents:write')
+    }),
+  60000,
+)
+
+test(
+  'role directories count each user once across teams and distinguish direct grants',
+  () =>
+    scenario(async (fixture) => {
+      const { request } = fixture
+      const { alice, bob, writer } = await setup(fixture)
+      const ids = []
+      for (const name of ['West', 'East']) {
+        const { team } = await request(
+          'access/teams',
+          'POST',
+          { name, description: name + ' region' },
+          201,
+        )
+        ids.push(team.id)
+        await request('access/teams/' + team.id + '/roles', 'PUT', {
+          addRoleIds: [writer],
+          removeRoleIds: [],
+        })
+      }
+      await request(memberships, 'PUT', {
+        add: ids.map((teamId) => ({ teamId, userId: alice })),
+        remove: [],
+      })
+      await request(bulkRoles, 'PUT', { userIds: [bob], addRoleIds: [writer], removeRoleIds: [] })
+      const teams = 'access/roles/' + writer + '/teams'
+      expect(await request(teams + '?q=REGION&limit=1&page=2')).toMatchObject({
+        total: 2,
+        teams: [{ id: ids[0], memberCount: 1 }],
+      })
+      expect(await request(teams + '?page=3&limit=1')).toMatchObject({ total: 2, teams: [] })
+      const users = 'access/users?roleId=' + writer
+      for (const [filters, expected] of [
+        ['&roleAssignment=direct', [bob]],
+        ['&roleAssignment=effective', [alice, bob]],
+        ['&withoutTeams=true', [bob]],
+        ['&teamId=' + ids[1], [alice]],
+        ['&roleAssignment=direct&teamId=' + ids[0], []],
+      ]) {
+        const page = await request(users + filters)
+        expect(page.total).toBe(expected.length)
+        expect(page.users.map((u) => u.userId)).toEqual(expected)
+      }
+      await request(users + '&withoutTeams=true&teamId=' + ids[0], 'GET', undefined, 400)
+    }),
+  60000,
+)
