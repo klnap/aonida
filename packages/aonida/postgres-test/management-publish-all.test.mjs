@@ -224,6 +224,12 @@ test('publishing a conflicting shared draft uses its original base and rolls bac
     expect(saved).toMatchObject({ code: 'english', title: 'New headline' })
     expect(await read('en', 'draft')).toMatchObject({ code: 'english', title: 'New headline' })
     expect(await read('pl', 'draft')).toMatchObject({ code: 'polish', title: 'Wieści' })
+    for (const [locale, hasSharedChanges] of [['en', true], ['pl', false]]) {
+      const expected = { version: saved.version, hasSharedChanges }
+      expect(await read(locale, 'draft')).toMatchObject(expected)
+      expect((await api.getLifecycleMetadata({ model, ids: [id], locale }))[0]).toMatchObject(expected)
+      expect((await api.find({ model, locale, stage: 'draft' })).docs.find(item => item.id === id)).toMatchObject(expected)
+    }
     const autosave = (await api.findRevisions({ ...key, locale: 'en' })).docs.find(r => r.version === saved.version)
     const discarded = await api.discardDraft({ ...key, locale: 'en', expectedVersion: saved.version })
     expect(discarded).toMatchObject({ code: 'english', title: 'News' })

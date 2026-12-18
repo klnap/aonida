@@ -141,7 +141,7 @@ export interface DocumentDatabaseOperations {
   findDocuments(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly allLocales?: boolean; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: TranslationFilter; readonly where?: DatabasePredicate; readonly sort: readonly DatabaseSort[]; readonly limit: number; readonly offset: number }): Promise<DatabaseFindResult>
   getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published' }): Promise<readonly StoredTranslationCount[]>
   getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published' }): Promise<StoredTranslationDetails>
-  getLifecycleSnapshots(input: { readonly model: string; readonly ids: readonly string[]; readonly includeTrash?: boolean }): Promise<readonly LifecycleDocumentSnapshot[]>
+  getLifecycleSnapshots(input: { readonly model: string; readonly ids: readonly string[]; readonly includeTrash?: boolean; readonly selectedWorking?: readonly StoredDocumentResult[]; readonly locale?: string }): Promise<readonly LifecycleDocumentSnapshot[]>
   deleteDocument(input: DocumentReference): Promise<boolean>
   deleteLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly locale: string }): Promise<boolean>
   lockLifecycleDocument(input: DocumentReference): Promise<number>

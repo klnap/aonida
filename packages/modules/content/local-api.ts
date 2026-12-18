@@ -1313,7 +1313,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       return decorateComputed(model, document, transaction ?? requireDatabase().documents, stage, input.context).then(computed => stage === 'published' ? publicDocument(model, computed) : computed)
     }))
     if (stage === 'draft' && model.publishing && docs.length) {
-      const metadata = await getLifecycleMetadata({ model: model.id, ids: docs.map(document => document.id), ...(locale ? { locale } : {}) }, transaction)
+      const metadata = await getLifecycleMetadata({ model: model.id, ids: docs.map(document => document.id), ...(locale ? { locale } : {}) }, transaction, result.records)
       const byId = new Map(metadata.map(item => [item.id, item]))
       docs = docs.map(document => applyLifecycleMetadata(document, byId.get(document.id)))
     }
@@ -1343,7 +1343,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const document = await decorateComputed(model, composeDocument(model, result), transaction ?? requireDatabase().documents, stage, input.context)
     if (stage === 'published') return publicDocument(model, document)
     if (!model.publishing) return document
-    const metadata = await getLifecycleMetadata({ model: model.id, ids: [document.id], ...(locale ? { locale } : {}) }, transaction)
+    const metadata = await getLifecycleMetadata({ model: model.id, ids: [document.id], ...(locale ? { locale } : {}) }, transaction, [result])
     return applyLifecycleMetadata(document, metadata[0])
   }
 
@@ -1379,7 +1379,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const document = await decorateComputed(model, composeDocument(model, result), transaction ?? requireDatabase().documents, stage, input.context)
     if (stage === 'published') return publicDocument(model, document)
     if (!model.publishing) return document
-    const metadata = await getLifecycleMetadata({ model: model.id, ids: [document.id], ...(locale ? { locale } : {}) }, transaction)
+    const metadata = await getLifecycleMetadata({ model: model.id, ids: [document.id], ...(locale ? { locale } : {}) }, transaction, [result])
     return applyLifecycleMetadata(document, metadata[0])
   }
 
@@ -1668,10 +1668,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     })
   }
 
-  async function getLifecycleMetadata(input: { readonly model: string; readonly ids: readonly string[]; readonly locale?: string; readonly publicationPreview?: 'selected' | 'all'; readonly includeShared?: boolean }, transaction?: DatabaseTransaction): Promise<readonly LifecycleMetadata[]> {
+  async function getLifecycleMetadata(input: { readonly model: string; readonly ids: readonly string[]; readonly locale?: string; readonly publicationPreview?: 'selected' | 'all'; readonly includeShared?: boolean }, transaction?: DatabaseTransaction, selectedWorking?: readonly StoredDocumentResult[]): Promise<readonly LifecycleMetadata[]> {
     const connection = transaction ?? requireDatabase().documents
     const model = requirePublishing(input.model)
-    const requestedLocale = input.locale === undefined ? undefined : await resolveLocale(model, input.locale, connection)
+    const requestedLocale = selectedWorking || input.locale === undefined ? input.locale : await resolveLocale(model, input.locale, connection)
     const projectState = model.localization === 'none' ? undefined : await projectLocalization(connection)
     const localeCodes = projectState ? effectiveModelLocales(model, projectState) : []
     const selectedLocale = requestedLocale ?? (projectState?.defaultLocale && localeCodes.includes(projectState.defaultLocale)
@@ -1682,7 +1682,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const ids = [...new Set(input.ids)]
     for (const id of ids) assertTypeId(id, 'doc')
     if (ids.length === 0) return []
-    const snapshots = await connection.getLifecycleSnapshots({ model: model.id, ids })
+    const snapshots = await connection.getLifecycleSnapshots({ model: model.id, ids,
+      ...(selectedWorking ? { selectedWorking } : {}), ...(requestedLocale ? { locale: requestedLocale } : {}) })
     const structural = await hierarchyChanges(model, connection, ids, localeCodes)
     const result: LifecycleMetadata[] = []
     for (const snapshot of snapshots) {

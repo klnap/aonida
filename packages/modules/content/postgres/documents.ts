@@ -421,7 +421,13 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const ids = [...new Set(input.ids)]
         if (ids.length === 0) return []
         const mode = input.includeTrash ? 'all' : 'active'
-        const working = await readLifecycleStage(executor, model, ids, 'draft', mode)
+        // Single-document and list decoration already have the authorized working
+        // rows for their selected locale. Never reread a newer version to label them.
+        const working: readonly LifecycleStageSnapshot[] = input.selectedWorking
+          ? input.selectedWorking.map(({ document, localeDocument }) => ({
+              id: document.id, document, locales: new Map(localeDocument ? [[localeDocument.locale, localeDocument]] : []),
+            }))
+          : await readLifecycleStage(executor, model, ids, 'draft', mode, input.locale)
         const published = model.revisionTable ? await readLifecycleStage(executor, model, ids, 'published', mode) : []
         const byId = new Map<string, { working?: LifecycleStageSnapshot; published?: LifecycleStageSnapshot }>()
         for (const item of working) byId.set(item.id, { working: item })
@@ -511,15 +517,12 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         }
         assertTypeId(input.id, 'doc')
         if (input.includeShared) {
-          await updateDocument(domains, transaction, models, model, model.document, 'document', input.id, undefined, input.shared)
-          await transaction.execute(sql`UPDATE ${sql.identifier(model.document.name)} SET published_at = ${input.publishedAt} WHERE id = ${input.id}`)
+          await updateDocument(domains, transaction, models, model, model.document, 'document', input.id, undefined, input.shared, input.publishedAt)
         }
         if (input.locale) {
           await assertLocaleAllowed(registry, model.model, input.locale)
           if (!input.localeId || !input.localized || !model.localized) throw new OperationError('DATABASE_OPERATION_ERROR', 'Localized publication requires a translation.')
-          await updateDocument(domains, transaction, models, model, model.localized, 'localized', input.localeId, input.locale, input.localized)
-          await transaction.execute(sql`UPDATE ${sql.identifier(model.localized.name)} SET published_at = ${input.publishedAt}
-            WHERE parent_id = ${input.id} AND locale = ${input.locale}`)
+          await updateDocument(domains, transaction, models, model, model.localized, 'localized', input.localeId, input.locale, input.localized, input.publishedAt)
         }
       }))
     },
@@ -739,12 +742,12 @@ async function insertDocument(domains: DocumentDomains, executor: Executor, mode
   return row
 }
 
-async function updateDocument(domains: DocumentDomains, executor: Executor, models: ModelMap, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, locale: string | undefined, data: DocumentData): Promise<Record<string, unknown>> {
+async function updateDocument(domains: DocumentDomains, executor: Executor, models: ModelMap, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, locale: string | undefined, data: DocumentData, publishedAt?: string): Promise<Record<string, unknown>> {
   if (scope === 'document') await assertIdentifiersAvailable(executor, getModel(models, model.model.id), id, data)
   const flattened = flattenDocumentData(model.model.fields, data, scope)
   const columns = table.columns.filter(column => column.fieldPath && flattened.values.has(pathKey(column.fieldPath)))
   const relationChanges = [...flattened.relations.keys()]
-  if (columns.length === 0 && relationChanges.length === 0) {
+  if (!publishedAt && columns.length === 0 && relationChanges.length === 0) {
     const row = locale ? await selectLocalized(executor, table, id, locale) : await selectOne(executor, table, id)
     if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', `No document with id "${id}" exists in "${table.name}".`)
     return row
@@ -753,6 +756,7 @@ async function updateDocument(domains: DocumentDomains, executor: Executor, mode
     column: sql.identifier(column.name), value: databaseParameter(flattened.values.get(pathKey(column.fieldPath!))!, column),
   }))
   const assignments = values.map(({ column, value }) => sql`${column} = ${value}`)
+  if (publishedAt) assignments.push(sql`published_at = ${publishedAt}`)
   const changes = values.map(({ column, value }) => sql`${column} IS DISTINCT FROM ${value}`)
   for (const relation of model.relations) {
     const targets = relation.sourceTable === table.name ? flattened.relations.get(pathKey(relation.path)) : undefined
@@ -996,13 +1000,13 @@ interface LifecycleStageSnapshot {
   readonly locales: ReadonlyMap<string, StoredLocalizedDocument>
 }
 
-async function readLifecycleStage(executor: Executor, source: PostgresModelSchema, ids: readonly string[], stage: 'draft' | 'published', mode: 'active' | 'trash' | 'all' = 'active'): Promise<readonly LifecycleStageSnapshot[]> {
+async function readLifecycleStage(executor: Executor, source: PostgresModelSchema, ids: readonly string[], stage: 'draft' | 'published', mode: 'active' | 'trash' | 'all' = 'active', locale?: string): Promise<readonly LifecycleStageSnapshot[]> {
   const model = source
   const idList = sql.join(ids.map(id => sql`${id}`), sql`, `)
   const active = activeContent(source.model.id, sql`p.id`)
   const trashFlag = mode === 'all' ? sql`, NOT ${active} AS integrity_trashed` : sql``
   const state = mode === 'all' ? sql`TRUE` : mode === 'trash' ? sql`NOT ${active}` : active
-  const parentRows = rowsOf(await executor.execute(sql`SELECT p.* ${trashFlag} FROM ${documentSource(model, undefined, stage)} p WHERE p.id IN (${idList}) AND ${state}`))
+  const parentRows = rowsOf(await executor.execute(sql`SELECT p.* ${trashFlag} FROM ${documentSource(model, locale, stage)} p WHERE p.id IN (${idList}) AND ${state}`))
   if (parentRows.length === 0) return []
   const parentIds = parentRows.map(row => String(row.id))
   const localeRows = model.localized
