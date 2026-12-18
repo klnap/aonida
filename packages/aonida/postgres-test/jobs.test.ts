@@ -1,7 +1,6 @@
-import { createAppServices } from 'aonida/internal'
+import { createAppServices, defineJob, JobError } from 'aonida/internal'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
-import { defineJob, JobError } from "../../modules/jobs/jobs.js"
 import { z } from 'zod'
 import type { JobRecurrence } from 'aonida/internal'
 import { CronExpressionParser } from 'cron-parser'
