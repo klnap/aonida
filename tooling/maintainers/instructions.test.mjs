@@ -96,3 +96,18 @@ test('skill metadata must identify its directory with an unambiguous trigger', a
   ])
     expect(() => checkSkill(path, bad)).toThrow('Invalid skill')
 })
+
+test('installed guidance excludes workspace-only procedures and internal entry points', () => {
+  for (const [path, body] of repositoryInstructions()) {
+    if (
+      !path.startsWith('docs/aonida/') &&
+      !path.startsWith('skills/') &&
+      path !== 'packages/create-aonida/starter/AGENTS.md'
+    )
+      continue
+    const internal = body.match(
+      /AONIDA_TEST_POSTGRES_ADMIN_URL|apps\/playground|packages\/modules\/|aonida\/internal\b|aonida-resume\.json|\.agents\/skills\/aonida-verify|docs\/maintenance\.md/g,
+    )
+    expect(internal, path).toBeNull()
+  }
+})

@@ -54,3 +54,13 @@ Preserve installed model IDs, full TypeIDs, legacy links and migration history. 
 ## Durable execution
 
 Read the [workflow contract](aonida/workflows.md). Keep replay deterministic and labels stable. Classify transactional Operations only after checking nested effects and hooks. Preserve Job lease fencing, original grant ceilings and atomic checkpoint writes. Test interruption using the packaged worker against disposable PostgreSQL.
+
+## Playground reference migration rehearsal
+
+The frozen Playground history ends at managed Media adoption. That migration moves infrastructure tables. It leaves legacy model columns and link tables in place. The compiled declarations require a separate transfer to pair tables and Media usage rows. Consequently `schema:check` against this history reports 111 statements, including validation, locks, views and triggers. It checks a newly replayed history, not the database in your shell.
+
+From `apps/playground` after the workspace build, run `bun scripts/verify-reference-migration.ts` with the labelled local cluster or a disposable loopback `AONIDA_TEST_POSTGRES_ADMIN_URL`. It generates a temporary forward migration, tests both empty and populated histories, checks rollback on missing targets and verifies the repeated migration, second diff and search trigger. Keep generated experiments out of the shared migrations folder. Never run this rehearsal with unreviewed local migrations.
+
+For an actual cutover, pause writers and workers, back up database and objects together and rehearse restoration. In a separate source copy run `bun run db:generate reference_storage`. Review the entire file against a restored copy, including custom dependencies, disabled owners, source IDs, target IDs and positions, both publication perspectives, Media provider keys and revision snapshots. Resolve every unresolved link and missing managed Media object from authoritative data. A failed transfer must leave history unchanged. A retry requires review.
+
+Only after explicit approval, retain the reviewed file in that installation's immutable manifest and apply with `bun run db:migrate` against the intended local Playground. Verify history and the data comparisons again. Repeat migrate and `bun run schema:check` with that manifest. Expect no new entries or statements. Run `bun run search:index prepare --rebuild` and `bun run search:index backfill` until ready. Check search updates and reindex affected reference sources under an authorized identity before resuming writes. A successful synthetic rehearsal grants no permission to transfer existing data.
