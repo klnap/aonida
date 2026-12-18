@@ -548,6 +548,7 @@ export function DocumentEditor(props: {
   const unconfirmed = useRef(false)
   const applyingIdentity = useRef(false)
   const saved = useRef(stable(initialValues))
+  const retryAutosave = useRef(false)
   const pending = useRef<EditorData | undefined>(undefined)
   const activeSave = useRef<Promise<DashboardDocument> | null>(null)
   const latestDocument = useRef(props.document)
@@ -844,9 +845,10 @@ export function DocumentEditor(props: {
         })
       }
       if (hasUnparsedField(form.formState.errors)) pending.current = undefined
-      if (pending.current) return save(form.getValues() as EditorData)
+      if (pending.current) return save(form.getValues() as EditorData, autosave)
       return result
     } catch (error) {
+      retryAutosave.current = autosave
       const uncertain = error instanceof DashboardRequestError && (error.outcome === 'unknown' || error.outcome === 'committed')
       const conflict = uncertain || error instanceof DashboardRequestError && error.code === 'CONCURRENCY_CONFLICT'
       setState(conflict ? 'conflict' : 'failed')
@@ -983,7 +985,7 @@ export function DocumentEditor(props: {
     }
   }, [form, props.client, props.document.id, recoveryModel, props.readOnly, props.recoveryIdentity, props.allLocales, props.locale, isMultilingual])
 
-  const flush = useCallback(async (): Promise<DashboardDocument> => {
+  const flush = useCallback(async (autosave = false): Promise<DashboardDocument> => {
     if (propsRef.current.readOnly) return latestDocument.current
     if (propsRef.current.canEdit === false) throw new DashboardMessageError('errors.methodUnavailable')
     if (timer.current) window.clearTimeout(timer.current)
@@ -994,7 +996,7 @@ export function DocumentEditor(props: {
       setMessage({ kind: 'error', error })
       throw error
     }
-    return save(form.getValues() as EditorData)
+    return save(form.getValues() as EditorData, autosave)
   }, [form, save])
 
   useEffect(() => { props.onFlushReady?.(flush); return () => props.onFlushReady?.(async () => latestDocument.current) }, [props.onFlushReady, flush])
@@ -1280,7 +1282,7 @@ export function DocumentEditor(props: {
         <Text as="span" size="xsmall" role="status" data-state={saveStatus}
           className="text-ui-fg-subtle data-[state=conflict]:text-ui-fg-error data-[state=failed]:text-ui-fg-error data-[state=saving]:text-ui-fg-interactive">{statusText}</Text>
         {state === 'failed' && <Button type="button" size="sm" variant="ghost" disabled={unparsed || publishing}
-          onClick={() => void flush().catch(() => undefined)}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button>}
+          onClick={() => void flush(retryAutosave.current).catch(() => undefined)}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button>}
         {state === 'conflict' && <Button type="button" size="sm" variant="ghost" onClick={openConflict}><Icon icon={icons.action.configure} />{t('editor.document.resolveConflict')}</Button>}
       </>}
       tools={<>
