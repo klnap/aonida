@@ -128,3 +128,19 @@ Use an isolated checkout at a recorded revision. Give a fresh session one task, 
 After the workspace build, `bun run test:consumer` uses packed artifacts and the [blog fixture](../tooling/maintainers/fixtures/blog.ts.txt). It checks model registration, field localization, relationship targets, a module, email adapter, private selection rejection, invalid configuration, updated starter instructions and the installed SDK example under both TypeScript resolutions. It does not prove live authorization or migrate a database. For storage changes separately follow [migration review](aonida/migrations.md) on an isolated copy.
 
 For an offline comparison, give fresh sessions the same generated schema, SDK, package manifest and installed guides. Vary only the availability of starter instructions and skills. Ask for a typed function returning the first ten Polish article titles. Check strict compilation and capture one SDK request with an injected transport. Require page 1, limit 10, locale `pl`, only `title` selected and results in order. Record consulted files, retries and failures. Do not enable editorial MCP for this task.
+
+## Database profiling
+
+Reserve a fresh disposable loopback PostgreSQL 18 cluster. Set `AONIDA_TEST_POSTGRES_ADMIN_URL` privately as for integration testing. Use a dedicated server with `pg_stat_statements` preloaded for query counts. Never share a cluster with tests comparing the database inventory. Build the workspace first. Run from the repository root and keep output outside Git.
+
+```sh
+bun packages/aonida/scripts/database-profile.ts > ~/profile.jsonl
+PROFILE=storage DOCUMENTS=10000 LANGUAGES=1 bun packages/aonida/scripts/database-profile.ts > ~/storage.jsonl
+```
+
+The first event identifies the generated test database, commit and settings. Normal completion and caught failures drop that database. After abrupt termination verify the cluster owner, database name against the first event and absence of live sessions before manual cleanup. Keep completed JSON lines. Start a new run for another configuration. No in-place resume or production target is supported.
+
+- Defaults are 1,000 posts, three languages, ten edits, ten credited people, four concurrent lookup clients and seed 1534. Positive integer limits for `DOCUMENTS`, `LANGUAGES`, `SAVES`, `LINKS`, `CLIENTS` and `SEED` are 1,000,000, 5, 1,000, 100, 32 and 1,000,000 respectively. Increase one dimension at a time after checking memory, disk, temporary space and WAL. The seed varies payloads. Runtime identities and timestamps vary by run.
+- One Local API control exercises publication and revisions. Bulk SQL generates synthetic records, locale rows, published copies, pairs and projections in bounded transactions. English covers all records. Each additional language covers every second, third, fourth or fifth record. Three out of five publish English. Bulk data omits editor history, activity and external objects. Use it for capacity and read behavior only.
+- Each scale runs ANALYZE. Table bytes include TOAST. Add index bytes once. Heap bytes are a subset. Database bytes also include catalogs. WAL positions are cluster-wide. Use a quiet instance. Counts from statistics are estimates except explicit counts. A null call delta means statement statistics were evicted.
+- The full profile warms each list or SQL probe before collecting raw milliseconds. Exclude initial edits and concurrent lookups for warm summaries. Compare equivalent response sizes and repeat on idle hardware. The isolated candidate index and rollback probes run after the capacity series. Storage mode skips those probes, timing of reads and the extension. Never use timing as a CI assertion.

@@ -87,22 +87,40 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         }
       },
       async replaceReferences(input: { model: string; id: string; references: readonly ContentReferenceIndexRecord[] }) {
-        await executor.execute(sql`DELETE FROM aonida_content.content_reference_index WHERE source_model=${input.model} AND source_id=${input.id}`)
-        if (!input.references.length) return
-        const payload = JSON.stringify(input.references.map(reference => ({
+        if (!input.references.length) {
+          await executor.execute(sql`DELETE FROM aonida_content.content_reference_index WHERE source_model=${input.model} AND source_id=${input.id}`)
+          return
+        }
+        const payload = JSON.stringify(input.references.map((reference, ordinal) => ({
+          ordinal,
           source_model: input.model, source_id: input.id,
           target_model: reference.targetModel, target_id: reference.targetId,
           path: reference.path, kind: reference.kind, weak: reference.weak,
           stage: reference.stage, scope: reference.scope, locale: reference.locale,
           media_kind: reference.mediaKind ?? null, trashed: reference.trashed,
         })))
-        await executor.execute(sql`INSERT INTO aonida_content.content_reference_index
-          (source_model,source_id,target_model,target_id,path,kind,weak,stage,scope,locale,media_kind,trashed)
-          SELECT source_model,source_id,target_model,target_id,path,kind,weak,stage,scope,locale,media_kind,trashed
+        // A source mutation owns its projection. Keep unchanged rows and all three index entries intact.
+        await executor.execute(sql`WITH desired AS (
+          SELECT DISTINCT ON (target_model,target_id,path,kind,stage,scope,locale)
+            source_model,source_id,target_model,target_id,path,kind,weak,stage,scope,locale,media_kind,trashed
           FROM jsonb_to_recordset(${payload}::jsonb) AS refs(
             source_model text,source_id text,target_model text,target_id text,path text,kind text,weak boolean,
-            stage text,scope text,locale text,media_kind text,trashed boolean)
-          ON CONFLICT DO NOTHING`)
+            stage text,scope text,locale text,media_kind text,trashed boolean,ordinal integer)
+          ORDER BY target_model,target_id,path,kind,stage,scope,locale,ordinal
+        ), removed AS (
+          DELETE FROM aonida_content.content_reference_index AS old
+          WHERE old.source_model=${input.model} AND old.source_id=${input.id}
+            AND NOT EXISTS (SELECT FROM desired d WHERE
+              (d.target_model,d.target_id,d.path,d.kind,d.stage,d.scope,d.locale) =
+              (old.target_model,old.target_id,old.path,old.kind,old.stage,old.scope,old.locale))
+        )
+        INSERT INTO aonida_content.content_reference_index AS stored
+          (source_model,source_id,target_model,target_id,path,kind,weak,stage,scope,locale,media_kind,trashed)
+          SELECT * FROM desired
+          ON CONFLICT (source_model,source_id,target_model,target_id,path,kind,stage,scope,locale)
+          DO UPDATE SET weak=excluded.weak, media_kind=excluded.media_kind, trashed=excluded.trashed
+          WHERE (stored.weak,stored.media_kind,stored.trashed)
+            IS DISTINCT FROM (excluded.weak,excluded.media_kind,excluded.trashed)`)
       },
       async clearModelReferences(model: string) {
         await executor.execute(sql`DELETE FROM aonida_content.content_reference_index WHERE source_model=${model}`)
@@ -705,8 +723,10 @@ async function writeRelations(domains: DocumentDomains, executor: Executor, mode
     }
     const table = sql.identifier(relation.name)
     await executor.execute(sql`DELETE FROM ${table} WHERE ${sql.identifier('source_id')} = ${sourceId}`)
-    for (const [position, targetId] of ids.entries()) {
-      await executor.execute(sql`INSERT INTO ${table} (${sql.identifier('source_id')}, ${sql.identifier('target_id')}, ${sql.identifier('position')}) VALUES (${sourceId}, ${targetId}, ${position})`)
+    if (ids.length) {
+      await executor.execute(sql`INSERT INTO ${table} (source_id, target_id, position)
+        SELECT ${sourceId}, target.id, target.ordinal - 1
+        FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) WITH ORDINALITY AS target(id, ordinal)`)
     }
     if (relation.field.assignment === 'non-overlapping') {
       const stage = model.publishedDocument?.name === sourceTable.name || model.publishedLocalized?.name === sourceTable.name ? 'published' : 'draft'

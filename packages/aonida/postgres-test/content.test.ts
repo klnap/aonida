@@ -45,6 +45,47 @@ describe('PostgreSQL Content lifecycle', () => {
     })
   })
 
+  test('keeps localized references scoped and reports shared draft issues without a locale during reindex', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const models = [
+        { id: 'authors', localization: 'field' as const, publishing: true, fields: [
+          { name: 'title', type: 'text' as const, localized: true },
+        ] },
+        { id: 'stories', localization: 'field' as const, publishing: true, fields: [
+          { name: 'title', type: 'text' as const, localized: true },
+          { name: 'writer', type: 'relationship' as const, relationTo: 'authors', localized: true },
+          { name: 'editor', type: 'relationship' as const, relationTo: 'authors', localized: false },
+        ] },
+      ]
+      const schema = compilePostgresSchema(compileAppSchema({ models }))
+      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+      try { await orm.schema.create() } finally { await orm.close() }
+      const runtime = await createAppServices({ models, database: postgres({ url }) })
+      try {
+        const { api } = runtime
+        const publish = async (model: string, id: string, locale: string) => {
+          const [current] = await api.getLifecycleMetadata({ model, ids: [id] })
+          await api.publish({ model, id, locale, expectedVersion: current!.version })
+        }
+        const author = await api.create({ model: 'authors', locale: 'en', data: { title: 'Author' } })
+        await publish('authors', author.id, 'en')
+        const story = await api.create({ model: 'stories', locale: 'en', data: { title: 'Note', writer: author.id } })
+        await api.createLocale({ model: 'stories', id: story.id, locale: 'pl', data: { title: 'Notatka' }, expectedVersion: requiredVersion(story) })
+        await publish('stories', story.id, 'en')
+        await publish('stories', story.id, 'pl')
+        const rebuild = () => api.reindexReferences({ model: 'stories', context: { actor: { type: 'system', id: 'test' } } })
+        await expect(rebuild()).resolves.toMatchObject({ references: 2 })
+        await sql`UPDATE stories SET editor=${createDocumentId('authors')} WHERE id=${story.id}`
+        const failure = rebuild()
+        await expect(failure).rejects.not.toHaveProperty('issues.0.locale')
+        await expect(failure).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT', issues: [{
+          documentId: story.id, field: 'editor', scope: 'shared', code: 'REFERENCE_UNAVAILABLE',
+        }] })
+      } finally { await runtime.close() }
+    })
+  }, 60_000)
+
   test('keeps localized drafts and publication isolated, validates references, and restores a selected revision', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
@@ -87,6 +128,18 @@ describe('PostgreSQL Content lifecycle', () => {
         expect(published).toMatchObject({ title: 'Hand tools', category: category.id })
         expect(await runtime.api.findById({ model: 'articles', id: article.id, locale: 'pl', stage: 'published' })).toBeNull()
 
+        // Shared links must resolve in every published source locale, excluding draft-only translations.
+        const rebuild = () => runtime.api.reindexReferences({ model: 'articles', context: { actor: { type: 'system', id: 'test' } } })
+        await expect(rebuild()).resolves.toEqual({ model: 'articles', documents: 1, references: 2 })
+        const projections = () => sql`SELECT stage,target_id FROM aonida_content.content_reference_index
+          WHERE source_model='articles' AND source_id=${article.id} ORDER BY stage`
+        const valid = [{ stage: 'draft', target_id: category.id }, { stage: 'published', target_id: category.id }]
+        expect(await projections()).toEqual(valid)
+        await sql`UPDATE categories_locales_published SET locale='pl' WHERE parent_id=${category.id} AND locale='en'`
+        await expect(rebuild()).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        expect(await projections()).toEqual(valid)
+        await sql`UPDATE categories_locales_published SET locale='en' WHERE parent_id=${category.id} AND locale='pl'`
+
         const currentLifecycle = await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }).then(([value]) => value!)
         const edited = await runtime.api.update({ model: 'articles', id: article.id, locale: 'en', expectedVersion: currentLifecycle.version, data: { title: 'Workshop tools' } })
         expect(edited.title).toBe('Workshop tools')
@@ -102,6 +155,14 @@ describe('PostgreSQL Content lifecycle', () => {
 
         const [storedRelation] = await sql`SELECT category FROM articles WHERE id = ${article.id}`
         expect(storedRelation?.category).toBe(category.id)
+
+        const [current] = await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [category.id] })
+        await runtime.api.publish({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: current!.version })
+        await runtime.api.publish({ ...target, locale: 'pl', expectedVersion: requiredVersion(restored) })
+        await expect(rebuild()).resolves.toMatchObject({ references: 2 })
+        await sql`DELETE FROM categories_locales_published WHERE parent_id=${category.id} AND locale='pl'`
+        await expect(rebuild()).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        expect(await projections()).toEqual(valid)
       } finally {
         await runtime.close()
       }

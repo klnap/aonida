@@ -1,0 +1,397 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { MikroORM } from '@mikro-orm/postgresql'
+import { compileAppSchema, createAppServices } from '../src/application/app-services.js'
+import { compilePostgresSchema, postgres } from '../src/database/postgres/index.js'
+import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { diffSchema, migrate } from '../src/database/postgres/migrations.js'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
+
+function setting(name: string, fallback: number, max: number) {
+  const value = Number(process.env[name] ?? fallback)
+  assert(Number.isSafeInteger(value) && value > 0 && value <= max, name)
+  return value
+}
+assert(process.env.AONIDA_TEST_POSTGRES_ADMIN_URL, 'Reserve a disposable loopback cluster first')
+const size = setting('DOCUMENTS', 1000, 1000000)
+const locales = setting('LANGUAGES', 3, 5)
+const saves = setting('SAVES', 10, 1000)
+const seed = setting('SEED', 1534, 1000000)
+const concurrency = setting('CLIENTS', 4, 32)
+const fanout = setting('LINKS', 10, 100)
+const emit = (event: string, data: unknown) => console.log(JSON.stringify({ event, data }))
+// The large fixture models physical payloads, not operation logs or API write throughput.
+const storageOnly = process.env.PROFILE === 'storage'
+const models = [
+  {
+    id: 'profile_people',
+    localization: 'none' as const,
+    fields: [{ name: 'name', type: 'text' as const }],
+  },
+  {
+    id: 'profile_posts',
+    localization: 'field' as const,
+    publishing: true,
+    fields: [
+      { name: 'title', type: 'text' as const, localized: true },
+      { name: 'body', type: 'text' as const, localized: true },
+      { name: 'slug', type: 'text' as const, localized: false },
+      {
+        name: 'author',
+        type: 'relationship' as const,
+        relationTo: 'profile_people',
+        localized: false,
+      },
+      {
+        name: 'credits',
+        type: 'relationship' as const,
+        relationTo: 'profile_people',
+        hasMany: true,
+        localized: false,
+      },
+    ],
+  },
+]
+await withDatabase(async (url, sql) => {
+  const measure = async (label: string) => {
+    emit(label, {
+      totals:
+        await sql`SELECT pg_database_size(current_database()) bytes,pg_current_wal_insert_lsn() lsn`,
+      relations:
+        await sql`SELECT schemaname,relname,n_live_tup,n_dead_tup,pg_table_size(relid) data,
+        pg_indexes_size(relid) indexes,pg_relation_size(relid) heap FROM pg_stat_user_tables ORDER BY 1,2`,
+    })
+  }
+  emit('environment', {
+    head: execFileSync('git', ['rev-parse', 'HEAD']).toString().trim(),
+    size,
+    seed,
+    storageOnly,
+    saves,
+    locales,
+    concurrency,
+    fanout,
+    runtime: process.version,
+    database: await sql`SELECT current_database(),version()`,
+    settings: await sql`SELECT name,setting,unit FROM pg_settings WHERE name IN
+      ('shared_buffers','work_mem','fsync','synchronous_commit','full_page_writes','max_connections')`,
+  })
+  await measure('empty')
+  await migrate({ url, folder: playgroundMigrations })
+  await measure('playground')
+  const schema = compilePostgresSchema(compileAppSchema({ models }))
+  const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+  try {
+    await orm.schema.create()
+  } finally {
+    await orm.close()
+  }
+  const plan = await diffSchema({ url, schema })
+  await sql.begin(async (tx) => {
+    for (const statement of plan) await tx.unsafe(statement)
+  })
+  assert.deepEqual(await diffSchema({ url, schema }), [])
+  await measure('models')
+  emit('catalog', {
+    plan,
+    indexes:
+      await sql`SELECT indexdef FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog','information_schema')`,
+    constraints:
+      await sql`SELECT conrelid::regclass,pg_get_constraintdef(oid) FROM pg_constraint WHERE contype='f'`,
+  })
+  const app = await createAppServices({
+    models,
+    database: postgres({ url, maxConnections: concurrency }),
+  })
+  try {
+    const people: string[] = []
+    for (let i = 0; i < fanout; i++)
+      people.push(
+        (await app.api.create({ model: 'profile_people', data: { name: 'Person ' + i } })).id,
+      )
+    const model = 'profile_posts'
+    const locale = 'en'
+    const post = await app.api.create({
+      model,
+      locale,
+      data: {
+        slug: 'control',
+        title: 'Profile',
+        body: 'Intro',
+        author: people[0]!,
+        credits: people,
+      },
+    })
+    const key = { model, locale, id: post.id }
+    const version = async () =>
+      (await app.api.getLifecycleMetadata({ model, ids: [post.id] }))[0]!.version
+    if (locales > 1)
+      await app.api.createLocale({
+        ...key,
+        locale: 'pl',
+        expectedVersion: await version(),
+        data: { title: 'Profil' },
+      })
+    await app.api.publish({ ...key, expectedVersion: await version() })
+    emit('control', {
+      document: await sql`SELECT * FROM profile_posts`,
+      pairs: await sql`SELECT * FROM profile_posts_profile_people`,
+      projection:
+        await sql`SELECT * FROM aonida_content.content_reference_index WHERE source_model='profile_posts'`,
+      revisions: await sql`SELECT * FROM profile_posts_revisions`,
+    })
+    const times = async (
+      label: string,
+      count: number,
+      run: (i: number) => Promise<unknown>,
+      clients = 1,
+    ) => {
+      const ms: number[] = []
+      const start = performance.now()
+      await Promise.all(
+        Array.from({ length: clients }, async (_, worker) => {
+          for (let i = worker; i < count; i += clients) {
+            const then = performance.now()
+            await run(i)
+            ms.push(performance.now() - then)
+          }
+        }),
+      )
+      emit(label, { clients, perSecond: (count * 1000) / (performance.now() - start), ms })
+    }
+    const body = Array.from({ length: 256 }, (_, i) => Bun.hash(seed + '-' + i).toString(36)).join(
+      ' ',
+    )
+    await times('edits', saves, async (i) => {
+      await app.api.update({ ...key, expectedVersion: await version(), data: { body: body + i } })
+      if ([9, 99, 999].includes(i))
+        emit(
+          'history',
+          await sql`SELECT count(*),sum(pg_column_size(snapshot)) payload,
+        pg_total_relation_size('profile_posts_revisions') bytes,pg_current_wal_insert_lsn() lsn FROM profile_posts_revisions`,
+        )
+    })
+    assert.equal((await app.api.findById({ ...key, stage: 'published' }))?.body, 'Intro')
+    assert.equal((await app.api.findById({ ...key, stage: 'draft' }))?.body, body + (saves - 1))
+    if (locales > 1) {
+      assert.equal((await app.api.findById({ ...key, locale: 'pl' }))?.title, 'Profil')
+      assert.equal(await app.api.findById({ ...key, locale: 'pl', stage: 'published' }), null)
+    }
+    await sql`INSERT INTO aonida_localization.cms_content_locales(code,label,direction)
+      VALUES ('de','Deutsch','ltr'),('fr','Français','ltr'),('es','Español','ltr') ON CONFLICT DO NOTHING`
+    if (!storageOnly) await sql`CREATE EXTENSION IF NOT EXISTS pg_stat_statements`
+    const queries = async () =>
+      (
+        await sql`SELECT sum(calls) n,(SELECT dealloc FROM pg_stat_statements_info) evictions
+      FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())`
+      )[0]!
+    const idFor = (i: number) => 'profile_posts_01ma4s8p5qeqr90d71' + String(i).padStart(8, '0')
+    for (let lower = 0; lower < size;) {
+      const upper = Math.min(size, lower ? lower * 10 : 1000)
+      for (let offset = lower; offset < upper; offset += 10000) {
+        const end = Math.min(offset + 10000, upper)
+        await sql.begin(async (tx) => {
+          await tx`INSERT INTO profile_posts_records(id,slug)
+            SELECT 'profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),md5(i::text||':'||${seed}::text) FROM generate_series(${offset + 1}::int,${end}::int) i`
+          await tx`INSERT INTO profile_posts_locales(id,parent_id,locale,title,body)
+            SELECT 'translation-'||i||'-'||j,'profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),(ARRAY['en','pl','de','fr','es'])[j],
+            md5(concat(i,':',j)),(SELECT string_agg(md5(concat(i,':',j,':',w,':',${seed}::text)),' ' ORDER BY w) FROM generate_series(1,16) w)
+            FROM generate_series(${offset + 1}::int,${end}::int) i CROSS JOIN generate_series(1,${locales}::int) j
+            WHERE j=1 OR i%j=0`
+          await tx`INSERT INTO profile_posts_profile_people(perspective,field,source_id,position,target_id)
+            SELECT 'profile_posts','author','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),0,${people[0]} FROM generate_series(${offset + 1}::int,${end}::int) i`
+          await tx`INSERT INTO aonida_content.content_reference_index
+            (source_model,source_id,target_model,target_id,path,kind,stage,scope)
+            SELECT 'profile_posts','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),'profile_people',${people[0]},'author','relationship','draft','shared'
+            FROM generate_series(${offset + 1}::int,${end}::int) i`
+          await tx`INSERT INTO profile_posts_published_records(id,slug,published_at)
+            SELECT 'profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),md5(i::text||':'||${seed}::text),now()
+            FROM generate_series(${offset + 1}::int,${end}::int) i WHERE i%5<3`
+          await tx`INSERT INTO profile_posts_locales_published(id,parent_id,locale,title,body,published_at)
+            SELECT 'translation-'||i||'-1','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),'en',
+              md5(concat(i,':1')),(SELECT string_agg(md5(concat(i,':1:',w,':',${seed}::text)),' ' ORDER BY w) FROM generate_series(1,16) w),now()
+            FROM generate_series(${offset + 1}::int,${end}::int) i WHERE i%5<3`
+          await tx`INSERT INTO profile_posts_profile_people(perspective,field,source_id,position,target_id)
+            SELECT 'profile_posts_published','author','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),0,${people[0]}
+            FROM generate_series(${offset + 1}::int,${end}::int) i WHERE i%5<3`
+          await tx`INSERT INTO aonida_content.content_reference_index
+            (source_model,source_id,target_model,target_id,path,kind,stage,scope)
+            SELECT 'profile_posts','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),'profile_people',${people[0]},'author','relationship','published','shared'
+            FROM generate_series(${offset + 1}::int,${end}::int) i WHERE i%5<3`
+        })
+        if (end % 100000 === 0) emit('loaded', end)
+      }
+      lower = upper
+      await sql`ANALYZE`
+      if (upper >= 5) {
+        const published = await app.api.findById({
+          model,
+          locale,
+          id: idFor(5),
+          stage: 'published',
+        })
+        assert.equal(published?.author, people[0])
+        assert.equal(
+          published?.body,
+          (await app.api.findById({ model, locale, id: idFor(5) }))?.body,
+        )
+      }
+      const sample = await app.api.findById({ model, locale, id: idFor(upper) })
+      assert.equal(sample?.author, people[0])
+      assert.equal((await sql`SELECT count(*)::int n FROM profile_posts_records`)[0]!.n, upper + 1)
+      assert.equal(
+        (
+          await sql`SELECT count(*)::int n FROM profile_posts_profile_people p FULL JOIN
+        (SELECT * FROM aonida_content.content_reference_index WHERE source_model='profile_posts') r
+        ON p.source_id=r.source_id AND p.target_id=r.target_id AND p.field=r.path
+        AND p.perspective=CASE r.stage WHEN 'draft' THEN 'profile_posts' ELSE 'profile_posts_published' END
+        WHERE p.source_id IS NULL OR r.source_id IS NULL`
+        )[0]!.n,
+        0,
+      )
+      emit(
+        'counts',
+        await sql`SELECT (SELECT count(*) FROM profile_posts_locales) translations,(SELECT count(*) FROM profile_posts_published_records) published,(SELECT count(*) FROM profile_posts_profile_people) pairs,(SELECT count(*) FROM aonida_content.content_reference_index) projections`,
+      )
+      await measure('scale-' + upper)
+      if (storageOnly) continue
+      for (const [label, statement] of Object.entries({
+        view: 'SELECT id,author FROM profile_posts WHERE id=$1',
+        direct:
+          "SELECT source_id AS id,target_id AS author FROM profile_posts_profile_people WHERE perspective='profile_posts' AND field='author' AND source_id=$1",
+        incoming:
+          'SELECT source_id FROM profile_posts_profile_people WHERE target_id=$1 ORDER BY perspective,source_id LIMIT 25',
+        sorted: 'SELECT id,slug FROM profile_posts WHERE slug >= $1 ORDER BY slug LIMIT 25',
+        deep: 'SELECT id FROM profile_posts ORDER BY id OFFSET $1 LIMIT 25',
+      })) {
+        const params = [
+          label === 'incoming'
+            ? people[0]
+            : label === 'sorted'
+              ? '8'
+              : label === 'deep'
+                ? Math.floor(upper * 0.8)
+                : idFor(upper),
+        ]
+        emit(
+          label + '-plan',
+          await sql.unsafe('EXPLAIN (ANALYZE,BUFFERS,WAL,FORMAT JSON) ' + statement, params),
+        )
+        await times(label, 30, () => sql.unsafe(statement, params))
+      }
+      for (const limit of [10, 25, 50, 100]) {
+        const list = () => app.api.find({ model, locale, stage: 'draft', limit, page: 1 })
+        const result = await list()
+        assert.equal(result.docs.length, Math.min(limit, upper + 1))
+        const before = await queries()
+        await times('list-' + limit, 20, list)
+        const after = await queries()
+        emit('query-count', {
+          limit,
+          calls:
+            after.evictions === before.evictions ? Number(after.n) - Number(before.n) - 1 : null,
+          responseBytes: Buffer.byteLength(JSON.stringify(result)),
+        })
+      }
+      await times(
+        'lookup',
+        100,
+        (i) => app.api.findById({ model, locale, id: idFor(1 + (i % upper)) }),
+        concurrency,
+      )
+    }
+    // Keep conflict and index probes outside the capacity series.
+    if (!storageOnly) {
+      const peer = await createAppServices({
+        models,
+        database: postgres({ url, maxConnections: concurrency }),
+      })
+      try {
+        const expectedVersion = await version()
+        const outcomes = await Promise.allSettled(
+          [app, peer].map((instance, i) =>
+            instance.api.update({
+              ...key,
+              locale: i && locales > 1 ? 'pl' : 'en',
+              expectedVersion,
+              data: { title: 'Editor ' + i },
+            }),
+          ),
+        )
+        const statuses = outcomes.map((r) => (r.status === 'fulfilled' ? 'saved' : r.reason.code))
+        emit('race', statuses)
+        assert.equal(statuses.filter((status) => status === 'saved').length, 1)
+        assert(statuses.includes('REFERENCE_BUSY') || statuses.includes('CONCURRENCY_CONFLICT'))
+        await assert.rejects(
+          app.api.update({ ...key, expectedVersion, data: { title: 'Stale' } }),
+          { code: 'CONCURRENCY_CONFLICT' },
+        )
+        assert.equal(await version(), expectedVersion + 1)
+      } finally {
+        await peer.close()
+      }
+      for (const mode of ['autosave', 'autosave'] as const) {
+        const before = await version()
+        await app.api.update({
+          ...key,
+          mode,
+          scope: 'localized',
+          expectedVersion: before,
+          data: { title: 'Autosave' },
+        })
+        emit(mode, {
+          before,
+          after: await version(),
+          revisions: await sql`SELECT count(*) FROM profile_posts_revisions`,
+        })
+      }
+      const ordered = `SELECT to_jsonb(p),to_jsonb(l) FROM profile_posts p JOIN profile_posts_locales l
+        ON l.parent_id=p.id AND l.locale='en' WHERE NOT EXISTS (SELECT 1 FROM aonida_content.content_trash t
+          WHERE t.model='profile_posts' AND t.document_id=p.id) ORDER BY p.created_at DESC,p.id ASC LIMIT 25`
+      const original = await sql.unsafe(ordered)
+      for (const phase of ['baseline', 'indexed']) {
+        if (phase === 'indexed') {
+          await sql`CREATE INDEX profile_page ON profile_posts_records(created_at DESC,id ASC)`
+          emit('index-size', await sql`SELECT pg_relation_size('profile_page') bytes`)
+        }
+        assert.deepEqual(await sql.unsafe(ordered), original)
+        emit(
+          phase + '-plan',
+          await sql.unsafe('EXPLAIN (ANALYZE,BUFFERS,WAL,FORMAT JSON) ' + ordered),
+        )
+        await times(phase, 20, () => sql.unsafe(ordered))
+        // Reversible synthetic insert for index maintenance cost.
+        await sql.begin(async (tx) => {
+          await tx`SAVEPOINT probe`
+          emit(
+            phase + '-insert',
+            await tx`EXPLAIN (ANALYZE,BUFFERS,WAL,FORMAT JSON)
+            INSERT INTO profile_posts_records(id,slug) SELECT 'probe-'||i,md5(i::text) FROM generate_series(1,1000) i`,
+          )
+          await tx`ROLLBACK TO probe`
+        })
+      }
+      for (const table of ['profile_posts', 'profile_posts_records']) {
+        await sql.begin(async (tx) => {
+          await tx`SAVEPOINT probe`
+          emit(
+            table + '-write',
+            await tx.unsafe(
+              'EXPLAIN (ANALYZE,BUFFERS,WAL,FORMAT JSON) UPDATE ' +
+                table +
+                ' SET slug=slug WHERE id=$1',
+              [post.id],
+            ),
+          )
+          await tx`ROLLBACK TO probe`
+        })
+      }
+      emit(
+        'io',
+        await sql`SELECT temp_bytes,deadlocks,blk_read_time,blk_write_time FROM pg_stat_database WHERE datname=current_database()`,
+      )
+    }
+  } finally {
+    await app.close()
+  }
+})
