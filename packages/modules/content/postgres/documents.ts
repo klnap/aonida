@@ -992,16 +992,39 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   }
   if (input.publication) predicates.push(statuses('$publication', input.publication))
   const whereClause = predicates.length ? sql` WHERE ${sql.join(predicates, sql` AND `)}` : sql``
-  // The identity and locale rows exist independently of a draft. Avoid looking up
-  // a revision for every matching identity when only metadata determines membership.
-  const identityOnly = model.model.publishing && input.stage !== 'published' && !input.where && !input.translation && !input.publication
-  const identities = identityOnly ? sql` FROM ${sql.identifier(model.document.name)} p
-    ${localized ? sql`${join} ${sql.identifier(model.localized!.name)} l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``}` : from
-  const countQuery = sql`SELECT count(*)::int AS total_docs${identities}${whereClause}`
-  const countRow = firstRow(await executor.execute(countQuery))
-  const totalDocs = Number(countRow?.total_docs ?? 0)
-  // Internal count requests have no page to hydrate.
-  if (input.limit === 0) return { records: [], totalDocs }
+  // Every locale has exactly one parent (FK) and at most one row per
+  // parent/locale. Draft membership needs neither the parent nor its snapshot.
+  // Never drop a join that carries a caller or record access predicate.
+  const unfiltered = !input.where && !input.translation && !input.publication
+  const working = model.model.publishing && input.stage !== 'published'
+  const metadata = (path: readonly string[]) => path.length === 1 && ['id', 'createdAt', 'updatedAt'].includes(path[0]!)
+  function needsShared(predicate: DatabasePredicate): boolean {
+    if ('predicates' in predicate) return predicate.predicates.some(needsShared)
+    return !predicate.localized && !metadata(predicate.path)
+  }
+  function singleId(predicate: DatabasePredicate): boolean {
+    if ('predicates' in predicate) return predicate.kind === 'and' && predicate.predicates.some(singleId)
+    return predicate.path.length === 1 && predicate.path[0] === 'id' && predicate.operator === 'eq'
+  }
+  const localFilter = working && !input.translation && !input.publication &&
+    (!input.where || !needsShared(input.where))
+  const localOrder = localFilter && input.sort.every(sort => sort.localized || metadata(sort.path))
+  const narrowSource = (overlay: boolean) => localized
+    ? sql` FROM ${sql.identifier(model.document.name)} p ${join} ${overlay ? localizedSource(model, input.stage) : sql.identifier(model.localized!.name)} l ON l.parent_id = p.id AND l.locale = ${locale}`
+    : sql` FROM ${sql.identifier(model.document.name)} p`
+  const narrow = localFilter ? narrowSource(Boolean(input.where)) : from
+  const countQuery = localized && unfiltered && (working || !model.model.publishing)
+    ? includeMissing
+      ? sql`SELECT count(*)::int AS total_docs FROM ${sql.identifier(model.document.name)} p${whereClause}`
+      : sql`SELECT count(*)::int AS total_docs FROM ${sql.identifier(model.localized!.name)} l WHERE l.locale = ${locale} AND ${activeContent(input.model, sql`l.parent_id`)}`
+    : sql`SELECT count(*)::int AS total_docs${narrow}${whereClause}`
+  const count = async () => Number(firstRow(await executor.execute(countQuery))?.total_docs ?? 0)
+  if (input.limit === 0) return { records: [], totalDocs: await count() }
+  // An incomplete first page already contains every match. Keep exact counts
+  // for full pages and for offsets beyond the last result.
+  const unique = model.model.singleton || (input.where && singleId(input.where))
+  const deferred = input.offset === 0 && (unique || input.where)
+  const total = deferred ? undefined : await count()
   const orderBy = input.sort.map(sort => {
     const column = sortColumn(model, sort)
     return sql`${column} ${sql.raw(sort.direction === 'desc' ? 'DESC' : 'ASC')}`
@@ -1010,9 +1033,10 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   const page = sql`${from}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}`
   // PostgreSQL evaluates target expressions on skipped rows below Limit. Bound the
   // page first and restate its ordering outside the subquery for deterministic ties.
-  const metadataOrder = identityOnly && input.sort.every(sort => sort.path.length === 1 && ['id', 'createdAt', 'updatedAt'].includes(sort.path[0]!))
-  const sourcePage = metadataOrder
-    ? sql`${from} JOIN (SELECT p.id${identities}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}) selected ON selected.id = p.id${orderClause}`
+  const candidates = localOrder && !input.where && input.sort.some(sort => sort.localized)
+    ? narrowSource(true) : narrow
+  const sourcePage = localOrder
+    ? sql`${from} JOIN (SELECT p.id${candidates}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}) selected ON selected.id = p.id${orderClause}`
     : !localized && input.offset > 0
     ? sql` FROM (SELECT p.*${page}) AS p${orderClause}`
     : page
@@ -1020,6 +1044,7 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
     ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row${sourcePage}`
     : sql`SELECT ${rowJson(model.document, 'p')} AS parent_row${sourcePage}`
   const rows = rowsOf(await executor.execute(query))
+  const totalDocs = total ?? (unique || rows.length < input.limit ? rows.length : await count())
   const parentRows = rows.map(row => asRow(row.parent_row))
   const localeRows = localized ? rows.flatMap(row => row.locale_row == null ? [] : [asRow(row.locale_row)]) : []
   const relationValues = await loadRelationValues(executor, model, parentRows, localeRows)

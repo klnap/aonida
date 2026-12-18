@@ -413,7 +413,7 @@ await withDatabase(async (url, sql) => {
         const executor: Executor = {
           async execute(query) {
             plans.push(compiler.compileQuery(query.toOperationNode(), createQueryId()))
-            return plans.length === 1 ? [{ total_docs: upper }] : []
+            return plans.at(-1)!.sql.includes('total_docs') ? [{ total_docs: upper }] : []
           },
         }
         // Compile the actual adapter statements without timing a mock driver or

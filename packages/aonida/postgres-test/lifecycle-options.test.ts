@@ -44,6 +44,9 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
         } finally { await incompatible.close?.() }
         if (drafts || history) await expect(diffSchema({ url, schema: changed(drafts, !history) })).rejects.toThrow(/lifecycle transition/)
         expect((await api.findById(key))?.title).toBe('First')
+        const missing = await api.find({ model, locale: 'pl', sort: ['title'] })
+        expect(missing).toMatchObject({ docs: [], totalDocs: 0 })
+        expect(await api.count({ model, locale: 'en' })).toBe(1)
         let version = created.version
         if (drafts) {
           await api.publish({ ...key, expectedVersion: 1 })
@@ -68,6 +71,12 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           }
         }
         expect((await api.findById(key))?.title).toBe('Change 5')
+        const selection = { model, locale: 'en', sort: ['title'], limit: 1,
+          where: { or: [{ title: { eq: 'Change 5' } }, { id: { eq: 'missing' } }] } }
+        expect(await api.find(selection)).toMatchObject({ docs: [{ id: key.id, title: 'Change 5' }], totalDocs: 1 })
+        expect(await api.find({ ...selection, page: 2 })).toMatchObject({ docs: [], totalDocs: 1 })
+        expect(await api.find({ ...selection, where: { and: [{ slug: { eq: 'absent' } }, selection.where] } }))
+          .toMatchObject({ docs: [], totalDocs: 0 })
         expect((await api.findById({ ...key, locale: 'pl' }))?.title).toBe('Polska')
         if (version) await expect(api.update({ ...key, expectedVersion: version - 1, data: { title: 'Stale' } })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
         if (drafts) {
