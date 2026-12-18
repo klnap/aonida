@@ -27,8 +27,8 @@ try {
         } else {
           await sql`INSERT INTO articles (id,category) VALUES ('source','category'),('other',null)`
           await sql`INSERT INTO articles_related_articles_relations (source_id,target_id,position) VALUES ('source','other',0)`
-          await sql`INSERT INTO articles_revisions (id,document_id,scope,operation,version,snapshot)
-            VALUES ('revision','source','document','update',1,'{"category":"category"}')`
+          await sql`INSERT INTO articles_revisions (id,document_id,status,locale,operation,version,snapshot)
+            VALUES ('revision','source','historical','en','save',1,'{"category":"category"}')`
           await sql`INSERT INTO assets (id) VALUES ('image')`
           await sql`INSERT INTO articles_locales (id,parent_id,locale,illustration)
             VALUES ('localized','source','en','{"model":"assets","assetId":"image","caption":"Keep"}')`

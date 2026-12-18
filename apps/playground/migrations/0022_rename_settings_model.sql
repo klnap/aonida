@@ -11,4 +11,6 @@ ALTER TABLE "site_settings_published" RENAME CONSTRAINT "uq_settings_published_s
 ALTER TABLE "site_settings_published" RENAME CONSTRAINT "ck_settings_published_singleton" TO "ck_site_settings_published_singleton";--> statement-breakpoint
 ALTER TABLE "site_settings_revisions" RENAME CONSTRAINT "settings_revisions_pkey" TO "site_settings_revisions_pkey";--> statement-breakpoint
 ALTER TABLE "site_settings_revisions" RENAME CONSTRAINT "settings_revisions_document_id_settings_id_fk" TO "site_settings_revisions_document_id_site_settings_id_fk";--> statement-breakpoint
+ALTER INDEX "uq_settings_revisions_draft" RENAME TO "uq_site_settings_revisions_draft";--> statement-breakpoint
+ALTER INDEX "uq_settings_revisions_draft_locale" RENAME TO "uq_site_settings_revisions_draft_locale";--> statement-breakpoint
 ALTER INDEX "ix_settings_revisions_document_created" RENAME TO "ix_site_settings_revisions_document_created";

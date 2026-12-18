@@ -154,10 +154,10 @@ describe('migration adoption', () => {
         expect(oldManifest.applied).not.toContain(recoveryName)
         await sql`INSERT INTO articles (id) VALUES ('recovery-article')`
         await sql`INSERT INTO site_settings (id) VALUES ('recovery-settings')`
-        await sql`INSERT INTO articles_revisions (id,document_id,scope,operation,version,snapshot)
-          VALUES ('recovery-article-revision','recovery-article','document','update',1,'{"title":"preserve"}'::jsonb)`
-        await sql`INSERT INTO site_settings_revisions (id,document_id,scope,operation,version,snapshot)
-          VALUES ('recovery-settings-revision','recovery-settings','document','update',1,'{"site":"preserve"}'::jsonb)`
+        await sql`INSERT INTO articles_revisions (id,document_id,status,locale,operation,version,snapshot)
+          VALUES ('recovery-article-revision','recovery-article','historical','en','save',1,'{"title":"preserve"}'::jsonb)`
+        await sql`INSERT INTO site_settings_revisions (id,document_id,status,locale,operation,version,snapshot)
+          VALUES ('recovery-settings-revision','recovery-settings','historical','en','save',1,'{"site":"preserve"}'::jsonb)`
         const beforeRows = await sql`SELECT id,document_id,snapshot FROM articles_revisions UNION ALL
           SELECT id,document_id,snapshot FROM site_settings_revisions ORDER BY id`
         expect(await status(url, current.folder)).toMatchObject({ state: 'incompatible' })
@@ -214,10 +214,10 @@ describe('migration adoption', () => {
         await sql`INSERT INTO categories_published (id,code) VALUES ('rename-category','legacy-category')`
         await sql`INSERT INTO products (id,code) VALUES ('rename-product','legacy-product')`
         await sql`INSERT INTO products_published (id,code) VALUES ('rename-product','legacy-product')`
-        await sql`INSERT INTO categories_revisions (id,document_id,scope,operation,version,snapshot)
-          VALUES ('rename-category-rev','rename-category','document','update',1,'{"code":"legacy-category"}'::jsonb)`
-        await sql`INSERT INTO products_revisions (id,document_id,scope,operation,version,snapshot)
-          VALUES ('rename-product-rev','rename-product','document','update',1,'{"code":"legacy-product"}'::jsonb)`
+        await sql`INSERT INTO categories_revisions (id,document_id,status,locale,operation,version,snapshot)
+          VALUES ('rename-category-rev','rename-category','historical','en','save',1,'{"code":"legacy-category"}'::jsonb)`
+        await sql`INSERT INTO products_revisions (id,document_id,status,locale,operation,version,snapshot)
+          VALUES ('rename-product-rev','rename-product','historical','en','save',1,'{"code":"legacy-product"}'::jsonb)`
         const draftBefore = await sql`SELECT id,code FROM categories WHERE id='rename-category' UNION ALL
           SELECT id,code FROM products WHERE id='rename-product' ORDER BY id`
         const revisionBefore = await sql`SELECT id,snapshot FROM categories_revisions WHERE id='rename-category-rev' UNION ALL
