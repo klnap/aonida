@@ -89,7 +89,7 @@ export function MediaPlayer({ media, className, controls = true, labels = defaul
     }
     const attach = () => {
       const video = [...container.current!.querySelectorAll('video')].find(element => !element.hasAttribute('data-ambient-layer'))
-      if (!video) return
+      if (!video) { detach?.(); detach = undefined; return }
       if (video === sourceVideo) { syncSource(video, glow); return }
       detach?.()
       sourceVideo = video
