@@ -32,6 +32,13 @@ describe('transactional content reference index', () => {
         const optional = await runtime.api.create({ model: 'index_targets', data: { title: 'Optional' } })
         const source = await runtime.api.create({ model: 'index_sources', data: { title: 'Source', strong: first.id, weak: optional.id } })
 
+        const identities = () => sql`SELECT target_id, xmin::text AS written FROM aonida_content.content_reference_index
+          WHERE source_model='index_sources' AND source_id=${source.id} ORDER BY target_id`
+        const initial = await identities()
+        expect(initial).toHaveLength(2)
+        await runtime.api.update({ model: 'index_sources', id: source.id, data: { title: 'Edited' } })
+        expect(await identities()).toEqual(initial)
+
         const diagnostics = () => runtime.diagnostics()
         expect((await diagnostics()).checks.find(item => item.capability === 'references')).toMatchObject({ status: 'degraded' })
 
