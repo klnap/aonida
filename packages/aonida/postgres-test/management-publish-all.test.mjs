@@ -196,3 +196,23 @@ test(
     }),
   30000,
 )
+
+test('publishing a conflicting shared draft uses its original base and rolls back', () =>
+  run(async ({ services: { api } }) => {
+    const { id, version, read } = await drafts(api, { title: 'Wieści' })
+    const key = { model, id }
+    const initial = await api.publishAll({ ...key, expectedVersion: version, confirmShared: true })
+    const en = await api.update({ ...key, locale: 'en', expectedVersion: initial.version,
+      data: { code: 'english', title: 'Latest' } })
+    const pl = await api.update({ ...key, locale: 'pl', expectedVersion: en.version,
+      data: { code: 'polish' } })
+    const published = await api.publish({ ...key, locale: 'pl', expectedVersion: pl.version, includeShared: true })
+    const history = await api.findRevisions(key)
+    await expect(api.publish({ ...key, locale: 'en', expectedVersion: published.version, includeShared: true }))
+      .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    expect(await api.findRevisions(key)).toEqual(history)
+    expect(await read('en')).toMatchObject({ code: 'polish', title: 'News' })
+    expect(await read('pl')).toMatchObject({ code: 'polish', title: 'Wieści' })
+    await api.publish({ ...key, locale: 'en', expectedVersion: published.version })
+    expect(await read('en')).toMatchObject({ code: 'polish', title: 'Latest' })
+  }), 30000)

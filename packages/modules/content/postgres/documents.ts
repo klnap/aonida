@@ -482,6 +482,23 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         return Number(row.version)
       })
     },
+    async publicationDraft(input) {
+      return safeOperation('load publication base', async () => {
+        const name = getModel(models, input.model).revisionTable
+        if (!name) throw new OperationError('PUBLISHING_DISABLED', 'This model has no revisions.')
+        const table = sql.identifier(name)
+        const row = firstRow(await executor.execute(sql`SELECT d.snapshot AS draft, b.snapshot AS base
+          FROM ${table} d LEFT JOIN ${table} b ON b.document_id = d.document_id
+            AND b.locale IS NOT DISTINCT FROM d.locale AND b.version = d.base_version AND b.operation = 'publish'
+          WHERE d.document_id = ${input.id} AND d.status = 'draft' AND d.base_version > 0
+            AND ${input.locale ? sql`d.locale = ${input.locale}` : sql`d.locale IS NULL`}`))
+        if (!row) return null
+        const base = normalizeReturnedValue(row.base)
+        const draft = normalizeReturnedValue(row.draft)
+        if (!isRecord(base) || !isRecord(draft)) throw new OperationError('CONCURRENCY_CONFLICT', 'The original publication is unavailable.')
+        return { base, draft }
+      })
+    },
     async writePublishedState(input) {
       return safeOperation('write published state', () => atomic(async transaction => {
         const model = getModel(models, input.model)

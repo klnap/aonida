@@ -20,6 +20,7 @@ import type { FieldRegistry } from 'aonida/models/registry'
 import type { RichTextFeatureRegistry } from './rich-text/features.js'
 import { compileSort, compileWhere, includesMissingLocale, validateFindInput, validatePage } from './query.js'
 import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../auth/record-access.js"
+import { mergePublication } from './snapshot.js'
 import { diffContent, equalContent } from './diff.js'
 import { fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from './localization.js'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization/localization.js'
@@ -869,8 +870,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }
     const localesBefore = await connection.listPublishedLocales({ model: model.id, id: input.id })
     const includeShared = model.localization === 'none' || input.includeShared === true || localesBefore.length === 0
-    const workingShared = cloneData(working.document.data)
-    const localized = cloneData(working.localeDocument?.data ?? {})
+    let workingShared = cloneData(working.document.data)
+    let localized = cloneData(working.localeDocument?.data ?? {})
     const previous: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'published' })
       : await connection.getDocument({ model: model.id, id: input.id, stage: 'published' }).then(document => document ? { document } : null)
@@ -880,6 +881,19 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       : undefined)
     if (localesBefore.length && !previousShared) throw new OperationError('DATABASE_OPERATION_ERROR', 'Published shared state is unavailable for an existing publication.')
     const sharedOnly = batch?.targets.size === 0
+    if (previous && (!locale || previous.localeDocument)) {
+      const active = await connection.publicationDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
+      if (active) {
+        const current = contentData(model, composeDocument(model, previous))
+        const proposal = mergeFieldData(model.fields,
+          includeShared ? projectFieldScope(model.fields, active.draft, 'document') : previous.document.data,
+          sharedOnly ? previous.localeDocument?.data ?? {} : projectFieldScope(model.fields, active.draft, 'localized'))
+        const merged = mergePublication(model.fields, active.base, proposal, current)
+        const generated = await withGenerated(model, merged, locale, connection, undefined, input.context)
+        if (includeShared) workingShared = projectFieldScope(model.fields, generated, 'document')
+        if (!sharedOnly) localized = projectFieldScope(model.fields, generated, 'localized')
+      }
+    }
     const publishedShared = includeShared ? workingShared : previousShared?.data ?? workingShared
     const effectiveLocalized = sharedOnly && locale
       ? previous?.localeDocument?.data ?? {}
