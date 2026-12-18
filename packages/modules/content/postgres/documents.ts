@@ -1035,16 +1035,19 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   // page first and restate its ordering outside the subquery for deterministic ties.
   const candidates = localOrder && !input.where && input.sort.some(sort => sort.localized)
     ? narrowSource(true) : narrow
+  // Count over narrow keys before LIMIT. For localized predicates this avoids
+  // a second draft scan and lets the planner join translations in bulk.
+  const windowTotal = deferred && !unique && localOrder && localized
   const sourcePage = localOrder
-    ? sql`${from} JOIN (SELECT p.id${candidates}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}) selected ON selected.id = p.id${orderClause}`
+    ? sql`${from} JOIN (SELECT p.id${windowTotal ? sql`, count(*) OVER () AS matched` : sql``}${candidates}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}) selected ON selected.id = p.id${orderClause}`
     : !localized && input.offset > 0
     ? sql` FROM (SELECT p.*${page}) AS p${orderClause}`
     : page
   const query = localized
-    ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row${sourcePage}`
+    ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row${windowTotal ? sql`, selected.matched AS page_total` : sql``}${sourcePage}`
     : sql`SELECT ${rowJson(model.document, 'p')} AS parent_row${sourcePage}`
   const rows = rowsOf(await executor.execute(query))
-  const totalDocs = total ?? (unique || rows.length < input.limit ? rows.length : await count())
+  const totalDocs = windowTotal ? Number(rows[0]?.page_total ?? 0) : total ?? (unique || rows.length < input.limit ? rows.length : await count())
   const parentRows = rows.map(row => asRow(row.parent_row))
   const localeRows = localized ? rows.flatMap(row => row.locale_row == null ? [] : [asRow(row.locale_row)]) : []
   const relationValues = await loadRelationValues(executor, model, parentRows, localeRows)

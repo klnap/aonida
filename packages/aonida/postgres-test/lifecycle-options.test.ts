@@ -121,6 +121,11 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           expect(await api.findById(key)).toMatchObject({ slug: 'english', title: 'Edited' })
           expect(await sql`SELECT id FROM editorial_revisions WHERE status='historical'`).toHaveLength(0)
         }
+        const extra = await api.create({ model, locale: 'en', data: { title: 'AAA', slug: 'extra' } })
+        const broad = { ...selection, where: { or: [{ id: { eq: key.id } }, { title: { eq: 'AAA' } }] } }
+        expect(await api.find(broad)).toMatchObject({ docs: [{ id: extra.id }], totalDocs: 2, totalPages: 2 })
+        expect(await api.find({ ...broad, page: 2 })).toMatchObject({ docs: [{ id: key.id }], totalDocs: 2 })
+        expect(await api.count({ model, locale: 'pl' })).toBe(1)
       } finally { await app.close() }
     })
   }, 60000)
