@@ -696,7 +696,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const locale = scope === 'shared' ? undefined : await resolveLocale(model, input.locale, connection)
     const version = model.publishing ? await lockVersion(connection, model.id, input.id, input.expectedVersion) : undefined
     const current: StoredDocumentResult | null = locale
-      ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
+      ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'draft' })
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!current) throw new OperationError('OPERATION_NOT_FOUND', `Document "${input.id}"${locale ? ` in locale "${locale}"` : ''} does not exist in model "${model.id}".`)
     if ('expectedUpdatedAt' in input && input.expectedUpdatedAt !== undefined) {
@@ -730,7 +730,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!updated) throw new OperationError('DATABASE_OPERATION_ERROR', `Updated document "${input.id}" could not be read back.`)
     const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    const document = composeDocument(model, updated, nextVersion)
+    const result = locale && model.publishing
+      ? { ...updated, document: { ...updated.document, data: mergeFieldInput(model.fields, current.document.data, split.document) } }
+      : updated
+    const document = composeDocument(model, result, nextVersion)
     if (nextVersion !== undefined && scope === 'shared' && model.localization !== 'none') {
       const translations = await connection.getTranslations({ model: model.id, id: input.id })
       for (const translation of translations.locales) {

@@ -353,7 +353,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = stageModel(getModel(models, input.model), input.stage)
         getLocalizedTable(model)
         assertModelLocaleAllowed(model.model, await localization.read(), input.locale)
-        return readDocumentWithLocale(executor, model, input.id, input.locale)
+        return readDocumentWithLocale(executor, model, input.id, input.locale, input.stage)
       })
     },
     async getSingleton(input) {
@@ -364,7 +364,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         if (model.localized && input.locale !== undefined) {
           const locale = input.locale
           assertModelLocaleAllowed(model.model, await localization.read(), locale)
-          const row = firstRow(await executor.execute(singletonSelect(model, true, locale)))
+          const row = firstRow(await executor.execute(singletonSelect(model, true, locale, input.stage)))
           if (!row) return null
           const parent = asRow(row.parent_row)
           const localized = row.locale_row === null ? undefined : asRow(row.locale_row)
@@ -890,10 +890,34 @@ async function selectLocalized(executor: Executor, table: PhysicalTable, id: str
   return firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier(table.name)} WHERE ${sql.identifier('id')} = ${id} AND ${sql.identifier('locale')} = ${locale} LIMIT 1`))
 }
 
-async function readDocumentWithLocale(executor: Executor, model: PostgresModelSchema, id: string, locale: string): Promise<StoredDocumentResult | null> {
+// Resolve pending shared edits before applying record policies, filtering or sorting.
+// Unedited fields continue to follow changes from other publications.
+function documentSource(model: PostgresModelSchema, locale: string | undefined, stage: 'draft' | 'published' | undefined): SQL {
+  const table = sql.identifier(model.document.name)
+  if (stage !== 'draft' || !locale || !model.revisionTable || !model.document.columns.some(c => c.fieldPath)) return table
+  const revisions = sql.identifier(model.revisionTable)
+  const columns = model.document.columns.map(column => {
+    const name = sql.identifier(column.name)
+    if (!column.fieldPath) return sql`r.${name}`
+    const path = textArray(column.fieldPath)
+    const value = sql`d.snapshot #> ${path}`
+    const types = { text: 'text', doublePrecision: 'double precision', numeric: 'numeric', boolean: 'boolean',
+      date: 'date', timestamp: 'timestamptz', integer: 'integer', smallint: 'smallint' }
+    const proposed = column.dataType === 'jsonb' ? sql`NULLIF(${value}, 'null'::jsonb)`
+      : sql`(d.snapshot #>> ${path})::${sql.raw(types[column.dataType])}`
+    return sql`CASE WHEN b.id IS NOT NULL AND ${value} IS DISTINCT FROM (b.snapshot #> ${path})
+      THEN ${proposed} ELSE r.${name} END AS ${name}`
+  })
+  return sql`(SELECT ${sql.join(columns, sql`, `)} FROM ${table} r
+    LEFT JOIN ${revisions} d ON d.document_id = r.id AND d.locale = ${locale} AND d.status = 'draft'
+    LEFT JOIN ${revisions} b ON b.document_id = d.document_id AND b.locale = d.locale
+      AND b.version = d.base_version AND b.operation = 'publish')`
+}
+
+async function readDocumentWithLocale(executor: Executor, model: PostgresModelSchema, id: string, locale: string, stage: 'draft' | 'published' | undefined): Promise<StoredDocumentResult | null> {
   const localized = model.localized
   if (!localized) throw new OperationError('DATABASE_OPERATION_ERROR', `Model "${model.model.id}" has localization disabled.`)
-  const query = sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(localized, 'l')} AS locale_row FROM ${sql.identifier(model.document.name)} AS p INNER JOIN ${sql.identifier(localized.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} WHERE p.${sql.identifier('id')} = ${id} AND l.${sql.identifier('locale')} = ${locale} AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
+  const query = sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(localized, 'l')} AS locale_row FROM ${documentSource(model, locale, stage)} AS p INNER JOIN ${sql.identifier(localized.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} WHERE p.${sql.identifier('id')} = ${id} AND l.${sql.identifier('locale')} = ${locale} AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
   const row = firstRow(await executor.execute(query))
   if (!row) return null
   return storedResult(executor, model.model.id, model, asRow(row.parent_row), asRow(row.locale_row))
@@ -912,7 +936,7 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   const includeMissing = localized && (input.allLocales || input.translation === 'missing' || input.translation === 'unpublished' || includesMissingLocale(input.where))
   const join = includeMissing ? sql`LEFT JOIN` : sql`INNER JOIN`
   const from = localized
-    ? sql` FROM ${sql.identifier(model.document.name)} AS p ${join} ${sql.identifier(model.localized!.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale}`
+    ? sql` FROM ${documentSource(model, locale, input.stage ?? 'draft')} AS p ${join} ${sql.identifier(model.localized!.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale}`
     : sql` FROM ${sql.identifier(model.document.name)} AS p`
   const predicates: SQL[] = [activeContent(input.model, sql`p.id`)]
   const statuses = (field: '$translation' | '$publication', value: unknown) => statusPredicate(source, input, field, value)
@@ -1006,9 +1030,9 @@ async function loadRelationValues(executor: Executor, model: PostgresModelSchema
   return values
 }
 
-function singletonSelect(model: PostgresModelSchema, localized: boolean, locale?: string): SQL {
+function singletonSelect(model: PostgresModelSchema, localized: boolean, locale?: string, stage?: 'draft' | 'published'): SQL {
   if (localized) {
-    return sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row FROM ${sql.identifier(model.document.name)} AS p LEFT JOIN ${sql.identifier(model.localized!.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale!} WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
+    return sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row FROM ${documentSource(model, locale, stage)} AS p LEFT JOIN ${sql.identifier(model.localized!.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale!} WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
   }
   return sql`SELECT ${rowJson(model.document, 'p')} AS parent_row FROM ${sql.identifier(model.document.name)} AS p WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
 }
