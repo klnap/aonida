@@ -541,7 +541,21 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         if (input.locale) await assertLocaleAllowed(domains.localization(transaction), model.model, input.locale)
-        await transaction.execute(sql`INSERT INTO ${sql.identifier(model.revisionTable)} (${sql.identifier('id')}, ${sql.identifier('document_id')}, ${sql.identifier('status')}, ${sql.identifier('locale')}, ${sql.identifier('operation')}, ${sql.identifier('operation_id')}, ${sql.identifier('version')}, ${sql.identifier('snapshot')}, ${sql.identifier('created_at')}) VALUES (${input.id}, ${input.documentId}, 'historical', ${input.locale ?? null}, ${input.operation}, ${input.operationId ?? null}, ${input.version}, ${JSON.stringify(input.snapshot)}, ${input.createdAt})`)
+        const table = sql.identifier(model.revisionTable)
+        const draft = ['create', 'createLocale', 'save', 'draft', 'autosave', 'restoreRevision'].includes(input.operation)
+        // The document lock serializes changes. Never rewrite a saved payload or its ID.
+        const locale = input.locale ?? null
+        const snapshot = JSON.stringify(input.snapshot)
+        const identity = sql`document_id = ${input.documentId} AND ${locale ? sql`locale = ${locale}` : sql`locale IS NULL`}`
+        const matching = input.operation === 'publish' ? sql`AND snapshot = ${snapshot}::jsonb` : sql``
+        const retired = input.operation === 'unpublish' ? sql`SELECT NULL::integer AS base_version WHERE false`
+          : sql`UPDATE ${table} SET status = 'historical' WHERE ${identity} AND status = 'draft' ${matching} RETURNING base_version`
+        await transaction.execute(sql`WITH retired AS (${retired})
+          INSERT INTO ${table} (id, document_id, status, locale, operation, operation_id, version, snapshot, created_at, base_version)
+          SELECT ${input.id}, ${input.documentId}, ${draft ? 'draft' : 'historical'}, ${locale}, ${input.operation},
+            ${input.operationId ?? null}, ${input.version}, ${snapshot}::jsonb, ${input.createdAt},
+            CASE WHEN ${draft} THEN coalesce((SELECT base_version FROM retired),
+              (SELECT max(version) FROM ${table} WHERE ${identity} AND operation = 'publish'), 0) END`)
         const transactionMedia = hasUploads ? domains.media(transaction, extractData) : undefined
         await transactionMedia?.insertRevision(input)
       }))
@@ -551,7 +565,6 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         const predicates: SQL[] = [sql`${sql.identifier('document_id')} = ${input.id}`]
-        predicates.push(sql`status = 'historical'`)
         if (input.allowedLocales) predicates.push(input.allowedLocales.length
           ? sql`locale IN (${sql.join(input.allowedLocales.map(code => sql`${code}`), sql`, `)})`
           : sql`FALSE`)
@@ -568,7 +581,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       return safeOperation('read revision', async () => {
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
-        const row = firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier(model.revisionTable)} WHERE ${sql.identifier('document_id')} = ${input.id} AND ${sql.identifier('id')} = ${input.revisionId} AND status = 'historical' LIMIT 1`))
+        const row = firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier(model.revisionTable)} WHERE ${sql.identifier('document_id')} = ${input.id} AND ${sql.identifier('id')} = ${input.revisionId} LIMIT 1`))
         return row ? revisionRow({ ...row, model: input.model }) : null
       })
     },

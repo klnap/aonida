@@ -319,9 +319,18 @@ test('unpublish records the complete withdrawn publication and preserves the new
       const data = { identifier: 'stable', name: 'Original' }
       const created = await api.create({ model, locale: 'en', data })
       const key = { model, locale: 'en', id: created.id }
+      const active = () => sql`SELECT version, base_version, snapshot FROM categories_revisions
+        WHERE document_id = ${key.id} AND locale = 'en' AND status = 'draft'`
+      expect(await active()).toEqual([{ version: 1, base_version: 0, snapshot: data }])
+      await expect(sql`INSERT INTO categories_revisions (id, document_id, status, locale, operation, version, snapshot)
+        SELECT 'duplicate', document_id, status, locale, operation, version, snapshot FROM categories_revisions
+        WHERE document_id = ${key.id} AND status = 'draft'`).rejects.toMatchObject({ code: '23505' })
       const published = await api.publish({ ...key, expectedVersion: requiredVersion(created) })
+      expect(await active()).toEqual([])
       const edited = await api.update({ ...key, data: { name: 'Next' }, expectedVersion: requiredVersion(published) })
       expect(await api.unpublish({ ...key, expectedVersion: requiredVersion(edited) })).toBe(true)
+      expect(await active()).toEqual([{ version: requiredVersion(edited), base_version: requiredVersion(published),
+        snapshot: { ...data, name: 'Next' } }])
       const rows = await sql`SELECT locale, snapshot FROM categories_revisions WHERE document_id = ${key.id}
         AND operation = 'unpublish' AND status = 'historical'`
       expect(rows).toEqual([{ locale: 'en', snapshot: data }])
@@ -331,6 +340,7 @@ test('unpublish records the complete withdrawn publication and preserves the new
       const revisionId = history.docs.find(item => item.operation === 'unpublish')!.id
       const [state] = await api.getLifecycleMetadata({ model, ids: [key.id] })
       await api.restoreRevision({ ...key, revisionId, expectedVersion: state!.version })
+      expect(await active()).toEqual([{ version: state!.version + 1, base_version: requiredVersion(published), snapshot: data }])
       expect(await api.findById({ ...key, stage: 'draft' })).toMatchObject(data)
       expect(await api.findById({ ...key, stage: 'published' })).toBeNull()
       expect((await api.findRevision({ ...key, revisionId }))?.snapshot).toEqual(data)

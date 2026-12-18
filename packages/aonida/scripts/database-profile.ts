@@ -281,7 +281,7 @@ await withDatabase(async (url, sql) => {
       emit('history-plan', await sql`EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON)
         SELECT id, document_id, locale, operation, operation_id, version, created_at
         FROM profile_posts_revisions
-        WHERE document_id = ${probe.id} AND locale = ${probe.locale} AND status = 'historical'
+        WHERE document_id = ${probe.id} AND locale = ${probe.locale}
         ORDER BY created_at DESC, id DESC LIMIT 25`)
       emit('references-plan', await sql`EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON)
         SELECT target_id FROM profile_posts_profile_people

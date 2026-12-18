@@ -124,4 +124,10 @@ CREATE INDEX "ix_articles_published_category" ON "articles_published" USING btre
 CREATE INDEX "ix_articles_published_related_articles_relations_target" ON "articles_published_related_articles_relations" USING btree ("target_id");--> statement-breakpoint
 CREATE INDEX "ix_articles_revisions_document_created" ON "articles_revisions" USING btree ("document_id","created_at");--> statement-breakpoint
 CREATE INDEX "ix_categories_revisions_document_created" ON "categories_revisions" USING btree ("document_id","created_at");--> statement-breakpoint
-CREATE INDEX "ix_settings_revisions_document_created" ON "settings_revisions" USING btree ("document_id","created_at");
+CREATE INDEX "ix_settings_revisions_document_created" ON "settings_revisions" USING btree ("document_id","created_at");--> statement-breakpoint
+CREATE UNIQUE INDEX uq_articles_revisions_draft ON articles_revisions (document_id) WHERE status = 'draft' AND locale IS NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX uq_articles_revisions_draft_locale ON articles_revisions (document_id, locale) WHERE status = 'draft' AND locale IS NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX uq_categories_revisions_draft ON categories_revisions (document_id) WHERE status = 'draft' AND locale IS NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX uq_categories_revisions_draft_locale ON categories_revisions (document_id, locale) WHERE status = 'draft' AND locale IS NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX uq_settings_revisions_draft ON settings_revisions (document_id) WHERE status = 'draft' AND locale IS NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX uq_settings_revisions_draft_locale ON settings_revisions (document_id, locale) WHERE status = 'draft' AND locale IS NOT NULL;

@@ -92,6 +92,10 @@ function revisionTable(name: string, documentTable: string, ref: EntityReference
       snapshot: { type: 'json', fieldName: 'snapshot', ...common('jsonb', false) },
       created_at: { type: 'Date', fieldName: 'created_at', ...common('timestamptz', false), defaultRaw: 'now()' },
     },
+    uniques: [
+      { name: constraintName('uq', name, 'draft'), properties: ['document_id'], where: "status = 'draft' AND locale IS NULL" },
+      { name: constraintName('uq', name, 'draft_locale'), properties: ['document_id', 'locale'], where: "status = 'draft' AND locale IS NOT NULL" },
+    ],
     indexes: [{ name: constraintName('ix', name, 'document_created'), properties: ['document_id', 'created_at'] }, { name: constraintName('ix', name, 'locale'), properties: ['locale'], where: 'locale IS NOT NULL' }],
   } as never)
 }

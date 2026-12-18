@@ -22,6 +22,8 @@ export class Migration20261208001841_hierarchy_demo extends Migration {
     this.addSql("create table \"products_revisions\" (\"id\" text not null, \"document_id\" text not null, \"status\" text not null default 'historical', \"base_version\" int null, \"locale\" text null, \"operation\" text not null, \"operation_id\" text null, \"version\" int not null, \"snapshot\" jsonb not null, \"created_at\" timestamptz not null default now(), primary key (\"id\"));")
     this.addSql("create index \"ix_products_revisions_document_created\" on \"products_revisions\" (\"document_id\", \"created_at\");")
     this.addSql("create index \"ix_products_revisions_locale\" on \"products_revisions\" (\"locale\") where locale IS NOT NULL;")
+    this.addSql("CREATE UNIQUE INDEX uq_products_revisions_draft ON products_revisions (document_id) WHERE status = 'draft' AND locale IS NULL;")
+    this.addSql("CREATE UNIQUE INDEX uq_products_revisions_draft_locale ON products_revisions (document_id, locale) WHERE status = 'draft' AND locale IS NOT NULL;")
     this.addSql("alter table \"categories_locales\" add \"slug\" text null;")
     this.addSql("alter table \"categories_locales_published\" add \"slug\" text null;")
     this.addSql("alter table \"products_categories_relations\" add constraint \"products_categories_relations_source_id_products_id_fk\" foreign key (\"source_id\") references \"products\" (\"id\") on update no action on delete cascade;")
