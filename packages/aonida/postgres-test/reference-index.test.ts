@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { MikroORM } from '@mikro-orm/postgresql'
 import { describe, expect, test } from 'vite-plus/test'
 import { createAppServices } from '../src/application/app-services.js'
@@ -126,12 +127,31 @@ describe('transactional content reference index', () => {
         const second = await runtime.api.create({ model: 'index_targets', data: { title: 'Second' } })
         await expect(runtime.api.create({ model: 'index_sources', data: { title: 'Duplicate', many: [first.id, first.id, second.id] } }))
           .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+        await sql`CREATE TABLE insert_batches (size integer)`
+        await sql`CREATE FUNCTION count_batch() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN INSERT INTO insert_batches SELECT count(*) FROM batch; RETURN NULL; END $$`
+        await sql`CREATE TRIGGER measure AFTER INSERT ON index_sources_many_relations
+          REFERENCING NEW TABLE AS batch FOR EACH STATEMENT EXECUTE FUNCTION count_batch()`
         const source = await runtime.api.create({ model: 'index_sources', data: { title: 'Source', many: [first.id, second.id] } })
         const rows = await sql.unsafe(`SELECT target_id,path FROM aonida_content.content_reference_index
           WHERE source_model=$1 AND source_id=$2 AND path='many' ORDER BY target_id`, ['index_sources', source.id])
         expect(rows).toEqual([{ target_id: first.id, path: 'many' }, { target_id: second.id, path: 'many' }])
         await expect(runtime.api.delete({ model: 'index_targets', id: first.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         await expect(runtime.api.delete({ model: 'index_targets', id: second.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        expect(await sql`SELECT size FROM insert_batches`).toEqual([{ size: 2 }])
+        const third = await runtime.api.create({ model: 'index_targets', data: { title: 'Third' } })
+        const selection = fc.shuffledSubarray([first.id, second.id, third.id])
+        await fc.assert(fc.asyncProperty(fc.array(selection, { minLength: 1, maxLength: 5 }), async sequence => {
+          for (const many of sequence) {
+            await runtime.api.update({ model: 'index_sources', id: source.id, data: { many } })
+            const stored = await sql`SELECT target_id FROM index_sources_many_relations WHERE source_id=${source.id} ORDER BY position`
+            expect(stored.map(row => row.target_id)).toEqual(many)
+            const projected = await sql`SELECT target_id FROM aonida_content.content_reference_index
+              WHERE source_model='index_sources' AND source_id=${source.id} AND path='many'`
+            expect(projected.map(row => row.target_id).sort()).toEqual([...many].sort())
+          }
+        }), { seed: 1534, numRuns: 8 })
+        expect(await sql`SELECT size FROM insert_batches WHERE size = 0`).toEqual([])
       } finally { await runtime.close() }
     })
   }, 60_000)

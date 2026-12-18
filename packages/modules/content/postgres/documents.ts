@@ -723,8 +723,10 @@ async function writeRelations(domains: DocumentDomains, executor: Executor, mode
     }
     const table = sql.identifier(relation.name)
     await executor.execute(sql`DELETE FROM ${table} WHERE ${sql.identifier('source_id')} = ${sourceId}`)
-    for (const [position, targetId] of ids.entries()) {
-      await executor.execute(sql`INSERT INTO ${table} (${sql.identifier('source_id')}, ${sql.identifier('target_id')}, ${sql.identifier('position')}) VALUES (${sourceId}, ${targetId}, ${position})`)
+    if (ids.length) {
+      await executor.execute(sql`INSERT INTO ${table} (source_id, target_id, position)
+        SELECT ${sourceId}, target.id, target.ordinal - 1
+        FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) WITH ORDINALITY AS target(id, ordinal)`)
     }
     if (relation.field.assignment === 'non-overlapping') {
       const stage = model.publishedDocument?.name === sourceTable.name || model.publishedLocalized?.name === sourceTable.name ? 'published' : 'draft'
