@@ -108,9 +108,19 @@ test('Outbox retry affects only the selected failed target and cannot replay acc
         specversion: '1.0',
         data: {},
       }
+      await expect(
+        services.database.transaction(async (tx) => {
+          await tx.outbox.append([event])
+          throw new Error('Abort the change')
+        }),
+      ).rejects.toThrow()
+      expect((await request('outbox')).outbox.pending.count).toBe(0)
       await services.database.transaction((tx) => tx.outbox.append([event]))
       const outbox = services.database.outbox
+      const status = async () => (await request('outbox')).outbox
+      expect(await status()).toMatchObject({ pending: { count: 2, capped: false } })
       await outbox.process({ limit: 10 })
+      expect(await status()).toMatchObject({ accepted: { count: 1 }, rejected: { count: 1 } })
       const failures = () => request('outbox/failures?page=1&limit=5')
       expect((await failures()).failures).toMatchObject([
         { eventId, target: 'search', status: 'rejected' },
@@ -126,6 +136,11 @@ test('Outbox retry affects only the selected failed target and cannot replay acc
       retry = true
       expect(await outbox.process({ limit: 10 })).toMatchObject({ accepted: 1 })
       expect((await failures()).failures).toEqual([])
+      expect(await status()).toMatchObject({
+        accepted: { count: 2 },
+        rejected: { count: 0 },
+        oldestDueSeconds: null,
+      })
       expect(deliveries.sort()).toEqual(['search', 'search', 'site'])
     },
     [],
@@ -222,9 +237,48 @@ test(
       expect(await client.listContentReleases({ status: 'scheduled' })).toMatchObject([
         { id: draft.id },
       ])
-      const cancelled = await client.cancelContentRelease(draft.id, scheduled.version)
+      const later = new Date(Date.now() + 172800000).toISOString()
+      await expect(client.archiveContentRelease(draft.id, scheduled.version)).rejects.toMatchObject(
+        { status: 400 },
+      )
+      for (const [time, zone] of [
+        [later, 'Invalid/Zone'],
+        [new Date(0).toISOString(), 'UTC'],
+      ])
+        await expect(
+          client.scheduleContentRelease(draft.id, scheduled.version, time, zone, true),
+        ).rejects.toMatchObject({ status: 400 })
+      expect(await client.getContentRelease(draft.id)).toMatchObject({
+        scheduledAt: at,
+        version: scheduled.version,
+      })
+      const moved = await client.scheduleContentRelease(
+        draft.id,
+        scheduled.version,
+        later,
+        'UTC',
+        true,
+      )
+      await expect(client.cancelContentRelease(draft.id, scheduled.version)).rejects.toMatchObject({
+        status: 409,
+      })
+      expect(await client.getContentRelease(draft.id)).toMatchObject({
+        scheduledAt: later,
+        version: moved.version,
+        status: 'scheduled',
+      })
+      const cancelled = await client.cancelContentRelease(draft.id, moved.version)
       expect(await read()).toBeNull()
       expect((await client.getContentRelease(draft.id)).version).toBe(cancelled.version)
+      const archived = await client.archiveContentRelease(draft.id, cancelled.version)
+      expect(await client.getContentRelease(draft.id)).toMatchObject({
+        status: 'archived',
+        version: archived.version,
+      })
+      await expect(client.publishContentRelease(draft.id, archived.version)).rejects.toMatchObject({
+        status: 400,
+      })
+      expect(await read()).toBeNull()
       const next = await client.createContentRelease({ name: 'Immediate', entries })
       const completed = await client.publishContentRelease(next.id, next.version)
       expect(completed.status).toBe('completed')
@@ -344,6 +398,34 @@ test(
       )
       expect(await live()).toBeNull()
       expect((await client.getDocument(model, document.id, locale)).document.name).toBe('Business')
+    }),
+  60000,
+)
+
+test(
+  'protected diagnostics expose read-only operational state without connection or account details',
+  () =>
+    scenario(async ({ anonymous, request, url, owner, password }) => {
+      for (const path of ['project', 'diagnostics', 'outbox'])
+        await anonymous(path, 'GET', undefined, 401)
+      const project = await request('project')
+      const locales = await request('locales')
+      expect(project.project).toMatchObject({
+        defaultLocale: locales.defaultLocale,
+        locales: locales.locales,
+      })
+      const { components } = await request('diagnostics')
+      expect(components.authentication).toMatchObject({
+        schema: 'available',
+        administrator: 'provisioned',
+      })
+      expect(components.checks).toContainEqual(
+        expect.objectContaining({ capability: 'authentication', status: 'healthy' }),
+      )
+      const serialized = JSON.stringify({ project, components })
+      for (const secret of [url, password, owner.id, 'owner@example.test'])
+        expect(serialized).not.toContain(secret)
+      expect(await request('project')).toEqual(project)
     }),
   60000,
 )
