@@ -45,6 +45,45 @@ describe('PostgreSQL Content lifecycle', () => {
     })
   })
 
+  test('keeps localized references scoped and reports shared draft issues without a locale during reindex', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const models = [
+        { id: 'authors', localization: 'field' as const, publishing: true, fields: [
+          { name: 'title', type: 'text' as const, localized: true },
+        ] },
+        { id: 'stories', localization: 'field' as const, publishing: true, fields: [
+          { name: 'title', type: 'text' as const, localized: true },
+          { name: 'writer', type: 'relationship' as const, relationTo: 'authors', localized: true },
+          { name: 'editor', type: 'relationship' as const, relationTo: 'authors', localized: false },
+        ] },
+      ]
+      const schema = compilePostgresSchema(compileAppSchema({ models }))
+      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+      try { await orm.schema.create() } finally { await orm.close() }
+      const runtime = await createAppServices({ models, database: postgres({ url }) })
+      try {
+        const { api } = runtime
+        const publish = async (model: string, id: string, locale: string) => {
+          const [current] = await api.getLifecycleMetadata({ model, ids: [id] })
+          await api.publish({ model, id, locale, expectedVersion: current!.version })
+        }
+        const author = await api.create({ model: 'authors', locale: 'en', data: { title: 'Author' } })
+        await publish('authors', author.id, 'en')
+        const story = await api.create({ model: 'stories', locale: 'en', data: { title: 'Note', writer: author.id } })
+        await api.createLocale({ model: 'stories', id: story.id, locale: 'pl', data: { title: 'Notatka' }, expectedVersion: requiredVersion(story) })
+        await publish('stories', story.id, 'en')
+        await publish('stories', story.id, 'pl')
+        const rebuild = () => api.reindexReferences({ model: 'stories', context: { actor: { type: 'system', id: 'test' } } })
+        await expect(rebuild()).resolves.toMatchObject({ references: 2 })
+        await sql`UPDATE stories SET editor=${createDocumentId('authors')} WHERE id=${story.id}`
+        await expect(rebuild()).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT', issues: [{
+          documentId: story.id, field: 'editor', scope: 'shared', code: 'REFERENCE_UNAVAILABLE',
+        }] })
+      } finally { await runtime.close() }
+    })
+  }, 60_000)
+
   test('keeps localized drafts and publication isolated, validates references, and restores a selected revision', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
