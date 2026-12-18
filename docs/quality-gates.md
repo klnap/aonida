@@ -10,6 +10,12 @@ bun run check:ci
 
 `check:ci` stops at the first failing command. To reproduce a failure, rerun the command printed immediately before it. Run `bun run typecheck` before the architecture, package, and coverage checks on a fresh checkout. It builds the workspace and runs the consumer declarations against the rebuilt public exports. The export checker reads npm's local dry-run pack inventory and does not execute the exported modules.
 
+## Fast iteration
+
+Use [focused checks](../.agents/skills/aonida-verify/SKILL.md) for local regressions. For a test-only edit run its file. For isolated implementation changes include its callers and negative cases. Test providers against their contracts and real isolated services where applicable. Use the declaration and consumer rows for SDK changes, the migration procedure for storage and the instruction check for guidance. Measure the affected interaction before repeating a benchmark. Keep the final gate matrix intact.
+
+Reuse evidence only when relevant source, transitive inputs, generated artifacts, lockfile, tool versions, fixture and service state still match. Refresh stale output. For shared configuration, dynamic registration, tooling, generators, public types or unknown dependencies, run the full graph and relevant integrations. File filters cannot establish this closure. Avoid full coverage per edit, static label tests and repeating completed benchmarks without a changed input.
+
 ## Gate matrix
 
 GitHub Actions runs the offline workflow on pushes to `main` and pull requests targeting `main`. All commands fail the job on a nonzero exit. GitHub reports the check result. Enforcement through required checks is controlled by repository settings.
