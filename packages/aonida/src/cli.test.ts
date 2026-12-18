@@ -59,3 +59,25 @@ test('agents:update --check inspects only the managed block without importing co
     }
   } finally { rmSync(cwd,{recursive:true,force:true}) }
 },15000)
+
+test('read-only JSON inspections withhold import output and exceptions even for migration status', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida 診断 '))
+  try {
+    writeFileSync(join(cwd, 'app.config.ts'), [
+      "console.log('Bearer synthetic-sentinel')",
+      "console.error('postgres://synthetic-sentinel@localhost/db')",
+      "throw new Error('https://example.invalid/?signature=synthetic-sentinel')",
+    ].join('\n'))
+    for (const command of ['config:validate', 'app:info', 'doctor', 'migration:status']) {
+      const result = spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), command, '--json'], { cwd, encoding: 'utf8' })
+      expect(result.status).toBe(1)
+      expect(result.stdout + result.stderr).not.toContain('synthetic-sentinel')
+      expect(result.stderr).toBe('')
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        phase: 'configuration',
+        diagnostic: { code: 'APPLICATION_ERROR', remediation: expect.any(String) },
+      })
+    }
+    expect(readdirSync(cwd)).toEqual(['app.config.ts'])
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 30000)

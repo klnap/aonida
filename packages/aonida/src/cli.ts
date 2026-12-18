@@ -479,7 +479,7 @@ async function isolatedInspection() {
 }
 
 try {
-  const exitCode = jsonOutput && !resultFile && ['config:validate', 'app:info', 'doctor'].includes(command ?? '') ? await isolatedInspection() : await run()
+  const exitCode = jsonOutput && !resultFile && ['config:validate', 'app:info', 'doctor', 'migration:status'].includes(command ?? '') ? await isolatedInspection() : await run()
   // Bun's watch loop remains active after the application has closed its resources.
   if (watchWorker) process.exit(exitCode)
   process.exitCode = exitCode
