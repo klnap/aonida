@@ -1,8 +1,29 @@
 # Feature Completion Ledger
 
-## Stage 15.3.5 · Content lifecycle and retention (blocked)
+## Stage 15.3.5 · Content lifecycle and retention
 
-Start after Stage 15.3.4.1 has passed qualification and integrated into main. Independent draft and history configuration, autosave controls, retention limits and the four-configuration storage campaign remain outstanding.
+[Configuration and transitions](aonida/authorization-publication.md#model-lifecycle) · [Reproduction](quality-gates.md#lifecycle-qualification)
+
+PostgreSQL qualification used SQL fixtures with English, 50% Polish and one-third German coverage, including a 512-character field. Direct models start current, draft models have 60% of English content published. Database MB includes the Playground baseline. Revision MB includes indexes. Active MB counts draft payload only. The last columns measure application medians for 20 point reads and 65 changed writes on one document, statement calls and cluster WAL bytes for the write series.
+
+|Documents|Mode|DB MB|Revision MB|Active MB|Read ms|Write ms|Calls|WAL B|
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+|1000|direct|15.44|0|0|2.88|19.18|1690|146384|
+|1000|history|17.36|1.87|0|2.39|25.52|2340|232824|
+|1000|drafts|16.17|1.40|0.77|3.40|18.93|2080|201064|
+|1000|both|16.75|1.98|0.77|4.04|21.47|2080|224656|
+|10000|direct|30.43|0|0|1.68|13.27|1690|146384|
+|10000|history|48.09|17.53|0|1.54|15.89|2340|236872|
+|10000|drafts|36.35|12.90|7.66|3.28|18.81|2080|200768|
+|10000|both|42.13|18.63|7.66|4.86|28.44|2080|228120|
+|100000|direct|181.45|0|0|1.88|12.53|1690|146384|
+|100000|history|357.42|175.09|0|1.51|16.48|2340|232824|
+|100000|drafts|240.60|129.40|76.59|3.31|18.62|2080|196672|
+|100000|both|297.25|186.05|76.59|3.81|19.72|2080|220576|
+
+At 100k, median history writes before and after the limit were 16.53 and 16.47 ms, or 19.87 and 19.58 ms with drafts. Synchronous cleanup kept 50 entries plus the pinned checkpoint. Integration tests exercise release protection and subsequent cleanup. Versioned races admitted one writer. Direct unversioned saves can both succeed. These samples include contention and do not establish throughput limits.
+
+Projected from 175087616 bytes for 183333 historical rows (about 955 bytes each), 10000 document-language pairs starting empty at one or ten historical changes per day would add about 287 MB or 2.87 GB in 30 days unlimited, or 287 MB or 478 MB with max 50. Additional pins, payload differences, shared-field fanout and dead tuples change physical usage.
 
 ## Stage 15.3.4.1 · Physical storage cutover (qualified)
 
