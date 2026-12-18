@@ -559,7 +559,6 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         if (input.locale) await assertLocaleAllowed(domains.localization(transaction), model.model, input.locale)
         const table = sql.identifier(model.revisionTable)
-        const draft = ['create', 'createLocale', 'save', 'draft', 'autosave', 'restoreRevision'].includes(input.operation)
         // The document lock serializes changes. Never rewrite a saved payload or its ID.
         const locale = input.locale ?? null
         const snapshot = JSON.stringify(input.snapshot)
@@ -569,9 +568,9 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           : sql`UPDATE ${table} SET status = 'historical' WHERE ${identity} AND status = 'draft' ${matching} RETURNING base_version`
         await transaction.execute(sql`WITH retired AS (${retired})
           INSERT INTO ${table} (id, document_id, status, locale, operation, operation_id, version, snapshot, created_at, base_version)
-          SELECT ${input.id}, ${input.documentId}, ${draft ? 'draft' : 'historical'}, ${locale}, ${input.operation},
+          SELECT ${input.id}, ${input.documentId}, ${input.status}, ${locale}, ${input.operation},
             ${input.operationId ?? null}, ${input.version}, ${snapshot}::jsonb, ${input.createdAt},
-            CASE WHEN ${draft} THEN coalesce((SELECT base_version FROM retired),
+            CASE WHEN ${input.status === 'draft'} THEN coalesce((SELECT base_version FROM retired),
               (SELECT max(version) FROM ${table} WHERE ${identity} AND operation = 'publish'), 0) END`)
         const transactionMedia = hasUploads ? domains.media(transaction, extractData) : undefined
         await transactionMedia?.insertRevision(input)

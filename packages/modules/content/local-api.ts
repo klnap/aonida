@@ -1097,7 +1097,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
     const reread: StoredDocumentResult | null = locale ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale }) : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!reread) throw new OperationError('DATABASE_OPERATION_ERROR', 'Discarded draft could not be read back.')
-    await recordRevision(connection, model.id, input.id, locale, 'discard', nextVersion, contentData(model, composeDocument(model, reread)), input.context?.operationId)
+    const remaining = contentData(model, composeDocument(model, reread))
+    const status = sameJson(remaining, contentData(model, composeDocument(model, published))) ? 'historical' : 'draft'
+    await recordRevision(connection, model.id, input.id, locale, 'discard', nextVersion, remaining, input.context?.operationId, status)
     return composeDocument(model, reread, nextVersion)
   }
 
@@ -2618,8 +2620,9 @@ async function lockVersion(connection: DatabaseTransaction, model: string, id: s
   return actual
 }
 
-async function recordRevision(connection: DatabaseTransaction, model: string, documentId: string, locale: string | undefined, operation: string, version: number, snapshot: Readonly<Record<string, JsonValue>>, operationId?: string): Promise<void> {
-  await connection.insertRevision({ id: createRevisionId(), model, documentId, ...(locale ? { locale } : {}), operation, version, snapshot: cloneData(snapshot), createdAt: new Date().toISOString(), ...(operationId ? { operationId } : {}) })
+async function recordRevision(connection: DatabaseTransaction, model: string, documentId: string, locale: string | undefined, operation: string, version: number, snapshot: Readonly<Record<string, JsonValue>>, operationId?: string,
+  status: 'draft' | 'historical' = ['create', 'createLocale', 'save', 'draft', 'autosave', 'restoreRevision'].includes(operation) ? 'draft' : 'historical'): Promise<void> {
+  await connection.insertRevision({ status, id: createRevisionId(), model, documentId, ...(locale ? { locale } : {}), operation, version, snapshot: cloneData(snapshot), createdAt: new Date().toISOString(), ...(operationId ? { operationId } : {}) })
 }
 
 function readCheckpoint(record: { readonly changes: readonly JsonValue[]; readonly createdAt: string } | undefined): RevisionCheckpoint | null {

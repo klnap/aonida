@@ -205,7 +205,7 @@ test('generated documents still block deleting live dependencies and report reta
 test(
   'revision restore and discard recompute only the chosen scope and never change the published prices',
   () =>
-    customScenario([catalog], async ({ services: { api } }) => {
+    customScenario([catalog], async ({ services: { api }, sql }) => {
       const model = 'offers'
       const saved = await api.create({ model, locale: 'en', data: { stock: 2, price: 7 } })
       const key = { model, id: saved.id }
@@ -256,7 +256,11 @@ test(
       expect(await api.findById({ ...en, stage: 'published' })).toMatchObject(live)
       const discarded = await api.discardDraft({ ...en, expectedVersion: shared.version })
       expect(discarded).toMatchObject({ price: 11, stock: 2, costs: { local: 22, shared: 4 } })
+      const active = () => sql`SELECT snapshot, base_version FROM offers_revisions
+        WHERE document_id = ${saved.id} AND locale = 'en' AND status = 'draft'`
+      expect(await active()).toMatchObject([{ snapshot: { price: 11, stock: 2 }, base_version: published.version }])
       await api.discardDraft({ ...en, expectedVersion: discarded.version, includeShared: true })
+      expect(await active()).toEqual([])
       expect(await api.findById(en)).toMatchObject(live)
       expect(await api.findById({ ...key, locale: 'pl' })).toMatchObject({
         price: 31,
