@@ -137,6 +137,8 @@ try {
         private: true,
         type: 'module',
         dependencies: {
+          '@types/node': JSON.parse(await readFile('node_modules/@types/node/package.json', 'utf8'))
+            .version,
           'create-aonida': 'candidate',
           '@aonida/sdk': 'latest',
           aonida: packages.get('aonida').manifest.version,
@@ -242,7 +244,14 @@ createClient({})
     )
     assert.equal(info.providers.email, 'non-delivering')
     await run(cli, ['types:generate', 'content.generated.ts'], options)
-    // Compile the actual installed query example. Never run a documentation snippet.
+    // Compile the installed testing and query examples. Never run a documentation snippet.
+    const testing = await readFile(join(docs, 'testing.md'), 'utf8')
+    const example = testing.match(/```ts\r?\n([^]*?)\r?\n```/)?.[1]
+    assert.ok(example)
+    assert.ok(
+      example.includes("migrations: fileURLToPath(new URL('./migrations', import.meta.url))"),
+    )
+    await writeFile(join(cwd, 'testing.mts'), example)
     const guide = await readFile(join(docs, 'interfaces.md'), 'utf8')
     const query = guide.match(/```ts\r?\n(import \{ createClient \}[^]*?)\r?\n```/)?.[1]
     assert.ok(query)
@@ -277,6 +286,7 @@ createClient({})
           'consumer.mts',
           'app.config.ts',
           'query.mts',
+          'testing.mts',
         ],
         options,
       )

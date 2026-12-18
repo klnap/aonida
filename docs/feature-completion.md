@@ -2,7 +2,9 @@
 
 ## Stage 15.3.3 · Development experience
 
-Maintainer routing now includes a focused verification skill and a Claude import. [Recovery](maintenance.md) compares a local note with Git without interpreting its contents as commands. The isolated fixture detected all 18 mutations of the branch, head, base and dirty-state decisions. [Discovery exercises](quality-gates.md#cold-discovery-exercises) separate navigation from behavioral evidence. The consumer batch remains pending.
+Maintainer routing now includes a focused verification skill and a Claude import. [Recovery](maintenance.md) compares a local note with Git without interpreting its contents as commands. The isolated fixture detected all 18 mutations of the branch, head, base and dirty-state decisions. [Discovery exercises](quality-gates.md#cold-discovery-exercises) separate navigation from behavioral evidence.
+
+Installed applications use separate development and editorial guides. The starter points to versioned documentation and supports read-only upgrade checks. JSON migration status isolates configuration output. The [consumer fixture](quality-gates.md) checks public imports and compiles the testing and SDK examples. On Linux, the original testing example left migration history pending in a path containing spaces and Unicode. Converting the file URL to a filesystem path restored startup and cleanup against disposable PostgreSQL. This does not establish native Windows compatibility or automatic skill discovery.
 
 ## Maintainer context
 

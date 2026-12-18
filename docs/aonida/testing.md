@@ -3,13 +3,14 @@
 Import test utilities from the dedicated `aonida/testing` subpath. The normal `aonida` entrypoint does not export them.
 
 ```ts
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { createTestApp, createTestDatabase } from 'aonida/testing'
 import config from './app.config.js'
 
 const database = await createTestDatabase({
   adminUrl: process.env.TEST_DATABASE_ADMIN_URL!,
-  migrations: new URL('./migrations', import.meta.url).pathname,
+  migrations: fileURLToPath(new URL('./migrations', import.meta.url)),
 })
 try {
   const app = await createTestApp({ ...config, database: { ...config.database, url: database.url } })
