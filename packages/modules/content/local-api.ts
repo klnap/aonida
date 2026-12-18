@@ -1245,7 +1245,16 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
           if (snapshots.length !== ids.length) throw new OperationError('DATABASE_OPERATION_ERROR',
             `Reference reindexing found a missing or unavailable document row in model "${model.id}"; no index changes were committed.`)
           const page = snapshots.map(snapshot => ({ snapshot, indexed: indexedReferences(model, snapshot, analyze) }))
-          await verifyReindexPage(db, schema, model, page.flatMap(item => item.indexed.records))
+          // Validate shared published edges in the source's live languages. Keep a single
+          // shared index row and retain the conservative default for unlocalized sources.
+          const checks = page.flatMap(({ snapshot, indexed }) => {
+            const published = snapshot.locales.filter(variant => variant.published)
+            return indexed.records.flatMap(record =>
+              record.stage === 'published' && record.scope === 'shared' && published.length
+                ? published.map(({ locale }) => ({ ...record, locale }))
+                : [record])
+          })
+          await verifyReindexPage(db, schema, model, checks)
           for (const { snapshot, indexed } of page) {
             if (indexed.unsupported.length) throw new OperationError('DATABASE_OPERATION_ERROR',
               `Reference reindexing for model "${model.id}" found unsupported stored content at "${indexed.unsupported[0]}"; no index changes were committed.`)
