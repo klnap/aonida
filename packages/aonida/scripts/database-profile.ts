@@ -276,6 +276,17 @@ await withDatabase(async (url, sql) => {
         'snapshots',
         await sql`SELECT count(*),sum(pg_column_size(snapshot)) payload FROM profile_posts_revisions`,
       )
+      // Inspect the same cohort after measurement so EXPLAIN cannot warm the samples.
+      const probe = keys[0]!.target
+      emit('history-plan', await sql`EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON)
+        SELECT id, document_id, locale, operation, operation_id, version, created_at
+        FROM profile_posts_revisions
+        WHERE document_id = ${probe.id} AND locale = ${probe.locale} AND status = 'historical'
+        ORDER BY created_at DESC, id DESC LIMIT 25`)
+      emit('references-plan', await sql`EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON)
+        SELECT target_id FROM profile_posts_profile_people
+        WHERE source_id = ${probe.id} AND field = 'credits' AND status = 'published'
+        ORDER BY position`)
       // Outside measured samples, race two independent publishers at the same version.
       const peer = await createAppServices({
         models,
