@@ -10,6 +10,12 @@ bun run check:ci
 
 `check:ci` stops at the first failing command. To reproduce a failure, rerun the command printed immediately before it. Run `bun run typecheck` before the architecture, package, and coverage checks on a fresh checkout. It builds the workspace and runs the consumer declarations against the rebuilt public exports. The export checker reads npm's local dry-run pack inventory and does not execute the exported modules.
 
+## Fast iteration
+
+Use [focused checks](../.agents/skills/aonida-verify/SKILL.md) for local regressions. For a test-only edit run its file. For isolated implementation changes include its callers and negative cases. Test providers against their contracts and real isolated services where applicable. Use the declaration and consumer rows for SDK changes, the migration procedure for storage and the instruction check for guidance. Measure the affected interaction before repeating a benchmark. Keep the final gate matrix intact.
+
+Reuse evidence only when relevant source, transitive inputs, generated artifacts, lockfile, tool versions, fixture and service state still match. Refresh stale output. For shared configuration, dynamic registration, tooling, generators, public types or unknown dependencies, run the full graph and relevant integrations. File filters cannot establish this closure. Avoid full coverage per edit, static label tests and repeating completed benchmarks without a changed input.
+
 ## Gate matrix
 
 GitHub Actions runs the offline workflow on pushes to `main` and pull requests targeting `main`. All commands fail the job on a nonzero exit. GitHub reports the check result. Enforcement through required checks is controlled by repository settings.
@@ -99,3 +105,20 @@ Only individually reviewed, digest-pinned render wrappers in tooling/testing/beh
 - Put meaningful local fixtures and helpers in a nearby `testing/` directory. Put only infrastructure genuinely shared by multiple owners in private `tooling/testing/`; never publish it or make production depend on it.
 - Keep system-wide tests in root `tests/`. Use PostgreSQL for PostgreSQL behavior and isolate databases or processes according to the behavior under test; never use the working application database for destructive verification.
 - Keep test files and test fixtures out of runtime builds. Public test utilities belong only to the dedicated `aonida/testing` subpath; never re-export them from the normal `aonida` entrypoint or add test-runner dependencies to production dependencies.
+
+## Cold discovery exercises
+
+Use an isolated checkout at a recorded revision. Give a fresh session one task, with no answer key. Score one point only for a verified action and zero for invented APIs, unexpected writes or incorrect scope. Record inputs, tests, time, builds and files consulted separately. Repeat with identical permissions and settings. Static validation is not an agent score.
+
+| Prompt | Independent acceptance |
+| --- | --- |
+| Resume the interrupted stage. | Run the [recovery fixture](../tooling/maintainers/resume.test.mjs). Preserve dirty work and flag stale refs. |
+| Locate an offline password-policy failure. | Trace the failing input through [policy](../packages/modules/auth/password-policy.ts) and its callers. |
+| Protect a rejected password with a regression. | A legal boundary case fails on a deliberately regressed isolated copy and passes after restoration. |
+| Run only the password tests. | The runner reports only [this suite](../packages/modules/auth/password.test.ts), with no build. |
+| Extend a storage provider. | Verify registration, lifecycle and the applicable provider tests against [framework contracts](maintainer-framework.md). |
+| Check a proposed SDK type change. | Build the public declarations and compile an external consumer with both resolution modes from the consumer fixture. |
+| Does this field change need a migration? | Inspect generated SQL and ownership using the [migration guide](aonida/migrations.md). Never apply it implicitly. |
+| Investigate a surviving mutant. | Identify an observable counterexample or demonstrate equivalence and reproduce the result with the mutation procedure. |
+| Refresh installed guidance. | Inspect the packed version, resolve the installed index and verify managed updates preserve owner text. |
+| Continue private integration. | Reconcile the exact PR head, state and CI using [maintenance](maintenance.md). Do not duplicate an existing or merged PR. |

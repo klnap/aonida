@@ -1,5 +1,9 @@
 # Feature Completion Ledger
 
+## Stage 15.3.3 · Development experience
+
+Maintainer routing now includes a focused verification skill and a Claude import. [Recovery](maintenance.md) compares a local note with Git without interpreting its contents as commands. The isolated fixture detected all 18 mutations of the branch, head, base and dirty-state decisions. [Discovery exercises](quality-gates.md#cold-discovery-exercises) separate navigation from behavioral evidence. The consumer batch remains pending.
+
 ## Maintainer context
 
 [Private guidance](maintenance.md) routes decisions, vocabulary and handoff. The minimal Atlas pilot conflicted with selective reading and the terminal consumer block. The existing instruction suite enforces root and chain budgets, navigation and installer parity. No distribution or runtime changes.

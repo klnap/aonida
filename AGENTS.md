@@ -12,14 +12,14 @@ Discovery depends on launch directory. Read applicable scoped AGENTS.md and matc
 | --- | --- |
 | Architecture, models, schema, modules, providers, data, transactions, migrations | [Framework](docs/maintainer-framework.md) |
 | Migration review | [Migration procedure](docs/aonida/migrations.md) |
-| Auth, Management, Content or Local API, SDK, CLI, MCP, builds, web | [Interfaces](docs/maintainer-interfaces.md) |
+| Auth, Management, Content or Local API, public contracts, SDK, CLI, MCP, builds, web | [Interfaces](docs/maintainer-interfaces.md) |
 | Security or access changes | [Security](SECURITY.md) |
 | Dashboard and extensions | [Browser](docs/maintainer-dashboard.md) |
 | Durable execution | [Workflows](docs/aonida/workflows.md) |
-| PostgreSQL tests, coverage, mutations | [Gates](docs/quality-gates.md) |
+| Regression, PostgreSQL, coverage, mutations, performance | [Gates](docs/quality-gates.md) · [Focused checks](.agents/skills/aonida-verify/SKILL.md) |
 | Memory, resume, private PR, release boundaries | [Maintenance](docs/maintenance.md) |
 
-Use `bun install --frozen-lockfile --ignore-scripts`, `bun run check:dependencies`, `bun run check:ci`. Focus with `bun run test` or `bun run check:agents` for instructions. Regenerate the consumer block below via the local CLI.
+Use `bun install --frozen-lockfile --ignore-scripts`, `bun run check:dependencies`, `bun run check:ci`. For one file use `node_modules/.bin/vp test <test-path>`. For instructions use `bun run check:agents`. Regenerate the consumer block below via the local CLI.
 
 <!-- BEGIN:aonida-agent-rules -->
 ## aonida. — Version-matched documentation

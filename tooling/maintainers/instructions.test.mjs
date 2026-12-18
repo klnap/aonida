@@ -52,3 +52,47 @@ test('repository and starter use the same complete managed block as fresh and up
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('instruction paths never follow linked ancestors or escape the repository', async () => {
+  const { mkdir, symlink } = await import('node:fs/promises')
+  const { readGuide } = await import('./instructions.mjs')
+  const dir = await mkdtemp(join(tmpdir(), 'guide-'))
+  try {
+    await mkdir(join(dir, 'root'))
+    await writeFile(join(dir, 'AGENTS.md'), 'outside')
+    await symlink(dir, join(dir, 'root', 'linked'), 'junction')
+    for (const path of [
+      'linked/AGENTS.md',
+      '../AGENTS.md',
+      '/AGENTS.md',
+      'C:/AGENTS.md',
+      '..\\AGENTS.md',
+    ]) {
+      expect(() => readGuide(path, join(dir, 'root'))).toThrow(/Unsafe/)
+    }
+    await mkdir(join(dir, 'root', 'Łódź'))
+    await writeFile(join(dir, 'root', 'Łódź', 'AGENTS.md'), 'é\r\n')
+    expect(readGuide('Łódź/AGENTS.md', join(dir, 'root'))).toBe('é\r\n')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('repository routing resolves the import and actual maintainer skill from the repository', () => {
+  const files = repositoryInstructions()
+  expect(files.get('CLAUDE.md')?.trim()).toBe('@AGENTS.md')
+  expect(files.has('.agents/skills/aonida-verify/SKILL.md')).toBe(true)
+})
+
+test('skill metadata must identify its directory with an unambiguous trigger', async () => {
+  const { checkSkill } = await import('./instructions.mjs')
+  const path = 'skills/read-docs/SKILL.md'
+  const source = '---\nname: read-docs\ndescription: Read installed docs\n---\n'
+  expect(checkSkill(path, source.replaceAll('\n', '\r\n'))).toBe('Read installed docs')
+  for (const bad of [
+    source.replace('read-docs', 'other'),
+    source.replace('Read installed docs', ''),
+    source.replace('description:', 'name: read-docs\ndescription:'),
+  ])
+    expect(() => checkSkill(path, bad)).toThrow('Invalid skill')
+})
