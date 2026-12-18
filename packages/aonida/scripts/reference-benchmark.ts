@@ -52,8 +52,8 @@ async function benchmarkCurrentApp() {
   const migrationFolder = fileURLToPath(new URL('../../../apps/playground/migrations', import.meta.url))
   await migrate({ url, folder: migrationFolder })
   const models = [
-    { id: 'benchmark_targets', localization: 'field' as const, publishing: true, fields: [{ name: 'title', type: 'text' as const, localized: true }] },
-    { id: 'benchmark_sources', localization: 'field' as const, publishing: true, fields: [
+    { id: 'benchmark_targets', localization: 'field' as const, lifecycle: { drafts: true, revisions: true }, fields: [{ name: 'title', type: 'text' as const, localized: true }] },
+    { id: 'benchmark_sources', localization: 'field' as const, lifecycle: { drafts: true, revisions: true }, fields: [
       { name: 'title', type: 'text' as const, localized: true },
       { name: 'author', type: 'relationship' as const, relationTo: 'benchmark_targets', localized: false },
       { name: 'related', type: 'relationship' as const, relationTo: 'benchmark_targets', hasMany: true, localized: false },

@@ -200,7 +200,7 @@ export function defineModel<const T extends ModelOptions>(options: Exact<T, Mode
     throw new OperationError('INVALID_MODEL', 'Use a camelCase model name.')
   if (['id', 'admin', 'singleton'].some(key => key in options))
     throw new OperationError('INVALID_MODEL', 'Use name, dashboard and single in model declarations.')
-  checkKeys<ModelOptions>(options, 'model.' + name, { name: true, single: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, rules: true, localization: true, hierarchy: true, orderable: true, path: true, publishing: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+  checkKeys<ModelOptions>(options, 'model.' + name, { name: true, single: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, rules: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
   return {
     ...rest, name: options.name as T['name'], id: options.name as T['name'],
     singleton: (single ?? false) as T extends { single: infer S } ? S : false,

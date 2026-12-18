@@ -8,7 +8,7 @@ import { defineModel, reference } from '../src/models/declarations.js'
 import { withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const articles = defineModel({
-  name: 'articles', publishing: true, localization: 'field', fields: {
+  name: 'articles', lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: {
     author: reference({ to: 'authors' }),
     topics: reference({ to: 'topics', many: true }),
   },

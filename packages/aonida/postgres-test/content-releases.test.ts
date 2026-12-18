@@ -19,7 +19,7 @@ describe('PostgreSQL content releases', () => {
       await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name, status) VALUES (${editorId}, 'Release', 'Editor', 'active')`
 
       let editorCanPublishEnglish = true
-      const runtime = await createAppServices({ models: [{ id: 'categories', publishing: true,
+      const runtime = await createAppServices({ models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true },
         access: { read: ({ user, locale }) => user?.id !== 'english-reader' || locale === 'en',
           publish: ({ user, locale }) => user?.id === editorId && locale === 'en' && editorCanPublishEnglish },
         fields: [

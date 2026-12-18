@@ -470,8 +470,8 @@ export interface BaseModel {
   /** Enables native runtime-managed ordering for this collection. Ordering sources and ranking scopes are configured in the Dashboard. */
   readonly orderable?: true
   readonly path?: { readonly mode: 'slug' | 'path' }
-  /** Enables independent working and published states with immutable revision history. */
-  readonly publishing?: boolean
+  /** Configure draft editing and historical snapshots independently. */
+  readonly lifecycle?: import('./lifecycle.js').Lifecycle
   readonly publicationCompleteness?: PublicationCompleteness
   readonly label?: LocalizedDashboardText
   /** Optional editorial labels used by Dashboard. Provide both forms when natural-language actions need a singular name. */

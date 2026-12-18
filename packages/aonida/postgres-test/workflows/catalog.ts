@@ -6,7 +6,7 @@ export const access = { permission: 'documents:read' } as const
 const item = z.object({ title: z.string().min(1) })
 const saved = z.object({ id: z.string(), version: z.number() })
 export const catalog = ['article', 'product'].map(name =>
-  defineModel({ name, localization: 'none', publishing: true, fields: { title: text() } }))
+  defineModel({ name, localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() } }))
 const create = (model: string) => defineOperation({
   name: model + '.draft', access, input: item, output: saved,
   async run({ ctx, input }) {

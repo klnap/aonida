@@ -7,7 +7,7 @@ const model = 'frontpage',
 const frontpage = defineModel({
   name: model,
   single: true,
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   localization: 'field',
   fields: {
     brand: text(),
@@ -245,7 +245,7 @@ test(
         defineModel({
           name: 'branding',
           single: true,
-          publishing: true,
+          lifecycle: { drafts: true, revisions: true },
           fields: { name: text({ required: true }) },
         }),
       ],
@@ -285,7 +285,7 @@ test(
       [
         defineModel({
           name: 'bulletin',
-          publishing: true,
+          lifecycle: { drafts: true, revisions: true },
           localization: 'field',
           fields: { headline: text({ localized: true }) },
         }),

@@ -4,7 +4,7 @@ import type { EmailAdapter } from 'aonida/email'
 const author = defineModel({ name: 'author', localization: 'none', fields: { name: text() } })
 const category = defineModel({ name: 'category', fields: { name: text() } })
 const article = defineModel({
-  name: 'article', localization: 'field', publishing: true,
+  name: 'article', localization: 'field', lifecycle: { drafts: true, revisions: true },
   content: { public: true },
   access: { update: false },
   fields: {

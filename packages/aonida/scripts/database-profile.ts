@@ -31,7 +31,7 @@ const models = [
   {
     id: 'profile_posts',
     localization: 'field' as const,
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     fields: [
       { name: 'title', type: 'text' as const, localized: true },
       { name: 'body', type: 'text' as const, localized: true },

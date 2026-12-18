@@ -93,7 +93,7 @@ test(
 
 const notices = defineModel({
   name: 'notices',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   localization: 'none',
   fields: { title: text(), note: text() },
 })

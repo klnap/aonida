@@ -8,7 +8,7 @@ import { orders } from './orders.module.js'
 const asset = defineModel({ name: 'asset', upload: true, localization: 'none', fields: { alt: text() } })
 const author = defineModel({ name: 'author', localization: 'none', fields: { name: text() } })
 const article = defineModel({
-  name: 'article', publishing: true, localization: 'field', content: { public: true },
+  name: 'article', lifecycle: { drafts: true, revisions: true }, localization: 'field', content: { public: true },
   fields: {
     title: text({ required: true, localized: true, content: { public: true } }),
     author: reference({ to: author.name, localized: false }),

@@ -10,7 +10,7 @@ const models = [
   defineModel({
     name: model,
     localization: 'field',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     content: { public: true },
     fields: {
       title: text({ ...required, content: { public: true } }),

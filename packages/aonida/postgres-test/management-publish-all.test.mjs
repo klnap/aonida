@@ -8,7 +8,7 @@ const models = [
     name: model,
     content: { public: true },
     localization: 'field',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     fields: {
       code: text({ required: true, content: { public: true } }),
       title: text({ localized: true, required: true }),

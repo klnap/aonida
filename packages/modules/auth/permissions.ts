@@ -48,7 +48,7 @@ export class PermissionRegistry {
       addGenerated(entries, modelPermission(model.id, 'create', 'Create'), 'core')
       addGenerated(entries, modelPermission(model.id, 'update', 'Update'), 'core')
       addGenerated(entries, modelPermission(model.id, 'delete', 'Delete'), 'core')
-      if (model.publishing) {
+      if (model.lifecycle?.drafts) {
         addGenerated(entries, modelPermission(model.id, 'publish', 'Publish'), 'core')
         addGenerated(entries, modelPermission(model.id, 'unpublish', 'Unpublish'), 'core')
       }

@@ -73,7 +73,7 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
   test('concurrent writes to one document fail closed and preserve the committed version', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
-      const versionedModels = [{ id: 'versioned_records', publishing: true, localization: 'none' as const,
+      const versionedModels = [{ id: 'versioned_records', lifecycle: { drafts: true, revisions: true }, localization: 'none' as const,
         fields: [{ name: 'title', type: 'text' as const }] }]
       const schema = compilePostgresSchema(compileAppSchema({ models: versionedModels }))
       const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema), pool: { min: 0, max: 2 } })
@@ -184,8 +184,8 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
       const publishingModels = [
-        { id: 'published_targets', publishing: true, localization: 'field' as const, fields: [{ name: 'title', type: 'text' as const, localized: true }] },
-        { id: 'published_sources', publishing: true, localization: 'field' as const, fields: [
+        { id: 'published_targets', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [{ name: 'title', type: 'text' as const, localized: true }] },
+        { id: 'published_sources', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
           { name: 'title', type: 'text' as const, localized: true },
           { name: 'target', type: 'relationship' as const, relationTo: 'published_targets', localized: false },
         ] },

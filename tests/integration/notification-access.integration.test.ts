@@ -17,7 +17,7 @@ test('notification routes apply current document, locale, comment and team grant
     await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('inbox-owner', 'first-administrator')`
     const requestFailures: unknown[] = []
     const runtime = await createAppServices({
-      models: [{ id: 'categories', publishing: true, localization: 'field', fields: [
+      models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: [
         { name: 'identifier', type: 'text', localized: false }, { name: 'name', type: 'text', localized: true },
       ], access: { read: ({ locale }) => locale === 'en' && { identifier: { eq: 'shown' } } } }],
       logger: entry => { if (entry.level === 'error') requestFailures.push(entry) },

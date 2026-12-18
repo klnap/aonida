@@ -8,7 +8,7 @@ const context = {
 const journals = defineModel({
   name: 'journals',
   localization: 'field',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   fields: { series: text(), title: text({ localized: true }), owner: text({ localized: true }) },
   access: {
     revision: ({ user, locale }) =>
@@ -99,7 +99,7 @@ test(
 test('history omits removed and untracked nested values while reporting obsolete fields by stable row identity', () => {
   const reviews = defineModel({
     name: 'reviews',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     localization: 'none',
     fields: {
       info: group({ fields: { label: text(), hidden: text({ trackChanges: false }) } }),

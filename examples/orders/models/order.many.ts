@@ -5,7 +5,7 @@ export const order = defineModel({
   name: 'order',
   label: 'Orders',
   localization: 'none',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   fields: {
     number: text({ required: true, unique: true }),
     state: text({ required: true, defaultValue: 'pending', rules: z.enum(['pending', 'shipped']) }),

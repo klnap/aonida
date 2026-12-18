@@ -4,7 +4,7 @@ export const Settings: Model = {
   id: 'site-settings',
   content: { public: true },
   singleton: true,
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   localization: 'none',
   fields: [
     { name: 'siteName', type: 'text', required: true, content: { public: true } },

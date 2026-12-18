@@ -8,7 +8,7 @@ test('workflow publication rolls back a complete sibling and can be resubmitted 
   const declaration = defineModel({
     name: model,
     localization: 'field',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     fields: { title: text({ localized: true, required: true }) },
   })
   const input = z.object({ id: z.string(), expectedVersion: z.number() })

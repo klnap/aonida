@@ -29,7 +29,7 @@ test('translation authorizes both locale snapshots and reviews selected structur
       },
     }
     const runtime = await createAppServices({
-      models: [{ id: 'categories', publishing: true, localization: 'field', access: {
+      models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true }, localization: 'field', access: {
         read: ({ user, locale }) => Boolean(locale && user?.permissions.includes(`read:${locale}`)) && { identifier: { eq: 'shared' } },
         update: ({ user, locale }) => Boolean(locale && user?.permissions.includes(`write:${locale}`)),
       }, fields: [
@@ -155,7 +155,7 @@ test('translation releases cancellation listeners across failure, timeout and re
       },
     }
     const runtime = await createAppServices({
-      models: [{ id: 'categories', publishing: true, localization: 'field', fields: [
+      models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: [
         { name: 'identifier', type: 'text', localized: false }, { name: 'name', type: 'text', localized: true },
       ] }],
       translation: { timeoutMs: 200 }, providers: { translation: provider }, database: postgres({ url }),

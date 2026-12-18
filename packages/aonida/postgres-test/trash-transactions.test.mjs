@@ -6,7 +6,7 @@ const model = 'memos'
 const memos = defineModel({
   name: model,
   localization: 'none',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   fields: { title: text() },
 })
 function scenario(name, exercise) {

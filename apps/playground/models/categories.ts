@@ -4,7 +4,7 @@ export const Categories = defineModel({
   name: 'categories',
   content: { public: true },
   labels: { singular: 'Category', plural: 'Categories' },
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   localization: 'field',
   hierarchy: true,
   path: { mode: 'path' },

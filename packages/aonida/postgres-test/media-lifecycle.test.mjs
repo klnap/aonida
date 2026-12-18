@@ -1133,7 +1133,7 @@ test('withdrawal retains rich content and media identifiers independently of new
   const story = defineModel({
     name: 'story',
     localization: 'field',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     fields: { cover: mediaField({ localized: false }), body: richText({ localized: true }) },
   })
   return library(async ({ host, upload, media, options }) => {

@@ -3,7 +3,7 @@ import { array, blocks, defineModel, group, identifier, media, number, reference
 export const Products = defineModel({
   name: 'products',
   labels: { singular: 'Product', plural: 'Products' },
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   localization: 'field',
   path: { mode: 'slug' },
   content: { public: true },

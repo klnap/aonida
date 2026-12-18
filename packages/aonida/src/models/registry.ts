@@ -326,7 +326,7 @@ function validateModelShape(model: Model): void {
   }
   if (!Array.isArray(model.fields)) fail('INVALID_MODEL', `Model "${model.id}" must declare a fields array.`)
   if (model.singleton !== undefined && model.singleton !== false && model.singleton !== true) fail('INVALID_MODEL', `Model "${model.id}" has an invalid singleton discriminator.`)
-  if (model.publishing !== undefined && typeof model.publishing !== 'boolean') fail('INVALID_MODEL', `Model "${model.id}" publishing must be a boolean.`)
+  if ('publishing' in model) fail('INVALID_MODEL', 'Use lifecycle.drafts and lifecycle.revisions.')
   if (model.content !== undefined && (!isObject(model.content) || typeof model.content.public !== 'boolean' || Object.keys(model.content).some(key => key !== 'public'))) {
     fail('INVALID_MODEL', `Model "${model.id}" content access must contain only a public boolean.`)
   }
@@ -339,7 +339,7 @@ function validateModelShape(model: Model): void {
   if (model.orderable && (model.singleton || ('upload' in model && model.upload))) fail('INVALID_MODEL', `Ordering can only be enabled on an ordinary collection, not "${model.id}".`)
   if (model.path?.mode === 'path' && !model.hierarchy) fail('INVALID_MODEL', `Path mode "path" requires hierarchy on "${model.id}".`)
   if (model.singleton && 'upload' in model && model.upload) fail('INVALID_MODEL', `Singleton "${model.id}" cannot enable uploads.`)
-  if ('upload' in model && model.upload && model.publishing) fail('INVALID_MODEL', `Upload collection "${model.id}" cannot enable publishing until media file reference lifecycle is supported.`)
+  if ('upload' in model && model.upload && (model.lifecycle?.drafts || model.lifecycle?.revisions)) fail('INVALID_MODEL', `Upload collection "${model.id}" cannot enable publishing until media file reference lifecycle is supported.`)
   if ('upload' in model && model.upload && (model.localization ?? 'document') !== 'none') fail('INVALID_MODEL', `Upload collection "${model.id}" currently requires localization: "none".`)
 }
 

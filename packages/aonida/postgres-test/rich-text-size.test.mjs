@@ -8,7 +8,7 @@ const models = [
   defineModel({
     name: model,
     localization: 'none',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     fields: { body: richText() },
   }),
 ]

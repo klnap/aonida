@@ -72,7 +72,7 @@ export default defineConfig({
         author: ref('author'),
         categories: ref('category', true),
       },
-      { localization: 'field', publishing: true },
+      { localization: 'field', lifecycle: { drafts: true, revisions: true } },
     ),
   ],
   modules: [

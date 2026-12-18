@@ -12,7 +12,7 @@ import { customScenario } from './testing/management.mjs'
 const model = 'briefs'
 const briefs = defineModel({
   name: model,
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   localization: 'none',
   fields: {
     info: group({ fields: { lead: userReference() } }),

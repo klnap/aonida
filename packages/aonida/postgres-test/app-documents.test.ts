@@ -17,8 +17,8 @@ test('App document calls share a verified session and roll back with their opera
     await migrate({ url, folder: playgroundMigrations })
     const models = [
       defineModel({ name: 'productVariant', localization: 'none', fields: { title: text() } }),
-      defineModel({ name: 'bulletin', localization: 'field', publishing: true, fields: { title: text({ localized: true }) } }),
-      defineModel({ name: 'notice', localization: 'none', publishing: true, fields: { title: text() } }),
+      defineModel({ name: 'bulletin', localization: 'field', lifecycle: { drafts: true, revisions: true }, fields: { title: text({ localized: true }) } }),
+      defineModel({ name: 'notice', localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() } }),
       defineModel({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } }),
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
