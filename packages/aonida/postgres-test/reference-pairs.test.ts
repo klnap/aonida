@@ -60,6 +60,16 @@ test('reconciles references into one pair and preserves filtered, ordered reads 
         throw new Error('roll back')
       })).rejects.toThrow('roll back')
       expect(await current()).toMatchObject(data)
+      const reviewers = async () => [...await sql`SELECT target_id, xmin::text AS written FROM pair_post_pair_author
+        WHERE field = 'reviewers' AND source_id = ${saved.id} ORDER BY position`]
+      const original = await reviewers()
+      await app.api.update({ model: post.name, id: saved.id, data: { reviewers: data.reviewers } })
+      expect(await reviewers()).toEqual(original)
+      await app.api.update({ model: post.name, id: saved.id, data: { reviewers: [first.id, second.id] } })
+      expect((await reviewers()).map(row => row.target_id)).toEqual([first.id, second.id])
+      const swapped = await reviewers()
+      await app.api.update({ model: post.name, id: saved.id, data: { reviewers: [first.id] } })
+      expect(await reviewers()).toEqual(swapped.slice(0, 1))
       const created = await app.api.create({ model: post.name, data })
       await app.api.update({ model: post.name, id: created.id, data: { writer: first.id, reviewers: [first.id] } })
       expect((await app.api.find({ model: post.name, where: { writer: { eq: first.id } } })).docs).toMatchObject([{ id: created.id, reviewers: [first.id] }])

@@ -820,11 +820,22 @@ async function writeRelations(domains: DocumentDomains, executor: Executor, mode
       await domains.lockAssignments(executor, relation.targetModel)
     }
     const table = sql.identifier(relation.name)
-    await executor.execute(sql`DELETE FROM ${table} WHERE ${sql.identifier('source_id')} = ${sourceId}`)
-    if (ids.length) {
+    // Keep identical positions. Delete moved targets before inserting their new
+    // positions so swaps satisfy both uniqueness constraints at every statement.
+    const targets = JSON.stringify(ids)
+    // The CTE and count see the same pre-delete snapshot. Count only survivors
+    // to avoid issuing an empty INSERT (including statement-level triggers).
+    const retained = firstRow(await executor.execute(sql`WITH removed AS (
+        DELETE FROM ${table} WHERE source_id = ${sourceId}
+          AND target_id IS DISTINCT FROM (${targets}::jsonb ->> position)
+      ) SELECT count(*)::int AS kept FROM ${table} WHERE source_id = ${sourceId}
+        AND target_id = (${targets}::jsonb ->> position)`))
+    if (ids.length && Number(retained?.kept) !== ids.length) {
       await executor.execute(sql`INSERT INTO ${table} (source_id, target_id, position)
         SELECT ${sourceId}, target.id, target.ordinal - 1
-        FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) WITH ORDINALITY AS target(id, ordinal)`)
+        FROM jsonb_array_elements_text(${targets}::jsonb) WITH ORDINALITY AS target(id, ordinal)
+        WHERE NOT EXISTS (SELECT 1 FROM ${table} retained
+          WHERE retained.source_id = ${sourceId} AND retained.position = target.ordinal - 1)`)
     }
     if (relation.field.assignment === 'non-overlapping') {
       const stage = model.model.publishing ? 'published' : 'draft'

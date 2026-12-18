@@ -27,6 +27,11 @@ const emit = (event: string, data: unknown) => console.log(JSON.stringify({ even
 // The large fixture models physical payloads, not operation logs or API write throughput.
 const storageOnly = process.env.PROFILE === 'storage'
 const models = [
+  ...(process.env.PROFILE === 'links' ? [{
+    id: 'profile_orders', localization: 'none' as const,
+    fields: [{ name: 'title', type: 'text' as const },
+      { name: 'participants', type: 'relationship' as const, relationTo: 'profile_people', hasMany: true }],
+  }] : []),
   {
     id: 'profile_people',
     localization: 'none' as const,
@@ -209,6 +214,30 @@ await withDatabase(async (url, sql) => {
           await sql`SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),${start}::pg_lsn) bytes`
         )[0]!.bytes,
       })
+    }
+    if (process.env.PROFILE === 'links') {
+      assert(fanout >= 3)
+      const model = 'profile_orders'
+      const doc = await app.api.create({ model, data: { title: 'Order', participants: people } })
+      const links = async () => sql`SELECT target_id, xmin::text AS written FROM profile_orders_profile_people
+        WHERE field='participants' AND source_id=${doc.id} ORDER BY position`
+      for (const change of ['stable', 'swap', 'reverse']) {
+        const original = await links()
+        let participants = people
+        await observe(change, saves, async i => {
+          participants = change === 'stable' || i % 2 ? people : change === 'swap'
+            ? [people[1]!, people[0]!, ...people.slice(2)] : [...people].reverse()
+          const saved = await app.api.update({ model, id: doc.id, data: { title: change + i, participants } })
+          assert.deepEqual(saved.participants, participants)
+        })
+        const rows = await links()
+        assert.deepEqual(rows.map(row => row.target_id), participants)
+        emit(change + '-retained', rows.filter((row, i) => row.written === original[i]?.written).length)
+      }
+      emit('writes', await sql`SELECT left(query,140) statement,calls,rows,wal_bytes,total_exec_time FROM pg_stat_statements
+        WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) AND query ILIKE '%participants%'
+        ORDER BY total_exec_time DESC LIMIT 10`)
+      return
     }
     if (process.env.PROFILE === 'lifecycle') {
       // Use only public writes so both storage layouts receive the same operations.
