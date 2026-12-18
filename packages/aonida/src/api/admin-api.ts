@@ -145,21 +145,33 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const actor = currentActor()
     const restricted = actor && actor.type !== 'user' && compiled
       ? managementPolicy.restrictedRecordCapabilities(actor, compiled, locale) : undefined
+    const grants = actor?.type === 'user' && !actor.superAdmin && compiled
+      ? roleFieldScope(compiled, runtime.schema.models, actor.permissions) : undefined
     const can = async (operation: 'update' | 'delete' | 'restore' | 'publish' | 'unpublish'): Promise<boolean> => {
       if (trashed && operation !== 'restore') return false
       if ((operation === 'publish' || operation === 'unpublish') && !compiled?.publishing) return false
       if (restricted && !restricted[operation]) return false
-      if (actor?.type === 'user' && !actor.superAdmin && compiled) {
-        const grants = roleFieldScope(compiled, runtime.schema.models, actor.permissions)
+      if (grants && compiled) {
         const resource = 'model.' + permissionSegment(model)
-        const action = operation === 'restore' ? 'update' : operation
-        if (!grants.includes(resource + ':' + action)) return false
-        if (operation === 'publish' || operation === 'unpublish') {
-          if (!grants.includes('publication:' + operation)) return false
+        if (operation === 'update') {
+          if (compiled.upload ? !grants.includes('media:write') || !grants.includes(resource + ':update')
+            : !grants.includes('documents:write') && !grants.includes(resource + ':update')) return false
+          // Groups support partial patches. Arrays and blocks replace their full contents.
+          const editable = (field: CompiledField, parent = ''): boolean => {
+            const path = parent ? parent + '.' + field.name : field.name
+            if (field.type === 'group') return roleReadPermission(model, path, grants) &&
+              grants.includes(fieldPermissionId(model, path, 'write')) && Boolean(field.fields?.some(child => editable(child, path)))
+            return roleHasEveryFieldGrant(model, [field], grants, 'read', parent) &&
+              roleHasEveryFieldGrant(model, [field], grants, 'write', parent)
+          }
+          if (!compiled.fields.some(field => editable(field))) return false
+        } else {
+          const action = operation === 'restore' ? 'update' : operation
+          const permission = operation === 'delete' || operation === 'restore' ? 'trash:write' : 'publication:' + operation
+          if (!grants.includes(resource + ':' + action) || !grants.includes(permission)) return false
+          if (!roleHasEveryFieldGrant(model, compiled.fields, grants, 'read') ||
+              operation !== 'unpublish' && !roleHasEveryFieldGrant(model, compiled.fields, grants, 'write')) return false
         }
-        if (operation !== 'update' && (!roleHasEveryFieldGrant(model, compiled.fields, grants, 'read') ||
-            !roleHasEveryFieldGrant(model, compiled.fields, grants, 'write'))) return false
-        if (operation === 'update' && !compiled.fields.some(field => roleHasEveryFieldGrant(model, [field], grants, 'write'))) return false
       }
       if (compiled?.access?.[operation] === undefined) return true
       try {
