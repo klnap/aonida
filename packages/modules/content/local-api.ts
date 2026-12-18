@@ -1084,7 +1084,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const locale = await resolveLocale(model, input.locale, connection)
     const version = await lockVersion(connection, model.id, input.id, input.expectedVersion)
     const current: StoredDocumentResult | null = locale
-      ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
+      ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'draft' })
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!current || (locale && !current.localeDocument)) throw new OperationError('OPERATION_NOT_FOUND', `Working document "${input.id}" does not exist.`)
     const published: StoredDocumentResult | null = locale
@@ -1098,7 +1098,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (locale && Object.keys(split.locale).length) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument!.id, locale, data: split.locale })
     await hierarchyFor(model, connection)?.discardDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    const reread: StoredDocumentResult | null = locale ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale }) : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
+    const reread: StoredDocumentResult | null = locale ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
+      ...(!input.includeShared ? { stage: 'draft' as const } : {}) }) : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!reread) throw new OperationError('DATABASE_OPERATION_ERROR', 'Discarded draft could not be read back.')
     const remaining = contentData(model, composeDocument(model, reread))
     const status = sameJson(remaining, contentData(model, composeDocument(model, published))) ? 'historical' : 'draft'
@@ -1117,13 +1118,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!revision) throw new OperationError('REVISION_NOT_FOUND', `Revision "${input.revisionId}" does not belong to "${input.model}/${input.id}".`)
     if (revision.locale && revision.locale !== locale) throw new OperationError('INVALID_REVISION', `Revision "${revision.id}" belongs to locale "${revision.locale}", not "${locale}".`, { errorReason: 'revisionLocaleMismatch' })
     const isLocale = model.localization !== 'none' && Boolean(locale)
-    const parent = await connection.getDocument({ model: model.id, id: input.id })
-    if (!parent) throw new OperationError('OPERATION_NOT_FOUND', `Document "${input.id}" does not exist.`)
-    const currentLocale = isLocale && locale ? (await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale }))?.localeDocument : undefined
-    if (isLocale && !currentLocale) throw new OperationError('OPERATION_NOT_FOUND', `Locale "${locale}" does not exist for document "${input.id}".`)
-    const currentRecord = contentData(model, currentLocale
-      ? composeDocument(model, { document: parent, localeDocument: currentLocale })
-      : composeDocument(model, { document: parent }))
+    const current: StoredDocumentResult | null = locale
+      ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'draft' })
+      : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
+    if (!current || (locale && !current.localeDocument)) throw new OperationError('OPERATION_NOT_FOUND', 'The selected working document does not exist.')
+    const currentLocale = current.localeDocument
+    const currentRecord = contentData(model, composeDocument(model, current))
     requireRecordAccess(model, 'restore', input.context, currentRecord, undefined, locale)
     // A snapshot predating a field leaves that current value intact. An explicitly
     // stored null or empty list in the snapshot still replaces the current value.
@@ -1142,7 +1142,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (isLocale && currentLocale && locale) await connection.updateLocalizedDocument({ model: model.id, id: currentLocale.id, locale, data: restoredSplit.locale })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
     const reread = isLocale && locale
-      ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
+      ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
+        ...(!input.includeShared ? { stage: 'draft' as const } : {}) })
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!reread) throw new OperationError('DATABASE_OPERATION_ERROR', 'Restored draft could not be read back.')
     await recordRevision(connection, model.id, input.id, locale, 'restoreRevision', nextVersion, contentData(model, composeDocument(model, reread)), input.context?.operationId)
