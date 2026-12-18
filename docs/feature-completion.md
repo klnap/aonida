@@ -6,6 +6,10 @@
 
 ## Stage 15.3.2 · Behavioral test expansion · partial
 
+Critical contracts at `dde9d68` passed 1,051 offline and 1,529 integrated source tests. Global lines reached 55.86%, behavioral 55.87%, the critical path proxy 91.03% (8,848/9,720) and Dashboard logic 80.28%. Core including unclassified code remains open at 75.35% (16,994/22,553). Prioritize Local API publication and integrity paths. CLI subprocesses and browser runs remain separate.
+
+Corrections cover stale authorization and profile drafts, invitation state, key grants, canceled reads, diagnostics, media teardown and spreadsheet validation. Two further profile tests at `ecb8733` brought changed executable coverage to 57/57 in a separate 1,063-test run. Stryker killed 23 schema policy and 66 transfer mutants. Six equivalent transfer guards for exact numbers return the same string before or after falling through. Independent technical review found no blockers. DOM tests do not verify native codecs.
+
 [Coverage, regressions and gaps](architecture/stage-15-3-2/README.md) · [Domain counts](architecture/stage-15-3-2/coverage.tsv)
 
 PR #16 raised global lines from 33.63% to 40.04% and behavioral lines from 33.65% to 40.06%, fixing publication conflicts and workflow retries. The [continuation](architecture/stage-15-3-2/coverage-continuation.tsv) reached 44.59% global and 44.61% behavioral with 897 tests and 19/19 changed executable lines hit. It corrected stale query results, media error handling, redirect version checks and localized imports. Critical and core targets remain open. The freeze, disabled production Remote MCP, public release block and all twelve outstanding decisions continue.
