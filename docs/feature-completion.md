@@ -1,5 +1,24 @@
 # Feature Completion Ledger
 
+## Stage 15.3.4.1 · Content storage (in progress)
+
+The Local API records a complete revision per affected translation. Active drafts retain the original publication version through saves. Partial unique indexes reject duplicate active drafts, including non-localized drafts. Publication checks the locked base, draft and current content. A conflicting shared edit aborts the transaction. Unpublishing records the withdrawn values and preserves newer edits. [Revision history](aonida/authorization-publication.md#revision-history) describes the breaking contract.
+
+The physical cutover remains open. Published document and locale tables still exist, and working reads still depend on relational draft values. The following measurements apply to the intermediate implementation at `3783ec8`. They cannot establish final acceptance.
+
+The PostgreSQL 18.7 lifecycle profile used 50 documents, three configured languages with partial translations, ten links and ten control saves. The baseline used the same parameters. Latency is in milliseconds. WAL and statement counts cover 50 operations per row, except lists with 20 operations.
+
+| Operation | Baseline p50 / p95 | Intermediate p50 / p95 | SQL calls before / after | WAL bytes before / after |
+| --- | --- | --- | --- | --- |
+| Publish | 37.72 / 76.03 | 38.09 / 63.48 | 3300 / 3400 | 2078224 / 2030672 |
+| Draft write | 23.61 / 29.98 | 26.41 / 42.56 | 2150 / 2150 | 417184 / 451936 |
+| Draft read | 6.79 / 7.88 | 8.09 / 11.84 | 600 / 600 | 0 / 0 |
+| Draft list | 13.59 / 17.07 | 16.92 / 22.64 | 260 / 260 | 0 / 0 |
+| Published read | 2.90 / 3.35 | 2.74 / 4.64 | 200 / 200 | 0 / 0 |
+| Published list | 5.96 / 8.25 | 5.21 / 6.45 | 100 / 100 | 0 / 0 |
+
+Database size grew from 19,227,151 to 19,464,719 bytes. Revision storage including indexes grew from 1,105,920 to 1,351,680 bytes. Snapshot count fell from 307 to 205 while payload grew from 773,756 to 828,874 bytes. A history lookup scanned the small revision table and sorted three rows in 0.037 ms. The ordered published references used a bitmap index scan and sorted ten rows in 0.051 ms. The publication race yielded one success and one reference lock conflict. The generated fixture had an empty second schema diff.
+
 ## Stage 15.3.4 · PostgreSQL write and storage qualification
 
 **Verified locally on PostgreSQL 18.7.** Content now inserts an ordered relationship list with one parameterized statement. The reverse projection removes stale keys and updates changed metadata within one statement. The source and target locks, assignment validation, schema, public APIs and applied migrations are unchanged. Reindexing still explicitly rebuilds the projection. A list replacement still deletes the old links. An unchanged projection can still acquire row locks.
