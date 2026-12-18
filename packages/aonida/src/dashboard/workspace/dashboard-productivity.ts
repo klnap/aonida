@@ -251,7 +251,7 @@ export function useDashboardProductivity(options: {
           void client.resolveSearchReferences({ ids: [{ model: item.model, id: item.id!, ...(item.locale ? { locale: item.locale } : {}) }], stage, allLocales, ...(locale ? { locale } : {}) }, request.signal)
             .then(response => {
               if (request.signal.aborted) return
-              opening.current = undefined
+              opening.current = null
               const current = response.references[0]
               if (current?.available && (model.singleton || current.title) && current.id === item.id && current.model === item.model && current.stage === stage) {
                 if (model.upload) openMedia({ model: current.model, id: current.id })
