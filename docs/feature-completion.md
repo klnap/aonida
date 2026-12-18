@@ -1,8 +1,16 @@
 # Feature Completion Ledger
 
+## Stage 15.3.5 · Content lifecycle and retention (blocked)
+
+Start after Stage 15.3.4.1 has passed qualification and integrated into main. Independent draft and history configuration, autosave controls, retention limits and the four-configuration storage campaign remain outstanding.
+
 ## Stage 15.3.4.1 · Content storage (in progress)
 
 The Local API records a complete revision per affected translation. Active drafts retain the original publication version through saves. Partial unique indexes reject duplicate active drafts, including non-localized drafts. Publication checks the locked base, draft and current content. A conflicting shared edit aborts the transaction. Unpublishing records the withdrawn values and preserves newer edits. [Revision history](aonida/authorization-publication.md#revision-history) describes the breaking contract.
+
+Localized draft reads now resolve pending shared edits before record filtering and pagination. A later autosave in English preserves an English shared edit after a conflicting Polish publication. Public reads continue to return the Polish publication's shared value. An authorized English preview returns the pending English edit. Explicit shared publication still detects the conflict.
+
+Repeating the 50-document profile at `3b50c93` gave 5.36 / 6.87 ms for draft reads and 12.72 / 16.56 ms for draft lists (p50 / p95). Statement counts remained 600 for 50 reads and 260 for 20 lists. Total database size was unchanged from `3783ec8`. Single-run timings vary and do not establish a speedup.
 
 The physical cutover remains open. Published document and locale tables still exist, and working reads still depend on relational draft values. The following measurements apply to the intermediate implementation at `3783ec8`. They cannot establish final acceptance.
 
