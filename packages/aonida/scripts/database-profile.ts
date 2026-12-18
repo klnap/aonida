@@ -171,6 +171,12 @@ await withDatabase(async (url, sql) => {
         pg_total_relation_size('profile_posts_revisions') bytes,pg_current_wal_insert_lsn() lsn FROM profile_posts_revisions`,
         )
     })
+    assert.equal((await app.api.findById({ ...key, stage: 'published' }))?.body, 'Intro')
+    assert.equal((await app.api.findById({ ...key, stage: 'draft' }))?.body, body + (saves - 1))
+    if (locales > 1) {
+      assert.equal((await app.api.findById({ ...key, locale: 'pl' }))?.title, 'Profil')
+      assert.equal(await app.api.findById({ ...key, locale: 'pl', stage: 'published' }), null)
+    }
     await sql`INSERT INTO aonida_localization.cms_content_locales(code,label,direction)
       VALUES ('de','Deutsch','ltr'),('fr','Français','ltr'),('es','Español','ltr') ON CONFLICT DO NOTHING`
     if (!storageOnly) await sql`CREATE EXTENSION IF NOT EXISTS pg_stat_statements`
