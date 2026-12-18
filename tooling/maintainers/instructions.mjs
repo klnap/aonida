@@ -39,8 +39,15 @@ export function repositoryInstructions(fallback = []) {
   const selected = checkChains(files, fallback)
   if (selected.get('.')?.file !== 'AGENTS.md') throw Error('Root guidance missing or shadowed')
   const root = files.get('AGENTS.md')
-  for (const name of ['framework', 'interfaces', 'dashboard']) {
-    const path = 'docs/maintainer-' + name + '.md'
+  if (Buffer.byteLength(root) > 4096) throw Error('Root AGENTS.md exceeds 4096 bytes')
+  for (const path of [
+    'docs/maintainer-framework.md',
+    'docs/maintainer-interfaces.md',
+    'docs/maintainer-dashboard.md',
+    'docs/maintenance.md',
+    'docs/quality-gates.md',
+    'SECURITY.md',
+  ]) {
     if (!root.includes('](' + path + ')')) throw Error('Missing root navigation to ' + path)
     files.set(path, readFileSync(path, 'utf8'))
   }
