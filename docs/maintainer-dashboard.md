@@ -84,3 +84,8 @@
 - Keep saved queries and groups as operational developer resources. Save explicitly with version checks. Never use presets as production application dependencies.
 - Keep bounded recoverable source and layout in installation, actor and tab scoped local recovery. Closing retains working context. Restoring local work never implicitly saves a preset or runs a query.
 - Keep completed responses, execution metadata and result inspection state bounded and in memory. Apply authorization before restoration and clear results when identity or known visibility changes. Keep Preview credentials out of source, variables and recovery.
+
+## Source boundaries
+
+- App and built-in server modules share a TypeScript emit tree, with source dependency direction enforced by Dependency Cruiser.
+- The Dashboard foundation lives in `packages/aonida/src/dashboard/` and is exposed through `aonida/dashboard`. Domain views live with their modules. Browser code uses browser-safe contracts and must not import server app implementations, PostgreSQL, or concrete providers. App services and providers must not import the Dashboard foundation. Keep browser-safe definitions with app contracts and public rendering components with their owning modules.

@@ -36,3 +36,21 @@
 - The Rich Text model owns heading anchor identity. Keep anchors separate from internal node IDs, preserve valid surviving anchors, and reserve existing IDs before assigning readable unique anchors within each Rich Text value.
 - Derive the TOC from the selected Rich Text. Never store it separately. The explicit field selection `{ toc: true }` extends the standard Rich Text response and uses the same content, visibility, locale, and publication perspective.
 - Use `data` for public rendering components. Render authoritative heading anchors and let the consumer supply an optional stable `idPrefix` for each instance. Use semantic fragment links so the basic TOC works without client JavaScript.
+
+## Declarations and compatibility
+
+Use explicit `defineConfig`, `defineModel`, `defineModule`, `defineOperation`, `defineEvent`, `defineJob`, `defineWorkflow`, optional `defineStep` and custom-type `defineField` registrations. Use singular camelCase names, keyed fields, `single: true`, `dashboard`, `modules.required`, `modules.optional`, `media()` and `reference({ to, many })`. Use kebab-case filenames ending in .many.ts, .single.ts, .module.ts, .operation.ts, .event.ts or .job.ts. File paths never trigger registration.
+
+Use `name` for declarations, `id` for instances and `label` for presentation. Use dotted camelCase for Operations, Events and Jobs. Operations and Jobs use `run({ input, app, ctx })` with separate execution guarantees. Declare Event contracts with `schema` in `events` and register listeners receiving `payload` in `subscriptions`. Use `setup` for module lifecycle. Registration never grants access. Keep raw Storage isolated from managed Media. Use `model` for Local API and SDK requests, and regenerate client types after changing exposed fields.
+
+Preserve installed model IDs, full TypeIDs, legacy links and migration history. Require explicit reconciliation before moving references into source-owned pair tables and Media usages into media_reference. Review generated reference migrations on disposable copies. Verify a second diff, source and target integrity, revision retention and search triggers on backing records. The reverse index is derived. Keep disabled owners' Media references intact. Run the independent Orders example from a [packed external project](../examples/orders/README.md). Use disposable databases for migration experiments.
+
+
+## Transaction scope
+
+- Transaction callbacks admit work synchronously through their transaction handle. Before/after lifecycle hooks execute within the operation transaction; external cleanup and public-change delivery occur after commit. During closing, nested work is admitted only from a still-active admitted operation scope. Before commit, the app settles all admitted work; any admitted failure makes the transaction rollback-only even if the callback caught it. A transaction handle rejects use after its scope closes. One PostgreSQL transaction uses one connection, so concurrent calls do not imply parallel database execution. Detached work must be scheduled through Jobs or Events with a fresh authorized execution.
+- Keep Context and identity bound to one authorized execution. Never use a caller-built authorization object, worker identity, or audit reason as system authority. Verify changed lifecycle, authorization, and transaction guarantees with existing suites and isolated direct diagnostics.
+
+## Durable execution
+
+Read the [workflow contract](aonida/workflows.md). Keep replay deterministic and labels stable. Classify transactional Operations only after checking nested effects and hooks. Preserve Job lease fencing, original grant ceilings and atomic checkpoint writes. Test interruption using the packaged worker against disposable PostgreSQL.
