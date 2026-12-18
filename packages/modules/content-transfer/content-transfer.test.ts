@@ -72,6 +72,23 @@ describe('content transfer formats', () => {
     await expect(transfer.inspect({ bytes, filename: 'independent.xlsx', worksheet: 'Calc' })).rejects.toThrow('Formula cells are unsupported')
   })
 
+  test('XLSX preserves UTC calendar days and rejects numeric cells for exact fields before writes', async () => {
+    const fields = ['date', 'bigInteger', 'number'].map(type => ({ name: type, path: type, type, dataType: type, localized: false }))
+    const captured: unknown[] = []
+    const api = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({
+      create: async ({ data }: { data: unknown }) => { captured.push(data); return { id: 'doc_' + '0'.repeat(26) } },
+    }) }
+    const transfer = createImportExportAPI(api as never, { models: [{ id: 'entry', fields, localization: 'none' }] } as never)
+    const input = { filename: 'data.xlsx', model: 'entry', mode: 'create' as const, authorization: { assertModel() {}, assertDocument() {}, assertFields() {} } }
+    const sheet = async (field: string) => writeXlsx({ sheets: [{ name: 'Data', rows: [[field], [42]] }] })
+    await expect(transfer.importFile({ ...input, bytes: await sheet('bigInteger') })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect(captured).toEqual([])
+    await transfer.importFile({ ...input, bytes: await sheet('number') })
+    const bytes = new Uint8Array(await readFile(new URL('./testing/content-transfer-independent.xlsx', import.meta.url)))
+    await transfer.importFile({ ...input, bytes, worksheet: 'Data', mapping: [{ column: 'date', field: 'date' }] })
+    expect(captured).toEqual([{ number: 42 }, { date: '2024-02-29' }])
+  })
+
   test('rejects malformed CSV quoting and accepts semicolon tables', () => {
     expect(() => parseImportExportCsv('a,b\n"quoted"tail,1')).toThrow('after a closing quote')
     expect(parseImportExportCsv('name;value\n"a;b";0')).toEqual([{ name: 'a;b', value: '0' }])
