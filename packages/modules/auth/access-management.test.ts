@@ -218,3 +218,56 @@ describe('membership command boundaries', () => {
     }
   })
 })
+
+describe('bulk direct role assignment', () => {
+  const ids = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => prefix + i)
+  const input = { actorId: 'owner', userIds: ids('u', 100), addRoleIds: ids('a', 6), removeRoleIds: ids('r', 4) }
+  const service = (changeUserRoleAssignments: AccessControlDatabaseOperations['changeUserRoleAssignments']) =>
+    createAccessManagementAPI({ accessControl: { ...store, changeUserRoleAssignments } } as unknown as DatabaseAdapter, new PermissionRegistry())
+
+  test('the 1000 assignment budget includes removals and permits both directions at their limits', async () => {
+    const received: unknown[] = []
+    const api = service(async command => { received.push(command); return 'updated' })
+    const large = { ...input, userIds: ['u'.repeat(128)], addRoleIds: ids('a', 64), removeRoleIds: ids('r', 64) }
+    for (const command of [input, large, { ...large, addRoleIds: [] }, { ...large, removeRoleIds: [] }]) {
+      await api.changeUserRoleAssignments(command)
+    }
+    expect(received).toEqual([input, large, { ...large, addRoleIds: [] }, { ...large, removeRoleIds: [] }])
+  })
+
+  test('invalid or unauthorized commands never reach the assignment transaction', async () => {
+    let calls = 0
+    const api = service(async () => { calls++; return 'updated' })
+    const small = { ...input, userIds: ['u'], addRoleIds: ['a'], removeRoleIds: ['r'] }
+    for (const patch of [
+      { userIds: [] }, { userIds: ids('u', 101) }, { addRoleIds: [], removeRoleIds: [] },
+      { addRoleIds: ids('a', 65) }, { removeRoleIds: ids('r', 65) }, { removeRoleIds: ['a'] },
+      { ...input, removeRoleIds: ids('r', 5) },
+      ...['userIds', 'addRoleIds', 'removeRoleIds'].flatMap(key =>
+        [null, {}, [''], ['x'.repeat(129)], [12], ['x', 'x']].map(value => ({ [key]: value }))),
+    ]) {
+      await expect(api.changeUserRoleAssignments({ ...small, ...patch })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    }
+    for (const actorId of ['editor', 'inactive', 'missing']) {
+      await expect(api.changeUserRoleAssignments({ ...small, actorId })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    }
+    expect(calls).toBe(0)
+  })
+
+  test('missing identities, protected accounts and transaction conflicts remain distinguishable', async () => {
+    for (const result of ['user-not-found', 'role-not-found', 'protected-super-admin'] as const) {
+      const api = service(async () => result)
+      await expect(api.changeUserRoleAssignments(input)).rejects.toMatchObject({
+        code: result === 'protected-super-admin' ? 'INVALID_OPERATION' : 'OPERATION_NOT_FOUND',
+        message: expect.stringContaining(result === 'user-not-found' ? 'users' : result === 'role-not-found' ? 'roles' : 'Super Admin'),
+      })
+    }
+    for (const code of ['40001', '40P01', '23505']) {
+      const error = Object.assign(new Error('transaction failed'), { code })
+      const api = service(async () => { throw error })
+      const change = api.changeUserRoleAssignments(input)
+      if (code === '23505') await expect(change).rejects.toBe(error)
+      else await expect(change).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    }
+  })
+})
