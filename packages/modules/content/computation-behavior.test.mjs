@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { expect, test } from 'vite-plus/test'
 import {
   validateComputationGraph,
@@ -440,4 +441,60 @@ test('relationship counts reject an empty target field instead of counting recor
   expect(() =>
     prepare([members, count], [{ id: 'people', fields: [field('name', 'string')] }]),
   ).toThrow(/aggregate/i)
+})
+
+test('conditional exact arithmetic compares like BigInt beyond the safe integer range', async () => {
+  const run = prepare([
+    field('amount', 'bigInteger'),
+    field('delta', 'bigInteger'),
+    field('credit', 'boolean'),
+    computed(
+      'increased',
+      'boolean',
+      binary(
+        'greaterThan',
+        {
+          op: 'if',
+          condition: ref('credit'),
+          then: binary('add', ref('amount'), ref('delta')),
+          else: binary('subtract', ref('amount'), ref('delta')),
+        },
+        ref('amount'),
+      ),
+    ),
+  ])
+  await fc.assert(
+    fc.asyncProperty(fc.integer(), fc.integer(), fc.boolean(), async (base, change, credit) => {
+      const amount = BigInt(base) * 10000000000000000n
+      const delta = BigInt(change)
+      const result = await run({ amount: String(amount), delta: String(delta), credit })
+      expect(result.increased).toBe((credit ? amount + delta : amount - delta) > amount)
+    }),
+    { seed: 1532 },
+  )
+})
+
+test('temporal comparisons and extrema order instants across offsets, preserving their representation', async () => {
+  const run = prepare([
+    field('start', 'datetime'),
+    field('end', 'datetime'),
+    field('events', 'primitiveList', { itemType: 'datetime' }),
+    computed('ordered', 'boolean', binary('lessThan', ref('start'), ref('end'))),
+    computed('same', 'boolean', binary('equal', ref('start'), ref('end'))),
+    ...['min', 'max'].map((operation) =>
+      computed(operation, 'datetime', { op: 'aggregate', relation: 'events', operation }),
+    ),
+  ])
+  const start = '2024-01-01T00:01:00+02:00'
+  const end = '2023-12-31T23:59:00Z'
+  expect(await run({ start, end, events: [end, start] })).toMatchObject({
+    ordered: true,
+    same: false,
+    min: start,
+    max: end,
+  })
+  expect(await run({ start, end: '2023-12-31T22:01:00Z', events: [] })).toMatchObject({
+    ordered: false,
+    same: true,
+  })
 })
