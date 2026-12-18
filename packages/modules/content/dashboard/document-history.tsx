@@ -249,7 +249,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
                         await restore(revision, revision.locale, includeShared)
                         await queryClient.invalidateQueries({ queryKey: revisionsKey })
                         setView(undefined)
-                      })}><Icon icon={icons.action.restore} />{t('editor.document.restoreDraft')}{includeShared && ' + ' + t('editor.document.sharedFields')}</Button>)}
+                      })}><Icon icon={icons.action.restore} />{includeShared ? t('editor.document.restoreDraftWithShared') : t('editor.document.restoreDraft')}</Button>)}
                     </div>
                     {selected?.id === revision.id && <div className="grid gap-2 rounded-md bg-ui-bg-subtle p-3">
                       <RevisionSnapshot client={client} model={model} document={document} revision={revision} />
