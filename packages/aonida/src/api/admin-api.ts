@@ -23,7 +23,7 @@ import { authorizeRoleFieldWrite, roleHasEveryFieldGrant } from 'aonida/internal
 import type { RestrictedActor, HumanActor } from 'aonida/internal'
 import { effectiveModelLocales, modelLocalePolicy, publicQuerySchema } from 'aonida/internal'
 import { managementOpenApi } from './management-openapi.js'
-import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
+import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
 import { managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, validateManagementInput } from './management.js'
 import { mediaKinds, mediaSorts } from '@aonida/modules/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/modules/media'
@@ -145,21 +145,33 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const actor = currentActor()
     const restricted = actor && actor.type !== 'user' && compiled
       ? managementPolicy.restrictedRecordCapabilities(actor, compiled, locale) : undefined
+    const grants = actor?.type === 'user' && !actor.superAdmin && compiled
+      ? roleFieldScope(compiled, runtime.schema.models, actor.permissions) : undefined
     const can = async (operation: 'update' | 'delete' | 'restore' | 'publish' | 'unpublish'): Promise<boolean> => {
       if (trashed && operation !== 'restore') return false
       if ((operation === 'publish' || operation === 'unpublish') && !compiled?.publishing) return false
       if (restricted && !restricted[operation]) return false
-      if (actor?.type === 'user' && !actor.superAdmin && compiled) {
-        const grants = roleFieldScope(compiled, runtime.schema.models, actor.permissions)
+      if (grants && compiled) {
         const resource = 'model.' + permissionSegment(model)
-        const action = operation === 'restore' ? 'update' : operation
-        if (!grants.includes(resource + ':' + action)) return false
-        if (operation === 'publish' || operation === 'unpublish') {
-          if (!grants.includes('publication:' + operation)) return false
+        if (operation === 'update') {
+          if (compiled.upload ? !grants.includes('media:write') || !grants.includes(resource + ':update')
+            : !grants.includes('documents:write') && !grants.includes(resource + ':update')) return false
+          // Groups support partial patches. Arrays and blocks replace their full contents.
+          const editable = (field: CompiledField, parent = ''): boolean => {
+            const path = parent ? parent + '.' + field.name : field.name
+            if (field.type === 'group') return roleReadPermission(model, path, grants) &&
+              grants.includes(fieldPermissionId(model, path, 'write')) && Boolean(field.fields?.some(child => editable(child, path)))
+            return roleHasEveryFieldGrant(model, [field], grants, 'read', parent) &&
+              roleHasEveryFieldGrant(model, [field], grants, 'write', parent)
+          }
+          if (!compiled.fields.some(field => editable(field))) return false
+        } else {
+          const action = operation === 'restore' ? 'update' : operation
+          const permission = operation === 'delete' || operation === 'restore' ? 'trash:write' : 'publication:' + operation
+          if (!grants.includes(resource + ':' + action) || !grants.includes(permission)) return false
+          if (!roleHasEveryFieldGrant(model, compiled.fields, grants, 'read') ||
+              operation !== 'unpublish' && !roleHasEveryFieldGrant(model, compiled.fields, grants, 'write')) return false
         }
-        if (operation !== 'update' && (!roleHasEveryFieldGrant(model, compiled.fields, grants, 'read') ||
-            !roleHasEveryFieldGrant(model, compiled.fields, grants, 'write'))) return false
-        if (operation === 'update' && !compiled.fields.some(field => roleHasEveryFieldGrant(model, [field], grants, 'write'))) return false
       }
       if (compiled?.access?.[operation] === undefined) return true
       try {
@@ -174,6 +186,16 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       can('update'), can('delete'), can('restore'), can('publish'), can('unpublish'),
     ])
     return { update, delete: remove, restore, publish, unpublish }
+  }
+  function canonicalCredentialInput(input: ManagementCredentialCreateInput): ManagementCredentialCreateInput {
+    const scope = (value: '*' | readonly string[]) => {
+      if (value === '*') return value
+      const locales = value.map(canonicalLocaleCode)
+      if (new Set(locales).size !== locales.length) throw new OperationError('INVALID_OPERATION', 'Choose each credential locale only once.')
+      return locales
+    }
+    return { ...input, locales: scope(input.locales),
+      ...(input.contentGrants ? { contentGrants: input.contentGrants.map(grant => ({ ...grant, locales: scope(grant.locales) })) } : {}) }
   }
   const validateContentKeyGrants = async (kind: 'secret' | 'publishable', input: { models: '*' | readonly string[]; locales: '*' | readonly string[]; contentGrants?: readonly import('aonida/internal').PublishableModelGrant[]; fieldGrants?: readonly import('aonida/internal').SecretFieldGrant[] }, requireSecretFields = false) => {
     if (kind === 'secret') {
@@ -807,13 +829,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.post('/api/admin/management/v1/credentials', async context => {
     try {
       const issuer = humanIssuer()
-      const input = await managementBody(context.req.raw, 'credentialCreate')
+      const input = canonicalCredentialInput(await managementBody(context.req.raw, 'credentialCreate'))
       if (input.models !== '*') for (const model of input.models) if (!models.has(model)) throw new OperationError('INVALID_OPERATION', `Model "${model}" does not exist.`)
       if (input.permissions.some(permission => !runtime.permissions.has(permission))) throw new OperationError('INVALID_OPERATION', 'permissions contains a capability that is not registered by this project.')
       await validateContentKeyGrants(input.kind ?? 'secret', input, true)
-      const locales = input.locales === '*' ? '*' as const : input.locales.map(code => canonicalLocaleCode(code))
       let created: { id: string; secret: string }
-      try { created = await authentication.createCredential(issuer, { ...input, kind: input.kind ?? 'secret', locales }) }
+      try { created = await authentication.createCredential(issuer, { ...input, kind: input.kind ?? 'secret' }) }
       catch (error) { if (error instanceof RangeError) throw new OperationError('INVALID_OPERATION', error.message); throw error }
       const credential = (await authentication.listCredentials()).find(item => item.id === created.id)
       if (!credential) throw new OperationError('DATABASE_OPERATION_ERROR', 'The credential was created but could not be read back.')
@@ -823,14 +844,13 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.patch('/api/admin/management/v1/credentials/:id', async context => {
     try {
       humanIssuer()
-      const body = await managementBody(context.req.raw, 'credentialUpdate')
+      const body = canonicalCredentialInput(await managementBody(context.req.raw, 'credentialUpdate'))
       if (body.models !== '*') for (const model of body.models) if (!models.has(model)) throw new OperationError('INVALID_OPERATION', `Model "${model}" does not exist.`)
       const current = (await authentication.listCredentials()).find(item => item.id === context.req.param('id'))
       if (!current) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such key.')
       await validateContentKeyGrants(current.kind, body)
-      const locales = body.locales === '*' ? '*' as const : body.locales.map(code => canonicalLocaleCode(code))
       let updated: boolean | 'busy'
-      try { updated = await authentication.updateCredential(context.req.param('id'), { ...body, locales }) }
+      try { updated = await authentication.updateCredential(context.req.param('id'), body) }
       catch (error) { if (error instanceof RangeError) throw new OperationError('INVALID_OPERATION', error.message); throw error }
       if (updated === 'busy') throw new OperationError('CONCURRENCY_CONFLICT', 'This key is being changed by another request. Retry shortly.')
       if (!updated) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such key.')
