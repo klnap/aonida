@@ -318,8 +318,8 @@ await withDatabase(async (url, sql) => {
             md5(concat(i,':',j)),(SELECT string_agg(md5(concat(i,':',j,':',w,':',${seed}::text)),' ' ORDER BY w) FROM generate_series(1,16) w)
             FROM generate_series(${offset + 1}::int,${end}::int) i CROSS JOIN generate_series(1,${locales}::int) j
             WHERE j=1 OR i%j=0`
-          await tx`INSERT INTO profile_posts_profile_people(perspective,field,source_id,position,target_id)
-            SELECT 'profile_posts','author','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),0,${people[0]} FROM generate_series(${offset + 1}::int,${end}::int) i`
+          await tx`INSERT INTO profile_posts_profile_people(status,field,source_id,position,target_id)
+            SELECT 'draft','author','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),0,${people[0]} FROM generate_series(${offset + 1}::int,${end}::int) i`
           await tx`INSERT INTO aonida_content.content_reference_index
             (source_model,source_id,target_model,target_id,path,kind,stage,scope)
             SELECT 'profile_posts','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),'profile_people',${people[0]},'author','relationship','draft','shared'
@@ -331,8 +331,8 @@ await withDatabase(async (url, sql) => {
             SELECT 'translation-'||i||'-1','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),'en',
               md5(concat(i,':1')),(SELECT string_agg(md5(concat(i,':1:',w,':',${seed}::text)),' ' ORDER BY w) FROM generate_series(1,16) w),now()
             FROM generate_series(${offset + 1}::int,${end}::int) i WHERE i%5<3`
-          await tx`INSERT INTO profile_posts_profile_people(perspective,field,source_id,position,target_id)
-            SELECT 'profile_posts_published','author','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),0,${people[0]}
+          await tx`INSERT INTO profile_posts_profile_people(status,field,source_id,position,target_id)
+            SELECT 'published','author','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),0,${people[0]}
             FROM generate_series(${offset + 1}::int,${end}::int) i WHERE i%5<3`
           await tx`INSERT INTO aonida_content.content_reference_index
             (source_model,source_id,target_model,target_id,path,kind,stage,scope)
@@ -364,7 +364,7 @@ await withDatabase(async (url, sql) => {
           await sql`SELECT count(*)::int n FROM profile_posts_profile_people p FULL JOIN
         (SELECT * FROM aonida_content.content_reference_index WHERE source_model='profile_posts') r
         ON p.source_id=r.source_id AND p.target_id=r.target_id AND p.field=r.path
-        AND p.perspective=CASE r.stage WHEN 'draft' THEN 'profile_posts' ELSE 'profile_posts_published' END
+        AND p.status=r.stage
         WHERE p.source_id IS NULL OR r.source_id IS NULL`
         )[0]!.n,
         0,
@@ -378,9 +378,9 @@ await withDatabase(async (url, sql) => {
       for (const [label, statement] of Object.entries({
         view: 'SELECT id,author FROM profile_posts WHERE id=$1',
         direct:
-          "SELECT source_id AS id,target_id AS author FROM profile_posts_profile_people WHERE perspective='profile_posts' AND field='author' AND source_id=$1",
+          "SELECT source_id AS id,target_id AS author FROM profile_posts_profile_people WHERE status='draft' AND field='author' AND source_id=$1",
         incoming:
-          'SELECT source_id FROM profile_posts_profile_people WHERE target_id=$1 ORDER BY perspective,source_id LIMIT 25',
+          'SELECT source_id FROM profile_posts_profile_people WHERE target_id=$1 ORDER BY status,source_id LIMIT 25',
         sorted: 'SELECT id,slug FROM profile_posts WHERE slug >= $1 ORDER BY slug LIMIT 25',
         deep: 'SELECT id FROM profile_posts ORDER BY id OFFSET $1 LIMIT 25',
       })) {

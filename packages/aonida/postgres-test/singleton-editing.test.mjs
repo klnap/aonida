@@ -54,7 +54,7 @@ test(
 test(
   'localized singleton writes cannot smuggle shared fields or change versions on rejection',
   () =>
-    page(async ({ request, dashboard }) => {
+    page(async ({ request, dashboard, services }) => {
       const client = await dashboard()
       const { document } = await client.createSingleton(model, {
         locale: 'en',
@@ -91,6 +91,11 @@ test(
         expectedVersion: latest.version,
         data: { brand: 'Gallery' },
       })
+      const key = { model, id: document.id }
+      const history = await services.api.findRevisions(key)
+      expect(history.docs.every(item => item.locale === 'en')).toBe(true)
+      expect(await services.api.findRevision({ ...key, revisionId: history.docs[0].id }))
+        .toMatchObject({ snapshot: { brand: 'Gallery', headline: 'Tomorrow' } })
       expect((await client.getSingleton(model, 'en')).document).toMatchObject({
         brand: 'Gallery',
         headline: 'Tomorrow',
@@ -142,23 +147,24 @@ test(
       const { workspace } = await client.getSingleton(model, undefined, undefined, 'draft', true)
       expect(workspace.shared).toMatchObject({ brand: 'Museum' })
       expect(workspace.locales.every((item) => item.values === null)).toBe(true)
-      expect(
-        (await services.api.findRevisions({ model, id: identity.id, scope: 'shared' })).docs.map(
-          (r) => r.version,
-        ),
-      ).toEqual([1])
+      expect((await services.api.findRevisions({ model, id: identity.id })).docs).toEqual([])
       const added = await client.createLocale(model, identity.id, {
         expectedVersion: 1,
         locale: 'en',
         data: { headline: 'Opening' },
       })
       expect(added.document).toMatchObject({ brand: 'Museum', headline: 'Opening', version: 2 })
+      const key = { model, id: identity.id }
+      const history = await services.api.findRevisions(key)
+      expect(history.docs).toMatchObject([{ locale: 'en', version: 2 }])
+      expect(await services.api.findRevision({ ...key, revisionId: history.docs[0].id }))
+        .toMatchObject({ snapshot: { brand: 'Museum', headline: 'Opening' } })
     }),
   30000,
 )
 
 test(
-  'a hook failure rolls back the singleton parent, both revision scopes and subsequent edits',
+  'a hook failure rolls back the singleton parent, complete revision snapshots and subsequent edits',
   () =>
     customScenario(
       [frontpage],
@@ -192,7 +198,6 @@ test(
           model,
           id: original.id,
           locale: 'en',
-          scope: 'locale',
         })
         expect(history.docs.map((r) => r.version)).toEqual([2, 1])
       },

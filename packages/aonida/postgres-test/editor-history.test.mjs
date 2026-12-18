@@ -18,22 +18,17 @@ async function history(client) {
   return { id, edit, initial, point: 'revision:' + initial.id }
 }
 test(
-  'revision comparison keeps localized and shared snapshots separate and rejects unrelated points',
+  'revision comparison includes shared and localized fields and rejects unrelated points',
   () =>
-    scenario(async ({ dashboard, request, services }) => {
+    scenario(async ({ dashboard, request }) => {
       const client = await dashboard()
       const { id, edit, initial, point } = await history(client)
       const compare = (left, right, lang = locale) =>
         client.getRevisionComparison(model, id, left, right, lang)
       const result = await compare(point, 'draft')
-      const shared = (await services.api.findRevisions({ model, id, scope: 'shared' })).docs[0]
-      const sharedPoint = 'revision:' + shared.id
-      expect(await compare(sharedPoint, 'draft')).toMatchObject({
-        scope: 'shared',
-        diff: { changedFields: [] },
-      })
-      await expect(compare(sharedPoint, point)).rejects.toMatchObject({ code: 'INVALID_REVISION' })
-      expect(result.scope).toBe('localized')
+      expect(result.scope).toBe('all')
+      expect(result.left.snapshot).toMatchObject({ identifier: 'park', slug: 'park' })
+      expect(result.right.snapshot).toMatchObject({ identifier: 'park', slug: 'park' })
       expect(result.left.snapshot).toMatchObject({ name: 'Park' })
       expect(result.right.snapshot).toMatchObject({ name: 'Reserve' })
       expect(result.diff).toMatchObject({ comparable: true, changedFields: ['name'] })

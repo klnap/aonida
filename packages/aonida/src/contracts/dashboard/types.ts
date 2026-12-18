@@ -339,7 +339,6 @@ export interface DashboardRevision {
   readonly id: string
   readonly model: string
   readonly documentId: string
-  readonly scope: 'document' | 'shared' | 'locale'
   readonly locale?: string
   readonly operation: string
   readonly version: number

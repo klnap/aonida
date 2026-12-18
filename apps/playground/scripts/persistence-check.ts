@@ -178,8 +178,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
         locale: 'pl', select: { specifications: { columns: true } } } as never), 'Content API rejects unsupported nested table projection')
     } finally { await publicRuntime.close() }
     const publishedDraft = await cms.api.findById({ model: 'products', id: tableDocument.id, locale: 'pl' })
-    const sharedHistory = await cms.api.findRevisions({ model: 'products', id: tableDocument.id, scope: 'shared', limit: 10 })
-    const publishedSharedRevision = sharedHistory.docs[0]
+    const tableHistory = await cms.api.findRevisions({ model: 'products', id: tableDocument.id, locale: 'pl', limit: 10 })
+    const publishedRevision = tableHistory.docs[0]
     const nextVersion = await cms.api.update({ model: 'products', id: tableDocument.id, locale: 'pl', expectedVersion: publishedDraft!.version as number,
       data: { specifications: { ...specifications, columns: [...specifications.columns, { id: createTableColumnId(), label: 'Origin', type: 'text' }] } as unknown as JsonValue } })
     const tableActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'products', resourceId: tableDocument.id, limit: 10 })
@@ -188,9 +188,9 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     assert((publishedTable[0]?.specifications as { columns: unknown[] }).columns.length === 8,
       'publishing preserves the published dynamic table representation')
     assert(nextVersion.version === publishedDraft!.version! + 1, 'draft table changes advance the ordinary document lifecycle version')
-    assert(publishedSharedRevision, 'publishing records a shared table revision')
-    const restoredTable = await cms.api.restoreRevision({ model: 'products', id: tableDocument.id, revisionId: publishedSharedRevision.id,
-      includeShared: true, expectedVersion: nextVersion.version! })
+    assert(publishedRevision, 'publishing records a complete table revision')
+    const restoredTable = await cms.api.restoreRevision({ model: 'products', id: tableDocument.id, revisionId: publishedRevision.id,
+      locale: 'pl', includeShared: true, expectedVersion: nextVersion.version! })
     assert((restoredTable.specifications as unknown as { columns: unknown[] }).columns.length === 8,
       'revision restore revalidates and restores the historical dynamic table schema')
     await expectRejected(() => cms.api.update({ model: 'products', id: tableDocument.id, locale: 'pl', expectedVersion: restoredTable.version!,
@@ -241,11 +241,9 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     assert((nestedPublishedRows[0]?.table_group_contents as { rows: unknown[] }).rows.length === 1 &&
       (nestedPublishedRows[0]?.table_rows as unknown[]).length === 1 && (nestedPublishedRows[0]?.table_blocks as unknown[]).length === 1,
       'publication stores nested table containers in their shared and localized JSONB scopes')
-    const nestedLocaleHistory = await cms.api.findRevisions({ model: 'products', id: nestedDocument.id, locale: 'pl', scope: 'locale', limit: 10 })
-    const nestedSharedHistory = await cms.api.findRevisions({ model: 'products', id: nestedDocument.id, scope: 'shared', limit: 10 })
+    const nestedLocaleHistory = await cms.api.findRevisions({ model: 'products', id: nestedDocument.id, locale: 'pl', limit: 10 })
     const nestedLocaleRevision = nestedLocaleHistory.docs[0]
-    const nestedSharedRevision = nestedSharedHistory.docs[0]
-    if (!nestedLocaleRevision || !nestedSharedRevision) throw new Error('Nested table publication did not create scope revisions.')
+    if (!nestedLocaleRevision) throw new Error('Nested table publication did not create a complete revision.')
     const nestedPublicRuntime = await createAppServices({ ...config, database: postgres({ url, maxConnections: 2 }) })
     try {
       const nestedPublic = await nestedPublicRuntime.content.query({ operation: 'findById', model: 'products', id: nestedDocument.id, locale: 'pl', select: {
@@ -267,8 +265,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const currentNested = await cms.api.findById({ model: 'products', id: nestedDocument.id, locale: 'pl' })
     const changedShared = await cms.api.update({ model: 'products', id: nestedDocument.id, locale: 'pl', expectedVersion: currentNested!.version as number,
       data: { tableGroup: { contents: { rows: [{ id: groupTable.contents.rows[0]!.id, cells: { label: 'Changed shared', quantity: 10 } }] } } } as unknown as Record<string, JsonValue> })
-    const restoredShared = await cms.api.restoreRevision({ model: 'products', id: nestedDocument.id, revisionId: nestedSharedRevision.id,
-      includeShared: true, expectedVersion: changedShared.version as number })
+    const restoredShared = await cms.api.restoreRevision({ model: 'products', id: nestedDocument.id, revisionId: nestedLocaleRevision.id,
+      locale: 'pl', includeShared: true, expectedVersion: changedShared.version as number })
     const restoredGroup = restoredShared as unknown as { tableGroup: typeof groupTable }
     assert(restoredGroup.tableGroup.contents.rows[0]?.cells.quantity === 2, 'shared revision restore revalidates nested group table values')
 

@@ -101,6 +101,15 @@ test(
       expect(result.publishedLocales.sort()).toEqual(['en', 'pl'])
       expect(await read('en')).toMatchObject({ code: 'next', title: 'News' })
       expect(await read('pl')).toMatchObject({ code: 'next', title: 'Wieści' })
+      const history = await api.findRevisions({ model, id })
+      for (const [locale, title] of [['en', 'News'], ['pl', 'Wieści']]) {
+        for (const version of [saved.version, result.version]) {
+          const rows = history.docs.filter(item => item.locale === locale && item.version === version)
+          expect(rows).toHaveLength(1)
+          expect(await api.findRevision({ model, id, revisionId: rows[0].id }))
+            .toMatchObject({ snapshot: { code: 'next', title } })
+        }
+      }
     }),
   30000,
 )

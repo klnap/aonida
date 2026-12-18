@@ -38,7 +38,7 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     assert(JSON.stringify(richPublic?.richContent) === JSON.stringify(publishedRich.richContent), 'working Rich Text updates do not alter the published JSONB projection')
     const richActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: richDraft.id, locale: 'pl', changedField: 'richContent', limit: 10 })
     assert(richActivity.totalDocs > 0 && richActivity.docs.some(item => item.changedFields.includes('richContent')), 'Rich Text changes are linked to structured operation activity')
-    const richRevisions = await cms.api.findRevisions({ model: 'articles', id: richDraft.id, locale: 'pl', scope: 'locale', limit: 20 })
+    const richRevisions = await cms.api.findRevisions({ model: 'articles', id: richDraft.id, locale: 'pl', limit: 20 })
     const firstRichRevision = richRevisions.docs.find(item => item.operation === 'create')
     assert(firstRichRevision !== undefined, 'Rich Text create records an immutable revision')
     const firstRichSnapshot = await cms.api.findRevision({ model: 'articles', id: richDraft.id, revisionId: firstRichRevision.id })
@@ -53,17 +53,14 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     await cms.api.delete({ model: 'articles', id: richDraft.id, expectedVersion: requiredVersion(richRestored) })
     const privacyDraft = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: `Privacy ${suffix}`, slug: `privacy-${suffix}`, seo: { metaTitle: `Meta ${suffix}`, canonicalUrl: `PRIVATE-URL-${suffix}` } } })
     const privacyRevisions = await cms.api.findRevisions({ model: 'articles', id: privacyDraft.id, locale: 'pl', limit: 20 })
-    const localizedSnapshot = privacyRevisions.docs.find(item => item.scope === 'locale')
-    const sharedSnapshot = privacyRevisions.docs.find(item => item.scope === 'shared')
-    if (!localizedSnapshot || !sharedSnapshot) throw new Error('Lifecycle verification failed: privacy sample has both localized and shared restore snapshots.')
+    const localizedSnapshot = privacyRevisions.docs.find(item => item.locale === 'pl')
+    if (!localizedSnapshot) throw new Error('Missing complete Polish revision.')
     const localizedHistory = await cms.api.findRevision({ model: 'articles', id: privacyDraft.id, revisionId: localizedSnapshot.id })
-    const sharedHistory = await cms.api.findRevision({ model: 'articles', id: privacyDraft.id, revisionId: sharedSnapshot.id })
-    assert(!Object.hasOwn(localizedHistory?.snapshot ?? {}, 'subtitle') && !Object.hasOwn((sharedHistory?.snapshot?.seo as Record<string, unknown> | undefined) ?? {}, 'canonicalUrl'), 'trackChanges false is redacted in revision details, including nested fields')
+    assert(!Object.hasOwn(localizedHistory?.snapshot ?? {}, 'subtitle') && !Object.hasOwn((localizedHistory?.snapshot?.seo as Record<string, unknown> | undefined) ?? {}, 'canonicalUrl'), 'trackChanges false is redacted in revision details, including nested fields')
     const privacyActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: privacyDraft.id, limit: 10 })
     assert(!JSON.stringify(privacyActivity.docs).includes(`PRIVATE-URL-${suffix}`) && !JSON.stringify(privacyActivity.docs).includes(`Privacy ${suffix} — example module`), 'trackChanges false values do not appear in persisted operation history responses')
     const privacyChanged = await cms.api.update({ model: 'articles', id: privacyDraft.id, locale: 'pl', expectedVersion: requiredVersion(privacyDraft), data: { title: `Changed ${suffix}`, seo: { canonicalUrl: `CHANGED-PRIVATE-${suffix}` } } })
-    const privacySharedRestored = await cms.api.restoreRevision({ model: 'articles', id: privacyDraft.id, locale: 'pl', revisionId: sharedSnapshot.id, expectedVersion: requiredVersion(privacyChanged), includeShared: true })
-    const privacyLocaleRestored = await cms.api.restoreRevision({ model: 'articles', id: privacyDraft.id, locale: 'pl', revisionId: localizedSnapshot.id, expectedVersion: requiredVersion(privacySharedRestored) })
+    const privacyLocaleRestored = await cms.api.restoreRevision({ model: 'articles', id: privacyDraft.id, locale: 'pl', revisionId: localizedSnapshot.id, expectedVersion: requiredVersion(privacyChanged), includeShared: true })
     const restoredPrivacy = await cms.api.findById({ model: 'articles', id: privacyDraft.id, locale: 'pl' })
     assert(restoredPrivacy?.subtitle === `Privacy ${suffix} — example module` && isRecord(restoredPrivacy.seo) && restoredPrivacy.seo.canonicalUrl === `PRIVATE-URL-${suffix}`, 'history redaction does not remove excluded values from internal restore snapshots')
     await cms.api.delete({ model: 'articles', id: privacyDraft.id, expectedVersion: requiredVersion(privacyLocaleRestored) })
@@ -114,12 +111,12 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
 
     const changedAgain = await cms.api.update({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: requiredVersion(withShared), data: { title: `Restore target ${suffix}` } })
     const changedOnceMore = await cms.api.update({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: requiredVersion(changedAgain), data: { title: `Latest draft ${suffix}` } })
-    const history = await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', scope: 'locale', limit: 100 })
+    const history = await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', limit: 100 })
     const restoreTarget = history.docs.find(revision => revision.operation === 'autosave' && revision.version === requiredVersion(changedEn))
     assert(restoreTarget !== undefined, 'revision metadata is pageable and retains autosave operation/version')
     const detail = await cms.api.findRevision({ model: 'articles', id: draft.id, revisionId: restoreTarget!.id })
     assert(detail?.snapshot?.title === `English draft ${suffix}`, 'revision snapshot stores complete locale state')
-    assert((await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', limit: 100 })).docs.some(revision => revision.scope === 'shared'), 'locale history includes shared revisions for the same document')
+    assert(history.docs.every(revision => revision.locale === 'en'), 'locale history contains only the requested translation')
     const restored = await cms.api.restoreRevision({ model: 'articles', id: draft.id, locale: 'en', revisionId: restoreTarget!.id, expectedVersion: requiredVersion(changedOnceMore) })
     assert(restored.title === `English draft ${suffix}`, 'restore updates working state from the selected revision')
     assert((await cms.api.findById({ model: 'articles', id: draft.id, locale: 'en', stage: 'published' }))?.title === `English ${suffix}`, 'restore does not publish the restored revision')
@@ -129,7 +126,7 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     const beforeConcurrent = requiredVersion(discarded)
     const raceDraft = await cms.api.update({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: beforeConcurrent, data: { title: `Publish race ${suffix}` } })
     const raceVersion = requiredVersion(raceDraft)
-    const revisionsBeforeRace = (await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', scope: 'locale', limit: 100 })).totalDocs
+    const revisionsBeforeRace = (await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', limit: 100 })).totalDocs
     const concurrent = await Promise.allSettled([
       cms.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: raceVersion }),
       cms.api.update({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: raceVersion, data: { title: `Concurrent writer ${suffix}` } }),
@@ -137,7 +134,7 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     assert(concurrent.filter(result => result.status === 'fulfilled').length === 1, 'one concurrent writer succeeds')
     const rejected = concurrent.find(result => result.status === 'rejected')
     assert(rejected?.status === 'rejected' && isCode(rejected.reason, 'CONCURRENCY_CONFLICT'), 'stale concurrent writer receives a typed conflict')
-    assert((await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', scope: 'locale', limit: 100 })).totalDocs === revisionsBeforeRace + 1, 'stale concurrent operation creates no phantom revision')
+    assert((await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', limit: 100 })).totalDocs === revisionsBeforeRace + 1, 'stale concurrent operation creates no phantom revision')
 
     const beforeRollback = await cms.api.findById({ model: 'articles', id: draft.id, locale: 'en', stage: 'published' })
     assert(beforeRollback !== null, 'published EN exists before rollback scenario')

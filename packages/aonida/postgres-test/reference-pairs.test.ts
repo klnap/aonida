@@ -139,11 +139,11 @@ test('localized pair rows keep the published target and immutable revision when 
       await app.api.update({ ...request, expectedVersion: await version(), data: { tag: second.id } })
       expect(await app.api.findById(request)).toMatchObject({ tag: second.id })
       expect(await app.api.findById({ ...request, stage: 'published' })).toMatchObject({ tag: first.id })
-      const revisions = await app.api.findRevisions({ ...request, scope: 'locale' })
+      const revisions = await app.api.findRevisions({ ...request })
       const original = revisions.docs.find(item => item.operation === 'create')!
       expect(await app.api.findRevision({ model: request.model, id, revisionId: original.id })).toMatchObject({ snapshot: { tag: first.id } })
-      expect(await sql`SELECT perspective,target_id FROM pair_story_pair_tag ORDER BY perspective`).toEqual([
-        { perspective: 'pair_story_locales', target_id: second.id }, { perspective: 'pair_story_locales_published', target_id: first.id },
+      expect(await sql`SELECT status,target_id FROM pair_story_pair_tag ORDER BY status`).toEqual([
+        { status: 'draft', target_id: second.id }, { status: 'published', target_id: first.id },
       ])
     } finally { await app.close() }
   })

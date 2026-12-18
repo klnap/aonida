@@ -39,7 +39,8 @@ CREATE TABLE "articles_published_related_articles_relations" (
 CREATE TABLE "articles_revisions" (
 	"id" text PRIMARY KEY NOT NULL,
 	"document_id" text NOT NULL,
-	"scope" text NOT NULL,
+	"status" text DEFAULT 'historical' NOT NULL,
+	"base_version" integer,
 	"locale" text,
 	"operation" text NOT NULL,
 	"version" integer NOT NULL,
@@ -70,7 +71,8 @@ CREATE TABLE "categories_locales_published" (
 CREATE TABLE "categories_revisions" (
 	"id" text PRIMARY KEY NOT NULL,
 	"document_id" text NOT NULL,
-	"scope" text NOT NULL,
+	"status" text DEFAULT 'historical' NOT NULL,
+	"base_version" integer,
 	"locale" text,
 	"operation" text NOT NULL,
 	"version" integer NOT NULL,
@@ -93,7 +95,8 @@ CREATE TABLE "settings_published" (
 CREATE TABLE "settings_revisions" (
 	"id" text PRIMARY KEY NOT NULL,
 	"document_id" text NOT NULL,
-	"scope" text NOT NULL,
+	"status" text DEFAULT 'historical' NOT NULL,
+	"base_version" integer,
 	"locale" text,
 	"operation" text NOT NULL,
 	"version" integer NOT NULL,

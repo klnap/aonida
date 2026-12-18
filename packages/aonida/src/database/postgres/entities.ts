@@ -83,7 +83,8 @@ function revisionTable(name: string, documentTable: string, ref: EntityReference
     properties: {
       id: { type: 'string', primary: true, ...common('text', false), fieldName: 'id' },
       document_id: { kind: 'm:1', entity: ref(documentTable), fieldName: 'document_id', columnType: 'text', nullable: false, deleteRule: 'cascade', updateRule: 'no action', foreignKeyName: foreignKeyName(name, 'document_id', documentTable), index: false },
-      scope: { type: 'string', fieldName: 'scope', ...common('text', false) },
+      status: { type: 'string', fieldName: 'status', ...common('text', false), default: 'historical' },
+      base_version: { type: 'number', fieldName: 'base_version', ...common('int', true) },
       locale: { type: 'string', fieldName: 'locale', ...common('text', true) },
       operation: { type: 'string', fieldName: 'operation', ...common('text', false) },
       operation_id: { type: 'string', fieldName: 'operation_id', ...common('text', true) },

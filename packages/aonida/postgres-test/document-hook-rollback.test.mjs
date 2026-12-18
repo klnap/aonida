@@ -34,7 +34,7 @@ test('hook replacements compose before validation and rejected updates preserve 
       const update = (name, metadata) =>
         api.update({ ...key, data: { name }, expectedVersion: live.version, metadata })
       const revisions = async () =>
-        (await api.findRevisions({ ...key, scope: 'locale' })).docs.map((r) => r.id)
+        (await api.findRevisions(key)).docs.map((r) => r.id)
       const original = await revisions()
       await expect(update('Invalid', { invalid: true })).rejects.toMatchObject({
         code: 'INVALID_OPERATION',

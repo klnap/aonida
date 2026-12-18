@@ -216,17 +216,10 @@ test(
         expectedVersion: saved.version,
         data: { price: 31 },
       })
-      const initial = async (scope) =>
-        (
-          await api.findRevisions({
-            ...key,
-            ...(scope === 'locale' ? { locale: 'en' } : {}),
-            scope,
-            includeSummaries: true,
-          })
-        ).docs.find((r) => r.operation === 'create').id
-      const localRevision = await initial('locale')
-      const sharedRevision = await initial('shared')
+      const initial = (await api.findRevisions(en)).docs.find((r) => r.operation === 'create')
+      const localRevision = initial.id
+      expect(await api.findRevision({ ...key, revisionId: localRevision }))
+        .toMatchObject({ snapshot: { stock: 2, price: 7 } })
       const changed = await api.update({
         ...en,
         expectedVersion: pl.version,
@@ -246,14 +239,11 @@ test(
       await expect(api.restoreRevision({ ...restore, locale: 'pl' })).rejects.toMatchObject({
         code: 'INVALID_REVISION',
       })
-      await expect(
-        api.restoreRevision({ ...restore, revisionId: sharedRevision }),
-      ).rejects.toMatchObject({ code: 'INVALID_REVISION' })
       const restored = await api.restoreRevision(restore)
       expect(restored).toMatchObject({ price: 7, stock: 8, costs: { local: 14, shared: 16 } })
       const shared = await api.restoreRevision({
-        ...key,
-        revisionId: sharedRevision,
+        ...en,
+        revisionId: localRevision,
         includeShared: true,
         expectedVersion: restored.version,
       })

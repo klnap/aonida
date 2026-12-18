@@ -19,7 +19,7 @@ export class Migration20261208001841_hierarchy_demo extends Migration {
     this.addSql("create table \"products_published_categories_relations\" (\"source_id\" text not null, \"target_id\" text not null, \"position\" int not null, primary key (\"source_id\", \"target_id\"));")
     this.addSql("create index \"ix_products_published_categories_relations_target\" on \"products_published_categories_relations\" (\"target_id\");")
     this.addSql("alter table \"products_published_categories_relations\" add constraint \"uq_products_published_categories_relations_position\" unique (\"source_id\", \"position\");")
-    this.addSql("create table \"products_revisions\" (\"id\" text not null, \"document_id\" text not null, \"scope\" text not null, \"locale\" text null, \"operation\" text not null, \"operation_id\" text null, \"version\" int not null, \"snapshot\" jsonb not null, \"created_at\" timestamptz not null default now(), primary key (\"id\"));")
+    this.addSql("create table \"products_revisions\" (\"id\" text not null, \"document_id\" text not null, \"status\" text not null default 'historical', \"base_version\" int null, \"locale\" text null, \"operation\" text not null, \"operation_id\" text null, \"version\" int not null, \"snapshot\" jsonb not null, \"created_at\" timestamptz not null default now(), primary key (\"id\"));")
     this.addSql("create index \"ix_products_revisions_document_created\" on \"products_revisions\" (\"document_id\", \"created_at\");")
     this.addSql("create index \"ix_products_revisions_locale\" on \"products_revisions\" (\"locale\") where locale IS NOT NULL;")
     this.addSql("alter table \"categories_locales\" add \"slug\" text null;")

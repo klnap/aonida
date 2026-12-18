@@ -33,7 +33,7 @@ test(
         data: { owner: 'bob', title: 'Restricted' },
       })
       const list = async (locale) =>
-        (await api.findRevisions({ ...key, scope: 'locale', locale, context })).docs[0].id
+        (await api.findRevisions({ ...key, locale, context })).docs[0].id
       const pl = { ...key, revisionId: await list('pl') },
         en = { ...key, revisionId: await list('en') }
       await api.setRevisionCheckpoint({ ...en, context, name: 'Restricted label' })
@@ -50,7 +50,7 @@ test(
         .toMatchObject({ name: 'Restricted label' })
       expect
         .soft(
-          await api.findRevisions({ ...key, scope: 'locale', limit: 1, includeSummaries: true }),
+          await api.findRevisions({ ...key, limit: 1, includeSummaries: true }),
         )
         .toMatchObject({ totalDocs: 1, totalPages: 1, docs: [{ id: pl.revisionId }] })
       const translator = {
@@ -61,15 +61,14 @@ test(
         snapshot: { title: 'Restricted' },
       })
       await expect(api.findRevision({ ...pl, context: translator })).rejects.toMatchObject(denied)
-      const shared = (await api.findRevisions({ ...key, scope: 'shared', context })).docs[0]
       await expect(
-        api.findRevisions({ ...key, locale: 'en', scope: 'shared', context: translator }),
+        api.findRevisions({ ...key, locale: 'pl', context: translator }),
       ).rejects.toMatchObject(denied)
       await expect(
         api.restoreRevision({
           ...key,
           locale: 'en',
-          revisionId: shared.id,
+          revisionId: pl.revisionId,
           includeShared: true,
           expectedVersion: translated.version,
           context: translator,
@@ -78,12 +77,12 @@ test(
       expect((await api.findById({ ...key, locale: 'en' })).version).toBe(translated.version)
       await api.setRevisionCheckpoint({
         ...key,
-        revisionId: shared.id,
+        revisionId: pl.revisionId,
         context,
-        name: 'Shared label',
+        name: 'Polish label',
       })
       await expect(
-        api.findRevision({ ...key, revisionId: shared.id, context: translator }),
+        api.findRevision({ ...key, revisionId: pl.revisionId, context: translator }),
       ).rejects.toMatchObject(denied)
       expect(
         await api.findRevisions({

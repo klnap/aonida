@@ -541,7 +541,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         if (input.locale) await assertLocaleAllowed(domains.localization(transaction), model.model, input.locale)
-        await transaction.execute(sql`INSERT INTO ${sql.identifier(model.revisionTable)} (${sql.identifier('id')}, ${sql.identifier('document_id')}, ${sql.identifier('scope')}, ${sql.identifier('locale')}, ${sql.identifier('operation')}, ${sql.identifier('operation_id')}, ${sql.identifier('version')}, ${sql.identifier('snapshot')}, ${sql.identifier('created_at')}) VALUES (${input.id}, ${input.documentId}, ${input.scope}, ${input.locale ?? null}, ${input.operation}, ${input.operationId ?? null}, ${input.version}, ${JSON.stringify(input.snapshot)}, ${input.createdAt})`)
+        await transaction.execute(sql`INSERT INTO ${sql.identifier(model.revisionTable)} (${sql.identifier('id')}, ${sql.identifier('document_id')}, ${sql.identifier('status')}, ${sql.identifier('locale')}, ${sql.identifier('operation')}, ${sql.identifier('operation_id')}, ${sql.identifier('version')}, ${sql.identifier('snapshot')}, ${sql.identifier('created_at')}) VALUES (${input.id}, ${input.documentId}, 'historical', ${input.locale ?? null}, ${input.operation}, ${input.operationId ?? null}, ${input.version}, ${JSON.stringify(input.snapshot)}, ${input.createdAt})`)
         const transactionMedia = hasUploads ? domains.media(transaction, extractData) : undefined
         await transactionMedia?.insertRevision(input)
       }))
@@ -551,16 +551,15 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         const predicates: SQL[] = [sql`${sql.identifier('document_id')} = ${input.id}`]
+        predicates.push(sql`status = 'historical'`)
         if (input.allowedLocales) predicates.push(input.allowedLocales.length
-          ? sql`(scope = 'shared' OR locale IN (${sql.join(input.allowedLocales.map(code => sql`${code}`), sql`, `)}))`
-          : sql`scope = 'shared'`)
-        if (input.locale !== undefined && input.scope === undefined) predicates.push(sql`(${sql.identifier('locale')} = ${input.locale} OR ${sql.identifier('scope')} = 'shared')`)
-        else if (input.locale !== undefined && input.scope !== 'shared') predicates.push(sql`${sql.identifier('locale')} = ${input.locale}`)
-        if (input.scope !== undefined) predicates.push(sql`${sql.identifier('scope')} = ${input.scope}`)
+          ? sql`locale IN (${sql.join(input.allowedLocales.map(code => sql`${code}`), sql`, `)})`
+          : sql`FALSE`)
+        if (input.locale !== undefined) predicates.push(sql`locale = ${input.locale}`)
         if (input.operationId !== undefined) predicates.push(sql`${sql.identifier('operation_id')} = ${input.operationId}`)
         const where = sql.join(predicates, sql` AND `)
         const count = firstRow(await executor.execute(sql`SELECT count(*)::int AS total FROM ${sql.identifier(model.revisionTable)} WHERE ${where}`))
-        const selection = input.includeSnapshot ? sql`*` : sql`id, document_id, scope, locale, operation, operation_id, version, created_at`
+        const selection = input.includeSnapshot ? sql`*` : sql`id, document_id, locale, operation, operation_id, version, created_at`
         const result = await executor.execute(sql`SELECT ${selection} FROM ${sql.identifier(model.revisionTable)} WHERE ${where} ORDER BY ${sql.identifier('created_at')} DESC, ${sql.identifier('id')} DESC LIMIT ${input.limit} OFFSET ${input.offset}`)
         return { docs: rowsOf(result).map(row => input.includeSnapshot ? revisionRow({ ...row, model: input.model }) : revisionMetadata({ ...row, model: input.model })), totalDocs: Number(count?.total ?? 0) }
       })
@@ -569,7 +568,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       return safeOperation('read revision', async () => {
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
-        const row = firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier(model.revisionTable)} WHERE ${sql.identifier('document_id')} = ${input.id} AND ${sql.identifier('id')} = ${input.revisionId} LIMIT 1`))
+        const row = firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier(model.revisionTable)} WHERE ${sql.identifier('document_id')} = ${input.id} AND ${sql.identifier('id')} = ${input.revisionId} AND status = 'historical' LIMIT 1`))
         return row ? revisionRow({ ...row, model: input.model }) : null
       })
     },
@@ -1300,10 +1299,8 @@ function textArray(values: readonly string[]): SQL {
 }
 
 function revisionMetadata(row: Record<string, unknown>): Omit<import('aonida/database').RevisionRecord, 'snapshot'> {
-  const scope = String(row.scope)
-  if (scope !== 'document' && scope !== 'shared' && scope !== 'locale') throw new OperationError('DATABASE_OPERATION_ERROR', 'Revision has an invalid scope.')
   return {
-    id: String(row.id), model: String(row.model ?? ''), documentId: String(row.document_id), scope,
+    id: String(row.id), model: String(row.model ?? ''), documentId: String(row.document_id),
     ...(typeof row.locale === 'string' ? { locale: row.locale } : {}), operation: String(row.operation), ...(typeof row.operation_id === 'string' ? { operationId: row.operation_id } : {}),
     version: Number(row.version), createdAt: timestampValue(row.created_at),
   }

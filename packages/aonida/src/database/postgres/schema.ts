@@ -15,6 +15,7 @@ export interface PhysicalColumn {
 }
 
 export interface PhysicalTable {
+  readonly status?: 'draft' | 'published'
   readonly name: string
   readonly model: string
   readonly kind: 'document' | 'localized' | 'relation'
@@ -66,8 +67,8 @@ export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
     if (publishedLocaleName) reserveTable(tableNames, publishedLocaleName, `${model.id} published locales`)
     const revisionTable = model.publishing ? physicalIdentifier(`${tableName}_revisions`) : undefined
     if (revisionTable) reserveTable(tableNames, revisionTable, `${model.id} revisions`)
-    const publishedDocument = publishedDocumentName ? makeTable(model, publishedDocumentName, 'document') : undefined
-    const publishedLocalized = publishedLocaleName ? makeTable(model, publishedLocaleName, 'localized') : undefined
+    const publishedDocument = publishedDocumentName ? { ...makeTable(model, publishedDocumentName, 'document'), status: 'published' as const } : undefined
+    const publishedLocalized = publishedLocaleName ? { ...makeTable(model, publishedLocaleName, 'localized'), status: 'published' as const } : undefined
     return { model, document, ...(localized ? { localized } : {}), ...(publishedDocument ? { publishedDocument } : {}), ...(publishedLocalized ? { publishedLocalized } : {}), ...(revisionTable ? { revisionTable } : {}) }
   })
   const models = base.map(entry => {
