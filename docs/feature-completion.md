@@ -1,5 +1,67 @@
 # Feature Completion Ledger
 
+## Stage 15.3.6 · PostgreSQL and query optimization
+
+[Reproduction](quality-gates.md#list-reference-and-pool-qualification) · [Operations](maintainer-framework.md#postgresql-list-and-write-paths)
+
+Baseline `f595356` with measurement code at `0d5ab63`, final implementation `7b892f5`. Local PostgreSQL 18.7, 128 MiB shared buffers, 4 MiB work memory, 100 server connections, durable commits and full-page writes. Seed 1534, English plus half Polish and one-third German coverage, 60% of English published. Synthetic bulk loading uses SQL. Local API samples include hydration, ordered links and lifecycle decoration. A control document is additional. These are warm single-client observations on a shared development host. Times are milliseconds, upper median / nearest-rank p95 of 20 requests, with throughput in requests per second. No p99 estimate from short series.
+
+### 100,000 documents
+
+|25-row request|Before|After|Median change|Throughput before / after|SQL calls per request before / after|
+|---|---:|---:|---:|---:|---:|
+|Draft page 1|128.26 / 141.22|40.14 / 44.42|-68.7%|7.7 / 25.3|9 / 9|
+|Current page 1|80.67 / 91.21|47.34 / 48.17|-41.3%|12.2 / 21.1|5 / 5|
+|Draft page 2|118.89 / 185.28|35.78 / 39.87|-69.9%|7.6 / 27.8|9 / 9|
+|Draft offset 80000|188.02 / 203.88|144.50 / 179.62|-23.1%|5.3 / 6.7|9 / 9|
+|Draft title order|238.28 / 269.51|147.08 / 160.12|-38.3%|4.0 / 6.7|9 / 9|
+|Title or ID filter|573.63 / 632.27|92.89 / 97.42|-83.8%|1.7 / 10.8|9 / 8|
+|Shared slug equality|1205.42 / 1301.93|601.70 / 662.51|-50.1%|0.8 / 1.6|9 / 8|
+
+Separate SQL plans include execution overhead from instrumentation. Shared slug lookup was the slowest. It evaluated the shared draft candidate for 100001 parents twice. A short filtered first page now supplies its own exact cardinality. A global DISTINCT ON experiment reduced probes but wrote 4612 temporary blocks and sorted every active snapshot. It was removed. Shared filtering still scales with candidate count.
+
+The next most expensive case was a localized OR condition returning two rows. The old row plan probed translations and draft indexes for 100001 parents. One narrow window count before pagination reduced combined count and row buffer accesses from 754428 to 12836. Title sorting now resolves shared revisions only for the selected IDs. Its row plan fell from 25317 to 13343 buffer accesses and 18027 to zero temporary blocks written. Caller and record predicates share the same eligibility expression. Full and out-of-range pages retain exact totals.
+
+First-page working count fell from 71.34 to 29.96 ms with the parent FK and unique locale pair. Its ordered page plan fell from 54.88 to 0.95 ms. The current page plan fell from 47.14 to 0.35 ms, retaining both publication checks. First-page draft client CPU for 20 requests fell from 182 to 137 ms. Process RSS snapshots were 155 and 166 MB. Response size was 24357 bytes in both cases and median serialization was 0.017 ms. These are process observations, not server CPU or peak allocation measurements.
+
+### Size sensitivity
+
+|Documents|Draft first before / after|Current first before / after|Draft title before / after|Localized OR before / after|Shared slug before / after|
+|---:|---:|---:|---:|---:|---:|
+|1000|12.58 / 18.11|8.02 / 5.80|21.70 / 20.62|11.19 / 16.53|20.41 / 27.19|
+|10000|29.31 / 15.52|33.52 / 21.84|124.23 / 31.58|35.17 / 23.15|107.26 / 56.15|
+|100000|128.26 / 40.14|80.67 / 47.34|238.28 / 147.08|573.63 / 92.89|1205.42 / 601.70|
+
+Small samples varied substantially. At 1k a repeat measured 12.50 ms for draft page one, 14.10 ms for the OR and 15.22 ms for shared equality. Extra joins and window setup can cost more on small filtered sets. At 10k repeated draft page one was 23.69 ms. Deep pages still scan skipped keys. The shared host and changes in vacuum and visibility-map state affect both tails and index-only scans.
+
+The one-million scale probe used three requests per case, 1833335 translations, 1233335 active drafts and a 4.32 GB database. Draft and current first-page medians were 292 and 413 ms. Isolated page plans took 0.90 and 0.36 ms while exact counts took 333 and 511 ms. Offset 800000 took 1317 ms. Title order, localized OR and shared equality took 2982, 2467 and 7133 ms. Title and OR outliers exceeded 11 seconds. The revision table's TOAST relation used 98304 bytes with these mostly small synthetic snapshots. Autovacuum ran on documents, translations, pairs and revisions. This fixture cannot establish steady-state bloat or the benefit of a different compression policy.
+
+### Storage, links and writes
+
+The new mixed-direction index is limited to localized non-singleton publishing models. The 100k database grew from 431.17 to 444.91 MB. Parent indexes grew from 6.86 to 20.63 MB. Revision data and indexes stayed at 112.43 and 29.87 MB. The new index used 13.76 MB under incremental loading versus 7.77 MB built after loading, reaching 137.64 MB at one million. A reversible insert of 1000 synthetic rows increased WAL from 245903 to 311174 bytes and elapsed time from 3.78 to 4.78 ms. Do not equate this isolated probe with application throughput. No blanket JSONB indexes or speculative drops. Locale-only scans, parent/locale uniqueness, active draft uniqueness, reverse target lookup and ordered source positions have distinct uses.
+
+Twenty direct saves per case, each carrying a scalar change and 100 ordered references, used the existing source-owned pair projection. Transaction-ID checks confirmed 100 retained rows when unchanged and 98 after a swap.
+
+|Change|Before|After|SQL calls|Cluster WAL bytes|
+|---|---:|---:|---:|---:|
+|stable|23.46 / 28.80|14.23 / 17.23|420 / 400|1537240 / 146224|
+|swap|20.40 / 23.19|19.97 / 23.25|420 / 420|1529480 / 180264|
+|reverse|24.06 / 33.03|22.51 / 28.82|420 / 420|1594456 / 1601424|
+
+Full reversal necessarily rewrites every position. WAL rose by 0.4% there. WAL deltas include background activity. The first 100k shared-filter run included cluster maintenance, so do not attribute its WAL to reads. Reverse lookup took 0.18 ms median in a separate SQL probe. Draft lists with 10, 25, 50 and 100 documents each took nine statements per request in the general profile. The ordered reference batch count did not grow per document. No additional application cache, reference storage or population semantics were introduced.
+
+All four lifecycle modes were remeasured at 1k, 10k and 100k. At 100k the 65-write series used 1690 / 2340 / 2080 / 2080 calls in direct, history, draft and combined order, unchanged from Stage 15.3.5. WAL on repeat was 146384 / 232824 / 196672 / 220632 bytes. Initial write medians of 16.53 / 26.33 / 35.86 / 31.65 ms fell to 13.71 / 17.34 / 19.15 / 20.71 ms on a quieter repeat, including the unindexed direct control. The older baseline was 12.53 / 16.48 / 18.62 / 19.72 ms. No general write speedup is claimed. Bounded history kept the protected checkpoint beyond 50 entries.
+
+The 50-document application cohort measured publication at 38.65 / 44.15 ms, draft writes at 26.17 / 31.59 ms and withdrawal at 33.03 / 43.38 ms. History and ordered link SQL probes each took about 0.04 ms. A separate ten-cycle edit, discard and restore sequence took 175 ms median per cycle including version reads. These controls cover full snapshots, not projected copies of draft fields.
+
+### Pool and concurrency
+
+With four pool slots, 120 reads at 1 / 4 / 12 clients delivered 90 / 251 / 271 requests per second. Median latency rose from 10.64 to 14.15 to 38.45 ms and p95 from 16.14 to 33.30 to 75.34 ms. Sampling observed up to four connections and a maximum open transaction age of 56 ms. No sampled lock waits or recorded deadlocks. Under same-version link edits one writer succeeded and the others reported reference contention. The publication race admitted one publisher. Two simultaneous release submissions produced one completion and one version conflict with a single history entry. Unversioned direct saves can both succeed.
+
+Warm point controls measured 0.0016 ms for simple query construction, 0.39 ms through the driver, 0.52 ms through the ORM executor and 1.45 ms in an explicit transaction. Full draft reads measured 11.32 ms and record-policy reads on a separate pool 8.04 ms. The latter also checked hidden records and exact totals. Independent pools, concurrent load and different query shapes prevent attributing the difference to authorization alone. No managed provider, production pooler, sustained bloat, external media latency or server CPU was measured.
+
+For Stage 15.4 retain the exact-count costs, shared-field fallback expense, deep offset and high-concurrency tails as inputs. Preserve publication bases, policy scoping and deterministic ordering in any later experiments.
+
 ## Stage 15.3.5 · Content lifecycle and retention
 
 [Configuration and transitions](aonida/authorization-publication.md#model-lifecycle) · [Reproduction](quality-gates.md#lifecycle-qualification)
