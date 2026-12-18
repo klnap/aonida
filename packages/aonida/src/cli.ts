@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ReferenceProjectionError } from './database/postgres/reference-pairs.js'
 import { createRegisteredMigrations, migrateRegisteredOwners, registeredOwners } from './database/postgres/registered-owners.js'
 import { randomUUID } from 'node:crypto'
-import { InvalidAgentMarkers, updateAgentRules } from './application/agent-rules.js'
+import { agentRulesCurrent, InvalidAgentMarkers, UnsafeAgentFile, updateAgentRules } from './application/agent-rules.js'
 import * as p from '@clack/prompts'
 import { collectDiagnostics, diagnosticCheck, diagnosticFromError } from './execution/health.js'
 
@@ -36,7 +36,7 @@ const commands = [
   'jobs:process [limit] Process one bounded batch of due schedules and jobs.',
   'jobs:worker         Run a persistent PostgreSQL-backed job worker.',
   'types:generate [output-file]  Generate Content API types.',
-  'agents:update       Refresh the managed aonida section in AGENTS.md.',
+  'agents:update [--check]  Refresh or check the managed aonida section in AGENTS.md.',
 ]
 
 const root = process.cwd()
@@ -79,7 +79,11 @@ async function run(): Promise<number> {
   if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
   if (jsonOutput && argv.filter(value => value === '--json').length > 1) throw commandFailure('Specify --json only once.')
   if (command === 'agents:update') {
-    if (argument || extra.length) throw commandFailure('agents:update takes no arguments. Run it from the consumer project root.')
+    if (extra.length || (argument !== undefined && argument !== '--check')) throw commandFailure('Use agents:update [--check] from the consumer project root.')
+    if (argument === '--check') {
+      if (!await agentRulesCurrent(root)) throw commandFailure('Managed guidance missing or outdated. Review AGENTS.md and run aonida agents:update.')
+      return 0
+    }
     await updateAgentRules(root)
     p.log.success('Updated the managed aonida section in AGENTS.md.')
     return 0
@@ -408,6 +412,10 @@ function present(value: unknown, title: string): void {
 
 function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
   const check = diagnosticFromError(error, root)
+  if (error instanceof UnsafeAgentFile) return {
+    ...check, code: 'COMMAND_FAILED', message: 'Cannot safely update AGENTS.md.',
+    remediation: 'Use an owner-writable regular UTF-8 file without links and check for concurrent edits.',
+  }
   if (error instanceof InvalidAgentMarkers) return {
     ...check, message: 'AGENTS.md has malformed or duplicate aonida managed-section markers.',
     remediation: 'Preserve your instructions and repair the BEGIN and END markers before rerunning agents:update.',

@@ -42,3 +42,20 @@ test('agents:update matches the starter, preserves owner text and refuses ambigu
     expect(readFileSync(rules, 'utf8')).toBe(duplicate)
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 15000)
+
+test('agents:update --check inspects only the managed block without importing configuration or writing', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida Łódź '))
+  const file = join(cwd,'AGENTS.md')
+  const check = () => spawnSync('bun',[join(import.meta.dirname,'cli.ts'),'agents:update','--check'],{cwd,encoding:'utf8'})
+  try {
+    writeFileSync(join(cwd,'app.config.ts'),"throw new Error('never load')")
+    expect(check().status).toBe(1)
+    expect(readdirSync(cwd)).toEqual(['app.config.ts'])
+    const original = readFileSync(join(import.meta.dirname,'../../create-aonida/starter/AGENTS.md'),'utf8')
+    for (const [content, status] of [[original,0],['Owner notes',1],[original+original,1],[original.replace('Version-matched','Old'),1]] as const) {
+      writeFileSync(file,content)
+      expect(check().status).toBe(status)
+      expect(readFileSync(file,'utf8')).toBe(content)
+    }
+  } finally { rmSync(cwd,{recursive:true,force:true}) }
+},15000)

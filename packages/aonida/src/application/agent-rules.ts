@@ -1,4 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { chmod, link, lstat, mkdtemp, open, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import type { Stats } from 'node:fs'
 import { resolve } from 'node:path'
 
 const begin = '<!-- BEGIN:aonida-agent-rules -->'
@@ -18,29 +20,70 @@ ${end}`
 
 export class InvalidAgentMarkers extends Error {}
 
+export class UnsafeAgentFile extends Error {}
+
+function render(current: string): string {
+  const start = current.indexOf(begin)
+  const stop = current.indexOf(end)
+  const section = start < 0 ? current : current.slice(start, stop)
+  const newline = section.includes('\r\n') ? '\r\n' : '\n'
+  const block = managedBlock.replaceAll('\n', newline)
+  if (start === -1 && stop === -1) {
+    const separator = !current || current.endsWith(newline + newline) ? '' : current.endsWith(newline) ? newline : newline + newline
+    return current + separator + block + newline
+  }
+  const lines = current.split(/\r?\n/)
+  if (!lines.includes(begin) || !lines.includes(end) || start < 0 || stop < start || current.lastIndexOf(begin) !== start || current.lastIndexOf(end) !== stop)
+    throw new InvalidAgentMarkers('AGENTS.md has malformed or duplicate aonida managed-section markers.')
+  return current.slice(0, start) + block + current.slice(stop + end.length)
+}
+
+function unchanged(original: Stats, current: Stats) {
+  return original.dev === current.dev && original.ino === current.ino && original.ctimeMs === current.ctimeMs &&
+    original.size === current.size && original.mode === current.mode && current.nlink === 1
+}
+
+async function inspect(filename: string) {
+  const info = await lstat(filename).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (!info) return { info, current: '', updated: render('') }
+  if (!info.isFile() || info.nlink !== 1) throw new UnsafeAgentFile()
+  const file = await open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  try {
+    if (!unchanged(info, await file.stat())) throw new UnsafeAgentFile()
+    const bytes = await file.readFile()
+    const current = bytes.toString('utf8')
+    if (current.includes('\0') || !Buffer.from(current).equals(bytes)) throw new UnsafeAgentFile()
+    return { info, current, updated: render(current) }
+  } finally { await file.close() }
+}
+
+export async function agentRulesCurrent(directory = process.cwd()): Promise<boolean> {
+  const { current, updated } = await inspect(resolve(directory, 'AGENTS.md'))
+  return current === updated
+}
+
 export async function updateAgentRules(directory = process.cwd()): Promise<void> {
   const filename = resolve(directory, 'AGENTS.md')
-  let current: string
+  const { info, current, updated } = await inspect(filename)
+  if (current === updated) return
+  if (info && (!(info.mode & 0o200) || (process.getuid && process.getuid() !== info.uid))) throw new UnsafeAgentFile()
+
+  // Stage on the same filesystem. A failed write must never truncate the owner's file.
+  const staging = await mkdtemp(resolve(directory, '.aonida-rules-'))
+  const temporary = resolve(staging, 'AGENTS.md')
   try {
-    current = await readFile(filename, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    await writeFile(filename, `${managedBlock}\n`, { flag: 'wx' })
-    return
+    await writeFile(temporary, updated, {flag: 'wx', mode: 0o600})
+    if (!info) {
+      await link(temporary, filename)
+      return
+    }
+    await chmod(temporary, info.mode & 0o777)
+    if (!unchanged(info, await lstat(filename))) throw new UnsafeAgentFile()
+    await rename(temporary, filename)
+  } finally {
+    await rm(temporary, { force: true })
+    await rmdir(staging)
   }
-
-  const start = current.indexOf(begin)
-  const endStart = current.indexOf(end)
-  if (start === -1 && endStart === -1) {
-    const separator = current.length === 0 ? '' : current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n'
-    await writeFile(filename, `${current}${separator}${managedBlock}\n`)
-    return
-  }
-  if (start === -1 || endStart === -1 || current.indexOf(begin, start + begin.length) !== -1 || current.indexOf(end, endStart + end.length) !== -1 || start > endStart) {
-    throw new InvalidAgentMarkers('AGENTS.md has malformed or duplicate aonida managed-section markers.')
-  }
-
-  const finish = endStart + end.length
-  const updated = `${current.slice(0, start)}${managedBlock}${current.slice(finish)}`
-  if (updated !== current) await writeFile(filename, updated)
 }
