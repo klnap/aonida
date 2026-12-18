@@ -50,15 +50,26 @@ for (const directory of packages) {
     await rm(temp, { recursive: true, force: true })
   }
 
+  const skills = [
+    'dist/docs/skills/aonida/SKILL.md',
+    'dist/docs/skills/aonida-development/SKILL.md',
+  ]
   requireFile('guidance', 'README.md')
   if (directory === 'packages/aonida') {
-    for (const path of ['index.md', 'skills/aonida/SKILL.md', 'skills/aonida-development/SKILL.md'])
-      requireFile('consumer documentation', 'dist/docs/' + path)
+    for (const path of ['dist/docs/index.md', ...skills])
+      requireFile('consumer documentation', path)
   }
   if (directory === 'packages/create-aonida') requireFile('starter', 'dist/starter/AGENTS.md')
   for (const file of files) {
-    if (/(^|\/)(?:CLAUDE|AGENTS(?:\.override)?)\.md$|(^|\/)\.agents\//.test(file) &&
-        !(directory === 'packages/create-aonida' && file === 'dist/starter/AGENTS.md'))
+    if (
+      /(^|\/)SKILL\.md$/i.test(file) &&
+      !(directory === 'packages/aonida' && skills.includes(file))
+    )
+      failures.push(manifest.name + ' contains an unexpected skill: ' + file)
+    if (
+      /(^|\/)(?:CLAUDE|AGENTS(?:\.override)?)\.md$|(^|\/)\.agents\//.test(file) &&
+      !(directory === 'packages/create-aonida' && file === 'dist/starter/AGENTS.md')
+    )
       failures.push(manifest.name + ' contains unexpected agent instructions: ' + file)
 
     if (
