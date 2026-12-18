@@ -173,3 +173,48 @@ describe('native access management', () => {
     }
   })
 })
+
+describe('membership command boundaries', () => {
+  const actorId = 'owner'
+  const pair = { userId: 'u', teamId: 't' }
+  const add = Array.from({ length: 100 }, (_, i) => ({ userId: String(i), teamId: 't'.repeat(128) }))
+  const remove = Array.from({ length: 100 }, (_, i) => ({ userId: 'u'.repeat(128), teamId: String(i) }))
+  const service = (changeUserMemberships: AccessControlDatabaseOperations['changeUserMemberships']) =>
+    createAccessManagementAPI({ accessControl: { ...store, changeUserMemberships } } as unknown as DatabaseAdapter, new PermissionRegistry())
+
+  test('both directions accept their independent maxima without crossing or deduplicating assignments', async () => {
+    const received: unknown[] = []
+    const api = service(async input => { received.push(input); return 'updated' })
+    await api.changeUserMemberships({ actorId, add, remove })
+    await api.changeUserMemberships({ actorId, add: [], remove: [pair] })
+    await api.changeUserMemberships({ actorId, add: [pair], remove: [] })
+    expect(received).toMatchObject([{ actorId, add, remove }, { add: [], remove: [pair] }, { add: [pair], remove: [] }])
+  })
+
+  test('invalid assignments never reach persistence even when combined with valid changes', async () => {
+    let calls = 0
+    const api = service(async () => { calls++; return 'updated' })
+    const reject = async (add: unknown, remove: unknown) => {
+      await expect(api.changeUserMemberships({ actorId, add, remove } as Parameters<typeof api.changeUserMemberships>[0]))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION', message: expect.stringContaining('unique membership') })
+    }
+    await reject([], [])
+    await reject([pair], [pair])
+    for (const invalid of [null, {}, [null], [pair, pair], [...add, pair],
+      ...['userId', 'teamId'].flatMap(key => ['', 'x'.repeat(129), ['x']].map(value => [{ ...pair, [key]: value }]))]) {
+      await reject(invalid, remove)
+      await reject(add, invalid)
+    }
+    expect(calls).toBe(0)
+  })
+
+  test('only serialization failures and deadlocks become retryable membership conflicts', async () => {
+    for (const code of ['40001', '40P01', '23503', undefined]) {
+      const error = Object.assign(new Error('store unavailable'), { code })
+      const api = service(async () => { throw error })
+      const change = api.changeUserMemberships({ actorId, add: [pair], remove: [] })
+      if (code === '23503' || !code) await expect(change).rejects.toBe(error)
+      else await expect(change).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    }
+  })
+})
