@@ -128,3 +128,56 @@ test('domain problems retain bounded client details and redact server diagnostic
   expect(error.detail).toBe('The Content API request failed.')
   expect(error).not.toHaveProperty('path')
 })
+
+test('cancellation ends locale discovery even while its provider is still pending', async () => {
+  const controller = new AbortController()
+  const provider = Promise.withResolvers()
+  const getLocalizationConfig = vi.fn(() => provider.promise)
+  const handler = createContentRequestHandler({ query: vi.fn(), getLocalizationConfig })
+  const pending = handler(
+    new Request(origin + CONTENT_LOCALIZATION_PATH, { signal: controller.signal }),
+  )
+  expect(getLocalizationConfig).toHaveBeenCalledOnce()
+  controller.abort(new Error('private cancellation reason'))
+  const response = await Promise.race([
+    pending,
+    new Promise((resolve) => setImmediate(() => resolve(null))),
+  ])
+  provider.reject(new Error('late private failure'))
+  expect(response?.status).toBe(504)
+  expect(await response.json()).toMatchObject({
+    code: 'DATABASE_TIMEOUT',
+    detail: 'The content request timed out.',
+  })
+})
+
+test('GET and POST deliver the same multilingual query and reject ambiguous or oversized envelopes before execution', async () => {
+  const query = vi.fn(async (input) => input)
+  const handler = createContentRequestHandler({ query })
+  const data = { model: 'news', locale: 'pl', search: 'Łódź & 東京' }
+  const body = JSON.stringify(data)
+  const url = origin + CONTENT_QUERY_PATH
+  const get = new Request(url + '?' + new URLSearchParams({ query: body }))
+  for (const input of [get, request(body)]) {
+    const response = await handler(input, 'correlation-01')
+    expect(response.headers.get('x-request-id')).toBe('correlation-01')
+    expect(await response.json()).toEqual(data)
+  }
+  for (const [input, status] of [
+    [new Request(url), 400],
+    [new Request(get.url + '&query={}'), 400],
+    [new Request(get.url + '&other=true'), 400],
+    [new Request(get.url + 'x'.repeat(CONTENT_QUERY_LIMITS.getUrlBytes)), 414],
+    [request(body, undefined, { 'content-type': 'text/plain' }), 415],
+    [
+      request(body, undefined, { 'content-length': String(CONTENT_QUERY_LIMITS.requestBytes + 1) }),
+      413,
+    ],
+    [new Request(url, { method: 'DELETE' }), 405],
+  ]) {
+    const response = await handler(input)
+    expect(response.status).toBe(status)
+    if (status === 405) expect(response.headers.get('allow')).toBe('GET, POST')
+  }
+  expect(query).toHaveBeenCalledTimes(2)
+})

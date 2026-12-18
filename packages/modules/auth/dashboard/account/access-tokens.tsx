@@ -2,7 +2,7 @@ import { Icon, Alert, StatusBadge, Button, Input, Label, Field, FieldLabel, Chec
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { message, messageText } from 'aonida/dashboard/i18n/errors.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -121,8 +121,14 @@ export function AccessTokens() {
   const [rotatingId, setRotatingId] = useState<string>()
   const modelIds = bootstrap?.models.filter(model => activeKind === 'publishable' ? model.contentPublic : true).map(model => model.id) ?? []
   const localeCodes = bootstrap?.locales ?? []
+  const publicModels = useMemo(() => new Map(bootstrap?.models.filter(model => model.contentPublic).map(model => [model.id, {
+    singleton: model.singleton,
+    fields: new Map(publicFields(model.fields).map(field => [field.path, field])),
+  }])), [bootstrap?.models])
+  const contentGrants = contentMatrix.filter(grant => models.all || models.selected.has(grant.model))
   const complete = (!granted.has('redirects:resolve') || models.all && locales.all) && Boolean(name.trim()) && granted.size > 0 && (models.all || models.selected.size > 0) && (locales.all || locales.selected.size > 0) &&
-      (activeKind !== 'publishable' || contentMatrix.some(grant => grant.operations.length > 0 && grant.fields.some(field => field.read)))
+      (activeKind !== 'publishable' || contentGrants.some(grant => grant.fields.some(field => field.read)) &&
+        contentGrants.every(grant => grant.operations.length > 0 && (grant.locales === '*' || grant.locales.length > 0)))
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'credentials'] })
   const reset = () => { setOpen(false); setReviewing(false); setName(''); setDays('30'); setGranted(new Set()); setModels({ all: false, selected: new Set() }); setLocales({ all: false, selected: new Set() }); setEditing(undefined); setContentMatrix([]); setSecretMatrix([]); setError(undefined) }
 
@@ -136,12 +142,12 @@ export function AccessTokens() {
       if (editing) {
         await client.updateCredential(editing.id, { name: name.trim(), expiresInDays: days === 'never' ? null : Number(days), permissions: [...granted],
           models: models.all ? '*' : [...models.selected], locales: locales.all ? '*' : [...locales.selected], ...(activeKind === 'publishable'
-            ? { contentGrants: contentMatrix.filter(grant => models.all || models.selected.has(grant.model)) }
+            ? { contentGrants }
             : { fieldGrants: secretMatrix.filter(grant => models.all || models.selected.has(grant.model)) }) })
       } else {
         const created = await client.createCredential({ kind: activeKind, name: name.trim(), expiresInDays: days === 'never' ? null : Number(days), permissions: [...granted],
           models: models.all ? '*' : [...models.selected], locales: locales.all ? '*' : [...locales.selected], ...(activeKind === 'publishable'
-            ? { contentGrants: contentMatrix.filter(grant => models.all || models.selected.has(grant.model)) }
+            ? { contentGrants }
             : { fieldGrants: secretMatrix.filter(grant => models.all || models.selected.has(grant.model)) }) })
         setDisclosedKind(activeKind)
         setSecret(created.secret)
@@ -244,7 +250,7 @@ export function AccessTokens() {
         {activeKind === 'publishable' && <fieldset className="grid gap-3"><legend className="text-ui-fg-base text-sm">{t('account.tokens.publicMatrix')}</legend>
           {contentMatrix.map((grant, modelIndex) => <fieldset key={grant.model} className="grid gap-2 rounded-md border p-3">
             <legend className="px-1 text-sm">{bootstrap?.models.find(model => model.id === grant.model)?.label ?? grant.model}</legend>
-            <div className="flex flex-wrap gap-3">{(grant.operations.includes('singleton') ? ['singleton'] as const : ['find', 'findOne', 'findById', 'count'] as const).map(operation => <label key={operation} className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap gap-3">{(publicModels.get(grant.model)?.singleton ? ['singleton'] as const : ['find', 'findOne', 'findById', 'count'] as const).map(operation => <label key={operation} className="flex items-center gap-2 text-xs">
               <Checkbox checked={grant.operations.includes(operation)} onCheckedChange={value => setContentMatrix(current => current.map((item, index) => index !== modelIndex ? item : { ...item, operations: value === true ? [...new Set([...item.operations, operation])] : item.operations.filter(candidate => candidate !== operation) }))} />{operation}
             </label>)}</div>
             <div className="flex flex-wrap gap-3">{localeCodes.map(code => <label key={code} className="flex items-center gap-2 text-xs">
@@ -255,7 +261,7 @@ export function AccessTokens() {
             {grant.fields.map((fieldGrant, fieldIndex) => <div key={fieldGrant.path} className="grid gap-1 border-t pt-2 sm:grid-cols-[minmax(120px,1fr)_repeat(4,auto)]">
               <span className="truncate text-xs" title={fieldGrant.path}>{fieldGrant.path}</span>
               {(['read', 'filter', 'sort', 'search'] as const).map(capability => <label key={capability} className="flex items-center gap-1 text-xs">
-                <Checkbox checked={fieldGrant[capability]} disabled={capability !== 'read' && !fieldGrant.read} onCheckedChange={value => setContentMatrix(current => current.map((item, index) => index !== modelIndex ? item : { ...item,
+                <Checkbox checked={fieldGrant[capability]} disabled={!publicModels.get(grant.model)?.fields.get(fieldGrant.path)?.[capability] || (capability !== 'read' && !fieldGrant.read)} onCheckedChange={value => setContentMatrix(current => current.map((item, index) => index !== modelIndex ? item : { ...item,
                   fields: item.fields.map((entry, field) => field !== fieldIndex ? entry : { ...entry, [capability]: value === true,
                     ...(capability === 'read' && value !== true ? { filter: false, sort: false, search: false } : {}) }) }))} />{capability}
               </label>)}

@@ -1048,7 +1048,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         status.schema !== 'available' ? 'Authentication schema is unavailable.' : status.superAdmin === 'provisioned' ? 'Authentication is ready and a protected administrator is provisioned.' : 'Authentication is ready; protected administrator setup is incomplete.',
         status.superAdmin === 'provisioned' ? undefined : 'Complete the protected first administrator setup flow.',
         status.schema === 'available' && status.superAdmin !== 'provisioned' ? 'AUTHENTICATION_SETUP_REQUIRED' : undefined)
-      return context.json({ contractVersion: 1, components: { ...components, checks: [...components.checks, authenticationCheck], authentication: { schema: status.schema, administrator: status.superAdmin, recovery: authentication.recoveryEnabled } } } satisfies ManagementDiagnosticsResponse)
+      return context.json({ contractVersion: 1, components: { ...components, checks: [...components.checks.filter(check => check.capability !== 'authentication'), authenticationCheck], authentication: { schema: status.schema, administrator: status.superAdmin, recovery: authentication.recoveryEnabled } } } satisfies ManagementDiagnosticsResponse)
     }
     catch (error) { return handleError(context, error) }
   })

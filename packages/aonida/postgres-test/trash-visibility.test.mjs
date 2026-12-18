@@ -73,3 +73,40 @@ test(
     }),
   60000,
 )
+
+test('record preflight and lifecycle reads honor stored and proposed ownership', () => {
+  const context = { actor: { type: 'user', id: 'alice' } }
+  const owns = { owner: { eq: 'alice' } }
+  const records = defineModel({
+    name: 'records',
+    publishing: true,
+    localization: 'none',
+    fields: { owner: text(), title: text() },
+    access: { read: owns, update: owns, restore: owns },
+  })
+  return customScenario([records, { ...notes, publishing: true }], async ({ services: { api } }) => {
+    const model = 'records'
+    const { id } = await api.create({ model, data: { owner: 'alice', title: 'Visible' } })
+    const other = await api.create({ model, data: { owner: 'bob', title: 'Hidden' } })
+    const hidden = await api.create({ model: 'notes', data: { title: 'Private' } })
+    expect(
+      await api.getLifecycleMetadata({ model, ids: [other.id, id, id], context }),
+    ).toMatchObject([{ id }])
+    expect(await api.getLifecycleMetadata({ model: 'notes', ids: [hidden.id], context })).toEqual(
+      [],
+    )
+    const check = (id, data) =>
+      api.assertRecordAccess({ operation: 'update', model, id, data, context })
+    const denied = { code: 'RECORD_ACCESS_DENIED' }
+    await expect(check(id, { title: 'Allowed' })).resolves.toBeUndefined()
+    await expect(check(id, { owner: 'bob' })).rejects.toMatchObject(denied)
+    await expect(check(other.id, { owner: 'alice' })).rejects.toMatchObject(denied)
+    const restore = (id) => api.assertRecordAccess({ model, id, operation: 'restore', context })
+    await expect(restore(id)).rejects.toMatchObject(denied)
+    await api.delete({ model, id, expectedVersion: 1 })
+    await api.delete({ model, expectedVersion: 1, id: other.id })
+    await expect(restore(id)).resolves.toBeUndefined()
+    await expect(restore(other.id)).rejects.toMatchObject(denied)
+    expect((await api.listTrash({ model, context })).entries.map((row) => row.id)).toEqual([id])
+  })
+}, 60000)

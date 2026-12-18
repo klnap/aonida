@@ -72,6 +72,23 @@ describe('content transfer formats', () => {
     await expect(transfer.inspect({ bytes, filename: 'independent.xlsx', worksheet: 'Calc' })).rejects.toThrow('Formula cells are unsupported')
   })
 
+  test('XLSX preserves UTC calendar days and rejects numeric cells for exact fields before writes', async () => {
+    const fields = ['date', 'bigInteger', 'number'].map(type => ({ name: type, path: type, type, dataType: type, localized: false }))
+    const captured: unknown[] = []
+    const api = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({
+      create: async ({ data }: { data: unknown }) => { captured.push(data); return { id: 'doc_' + '0'.repeat(26) } },
+    }) }
+    const transfer = createImportExportAPI(api as never, { models: [{ id: 'entry', fields, localization: 'none' }] } as never)
+    const input = { filename: 'data.xlsx', model: 'entry', mode: 'create' as const, authorization: { assertModel() {}, assertDocument() {}, assertFields() {} } }
+    const sheet = async (field: string) => writeXlsx({ sheets: [{ name: 'Data', rows: [[field], [42]] }] })
+    await expect(transfer.importFile({ ...input, bytes: await sheet('bigInteger') })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect(captured).toEqual([])
+    await transfer.importFile({ ...input, bytes: await sheet('number') })
+    const bytes = new Uint8Array(await readFile(new URL('./testing/content-transfer-independent.xlsx', import.meta.url)))
+    await transfer.importFile({ ...input, bytes, worksheet: 'Data', mapping: [{ column: 'date', field: 'date' }] })
+    expect(captured).toEqual([{ number: 42 }, { date: '2024-02-29' }])
+  })
+
   test('rejects malformed CSV quoting and accepts semicolon tables', () => {
     expect(() => parseImportExportCsv('a,b\n"quoted"tail,1')).toThrow('after a closing quote')
     expect(parseImportExportCsv('name;value\n"a;b";0')).toEqual([{ name: 'a;b', value: '0' }])
@@ -288,4 +305,38 @@ describe('content transfer formats', () => {
     })
     expect(actual.documents[0]?.data).not.toHaveProperty('generated')
   })
+})
+
+test('CSV converts dates, offset timestamps and structured cells before persistence', async () => {
+  const fields = ['date', 'datetime', 'json', 'richText', 'group', 'array', 'blocks', 'relationship'].map(type => ({ name: type, path: type, type, dataType: type, localized: false }))
+  const captured: unknown[] = []
+  const api = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({
+    create: async ({ data }: { data: unknown }) => { captured.push(data); return { id: 'doc_' + '0'.repeat(26) } },
+  }) }
+  const transfer = createImportExportAPI(api as never, { models: [{ id: 'entry', fields, localization: 'none' }] } as never)
+  const load = (row: string) => transfer.importFile({
+    bytes: new TextEncoder().encode('date,datetime\n' + row), filename: 'data.csv', model: 'entry', mode: 'create',
+    authorization: { assertModel() {}, assertDocument() {}, assertFields() {} },
+  })
+  const offset = '2024-03-01T00:01:02.321+02:00'
+  await expect(load('2024-02-30,' + offset)).rejects.toMatchObject({ code: 'INVALID_OPERATION', message: expect.stringContaining('Expected an ISO date value') })
+  await expect(load('2024-02-29,2024-03-01T00:01:02')).rejects.toMatchObject({ code: 'INVALID_OPERATION', message: expect.stringContaining('Expected an ISO date-time value with a timezone') })
+  expect(captured).toEqual([])
+  await load('2024-03-01,' + offset)
+  await load(offset + ',' + offset)
+  expect(captured).toEqual([
+    { date: '2024-03-01', datetime: '2024-02-29T22:01:02.321Z' },
+    { date: '2024-02-29', datetime: '2024-02-29T22:01:02.321Z' },
+  ])
+
+  const values = {
+    json: { count: 2 }, richText: { type: 'doc', content: [] }, group: {},
+    array: [{ name: 'one' }], blocks: [{ type: 'quote', text: 'Quoted' }], relationship: ['doc_' + '0'.repeat(26)],
+  }
+  const csv = serializeImportExportCsv(Object.keys(values), [Object.fromEntries(Object.entries(values).map(([key, value]) => [key, JSON.stringify(value)]))])
+  const result = await transfer.importFile({
+    bytes: new TextEncoder().encode(csv), filename: 'data.csv', model: 'entry', mode: 'create',
+    authorization: { assertModel() {}, assertDocument() {}, assertFields() {} },
+  })
+  expect(captured[2], JSON.stringify(result)).toEqual(values)
 })

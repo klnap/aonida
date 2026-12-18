@@ -24,7 +24,7 @@ export function createContentRequestHandler(content: Pick<ContentAPI, 'query'> &
         if (url.search) return problem(400, 'INVALID_REQUEST', 'Locale discovery does not accept query parameters.')
         if (!content.getLocalizationConfig) return problem(503, 'INTERNAL_ERROR', 'The public locale configuration is unavailable.')
         signal.throwIfAborted()
-        const localization = await content.getLocalizationConfig()
+        const localization = await untilAbort(content.getLocalizationConfig(), signal)
         signal.throwIfAborted()
         return Response.json(localization, { headers: { ...headers, 'Cache-Control': 'no-store' } })
       }

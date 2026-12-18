@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DashboardField } from 'aonida/contracts/dashboard'
 import { Alert, Button, Input, Textarea, Drawer } from 'aonida/ui'
@@ -10,6 +10,11 @@ import { Page, Section } from 'aonida/dashboard/layouts/page.js'
 import { useBootstrap, useDashboardClient } from 'aonida/dashboard/api/dashboard-queries.js'
 
 const pageSize = 20
+
+// Keep the cell component stable when permission metadata or pending actions change.
+function UserActions({ row }: { row: { original: { actions: ReactNode } } }) {
+  return row.original.actions
+}
 
 /** Super Admin-only user and role assignment surface. Server-side Management routes enforce the Super Admin grant. */
 export function AccessManagement() {
@@ -47,7 +52,11 @@ export function AccessManagement() {
   }
   const rows = users.data?.users ?? []
   const totalPages = Math.max(1, Math.ceil((users.data?.total ?? 0) / pageSize))
-  type UserRow = NonNullable<typeof users.data>['users'][number]
+  const userRows = rows.map(user => ({
+    ...user,
+    actions: <div className="flex flex-wrap items-center justify-end gap-2"><UserDetails user={user} fields={users.data?.profileFields ?? []} /><UserTeams userId={user.userId} /><UserSessions userId={user.userId} />{user.superAdmin ? <span className="text-xs text-ui-fg-subtle">{t('access.superAdminProtected')}</span> : <Button type="button" size="sm" variant={user.status === 'active' ? 'secondary' : "default"} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div>,
+  }))
+  type UserRow = typeof userRows[number]
   const userColumn = createDataTableColumnHelper<UserRow>()
   const userColumns = useMemo(() => [
     userColumn.display({ id: 'user', header: t('access.user'), cell: ({ row: { original: user } }) => <div><div className="font-medium text-ui-fg-base">{user.name || user.email}{user.superAdmin && <span className="ms-2 rounded bg-ui-bg-subtle px-1.5 py-0.5 text-[11px]">{t('access.superAdmin')}</span>}</div><div className="text-xs">{user.email}</div></div> }),
@@ -74,9 +83,9 @@ export function AccessManagement() {
     userColumn.display({ id: 'teams', header: t('settings.teams.title'), cell: ({ row: { original: user } }) => <div className="max-w-48 truncate text-xs text-ui-fg-subtle" title={user.teamMemberships.map(team => team.name).join(', ')}>{user.teamMemberships.length ? user.teamMemberships.map(team => team.name).join(', ') : t('access.withoutTeams')}</div> }),
     userColumn.display({ id: 'permissions', header: t('access.effectivePermissions'), cell: ({ row: { original: user } }) => <details><summary className="cursor-pointer text-ui-fg-base">{t('access.permissionCount', { count: user.permissions.length })}</summary><div className="mt-2 grid max-h-40 gap-1 overflow-y-auto">{user.permissions.map(permission => { const metadata = permissionMetadata.data?.find(entry => entry.id === permission); const label = typeof metadata?.label === 'string' ? metadata.label : metadata?.label?.en ?? permission; return <div key={permission}><span className="text-[10px] text-ui-fg-base">{label}</span><code className="ms-1 text-[9px] text-ui-fg-subtle">{permission}</code></div> })}<p className="text-[10px] text-ui-fg-subtle">{t('access.conditionalAccessNote')}</p></div></details> }),
     userColumn.accessor('status', { header: t('access.status'), cell: ({ getValue }) => t(`access.${getValue()}`) }),
-    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserDetails user={user} fields={users.data?.profileFields ?? []} /><UserTeams userId={user.userId} /><UserSessions userId={user.userId} />{user.superAdmin ? <span className="text-xs text-ui-fg-subtle">{t('access.superAdminProtected')}</span> : <Button type="button" size="sm" variant={user.status === 'active' ? 'secondary' : "default"} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
+    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: UserActions }),
   ], [t, selectedRoles, roles.data, permissionMetadata.data, pending, client])
-  const userTable = useDataTable({ data: [...rows], columns: userColumns, getRowId: user => user.userId, isLoading: users.isLoading,
+  const userTable = useDataTable({ data: userRows, columns: userColumns, getRowId: user => user.userId, isLoading: users.isLoading,
     rowSelection: { state: selectedUsers, onRowSelectionChange: next => setSelectedUsers(next), enableRowSelection: row => !row.original.superAdmin && (row.getIsSelected() || Object.values(selectedUsers).filter(Boolean).length < 100) } })
   const selectedIds = Object.entries(selectedUsers).filter(([, selected]) => selected).map(([id]) => id)
   const bulkRun = async (operation: () => Promise<unknown>) => {
@@ -189,9 +198,11 @@ function UserDetails({ user, fields }: { user: { userId: string; email: string; 
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
-  const [firstName, setFirstName] = useState(user.firstName)
-  const [lastName, setLastName] = useState(user.lastName)
-  const [profile, setProfile] = useState(user.profile)
+  const [draft, setDraft] = useState<typeof user>()
+  const [reset, setReset] = useState(0)
+  const discard = () => { setDraft(undefined); setError(false); setReset(value => value + 1) }
+  const current = draft ?? user
+  const { firstName, lastName, profile } = current
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   return <details className="relative">
@@ -201,15 +212,17 @@ function UserDetails({ user, fields }: { user: { userId: string; email: string; 
       if (busy || user.superAdmin) return
       setBusy(true); setError(false)
       try {
-        await client.updateAccessUser(user.userId, { expectedVersion: user.version, firstName, lastName, profile })
+        await client.updateAccessUser(user.userId, { expectedVersion: current.version, firstName, lastName, profile })
         await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'users'] })
+        discard()
       } catch { setError(true) } finally { setBusy(false) }
     }}>
       <p className="truncate text-xs text-ui-fg-subtle">{user.email}</p>
-      <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('auth.firstName')}<Input value={firstName} maxLength={120} disabled={busy || user.superAdmin} onChange={event => setFirstName(event.target.value)} /></label>
-      <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('auth.lastName')}<Input value={lastName} maxLength={120} disabled={busy || user.superAdmin} onChange={event => setLastName(event.target.value)} /></label>
-      {fields.length > 0 && <fieldset className="grid gap-2 border-t border-ui-border-base pt-2"><legend className="text-xs font-medium text-ui-fg-base">{t('access.profileFields')}</legend><ProfileFieldList fields={fields} value={profile} disabled={busy || user.superAdmin} onChange={setProfile} /></fieldset>}
+      <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('auth.firstName')}<Input value={firstName} maxLength={120} disabled={busy || user.superAdmin} onChange={event => setDraft({ ...current, firstName: event.target.value })} /></label>
+      <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('auth.lastName')}<Input value={lastName} maxLength={120} disabled={busy || user.superAdmin} onChange={event => setDraft({ ...current, lastName: event.target.value })} /></label>
+      {fields.length > 0 && <fieldset className="grid gap-2 border-t border-ui-border-base pt-2"><legend className="text-xs font-medium text-ui-fg-base">{t('access.profileFields')}</legend><ProfileFieldList key={`${current.version}:${reset}`} fields={fields} value={profile} disabled={busy || user.superAdmin} onChange={profile => setDraft({ ...current, profile })} /></fieldset>}
       {error && <p role="alert" className="text-xs text-ui-fg-error">{t('access.saveFailed')}</p>}
+      {draft && <Button size="sm" type="button" disabled={busy} onClick={discard}>{t('common.actions.cancel')}</Button>}
       {!user.superAdmin && <Button size="sm" type="submit" loading={busy} disabled={busy || !firstName.trim() || !lastName.trim()}>{t('common.actions.save')}</Button>}
     </form>
   </details>
@@ -254,7 +267,16 @@ function JsonProfileField({ field, value, disabled, onChange }: { field: Dashboa
         const next = event.target.value
         setDraft(next)
         if (field.type === 'textarea') { setInvalid(false); onChange(next); return }
-        try { onChange(JSON.parse(next) as unknown); setInvalid(false) } catch { setInvalid(true) }
+        try {
+          const parsed = JSON.parse(next) as unknown
+          event.currentTarget.setCustomValidity('')
+          setInvalid(false)
+          onChange(parsed)
+        } catch {
+          event.currentTarget.setCustomValidity(t('access.invalidJson'))
+          setInvalid(true)
+          onChange(value)
+        }
       }} />
     {invalid && <span className="text-ui-fg-error">{t('access.invalidJson')}</span>}
   </label>
@@ -353,7 +375,7 @@ function RoleManagement() {
   const queryClient = useQueryClient()
   const roleQuery = useQuery({ queryKey: ['dashboard', 'access', 'roles'], queryFn: () => client.listAccessRoles(), staleTime: 0 })
   const permissionQuery = useQuery({ queryKey: ['dashboard', 'access', 'permissions'], queryFn: () => client.listAccessPermissions(), staleTime: 60_000 })
-  const [editing, setEditing] = useState<string>()
+  const [editing, setEditing] = useState<{ id: string; version: number } | null>()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [selected, setSelected] = useState<string[]>([])
@@ -370,7 +392,7 @@ function RoleManagement() {
     return grouped
   }, [permissions, search])
   const begin = (role?: typeof roles[number]) => {
-    setEditing(role?.id ?? '')
+    setEditing(role ? { id: role.id, version: role.version } : null)
     setName(role?.name ?? '')
     setDescription(role?.description ?? '')
     setSelected(role ? [...role.permissions] : [])
@@ -382,9 +404,8 @@ function RoleManagement() {
     setBusy(true); setError(undefined)
     try {
       if (editing) {
-        const role = roles.find(item => item.id === editing)
-        if (!role) throw new Error('Role no longer exists')
-        await client.updateAccessRole(role.id, { name, description, permissions: selected, expectedVersion: role.version })
+        if (!roles.some(item => item.id === editing.id)) throw new Error('Role no longer exists')
+        await client.updateAccessRole(editing.id, { name, description, permissions: selected, expectedVersion: editing.version })
       } else await client.createAccessRole({ name, description, permissions: selected })
       await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access'] })
       setEditing(undefined)

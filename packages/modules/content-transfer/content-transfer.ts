@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { defineJob, JobError } from '../jobs/jobs.js'
 import { z } from 'zod'
+import { validDate, validDateTime } from 'aonida/models/validation'
 import { OperationError } from 'aonida/errors'
 import type { CompiledModel, CompiledSchema } from 'aonida/models/schema'
 import type { JobDefinition } from '../jobs/jobs.js'
@@ -250,27 +251,26 @@ function assignScopedCell(field: CompiledModel['fields'][number], path: string, 
 function transferValue(value: JsonValue, dataType: string): JsonValue {
   if (typeof value !== 'string') {
     if (dataType === 'bigInteger' || dataType === 'decimal' || dataType === 'json' || dataType === 'richText' || dataType === 'group' || dataType === 'array' || dataType === 'blocks' || dataType === 'relationship') {
-      throw new TypeError(`This field type requires a text cell containing its exact string or JSON representation.`)
+      throw new OperationError('INVALID_OPERATION', `This field type requires a text cell containing its exact string or JSON representation.`)
     }
     return value
   }
   if ((dataType === 'bigInteger' || dataType === 'decimal') && /^'[+-]?\d+(?:\.\d+)?$/.test(value)) value = value.slice(1)
   if (dataType === 'date') {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`))) return value
-    const parsed = new Date(value)
-    if (Number.isNaN(parsed.getTime())) throw new TypeError('Expected an ISO date value.')
-    return parsed.toISOString().slice(0, 10)
+    if (validDate(value)) return value
+    // Spreadsheet date cells arrive as UTC timestamps.
+    if (!validDateTime(value)) throw new OperationError('INVALID_OPERATION', 'Expected an ISO date value.')
+    return new Date(value).toISOString().slice(0, 10)
   }
   if (dataType === 'datetime') {
-    const parsed = new Date(value)
-    if (Number.isNaN(parsed.getTime())) throw new TypeError('Expected an ISO date-time value.')
-    return parsed.toISOString()
+    if (!validDateTime(value)) throw new OperationError('INVALID_OPERATION', 'Expected an ISO date-time value with a timezone.')
+    return new Date(value).toISOString()
   }
   if (dataType === 'bigInteger' || dataType === 'decimal' || dataType === 'number' || dataType === 'boolean' || dataType === 'json' || dataType === 'richText' || dataType === 'group' || dataType === 'array' || dataType === 'blocks' || dataType === 'relationship') {
     if (dataType === 'bigInteger' || dataType === 'decimal') return value
-    if (dataType === 'number') { const number = Number(value); if (!Number.isFinite(number)) throw new TypeError('Expected a finite numeric value.'); return number }
-    if (dataType === 'boolean') { if (value === 'true') return true; if (value === 'false') return false; throw new TypeError('Boolean values must be exactly true or false.') }
-    try { return JSON.parse(value) as JsonValue } catch { throw new TypeError('This complex field requires a valid JSON-encoded cell.') }
+    if (dataType === 'number') { const number = Number(value); if (!Number.isFinite(number)) throw new OperationError('INVALID_OPERATION', 'Expected a finite numeric value.'); return number }
+    if (dataType === 'boolean') { if (value === 'true') return true; if (value === 'false') return false; throw new OperationError('INVALID_OPERATION', 'Boolean values must be exactly true or false.') }
+    try { return JSON.parse(value) as JsonValue } catch { throw new OperationError('INVALID_OPERATION', 'This complex field requires a valid JSON-encoded cell.') }
   }
   return value
 }

@@ -23,17 +23,17 @@ export function AuthenticationFlow({ required }: { required: DashboardAuthRequir
   useEffect(() => {
     if (resetToken !== null) window.history.replaceState(window.history.state, '', window.location.pathname)
   }, [resetToken])
-  const invitationToken = new URLSearchParams(window.location.hash.slice(1)).get('invitation')
+  const [invitationToken, setInvitationToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('invitation'))
   if (state.status === 'setup-required') return <ProjectSetup requireCredential={!state.localProvisioning} administratorOnly={required.projectInitialized} setupAvailable={required.setupAvailable} minPasswordLength={state.minPasswordLength} />
   if (state.status === 'unavailable') return <AuthLayout title={t('auth.unavailableTitle')}><Alert variant="destructive">{t('auth.unavailable')}</Alert></AuthLayout>
   if (state.status === 'forbidden') return <Forbidden />
-  if (invitationToken !== null) return <AcceptInvitation token={invitationToken} minPasswordLength={state.minPasswordLength} />
+  if (invitationToken !== null) return <AcceptInvitation onAccepted={() => setInvitationToken(null)} token={invitationToken} minPasswordLength={state.minPasswordLength} />
   if (resetToken !== null && state.recovery) return <ResetPassword onLeave={() => setResetToken(null)} token={resetToken} minPasswordLength={state.minPasswordLength} />
   if (view === 'forgot' && state.recovery) return <ForgotPassword onBack={() => setView('sign-in')} />
   return <SignIn recovery={state.recovery} emailOtp={state.emailOtp} combined={state.requireEmailCode === true} onForgot={() => setView('forgot')} />
 }
 
-function AcceptInvitation({ token, minPasswordLength }: { token: string; minPasswordLength: number }) {
+function AcceptInvitation({ token, minPasswordLength, onAccepted }: { onAccepted: () => void; token: string; minPasswordLength: number }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
@@ -52,7 +52,7 @@ function AcceptInvitation({ token, minPasswordLength }: { token: string; minPass
     try {
       await client.acceptInvitation({ token, firstName, lastName, password })
       setPassword(''); setConfirmation('')
-      window.history.replaceState(null, '', window.location.pathname)
+      onAccepted()
       await queryClient.invalidateQueries({ queryKey: bootstrapKey })
     } catch (reason) {
       setError(reason instanceof DashboardRequestError && reason.status === 0 ? message('auth.unreachable') : message('auth.invitationFailed'))
