@@ -419,9 +419,11 @@ test(
         schema: 'available',
         administrator: 'provisioned',
       })
-      expect(components.checks).toContainEqual(
-        expect.objectContaining({ capability: 'authentication', status: 'healthy' }),
-      )
+      expect(
+        components.checks
+          .filter((check) => check.capability === 'authentication')
+          .map((check) => check.status),
+      ).toEqual(['healthy'])
       const serialized = JSON.stringify({ project, components })
       for (const secret of [url, password, owner.id, 'owner@example.test'])
         expect(serialized).not.toContain(secret)
