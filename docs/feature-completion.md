@@ -4,7 +4,7 @@
 
 Start after Stage 15.3.4.1 has passed qualification and integrated into main. Independent draft and history configuration, autosave controls, retention limits and the four-configuration storage campaign remain outstanding.
 
-## Stage 15.3.4.1 · Content storage (in progress)
+## Stage 15.3.4.1 · Physical storage cutover (qualified)
 
 The Local API records a complete revision per affected translation. Active drafts retain the original publication version through saves. Partial unique indexes reject duplicate active drafts, including non-localized drafts. Publication checks the locked base, draft and current content. A conflicting shared edit aborts the transaction. Unpublishing records the withdrawn values and preserves newer edits. [Revision history](aonida/authorization-publication.md#revision-history) describes the breaking contract.
 
@@ -12,7 +12,37 @@ Localized draft reads now resolve pending shared edits before record filtering a
 
 Repeating the 50-document profile at `3b50c93` gave 5.36 / 6.87 ms for draft reads and 12.72 / 16.56 ms for draft lists (p50 / p95). Statement counts remained 600 for 50 reads and 260 for 20 lists. Total database size was unchanged from `3783ec8`. Single-run timings vary and do not establish a speedup.
 
-The physical cutover remains open. Published document and locale tables still exist, and working reads still depend on relational draft values. The following measurements apply to the intermediate implementation at `3783ec8`. They cannot establish final acceptance.
+The compiler now emits a single relational current representation and revision-backed drafts. A fresh Playground migration and the populated migration exercise both passed on PostgreSQL 18.7. Repeating schema generation yielded no SQL. The public schema contained 22 tables, five views and 61 indexes including infrastructure. No published-copy objects remained. See [storage responsibilities](maintainer-framework.md#content-storage). The article views expose current records from `articles_records` and `articles_locales_records`. The two pair tables preserve ordered article and category identifiers. The revision table has separate partial unique indexes for localized and unlocalized active drafts. Catalog inspection found nine non-internal Playground triggers. The profiler added five tables, two views, three triggers and seven indexes. Foreign keys cascade from the profile document to locales and revisions. The Content module owns the reverse reference index.
+
+### Physical qualification at 874fd9c
+
+The isolated 50-document Local API repeat used the same parameters as the earlier table. Calls and WAL cover each full sample.
+
+| Operation | p50 / p95 ms | SQL calls | WAL bytes |
+| --- | --- | --- | --- |
+| Publish | 38.67 / 56.70 | 3100 | 1977744 |
+| Draft write | 27.96 / 44.07 | 1900 | 441072 |
+| Draft read | 5.52 / 6.70 | 400 | 0 |
+| Draft list | 11.83 / 16.98 | 180 | 0 |
+| Current read | 3.07 / 3.95 | 200 | 0 |
+| Current list | 5.12 / 6.76 | 100 | 0 |
+| Unpublish | 31.84 / 42.76 | 2800 | 731064 |
+
+Before withdrawal the database occupied 18,121,231 bytes. The 205 snapshots used 828,874 payload bytes and 1,351,680 bytes including indexes. Draft writes took 18% longer at the median than the original baseline despite 250 fewer calls. WAL increased 5.7%. Complete payloads and active status maintenance cost more storage than split snapshots. The intermediate run already showed most of this cost. Timing alone cannot isolate its cause. Both publication and editor races admitted one writer and returned REFERENCE_BUSY to the other. The stale version was rejected.
+
+The three-language series used 1,000 control edits as in the original capacity run. Times are medians in milliseconds except the single publish and withdrawal at each scale. Only the view lookup is direct SQL. Other operations run through the Local API. The bulk fixture uses partial translations and references. Rich text and media withdrawal were exercised separately with a real database and a test storage provider.
+
+| Documents | Original / final database bytes | SQL view | Current point / page | Draft point / page | Link reorder | Publish / withdraw |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1000 | 34005519 / 31089167 | 0.30 | 1.51 / 6.01 | 5.09 / 10.85 | 26.35 | 42.59 / 37.84 |
+| 10000 | 78946831 / 69154495 | 0.26 | 1.83 / 34.22 | 5.79 / 25.71 | 31.04 | 42.79 / 30.79 |
+| 100000 | 526120639 / 444225215 | 0.34 | 2.17 / 90.31 | 5.28 / 122.56 | 28.21 | 40.83 / 34.27 |
+
+At 100,000 documents the revision table used 118,210,560 bytes plus 30,162,944 index bytes for 123,334 active and 1,020 historical snapshots. Pairs and reverse projections used 176,840,704 bytes including indexes. Six reorders used 213 calls and 112,224 WAL bytes. Twenty 25-row draft pages used 180 calls at every scale. The statement statistics attributed 68,047 temporary blocks to draft selections across the series. Sorting and joining large result sets remain material costs. A 659 ms publication under concurrent load did not recur in the isolated series. One million single-language posts with ten control edits used 3,083,261,631 bytes versus 4,326,676,159 previously. This was storage only.
+
+Local verification passed 1,070 offline tests, 707 integration tests across five suites, 17 migration checks, the focused rich media withdrawal regression, Playground restart, production builds, declarations, architecture checks and Bun, npm, pnpm and Yarn consumers. The dependency audit found no vulnerabilities across 868 packages. Independent code review covered stored-locale authorization and stale shared-field publication. Hosted integration evidence belongs to the private PR and main workflow.
+
+The following evidence predates the physical cutover.
 
 The PostgreSQL 18.7 lifecycle profile used 50 documents, three configured languages with partial translations, ten links and ten control saves. The baseline used the same parameters. Latency is in milliseconds. WAL and statement counts cover 50 operations per row, except lists with 20 operations.
 
