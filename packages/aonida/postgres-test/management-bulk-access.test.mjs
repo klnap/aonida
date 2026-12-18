@@ -323,3 +323,44 @@ test(
     }),
   60000,
 )
+
+test(
+  'Dashboard invitation revocation invalidates the delivered link without revoking a replacement',
+  () =>
+    scenario(async ({ dashboard, deliveries, services }) => {
+      const client = await dashboard()
+      const permission = (await client.listAccessPermissions()).find(
+        (item) => item.id === 'documents:read',
+      )
+      expect(permission).toBeDefined()
+      const role = await client.createAccessRole({
+        name: 'Reviewer',
+        description: '',
+        permissions: [permission.id],
+      })
+      const roles = await client.listAccessRoles()
+      expect(roles).toContainEqual(role)
+      const input = { email: 'reviewer@example.test', roleIds: [role.id], expiresInDays: 1 }
+      const first = await client.createAccessInvitation(input)
+      const token = deliveries.at(-1).token
+      const inspect = (value) => services.accessManagement.inspectInvitation(value)
+      expect(await inspect(token)).toMatchObject({ id: first.id })
+      expect(await client.listAccessInvitations()).toMatchObject({ total: 1, invitations: [first] })
+      await client.revokeAccessInvitation(first.id)
+      expect(await inspect(token)).toBeNull()
+      expect(await client.listAccessInvitations()).toMatchObject({ total: 0, invitations: [] })
+      const second = await client.createAccessInvitation(input)
+      await expect(client.revokeAccessInvitation(first.id)).rejects.toMatchObject({ status: 400 })
+      expect(await inspect(token)).toBeNull()
+      expect(await inspect(deliveries.at(-1).token)).toMatchObject({ id: second.id })
+      expect(await client.listAccessInvitations('revoked')).toMatchObject({
+        total: 1,
+        invitations: [{ id: first.id, status: 'revoked' }],
+      })
+      expect(await client.listAccessInvitations()).toMatchObject({
+        total: 1,
+        invitations: [second],
+      })
+    }),
+  60000,
+)
