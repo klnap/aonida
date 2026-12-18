@@ -42,7 +42,8 @@ function check(name, work) {
 check(
   'secret field matrices reject ambiguity and out-of-scope paths without mutating existing authority',
   async ({ client, state }) => {
-    const { credential } = await client.createCredential(issue)
+    const { credential } = await client.createCredential(input)
+    expect(credential.kind).toBe('secret')
     const before = await state()
     for (const patch of [
       { models: ['missing'] },
