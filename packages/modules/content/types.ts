@@ -238,7 +238,6 @@ export interface RevisionQueryInput {
   readonly model: string
   readonly id: string
   readonly locale?: string
-  readonly scope?: 'document' | 'shared' | 'locale'
   readonly page?: number
   readonly limit?: number
   readonly includeSummaries?: boolean
@@ -262,7 +261,6 @@ export interface RevisionDocument {
   readonly id: string
   readonly model: string
   readonly documentId: string
-  readonly scope: 'document' | 'shared' | 'locale'
   readonly locale?: string
   readonly operation: string
   readonly version: number

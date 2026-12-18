@@ -8,7 +8,7 @@ import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres
 
 describe('native access-control persistence', () => {
   test('incoming dependency inspection filters protected source records and reference fields', async () => {
-    const migrations = await migrationFolder(undefined, true)
+    const migrations = await migrationFolder(undefined, true, 'Migration20261212060000_managed_media')
     try { await withDatabase(async (url, sql) => {
       await migrate({ url, folder: migrations.folder })
       await sql.unsafe('ALTER TABLE public.categories ADD COLUMN code text')

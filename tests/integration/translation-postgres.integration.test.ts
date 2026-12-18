@@ -12,7 +12,6 @@ test('translation authorizes both locale snapshots and reviews selected structur
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     await sql`ALTER TABLE categories_locales ADD COLUMN specs jsonb, ADD COLUMN body jsonb, ADD COLUMN details_subtitle text`
-    await sql`ALTER TABLE categories_locales_published ADD COLUMN specs jsonb, ADD COLUMN body jsonb, ADD COLUMN details_subtitle text`
     for (const id of ['translator', 'translation-owner']) {
       await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
       await sql`INSERT INTO auth.cms_users (user_id) VALUES (${id})`

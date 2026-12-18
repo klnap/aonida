@@ -97,8 +97,7 @@ export async function registeredStatus(base: MigrationStatus, schema: CompiledSc
     }
     for (const model of physical.models) {
       if (modelOwner(schema, model.model.id) !== entry.owner) continue
-      const tables = [model.document.name, model.localized?.name, model.publishedDocument?.name,
-        model.publishedLocalized?.name, model.revisionTable, ...model.relations.flatMap(link => [link.name, link.publishedName])]
+      const tables = [model.document.name, model.localized?.name, model.revisionTable, ...model.relations.map(link => link.name)]
         .filter((name): name is string => !!name)
       const namespace = migrationOwnerSchema(entry.owner)
       const rows = await db.execute(sql`SELECT n.nspname, c.relname, c.relkind,
@@ -107,7 +106,7 @@ export async function registeredStatus(base: MigrationStatus, schema: CompiledSc
           ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS columns, obj_description(c.oid,'pg_class') AS tag
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE (n.nspname='public' OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$') AND c.relname IN (${sql.join(tables)}) AND c.relkind IN ('r','p','v','m','f')`)
-      const missingColumn = [model.document, model.localized, model.publishedDocument, model.publishedLocalized].some(table => {
+      const missingColumn = [model.document, model.localized].some(table => {
         if (!table) return false
         const stored = rows.find(row => row.nspname === namespace && row.relname === table.name)
         return table.columns.some(column => !stored?.columns.includes(column.name))
@@ -143,13 +142,9 @@ export function routeOwnedModels(schema: CompiledSchema, physical: PostgresSchem
     return {
       ...entry, document: table(entry.document),
       ...(entry.localized && { localized: table(entry.localized) }),
-      ...(entry.publishedDocument && { publishedDocument: table(entry.publishedDocument) }),
-      ...(entry.publishedLocalized && { publishedLocalized: table(entry.publishedLocalized) }),
       ...(entry.revisionTable && { revisionTable: prefix + entry.revisionTable }),
       relations: entry.relations.map(link => ({
         ...link, name: prefix + link.name, sourceTable: prefix + link.sourceTable,
-        ...(link.publishedName && { publishedName: prefix + link.publishedName }),
-        ...(link.publishedSourceTable && { publishedSourceTable: prefix + link.publishedSourceTable }),
       })),
     }
   }) }

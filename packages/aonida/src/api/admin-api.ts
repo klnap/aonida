@@ -3555,23 +3555,20 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         if (point.startsWith('revision:')) {
           const revision = await runtime.api.findRevision({ model: model.id, id, revisionId: point.slice('revision:'.length), context: dashboardContext })
           if (!revision) throw new OperationError('INVALID_REVISION', 'A selected revision does not belong to this document.', { errorReason: 'revisionUnavailable' })
-          if (revision.scope === 'locale' && revision.locale !== locale) throw new OperationError('INVALID_REVISION', 'A selected revision belongs to a different locale.', { errorReason: 'revisionLocaleMismatch' })
-          return { label: `${humanize(revision.operation.replace(/^content\./, ''))} · v${revision.version} · ${revision.createdAt}${revision.scope === 'shared' ? ' · Shared' : revision.locale ? ` · ${revision.locale.toUpperCase()}` : ''}`, snapshot: revision.operation === 'unpublish' ? null : safeHistorySnapshot(compiled.fields, revision.snapshot ?? {}), revision, stage: undefined as 'draft' | 'published' | undefined }
+          if (revision.locale !== locale) throw new OperationError('INVALID_REVISION', 'A selected revision belongs to a different locale.', { errorReason: 'revisionLocaleMismatch' })
+          return { label: `${humanize(revision.operation.replace(/^content\./, ''))} · v${revision.version} · ${revision.createdAt}${revision.locale ? ` · ${revision.locale.toUpperCase()}` : ''}`, snapshot: safeHistorySnapshot(compiled.fields, revision.snapshot ?? {}), revision, stage: undefined as 'draft' | 'published' | undefined }
         }
         const stage = point as 'draft' | 'published'
         const document = await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
         return { label: stage === 'draft' ? 'Current draft' : 'Current published', snapshot: document ? safeHistorySnapshot(compiled.fields, document as Readonly<Record<string, JsonValue>>) : null, revision: undefined, stage }
       }
       const [leftSide, rightSide] = await Promise.all([resolvePoint(left), resolvePoint(right)])
-      const revisions = [leftSide.revision, rightSide.revision].filter((revision): revision is NonNullable<typeof revision> => Boolean(revision))
-      if (revisions.length === 2 && (revisions[0]!.scope !== revisions[1]!.scope || revisions[0]!.locale !== revisions[1]!.locale)) throw new OperationError('INVALID_REVISION', 'Revisions from different content scopes cannot be compared.', { errorReason: 'revisionScopeMismatch' })
-      const scopeRevision = revisions[0]
-      const comparisonScope = scopeRevision?.scope === 'shared' ? 'shared' : scopeRevision?.scope === 'locale' ? 'localized' : 'all'
+      const comparisonScope = 'all'
       const stage = rightSide.stage ?? leftSide.stage ?? 'draft'
       const before = leftSide.snapshot ?? {}
       const after = rightSide.snapshot ?? {}
       const compare = (shared?: boolean) => diffContent(compiled, before as Readonly<Record<string, JsonValue>>, after as Readonly<Record<string, JsonValue>>, { stage, ...(locale ? { locale } : {}), ...(shared !== undefined ? { shared } : {}) })
-      const diffs = scopeRevision?.scope === 'shared' ? [compare(true)] : scopeRevision?.scope === 'locale' ? [compare(false)] : model.localization === 'none' ? [compare()] : [compare(false), compare(true)]
+      const diffs = model.localization === 'none' ? [compare()] : [compare(false), compare(true)]
       const diff = { changes: diffs.flatMap(item => item.changes), changedFields: [...new Set(diffs.flatMap(item => item.changedFields))].sort(), comparable: diffs.every(item => item.comparable) }
       return context.json({ left: { label: leftSide.label, snapshot: leftSide.snapshot, ...(leftSide.revision?.unavailablePaths?.length ? { unavailablePaths: leftSide.revision.unavailablePaths } : {}), ...(leftSide.stage ? { stage: leftSide.stage } : {}) }, right: { label: rightSide.label, snapshot: rightSide.snapshot, ...(rightSide.revision?.unavailablePaths?.length ? { unavailablePaths: rightSide.revision.unavailablePaths } : {}), ...(rightSide.stage ? { stage: rightSide.stage } : {}) }, scope: comparisonScope, diff })
     } catch (error) { return handleError(context, error) }

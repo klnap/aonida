@@ -1,3 +1,4 @@
+import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { publicAssets } from '../../media/public/content-queries.js'
 import { hierarchyNodeProjection } from '../../taxonomy/public/content-queries.js'
 import { rankingSettings, rankingPosition } from '../../ordering/public/content-queries.js'
@@ -44,21 +45,25 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     const { model, columns } = entry
     locale ??= model.localized ? localization.defaultLocale : undefined
     const localePolicyAllows = !model.localized || modelLocales.get(model.model.id)?.has(locale ?? '') === true
-    const grants = draft && model.publishedDocument ? context.draftGrant?.resources.filter(grant => grant.model === model.model.id &&
+    const grants = draft && model.revisionTable ? context.draftGrant?.resources.filter(grant => grant.model === model.model.id &&
       (grant.locales === 'all' || (locale !== undefined && grant.locales.includes(locale)))) ?? [] : []
     const branch = (parent: PhysicalTable, localized: PhysicalTable | undefined, working: boolean, gate: SQL): SQL => {
-      const localeJoin = localized ? sql` JOIN ${sql.identifier(localized.name)} AS l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``
+      const stage = working ? 'draft' : 'published'
+      const parentSource = documentSource(model, locale, stage, new Set(columns.filter(column => !column.localized).map(column => column.definition.name)))
+      const localeJoin = localized ? sql` JOIN ${localizedSource(model, stage, new Set(columns.filter(column => column.localized).map(column => column.definition.name)))} AS l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``
+      const links = (table: PhysicalTable | undefined, alias: string) => working && model.revisionTable && model.relations.some(rel => rel.sourceTable === table?.name)
+        ? qualified(alias, '__draft_links') : sql`NULL::jsonb`
       const fields = columns.map(column => sql`, ${qualified(column.localized ? 'l' : 'p', column.definition.name)} AS ${sql.identifier(column.alias)}`)
       return sql`SELECT p.id AS logical_id, ${localized ? sql`l.id` : sql`NULL::text`} AS locale_id,
-        ${working}::boolean AS working${sql.join(fields, sql``)}
-        FROM ${sql.identifier(parent.name)} AS p${localeJoin}
+        ${links(parent, 'p')} AS shared_links, ${links(localized, 'l')} AS locale_links${sql.join(fields, sql``)}
+        FROM ${parentSource} AS p${localeJoin}
         WHERE ${gate} AND ${localePolicyAllows} AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash t WHERE t.model = ${model.model.id} AND t.document_id = p.id)
           ${model.model.upload ? sql`AND EXISTS (SELECT 1 FROM ${publicAssets} m WHERE m.model = ${model.model.id} AND m.id = p.id)` : sql``}`
     }
     const ids = grants.flatMap(grant => grant.ids === 'all' ? [] : [...grant.ids])
     const permitted = grants.some(grant => grant.ids === 'all') ? sql`TRUE` : ids.length ? sql`p.id = ANY(${array(ids)})` : sql`FALSE`
-    const publicRows = model.publishedDocument
-      ? branch(model.publishedDocument, model.publishedLocalized, false, sql`NOT (${permitted})`)
+    const publicRows = model.revisionTable
+      ? branch(model.document, model.localized, false, sql`NOT (${permitted})`)
       : branch(model.document, model.localized, true, sql`TRUE`)
     const all = grants.length ? sql`${publicRows} UNION ALL ${branch(model.document, model.localized, true, permitted)}` : publicRows
     return sql`(${all}) AS ${sql.identifier(entry.name)}`
@@ -98,12 +103,12 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     const mapping = entry.model.relations.find(item => item.field.path === field.path)
     if (!mapping) throw new Error('Content relation mapping unavailable')
     const owner = qualified(entry.name, field.localized ? 'locale_id' : 'logical_id')
-    const query = (table: string, stage: SQL) => sql`SELECT target_id AS id, position::bigint AS pos
-      FROM ${sql.identifier(table)} WHERE source_id = ${owner} AND ${stage}`
-    const working = qualified(entry.name, 'working')
-    return mapping.publishedName
-      ? sql`${query(mapping.name, working)} UNION ALL ${query(mapping.publishedName, sql`NOT ${working}`)}`
-      : query(mapping.name, sql`TRUE`)
+    const links = sql`(${qualified(entry.name, field.localized ? 'locale_links' : 'shared_links')} -> ${field.path}::text)`
+    return sql`SELECT target_id AS id, position::bigint AS pos FROM ${sql.identifier(mapping.name)}
+      WHERE source_id = ${owner} AND ${links} IS NULL
+      UNION ALL SELECT item.value AS id, item.ordinality AS pos
+      FROM jsonb_array_elements_text(${links}) WITH ORDINALITY AS item(value, ordinality)`
+
   }
 
   async function execute(statement: SQL): Promise<Row[]> {

@@ -361,13 +361,13 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
           fieldHistoryRequest={fieldHistoryRequest} canMutate={writable}
           canRestoreRevision={model.access?.revisionRestore !== false}
           canManageCheckpoints={bootstrap?.administrator !== false}
-          restore={async (revision, restoreLocale) => {
+          restore={async (revision, restoreLocale, includeShared) => {
             if (!restoreRef.current) throw new DashboardMessageError('editor.document.editorUnavailable')
             await restoreRef.current(async saved => {
               if (saved.version === undefined) throw new DashboardMessageError('editor.document.draftVersionUnavailable')
               const result = await dashboardClient.restoreRevision(model.id, displayedDocument.id, revision.id, {
                 ...(restoreLocale ? { locale: restoreLocale } : {}), expectedVersion: saved.version,
-                ...(revision.scope === 'shared' ? { includeShared: true } : {}),
+                ...(includeShared ? { includeShared: true } : {}),
               })
               if (result.document) await restore(result.document)
               else { await onRefresh(); setResetKey(value => value + 1) }

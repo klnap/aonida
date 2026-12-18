@@ -7,28 +7,32 @@ import { createAppServices } from 'aonida/internal'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
-// Keep the generated manifest outside migrations/ so no ordinary migrate can discover it.
+// Exercise the committed cutover from the immediately preceding schema.
 const folder = await mkdtemp(join(import.meta.dir, '../.reference-check-'))
 try {
-  await cp(join(import.meta.dir, '../migrations'), folder, { recursive: true })
+  const current = join(import.meta.dir, '../migrations')
+  await cp(current, folder, { recursive: true })
+  await rm(join(folder, 'orm', 'Migration20261218170338_reference_storage.ts'))
   for (const populated of [false, true]) {
     await withIsolatedFixture(async ({ url }) => {
       const sql = new SQL(url)
       const app = await createAppServices({ ...config, database: postgres({ url }) })
       try {
         const schema = compilePostgresSchema(app.schema)
-        const options = { url, schema, folder, name: 'reference_storage' }
+        const options = { url, schema, folder: current, name: 'reference_storage' }
         const history = async () => [...await sql`SELECT id,name,executed_at FROM mikro_orm_migrations ORDER BY id`]
         const before = await history()
         if (!populated) {
           const plan = await diffSchema(options)
-          assert.equal(plan.length, 111)
-          assert.ok(await createMigration(options))
+          assert.equal(plan.length, 66)
+          assert.deepEqual(plan, await diffSchema(options))
+          assert.ok(!plan.some(statement => /_published(?:_|\b)/.test(statement)))
+
         } else {
           await sql`INSERT INTO articles (id,category) VALUES ('source','category'),('other',null)`
           await sql`INSERT INTO articles_related_articles_relations (source_id,target_id,position) VALUES ('source','other',0)`
-          await sql`INSERT INTO articles_revisions (id,document_id,scope,operation,version,snapshot)
-            VALUES ('revision','source','document','update',1,'{"category":"category"}')`
+          await sql`INSERT INTO articles_revisions (id,document_id,status,locale,operation,version,snapshot)
+            VALUES ('revision','source','historical','en','save',1,'{"category":"category"}')`
           await sql`INSERT INTO assets (id) VALUES ('image')`
           await sql`INSERT INTO articles_locales (id,parent_id,locale,illustration)
             VALUES ('localized','source','en','{"model":"assets","assetId":"image","caption":"Keep"}')`
@@ -49,6 +53,13 @@ try {
         assert.deepEqual(await history(), after)
         assert.deepEqual(await diffSchema(options), [])
         assert.equal(await createMigration(options), undefined)
+        const inventory = [...await sql`SELECT relname, relkind FROM pg_class WHERE relnamespace = 'public'::regnamespace
+          AND relkind IN ('r','v','i') ORDER BY relname`]
+        assert.deepEqual(inventory.filter(row => /_published(?:_|$)/.test(row.relname)), [])
+        for (const name of ['articles', 'articles_records', 'articles_locales', 'articles_locales_records', 'articles_revisions', 'articles_articles', 'articles_categories']) {
+          assert.ok(inventory.some(row => row.relname === name), name)
+        }
+        console.log(JSON.stringify(inventory))
         if (populated) {
           await preparePostgresSearch({ url, schema: app.schema })
           assert.equal((await sql`SELECT count(*)::int AS n FROM pg_trigger
@@ -67,6 +78,6 @@ try {
         }
         console.log('Verified reference migration on', populated ? 'populated history' : 'fresh history')
       } finally { await app.close(); await sql.close() }
-    })
+    }, folder)
   }
 } finally { await rm(folder, { recursive: true, force: true }) }

@@ -15,6 +15,7 @@ export interface PhysicalColumn {
 }
 
 export interface PhysicalTable {
+  readonly status?: 'draft' | 'published'
   readonly name: string
   readonly model: string
   readonly kind: 'document' | 'localized' | 'relation'
@@ -24,10 +25,8 @@ export interface PhysicalTable {
 export interface PhysicalRelation {
   readonly path: readonly string[]
   readonly name: string
-  readonly publishedName?: string
   readonly sourceModel: string
   readonly sourceTable: string
-  readonly publishedSourceTable?: string
   readonly targetModel: string
   readonly field: CompiledField
 }
@@ -36,8 +35,6 @@ export interface PostgresModelSchema {
   readonly model: CompiledModel
   readonly document: PhysicalTable
   readonly localized?: PhysicalTable
-  readonly publishedDocument?: PhysicalTable
-  readonly publishedLocalized?: PhysicalTable
   readonly revisionTable?: string
   readonly relations: readonly PhysicalRelation[]
 }
@@ -60,15 +57,9 @@ export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
     if (localeName) reserveTable(tableNames, localeName, model.id)
     const document = makeTable(model, tableName, 'document')
     const localized = localeName ? makeTable(model, localeName, 'localized') : undefined
-    const publishedDocumentName = model.publishing ? physicalIdentifier(`${tableName}_published`) : undefined
-    const publishedLocaleName = model.publishing && localeName ? physicalIdentifier(`${localeName}_published`) : undefined
-    if (publishedDocumentName) reserveTable(tableNames, publishedDocumentName, `${model.id} published state`)
-    if (publishedLocaleName) reserveTable(tableNames, publishedLocaleName, `${model.id} published locales`)
     const revisionTable = model.publishing ? physicalIdentifier(`${tableName}_revisions`) : undefined
     if (revisionTable) reserveTable(tableNames, revisionTable, `${model.id} revisions`)
-    const publishedDocument = publishedDocumentName ? makeTable(model, publishedDocumentName, 'document') : undefined
-    const publishedLocalized = publishedLocaleName ? makeTable(model, publishedLocaleName, 'localized') : undefined
-    return { model, document, ...(localized ? { localized } : {}), ...(publishedDocument ? { publishedDocument } : {}), ...(publishedLocalized ? { publishedLocalized } : {}), ...(revisionTable ? { revisionTable } : {}) }
+    return { model, document, ...(localized ? { localized } : {}), ...(revisionTable ? { revisionTable } : {}) }
   })
   const models = base.map(entry => {
     const relations: PhysicalRelation[] = []
@@ -78,12 +69,7 @@ export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
       if (!sourceTable) throw new OperationError('UNSUPPORTED_FIELD_STORAGE', `Localized relationship "${entry.model.id}.${field.path}" has no locale table.`)
       const name = physicalIdentifier(`${sourceTable}_${field.path.replaceAll('.', '_').replaceAll('[]', '')}_relations`)
       reserveTable(tableNames, name, `${entry.model.id}.${field.path}`)
-      const publishedSourceTable = field.localized ? entry.publishedLocalized?.name : entry.publishedDocument?.name
-      const publishedName = entry.model.publishing && publishedSourceTable
-        ? physicalIdentifier(`${publishedSourceTable}_${field.path.replaceAll('.', '_').replaceAll('[]', '')}_relations`)
-        : undefined
-      if (publishedName) reserveTable(tableNames, publishedName, `${entry.model.id}.${field.path} published relation`)
-      relations.push({ path: field.path.split('.'), name, ...(publishedName ? { publishedName } : {}), sourceModel: entry.model.id, sourceTable, ...(publishedSourceTable ? { publishedSourceTable } : {}), targetModel: field.relationTo!, field })
+      relations.push({ path: field.path.split('.'), name, sourceModel: entry.model.id, sourceTable, targetModel: field.relationTo!, field })
     }
     return { ...entry, relations }
   })
@@ -103,7 +89,7 @@ function makeTable(model: CompiledModel, name: string, kind: 'document' | 'local
   for (const field of model.fields) addFieldColumns(field, kind, [], columns, names, model.id)
   columns.push({ name: 'created_at', dataType: 'timestamp', unique: false })
   columns.push({ name: 'updated_at', dataType: 'timestamp', unique: false })
-  return { name, model: model.id, kind, columns }
+  return { name, model: model.id, kind, columns, ...(model.publishing ? { status: 'published' as const } : {}) }
 }
 
 function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', parentPath: readonly string[], columns: PhysicalColumn[], names: Set<string>, modelId: string, inheritedDefault?: Readonly<Record<string, import('aonida/internal').DatabaseValue>>): void {

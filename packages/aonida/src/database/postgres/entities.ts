@@ -4,7 +4,7 @@ import { constraintName, physicalIdentifier } from './schema.js'
 import type { PhysicalColumn, PhysicalTable, PostgresSchema } from './schema.js'
 
 /**
- * MikroORM metadata for the tables a model compiles to (documents, locales, published copies, revisions and relation
+ * MikroORM metadata for the tables a model compiles to (documents, locales, revisions and relation
  * tables). It exists so schema differences can be computed and reviewed as migrations; runtime persistence never
  * hydrates these entities. Framework-owned tables (comments, trash, locale registry, outbox, search, authentication)
  * are changed only by hand-written migrations and are not described here.
@@ -83,7 +83,8 @@ function revisionTable(name: string, documentTable: string, ref: EntityReference
     properties: {
       id: { type: 'string', primary: true, ...common('text', false), fieldName: 'id' },
       document_id: { kind: 'm:1', entity: ref(documentTable), fieldName: 'document_id', columnType: 'text', nullable: false, deleteRule: 'cascade', updateRule: 'no action', foreignKeyName: foreignKeyName(name, 'document_id', documentTable), index: false },
-      scope: { type: 'string', fieldName: 'scope', ...common('text', false) },
+      status: { type: 'string', fieldName: 'status', ...common('text', false), default: 'historical' },
+      base_version: { type: 'number', fieldName: 'base_version', ...common('int', true) },
       locale: { type: 'string', fieldName: 'locale', ...common('text', true) },
       operation: { type: 'string', fieldName: 'operation', ...common('text', false) },
       operation_id: { type: 'string', fieldName: 'operation_id', ...common('text', true) },
@@ -91,6 +92,10 @@ function revisionTable(name: string, documentTable: string, ref: EntityReference
       snapshot: { type: 'json', fieldName: 'snapshot', ...common('jsonb', false) },
       created_at: { type: 'Date', fieldName: 'created_at', ...common('timestamptz', false), defaultRaw: 'now()' },
     },
+    uniques: [
+      { name: constraintName('uq', name, 'draft'), properties: ['document_id'], where: "status = 'draft' AND locale IS NULL" },
+      { name: constraintName('uq', name, 'draft_locale'), properties: ['document_id', 'locale'], where: "status = 'draft' AND locale IS NOT NULL" },
+    ],
     indexes: [{ name: constraintName('ix', name, 'document_created'), properties: ['document_id', 'created_at'] }, { name: constraintName('ix', name, 'locale'), properties: ['locale'], where: 'locale IS NOT NULL' }],
   } as never)
 }
@@ -120,13 +125,9 @@ export function buildEntitySchemas(schema: PostgresSchema, views: ReadonlyMap<st
     const singleton = Boolean(entry.model.singleton)
     entities.push(modelTable(entry.document, singleton, undefined, ref, views))
     if (entry.localized) entities.push(modelTable(entry.localized, singleton, entry.document.name, ref, views))
-    if (entry.publishedDocument) entities.push(modelTable(entry.publishedDocument, singleton, undefined, ref, views))
-    // The published locale table's parent key references the working document table, as in every existing database.
-    if (entry.publishedLocalized && entry.publishedDocument) entities.push(modelTable(entry.publishedLocalized, singleton, entry.document.name, ref, views))
     if (entry.revisionTable) entities.push(revisionTable(entry.revisionTable, entry.document.name, ref))
     for (const relation of entry.relations) {
       if (!views.has(relation.name)) entities.push(relationTable(relation.name, relation.sourceTable, ref))
-      if (relation.publishedName && relation.publishedSourceTable && !views.has(relation.publishedName)) entities.push(relationTable(relation.publishedName, relation.publishedSourceTable, ref))
     }
   }
   for (const entity of entities) registry.set(entity.meta.className, entity)

@@ -141,16 +141,17 @@ export interface DocumentDatabaseOperations {
   findDocuments(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly allLocales?: boolean; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: TranslationFilter; readonly where?: DatabasePredicate; readonly sort: readonly DatabaseSort[]; readonly limit: number; readonly offset: number }): Promise<DatabaseFindResult>
   getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published' }): Promise<readonly StoredTranslationCount[]>
   getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published' }): Promise<StoredTranslationDetails>
-  getLifecycleSnapshots(input: { readonly model: string; readonly ids: readonly string[]; readonly includeTrash?: boolean }): Promise<readonly LifecycleDocumentSnapshot[]>
+  getLifecycleSnapshots(input: { readonly model: string; readonly ids: readonly string[]; readonly includeTrash?: boolean; readonly selectedWorking?: readonly StoredDocumentResult[]; readonly locale?: string }): Promise<readonly LifecycleDocumentSnapshot[]>
   deleteDocument(input: DocumentReference): Promise<boolean>
   deleteLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly locale: string }): Promise<boolean>
   lockLifecycleDocument(input: DocumentReference): Promise<number>
   advanceLifecycleVersion(input: DocumentReference & { readonly expectedVersion: number }): Promise<number>
+  publicationDraft(input: DocumentReference & { readonly locale?: string }): Promise<{ readonly base: DocumentData; readonly draft: DocumentData } | null>
   writePublishedState(input: { readonly model: string; readonly id: string; readonly shared: DocumentData; readonly locale?: string; readonly localeId?: string; readonly localized?: DocumentData; readonly includeShared: boolean; readonly publishedAt: string }): Promise<void>
   deletePublishedLocale(input: { readonly model: string; readonly id: string; readonly locale?: string }): Promise<boolean>
   listPublishedLocales(input: DocumentReference): Promise<readonly string[]>
-  insertRevision(input: { readonly id: string; readonly model: string; readonly documentId: string; readonly scope: 'document' | 'shared' | 'locale'; readonly locale?: string; readonly operation: string; readonly version: number; readonly snapshot: DocumentData; readonly createdAt: string; readonly operationId?: string }): Promise<void>
-  listRevisions(input: DocumentReference & { readonly allowedLocales?: readonly string[]; readonly locale?: string; readonly scope?: 'document' | 'shared' | 'locale'; readonly operationId?: string; readonly includeSnapshot?: boolean; readonly limit: number; readonly offset: number }): Promise<{ readonly docs: readonly (Omit<RevisionRecord, 'snapshot'> & { readonly snapshot?: DocumentData })[]; readonly totalDocs: number }>
+  insertRevision(input: { readonly status: 'draft' | 'historical'; readonly id: string; readonly model: string; readonly documentId: string; readonly locale?: string; readonly operation: string; readonly version: number; readonly snapshot: DocumentData; readonly createdAt: string; readonly operationId?: string }): Promise<void>
+  listRevisions(input: DocumentReference & { readonly allowedLocales?: readonly string[]; readonly locale?: string; readonly operationId?: string; readonly includeSnapshot?: boolean; readonly limit: number; readonly offset: number }): Promise<{ readonly docs: readonly (Omit<RevisionRecord, 'snapshot'> & { readonly snapshot?: DocumentData })[]; readonly totalDocs: number }>
   getRevision(input: DocumentReference & { readonly revisionId: string }): Promise<RevisionRecord | null>
   deleteRevisions(input: DocumentReference): Promise<void>
   insertOperationRecord(record: StoredOperationRecord): Promise<void>
@@ -162,7 +163,6 @@ export interface RevisionRecord {
   readonly id: string
   readonly model: string
   readonly documentId: string
-  readonly scope: 'document' | 'shared' | 'locale'
   readonly locale?: string
   readonly operation: string
   readonly operationId?: string

@@ -232,6 +232,9 @@
       "aonida/database/postgres/result": [
         "./packages/aonida/src/database/postgres/result.ts"
       ],
+      "aonida/database/postgres/document-source": [
+        "./packages/aonida/src/database/postgres/document-source.ts"
+      ],
       "aonida/database/postgres/filter-condition": [
         "./packages/aonida/src/database/postgres/filter-condition.ts"
       ],

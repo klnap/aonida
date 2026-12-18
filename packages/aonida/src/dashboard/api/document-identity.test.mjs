@@ -67,7 +67,6 @@ test('revision pages and details reject unrelated document histories', async () 
     id: 'rev',
     model,
     documentId: id,
-    scope: 'locale',
     locale,
     operation: 'create',
     version: 1,
@@ -83,8 +82,8 @@ test('revision pages and details reject unrelated document histories', async () 
       id,
       locale,
     )
-  const shared = { ...revision, id: 'shared', scope: 'shared', locale: undefined }
-  expect((await page([revision, shared])).docs).toHaveLength(2)
+  expect((await page([revision])).docs).toEqual([revision])
+  await expect(page([{ ...revision, locale: undefined }])).rejects.toMatchObject(invalid)
   for (const change of [{ model: 'other' }, { documentId: 'other' }, { locale: 'en' }])
     await expect
       .soft(page([revision, { ...revision, id: 'second', ...change }]))

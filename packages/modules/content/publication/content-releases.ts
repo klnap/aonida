@@ -113,7 +113,7 @@ export function createContentReleases(options: {
             const revisionId = entry.revisionIds?.[entry.locales.indexOf(locale)]
             if (revisionId) {
               const revision = await options.api.findRevision({ model: entry.model, id: entry.documentId, revisionId, context })
-              if (!revision?.snapshot || revision.scope !== 'locale' || revision.locale !== locale || revision.operation === 'unpublish' || revision.version > entry.expectedVersion) {
+              if (!revision?.snapshot || revision.locale !== locale || revision.operation === 'unpublish' || revision.version > entry.expectedVersion) {
                 issues.push(`${entry.model}/${entry.documentId} has no eligible draft revision ${revisionId} for ${locale}.`)
               }
             }
@@ -125,7 +125,7 @@ export function createContentReleases(options: {
           const revisionId = entry.revisionIds?.[0]
           if (revisionId) {
             const revision = await options.api.findRevision({ model: entry.model, id: entry.documentId, revisionId, context })
-            if (!revision?.snapshot || revision.scope !== 'document' || revision.operation === 'unpublish' || revision.version > entry.expectedVersion) {
+            if (!revision?.snapshot || revision.locale !== undefined || revision.operation === 'unpublish' || revision.version > entry.expectedVersion) {
               issues.push(`${entry.model}/${entry.documentId} has no eligible document revision ${revisionId}.`)
             }
           }

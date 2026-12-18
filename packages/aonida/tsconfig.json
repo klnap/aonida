@@ -49,6 +49,9 @@
       "aonida/contracts/actor": [
         "./src/contracts/actor.ts"
       ],
+      "aonida/database/postgres/document-source": [
+        "./src/database/postgres/document-source.ts"
+      ],
       "aonida/database/postgres/filter-condition": [
         "./src/database/postgres/filter-condition.ts"
       ],

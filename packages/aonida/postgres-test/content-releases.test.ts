@@ -72,7 +72,7 @@ describe('PostgreSQL content releases', () => {
         expect(rows[0]).toMatchObject({ status: 'completed', history_count: 1 })
 
         const revisionBound = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Selected historical title', identifier: 'revision-bound' } })
-        const historical = (await runtime.api.findRevisions({ model: 'categories', id: revisionBound.id, locale: 'en', scope: 'locale', includeSummaries: true })).docs.find(item => item.operation === 'create')!
+        const historical = (await runtime.api.findRevisions({ model: 'categories', id: revisionBound.id, locale: 'en', includeSummaries: true })).docs.find(item => item.operation === 'create')!
         const changed = await runtime.api.update({ model: 'categories', id: revisionBound.id, locale: 'en', expectedVersion: revisionBound.version!, data: { name: 'Newer working title' } })
         const selectedRevisionRelease = await runtime.contentReleases.create({ name: 'Explicit revision release', entries: [{
           model: 'categories', documentId: revisionBound.id, operation: 'publish', locales: ['en'], expectedVersion: changed.version!, includeShared: true, revisionIds: [historical.id],
@@ -85,7 +85,7 @@ describe('PostgreSQL content releases', () => {
         const third = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'Third', identifier: 'three' } })
         const fourth = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'Forced failure', identifier: 'four' } })
         await sql.unsafe(`CREATE FUNCTION fail_release_publication() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name = 'Forced failure' THEN RAISE EXCEPTION 'fixture publication failure'; END IF; RETURN NEW; END $$`)
-        await sql.unsafe('CREATE TRIGGER fail_release_publication BEFORE INSERT OR UPDATE ON categories_locales_published FOR EACH ROW EXECUTE FUNCTION fail_release_publication()')
+        await sql.unsafe('CREATE TRIGGER fail_release_publication BEFORE INSERT OR UPDATE ON categories_locales FOR EACH ROW EXECUTE FUNCTION fail_release_publication()')
         const failedRelease = await runtime.contentReleases.create({ name: 'Rollback release', entries: [third, fourth].map(document => ({
           model: 'categories', documentId: document.id, operation: 'publish' as const, locales: ['en'], expectedVersion: document.version!, includeShared: true,
         })) }, ownerId)

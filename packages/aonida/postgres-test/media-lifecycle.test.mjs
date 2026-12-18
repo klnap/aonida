@@ -8,7 +8,7 @@ import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost } from '../src/application/instance.js'
-import { defineModel, text, media as mediaField, group } from '../src/models/declarations.js'
+import { defineModel, text, media as mediaField, group, richText } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
@@ -1128,3 +1128,35 @@ test(
     ),
   30000,
 )
+
+test('withdrawal retains rich content and media identifiers independently of newer draft links', () => {
+  const story = defineModel({
+    name: 'story',
+    localization: 'field',
+    publishing: true,
+    fields: { cover: mediaField({ localized: false }), body: richText({ localized: true }) },
+  })
+  return library(async ({ host, upload, media, options }) => {
+    const api = host.services.api
+    const original = await upload('original.png', 'Original')
+    const replacement = await upload('replacement.png', 'Replacement')
+    const cover = asset => ({ model: asset.model, assetId: asset.id })
+    const body = { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'Story', marks: [{ type: 'bold' }] }] },
+    ] }
+    const created = await api.create({ model: 'story', locale: 'en', data: { cover: cover(original), body } })
+    const key = { model: 'story', id: created.id, locale: 'en' }
+    await api.publish({ ...key, expectedVersion: 1 })
+    await api.update({ ...key, expectedVersion: 2, data: { cover: cover(replacement) } })
+    expect((await api.findById({ ...key, stage: 'published' })).cover).toMatchObject(cover(original))
+    await api.unpublish({ ...key, expectedVersion: 3 })
+    expect((await api.findById({ ...key, stage: 'draft' })).cover).toMatchObject(cover(replacement))
+    const withdrawn = (await api.findRevisions(key)).docs.find(row => row.operation === 'unpublish')
+    const detail = await api.findRevision({ ...key, revisionId: withdrawn.id })
+    expect(detail.snapshot).toMatchObject({ cover: cover(original), body: created.body })
+    expect(detail.snapshot.cover).not.toHaveProperty('title')
+    expect(await media.deleteMany([replacement], options)).toMatchObject([
+      { status: 'blocked', reason: 'assetReferenced' },
+    ])
+  }, undefined, [story])
+}, 60000)

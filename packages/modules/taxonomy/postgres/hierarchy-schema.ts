@@ -32,7 +32,7 @@ export function hierarchyRootStatements(entry: PostgresModelSchema, namespace = 
     const seed = `INSERT INTO aonida_hierarchy.cms_hierarchy_nodes
     (model, locale, stage, document_id, parent_id, mpath, sibling_rank)
     SELECT ${model}, '', '${stage}', p.id, NULL, p.id::ltree, (row_number() OVER (ORDER BY p.created_at, p.id) - 1)::integer
-    FROM ${source} p
+    FROM ${source} p ${stage === 'published' ? 'WHERE p.published_at IS NOT NULL' : ''}
     ON CONFLICT (model, locale, stage, document_id) DO NOTHING`
     return namespace === 'public' ? seed :
       `DO $seed$ BEGIN IF to_regclass('${source.replaceAll("'", "''")}') IS NOT NULL THEN ${seed}; END IF; END $seed$`
@@ -40,6 +40,6 @@ export function hierarchyRootStatements(entry: PostgresModelSchema, namespace = 
   return [
     `INSERT INTO aonida_hierarchy.cms_hierarchy_settings (model) VALUES (${model}) ON CONFLICT (model) DO NOTHING`,
     roots('draft', entry.document.name),
-    ...(entry.publishedDocument ? [roots('published', entry.publishedDocument.name)] : []),
+    ...(entry.revisionTable ? [roots('published', entry.document.name)] : []),
   ]
 }

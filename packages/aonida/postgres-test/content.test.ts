@@ -135,20 +135,20 @@ describe('PostgreSQL Content lifecycle', () => {
           WHERE source_model='articles' AND source_id=${article.id} ORDER BY stage`
         const valid = [{ stage: 'draft', target_id: category.id }, { stage: 'published', target_id: category.id }]
         expect(await projections()).toEqual(valid)
-        await sql`UPDATE categories_locales_published SET locale='pl' WHERE parent_id=${category.id} AND locale='en'`
+        await sql`UPDATE categories_locales SET published_at=NULL WHERE parent_id=${category.id} AND locale='en'`
         await expect(rebuild()).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         expect(await projections()).toEqual(valid)
-        await sql`UPDATE categories_locales_published SET locale='en' WHERE parent_id=${category.id} AND locale='pl'`
+        await sql`UPDATE categories_locales SET published_at=now() WHERE parent_id=${category.id} AND locale='en'`
 
         const currentLifecycle = await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }).then(([value]) => value!)
         const edited = await runtime.api.update({ model: 'articles', id: article.id, locale: 'en', expectedVersion: currentLifecycle.version, data: { title: 'Workshop tools' } })
         expect(edited.title).toBe('Workshop tools')
         expect((await runtime.api.findById({ model: 'articles', id: article.id, locale: 'en', stage: 'published' }))?.title).toBe('Hand tools')
 
-        const revisions = await runtime.api.findRevisions({ model: 'articles', id: article.id, locale: 'en', scope: 'locale', includeSummaries: true })
+        const revisions = await runtime.api.findRevisions({ model: 'articles', id: article.id, locale: 'en', includeSummaries: true })
         const original = revisions.docs.find(revision => revision.operation === 'create')
         const originalDetail = original && await runtime.api.findRevision({ model: 'articles', id: article.id, revisionId: original.id })
-        expect(originalDetail?.snapshot).toMatchObject({ title: 'Hand tools', slug: 'hand-tools' })
+        expect(originalDetail?.snapshot).toMatchObject({ title: 'Hand tools', slug: 'hand-tools', category: category.id })
         const restored = await runtime.api.restoreRevision({ model: 'articles', id: article.id, locale: 'en', revisionId: original!.id, expectedVersion: requiredVersion(edited) })
         expect(restored.title).toBe('Hand tools')
         expect((await runtime.api.findById({ model: 'articles', id: article.id, locale: 'en', stage: 'published' }))?.title).toBe('Hand tools')
@@ -160,7 +160,7 @@ describe('PostgreSQL Content lifecycle', () => {
         await runtime.api.publish({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: current!.version })
         await runtime.api.publish({ ...target, locale: 'pl', expectedVersion: requiredVersion(restored) })
         await expect(rebuild()).resolves.toMatchObject({ references: 2 })
-        await sql`DELETE FROM categories_locales_published WHERE parent_id=${category.id} AND locale='pl'`
+        await sql`UPDATE categories_locales SET published_at=NULL WHERE parent_id=${category.id} AND locale='pl'`
         await expect(rebuild()).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         expect(await projections()).toEqual(valid)
       } finally {
@@ -186,7 +186,7 @@ describe('PostgreSQL Content lifecycle', () => {
         const draft = await runtime.api.create({ model: 'articles', locale: 'en', data: { richContent } })
         const target = { model: 'articles', locale: 'en', id: draft.id }
         const first = await runtime.api.publish({ ...target, expectedVersion: requiredVersion(draft) })
-        const revisions = await runtime.api.findRevisions({ ...target, scope: 'locale', includeSummaries: true })
+        const revisions = await runtime.api.findRevisions({ ...target, includeSummaries: true })
         const revisionId = revisions.docs.find(item => item.operation === 'publish')!.id
         const revision = await runtime.api.findRevision({ ...target, revisionId })
         expect(revision?.snapshot?.richContent).toEqual(draft.richContent)
@@ -277,7 +277,7 @@ describe('PostgreSQL Content lifecycle', () => {
         const keep = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Keep', identifier: 'keep' } })
         const retire = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Retire', identifier: 'retire' } })
         const article = await runtime.api.create({ model: 'articles', locale: 'en', data: { title: 'Restore check', slug: 'restore-check', category: retire.id } })
-        const history = await runtime.api.findRevisions({ model: 'articles', id: article.id, scope: 'shared' })
+        const history = await runtime.api.findRevisions({ model: 'articles', id: article.id, locale: 'en' })
         const creation = history.docs.find(revision => revision.operation === 'create')!
         const articleVersion = (await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }))[0]!.version
         await runtime.api.update({ model: 'articles', id: article.id, locale: 'en', expectedVersion: articleVersion, data: { category: keep.id } })
@@ -302,4 +302,78 @@ describe('PostgreSQL Content lifecycle', () => {
       } finally { await runtime.close() }
     })
   }, 60_000)
+})
+
+test('unpublish records the complete withdrawn publication and preserves the newer draft', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const model = 'categories'
+    const runtime = await createAppServices({ models: [{
+      id: model, publishing: true, localization: 'field', fields: [
+        { name: 'identifier', type: 'text', localized: false },
+        { name: 'name', type: 'text', localized: true },
+      ],
+    }], database: postgres({ url }) })
+    try {
+      const { api } = runtime
+      const data = { identifier: 'stable', name: 'Original' }
+      const created = await api.create({ model, locale: 'en', data })
+      const key = { model, locale: 'en', id: created.id }
+      const active = () => sql`SELECT version, base_version, snapshot FROM categories_revisions
+        WHERE document_id = ${key.id} AND locale = 'en' AND status = 'draft'`
+      expect(await active()).toEqual([{ version: 1, base_version: 0, snapshot: data }])
+      await expect(sql`INSERT INTO categories_revisions (id, document_id, status, locale, operation, version, snapshot)
+        SELECT 'duplicate', document_id, status, locale, operation, version, snapshot FROM categories_revisions
+        WHERE document_id = ${key.id} AND status = 'draft'`).rejects.toMatchObject({ code: '23505' })
+      const published = await api.publish({ ...key, expectedVersion: requiredVersion(created) })
+      expect(await active()).toEqual([])
+      const edited = await api.update({ ...key, data: { name: 'Next' }, expectedVersion: requiredVersion(published) })
+      expect(await api.unpublish({ ...key, expectedVersion: requiredVersion(edited) })).toBe(true)
+      expect(await active()).toEqual([{ version: requiredVersion(edited), base_version: requiredVersion(published),
+        snapshot: { ...data, name: 'Next' } }])
+      const rows = await sql`SELECT locale, snapshot FROM categories_revisions WHERE document_id = ${key.id}
+        AND operation = 'unpublish' AND status = 'historical'`
+      expect(rows).toEqual([{ locale: 'en', snapshot: data }])
+      expect(await api.findById({ ...key, stage: 'published' })).toBeNull()
+      expect(await api.findById({ ...key, stage: 'draft' })).toMatchObject({ name: 'Next' })
+      const history = await api.findRevisions(key)
+      const revisionId = history.docs.find(item => item.operation === 'unpublish')!.id
+      const [state] = await api.getLifecycleMetadata({ model, ids: [key.id] })
+      await api.restoreRevision({ ...key, revisionId, expectedVersion: state!.version })
+      expect(await active()).toEqual([{ version: state!.version + 1, base_version: requiredVersion(published), snapshot: data }])
+      expect(await api.findById({ ...key, stage: 'draft' })).toMatchObject(data)
+      expect(await api.findById({ ...key, stage: 'published' })).toBeNull()
+      expect((await api.findRevision({ ...key, revisionId }))?.snapshot).toEqual(data)
+    } finally { await runtime.close() }
+  })
+})
+
+test('locale restore preserves newer shared content unless explicitly selected', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const model = 'categories'
+    const runtime = await createAppServices({ models: [{
+      id: model, publishing: true, localization: 'field', fields: [
+        { name: 'identifier', type: 'text', localized: false },
+        { name: 'name', type: 'text', localized: true },
+      ],
+    }], database: postgres({ url }) })
+    try {
+      const { api } = runtime
+      const data = { identifier: 'earlier', name: 'First' }
+      const created = await api.create({ model, locale: 'en', data })
+      const key = { model, locale: 'en', id: created.id }
+      const original = (await api.findRevisions(key)).docs[0]!
+      expect(original).not.toHaveProperty('scope')
+      expect(await sql`SELECT snapshot FROM categories_revisions WHERE document_id = ${key.id}`).toEqual([{ snapshot: data }])
+      const saved = await api.update({ ...key, data: { identifier: 'later', name: 'Second' }, expectedVersion: requiredVersion(created) })
+      const restored = await api.restoreRevision({ ...key, revisionId: original.id, expectedVersion: requiredVersion(saved) })
+      expect(restored).toMatchObject({ name: 'First', identifier: 'later' })
+      await expect(api.restoreRevision({ ...key, includeShared: true, revisionId: original.id, expectedVersion: requiredVersion(saved) }))
+        .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect(await api.restoreRevision({ ...key, includeShared: true, revisionId: original.id,
+        expectedVersion: requiredVersion(restored) })).toMatchObject(data)
+      expect((await api.findRevision({ ...key, revisionId: original.id }))?.snapshot).toEqual(data)
+    } finally { await runtime.close() }
+  })
 })

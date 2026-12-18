@@ -2,27 +2,25 @@ import { Migration } from 'aonida/migrations'
 
 export class Migration20261208010000_document_identifiers extends Migration {
   override up(): void {
-    this.addSql(`LOCK TABLE categories, categories_published, products, products_published,
+    this.addSql(`LOCK TABLE categories, products,
       categories_revisions, products_revisions, operation_logs IN ACCESS EXCLUSIVE MODE;`)
     this.addSql(`DO $$
       DECLARE relation text;
       DECLARE conflict boolean;
       BEGIN
-        FOREACH relation IN ARRAY ARRAY['categories', 'categories_published', 'products', 'products_published'] LOOP
+        FOREACH relation IN ARRAY ARRAY['categories', 'products'] LOOP
           EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I WHERE code IS NULL OR length(code) > 128 OR code !~ ''^[a-z0-9]+(-[a-z0-9]+)*$'')', relation) INTO conflict;
           IF conflict THEN RAISE EXCEPTION 'Missing or noncanonical identifier in %; resolve before migrating', relation; END IF;
           EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I GROUP BY code HAVING count(*) > 1)', relation) INTO conflict;
           IF conflict THEN RAISE EXCEPTION 'Duplicate identifier in %; resolve before migrating', relation; END IF;
         END LOOP;
         FOREACH relation IN ARRAY ARRAY['categories', 'products'] LOOP
-          EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I d JOIN %I p USING (code) WHERE d.id <> p.id)', relation, relation || '_published') INTO conflict;
-          IF conflict THEN RAISE EXCEPTION 'Identifier used by different draft and published documents in %', relation; END IF;
           EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I WHERE snapshot ? ''code'' AND (snapshot ? ''identifier'' OR jsonb_typeof(snapshot -> ''code'') <> ''string'' OR length(snapshot ->> ''code'') > 128 OR snapshot ->> ''code'' !~ ''^[a-z0-9]+(-[a-z0-9]+)*$''))', relation || '_revisions') INTO conflict;
           IF conflict THEN RAISE EXCEPTION 'Conflicting or noncanonical revision identifier in %', relation; END IF;
         END LOOP;
       END;
     $$;`)
-    for (const table of ['categories', 'categories_published', 'products', 'products_published']) {
+    for (const table of ['categories', 'products']) {
       this.addSql(`ALTER TABLE "${table}" RENAME COLUMN "code" TO "identifier";`)
       this.addSql(table.startsWith('products')
         ? `ALTER TABLE "${table}" RENAME CONSTRAINT "uq_${table}_code" TO "uq_${table}_identifier";`

@@ -193,6 +193,10 @@
       "types": "./dist/packages/modules/notifications/dashboard/index.d.ts",
       "import": "./dist/packages/modules/notifications/dashboard/index.js"
     },
+    "./database/postgres/document-source": {
+      "types": "./dist/packages/aonida/src/database/postgres/document-source.d.ts",
+      "import": "./dist/packages/aonida/src/database/postgres/document-source.js"
+    },
     "./database/postgres/filter-condition": {
       "types": "./dist/packages/aonida/src/database/postgres/filter-condition.d.ts",
       "import": "./dist/packages/aonida/src/database/postgres/filter-condition.js"

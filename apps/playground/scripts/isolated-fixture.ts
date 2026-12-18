@@ -6,7 +6,7 @@ import { migrate } from 'aonida/database/postgres'
 import { playgroundPostgres, playgroundPostgresBinding } from '../local-postgres.js'
 
 /** Only create and drop a fresh database in the labelled local Playground container. */
-export async function withIsolatedFixture<T>(run: (fixture: { url: string; storageDirectory: string }) => Promise<T>): Promise<T> {
+export async function withIsolatedFixture<T>(run: (fixture: { url: string; storageDirectory: string }) => Promise<T>, folder = join(import.meta.dir, '../migrations')): Promise<T> {
   const override = process.env.AONIDA_DASHBOARD_FIXTURE_DATABASE_URL
   const container = process.env.AONIDA_DASHBOARD_FIXTURE_CONTAINER
   const label = process.env.AONIDA_DASHBOARD_FIXTURE_LABEL
@@ -47,7 +47,7 @@ export async function withIsolatedFixture<T>(run: (fixture: { url: string; stora
   try {
     await admin.unsafe(`CREATE DATABASE ${database}`)
     created = true
-    await migrate({ url, folder: join(import.meta.dir, '../migrations') })
+    await migrate({ url, folder })
     return await run({ url, storageDirectory })
   } finally {
     try {

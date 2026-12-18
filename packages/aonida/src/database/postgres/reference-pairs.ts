@@ -36,7 +36,7 @@ function nestedProjection(table: TableName, root: CompiledField, source: Physica
         targets.add(pair)
         return { id, pair }
       })
-      const where = `perspective=${literal(source.name)} AND source_id=doc AND field=(${occurrence})`
+      const where = `status=${literal(source.status ?? 'draft')} AND source_id=doc AND field=(${occurrence})`
       const read = field.hasMany ? "COALESCE(jsonb_agg(reference_value ORDER BY position),'[]'::jsonb)" : 'reference_value'
       const items = field.hasMany ? at : 'jsonb_build_array(' + at + ')'
       const rows = `jsonb_array_elements(${items}) WITH ORDINALITY AS refs(item,ord)`
@@ -47,7 +47,7 @@ function nestedProjection(table: TableName, root: CompiledField, source: Physica
         IF storing THEN
           ${poly ? `IF EXISTS (SELECT 1 FROM ${rows} WHERE item->>'model' IS NULL OR item->>'model' NOT IN (${models.map(literal).join(',')}))
             THEN RAISE EXCEPTION 'Invalid nested target'; END IF;` : ''}
-          ${pairs.map(({ id, pair }) => `INSERT INTO ${table(pair)} SELECT ${literal(source.name)},${occurrence},doc,ord-1,
+          ${pairs.map(({ id, pair }) => `INSERT INTO ${table(pair)} SELECT ${literal(source.status ?? 'draft')},${occurrence},doc,ord-1,
             ${poly ? "item->>'id'" : "item #>> '{}'"} FROM ${rows} ${poly ? "WHERE item->>'model'=" + literal(id) : ''};`).join('\n')}
           replacement := ${field.hasMany ? "'[]'::jsonb" : "'true'::jsonb"};
         ELSE
@@ -81,7 +81,7 @@ function nestedProjection(table: TableName, root: CompiledField, source: Physica
   const body = visit(root, [], literal(path), 0)
   if (!body) return
   const transform = table(physicalIdentifier(source.name + '_' + column + '_references'))
-  const clear = [...targets].map(pair => `DELETE FROM ${table(pair)} WHERE perspective=${literal(source.name)}
+  const clear = [...targets].map(pair => `DELETE FROM ${table(pair)} WHERE status=${literal(source.status ?? 'draft')}
     AND source_id=doc AND starts_with(field,${literal(path + '[')});`).join('\n')
   return {
     transform, targets: [...targets],
@@ -97,7 +97,7 @@ function edges(schema: PostgresSchema, table: TableName, targetTable: TableName,
   const result: Edge[] = []
   const names = new Map<string, string>()
   for (const model of schema.models) {
-    for (const source of [model.document, model.localized, model.publishedDocument, model.publishedLocalized]) {
+    for (const source of [model.document, model.localized]) {
       if (!source) continue
       const add = (targetId: string, field: Pick<Edge, 'path' | 'many' | 'column' | 'unique' | 'polymorphic' | 'nested'>) => {
         const target = targetsSchema.models.find(item => item.model.id === targetId)
@@ -140,7 +140,7 @@ function edges(schema: PostgresSchema, table: TableName, targetTable: TableName,
           const media = mediaUsageStorage({
             read: owned ? table(physicalIdentifier(source.name + '_' + column.name + '_media')) : undefined,
             model: literal(model.model.id), field: literal(path), localized: source.kind === 'localized',
-            published: source === model.publishedDocument || source === model.publishedLocalized,
+            published: source.status === 'published',
             target: literal(upload.model.id), column: quote(column.name), source: table(source.name),
             upload: targetTable(upload.document.name), many: Boolean(many), scalar: field.type === 'relationship',
           })
@@ -148,14 +148,14 @@ function edges(schema: PostgresSchema, table: TableName, targetTable: TableName,
         } else if (column.relationTo) add(column.relationTo, { path, column: column.name, unique: column.unique })
       }
       for (const relation of model.relations) {
-        const many = relation.sourceTable === source.name ? relation.name : relation.publishedSourceTable === source.name ? relation.publishedName : undefined
+        const many = relation.sourceTable === source.name ? relation.name : undefined
         if (!many) continue
         const upload = targetsSchema.models.find(item => item.model.id === relation.targetModel && item.model.upload)
         if (!upload) add(relation.targetModel, { path: relation.field.path, many })
         else result.push({ source, many, path: relation.field.path, pair: 'media_reference', target: upload.document.name,
           media: mediaListStorage({ read: owned ? table(physicalIdentifier(many + '_media')) : undefined,
             model: literal(model.model.id), field: literal(relation.field.path),
-            published: many === relation.publishedName, localized: source.kind === 'localized', target: literal(upload.model.id),
+            published: source.status === 'published', localized: source.kind === 'localized', target: literal(upload.model.id),
             source: table(source.name), upload: targetTable(upload.document.name), view: table(many),
             insert: table(physicalIdentifier(many + '_insert')) }),
         })
@@ -165,8 +165,8 @@ function edges(schema: PostgresSchema, table: TableName, targetTable: TableName,
   return result
 }
 
-const scope = (edge: Edge) => 'perspective = ' + literal(edge.source.name) + ' AND field = ' + literal(edge.path)
-const values = (edge: Edge) => literal(edge.source.name) + ', ' + literal(edge.path)
+const scope = (edge: Edge) => 'status = ' + literal(edge.source.status ?? 'draft') + ' AND field = ' + literal(edge.path)
+const values = (edge: Edge) => literal(edge.source.status ?? 'draft') + ', ' + literal(edge.path)
 const signature = (value: unknown) => marker + createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 function polymorphicRows(edge: Edge, row: string) {
@@ -196,8 +196,7 @@ export function planReferencePairs(schema: PostgresSchema, catalog: ReadonlyMap<
   const statements: string[] = []
   const views = new Map<string, ReadonlySet<string>>()
   const all = edges(schema, table, targetTable, targets, namespace !== 'public')
-  const reserved = new Set(schema.models.flatMap(entry => [entry.document.name, entry.localized?.name, entry.publishedDocument?.name,
-    entry.publishedLocalized?.name, entry.revisionTable, ...entry.relations.flatMap(link => [link.name, link.publishedName])]))
+  const reserved = new Set(schema.models.flatMap(entry => [entry.document.name, entry.localized?.name, entry.revisionTable, ...entry.relations.map(link => link.name)]))
   const pairs = new Set<string>()
   for (const edge of all) {
     if (edge.media || pairs.has(edge.pair)) continue
@@ -207,10 +206,10 @@ export function planReferencePairs(schema: PostgresSchema, catalog: ReadonlyMap<
     if (reserved.has(edge.pair) || catalog.has(edge.pair) && catalog.get(edge.pair) !== tag)
       throw new Error('Model pair conflicts with existing storage: ' + edge.pair)
     if (catalog.has(edge.pair)) continue
-    statements.push(`CREATE TABLE ${name} (perspective text NOT NULL, field text NOT NULL, source_id text NOT NULL,
+    statements.push(`CREATE TABLE ${name} (status text NOT NULL CHECK (status IN ('draft','published')), field text NOT NULL, source_id text NOT NULL,
       position integer NOT NULL CHECK (position >= 0), target_id text NOT NULL, source_locale text NOT NULL DEFAULT '',
-      PRIMARY KEY (perspective, field, source_id, position), UNIQUE (perspective, field, source_id, target_id))`,
-      `CREATE INDEX ON ${name} (target_id, perspective, source_id)`, `COMMENT ON TABLE ${name} IS ${literal(tag)}`)
+      PRIMARY KEY (status, field, source_id, position), UNIQUE (status, field, source_id, target_id))`,
+      `CREATE INDEX ON ${name} (target_id, status, source_id)`, `COMMENT ON TABLE ${name} IS ${literal(tag)}`)
   }
   for (const source of new Set(all.map(edge => edge.source))) {
     const links = all.filter(edge => edge.source === source)
@@ -244,7 +243,7 @@ export function planReferencePairs(schema: PostgresSchema, catalog: ReadonlyMap<
           statements.push(edge.nested.sql, `UPDATE ${name} SET ${quote(edge.column!)}=${edge.nested.transform}(${quote(edge.column!)},id,true)`)
         }
         statements.push(`DO $verify$ BEGIN IF NOT EXISTS (SELECT 1 FROM ${table(edge.pair)}) THEN RETURN; END IF;
-          IF EXISTS (SELECT 1 FROM ${table(edge.pair)} p WHERE perspective=${literal(source.name)}
+          IF EXISTS (SELECT 1 FROM ${table(edge.pair)} p WHERE status=${literal(source.status ?? 'draft')}
           AND starts_with(field,${literal(edge.path + '[')}) AND NOT EXISTS (SELECT 1 FROM ${targetTable(edge.target)} t WHERE t.id=p.target_id))
           THEN RAISE EXCEPTION 'Unresolved nested reference'; END IF; END $verify$`)
         continue
@@ -319,7 +318,7 @@ export function planReferencePairs(schema: PostgresSchema, catalog: ReadonlyMap<
     }
     const clean = table(physicalIdentifier(source.name + '_unlink'))
     statements.push(`CREATE FUNCTION ${clean}() RETURNS trigger LANGUAGE plpgsql AS $unlink$ BEGIN
-      ${[...new Set(links.filter(edge => !edge.media).map(edge => edge.pair))].map(pair => `DELETE FROM ${table(pair)} WHERE perspective=${literal(source.name)} AND source_id=OLD.id;`).join('\n')}
+      ${[...new Set(links.filter(edge => !edge.media).map(edge => edge.pair))].map(pair => `DELETE FROM ${table(pair)} WHERE status=${literal(source.status ?? 'draft')} AND source_id=OLD.id;`).join('\n')}
       ${links.map(edge => edge.media?.remove).join('\n')}
       RETURN OLD; END $unlink$`, `CREATE TRIGGER unlink_record AFTER DELETE ON ${base} FOR EACH ROW EXECUTE FUNCTION ${clean}()`)
   }

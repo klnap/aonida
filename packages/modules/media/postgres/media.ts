@@ -1,3 +1,4 @@
+import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { postgresMediaCatalog } from './media-catalog.js'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
@@ -40,23 +41,18 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       { model: entry, table: entry.document, scope: 'working', localized: false },
       { model: entry, table: entry.localized, scope: 'working', localized: true },
     ]
-    if (entry.publishedDocument) {
-      const published: PostgresModelSchema = {
-        ...entry,
-        document: entry.publishedDocument,
-        relations: entry.relations.filter(relation => relation.publishedName && relation.publishedSourceTable).map(relation => ({
-          ...relation, name: relation.publishedName!, sourceTable: relation.publishedSourceTable!,
-        })),
-      }
-      stages.push({ model: published, table: entry.publishedDocument, scope: 'published', localized: false },
-        { model: published, table: entry.publishedLocalized, scope: 'published', localized: true })
+    if (entry.revisionTable) {
+      stages.push({ model: entry, table: entry.document, scope: 'published', localized: false },
+        { model: entry, table: entry.localized, scope: 'published', localized: true })
     }
     let count = 0
     for (const { model, table, scope, localized } of stages) {
       if (!table) continue
       const ownerColumn = localized ? 'parent_id' : 'id'
       const where = id ? sql`WHERE ${sql.identifier(ownerColumn)} = ${id}` : sql``
-      for (const row of rows(await db.execute(sql`SELECT * FROM ${sql.identifier(table.name)} ${where}`))) {
+      const stage = scope === 'published' ? 'published' : 'draft'
+      const source = localized ? localizedSource(entry, stage) : documentSource(entry, undefined, stage)
+      for (const row of rows(await db.execute(sql`SELECT * FROM ${source} owner ${where}`))) {
         count += await writeReferences(entry, String(row[ownerColumn]), scope, String(row.id), String(row.locale ?? ''), await readData(db, model, table, row))
       }
     }

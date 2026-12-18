@@ -53,6 +53,9 @@
       "aonida/models/*": [
         "../aonida/src/models/*"
       ],
+      "aonida/database/postgres/document-source": [
+        "../aonida/src/database/postgres/document-source.ts"
+      ],
       "aonida/database/postgres/filter-condition": [
         "../aonida/src/database/postgres/filter-condition.ts"
       ],

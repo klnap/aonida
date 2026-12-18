@@ -15152,7 +15152,6 @@
           "id",
           "model",
           "documentId",
-          "scope",
           "operation",
           "version",
           "createdAt"
@@ -15166,13 +15165,6 @@
           },
           "documentId": {
             "type": "string"
-          },
-          "scope": {
-            "enum": [
-              "document",
-              "shared",
-              "locale"
-            ]
           },
           "locale": {
             "type": "string"

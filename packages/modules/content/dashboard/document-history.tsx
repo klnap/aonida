@@ -30,7 +30,7 @@ type UI = ReactNode
 export function DocumentHistory({ model, document, locale, workspace, metadata, client, fieldHistoryRequest, restore, restoreField, canMutate, canRestoreRevision, canManageCheckpoints, disabled }: {
   model: DashboardModel; document: DashboardDocument; locale?: string | undefined; workspace?: LocalizationWorkspace | undefined
   metadata: DashboardBootstrap['localeMetadata']; client: DashboardClient; fieldHistoryRequest?: FieldHistoryRequest | undefined
-  restore(revision: DashboardRevision, locale?: string): Promise<void>
+  restore(revision: DashboardRevision, locale?: string, includeShared?: boolean): Promise<void>
   restoreField(path: readonly string[], locale: string | undefined, value: unknown): Promise<void>
   canMutate: boolean; canRestoreRevision: boolean; canManageCheckpoints: boolean; disabled: boolean
 }): UI {
@@ -96,7 +96,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
   })
   const checkpointKey = ['dashboard', 'revision-checkpoint', model.id, document.id, selected?.id] as const
   const checkpoint = useQuery({ queryKey: checkpointKey, queryFn: ({ signal }) => client.getRevisionCheckpoint(model.id, document.id, selected!.id, signal),
-    enabled: view === 'history' && Boolean(selected && selected.operation !== 'unpublish') && tab === 'revisions' })
+    enabled: view === 'history' && Boolean(selected) && tab === 'revisions' })
   useEffect(() => {
     if (!fieldHistoryRequest) return
     setField(fieldHistoryRequest); setFieldRevision(undefined); setPage(1); setError(undefined); setView('history')
@@ -139,12 +139,12 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
     const changes = record.changes.filter(change => matchesHistoryPath(change, field.identity!))
     return changes.length ? [{ ...record, changes }] : []
   }) : activity.data?.docs
-  const matchingSnapshot = detail.data?.snapshot && field?.identity && (field.localized ? detail.data.scope === 'locale' && detail.data.locale === scopedLocale : detail.data.scope !== 'locale') ? detail.data.snapshot : undefined
+  const matchingSnapshot = detail.data?.snapshot && field?.identity && (!field.localized || detail.data.locale === scopedLocale) ? detail.data.snapshot : undefined
   const workingScope = workspace ? field?.localized ? workspace.locales.find(item => item.locale === scopedLocale)?.values : workspace.shared : document
   const historyField = field?.identity && (findHistoryField(model.fields, field.identity, workingScope) ?? findHistoryField(model.fields, field.identity, matchingSnapshot))
   const historicalValue = matchingSnapshot && field?.identity ? revisionValue(matchingSnapshot, field.identity) : undefined
   const currentValue = field?.identity ? revisionValue(workingScope, field.identity) : undefined
-  const availableRevisions = known.filter(revision => revision.scope !== 'locale' || revision.locale === scopedLocale)
+  const availableRevisions = known.filter(revision => !scopedLocale || revision.locale === scopedLocale)
   const resultPage = tab === 'revisions' && !field ? revisions.data : activity.data
   const comparisonResult = comparison.data
   const activityLabels: Readonly<Record<string, string>> = {
@@ -174,7 +174,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
   }
   const revisionOptions = (other: string) => {
     const selectedRevision = availableRevisions.find(item => `revision:${item.id}` === other)
-    return selectedRevision ? availableRevisions.filter(item => item.scope === selectedRevision.scope && item.locale === selectedRevision.locale) : availableRevisions
+    return selectedRevision ? availableRevisions.filter(item => item.locale === selectedRevision.locale) : availableRevisions
   }
   const comparisonScope = comparisonResult?.scope === 'shared' ? { key: '', shared: true }
     : comparisonResult?.scope === 'localized' && scopedLocale ? { key: '', locale: scopedLocale } : { key: '' }
@@ -184,7 +184,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
   const comparisonSource = (point: string, side: 'left' | 'right') => {
     const revision = availableRevisions.find(item => `revision:${item.id}` === point)
     if (revision) {
-      const scope = revision.scope === 'shared' ? t('history.values.shared') : revision.locale ? localeName(revision.locale, metadata) : revision.scope
+      const scope = revision.locale ? localeName(revision.locale, metadata) : t('settings.contentReleases.document')
       return <span>{revision.actorId ?? t('editor.document.unknownAuthor')} · {formatDate(revision.createdAt, i18n.language)} · {t(`editor.document.revisionOperations.${revision.operation}`, { defaultValue: humanize(revision.operation) })} · {scope}</span>
     }
     const stage = point === 'draft' ? 'draft' : 'published'
@@ -236,19 +236,20 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
                   : !revisions.data.docs.length ? <Text size="small" className="text-ui-fg-subtle">{t('editor.document.noRevisions')}</Text>
                   : revisions.data.docs.map(revision => <div key={revision.id} className="grid gap-2 border-b border-ui-border-base pb-3">
                     <div className="flex flex-wrap items-center justify-between gap-2"><Text size="small">{t(`editor.document.revisionOperations.${revision.operation}`, { defaultValue: humanize(revision.operation) })}</Text><Text size="xsmall" className="text-ui-fg-subtle">{formatDate(revision.createdAt, i18n.language)}</Text></div>
-                    <Text size="xsmall" className="text-ui-fg-subtle">{t('editor.document.revisionVersion', { version: revision.version, scope: revision.locale ? localeName(revision.locale, metadata) : revision.scope === 'shared' ? t('editor.document.sharedFields') : revision.scope })}{revision.actorId ? ` · ${revision.actorId}` : ''}</Text>
+                    <Text size="xsmall" className="text-ui-fg-subtle">{t('editor.document.revisionVersion', { version: revision.version, scope: revision.locale ? localeName(revision.locale, metadata) : t('settings.contentReleases.document') })}{revision.actorId ? ` · ${revision.actorId}` : ''}</Text>
                     {revision.checkpoint && <Text size="small">{revision.checkpoint.name}</Text>}
                     {revision.changedFields?.length ? <Text size="xsmall" className="wrap-anywhere text-ui-fg-subtle">{revision.changedFields.join(', ')}</Text> : null}
                     <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="secondary" onClick={() => { setSelected(revision); setCheckpointName(undefined) }}><Icon icon={icons.action.preview} />{t('editor.document.viewRevision')}</Button>
                       <Button type="button" size="sm" variant="ghost" onClick={() => compare(revision)}><Icon icon={icons.content.collection} />{t('editor.document.compare')}</Button>
-                      {canMutate && canRestoreRevision && revision.operation !== 'unpublish' && <Button type="button" size="sm" variant="ghost" loading={pendingAction === `restore-revision-${revision.id}`} disabled={busy} onClick={() => void run(`restore-revision-${revision.id}`, async () => {
-                        if (!await prompt(t => ({ title: t('editor.document.restoreRevisionTitle'), description: revision.scope === 'shared'
+                      {canMutate && canRestoreRevision && (revision.locale ? [false, true] : [false]).map(includeShared =>
+                        <Button key={String(includeShared)} type="button" size="sm" variant="ghost" loading={pendingAction === `restore-revision-${revision.id}`} disabled={busy} onClick={() => void run(`restore-revision-${revision.id}`, async () => {
+                        if (!await prompt(t => ({ title: t('editor.document.restoreRevisionTitle'), description: includeShared
                           ? t('editor.document.restoreSharedRevision') : t('editor.document.restoreRecordedValues'),
                         confirmText: t('editor.document.restoreRevisionAction'), confirmIcon: icons.action.restore, cancelText: t('common.actions.cancel') }))) return
-                        await restore(revision, revision.locale ?? scopedLocale)
+                        await restore(revision, revision.locale, includeShared)
                         await queryClient.invalidateQueries({ queryKey: revisionsKey })
                         setView(undefined)
-                      })}><Icon icon={icons.action.restore} />{t('editor.document.restoreDraft')}</Button>}
+                      })}><Icon icon={icons.action.restore} />{includeShared ? t('editor.document.restoreDraftWithShared') : t('editor.document.restoreDraft')}</Button>)}
                     </div>
                     {selected?.id === revision.id && <div className="grid gap-2 rounded-md bg-ui-bg-subtle p-3">
                       <RevisionSnapshot client={client} model={model} document={document} revision={revision} />

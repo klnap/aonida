@@ -26,5 +26,4 @@ CREATE TABLE "media_references" (
 );
 --> statement-breakpoint
 ALTER TABLE "articles_locales" ADD COLUMN "illustration" jsonb;--> statement-breakpoint
-ALTER TABLE "articles_locales_published" ADD COLUMN "illustration" jsonb;--> statement-breakpoint
 CREATE INDEX "ix_media_references_owner" ON "media_references" USING btree ("owner_model","owner_id","scope");

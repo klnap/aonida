@@ -6,10 +6,11 @@ const model = 'bulletins'
 const models = [
   defineModel({
     name: model,
+    content: { public: true },
     localization: 'field',
     publishing: true,
     fields: {
-      code: text({ required: true }),
+      code: text({ required: true, content: { public: true } }),
       title: text({ localized: true, required: true }),
     },
   }),
@@ -101,6 +102,15 @@ test(
       expect(result.publishedLocales.sort()).toEqual(['en', 'pl'])
       expect(await read('en')).toMatchObject({ code: 'next', title: 'News' })
       expect(await read('pl')).toMatchObject({ code: 'next', title: 'Wieści' })
+      const history = await api.findRevisions({ model, id })
+      for (const [locale, title] of [['en', 'News'], ['pl', 'Wieści']]) {
+        for (const version of [saved.version, result.version]) {
+          const rows = history.docs.filter(item => item.locale === locale && item.version === version)
+          expect(rows).toHaveLength(1)
+          expect(await api.findRevision({ model, id, revisionId: rows[0].id }))
+            .toMatchObject({ snapshot: { code: 'next', title } })
+        }
+      }
     }),
   30000,
 )
@@ -187,3 +197,50 @@ test(
     }),
   30000,
 )
+
+test('publishing a conflicting shared draft uses its original base and rolls back', () =>
+  run(async ({ services: { api, content } }) => {
+    const { id, version, read } = await drafts(api, { title: 'Wieści' })
+    const key = { model, id }
+    const initial = await api.publishAll({ ...key, expectedVersion: version, confirmShared: true })
+    const en = await api.update({ ...key, locale: 'en', expectedVersion: initial.version,
+      data: { code: 'english', title: 'Latest' } })
+    const pl = await api.update({ ...key, locale: 'pl', expectedVersion: en.version,
+      data: { code: 'polish' } })
+    const published = await api.publish({ ...key, locale: 'pl', expectedVersion: pl.version, includeShared: true })
+    const query = { operation: 'find', model, locale: 'en', select: { code: true } }
+    const draftGrant = { expiresAt: Date.now() + 60000,
+      resources: [{ model, ids: [id], locales: ['en'], fields: ['code'] }] }
+    expect(await content.query(query)).toMatchObject({ items: [{ code: 'polish' }] })
+    await expect(content.query({ ...query, draft: true })).rejects.toMatchObject({ code: 'DRAFT_UNAUTHORIZED' })
+    expect(await content.query({ ...query, draft: true }, { draftGrant }))
+      .toMatchObject({ items: [{ code: 'english' }] })
+    const pending = { model, locale: 'en', stage: 'draft', where: { code: { eq: 'english' } } }
+    expect(await api.find(pending)).toMatchObject({ totalDocs: 1, docs: [{ id, code: 'english' }] })
+    expect(await api.count({ ...pending, locale: 'pl' })).toBe(0)
+    expect(await api.count({ ...pending, stage: 'published' })).toBe(0)
+    const saved = await api.update({ ...key, locale: 'en', expectedVersion: published.version,
+      mode: 'autosave', data: { title: 'New headline' } })
+    expect(saved).toMatchObject({ code: 'english', title: 'New headline' })
+    expect(await read('en', 'draft')).toMatchObject({ code: 'english', title: 'New headline' })
+    expect(await read('pl', 'draft')).toMatchObject({ code: 'polish', title: 'Wieści' })
+    for (const [locale, hasSharedChanges] of [['en', true], ['pl', false]]) {
+      const expected = { version: saved.version, hasSharedChanges }
+      expect(await read(locale, 'draft')).toMatchObject(expected)
+      expect((await api.getLifecycleMetadata({ model, ids: [id], locale }))[0]).toMatchObject(expected)
+      expect((await api.find({ model, locale, stage: 'draft' })).docs.find(item => item.id === id)).toMatchObject(expected)
+    }
+    const autosave = (await api.findRevisions({ ...key, locale: 'en' })).docs.find(r => r.version === saved.version)
+    const discarded = await api.discardDraft({ ...key, locale: 'en', expectedVersion: saved.version })
+    expect(discarded).toMatchObject({ code: 'english', title: 'News' })
+    const restored = await api.restoreRevision({ ...key, locale: 'en', expectedVersion: discarded.version, revisionId: autosave.id })
+    expect(restored).toMatchObject({ code: 'english', title: 'New headline' })
+    const history = await api.findRevisions(key)
+    await expect(api.publish({ ...key, locale: 'en', expectedVersion: restored.version, includeShared: true }))
+      .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    expect(await api.findRevisions(key)).toEqual(history)
+    expect(await read('en')).toMatchObject({ code: 'polish', title: 'News' })
+    expect(await read('pl')).toMatchObject({ code: 'polish', title: 'Wieści' })
+    await api.publish({ ...key, locale: 'en', expectedVersion: restored.version })
+    expect(await read('en')).toMatchObject({ code: 'polish', title: 'New headline' })
+  }), 30000)

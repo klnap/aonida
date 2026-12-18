@@ -1137,7 +1137,7 @@ export class DashboardClient {
     if (locale) query.set('locale', locale)
     return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions?${query}`, signal,
       (value): value is DashboardRevisionResult => isRevisionResult(value) && value.docs.every(row =>
-        row.model === model && row.documentId === id && (row.scope !== 'locale' || !locale || sameLocale(locale, row.locale))))
+        row.model === model && row.documentId === id && (!locale || sameLocale(locale, row.locale))))
   }
 
   getRevision(model: string, id: string, revisionId: string, signal?: AbortSignal): Promise<DashboardRevision> {
@@ -1456,7 +1456,7 @@ function isOrderingSourcesSnapshot(value: unknown): value is OrderingSourcesSnap
 function isOrderingContexts(value: unknown): value is { readonly contexts: readonly OrderingContext[]; readonly total: number } {
   return isRecord(value) && isNumber(value.total) && Array.isArray(value.contexts) && value.contexts.every(item => isRecord(item) && isString(item.id) && isString(item.title))
 }
-function isRevision(value: unknown): value is DashboardRevision { return isRecord(value) && isString(value.id) && isString(value.model) && isString(value.documentId) && isString(value.scope) && isString(value.operation) && isNumber(value.version) && isString(value.createdAt) }
+function isRevision(value: unknown): value is DashboardRevision { return isRecord(value) && isString(value.id) && isString(value.model) && isString(value.documentId) && (value.locale === undefined || isString(value.locale)) && isString(value.operation) && isNumber(value.version) && isString(value.createdAt) }
 function isRevisionResult(value: unknown): value is DashboardRevisionResult { return isRecord(value) && Array.isArray(value.docs) && value.docs.every(isRevision) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) }
 function isActivityResult(value: unknown): value is DashboardActivityResult { return isRecord(value) && Array.isArray(value.docs) && value.docs.every(item => isRecord(item) && isString(item.id) && isString(item.action) && isString(item.createdAt) && isRecord(item.resource) && Array.isArray(item.changes)) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) }
 function isComparisonResult(value: unknown): value is DashboardComparisonResult {

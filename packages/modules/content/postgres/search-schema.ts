@@ -21,6 +21,7 @@ export function searchLanguages(locales: readonly string[]): readonly string[] {
 interface SearchSource {
   readonly table: string
   readonly columns: readonly string[]
+  readonly triggerOnly?: boolean
   readonly handler: string
   readonly id: string
   readonly remove: string
@@ -29,10 +30,10 @@ interface SearchSource {
 
 export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
   const sources: SearchSource[] = []
-  for (const { model, document, localized, publishedDocument, publishedLocalized } of schema.models) {
+  for (const { model, document, localized, revisionTable } of schema.models) {
     if (!model.search) continue
-    for (const [table, stage] of [[document, 'draft'], [localized, 'draft'], [publishedDocument, 'published'], [publishedLocalized, 'published']] as const) {
-      if (!table) continue
+    for (const [table, stage] of [[document, 'draft'], [localized, 'draft'], [document, 'published'], [localized, 'published']] as const) {
+      if (!table || (!revisionTable && stage === 'published')) continue
       const isLocale = table.kind === 'localized'
       const modelId = literal(model.id)
       const perspective = literal(stage)
@@ -51,8 +52,33 @@ export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
           WHERE entries.label IS DISTINCT FROM EXCLUDED.label;`,
         ...allowed.map(field => fieldInsert(table, field, rowKey, kind, Boolean(localized), filter)),
       ].join('\n')
-      sources.push({ table: table.name, columns: table.columns.map(column => column.name), handler: `sync_${hash(table.name).slice(0, 40)}`, id: 'id',
-        remove: `DELETE FROM ${dbObject('entries')} WHERE ${filter} AND field NOT IN ('@asset', '@filename');`, insert })
+      const remove = `DELETE FROM ${dbObject('entries')} WHERE ${filter} AND field NOT IN ('@asset', '@filename');`
+      const handler = `sync_${hash(table.name).slice(0, 40)}`
+      if (stage === 'published') {
+        const index = sources.findIndex(source => source.table === table.name)
+        const draft = sources[index]!
+        sources[index] = { ...draft, remove: remove + draft.remove,
+          insert: `IF p_row->>'published_at' IS NULL THEN ${remove} ELSE ${insert} END IF; ${draft.insert}` }
+        continue
+      }
+      const fields = table.columns.flatMap(column => column.fieldPath
+        ? [`${literal(column.name)}, v_snapshot #> ARRAY[${column.fieldPath.map(literal).join(', ')}]::text[]`] : [])
+      const overlay = revisionTable && fields.length ? `
+        SELECT snapshot INTO v_snapshot FROM __owner__.${identity(revisionTable.split('.').at(-1)!)}
+        WHERE document_id = ${id} AND status = 'draft' ${isLocale ? `AND locale = ${locale}` : ''}
+        ORDER BY version DESC, id DESC LIMIT 1;
+        IF FOUND THEN p_row := p_row || jsonb_build_object(${fields.join(', ')}); END IF;` : ''
+      sources.push({ table: table.name, columns: table.columns.map(column => column.name), handler, id: 'id', remove, insert: overlay + insert })
+    }
+    if (revisionTable) {
+      const refresh = [document, localized].flatMap(table => table ? [
+        `PERFORM ${dbObject(`sync_${hash(table.name).slice(0, 40)}`)}(to_jsonb(r), false)
+          FROM __owner__.${identity(table.name.split('.').at(-1)!)} r
+          WHERE ${table === document ? 'r.id' : 'r.parent_id'} = p_row->>'document_id'
+          ${table === document ? '' : "AND r.locale = p_row->>'locale'"};`
+      ] : []).join('\n')
+      sources.push({ table: revisionTable, triggerOnly: true, columns: ['id', 'document_id', 'status', 'snapshot'], id: 'id',
+        handler: `sync_${hash(revisionTable).slice(0, 40)}`, remove: refresh, insert: refresh })
     }
   }
   const media = schema.models.filter(entry => entry.model.upload && entry.model.search)
@@ -218,12 +244,12 @@ export function installSource(source: SearchSource, ownerSchema: string, localTr
   const trigger = localTrigger ? qualified(ownerSchema, 'tbd_search_on_change') : dbObject('on_change')
   const handler = dbObject(source.handler)
   const table = qualified(ownerSchema, source.table)
-  const body = `DECLARE v_text text; BEGIN
+  const body = `DECLARE v_text text; v_snapshot jsonb; BEGIN
     IF p_delete THEN ${source.remove} ELSE ${source.insert} END IF;
   END;`
   return `
     CREATE OR REPLACE FUNCTION ${handler}(p_row jsonb, p_delete boolean) RETURNS void
-      LANGUAGE plpgsql SET search_path = pg_catalog AS ${literal(body)};
+      LANGUAGE plpgsql SET search_path = pg_catalog AS ${literal(body.replaceAll('__owner__', identity(ownerSchema)))};
     ${localTrigger ? changeTrigger(trigger) : ''}
     DROP TRIGGER IF EXISTS tbd_search_sync ON ${table};
     CREATE TRIGGER tbd_search_sync AFTER INSERT OR UPDATE OR DELETE ON ${table}
