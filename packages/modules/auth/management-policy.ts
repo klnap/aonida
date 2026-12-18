@@ -103,7 +103,7 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
       return (['publish', 'unpublish'] as const).flatMap(operation =>
         actor.permissions.includes('publication:' + operation) &&
         actor.permissions.includes(`model.${permissionSegment(model.id)}:${operation}`)
-          ? [{ model: model.id, operation, revisions: actor.permissions.includes('revisions:restore') }]
+          ? [{ model: model.id, operation, revisions: Boolean(model.lifecycle.revisions) && actor.permissions.includes('revisions:restore') }]
           : [])
     })
   }
@@ -556,8 +556,8 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
         grant = authorizeHumanPermissions(actor, [impactPermission])
       }
       if (!grant.allowed) return grant
-      if ((operationId.includes('Revision') || operationId === 'restoreDocumentRevision') && !model.publishing) {
-        return { allowed: false, reason: 'Revision operations require a publishing model.' }
+      if ((operationId.includes('Revision') || operationId === 'restoreDocumentRevision') && !model.lifecycle.revisions) {
+        return { allowed: false, reason: 'Revision operations require revision history.' }
       }
       if ((operationId.startsWith('publish') || operationId === 'unpublishDocument' || operationId === 'getDocumentLifecycle') && !model.publishing) {
         return { allowed: false, reason: 'Publication operations require a publishing model.' }

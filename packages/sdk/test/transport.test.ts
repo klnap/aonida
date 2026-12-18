@@ -9,6 +9,7 @@ test('the client serializes typed reads with request-local locale and header ove
     search: false,
     searchFields: [],
     publishing: false,
+    lifecycle: { drafts: false, revisions: false },
     localization: 'document',
   } as const
   const schema = {

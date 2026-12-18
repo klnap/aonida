@@ -9,7 +9,7 @@ import type { EmailService } from 'aonida/email'
 import { FieldRegistry, registerBuiltinFields } from 'aonida/models/registry'
 
 const model: CompiledModel = {
-  id: 'articles', singleton: false, publishing: false, contentPublic: false, localization: 'none',
+  id: 'articles', singleton: false, publishing: false, lifecycle: { drafts: false, revisions: false }, contentPublic: false, localization: 'none',
   fields: [
     { name: 'owner', path: 'owner', type: 'text', dataType: 'string', localized: false, required: true, unique: false, trackChanges: true },
     { name: 'status', path: 'status', type: 'text', dataType: 'string', localized: false, required: true, unique: false, trackChanges: true },

@@ -25,11 +25,13 @@ interface DocumentDomains {
   media(executor: Executor, readData: typeof extractData): {
     operations: NonNullable<DatabaseConnectionContext['media']>
     insertRevision(input: Parameters<DatabaseOperations['insertRevision']>[0]): Promise<number>
+    removeRevisionReferences(ids: readonly string[]): Promise<void>
     purgeReferences(input: DocumentReference): Promise<void>
     deleteRevisions(input: DocumentReference): Promise<void>
   }
   removeRankings(executor: Executor, input: DocumentReference, orderable: boolean, hasRankings: boolean): Promise<void>
   removeLocaleRanking(executor: Executor, input: Parameters<DatabaseOperations['deleteLocalizedDocument']>[0]): Promise<void>
+  releaseUsesRevision(id: SQL): SQL
   commentCounts(input: DocumentReference): SQL
   purgeComments(executor: Executor, input: DocumentReference): Promise<void>
   lockAssignments(executor: Executor, model: string): Promise<void>
@@ -428,7 +430,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
               id: document.id, document, locales: new Map(localeDocument ? [[localeDocument.locale, localeDocument]] : []),
             }))
           : await readLifecycleStage(executor, model, ids, 'draft', mode, input.locale)
-        const published = model.revisionTable ? await readLifecycleStage(executor, model, ids, 'published', mode) : []
+        const published = model.model.publishing ? await readLifecycleStage(executor, model, ids, 'published', mode) : []
         const byId = new Map<string, { working?: LifecycleStageSnapshot; published?: LifecycleStageSnapshot }>()
         for (const item of working) byId.set(item.id, { working: item })
         for (const item of published) {
@@ -475,7 +477,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async lockLifecycleDocument(input) {
       return safeOperation('lock lifecycle document', async () => {
         const model = getModel(models, input.model)
-        if (!model.model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Publishing is not enabled for model "${input.model}".`)
+        if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Publishing is not enabled for model "${input.model}".`)
         const row = firstRow(await executor.execute(sql`SELECT ${sql.identifier('version')} FROM ${sql.identifier(model.document.name)} WHERE ${sql.identifier('id')} = ${input.id} AND ${activeContent(input.model, sql`id`)} FOR UPDATE`))
         if (!row) throw new OperationError('OPERATION_NOT_FOUND', `Document "${input.id}" does not exist in model "${input.model}".`)
         return Number(row.version)
@@ -494,7 +496,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const name = getModel(models, input.model).revisionTable
         if (!name) throw new OperationError('PUBLISHING_DISABLED', 'This model has no revisions.')
         const table = sql.identifier(name)
-        const row = firstRow(await executor.execute(sql`SELECT d.snapshot AS draft, b.snapshot AS base
+        const row = firstRow(await executor.execute(sql`SELECT d.snapshot AS draft, ${getModel(models, input.model).model.lifecycle.revisions ? sql`b.snapshot` : sql`d.base_snapshot`} AS base
           FROM ${table} d LEFT JOIN ${table} b ON b.document_id = d.document_id
             AND b.locale IS NOT DISTINCT FROM d.locale AND b.version = d.base_version AND b.operation = 'publish'
           WHERE d.document_id = ${input.id} AND d.status = 'draft' AND d.base_version > 0
@@ -509,7 +511,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async writePublishedState(input) {
       return safeOperation('write published state', () => atomic(async transaction => {
         const model = getModel(models, input.model)
-        if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Publishing is not enabled for model "${input.model}".`)
+        if (!model.model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Publishing is not enabled for model "${input.model}".`)
         const registry = domains.localization(transaction)
         if (model.localized) {
           await registry.lockConfiguration(false)
@@ -529,7 +531,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async deletePublishedLocale(input) {
       return safeOperation('withdraw publication', () => atomic(async transaction => {
         const model = getModel(models, input.model)
-        if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', 'Publishing is disabled.')
+        if (!model.model.publishing) throw new OperationError('PUBLISHING_DISABLED', 'Publishing is disabled.')
         const clear = (table: PhysicalTable) => sql.join([sql`published_at = NULL`, ...table.columns.filter(column => column.fieldPath)
           .map(column => sql`${sql.identifier(column.name)} = NULL`)], sql`, `)
         const clearPairs = async (table: PhysicalTable, id: string) => {
@@ -557,7 +559,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async listPublishedLocales(input) {
       return safeOperation('list published locales', async () => {
         const model = getModel(models, input.model)
-        if (!model.revisionTable) return []
+        if (!model.model.publishing) return []
         if (!model.localized) return firstRow(await executor.execute(sql`SELECT 1 FROM ${documentSource(model, undefined, 'published')} p WHERE id = ${input.id}`)) ? [''] : []
         const result = await executor.execute(sql`SELECT locale FROM ${localizedSource(model, 'published')} l WHERE parent_id = ${input.id} ORDER BY locale`)
         return rowsOf(result).map(row => String(row.locale))
@@ -574,7 +576,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const locale = input.locale ?? null
         // Match the relational reader's null and empty-list semantics even on first save.
         const payload = structuredClone(input.snapshot) as Record<string, JsonValue>
-        if (input.status === 'draft') {
+        if (input.status === 'draft' || !model.model.publishing) {
           const fill = (path: readonly string[], fallback: JsonValue) => {
             let value: unknown = payload
             for (const part of path) value = isRecord(value) ? value[part] : undefined
@@ -593,6 +595,25 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const status = input.operation === 'unpublish' && !firstRow(await transaction.execute(
           sql`SELECT 1 FROM ${table} WHERE ${identity} AND status = 'draft'`)) ? 'draft' : input.status
         const matching = input.operation === 'publish' ? sql`AND snapshot = ${snapshot}::jsonb` : sql``
+        const history = model.model.lifecycle.revisions
+        const media = hasUploads ? domains.media(transaction, extractData) : undefined
+        if (!history) {
+          // A draft carries its original comparison value only while it is active.
+          if (input.operation === 'unpublish' && status !== 'draft') return
+          const removed = rowsOf(await transaction.execute(sql`DELETE FROM ${table}
+            WHERE ${identity} AND status = 'draft' ${matching} RETURNING id, base_version, base_snapshot`))
+          if (removed.length) await media?.removeRevisionReferences(removed.map(row => String(row.id)))
+          if (status !== 'draft') return
+          const prior = removed[0]
+          const base = prior ? prior.base_snapshot : input.base
+          const version = prior ? Number(prior.base_version) : base ? input.version - 1 : 0
+          await transaction.execute(sql`INSERT INTO ${table}
+            (id, document_id, status, locale, operation, operation_id, version, snapshot, created_at, base_version, base_snapshot)
+            VALUES (${input.id}, ${input.documentId}, 'draft', ${locale}, ${input.operation}, ${input.operationId ?? null},
+              ${input.version}, ${snapshot}::jsonb, ${input.createdAt}, ${version}, ${base ? JSON.stringify(base) : null}::jsonb)`)
+          await media?.insertRevision(input)
+          return
+        }
         const retired = input.operation === 'unpublish' ? sql`SELECT NULL::integer AS base_version WHERE false`
           : sql`UPDATE ${table} SET status = 'historical' WHERE ${identity} AND status = 'draft' ${matching} RETURNING base_version`
         await transaction.execute(sql`WITH retired AS (${retired})
@@ -601,8 +622,24 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
             ${input.operationId ?? null}, ${input.version}, ${snapshot}::jsonb, ${input.createdAt},
             CASE WHEN ${status === 'draft'} THEN coalesce((SELECT base_version FROM retired),
               (SELECT max(version) FROM ${table} WHERE ${identity} AND operation = 'publish'), 0) END`)
-        const transactionMedia = hasUploads ? domains.media(transaction, extractData) : undefined
-        await transactionMedia?.insertRevision(input)
+        if (history.max > 0) {
+          // Protected rows may exceed the limit. Reconsider them on the next save.
+          const removed = rowsOf(await transaction.execute(sql`WITH excess AS (
+            SELECT id FROM ${table} WHERE ${identity} AND status = 'historical'
+            ORDER BY version DESC, created_at DESC, id DESC OFFSET ${history.max}
+          ) DELETE FROM ${table} old USING excess WHERE old.id = excess.id
+            AND NOT (old.operation = 'publish' AND (old.version = (
+              SELECT max(version) FROM ${table} WHERE ${identity} AND operation = 'publish'
+            ) OR EXISTS (SELECT 1 FROM ${table} WHERE ${identity} AND status = 'draft' AND base_version = old.version)))
+            AND NOT ${domains.releaseUsesRevision(sql`old.id`)}
+            AND (SELECT changes -> 0 ->> 'name' FROM aonida_content.operation_logs
+              WHERE resource_type = 'revision-checkpoint' AND resource_model = ${input.model}
+                AND resource_id = old.id AND action = 'revision.checkpoint'
+              ORDER BY created_at DESC, id DESC LIMIT 1) IS NULL
+            RETURNING old.id`))
+          if (removed.length) await media?.removeRevisionReferences(removed.map(row => String(row.id)))
+        }
+        await media?.insertRevision(input)
       }))
     },
     async listRevisions(input) {
@@ -730,15 +767,15 @@ async function assertIdentifiersAvailable(executor: Executor, model: PostgresMod
 async function insertDocument(domains: DocumentDomains, executor: Executor, models: ModelMap, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, parentId: string | undefined, locale: string | undefined, data: DocumentData): Promise<Record<string, unknown>> {
   if (scope === 'document') await assertIdentifiersAvailable(executor, getModel(models, model.model.id), id, data)
   const flattened = flattenDocumentData(model.model.fields, data, scope)
-  const columns = table.columns.filter(column => column.fieldPath && (model.revisionTable || flattened.values.has(pathKey(column.fieldPath))))
+  const columns = table.columns.filter(column => column.fieldPath && (model.model.publishing || flattened.values.has(pathKey(column.fieldPath))))
   const names = ['id', ...(parentId !== undefined ? ['parent_id'] : []), ...(locale !== undefined ? ['locale'] : []), ...columns.map(column => column.name)]
   const values: SQL[] = [sql`${id}`, ...(parentId !== undefined ? [sql`${parentId}`] : []), ...(locale !== undefined ? [sql`${locale}`] : [])]
-  for (const column of columns) values.push(model.revisionTable ? sql`NULL` : databaseParameter(flattened.values.get(pathKey(column.fieldPath!))!, column))
+  for (const column of columns) values.push(model.model.publishing ? sql`NULL` : databaseParameter(flattened.values.get(pathKey(column.fieldPath!))!, column))
   const query = sql`INSERT INTO ${sql.identifier(table.name)} (${sql.join(names.map(name => sql.identifier(name)), sql`, `)}) VALUES (${sql.join(values, sql`, `)}) RETURNING *`
   const row = firstRow(await executor.execute(query))
   if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', `Insert into "${table.name}" returned no row.`)
   await writeRelations(domains, executor, models, model, model.relations, table, id, locale, flattened.relations)
-  if (model.model.path && flattened.values.has('slug')) await domains.validatePaths(executor, models, model.model.id, locale, model.revisionTable ? 'published' : 'draft')
+  if (model.model.path && flattened.values.has('slug')) await domains.validatePaths(executor, models, model.model.id, locale, model.model.publishing ? 'published' : 'draft')
   return row
 }
 
@@ -770,7 +807,7 @@ async function updateDocument(domains: DocumentDomains, executor: Executor, mode
   const row = firstRow(await executor.execute(query))
   if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', `No document with id "${id}" exists in "${table.name}".`)
   await writeRelations(domains, executor, models, model, model.relations, table, id, locale, flattened.relations)
-  if (model.model.path && flattened.values.has('slug')) await domains.validatePaths(executor, models, model.model.id, locale, model.revisionTable ? 'published' : 'draft')
+  if (model.model.path && flattened.values.has('slug')) await domains.validatePaths(executor, models, model.model.id, locale, model.model.publishing ? 'published' : 'draft')
   return row
 }
 
@@ -790,7 +827,7 @@ async function writeRelations(domains: DocumentDomains, executor: Executor, mode
         FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) WITH ORDINALITY AS target(id, ordinal)`)
     }
     if (relation.field.assignment === 'non-overlapping') {
-      const stage = model.revisionTable ? 'published' : 'draft'
+      const stage = model.model.publishing ? 'published' : 'draft'
       await domains.validateAssignments(executor, models, relation.targetModel, locale, stage)
     }
   }
@@ -819,7 +856,7 @@ export async function readEditorialFeed(executor: Executor, models: readonly Pos
     if (!grant || model.model.upload ||
         grant.ids !== 'all' && (!Array.isArray(grant.ids) || !grant.ids.length || !grant.ids.every(isDocumentId))) continue
     const { document, localized } = model
-    if ((published || drafts) && !model.revisionTable) continue
+    if ((published || drafts) && !model.model.publishing) continue
     if (drafts && grant.comparePublication !== true) continue
     if (localized ? grant.locales !== 'all' &&
         (!Array.isArray(grant.locales) || !grant.locales.every(locale => locales.includes(locale)))
@@ -831,7 +868,7 @@ export async function readEditorialFeed(executor: Executor, models: readonly Pos
     if (localized && !allowedLocales.length) continue
     const source = document
     const variant = localized
-    const workingWithPublication = !published && grant.comparePublication === true && model.revisionTable
+    const workingWithPublication = !published && grant.comparePublication === true && model.model.publishing
     const stage = published ? 'published' : 'draft'
     const publishedAlias = localized ? 'pl' : 'pp'
     const sharedChanged = workingWithPublication ? differencesBetweenStages(model, document, 'p', 'pp') : sql`FALSE`
@@ -957,7 +994,7 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   const whereClause = predicates.length ? sql` WHERE ${sql.join(predicates, sql` AND `)}` : sql``
   // The identity and locale rows exist independently of a draft. Avoid looking up
   // a revision for every matching identity when only metadata determines membership.
-  const identityOnly = model.revisionTable && input.stage !== 'published' && !input.where && !input.translation && !input.publication
+  const identityOnly = model.model.publishing && input.stage !== 'published' && !input.where && !input.translation && !input.publication
   const identities = identityOnly ? sql` FROM ${sql.identifier(model.document.name)} p
     ${localized ? sql`${join} ${sql.identifier(model.localized!.name)} l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``}` : from
   const countQuery = sql`SELECT count(*)::int AS total_docs${identities}${whereClause}`
@@ -1086,7 +1123,7 @@ function statusPredicate(source: PostgresModelSchema, input: Parameters<Database
     return value === 'published' ? exists : sql`NOT ${exists}`
   }
   const published = localized ? source.localized : source.document
-  if (!published || !source.revisionTable || input.stage === 'published') throw new OperationError('INVALID_OPERATION', 'Publication filters require the working perspective.')
+  if (!published || !source.model.publishing || input.stage === 'published') throw new OperationError('INVALID_OPERATION', 'Publication filters require the working perspective.')
   const match = localized ? sql`published.parent_id = p.id AND published.locale = ${locale}` : sql`published.id = p.id`
   if (value === 'draft') {
     const exists = sql`EXISTS (SELECT 1 FROM ${sql.identifier(published.name)} AS published WHERE published.published_at IS NOT NULL AND ${match})`

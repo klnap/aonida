@@ -205,7 +205,7 @@ function extensionContracts() {
 void [consumerResultContracts, extensionContracts]
 
 async function sdkConsumer() {
-  const shape = { fields: [], search: false, searchFields: [], publishing: false, localization: 'none' } as const
+  const shape = { fields: [], search: false, searchFields: [], publishing: false, lifecycle: { drafts: false, revisions: false }, localization: 'none' } as const
   const schema = { cursor: false, locales: [], models: [
     { ...shape, id: 'article', single: false }, { ...shape, id: 'homepage', single: true },
   ] } as const

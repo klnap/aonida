@@ -4,7 +4,7 @@ import { authorizeApplicationDocument } from './application-documents.js'
 const post = {
   id: 'post',
   localization: 'document',
-  publishing: true,
+  publishing: true, lifecycle: { drafts: { autosave: false }, revisions: { max: 0 } },
   fields: ['title', 'notes'].map((name) => ({ name, path: name, type: 'text', localized: true })),
 }
 const editor = {

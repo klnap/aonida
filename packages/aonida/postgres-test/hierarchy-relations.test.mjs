@@ -7,13 +7,13 @@ const topics = defineModel({
   name: model,
   hierarchy: true,
   localization: 'document',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   fields: { title: text({}) },
 })
 const articles = defineModel({
   name: 'stories',
   localization: 'document',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   fields: {
     title: text({}),
     primary: reference({ to: model, inverse: 'featured' }),

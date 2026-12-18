@@ -54,7 +54,7 @@ export function ContentReleasesSettings() {
   const [error, setError] = useState<unknown>()
   const revisionScopes = useMemo(() => selections.flatMap(selection => {
     const model = models.find(item => item.id === selection.model)
-    if (!model || selection.operation !== 'publish') return []
+    if (!model?.lifecycle?.revisions || selection.operation !== 'publish') return []
     const locales = model.localization === 'none' ? [undefined] : selectedLocales.filter(locale => (model.effectiveLocales ?? bootstrap.data?.locales ?? []).includes(locale))
     return selection.ids.flatMap(documentId => locales.map(locale => ({ model: model.id, documentId, locale })))
   }), [selections, models, selectedLocales, bootstrap.data?.locales])
@@ -92,7 +92,7 @@ export function ContentReleasesSettings() {
         const document = reviewed ? undefined : await client.getDocument(model.id, documentId, model.localization === 'none' ? undefined : locales[0] ?? undefined)
         const expectedVersion = reviewed?.expectedVersion ?? document?.document?.version
         if (!expectedVersion) throw new DashboardMessageError('settings.contentReleases.missingVersion')
-        const revisionIds = selection.operation === 'publish' ? locales.map(locale => revisionSelections.get(revisionKey(model.id, documentId, locale))).filter((id): id is string => Boolean(id)) : []
+        const revisionIds = model.lifecycle?.revisions && selection.operation === 'publish' ? locales.map(locale => revisionSelections.get(revisionKey(model.id, documentId, locale))).filter((id): id is string => Boolean(id)) : []
         if (revisionIds.length && revisionIds.length !== (locales.length || 1)) throw new DashboardMessageError(message('settings.contentReleases.revisionSelectionIncomplete'))
         entries.push({ model: model.id, documentId, operation: selection.operation, locales, expectedVersion,
           includeShared: model.localization === 'none' || (reviewed && shared === baselineShared ? reviewed.includeShared : shared),
@@ -171,7 +171,7 @@ export function ContentReleasesSettings() {
           return <div key={index} className="grid gap-3 rounded-md border border-ui-border-base p-3 sm:grid-cols-[12rem_1fr_12rem]">
             <label className="grid gap-1 text-sm">{t('settings.contentReleases.collection')}<Select value={selection.model} onValueChange={value => setSelections(current => current.map((item, row) => row === index ? { ...item, model: value ?? '', ids: [] } : item))}><Select.Trigger><Select.Value /></Select.Trigger><Select.Content>{models.map(item => <Select.Item key={item.id} value={item.id}>{item.labels?.plural ?? item.label}</Select.Item>)}</Select.Content></Select></label>
             {model && <RelationshipPicker client={client} model={model.id} label={t('settings.contentReleases.documents')} value={selection.ids} multiple stage="draft" onChange={value => setSelections(current => current.map((item, row) => row === index ? { ...item, ids: Array.isArray(value) ? value : value ? [value] : [] } : item))} />}
-            {model && selection.operation === 'publish' && selection.ids.map(documentId => (model.localization === 'none' ? [undefined] : selectedLocales.filter(locale => (model.effectiveLocales ?? bootstrap.data?.locales ?? []).includes(locale))).map(locale => {
+            {model?.lifecycle?.revisions && selection.operation === 'publish' && selection.ids.map(documentId => (model.localization === 'none' ? [undefined] : selectedLocales.filter(locale => (model.effectiveLocales ?? bootstrap.data?.locales ?? []).includes(locale))).map(locale => {
               const scopeIndex = revisionScopes.findIndex(scope => scope.model === model.id && scope.documentId === documentId && scope.locale === locale)
               const result = scopeIndex < 0 ? undefined : revisionQueries[scopeIndex]?.data
               const key = revisionKey(model.id, documentId, locale)

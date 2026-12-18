@@ -7,7 +7,7 @@ const model = 'story'
 const story = defineModel({
   name: model,
   orderable: true,
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   localization: 'field',
   fields: {
     title: text({ localized: true }),

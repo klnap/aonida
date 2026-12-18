@@ -40,6 +40,6 @@ export function hierarchyRootStatements(entry: PostgresModelSchema, namespace = 
   return [
     `INSERT INTO aonida_hierarchy.cms_hierarchy_settings (model) VALUES (${model}) ON CONFLICT (model) DO NOTHING`,
     roots('draft', entry.document.name),
-    ...(entry.revisionTable ? [roots('published', entry.document.name)] : []),
+    ...(entry.model.publishing ? [roots('published', entry.document.name)] : []),
   ]
 }

@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { createAppHost } from '../../dist/packages/aonida/src/application/instance.js'
 
 export const models = [...catalog, defineModel({
-  name: 'reservation', localization: 'none', publishing: true, fields: { title: text() },
+  name: 'reservation', localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() },
 })]
 const access = { permission: 'documents:read' } as const
 const receipt = z.object({ id: z.string(), version: z.number() })

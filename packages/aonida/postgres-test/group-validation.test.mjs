@@ -10,7 +10,7 @@ function declaration(single = false, access) {
     ...(access ? { access } : {}),
     ...(single ? { single: true } : {}),
     localization: 'field',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     fields: {
       info: group({
         fields: { code: text({ localized: false }), label: text({ localized: true }) },
@@ -148,7 +148,7 @@ test('unexpected validation failures block publication without exposing the caus
   const item = defineModel({
     name: 'bulletins',
     localization: 'field',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     fields: { title: text({ localized: true }) },
     rules,
   })

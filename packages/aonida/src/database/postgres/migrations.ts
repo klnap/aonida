@@ -1,3 +1,4 @@
+import { physicalIdentifier } from './schema.js'
 import { migrateNative, nativeBaseline, nativeMigrations } from './native-owners.js'
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
@@ -330,6 +331,14 @@ export function diffSchema(options: SchemaDiffOptions): Promise<readonly string[
   return planSchema(options)
 }
 
+export function lifecycleMismatch(entry: PostgresSchema['models'][number], has: (table: string, field: string) => boolean) {
+  const current = entry.document.name
+  const revisions = physicalIdentifier(current + '_revisions')
+  return has(current, 'published_at') !== entry.model.publishing ||
+    (has(revisions, 'base_version') &&
+      (!entry.revisionTable || has(revisions, 'base_snapshot') === Boolean(entry.model.lifecycle.revisions)))
+}
+
 export async function planSchema(options: SchemaDiffOptions, namespace = 'public', targets?: PostgresSchema,
   namespaces?: ReadonlyMap<string, string>): Promise<readonly string[]> {
   const client = new Client({ connectionString: options.url })
@@ -339,6 +348,18 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
     const result = await client.query(`SELECT relname, obj_description(oid, 'pg_class') AS tag FROM pg_class
       WHERE relnamespace=to_regnamespace($1) AND relkind IN ('r','p','v','m','f')`, [namespace])
     for (const row of result.rows) catalog.set(row.relname, row.tag)
+    // A structural change cannot decide whether pending editorial work should go live.
+    // Require an explicit owner migration before generating a new baseline.
+    const columns = await client.query(`SELECT c.relname, a.attname FROM pg_class c
+      JOIN pg_attribute a ON a.attrelid=c.oid WHERE c.relnamespace=to_regnamespace($1)
+      AND a.attnum>0 AND NOT a.attisdropped AND a.attname IN ('published_at','base_snapshot','base_version')`, [namespace])
+    const has = (table: string, field: string) => columns.rows.some(row => row.relname === table && row.attname === field)
+    for (const entry of options.schema.models) {
+      const current = entry.document.name
+      if (catalog.has(current) && lifecycleMismatch(entry, has)) {
+        throw new MigrationHistoryError(`Review lifecycle transition for ${current} in an explicit owner migration. Resolve pending drafts, release references and protected revisions before changing storage.`)
+      }
+    }
     const tables = options.schema.models.flatMap(entry => [entry.document.name, entry.localized?.name,
       entry.revisionTable,
       ...entry.relations.map(link => link.name)]).filter(Boolean)

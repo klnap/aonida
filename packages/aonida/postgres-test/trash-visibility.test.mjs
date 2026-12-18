@@ -79,12 +79,12 @@ test('record preflight and lifecycle reads honor stored and proposed ownership',
   const owns = { owner: { eq: 'alice' } }
   const records = defineModel({
     name: 'records',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     localization: 'none',
     fields: { owner: text(), title: text() },
     access: { read: owns, update: owns, restore: owns },
   })
-  return customScenario([records, { ...notes, publishing: true }], async ({ services: { api } }) => {
+  return customScenario([records, { ...notes, lifecycle: { drafts: true, revisions: true } }], async ({ services: { api } }) => {
     const model = 'records'
     const { id } = await api.create({ model, data: { owner: 'alice', title: 'Visible' } })
     const other = await api.create({ model, data: { owner: 'bob', title: 'Hidden' } })

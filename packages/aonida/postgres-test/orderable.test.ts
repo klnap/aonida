@@ -29,7 +29,7 @@ describe('PostgreSQL orderable rankings', () => {
       await raw.unsafe(`INSERT INTO listing_products_relations(source_id,target_id,position) VALUES ('listing_featured','doc_b',0),('listing_featured','doc_c',1)`)
 
       const categories = {
-        id: 'categories', singleton: false, publishing: true, contentPublic: true, localization: 'field',
+        id: 'categories', singleton: false, publishing: true, lifecycle: { drafts: { autosave: false }, revisions: { max: 0 } }, contentPublic: true, localization: 'field',
         search: { titleField: 'title', fields: [{ path: 'title', steps: [{ field: 'title' }], localized: false, weight: 'high', prose: false, primary: true }], filename: false },
         fields: [{ name: 'title', path: 'title', type: 'text', dataType: 'string', localized: false, required: true, unique: false, trackChanges: true }],
       } as unknown as CompiledModel
@@ -48,7 +48,7 @@ describe('PostgreSQL orderable rankings', () => {
       } as unknown as PostgresModelSchema
 
       const model = {
-        id: 'products', singleton: false, publishing: true, contentPublic: true, localization: 'field', orderable: true,
+        id: 'products', singleton: false, publishing: true, lifecycle: { drafts: { autosave: false }, revisions: { max: 0 } }, contentPublic: true, localization: 'field', orderable: true,
         manualOrderField: 'position',
         search: { titleField: 'title', fields: [{ path: 'title', steps: [{ field: 'title' }], localized: false, weight: 'high', prose: false, primary: true }], filename: false },
         fields: [

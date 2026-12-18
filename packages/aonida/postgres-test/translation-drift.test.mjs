@@ -6,7 +6,7 @@ const model = 'dispatch'
 const story = defineModel({
   name: model,
   localization: 'field',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   fields: { title: text({ localized: true }), subtitle: text({ localized: true }), slug: text() },
 })
 const drift = (exercise) => customScenario([story], exercise, [], { sourceLocale: 'en' })

@@ -28,7 +28,7 @@ describe('PermissionRegistry', () => {
   })
 
   test('generates model and nested field capabilities only from registered schema', () => {
-    const registry = new PermissionRegistry([], [{ id: 'posts', publishing: true, fields: [
+    const registry = new PermissionRegistry([], [{ id: 'posts', lifecycle: { drafts: true, revisions: true }, fields: [
       { name: 'title', type: 'text' },
       { name: 'author', type: 'group', fields: [{ name: 'displayName', type: 'text' }] },
     ] }])

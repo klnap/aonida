@@ -1,3 +1,4 @@
+import { compileLifecycle, type CompiledLifecycle } from './lifecycle.js'
 import { unknownDeclaration } from '../declaration-checks.js'
 import { defaultDocumentIdPrefix } from './identity.js'
 import { normalizeDashboardText } from "./i18n.js"
@@ -111,6 +112,7 @@ export interface CompiledModel {
   readonly rules?: import('zod').ZodType
   readonly singleton: boolean
   readonly publicationCompleteness?: import('./types.js').PublicationCompleteness
+  readonly lifecycle: CompiledLifecycle
   readonly publishing: boolean
   readonly contentPublic: boolean
   readonly localization: LocalizationMode
@@ -401,14 +403,15 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
   return models.getAll().map(model => {
     const mode = model.localization ?? 'document'
     const inherited = mode === 'document'
+    const lifecycle = compileLifecycle(model.lifecycle)
     const policy = model.publicationCompleteness
-    if (policy !== undefined && (!model.publishing || mode === 'none' || (policy !== 'all-locales' && policy !== 'started-locales'))) {
+    if (policy !== undefined && (!lifecycle.drafts || mode === 'none' || (policy !== 'all-locales' && policy !== 'started-locales'))) {
       fail('INVALID_LOCALIZATION', `Invalid publication completeness policy for "${model.id}".`)
     }
     const compiledFields = model.fields.map(field => compileField(field, model.id, '', inherited, mode, fields, blocks, new Set(), new Set()))
     validateFieldConditions(compiledFields, compiledFields, model.id)
     const manualOrderField = 'manualOrderField' in model ? model.manualOrderField : undefined
-    if (manualOrderField !== undefined && (!model.publishing || model.singleton ||
+    if (manualOrderField !== undefined && (!lifecycle.drafts || model.singleton ||
         !compiledFields.some(field => field.name === manualOrderField && field.type === 'number' && !field.localized && !field.unique))) {
       fail('INVALID_FIELD', `Manual ordering for "${model.id}" requires a shared, non-unique number field on a publishing collection.`)
     }
@@ -417,7 +420,7 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
       idPrefix: model.idPrefix ?? defaultDocumentIdPrefix(model.id),
       ...(model.access !== undefined ? { access: model.access } : {}),
       singleton: model.singleton === true,
-      publishing: model.publishing === true,
+      lifecycle, publishing: Boolean(lifecycle.drafts),
       contentPublic: model.content?.public === true,
       ...(policy ? { publicationCompleteness: policy } : {}),
       localization: mode,

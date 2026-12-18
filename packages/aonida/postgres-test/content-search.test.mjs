@@ -9,7 +9,7 @@ const content = { public: true, search: true }
 const guides = defineModel({
   name: model,
   localization: 'document',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   content: { public: true },
   search: { fields: { title: 'high', description: 'low', internal: 'high' } },
   fields: {

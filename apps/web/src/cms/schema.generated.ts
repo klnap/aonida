@@ -10,6 +10,16 @@ export type ContentSchema = CheckSchema<{
       "id": "articles",
       "single": false,
       "publishing": true,
+      "lifecycle": {
+        "drafts": {
+          "autosave": {
+            "interval": 1200
+          }
+        },
+        "revisions": {
+          "max": 0
+        }
+      },
       "localization": "document",
       "fields": [
         {
@@ -196,6 +206,16 @@ export type ContentSchema = CheckSchema<{
       "id": "categories",
       "single": false,
       "publishing": true,
+      "lifecycle": {
+        "drafts": {
+          "autosave": {
+            "interval": 1200
+          }
+        },
+        "revisions": {
+          "max": 0
+        }
+      },
       "localization": "field",
       "hierarchy": true,
       "path": {
@@ -336,6 +356,16 @@ export type ContentSchema = CheckSchema<{
       "id": "products",
       "single": false,
       "publishing": true,
+      "lifecycle": {
+        "drafts": {
+          "autosave": {
+            "interval": 1200
+          }
+        },
+        "revisions": {
+          "max": 0
+        }
+      },
       "localization": "field",
       "path": {
         "mode": "slug"
@@ -694,6 +724,10 @@ export type ContentSchema = CheckSchema<{
       "id": "pages",
       "single": false,
       "publishing": false,
+      "lifecycle": {
+        "drafts": false,
+        "revisions": false
+      },
       "localization": "document",
       "fields": [
         {
@@ -747,6 +781,16 @@ export type ContentSchema = CheckSchema<{
       "id": "site-settings",
       "single": true,
       "publishing": true,
+      "lifecycle": {
+        "drafts": {
+          "autosave": {
+            "interval": 1200
+          }
+        },
+        "revisions": {
+          "max": 0
+        }
+      },
       "localization": "none",
       "fields": [
         {

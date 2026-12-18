@@ -24,7 +24,7 @@ export function postgresLocalization(executor: Executor, models: ReadonlyMap<str
       usageQueries.push(locale => sql`SELECT 1 FROM ${sql.identifier(model.localized!.name)} WHERE locale = ${locale} LIMIT 1`)
       modelQueries.push(locale => ({ category: 'working-content', query: sql`SELECT 1 FROM ${sql.identifier(model.localized!.name)} WHERE locale = ${locale} LIMIT 1` }))
     }
-    if (model.localized && model.revisionTable) {
+    if (model.localized && model.model.publishing) {
       modelQueries.push(locale => ({ category: 'published-content', query: sql`SELECT 1 FROM ${sql.identifier(model.localized!.name)} WHERE locale = ${locale} AND published_at IS NOT NULL LIMIT 1` }))
     }
     if (model.revisionTable) {

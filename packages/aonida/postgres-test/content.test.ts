@@ -20,7 +20,7 @@ describe('PostgreSQL Content lifecycle', () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
       const runtime = await createAppServices({ models: [{
-        id: 'articles', publishing: true, localization: 'field',
+        id: 'articles', lifecycle: { drafts: true, revisions: true }, localization: 'field',
         fields: [
           { name: 'title', type: 'text', localized: true, required: true, rules: z.string().min(3) },
           { name: 'slug', type: 'text', localized: true },
@@ -49,10 +49,10 @@ describe('PostgreSQL Content lifecycle', () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
       const models = [
-        { id: 'authors', localization: 'field' as const, publishing: true, fields: [
+        { id: 'authors', localization: 'field' as const, lifecycle: { drafts: true, revisions: true }, fields: [
           { name: 'title', type: 'text' as const, localized: true },
         ] },
-        { id: 'stories', localization: 'field' as const, publishing: true, fields: [
+        { id: 'stories', localization: 'field' as const, lifecycle: { drafts: true, revisions: true }, fields: [
           { name: 'title', type: 'text' as const, localized: true },
           { name: 'writer', type: 'relationship' as const, relationTo: 'authors', localized: true },
           { name: 'editor', type: 'relationship' as const, relationTo: 'authors', localized: false },
@@ -90,11 +90,11 @@ describe('PostgreSQL Content lifecycle', () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
       const runtime = await createAppServices({ models: [
-        { id: 'categories', publishing: true, localization: 'field', fields: [
+        { id: 'categories', lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: [
           { name: 'name', type: 'text', localized: true, required: true },
           { name: 'identifier', type: 'text', localized: false },
         ] },
-        { id: 'articles', publishing: true, localization: 'field', fields: [
+        { id: 'articles', lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: [
           { name: 'title', type: 'text', localized: true, required: true },
           { name: 'slug', type: 'text', localized: true },
           { name: 'category', type: 'relationship', relationTo: 'categories', localized: false },
@@ -173,7 +173,7 @@ describe('PostgreSQL Content lifecycle', () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
       const runtime = await createAppServices({ models: [{
-        id: 'articles', publishing: true, localization: 'field',
+        id: 'articles', lifecycle: { drafts: true, revisions: true }, localization: 'field',
         fields: [{ name: 'richContent', type: 'richText', localized: true }],
       }], database: postgres({ url }) })
       try {
@@ -262,11 +262,11 @@ describe('PostgreSQL Content lifecycle', () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
       const models = [
-        { id: 'categories', publishing: true, localization: 'field' as const, fields: [
+        { id: 'categories', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
           { name: 'name', type: 'text' as const, localized: true, required: true },
           { name: 'identifier', type: 'text' as const, localized: false },
         ] },
-        { id: 'articles', publishing: true, localization: 'field' as const, fields: [
+        { id: 'articles', lifecycle: { drafts: true, revisions: true }, localization: 'field' as const, fields: [
           { name: 'title', type: 'text' as const, localized: true, required: true },
           { name: 'slug', type: 'text' as const, localized: true },
           { name: 'category', type: 'relationship' as const, relationTo: 'categories', localized: false },
@@ -309,7 +309,7 @@ test('unpublish records the complete withdrawn publication and preserves the new
     await migrate({ url, folder: playgroundMigrations })
     const model = 'categories'
     const runtime = await createAppServices({ models: [{
-      id: model, publishing: true, localization: 'field', fields: [
+      id: model, lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: [
         { name: 'identifier', type: 'text', localized: false },
         { name: 'name', type: 'text', localized: true },
       ],
@@ -353,7 +353,7 @@ test('locale restore preserves newer shared content unless explicitly selected',
     await migrate({ url, folder: playgroundMigrations })
     const model = 'categories'
     const runtime = await createAppServices({ models: [{
-      id: model, publishing: true, localization: 'field', fields: [
+      id: model, lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: [
         { name: 'identifier', type: 'text', localized: false },
         { name: 'name', type: 'text', localized: true },
       ],

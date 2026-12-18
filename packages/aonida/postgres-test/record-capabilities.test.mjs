@@ -7,7 +7,7 @@ const model = 'reports'
 const reports = defineModel({
   name: model,
   localization: 'none',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   fields: {
     details: group({ fields: { title: text(), notes: text() } }),
     rows: array({ fields: { amount: text(), source: text() } }),

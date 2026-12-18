@@ -82,7 +82,7 @@ test(
 const catalog = defineModel({
   name: 'offers',
   localization: 'field',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   fields: {
     stock: number({ localized: false }),
     price: number({ localized: true }),
@@ -171,7 +171,7 @@ test(
 test('generated documents still block deleting live dependencies and report retained historical references after unlinking', () => {
   const orders = defineModel({
     name: 'quotes',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     localization: 'none',
     fields: {
       count: number({}),

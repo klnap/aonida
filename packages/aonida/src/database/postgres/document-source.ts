@@ -18,7 +18,7 @@ export function localizedSource(model: PostgresModelSchema, stage?: Stage, field
 // A shared edit competes only with changes since its own publication base.
 function source(model: PostgresModelSchema, table: PhysicalTable, locale: string | undefined, stage: Stage, fields?: ReadonlySet<string>): SQL {
   const name = sql.identifier(table.name)
-  if (!model.revisionTable) return name
+  if (!model.model.publishing || !model.revisionTable) return name
   if (stage === 'published') return sql`(SELECT * FROM ${name} WHERE published_at IS NOT NULL)`
   const localized = table.kind === 'localized'
   const revisions = sql.identifier(model.revisionTable)
@@ -42,7 +42,9 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
             SELECT coalesce(max(h.version), 0) FROM ${revisions} h WHERE h.document_id = r.id AND h.operation IN ('publish', 'discard'))))
           ORDER BY (v.locale IS NOT DISTINCT FROM ${locale ?? null}::text AND v.base_version > 0) DESC, v.version DESC, v.id DESC LIMIT 1) d ON TRUE`
       : sql`${revisions} d ON d.document_id = r.id AND d.locale IS NULL AND d.status = 'draft'`
-  const base = localized ? sql`` : sql`LEFT JOIN ${revisions} b ON b.document_id = d.document_id
+  const base = localized ? sql`` : !model.model.lifecycle.revisions
+    ? sql`LEFT JOIN LATERAL (SELECT d.id, d.base_snapshot AS snapshot WHERE d.base_snapshot IS NOT NULL) b ON TRUE`
+    : sql`LEFT JOIN ${revisions} b ON b.document_id = d.document_id
       AND b.locale IS NOT DISTINCT FROM d.locale AND b.version = d.base_version AND b.operation = 'publish'`
   const relations = model.relations.filter(rel => rel.sourceTable === table.name)
   const overrides = relations.map(relation => {
@@ -58,7 +60,7 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
 
 export function relationSource(model: PostgresModelSchema, relation: PostgresModelSchema['relations'][number], stage: Stage, locale?: string): SQL {
   const pairs = sql.identifier(relation.name)
-  if (!model.revisionTable) return pairs
+  if (!model.model.publishing || !model.revisionTable) return pairs
   const owners = relation.field.localized ? localizedSource(model, stage) : documentSource(model, locale, stage)
   if (stage === 'published') return sql`(SELECT p.* FROM ${pairs} p JOIN ${owners} o ON o.id = p.source_id)`
   const path = relation.field.path

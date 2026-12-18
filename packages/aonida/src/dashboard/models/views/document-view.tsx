@@ -329,7 +329,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   } : document
   const canWriteRelated = (id: string, action: 'create' | 'update') => stage === 'draft' && bootstrap?.mutationsAllowed === true &&
     Boolean(bootstrap.models.some(candidate => candidate.id === id && !candidate.singleton && !candidate.upload && candidate.access?.[action] !== false))
-  const canShowHistory = stage === 'draft' && model.access?.revisions !== false && Boolean(document || workspace && model.publishing)
+  const canShowHistory = stage === 'draft' && model.access?.revisions !== false && Boolean(model.lifecycle?.revisions && (document || workspace))
   const editor = displayedDocument ? <>
     <DocumentEditor key={`${model.id}:${displayedDocument.id}:${allLocales ? 'all' : locale ?? ''}:${stage}`}
       model={model} client={dashboardClient} document={displayedDocument} locale={locale} allLocales={allLocales}

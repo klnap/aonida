@@ -75,6 +75,7 @@ export function createContentReleases(options: {
     const intents = new Map<string, StoredContentReleaseEntry['operation']>()
     for (const entry of entries) {
       const model = modelFor(entry.model)
+      if (entry.revisionIds && !model.lifecycle.revisions) throw new OperationError('INVALID_REVISION', 'This model has no historical revisions.')
       if (!entry.documentId || !Number.isSafeInteger(entry.expectedVersion) || entry.expectedVersion < 1 || !Array.isArray(entry.locales) || new Set(entry.locales).size !== entry.locales.length) throw new OperationError('INVALID_OPERATION', 'Every release entry needs a document, reviewed version, and unique locale selection.')
       if (entry.revisionIds !== undefined && (!Array.isArray(entry.revisionIds) || entry.operation !== 'publish' || entry.revisionIds.length !== (entry.locales.length || 1) || new Set(entry.revisionIds).size !== entry.revisionIds.length || entry.revisionIds.some((id: unknown) => typeof id !== 'string' || !/^rev_[0-9a-hjkmnp-tv-z]{26}$/.test(id)))) {
         throw new OperationError('INVALID_REVISION', 'Choose one valid draft revision for each selected locale when explicitly binding release content.')

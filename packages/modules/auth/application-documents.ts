@@ -105,8 +105,9 @@ export function authorizeApplicationDocument(
         deny('This operation requires complete document visibility.')
       if (modelAction !== 'read' && !roleHasEveryFieldGrant(model.id, model.fields, permissions, 'write'))
         deny('This operation requires complete document write access.')
-      if (['publish', 'publishAll', 'unpublish', 'discardDraft', 'restoreRevision', 'findRevision', 'findRevisions', 'getLifecycleMetadata'].includes(method) && !model.publishing)
+      if (['publish', 'publishAll', 'unpublish', 'discardDraft', 'getLifecycleMetadata'].includes(method) && !model.publishing)
         deny('This operation requires publication support.')
+      if (['restoreRevision', 'findRevision', 'findRevisions'].includes(method) && !model.lifecycle.revisions) deny('This operation requires revision history.')
       if (['getTranslations', 'getTranslationCounts', 'getLocalization', 'createLocale', 'deleteLocale', 'publishAll'].includes(method) && model.localization === 'none')
         deny('This operation requires localization.')
     }

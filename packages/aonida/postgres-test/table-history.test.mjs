@@ -7,7 +7,7 @@ const model = 'comparisons'
 const comparisons = defineModel({
   name: model,
   localization: 'none',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   fields: { grid: table({ allowedColumnTypes: ['text', 'number'] }) },
 })
 test(

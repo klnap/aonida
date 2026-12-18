@@ -35,7 +35,7 @@ test('after-create enqueue shares document rollback and commits one normalized j
       models: [
         {
           id: 'categories',
-          publishing: true,
+          lifecycle: { drafts: true, revisions: true },
           localization: 'field',
           fields: [
             { name: 'name', type: 'text', localized: true },

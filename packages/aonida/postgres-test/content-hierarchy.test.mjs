@@ -8,7 +8,7 @@ const model = 'sections'
 const sections = defineModel({
   name: model,
   localization: 'document',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   hierarchy: true,
   path: { mode: 'path' },
   content,
@@ -17,7 +17,7 @@ const sections = defineModel({
 const stories = defineModel({
   name: 'stories',
   localization: 'document',
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   content,
   fields: {
     title: text({ content: readable }),

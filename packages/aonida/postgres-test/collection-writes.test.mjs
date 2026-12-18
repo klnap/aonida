@@ -8,7 +8,7 @@ const cards = {
   ...defineModel({
     name: model,
     localization: 'none',
-    publishing: true,
+    lifecycle: { drafts: true, revisions: true },
     fields: { title: text(), position: number() },
   }),
   manualOrderField: 'position',

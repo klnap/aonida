@@ -5,7 +5,7 @@ export const Articles = defineModel({
   name: 'articles',
   content: { public: true },
   labels: { singular: 'Article', plural: 'Articles' },
-  publishing: true,
+  lifecycle: { drafts: true, revisions: true },
   dashboard: {
     tabs: [
       { id: 'story', label: 'Story', fields: ['title', 'slug', 'excerpt', 'content', 'richContent', 'layout'] },

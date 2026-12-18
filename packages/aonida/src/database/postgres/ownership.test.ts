@@ -9,7 +9,7 @@ describe('model persistence ownership', () => {
   test('keeps content references scalar while preserving same-owner locale and revision foreign keys', () => {
     const schema = {
       models: [{
-        id: 'articles', singleton: false, publishing: true, localization: 'field', contentPublic: false,
+        id: 'articles', singleton: false, publishing: true, lifecycle: { drafts: { autosave: false }, revisions: { max: 0 } }, localization: 'field', contentPublic: false,
         fields: [{ name: 'author', path: 'author', type: 'relationship', dataType: 'relationship', relationTo: 'authors', localized: false,
           required: false, unique: false, trackChanges: true }],
       }],
@@ -29,7 +29,7 @@ describe('model persistence ownership', () => {
   test('stores many-reference targets without an entity relationship to the target owner', () => {
     const schema = {
       models: [{
-        id: 'lists', singleton: false, publishing: false, localization: 'none', contentPublic: false,
+        id: 'lists', singleton: false, publishing: false, lifecycle: { drafts: false, revisions: false }, localization: 'none', contentPublic: false,
         fields: [{ name: 'items', path: 'items', type: 'relationship', dataType: 'relationship', relationTo: 'retired_items', hasMany: true,
           localized: false, required: false, unique: false, trackChanges: true }],
       }],

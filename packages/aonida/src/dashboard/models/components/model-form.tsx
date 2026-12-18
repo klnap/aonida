@@ -1,3 +1,4 @@
+import { autosaveInterval as intervalFor, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { InjectionZone } from '../../extensions/injection-zone.js'
@@ -373,6 +374,7 @@ export function DocumentEditor(props: {
   const [recoveryOwner, setRecoveryOwner] = useState<string>()
   const [selectedRecovery, setRecoveryRecord] = useState<DraftRecovery>()
   const editingDisabled = props.readOnly || props.canEdit === false
+  const autosaveInterval = intervalFor(props.model)
   const recoveryEligible = Boolean(props.recoveryIdentity && !props.readOnly && props.model.publishing)
   const recoveryAvailable = recoveryEligible && recoveryOwner === props.recoveryIdentity
   const recoveryRecord = recoveryAvailable ? selectedRecovery : undefined
@@ -546,6 +548,7 @@ export function DocumentEditor(props: {
   const unconfirmed = useRef(false)
   const applyingIdentity = useRef(false)
   const saved = useRef(stable(initialValues))
+  const retryAutosave = useRef(false)
   const pending = useRef<EditorData | undefined>(undefined)
   const activeSave = useRef<Promise<DashboardDocument> | null>(null)
   const latestDocument = useRef(props.document)
@@ -645,7 +648,7 @@ export function DocumentEditor(props: {
     latestDocument.current = props.document
   }, [props.document, form])
 
-  const save = useCallback(async (data: EditorData): Promise<DashboardDocument> => {
+  const save = useCallback(async (data: EditorData, autosave = false): Promise<DashboardDocument> => {
     if (propsRef.current.readOnly || propsRef.current.canEdit === false) throw new DashboardMessageError('errors.methodUnavailable')
     if (conflictDetected.current) throw new DashboardMessageError('editor.document.conflictBeforeSave')
     if (hasUnparsedField(form.formState.errors)) {
@@ -703,14 +706,14 @@ export function DocumentEditor(props: {
               continue
             }
             const data = persistedStructureData(currentProps.model.fields, patch)
-            const expected = currentProps.model.publishing ? { expectedVersion: version.current } : {}
+            const expected = latestDocument.current.version !== undefined ? { expectedVersion: version.current } : {}
             submitted = next
             failedScope = scope
             const response = creating && scope.locale ? await currentProps.client.createLocale(currentProps.model.id, workspace.id, {
               locale: scope.locale, data, explicitOnly: true, ...expected,
             }) : await currentProps.client.updateDocument(currentProps.model.id, workspace.id, {
               ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected,
-              ...(currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
+              ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
             })
             if (!response.document) throw new DashboardMessageError('editor.document.scopeReloadFailed')
             if (creating && scope.locale) createdTranslationLocale = scope.locale
@@ -764,7 +767,8 @@ export function DocumentEditor(props: {
           ...(saveShared ? { scope: 'shared' as const }
             : currentProps.locale ? { scope: 'localized' as const, locale: currentProps.locale } : {}),
           data: persistedStructureData(fields, patch),
-          ...(currentProps.model.publishing ? { expectedVersion: version.current, mode: 'autosave' as const } : {}),
+          ...(latestDocument.current.version !== undefined ? { expectedVersion: version.current } : {}),
+          ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
         })
         // Shared responses omit translations. Keep the active locale in the document cache.
         const document = saveShared && currentProps.locale && response.document
@@ -841,9 +845,10 @@ export function DocumentEditor(props: {
         })
       }
       if (hasUnparsedField(form.formState.errors)) pending.current = undefined
-      if (pending.current) return save(form.getValues() as EditorData)
+      if (pending.current) return save(form.getValues() as EditorData, autosave)
       return result
     } catch (error) {
+      retryAutosave.current = autosave
       const uncertain = error instanceof DashboardRequestError && (error.outcome === 'unknown' || error.outcome === 'committed')
       const conflict = uncertain || error instanceof DashboardRequestError && error.code === 'CONCURRENCY_CONFLICT'
       setState(conflict ? 'conflict' : 'failed')
@@ -877,7 +882,7 @@ export function DocumentEditor(props: {
 
   useEffect(() => {
     if (editingDisabled) return
-    return form.subscribe({ formState: { values: true }, callback: ({ values }) => {
+    const unsubscribe = form.subscribe({ formState: { values: true }, callback: ({ values }) => {
       const current = values as EditorData
       if (conflictDetected.current || applyingIdentity.current) return
       if (stable(current) === saved.current && !activeSave.current && !unconfirmed.current) {
@@ -889,16 +894,21 @@ export function DocumentEditor(props: {
         return
       }
       setState(previous => previous === 'saving' || previous === 'failed' || previous === 'conflict' ? previous : 'dirty')
-      if (!props.model.publishing) return
+      if (!props.model.publishing || autosaveInterval === undefined) return
       if (timer.current) window.clearTimeout(timer.current)
       timer.current = undefined
       if (activeSave.current) {
         pending.current = structuredClone(current)
         return
       }
-      timer.current = window.setTimeout(() => { void save(form.getValues() as EditorData).catch(() => undefined) }, 1200)
+      scheduleAutosave(timer, autosaveInterval, () => { void save(form.getValues() as EditorData, true).catch(() => undefined) })
     } })
-  }, [editingDisabled, form, props.model.publishing, save])
+    return () => {
+      unsubscribe()
+      if (timer.current !== undefined) window.clearTimeout(timer.current)
+      timer.current = undefined
+    }
+  }, [autosaveInterval, editingDisabled, form, props.model.publishing, save])
 
   useEffect(() => {
     if (!invalidJsonPending) return
@@ -975,7 +985,7 @@ export function DocumentEditor(props: {
     }
   }, [form, props.client, props.document.id, recoveryModel, props.readOnly, props.recoveryIdentity, props.allLocales, props.locale, isMultilingual])
 
-  const flush = useCallback(async (): Promise<DashboardDocument> => {
+  const flush = useCallback(async (autosave = false): Promise<DashboardDocument> => {
     if (propsRef.current.readOnly) return latestDocument.current
     if (propsRef.current.canEdit === false) throw new DashboardMessageError('errors.methodUnavailable')
     if (timer.current) window.clearTimeout(timer.current)
@@ -986,7 +996,7 @@ export function DocumentEditor(props: {
       setMessage({ kind: 'error', error })
       throw error
     }
-    return save(form.getValues() as EditorData)
+    return save(form.getValues() as EditorData, autosave)
   }, [form, save])
 
   useEffect(() => { props.onFlushReady?.(flush); return () => props.onFlushReady?.(async () => latestDocument.current) }, [props.onFlushReady, flush])
@@ -1082,7 +1092,7 @@ export function DocumentEditor(props: {
   const leaveEditor = async () => {
     if (lifecycleInFlight.current) return false
     if (!hasPendingEdits()) return true
-    if (props.model.publishing || activeSave.current) {
+    if (autosaveInterval !== undefined || activeSave.current) {
       try { await flush(); return true } catch { /* Offer an explicit choice after a failed save. */ }
     }
     if (!await prompt(t => ({ title: t('editor.document.leaveUnsavedTitle'), description: t('editor.document.leaveUnsavedDescription'), confirmText: t('editor.document.discardAndLeave'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger' }))) return false
@@ -1272,7 +1282,7 @@ export function DocumentEditor(props: {
         <Text as="span" size="xsmall" role="status" data-state={saveStatus}
           className="text-ui-fg-subtle data-[state=conflict]:text-ui-fg-error data-[state=failed]:text-ui-fg-error data-[state=saving]:text-ui-fg-interactive">{statusText}</Text>
         {state === 'failed' && <Button type="button" size="sm" variant="ghost" disabled={unparsed || publishing}
-          onClick={() => void flush().catch(() => undefined)}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button>}
+          onClick={() => void flush(retryAutosave.current).catch(() => undefined)}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button>}
         {state === 'conflict' && <Button type="button" size="sm" variant="ghost" onClick={openConflict}><Icon icon={icons.action.configure} />{t('editor.document.resolveConflict')}</Button>}
       </>}
       tools={<>
@@ -1320,6 +1330,9 @@ export function DocumentEditor(props: {
           <IconButton ref={navigationTrigger} type="button" size="small" variant="ghost" aria-label={t('editor.document.outline.title')} aria-description={editorialFilter === 'all' ? undefined : t('editor.document.outline.filterActive')} aria-haspopup="dialog"
             aria-expanded={navigationOpen} onClick={() => preferences.setOutlineOpen(!navigationOpen)}><Icon icon={icons.editor.outline} /></IconButton>
         </Tooltip>
+        {!editingDisabled && props.model.publishing && autosaveInterval === undefined &&
+          <Button type="button" size="sm" variant="secondary" disabled={publishing} loading={state === 'saving'}
+            onClick={() => void flush().catch(() => undefined)}><Icon icon={icons.action.save} />{t('common.actions.save')}</Button>}
         {props.renderHistory?.(publishing)}
       </>}
       primaryAction={reviewOpen ? undefined : primaryAction}

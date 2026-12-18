@@ -13,7 +13,7 @@ describe('transactional publication events', () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
       const delivered: string[] = []
-      const runtime = await createAppServices({ models: [{ id: 'categories', publishing: true, content: { public: true }, localization: 'field', fields: [
+      const runtime = await createAppServices({ models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true }, content: { public: true }, localization: 'field', fields: [
         { name: 'name', type: 'text', localized: true, required: true, content: { public: true } }, { name: 'identifier', type: 'text', localized: false, content: { public: true } },
       ] }], database: postgres({ url, maxConnections: 4, outbox: { source: 'https://cms.test/', targets: ['website'], dispatcher: {
         async dispatch({ events, targets }) {
@@ -51,7 +51,7 @@ describe('transactional publication events', () => {
   test('an Outbox insert failure rolls back the publication in the same PostgreSQL transaction', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
-      const models = [{ id: 'outbox_categories', publishing: true, content: { public: true }, localization: 'field' as const, fields: [
+      const models = [{ id: 'outbox_categories', lifecycle: { drafts: true, revisions: true }, content: { public: true }, localization: 'field' as const, fields: [
         { name: 'name', type: 'text', localized: true, required: true, content: { public: true } },
       ] }]
       const schema = compilePostgresSchema(compileAppSchema({ models }))

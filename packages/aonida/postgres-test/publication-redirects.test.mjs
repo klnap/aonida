@@ -11,7 +11,7 @@ test('publication commits all redirect scopes together and preserves the previou
       models: [
         {
           id: 'categories',
-          publishing: true,
+          lifecycle: { drafts: true, revisions: true },
           localization: 'field',
           fields: [
             { name: 'name', type: 'text', localized: true, required: true },
