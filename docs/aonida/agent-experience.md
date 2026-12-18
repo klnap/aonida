@@ -8,7 +8,7 @@ Follow [installation](installation.md) for starter history, migration review and
 
 From the project root, `bun run aonida agents:update --check` returns 0 for current guidance and 1 for missing, stale or unsafe guidance. Neither mode imports application configuration. After upgrading, review the file and run `bun run aonida agents:update`. It creates a missing file, appends to unmarked text or replaces one managed block. Keep each reserved marker alone on its line. Repair damaged markers manually. Use a regular UTF-8 file without links and avoid concurrent edits. Replacement requires a writable project directory and owner-writable file. It preserves permission bits but can replace extended metadata. After interruption inspect the original and any private staging directory before retrying.
 
-The repository Skill at `skills/aonida/SKILL.md` is separate from the installed guides and this command. Use the matching revision. See [CLI diagnostics](cli-and-diagnostics.md) for snapshot freshness and failure shapes.
+Read the [development skill](skills/aonida-development/SKILL.md) directly. The separate editorial skill at `dist/docs/skills/aonida/SKILL.md` in the installed framework requires explicit operational authority. Neither is installed into personal settings. See [CLI diagnostics](cli-and-diagnostics.md) for snapshot freshness and failure shapes.
 
 ## Authorized editorial tasks
 

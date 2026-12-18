@@ -87,7 +87,7 @@ export function repositoryInstructions(fallback = []) {
   files.set('CLAUDE.md', bridge)
   const descriptions = new Set()
   for (const path of paths.filter((path) =>
-    /^(?:\.agents\/)?skills\/[^/]+\/SKILL\.md$/.test(path),
+    /^(?:\.agents\/|docs\/aonida\/)?skills\/[^/]+\/SKILL\.md$/.test(path),
   )) {
     const text = readGuide(path, workspace)
     const description = checkSkill(path, text)
@@ -107,6 +107,8 @@ export function repositoryInstructions(fallback = []) {
     if (!root.includes('](' + path + ')')) throw Error('Missing root navigation to ' + path)
     files.set(path, readGuide(path, workspace))
   }
+  for (const path of paths.filter((path) => /^docs\/aonida\/[^/]+\.md$/.test(path)))
+    files.set(path, readGuide(path, workspace))
   for (const [file, text] of files) {
     for (const [, target] of text
       .replace(/^```[^\n]*\n[\s\S]*?^```/gm, '')
@@ -114,6 +116,8 @@ export function repositoryInstructions(fallback = []) {
       if (/^(https?:|mailto:)/.test(target)) continue
       if (target.startsWith('/')) throw Error('Unsafe link ' + target)
       const path = join(dirname(file), target)
+      if (file.startsWith('docs/aonida/') && !path.startsWith('docs/aonida/'))
+        throw Error('Link outside installed documentation in ' + file)
       if (path.startsWith('../') || !paths.includes(path))
         throw Error(file + ' has broken link ' + target)
       regular(path, workspace)

@@ -50,7 +50,17 @@ for (const directory of packages) {
     await rm(temp, { recursive: true, force: true })
   }
 
+  requireFile('guidance', 'README.md')
+  if (directory === 'packages/aonida') {
+    for (const path of ['index.md', 'skills/aonida/SKILL.md', 'skills/aonida-development/SKILL.md'])
+      requireFile('consumer documentation', 'dist/docs/' + path)
+  }
+  if (directory === 'packages/create-aonida') requireFile('starter', 'dist/starter/AGENTS.md')
   for (const file of files) {
+    if (/(^|\/)(?:CLAUDE|AGENTS(?:\.override)?)\.md$|(^|\/)\.agents\//.test(file) &&
+        !(directory === 'packages/create-aonida' && file === 'dist/starter/AGENTS.md'))
+      failures.push(manifest.name + ' contains unexpected agent instructions: ' + file)
+
     if (
       !(directory === 'packages/create-aonida' && file === 'dist/starter/.env.example') &&
       /(^|\/)(?:\.env(?:\..*)?|\.npmrc|.*\.(?:pem|key|p12|pfx|tgz|log|dump))$/i.test(file)
