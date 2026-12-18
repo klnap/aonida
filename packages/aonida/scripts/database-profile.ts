@@ -427,37 +427,31 @@ await withDatabase(async (url, sql) => {
           { name: 'filtered', where: { or: [{ title: { eq: 'Profile' } }, { id: { eq: idFor(5) } }] } },
           { name: 'shared', where: { slug: { eq: 'control' } } },
         ]
-        for (const phase of ['existing', 'candidate']) {
-          if (phase === 'candidate') {
-            await sql`CREATE INDEX profile_page ON profile_posts_records(created_at DESC,id ASC)`
-            emit('page-index', await sql`SELECT pg_relation_size('profile_page') bytes`)
-          }
-          for (const { name, stage = 'draft', page = 1, sort, where } of requests) {
-            if (phase === 'candidate' && ['filtered', 'shared', 'title'].includes(name)) continue
-            const label = phase + '-' + name
-            const read = () => app.api.find({ model, locale, stage, page, limit: 25,
-              ...(sort && { sort }), ...(where && { where }) })
-            const result = await read()
-            const ids = result.docs.map(doc => doc.id)
-            assert.equal(new Set(ids).size, ids.length)
-            const start = process.cpuUsage()
-            await observe(label, setting('SAMPLES', 20, 200), async () => {
-              const next = await read()
-              assert.deepEqual(next.docs.map(doc => doc.id), ids)
-              assert.equal(next.totalDocs, result.totalDocs)
-            })
-            emit(label + '-process', { cpu: process.cpuUsage(start), rss: process.memoryUsage().rss,
-              total: result.totalDocs, bytes: Buffer.byteLength(JSON.stringify(result)) })
-            await times(label + '-serialize', 50, async () => JSON.stringify(result))
-            plans.length = 0
-            const predicate = compileWhere(entry.model, where, stage)
-            await adapter.findDocuments({ model, locale, stage, limit: 25, offset: (page - 1) * 25,
-              sort: compileSort(entry.model, sort), ...(predicate && { where: predicate }) })
-            for (const plan of plans) {
-              const kind = plan.sql.includes('total_docs') ? 'count' : 'rows'
-              emit(label + '-' + kind, { query: plan.sql,
-                plan: await sql.unsafe('EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) ' + plan.sql, [...plan.parameters]) })
-            }
+        emit('page-index', await sql`SELECT pg_relation_size('ix_profile_posts_page_order') bytes`)
+        for (const { name, stage = 'draft', page = 1, sort, where } of requests) {
+          const label = 'existing-' + name
+          const read = () => app.api.find({ model, locale, stage, page, limit: 25,
+            ...(sort && { sort }), ...(where && { where }) })
+          const result = await read()
+          const ids = result.docs.map(doc => doc.id)
+          assert.equal(new Set(ids).size, ids.length)
+          const start = process.cpuUsage()
+          await observe(label, setting('SAMPLES', 20, 200), async () => {
+            const next = await read()
+            assert.deepEqual(next.docs.map(doc => doc.id), ids)
+            assert.equal(next.totalDocs, result.totalDocs)
+          })
+          emit(label + '-process', { cpu: process.cpuUsage(start), rss: process.memoryUsage().rss,
+            total: result.totalDocs, bytes: Buffer.byteLength(JSON.stringify(result)) })
+          await times(label + '-serialize', 50, async () => JSON.stringify(result))
+          plans.length = 0
+          const predicate = compileWhere(entry.model, where, stage)
+          await adapter.findDocuments({ model, locale, stage, limit: 25, offset: (page - 1) * 25,
+            sort: compileSort(entry.model, sort), ...(predicate && { where: predicate }) })
+          for (const plan of plans) {
+            const kind = plan.sql.includes('total_docs') ? 'count' : 'rows'
+            emit(label + '-' + kind, { query: plan.sql,
+              plan: await sql.unsafe('EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) ' + plan.sql, [...plan.parameters]) })
           }
         }
         emit('connections', await sql`SELECT state,wait_event_type,count(*) FROM pg_stat_activity WHERE datname=current_database() GROUP BY 1,2`)
@@ -577,10 +571,12 @@ await withDatabase(async (url, sql) => {
         ON l.parent_id=p.id AND l.locale='en' WHERE NOT EXISTS (SELECT 1 FROM aonida_content.content_trash t
           WHERE t.model='profile_posts' AND t.document_id=p.id) ORDER BY p.created_at DESC,p.id ASC LIMIT 25`
       const original = await sql.unsafe(ordered)
+      // Reconstruct the no-index control only in this disposable database.
+      await sql`DROP INDEX ix_profile_posts_page_order`
       for (const phase of ['baseline', 'indexed']) {
         if (phase === 'indexed') {
-          await sql`CREATE INDEX profile_page ON profile_posts_records(created_at DESC,id ASC)`
-          emit('index-size', await sql`SELECT pg_relation_size('profile_page') bytes`)
+          await sql`CREATE INDEX ix_profile_posts_page_order ON profile_posts_records(created_at DESC,id ASC)`
+          emit('index-size', await sql`SELECT pg_relation_size('ix_profile_posts_page_order') bytes`)
         }
         assert.deepEqual(await sql.unsafe(ordered), original)
         emit(

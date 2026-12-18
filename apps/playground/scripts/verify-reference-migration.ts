@@ -13,6 +13,7 @@ try {
   const current = join(import.meta.dir, '../migrations')
   await cp(current, folder, { recursive: true })
   await rm(join(folder, 'orm', 'Migration20261218170338_reference_storage.ts'))
+  await rm(join(folder, 'orm', 'Migration20261218192719_page_order.ts'))
   for (const populated of [false, true]) {
     await withIsolatedFixture(async ({ url }) => {
       const sql = new SQL(url)
@@ -24,7 +25,8 @@ try {
         const before = await history()
         if (!populated) {
           const plan = await diffSchema(options)
-          assert.equal(plan.length, 66)
+          assert.equal(plan.filter(statement => !statement.includes('_page_order')).length, 66)
+          assert.equal(plan.filter(statement => statement.includes('_page_order')).length, 3)
           assert.deepEqual(plan, await diffSchema(options))
           assert.ok(!plan.some(statement => /_published(?:_|\b)/.test(statement)))
 
@@ -45,10 +47,12 @@ try {
             VALUES ('assets','image','original','image.jpg','ready','image',now())`
         }
         const result = await migrate(options)
-        assert.equal(result.applied.length, 1)
+        assert.equal(result.applied.length, 2)
+        assert.match(result.applied[0]!, /reference_storage/)
+        assert.match(result.applied[1]!, /page_order/)
         const after = await history()
-        assert.deepEqual(after.slice(0, -1), before)
-        assert.equal(after.at(-1).name, result.applied[0])
+        assert.deepEqual(after.slice(0, -2), before)
+        assert.deepEqual(after.slice(-2).map(row => row.name), result.applied)
         assert.deepEqual((await migrate(options)).applied, [])
         assert.deepEqual(await history(), after)
         assert.deepEqual(await diffSchema(options), [])
@@ -56,7 +60,7 @@ try {
         const inventory = [...await sql`SELECT relname, relkind FROM pg_class WHERE relnamespace = 'public'::regnamespace
           AND relkind IN ('r','v','i') ORDER BY relname`]
         assert.deepEqual(inventory.filter(row => /_published(?:_|$)/.test(row.relname)), [])
-        for (const name of ['articles', 'articles_records', 'articles_locales', 'articles_locales_records', 'articles_revisions', 'articles_articles', 'articles_categories']) {
+        for (const name of ['ix_articles_page_order', 'ix_products_page_order', 'ix_categories_page_order', 'articles', 'articles_records', 'articles_locales', 'articles_locales_records', 'articles_revisions', 'articles_articles', 'articles_categories']) {
           assert.ok(inventory.some(row => row.relname === name), name)
         }
         console.log(JSON.stringify(inventory))
