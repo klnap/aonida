@@ -1,3 +1,7 @@
+import { PostgresQueryCompiler, createQueryId } from 'kysely'
+import { postgresDocuments } from '../../modules/content/postgres/documents.js'
+import { compileSort, compileWhere } from '../../modules/content/query.js'
+import type { Executor } from '../src/database/postgres/types.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { MikroORM } from '@mikro-orm/postgresql'
@@ -401,6 +405,67 @@ await withDatabase(async (url, sql) => {
         sum(pg_column_size(snapshot)) AS payload_bytes FROM profile_posts_revisions GROUP BY status`)
       await measure('scale-' + upper)
       if (storageOnly) continue
+      if (process.env.PROFILE === 'queries') {
+        if (upper < size) continue
+        const entry = schema.models.find(item => item.model.id === model)!
+        const compiler = new PostgresQueryCompiler()
+        const plans: { sql: string; parameters: readonly unknown[] }[] = []
+        const executor: Executor = {
+          async execute(query) {
+            plans.push(compiler.compileQuery(query.toOperationNode(), createQueryId()))
+            return plans.length === 1 ? [{ total_docs: upper }] : []
+          },
+        }
+        // Compile the actual adapter statements without timing a mock driver or
+        // requiring production instrumentation. Only the real API supplies samples.
+        const adapter = postgresDocuments(executor, new Map([[model, entry]]), work => work(executor),
+          { read: async () => ({ initialized: true, locales: [{ code: locale }], modelLocaleSelections: [] }) } as unknown as Parameters<typeof postgresDocuments>[3], {} as Parameters<typeof postgresDocuments>[4])
+        const requests = [
+          { name: 'first' }, { name: 'current', stage: 'published' as const }, { name: 'next', page: 2 },
+          { name: 'deep', page: Math.floor(upper * 0.8 / 25) + 1 },
+          { name: 'title', sort: ['title'] },
+          { name: 'filtered', where: { or: [{ title: { eq: 'Profile' } }, { id: { eq: idFor(5) } }] } },
+          { name: 'shared', where: { slug: { eq: 'control' } } },
+        ]
+        for (const phase of ['existing', 'candidate']) {
+          if (phase === 'candidate') {
+            await sql`CREATE INDEX profile_page ON profile_posts_records(created_at DESC,id ASC)`
+            emit('page-index', await sql`SELECT pg_relation_size('profile_page') bytes`)
+          }
+          for (const { name, stage = 'draft', page = 1, sort, where } of requests) {
+            if (phase === 'candidate' && ['filtered', 'shared', 'title'].includes(name)) continue
+            const label = phase + '-' + name
+            const read = () => app.api.find({ model, locale, stage, page, limit: 25,
+              ...(sort && { sort }), ...(where && { where }) })
+            const result = await read()
+            const ids = result.docs.map(doc => doc.id)
+            assert.equal(new Set(ids).size, ids.length)
+            const start = process.cpuUsage()
+            await observe(label, setting('SAMPLES', 20, 200), async () => {
+              const next = await read()
+              assert.deepEqual(next.docs.map(doc => doc.id), ids)
+              assert.equal(next.totalDocs, result.totalDocs)
+            })
+            emit(label + '-process', { cpu: process.cpuUsage(start), rss: process.memoryUsage().rss,
+              total: result.totalDocs, bytes: Buffer.byteLength(JSON.stringify(result)) })
+            await times(label + '-serialize', 50, async () => JSON.stringify(result))
+            plans.length = 0
+            const predicate = compileWhere(entry.model, where, stage)
+            await adapter.findDocuments({ model, locale, stage, limit: 25, offset: (page - 1) * 25,
+              sort: compileSort(entry.model, sort), ...(predicate && { where: predicate }) })
+            for (const plan of plans) {
+              const kind = plan.sql.includes('total_docs') ? 'count' : 'rows'
+              emit(label + '-' + kind, { query: plan.sql,
+                plan: await sql.unsafe('EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) ' + plan.sql, [...plan.parameters]) })
+            }
+          }
+        }
+        emit('connections', await sql`SELECT state,wait_event_type,count(*) FROM pg_stat_activity WHERE datname=current_database() GROUP BY 1,2`)
+        emit('locks', await sql`SELECT mode,granted,count(*) FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database()) GROUP BY 1,2`)
+        emit('maintenance', await sql`SELECT pg_class.relname,n_dead_tup,n_live_tup,last_autovacuum,pg_total_relation_size(reltoastrelid) toast FROM pg_stat_user_tables JOIN pg_class ON pg_class.oid=relid WHERE pg_class.relname LIKE 'profile_%'`)
+        return
+      }
+
       for (const [label, statement] of Object.entries({
         view: 'SELECT id,author FROM profile_posts WHERE id=$1',
         direct:
