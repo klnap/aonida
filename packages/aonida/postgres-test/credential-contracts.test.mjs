@@ -168,6 +168,8 @@ check(
       status: 400,
       code: 'INVALID_OPERATION',
     })
+    const result = await request('credentials/' + credential.id, 'PATCH', invalid, 400)
+    expect(result.error.message).toMatch(/locale.*once/i)
     expect(await state()).toEqual(before)
   },
 )
