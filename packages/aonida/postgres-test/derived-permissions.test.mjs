@@ -239,3 +239,58 @@ test('list totals and item counts use independent grants without requiring unrel
     }
   })
 }, 60000)
+
+test('reading an aggregate through a second relationship still checks the final model and source field', () => {
+  const through = (field) =>
+    computed({ resultType: 'number', expression: { op: 'lookup', relation: 'quote', field } })
+  const orders = defineModel({
+    name: 'orders',
+    localization: 'none',
+    fields: {
+      quote: reference({ to: 'quotes' }),
+      amount: through('combined'),
+      units: through('count'),
+      first: through('virtual'),
+    },
+  })
+  return customScenario([rates, quotes, orders], async ({ services: { api } }) => {
+    const rate = await api.create({ model: 'rates', data: { detail: { amount: 4 } } })
+    const quote = await api.create({ model: 'quotes', data: { rate: rate.id, rates: [rate.id] } })
+    const { id } = await api.create({ model: 'orders', data: { quote: quote.id } })
+    const grants = [
+      'model.orders:read',
+      'model.quotes:read',
+      'model.rates:read',
+      ...['quote', 'amount', 'units', 'first'].map((path) =>
+        fieldPermissionId('orders', path, 'read'),
+      ),
+      ...['combined', 'count', 'virtual', 'rate', 'rates'].map((path) =>
+        fieldPermissionId('quotes', path, 'read'),
+      ),
+      ...['total', 'annual', 'detail', 'detail.amount'].map((path) =>
+        fieldPermissionId('rates', path, 'read'),
+      ),
+    ]
+    for (const [omit, amount, units, first] of [
+      [undefined, 16, 1, 8],
+      ['model.rates:read', null, null, null],
+      ['field.rates.total:read', null, 1, 8],
+      ['field.quotes.rates:read', null, null, 8],
+      ['field.quotes.rate:read', 16, 1, null],
+    ]) {
+      const context = {
+        actor: { type: 'user', id: 'reviewer' },
+        authorization: {
+          superAdmin: false,
+          roles: [],
+          permissions: grants.filter((g) => g !== omit),
+        },
+      }
+      expect(await api.findById({ model: 'orders', id, context }), omit).toMatchObject({
+        amount,
+        units,
+        first,
+      })
+    }
+  })
+}, 60000)
