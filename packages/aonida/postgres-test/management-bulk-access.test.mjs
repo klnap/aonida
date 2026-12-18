@@ -270,3 +270,56 @@ test(
     }),
   60000,
 )
+
+test(
+  'Dashboard team edits reject stale versions and refresh both sides of the directory',
+  () =>
+    scenario(async (fixture) => {
+      const { alice, writer } = await setup(fixture)
+      const client = await fixture.dashboard()
+      const original = await client.createAccessTeam({ name: 'Review', description: 'Original' })
+      const changes = {
+        name: 'Research & Editing',
+        description: 'Current',
+        expectedVersion: original.version,
+      }
+      const current = await client.updateAccessTeam(original.id, changes)
+      await expect(
+        client.updateAccessTeam(original.id, { ...changes, name: 'Stale' }),
+      ).rejects.toMatchObject({ status: 409 })
+      const page = { page: 1, limit: 10 }
+      const filter = { ...page, query: '& Edit' }
+      expect(await client.listAccessTeams(filter)).toMatchObject({ total: 1, teams: [current] })
+      await client.changeAccessTeamRoles(current.id, { addRoleIds: [writer], removeRoleIds: [] })
+      await client.changeAccessUserTeams(alice, { addTeamIds: [current.id], removeTeamIds: [] })
+      expect(
+        await client.listAccessTeamMembers(current.id, { ...page, query: 'ALICE' }),
+      ).toMatchObject({ total: 1, members: [{ userId: alice }] })
+      for (const result of [
+        await client.listAccessUserTeams(alice, filter),
+        await client.listAccessRoleTeams(writer, filter),
+      ]) {
+        expect(result).toMatchObject({ total: 1, teams: [{ id: current.id, memberCount: 1 }] })
+      }
+      const users = {
+        ...page,
+        query: 'Alice',
+        roleId: writer,
+        roleAssignment: 'effective',
+        status: 'active',
+      }
+      expect(await client.listAccessUsers({ ...users, teamId: current.id })).toMatchObject({
+        total: 1,
+        users: [{ userId: alice }],
+      })
+      await client.changeAccessTeamMembers(current.id, { addUserIds: [], removeUserIds: [alice] })
+      expect(await client.listAccessUsers(users)).toMatchObject({ total: 0, users: [] })
+      expect(
+        await client.listAccessUsers({ ...page, query: 'Alice', withoutTeams: true }),
+      ).toMatchObject({ total: 1, users: [{ userId: alice }] })
+      await client.changeAccessTeamRoles(current.id, { addRoleIds: [], removeRoleIds: [writer] })
+      await client.deleteAccessTeam(current.id)
+      expect(await client.listAccessTeams(filter)).toMatchObject({ total: 0, teams: [] })
+    }),
+  60000,
+)
