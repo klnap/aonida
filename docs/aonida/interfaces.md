@@ -13,9 +13,12 @@ const client = createClient<ContentSchema>({
   locale: 'en',
 })
 const articles = await client.find({ model: 'article', select: { title: true } })
+const titles = articles.items.map(article => article.title)
 ```
 
 Copy the generated type file to the frontend or share it through a types package. Replace the example URL with your server origin. Use your own public configuration in a browser. The SDK supplies the query path and runs independently of the server framework and PostgreSQL.
+
+Check the generated field's `nullable` flag even for required fields. A required text field can still have a query result type of `string | null`. Infer the result or handle missing titles explicitly. An offline `locales: []` does not determine the live registry. Check [project configuration](project-configuration.md) and pass a registered code with the SDK’s `locale` option.
 
 Use a client-wide locale only if every query supports it. For mixed projects omit the default and pass `locale` on localized queries. A model with `localization: 'none'` rejects an explicit locale with `INVALID_LOCALE`.
 
