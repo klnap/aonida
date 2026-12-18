@@ -6,10 +6,11 @@ const model = 'bulletins'
 const models = [
   defineModel({
     name: model,
+    content: { public: true },
     localization: 'field',
     publishing: true,
     fields: {
-      code: text({ required: true }),
+      code: text({ required: true, content: { public: true } }),
       title: text({ localized: true, required: true }),
     },
   }),
@@ -198,7 +199,7 @@ test(
 )
 
 test('publishing a conflicting shared draft uses its original base and rolls back', () =>
-  run(async ({ services: { api } }) => {
+  run(async ({ services: { api, content } }) => {
     const { id, version, read } = await drafts(api, { title: 'Wieści' })
     const key = { model, id }
     const initial = await api.publishAll({ ...key, expectedVersion: version, confirmShared: true })
@@ -207,6 +208,13 @@ test('publishing a conflicting shared draft uses its original base and rolls bac
     const pl = await api.update({ ...key, locale: 'pl', expectedVersion: en.version,
       data: { code: 'polish' } })
     const published = await api.publish({ ...key, locale: 'pl', expectedVersion: pl.version, includeShared: true })
+    const query = { operation: 'find', model, locale: 'en', select: { code: true } }
+    const draftGrant = { expiresAt: Date.now() + 60000,
+      resources: [{ model, ids: [id], locales: ['en'], fields: ['code'] }] }
+    expect(await content.query(query)).toMatchObject({ items: [{ code: 'polish' }] })
+    await expect(content.query({ ...query, draft: true })).rejects.toMatchObject({ code: 'DRAFT_UNAUTHORIZED' })
+    expect(await content.query({ ...query, draft: true }, { draftGrant }))
+      .toMatchObject({ items: [{ code: 'english' }] })
     const pending = { model, locale: 'en', stage: 'draft', where: { code: { eq: 'english' } } }
     expect(await api.find(pending)).toMatchObject({ totalDocs: 1, docs: [{ id, code: 'english' }] })
     expect(await api.count({ ...pending, locale: 'pl' })).toBe(0)

@@ -1,3 +1,4 @@
+import { documentSource } from './document-source.js'
 import { publicAssets } from '../../media/public/content-queries.js'
 import { hierarchyNodeProjection } from '../../taxonomy/public/content-queries.js'
 import { rankingSettings, rankingPosition } from '../../ordering/public/content-queries.js'
@@ -47,11 +48,14 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     const grants = draft && model.publishedDocument ? context.draftGrant?.resources.filter(grant => grant.model === model.model.id &&
       (grant.locales === 'all' || (locale !== undefined && grant.locales.includes(locale)))) ?? [] : []
     const branch = (parent: PhysicalTable, localized: PhysicalTable | undefined, working: boolean, gate: SQL): SQL => {
+      const parentSource = working && model.revisionTable
+        ? documentSource(model, locale, 'draft', new Set(columns.filter(column => !column.localized).map(column => column.definition.name)))
+        : sql.identifier(parent.name)
       const localeJoin = localized ? sql` JOIN ${sql.identifier(localized.name)} AS l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``
       const fields = columns.map(column => sql`, ${qualified(column.localized ? 'l' : 'p', column.definition.name)} AS ${sql.identifier(column.alias)}`)
       return sql`SELECT p.id AS logical_id, ${localized ? sql`l.id` : sql`NULL::text`} AS locale_id,
         ${working}::boolean AS working${sql.join(fields, sql``)}
-        FROM ${sql.identifier(parent.name)} AS p${localeJoin}
+        FROM ${parentSource} AS p${localeJoin}
         WHERE ${gate} AND ${localePolicyAllows} AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash t WHERE t.model = ${model.model.id} AND t.document_id = p.id)
           ${model.model.upload ? sql`AND EXISTS (SELECT 1 FROM ${publicAssets} m WHERE m.model = ${model.model.id} AND m.id = p.id)` : sql``}`
     }

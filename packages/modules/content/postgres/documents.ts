@@ -1,3 +1,4 @@
+import { documentSource } from './document-source.js'
 import { includesMissingLocale } from '../query.js'
 import { effectiveModelLocales } from '../../localization/localization.js'
 import { ModelNotFoundError, OperationError } from "aonida/errors"
@@ -888,30 +889,6 @@ async function selectOne(executor: Executor, table: PhysicalTable, id: string): 
 
 async function selectLocalized(executor: Executor, table: PhysicalTable, id: string, locale: string): Promise<Record<string, unknown> | null> {
   return firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier(table.name)} WHERE ${sql.identifier('id')} = ${id} AND ${sql.identifier('locale')} = ${locale} LIMIT 1`))
-}
-
-// Resolve pending shared edits before applying record policies, filtering or sorting.
-// Unedited fields continue to follow changes from other publications.
-function documentSource(model: PostgresModelSchema, locale: string | undefined, stage: 'draft' | 'published' | undefined): SQL {
-  const table = sql.identifier(model.document.name)
-  if (stage !== 'draft' || !locale || !model.revisionTable || !model.document.columns.some(c => c.fieldPath)) return table
-  const revisions = sql.identifier(model.revisionTable)
-  const columns = model.document.columns.map(column => {
-    const name = sql.identifier(column.name)
-    if (!column.fieldPath) return sql`r.${name}`
-    const path = textArray(column.fieldPath)
-    const value = sql`d.snapshot #> ${path}`
-    const types = { text: 'text', doublePrecision: 'double precision', numeric: 'numeric', boolean: 'boolean',
-      date: 'date', timestamp: 'timestamptz', integer: 'integer', smallint: 'smallint' }
-    const proposed = column.dataType === 'jsonb' ? sql`NULLIF(${value}, 'null'::jsonb)`
-      : sql`(d.snapshot #>> ${path})::${sql.raw(types[column.dataType])}`
-    return sql`CASE WHEN b.id IS NOT NULL AND ${value} IS DISTINCT FROM (b.snapshot #> ${path})
-      THEN ${proposed} ELSE r.${name} END AS ${name}`
-  })
-  return sql`(SELECT ${sql.join(columns, sql`, `)} FROM ${table} r
-    LEFT JOIN ${revisions} d ON d.document_id = r.id AND d.locale = ${locale} AND d.status = 'draft'
-    LEFT JOIN ${revisions} b ON b.document_id = d.document_id AND b.locale = d.locale
-      AND b.version = d.base_version AND b.operation = 'publish')`
 }
 
 async function readDocumentWithLocale(executor: Executor, model: PostgresModelSchema, id: string, locale: string, stage: 'draft' | 'published' | undefined): Promise<StoredDocumentResult | null> {
