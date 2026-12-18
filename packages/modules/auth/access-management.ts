@@ -135,13 +135,13 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     async createRole(input) {
       await requireOwner(input.actorId)
       const value = validateRole(input)
-      return requireStore().createRole({ id: crypto.randomUUID(), ...value, actorId: input.actorId })
+      return requireStore().createRole({ id: crypto.randomUUID(), ...value, actorId: input.actorId }).catch(throwRoleWriteError)
     },
     async updateRole(input) {
       await requireOwner(input.actorId)
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) throw new OperationError('INVALID_OPERATION', 'expectedVersion must be a positive integer.')
       const value = validateRole(input)
-      const result = await requireStore().updateRole({ ...input, ...value })
+      const result = await requireStore().updateRole({ ...input, ...value }).catch(throwRoleWriteError)
       if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such role.')
       if (result === 'conflict') throw new OperationError('CONCURRENCY_CONFLICT', 'This role changed. Reload it and apply your changes again.')
       return validRole(result)
@@ -452,6 +452,11 @@ function handleMembershipResult(result: AccessTeamMembershipResult): void {
   if (result === 'team-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'A selected team no longer exists.')
   if (result === 'user-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'A selected application user no longer exists.')
 }
+function throwRoleWriteError(error: unknown): never {
+  if (isUniqueViolation(error)) throw new OperationError('INVALID_OPERATION', 'A role with this name already exists.')
+  throw error
+}
+
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: string }).code === '23505'
 }

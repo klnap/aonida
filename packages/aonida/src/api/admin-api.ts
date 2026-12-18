@@ -997,9 +997,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         if (!Array.isArray(value) || value.length > 100 || value.some(item => typeof item !== 'string' || item.length > 128)) throw new OperationError('INVALID_OPERATION', `${name} must be a list of strings.`)
         return value as string[]
       }
-      const scope = (value: unknown, name: string, known: (item: string) => boolean): '*' | string[] => {
+      const scope = (value: unknown, name: 'models' | 'locales', known: (item: string) => boolean): '*' | string[] => {
         if (value === '*') return '*'
-        const list = strings(value, name)
+        const entries = strings(value, name)
+        const list = name === 'locales' ? entries.map(canonicalLocaleCode) : entries
         if (!list.length || new Set(list).size !== list.length || !list.every(known)) throw new OperationError('INVALID_OPERATION', `Choose existing ${name}, or all.`)
         return list
       }
@@ -1009,7 +1010,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         oauthQuery: body.oauthQuery, accept: true,
         permissions: strings(body.permissions, 'permissions').filter(isPermission),
         models: scope(body.models, 'models', item => models.has(item)),
-        locales: (() => { const value = scope(body.locales, 'locales', item => registered.has(canonicalLocaleCode(item))); return value === '*' ? value : value.map(item => canonicalLocaleCode(item)) })(),
+        locales: scope(body.locales, 'locales', item => registered.has(item)),
         offlineAccess: body.offlineAccess === true,
       } : { oauthQuery: body.oauthQuery, accept: false, permissions: [], models: '*' as const, locales: '*' as const, offlineAccess: false }
       if (input.accept && input.permissions.length !== strings(body.permissions, 'permissions').length) throw new OperationError('INVALID_OPERATION', 'permissions contains an unknown permission.')
@@ -1123,13 +1124,18 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       return context.json({ contractVersion: 1, events })
     } catch (error) { return handleError(context, error) }
   })
+  // Keep the Local API's range errors private, including details from the cron parser.
+  function scheduleWriteError(error: unknown): never {
+    if (error instanceof RangeError) throw new OperationError('VALIDATION_FAILED', 'Check the schedule recurrence, time zone and input size.')
+    throw error
+  }
   app.post('/api/admin/management/v1/schedules', async context => {
     try {
       const input = await managementBody(context.req.raw, 'jobScheduleCreate')
       const definition = runtime.modules.ordered.flatMap(module => module.jobs ?? []).find(job => job.name === input.name)
       if (!definition) throw new OperationError('OPERATION_NOT_FOUND', `Job "${input.name}" is not registered.`)
       if (!definition.dashboard?.input) return errorResponse(context, 403, 'INVALID_OPERATION', 'This registered job does not allow administrator supplied inputs.')
-      const schedule = await runtime.jobs.createSchedule(input)
+      const schedule = await runtime.jobs.createSchedule(input).catch(scheduleWriteError)
       return context.json({ contractVersion: 1, schedule }, 201)
     } catch (error) { return handleError(context, error) }
   })
@@ -1142,7 +1148,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         const definition = current && runtime.modules.ordered.flatMap(module => module.jobs ?? []).find(job => job.name === current.name)
         if (!definition?.dashboard?.input) return errorResponse(context, 403, 'INVALID_OPERATION', 'This registered job does not allow administrator supplied inputs.')
       }
-      const changed = await runtime.jobs.updateSchedule(id, input)
+      if (input.cron !== undefined && input.everyMs !== undefined) throw new OperationError('VALIDATION_FAILED', 'Choose exactly one schedule recurrence.')
+      const changed = await runtime.jobs.updateSchedule(id, input).catch(scheduleWriteError)
       return context.json({ contractVersion: 1, changed })
     } catch (error) { return handleError(context, error) }
   })

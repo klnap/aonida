@@ -1,0 +1,172 @@
+import { expect, test, vi } from 'vite-plus/test'
+import { defineJob } from './jobs.js'
+import { createJobsAPI } from './jobs-runtime.js'
+
+const name = 'reports.issue'
+function runtime({
+  manualRetry,
+  status = 'failed',
+  attempts = 1,
+  registered = true,
+  missing = false,
+  lost = false,
+} = {}) {
+  const record = {
+    id: 'execution',
+    name,
+    status,
+    attempts,
+    input: { private: true },
+    scheduledAt: '2026-01-01T00:00:00.000Z',
+  }
+  const job = defineJob({
+    name,
+    input: { parse: (x) => x },
+    ...(manualRetry === undefined ? {} : { manualRetry }),
+    async run() {
+      return null
+    },
+  })
+  const store = {
+    requestCancel: vi.fn(async () => false),
+    get: async () => (missing ? null : record),
+    list: vi.fn(async () => [record]),
+    attempts: async () => [{ attempt: 1, status: 'failed' }],
+    retry: vi.fn(async () => (lost ? null : { ...record, status: 'queued' })),
+    createSchedule: vi.fn(async (input) => ({ id: input.id, nextRunAt: input.nextRunAt })),
+    updateSchedule: vi.fn(async () => true),
+    listSchedules: async () => [
+      { id: 'weekly', name, timeZone: 'UTC', recurrence: { kind: 'calendar', cron: '0 9 * * 1' } },
+    ],
+  }
+  const api = createJobsAPI(
+    registered ? [job] : [],
+    { jobs: store },
+    new AbortController().signal,
+    vi.fn(),
+    (_, __, execute) => execute(),
+  )
+  return { api, store }
+}
+
+test.each([
+  ['default policy', {}, true],
+  ['last allowed attempt', { manualRetry: true, attempts: 99 }, true],
+  ['attempt ceiling', { attempts: 100 }, false],
+  ['above the ceiling', { attempts: 101 }, false],
+  ['manual retry disabled', { manualRetry: false }, false],
+  ['missing definition', { registered: false }, false],
+  ...['queued', 'running', 'cancelled', 'succeeded'].map((status) => [status, { status }, false]),
+])('history, detail and execution agree on manual retry for %s', async (_, options, allowed) => {
+  const { api, store } = runtime(options)
+  const [summary] = await api.list()
+  const detail = await api.get('execution')
+  expect(summary.retryAvailable).toBe(allowed)
+  expect(detail).toEqual({ ...summary, attemptHistory: [{ attempt: 1, status: 'failed' }] })
+  expect(detail).not.toHaveProperty('input')
+  if (allowed) {
+    expect(await api.retry('execution')).toMatchObject({
+      status: 'queued',
+      retryAvailable: false,
+      attempts: options.attempts ?? 1,
+    })
+    expect(store.retry).toHaveBeenCalledExactlyOnceWith('execution')
+  } else {
+    await expect(api.retry('execution')).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect(store.retry).not.toHaveBeenCalled()
+  }
+})
+
+test('missing history and a lost atomic retry are both refused without fabricating a queued job', async () => {
+  for (const missing of [true, false]) {
+    const { api, store } = runtime({ missing, lost: true })
+    await expect(api.retry('execution')).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect(store.retry).toHaveBeenCalledTimes(missing ? 0 : 1)
+  }
+})
+
+test('history rejects invalid page sizes before querying and forwards the exact cursor and status', async () => {
+  const { api, store } = runtime()
+  for (const limit of [0, -1, 1.5, NaN, 101])
+    await expect(api.list({ limit })).rejects.toThrow(RangeError)
+  expect(store.list).not.toHaveBeenCalled()
+  for (const limit of [1, 100]) {
+    const query = { limit, before: '2026-01-02T03:04:05.000Z', status: 'failed' }
+    await api.list(query)
+    expect(store.list).toHaveBeenLastCalledWith(query)
+  }
+  await api.list()
+  expect(store.list).toHaveBeenLastCalledWith({ limit: 50 })
+})
+
+test('invalid schedule changes fail before storage and cannot replace a known recurrence', async () => {
+  const { api, store } = runtime()
+  for (const input of [
+    { everyMs: 999 },
+    { everyMs: 31536000001 },
+    { everyMs: 1000.5 },
+    { cron: '  ' },
+    { cron: 'bad' },
+    { everyMs: 1000, cron: '* * * * *' },
+    { timeZone: 'Invalid/Zone' },
+  ]) {
+    await expect(api.updateSchedule('weekly', input)).rejects.toThrow()
+    await expect(api.createSchedule({ name, input: {}, ...input })).rejects.toThrow()
+  }
+  expect(store.updateSchedule).not.toHaveBeenCalled()
+  expect(store.createSchedule).not.toHaveBeenCalled()
+})
+
+test('interval boundaries and calendar zone edits derive the next execution from the same clock', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date('2026-03-28T12:00:00Z'))
+    const { api, store } = runtime()
+    for (const [everyMs, expected] of [
+      [1000, '2026-03-28T12:00:01.000Z'],
+      [31536000000, '2027-03-28T12:00:00.000Z'],
+    ]) {
+      const result = await api.createSchedule({ name, input: {}, everyMs })
+      expect(result).toMatchObject({
+        active: true,
+        nextRunAt: expected,
+        recurrence: { kind: 'interval', everyMs },
+      })
+    }
+    expect(await api.updateSchedule('weekly', { timeZone: 'Europe/Warsaw' })).toBe(true)
+    expect(store.updateSchedule).toHaveBeenCalledWith('weekly', {
+      timeZone: 'Europe/Warsaw',
+      nextRunAt: '2026-03-30T07:00:00.000Z',
+      recurrence: { kind: 'calendar', cron: '0 9 * * 1' },
+      maxAttempts: 3,
+    })
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('cancellation reports a lost state transition without manufacturing success', async () => {
+  const { api, store } = runtime()
+  expect(await api.cancel('finished')).toBe(false)
+  expect(store.requestCancel).toHaveBeenCalledExactlyOnceWith('finished')
+})
+
+test('calendar edits persist a trimmed expression and preserve explicit overlap policy', async () => {
+  const { api, store } = runtime()
+  await api.updateSchedule('weekly', { cron: '  0 9 * * 2  ', overlap: 'allow' })
+  expect(store.updateSchedule).toHaveBeenCalledWith(
+    'weekly',
+    expect.objectContaining({
+      recurrence: { kind: 'calendar', cron: '0 9 * * 2' },
+      overlap: 'allow',
+    }),
+  )
+})
+
+test('retry refusal distinguishes policy restrictions from a lost transition', async () => {
+  await expect(runtime({ manualRetry: false }).api.retry('execution')).rejects.toThrow(
+    /cannot be retried/,
+  )
+  await expect(runtime({ lost: true }).api.retry('execution')).rejects.toThrow(/Only failed jobs/)
+  await expect(runtime().api.list({ limit: 0 })).rejects.toThrow(/between 1 and 100/)
+})

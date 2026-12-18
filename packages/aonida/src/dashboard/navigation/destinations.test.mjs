@@ -167,3 +167,85 @@ test('navigation rejects ambiguous routes, unregistered destinations and cyclic 
   ])
     expect(() => workspace({ items }, 'draft')).toThrow(invalid)
 })
+
+test('revoking an unlabelled parent retains accessible children in order without inventing a group', () => {
+  const tree = {
+    sections: [
+      {
+        ...section,
+        landing: { model: 'drafts' },
+        items: [
+          links[5],
+          { id: 'archive', ...links[1], children: [{ id: 'editor', ...links[0] }, links[2]] },
+          links[3],
+        ],
+      },
+    ],
+  }
+  expect(compile({ models, pages, extensions, navigation: tree }).sections[0].landing).toBe(
+    'model:drafts',
+  )
+  const remaining = [models[0]]
+  const restricted = compile({
+    models: remaining,
+    pages,
+    extensions,
+    navigation: filter(tree, remaining),
+  })
+  expect(restricted.sections[0].landing).toBeUndefined()
+  expect(restricted.sections[0].items.map((item) => item.destinationKey)).toEqual([
+    'system:trash',
+    'model:posts',
+    'page:reports',
+    'extension:tools/export',
+  ])
+  expect(restricted.sections[0].items[1].id).toBe('id:editor')
+  expect(filter(tree, models)).toEqual(tree)
+})
+
+test('model projection rejects cyclic or over-deep input before recursion and accepts shared subtrees', () => {
+  const cyclic = { ...links[1], children: [] }
+  cyclic.children.push(cyclic)
+  expect(() => filter({ items: [cyclic] }, models)).toThrow(/Invalid Dashboard navigation/)
+  let nested = links[0]
+  for (let i = 0; i < 5; i++) nested = { ...links[1], children: [nested] }
+  expect(
+    compile({
+      models: [models[0]],
+      navigation: filter({ items: [nested, nested] }, [models[0]]),
+    }).items.map((item) => item.destinationKey),
+  ).toEqual(['model:posts', 'model:posts'])
+  expect(() => filter({ items: [{ ...links[1], children: [nested] }] }, [models[0]])).toThrow(
+    /at navigation: .*maximum depth/,
+  )
+})
+
+test('filtered occurrences share a bounded budget across sections including unavailable links', () => {
+  const make = (count) => ({
+    sections: [
+      { ...section, items: Array(128).fill(links[1]) },
+      { ...section, id: 'other', items: Array(count).fill(links[0]) },
+    ],
+  })
+  const allowed = [models[0]]
+  expect(filter(make(128), allowed).sections[1].items).toHaveLength(128)
+  expect(() => filter(make(129), allowed)).toThrow(/at navigation: .*maximum of 256/)
+})
+
+test('translated group labels survive revoked destinations and keep explicit occurrence identities', () => {
+  const parent = {
+    ...links[1],
+    labelKey: 'navigation.dashboard',
+    id: 'group',
+    children: [links[0]],
+  }
+  const navigation = filter({ items: [parent] }, [models[0]])
+  const [group] = compile({ models: [models[0]], navigation }).items
+  expect(group).toMatchObject({
+    id: 'id:group',
+    labelKey: 'navigation.dashboard',
+    children: [{ destinationKey: 'model:posts' }],
+  })
+  expect(group).not.toHaveProperty('destinationKey')
+  expect(filter({ items: [parent] }, [])).toEqual({ items: [] })
+})

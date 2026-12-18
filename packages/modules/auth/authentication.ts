@@ -271,10 +271,13 @@ export function createAuthentication(options: AuthenticationOptions) {
     secret = 'aonida:password-and-code:v1:' + secret
   }
   const remote = options.remote ? validateRemote(options.remote, base, options.production) : undefined
-  const pool = new Pool({ connectionString: options.databaseUrl, max: 3, connectionTimeoutMillis: 10_000, options: '-c search_path=auth' })
+  const connection = { connectionString: options.databaseUrl, connectionTimeoutMillis: 10_000, options: '-c search_path=auth' }
+  const pool = new Pool({ ...connection, max: 3 })
+  // Consent decisions must leave the provider's own database connections available.
+  const decisions = remote ? new Pool({ ...connection, max: 2 }) : undefined
   // pg evicts disconnected idle clients. Without a listener its pool error would
   // become an uncaught process exception before the next request can reconnect.
-  pool.on('error', () => options.logger({ level: 'error', component: 'authentication',
+  for (const database of [pool, decisions]) database?.on('error', () => options.logger({ level: 'error', component: 'authentication',
     event: 'database.connection_lost', code: 'DATABASE_CONNECTION_LOST' }))
   const dashboardPath = options.dashboardPath ?? '/dashboard'
   const recoveryEnabled = !requireEmailCode && options.email?.deliveryAvailable === true && options.passwordRecovery !== false
@@ -549,7 +552,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     return forwarded || socketAddress
   }
 
-  const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, registerActor }) : undefined
+  const remoteMcp = remote && decisions ? createRemote({ auth, pool, decisions, secret, remote, logger: options.logger, base, registerActor }) : undefined
   async function withCredentialMutationLock<T>(id: string, operation: () => Promise<T>): Promise<T | 'busy'> {
     const client = await pool.connect()
     let releaseError: Error | undefined
@@ -964,7 +967,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       }
       await context.internalAdapter.deleteUserSessions(userId)
     },
-    async close(): Promise<void> { await pool.end() },
+    async close(): Promise<void> { await Promise.all([pool.end(), decisions?.end()]) },
   }
 }
 
@@ -1049,7 +1052,7 @@ type RemoteAuth = Parameters<typeof requireMcpAuth>[0] & { handler(request: Requ
 
 const mcpLimiter = attemptLimiter(600, 60_000)
 
-function createRemote(context: { auth: unknown; pool: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerActor<T extends TrustedActor>(actor: T): T }) {
+function createRemote(context: { auth: unknown; pool: Pool; decisions: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerActor<T extends TrustedActor>(actor: T): T }) {
   const { pool, remote, secret, logger } = context
   const auth = context.auth as RemoteAuth
   const resourcePath = remote.url.pathname.replace(/\/$/, '')
@@ -1108,14 +1111,6 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
     }
   }
 
-  async function currentGrant(userId: string, clientId: string) {
-    return (await pool.query('SELECT permissions, models, locales, "offlineAccess" FROM mcp_grant WHERE "userId" = $1 AND "clientId" = $2', [userId, clientId])).rows[0] as { permissions: unknown; models: unknown; locales: unknown; offlineAccess: boolean } | undefined
-  }
-  const saveGrant = (userId: string, clientId: string, grant: { permissions: unknown; models: unknown; locales: unknown; offlineAccess: boolean }) => pool.query(
-    `INSERT INTO mcp_grant ("userId", "clientId", permissions, models, locales, "offlineAccess") VALUES ($1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6)
-     ON CONFLICT ("userId", "clientId") DO UPDATE SET permissions = EXCLUDED.permissions, models = EXCLUDED.models, locales = EXCLUDED.locales, "offlineAccess" = EXCLUDED."offlineAccess", "updatedAt" = clock_timestamp()`,
-    [userId, clientId, JSON.stringify(grant.permissions), JSON.stringify(grant.models), JSON.stringify(grant.locales), grant.offlineAccess])
-
   const loopback = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
   const asApplication = (rows: readonly Record<string, unknown>[]): ManagementApplication[] => {
     const byId = new Map<string, { id: string; name: string; redirectUris: string[]; registeredAt: string; grants: ManagementApplication['grants'][number][] }>()
@@ -1166,8 +1161,8 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
     /** The facts of a signed authorization request, or undefined when the signature, expiry or client is not valid. */
     describeAuthorization: describe,
     /**
-     * Records the administrator's decision. The grant row is written before the provider records consent (and restored if
-     * that fails), so no consent ever exists without its bounds. The provider revalidates the signed request and issues the
+     * Stage the bounds before local provider consent, but expose them to existing tokens only after success.
+     * The provider revalidates the signed request and issues the
      * authorization code only for the scopes passed here, which are the intersection of what was requested, what the
      * administrator selected and what this installation allows.
      */
@@ -1184,17 +1179,47 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
       if (!granted.length) throw new ConsentError('NOTHING_GRANTED', 'Select at least one requested permission.')
       const offlineAccess = input.offlineAccess && request.offlineAccess
       const userId = administrator.id.replace(/^user:/, '')
-      const previous = await currentGrant(userId, request.clientId)
-      await saveGrant(userId, request.clientId, { permissions: granted, models: input.models, locales: input.locales, offlineAccess })
+      const client = await context.decisions.connect()
+      const pair = [userId, request.clientId]
+      const key = [JSON.stringify(pair)]
+      let locked = false
       try {
-        const accepted = await auth.api.oauth2Consent({ headers, body: { accept: true, scope: [...granted, ...(offlineAccess ? ['offline_access'] : [])].join(' '), oauth_query: input.oauthQuery } })
-        if (!accepted.url) throw new ConsentError('INVALID_REQUEST', 'The authorization could not be completed.')
+        const lock = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(hashtextextended($1, 17292)) AS locked', key)
+        locked = lock.rows[0]?.locked === true
+        if (!locked) throw new ConsentError('INVALID_REQUEST', 'Another decision for this application is in progress.')
+        const previous = (await client.query('SELECT permissions, models, locales, "offlineAccess" FROM mcp_grant WHERE "userId" = $1 AND "clientId" = $2', pair)).rows[0]
+        const save = (permissions: unknown, models: unknown, locales: unknown, offline: boolean) => client.query(
+          `INSERT INTO mcp_grant ("userId", "clientId", permissions, models, locales, "offlineAccess") VALUES ($1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6)
+           ON CONFLICT ("userId", "clientId") DO UPDATE SET permissions = EXCLUDED.permissions, models = EXCLUDED.models, locales = EXCLUDED.locales, "offlineAccess" = EXCLUDED."offlineAccess", "updatedAt" = clock_timestamp()`,
+          [...pair, JSON.stringify(permissions), JSON.stringify(models), JSON.stringify(locales), offline])
+        // The provider commits independently. Keep only the intersection durable across a crash or lost response.
+        const consentVersion = async () => (await client.query(
+          'SELECT id, xmin::text AS version FROM "oauthConsent" WHERE "userId" = $1 AND "clientId" = $2 ORDER BY id', pair)).rows
+        const before = previous && await consentVersion()
+        if (previous) {
+          const prior = parseGrantPermissions(previous.permissions)
+          await save(granted.filter(permission => prior.includes(permission)), intersectScope(parseScope(previous.models), input.models),
+            intersectScope(parseScope(previous.locales), input.locales), previous.offlineAccess && offlineAccess)
+        }
+        let accepted
+        try {
+          accepted = await auth.api.oauth2Consent({ headers, body: { accept: true, scope: [...granted, ...(offlineAccess ? ['offline_access'] : [])].join(' '), oauth_query: input.oauthQuery } })
+          if (!accepted.url) throw new ConsentError('INVALID_REQUEST', 'The authorization could not be completed.')
+        } catch (error) {
+          if (previous && JSON.stringify(before) === JSON.stringify(await consentVersion())) {
+            await save(previous.permissions, previous.models, previous.locales, previous.offlineAccess)
+          }
+          throw error
+        }
+        await save(granted, input.models, input.locales, offlineAccess)
         logger({ level: 'info', component: 'authentication', event: 'grant.created', clientId: request.clientId })
         return { url: accepted.url }
-      } catch (error) {
-        if (previous) await saveGrant(userId, request.clientId, previous)
-        else await pool.query('DELETE FROM mcp_grant WHERE "userId" = $1 AND "clientId" = $2', [userId, request.clientId])
-        throw error
+      } finally {
+        let released = false
+        try {
+          if (locked) await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 17292))', key)
+          released = true
+        } finally { client.release(!released) }
       }
     },
     async listApplications(): Promise<readonly ManagementApplication[]> {

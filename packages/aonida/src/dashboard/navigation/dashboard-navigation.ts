@@ -101,10 +101,15 @@ export function filterDashboardNavigationModels(
   const available = new Set(models.map(model => model.id))
   const keepDestination = (destination: DashboardDestinationRef | undefined): boolean =>
     !destination || !('model' in destination) || available.has(destination.model)
-  const filterItems = (items: readonly DashboardNavigationItem[]): DashboardNavigationItem[] => items.flatMap(item => {
+  let count = 0
+  const filterItems = (items: readonly DashboardNavigationItem[], depth = 1): DashboardNavigationItem[] => items.flatMap(item => {
+    if (depth > maxDepth) return configurationError('navigation', `navigation exceeds the maximum depth of ${maxDepth}.`)
+    if (++count > maxItems) return configurationError('navigation', `navigation exceeds the maximum of ${maxItems} items.`)
     const destinationAvailable = keepDestination(item.destination)
-    const children = item.children ? filterItems(item.children) : undefined
+    const children = item.children ? filterItems(item.children, depth + 1) : undefined
     if ((!item.destination || !destinationAvailable) && !children?.length) return []
+    // A model supplied the implicit label. Its accessible children can stand on their own.
+    if (!destinationAvailable && item.label === undefined && item.labelKey === undefined) return children ?? []
     const { destination: _destination, children: _children, ...rest } = item
     return [{ ...rest, ...(item.destination && destinationAvailable ? { destination: item.destination } : {}), ...(children ? { children } : {}) }]
   })

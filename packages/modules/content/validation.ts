@@ -23,6 +23,7 @@ export interface SplitDocumentData {
 
 interface ValidationOptions {
   readonly complete: boolean
+  readonly publication?: boolean
   readonly defaults: boolean
   readonly generateIdentifiers?: boolean
   readonly allowGenerated?: boolean
@@ -102,6 +103,14 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
       continue
     }
     if (value === null && field.required && fieldOptions.complete) throw invalid(`${path}.${field.name}`, 'required value cannot be null', { reason: 'required' })
+    if (fieldOptions.publication && fieldOptions.complete && field.required) {
+      if ((field.type === 'relationship' || field.type === 'polymorphicRelationship') && Array.isArray(value) && !value.length) {
+        throw invalid(`${path}.${field.name}`, 'required relationship cannot be empty', { reason: 'required' })
+      }
+      if (field.dataType === 'string' && typeof value === 'string' && !value.trim()) {
+        throw invalid(`${path}.${field.name}`, 'required text cannot be blank', { reason: 'required' })
+      }
+    }
     if (fieldOptions.complete && field.required && field.type === 'richText' && !isRichTextRequiredValue(value)) throw invalid(`${path}.${field.name}`, 'required rich text content is empty', { reason: 'required' })
     output[field.name] = validateValue(field, value, `${path}.${field.name}`, fieldOptions)
   }
