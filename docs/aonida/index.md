@@ -4,6 +4,10 @@ This documentation ships with the installed `aonida` version at `node_modules/ao
 
 ## Start here
 
+Resolve the framework from the workspace declaring it. If dependencies are hoisted or linked, follow the resolved package location to `dist/docs`. The installed manifest identifies the version. Read the [development skill](skills/aonida-development/SKILL.md) directly for a coding procedure. No automatic discovery inside dependencies is assumed. The CLI and starter use Bun.
+
+For a new field or relationship begin with the model guide, then check authorization, migrations and SDK generation. For localization distinguish the model declaration from the live locale registry in Project Configuration. For provider failures compare the declared adapter with diagnostics and its application tests.
+
 - [Install and configure an application](installation.md)
 - [Models, modules, and providers](models-modules-providers.md)
 - [Application execution and Context](application.md)

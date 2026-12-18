@@ -1,0 +1,26 @@
+import { defineConfig, defineModel, defineModule, reference, text } from 'aonida'
+import type { EmailAdapter } from 'aonida/email'
+
+const author = defineModel({ name: 'author', localization: 'none', fields: { name: text() } })
+const category = defineModel({ name: 'category', fields: { name: text() } })
+const article = defineModel({
+  name: 'article', localization: 'field', publishing: true,
+  content: { public: true },
+  access: { update: false },
+  fields: {
+    title: text({ localized: true, required: true, content: { public: true } }),
+    notes: text(),
+    writer: reference({ to: 'author' }),
+    topic: reference({ to: 'category' }),
+  },
+})
+const blog = defineModule({ name: 'blog', models: [author, category, article] })
+export const mailbox: EmailAdapter = {
+  name: 'mailbox', delivers: false,
+  async send(message) { return { accepted: Boolean(message.subject.trim()) } },
+}
+export default defineConfig({
+  database: { url: 'postgresql://127.0.0.1:1/offline' },
+  modules: [blog],
+  providers: { email: mailbox },
+})

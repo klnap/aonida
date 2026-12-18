@@ -21,10 +21,6 @@ Use Tailwind Variants 4.1.0 for shared variant recipes. Static components can us
 
 `StatusBadge` uses slots for its outer label and semantic marker. Joined toggle items extend the shared Toggle recipe. The Button recipe picks one Medusa typography utility per size. The built-in Tailwind Variants merger handles semantic colors, shadows, dimensions, and state modifiers without a custom config.
 
-## Component playground
-
-The Playground app opts into the [UI Playground](http://127.0.0.1:4178/dashboard/ui-playground). It uses the same canonical components as the Dashboard, including the shared table, form, prompt, and overlay patterns. Use the Dashboard theme selector to inspect light and dark states. The full icon catalog loads when its showcase or field editor opens.
-
 ## Document fields
 
 Use the editor’s shared `FieldLayout` for the label, optional or localization indicators, field actions, description, control, and validation message. Editable fields reserve one line under the control at the message’s own line height. Longer errors wrap and extend the field naturally. Keep this space in the composition so search and toolbar inputs retain their original height.

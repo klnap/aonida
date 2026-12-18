@@ -97,9 +97,22 @@ test('managed project instructions retain owner content and reject ambiguous rep
     await updateAgentRules(root)
     await updateAgentRules(root)
     expect(await read()).toBe('Before\n' + block + 'After')
-    for (const invalid of [first, last, last + first, block + block]) {
+    await writeFile(path, first + '\nPrevious version\n' + last + '\n')
+    await updateAgentRules(root)
+    expect(await read()).toBe(block)
+    for (const invalid of [
+      first,
+      last,
+      last + first,
+      block + block,
+      [first, first, last],
+      [first, last, last],
+      [last, first],
+      ['Example ' + first, last],
+      [first, last + ' inline'],
+    ].map((value) => (Array.isArray(value) ? value.join('\n') : value))) {
       await writeFile(path, invalid)
-      await expect(updateAgentRules(root)).rejects.toBeInstanceOf(InvalidAgentMarkers)
+      await expect(updateAgentRules(root)).rejects.toThrow(/malformed or duplicate/)
       expect(await read()).toBe(invalid)
     }
   }))
@@ -141,4 +154,50 @@ test('development recovery distinguishes a resolved restart from stale or untrus
       cwd.mockRestore()
       vi.unstubAllEnvs()
     }
+  }))
+
+test('upgrading a CRLF project preserves Unicode, mode and the original inode on a second pass', () =>
+  inProject(async (root) => {
+    const { stat } = await import('node:fs/promises')
+    const file = join(root, 'AGENTS.md')
+    await updateAgentRules(root)
+    const expected =
+      'Zażółć\r\n' + (await readFile(file, 'utf8')).replaceAll('\n', '\r\n') + '尾\r\n'
+    await writeFile(file, expected.replace('Version-matched', 'Old'))
+    await chmod(file, 0o640)
+    await updateAgentRules(root)
+    expect(await readFile(file, 'utf8')).toBe(expected)
+    const before = await stat(file)
+    expect(before.mode & 0o777).toBe(0o640)
+    await updateAgentRules(root)
+    expect((await stat(file)).ino).toBe(before.ino)
+  }))
+
+test.each(['symbolic', 'hard', 'readonly', 'binary'])(
+  'refuses %s instruction targets without changing owner bytes',
+  (kind) =>
+    inProject(async (root) => {
+      const { link, symlink } = await import('node:fs/promises')
+      const file = join(root, 'AGENTS.md')
+      const owner = join(root, 'owner')
+      const bytes = kind === 'binary' ? Buffer.from([255, 254, 1]) : Buffer.from('Keep')
+      await writeFile(owner, bytes)
+      if (kind === 'symbolic') await symlink(owner, file)
+      else if (kind === 'hard') await link(owner, file)
+      else await writeFile(file, bytes)
+      if (kind === 'readonly') await chmod(file, 0o444)
+      await expect(updateAgentRules(root)).rejects.toThrow()
+      expect(await readFile(owner)).toEqual(bytes)
+      expect(await readFile(file)).toEqual(bytes)
+    }),
+)
+
+test('inline marker examples cannot claim intervening owner notes', () =>
+  inProject(async (root) => {
+    const file = join(root, 'AGENTS.md')
+    const text =
+      'Use `<!-- BEGIN:aonida-agent-rules -->`\nOwner data\nand `<!-- END:aonida-agent-rules -->`'
+    await writeFile(file, text)
+    await expect(updateAgentRules(root)).rejects.toBeInstanceOf(InvalidAgentMarkers)
+    expect(await readFile(file, 'utf8')).toBe(text)
   }))

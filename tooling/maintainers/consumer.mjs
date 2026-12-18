@@ -4,8 +4,8 @@ import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 
@@ -111,7 +111,7 @@ try {
   for (const manager of managers.length ? managers : ['bun', 'npm', 'pnpm', 'yarn']) {
     assert.ok(['bun', 'npm', 'pnpm', 'yarn'].includes(manager))
     const home = join(root, manager)
-    const cwd = join(home, 'consumer')
+    const cwd = join(home, 'consumer Łódź')
     await mkdir(cwd, { recursive: true })
     const env = {
       PATH: process.env.PATH,
@@ -137,6 +137,8 @@ try {
         private: true,
         type: 'module',
         dependencies: {
+          '@types/node': JSON.parse(await readFile('node_modules/@types/node/package.json', 'utf8'))
+            .version,
           'create-aonida': 'candidate',
           '@aonida/sdk': 'latest',
           aonida: packages.get('aonida').manifest.version,
@@ -160,7 +162,35 @@ try {
     const starter = join(cwd, 'starter')
     const instructions = join(starter, 'AGENTS.md')
     const original = await readFile(instructions, 'utf8')
+    const cli = join(cwd, 'node_modules/.bin/aonida')
+    const docs = join(cwd, 'node_modules/aonida/dist/docs')
+    const check = () => run(cli, ['agents:update', '--check'], { ...options, cwd: starter })
+    await check()
+    const version = packages.get('aonida').manifest.version
+    assert.equal(
+      JSON.parse(await readFile(join(starter, 'package.json'), 'utf8')).dependencies.aonida,
+      version,
+    )
+    for (const [name, { manifest }] of packages) {
+      const readme = await readFile(join(cwd, 'node_modules', name, 'README.md'), 'utf8')
+      assert.ok(readme.includes(manifest.name) || readme.includes('Aonida'))
+    }
+    for (const file of [
+      'index.md',
+      'skills/aonida-development/SKILL.md',
+      'skills/aonida/SKILL.md',
+    ]) {
+      const body = await readFile(join(docs, file), 'utf8')
+      assert.doesNotMatch(body, /aonida-verify|docs\/maintenance\.md|aonida-resume\.json/)
+      for (const [, link] of body.matchAll(/\]\(([^)#\s]+)/g)) {
+        if (/^https?:/.test(link)) continue
+        const destination = resolve(docs, file, '..', link)
+        assert.ok(destination.startsWith(docs + sep))
+        await access(destination)
+      }
+    }
     await writeFile(instructions, 'Owner notes\n' + original.replace('Version-matched', 'Old'))
+    await assert.rejects(check(), { code: 1 })
     for (let i = 0; i < 2; i++) {
       await run(join(cwd, 'node_modules/.bin/aonida'), ['agents:update'], {
         ...options,
@@ -168,6 +198,7 @@ try {
       })
       assert.equal(await readFile(instructions, 'utf8'), 'Owner notes\n' + original)
     }
+    await check()
     const help = await run(join(cwd, 'node_modules/.bin/aonida'), ['--help'], options)
     assert.match(help.stdout, /agents:update/)
     await run(
@@ -188,6 +219,57 @@ const app: typeof createApp = createApp
 createClient({})
 `,
     )
+    const config = join(cwd, 'app.config.ts')
+    const source = await readFile(new URL('./fixtures/blog.ts.txt', import.meta.url), 'utf8')
+    await writeFile(config, source.replace("to: 'author'", "to: 'unknown'"))
+    await assert.rejects(
+      run(cli, ['config:validate', '--json'], options),
+      (error) =>
+        error.code === 1 &&
+        error.stderr === '' &&
+        Boolean(JSON.parse(error.stdout).diagnostic.code),
+    )
+    await writeFile(config, source)
+    const result = await run(cli, ['app:info', '--json'], options)
+    const info = JSON.parse(result.stdout)
+    assert.equal(info.version, version)
+    assert.deepEqual(info.models, ['article', 'author', 'category'])
+    assert.deepEqual(info.modules, ['blog'])
+    const article = info.schema.find((model) => model.id === 'article')
+    assert.equal(article.localization, 'field')
+    assert.equal(article.fields.find((field) => field.name === 'title').localized, true)
+    assert.deepEqual(
+      article.fields.flatMap((field) => field.relationTo ?? []),
+      ['author', 'category'],
+    )
+    assert.equal(info.providers.email, 'non-delivering')
+    await run(cli, ['types:generate', 'content.generated.ts'], options)
+    // Compile the installed testing and query examples. Never run a documentation snippet.
+    const testing = await readFile(join(docs, 'testing.md'), 'utf8')
+    const example = testing.match(/```ts\r?\n([^]*?)\r?\n```/)?.[1]
+    assert.ok(example)
+    assert.ok(
+      example.includes("migrations: fileURLToPath(new URL('./migrations', import.meta.url))"),
+    )
+    await writeFile(join(cwd, 'testing.mts'), example)
+    const guide = await readFile(join(docs, 'interfaces.md'), 'utf8')
+    const query = guide.match(/```ts\r?\n(import \{ createClient \}[^]*?)\r?\n```/)?.[1]
+    assert.ok(query)
+    await writeFile(
+      join(cwd, 'query.mts'),
+      query +
+        "\n// @ts-expect-error notes are not public\nawait client.find({ model: 'article', select: { notes: true } })\n",
+    )
+    await run(
+      'bun',
+      [
+        '-e',
+        `import {mailbox} from './app.config.ts'
+      if ((await mailbox.send({subject:' ',to:'user@example.invalid'})).accepted ||
+          !(await mailbox.send({subject:'Hello',to:'user@example.invalid'})).accepted) process.exit(1)`,
+      ],
+      options,
+    )
     for (const mode of ['NodeNext', 'Bundler'])
       await run(
         resolve('node_modules/.bin/tsc'),
@@ -202,6 +284,9 @@ createClient({})
           '--module',
           mode === 'Bundler' ? 'ESNext' : mode,
           'consumer.mts',
+          'app.config.ts',
+          'query.mts',
+          'testing.mts',
         ],
         options,
       )

@@ -122,3 +122,9 @@ Use an isolated checkout at a recorded revision. Give a fresh session one task, 
 | Investigate a surviving mutant. | Identify an observable counterexample or demonstrate equivalence and reproduce the result with the mutation procedure. |
 | Refresh installed guidance. | Inspect the packed version, resolve the installed index and verify managed updates preserve owner text. |
 | Continue private integration. | Reconcile the exact PR head, state and CI using [maintenance](maintenance.md). Do not duplicate an existing or merged PR. |
+
+### Installed application exercise
+
+After the workspace build, `bun run test:consumer` uses packed artifacts and the [blog fixture](../tooling/maintainers/fixtures/blog.ts.txt). It checks model registration, field localization, relationship targets, a module, email adapter, private selection rejection, invalid configuration, updated starter instructions and the installed SDK example under both TypeScript resolutions. It does not prove live authorization or migrate a database. For storage changes separately follow [migration review](aonida/migrations.md) on an isolated copy.
+
+For an offline comparison, give fresh sessions the same generated schema, SDK, package manifest and installed guides. Vary only the availability of starter instructions and skills. Ask for a typed function returning the first ten Polish article titles. Check strict compilation and capture one SDK request with an injected transport. Require page 1, limit 10, locale `pl`, only `title` selected and results in order. Record consulted files, retries and failures. Do not enable editorial MCP for this task.

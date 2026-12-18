@@ -121,6 +121,8 @@ await Promise.all([
   chmod(join(dist, 'packages/aonida/src/cli.js'), 0o755),
 ])
 
+await cp(join(root, 'skills/aonida/SKILL.md'), join(dist, 'docs/skills/aonida/SKILL.md'))
+
 // Keep the bare-install baseline identical to the starter without importing
 // TypeScript files at runtime under Node.
 const baseline = join(root, 'packages/create-aonida/starter/migrations/orm')
