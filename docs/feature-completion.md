@@ -14,6 +14,16 @@ The [recovery checkpoint](architecture/stage-15-3-2/README.md#recovery-through-t
 
 The [serial integration checkpoint](architecture/stage-15-3-2/README.md#serial-integration-through-pr-37) at `fffe81c` reached 52.02% global lines, 52.04% behavioral lines and 74.08% Dashboard logic with 1,275 integrated tests. The feature freeze and release blockers remain active.
 
+### Management contracts after PR #47
+
+Credential scopes now compare canonical locale identities, including per-model grants. Record capabilities follow effective permissions for partial group edits, whole-array replacement, media, trash and publication. PostgreSQL tests check membership rollback, repeated transfers, inherited delegation on an existing session, directory counts, stale edits and invitation replacement.
+
+At `21d255a`, the frozen install, dependency checks, offline gates (1,000 tests) and integrated source run (1,475 tests) passed. Against `6cb81a3`, all 27 changed executable lines ran. The source-aligned comparison found no lost hits at matched locations. The behavioral report measured 24,521/45,786 global lines (53.56%), 24,519/45,757 behavioral lines (53.59%) and 2,559/3,189 Dashboard logic lines (80.24%). Core including unclassified code remains at 16,665/22,555 (73.89%). The same 89-file critical-path proxy reached 8,192/9,706 (84.40%). Both remain below target.
+
+The publication regression run passed 15 PostgreSQL cases across completeness, workflow and Management publish-all suites. Required values are checked in the selected translation. A complete default Polish translation cannot satisfy missing English or German fields. No configurable content fallback was identified.
+
+Bounded Stryker runs killed 5/5 credential and 20/20 capability mutants. Membership validation killed 70/72. Both survivors alter fallback arrays discarded on invalid input. Direct role validation killed 59/61 initially and both survivors in focused reruns. A subsequent six-test credential run exercised the omitted-kind default separately. Its focused counters are excluded from the full totals. This is technical verification only. Public release remains blocked.
+
 ## Stage 15.3.1 · Behavioral coverage and runtime qualification · partial
 
 [Evidence and gaps](architecture/behavioral-qualification.md) · [Local reproduction](quality-gates.md#stage-1531-local-qualification)
