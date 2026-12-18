@@ -997,9 +997,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         if (!Array.isArray(value) || value.length > 100 || value.some(item => typeof item !== 'string' || item.length > 128)) throw new OperationError('INVALID_OPERATION', `${name} must be a list of strings.`)
         return value as string[]
       }
-      const scope = (value: unknown, name: string, known: (item: string) => boolean): '*' | string[] => {
+      const scope = (value: unknown, name: 'models' | 'locales', known: (item: string) => boolean): '*' | string[] => {
         if (value === '*') return '*'
-        const list = strings(value, name)
+        const entries = strings(value, name)
+        const list = name === 'locales' ? entries.map(canonicalLocaleCode) : entries
         if (!list.length || new Set(list).size !== list.length || !list.every(known)) throw new OperationError('INVALID_OPERATION', `Choose existing ${name}, or all.`)
         return list
       }
@@ -1009,7 +1010,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         oauthQuery: body.oauthQuery, accept: true,
         permissions: strings(body.permissions, 'permissions').filter(isPermission),
         models: scope(body.models, 'models', item => models.has(item)),
-        locales: (() => { const value = scope(body.locales, 'locales', item => registered.has(canonicalLocaleCode(item))); return value === '*' ? value : value.map(item => canonicalLocaleCode(item)) })(),
+        locales: scope(body.locales, 'locales', item => registered.has(item)),
         offlineAccess: body.offlineAccess === true,
       } : { oauthQuery: body.oauthQuery, accept: false, permissions: [], models: '*' as const, locales: '*' as const, offlineAccess: false }
       if (input.accept && input.permissions.length !== strings(body.permissions, 'permissions').length) throw new OperationError('INVALID_OPERATION', 'permissions contains an unknown permission.')
