@@ -1,3 +1,4 @@
+import { createOrm, databaseOf, sql as fragment } from '../src/database/postgres/orm/index.js'
 import { PostgresQueryCompiler, createQueryId } from 'kysely'
 import { postgresDocuments } from '../../modules/content/postgres/documents.js'
 import { compileSort, compileWhere } from '../../modules/content/query.js'
@@ -214,6 +215,58 @@ await withDatabase(async (url, sql) => {
           await sql`SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),${start}::pg_lsn) bytes`
         )[0]!.bytes,
       })
+    }
+    if (process.env.PROFILE === 'pool') {
+      // Comparative controls. The app and the isolated ORM probe use different
+      // pools, so these distributions cannot be subtracted as exact stage costs.
+      const probe = await createOrm({ url, maxConnections: concurrency })
+      try {
+        const db = databaseOf(probe.em)
+        const compiler = new PostgresQueryCompiler()
+        const point = () => fragment`SELECT id FROM profile_posts_records WHERE id=${key.id}`
+        await db.execute(point())
+        await times('compile-point', 500, async () => compiler.compileQuery(point().toOperationNode(), createQueryId()))
+        await times('driver-point', 100, () => sql`SELECT id FROM profile_posts_records WHERE id=${key.id}`)
+        await times('orm-point', 100, () => db.execute(point()))
+        await times('transaction-point', 50, () => db.transaction(tx => tx.execute(point())))
+        await times('application-point', 50, () => app.api.findById(key))
+      } finally { await probe.close() }
+      const snapshots: Record<string, unknown>[] = []
+      const sample = async () => {
+        const [row] = await sql`SELECT count(*)::int AS connections,
+          count(*) FILTER (WHERE state='active')::int AS active,
+          count(*) FILTER (WHERE wait_event_type='Lock')::int AS blocked,
+          max(extract(epoch FROM clock_timestamp()-xact_start)*1000)::float AS oldest_ms
+          FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()`
+        snapshots.push(row!)
+      }
+      for (const clients of [1, concurrency, 3 * concurrency]) {
+        snapshots.length = 0
+        let running = true
+        const monitoring = (async () => {
+          while (running) { await sample(); await Bun.sleep(5) }
+        })()
+        try {
+          await times('readers-' + clients, 120, () => app.api.findById(key), clients)
+          const expectedVersion = await version()
+          const race = await Promise.allSettled(Array.from({ length: clients }, (_, i) =>
+            app.api.update({ ...key, expectedVersion, data: { title: 'Race ' + clients + '-' + i, credits: i % 2 ? people : [...people].reverse() } })))
+          const results = race.map(r => r.status === 'fulfilled' ? 'saved' : r.reason.code)
+          assert.equal(results.filter(result => result === 'saved').length, 1)
+          emit('writers-' + clients, results)
+        } finally { running = false; await monitoring }
+        emit('pool-' + clients, [...snapshots])
+      }
+      const published = await version()
+      await app.api.publish({ ...key, expectedVersion: published, includeShared: true })
+      const revisionId = (await app.api.findRevisions(key)).docs[0]!.id
+      await observe('restore-discard', 10, async i => {
+        await app.api.update({ ...key, expectedVersion: await version(), data: { title: 'Temp ' + i } })
+        await app.api.discardDraft({ ...key, expectedVersion: await version() })
+        await app.api.restoreRevision({ ...key, revisionId, expectedVersion: await version() })
+      })
+      emit('pool-end', await sql`SELECT deadlocks,temp_bytes,numbackends FROM pg_stat_database WHERE datname=current_database()`)
+      return
     }
     if (process.env.PROFILE === 'links') {
       assert(fanout >= 3)
