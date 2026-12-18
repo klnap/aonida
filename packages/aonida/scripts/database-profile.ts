@@ -67,6 +67,7 @@ await withDatabase(async (url, sql) => {
     size,
     seed,
     storageOnly,
+    lifecycle: process.env.PROFILE === 'lifecycle',
     saves,
     locales,
     concurrency,
@@ -185,6 +186,125 @@ await withDatabase(async (url, sql) => {
         await sql`SELECT sum(calls) n,(SELECT dealloc FROM pg_stat_statements_info) evictions
       FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())`
       )[0]!
+    if (process.env.PROFILE === 'lifecycle') {
+      // Use only public writes so both storage layouts receive the same operations.
+      const languages = ['en', 'pl', 'de', 'fr', 'es'].slice(0, locales)
+      assert(size <= 1000, 'Use up to 1000 documents for the API lifecycle profile')
+      const keys: { target: typeof key; expectedVersion: number }[] = []
+      for (let i = 0; i < size; i++) {
+        const doc = await app.api.create({
+          model,
+          locale,
+          data: {
+            slug: 'post-' + i,
+            title: 'Title ' + i,
+            body: body + i,
+            author: people[0]!,
+            credits: people,
+          },
+        })
+        const target = { model, locale, id: doc.id }
+        let expectedVersion = 1
+        for (const [j, code] of languages.entries()) {
+          if (!j || i % (j + 1)) continue
+          await app.api.createLocale({
+            ...target,
+            locale: code,
+            expectedVersion,
+            data: { title: code + i, body: body + code + i },
+          })
+          expectedVersion++
+        }
+        keys.push({ target, expectedVersion })
+      }
+      await sql`ANALYZE`
+      await measure('before-publication')
+      const observe = async (
+        label: string,
+        count: number,
+        run: (i: number) => Promise<unknown>,
+      ) => {
+        const start = (await sql`SELECT pg_current_wal_insert_lsn()::text lsn`)[0]!.lsn
+        const before = await queries()
+        await times(label, count, run)
+        const after = await queries()
+        emit(label + '-cost', {
+          calls:
+            before.evictions === after.evictions ? Number(after.n) - Number(before.n) - 1 : null,
+          wal: (
+            await sql`SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),${start}::pg_lsn) bytes`
+          )[0]!.bytes,
+        })
+      }
+      await observe('publish', size, async (i) => {
+        const entry = keys[i]!
+        await app.api.publish({ ...entry.target, expectedVersion: entry.expectedVersion })
+        entry.expectedVersion++
+      })
+      await observe('draft-write', size, async (i) => {
+        const entry = keys[i]!
+        await app.api.update({
+          ...entry.target,
+          expectedVersion: entry.expectedVersion,
+          data: { title: 'Changed ' + i },
+        })
+        entry.expectedVersion++
+      })
+      await sql`ANALYZE`
+      for (const stage of ['draft', 'published'] as const) {
+        const read = async (i: number) => app.api.findById({ ...keys[i % size]!.target, stage })
+        const list = () => app.api.find({ model, locale, stage, limit: 25, page: 1 })
+        const first = await read(0)
+        assert.equal(first?.title, stage === 'draft' ? 'Changed 0' : 'Title 0')
+        assert.deepEqual(first?.credits, people)
+        assert.equal((await list()).docs.length, Math.min(25, size + 1))
+        await observe(stage + '-read', 50, read)
+        await observe(stage + '-list', 20, list)
+      }
+      await measure('after-draft')
+      emit(
+        'objects',
+        await sql`SELECT relkind,count(*) FROM pg_class
+        WHERE relnamespace='public'::regnamespace AND starts_with(relname,'profile_') GROUP BY relkind`,
+      )
+      emit(
+        'triggers',
+        await sql`SELECT count(*) FROM pg_trigger JOIN pg_class ON tgrelid=pg_class.oid
+        WHERE relnamespace='public'::regnamespace AND starts_with(relname,'profile_') AND NOT tgisinternal`,
+      )
+      emit(
+        'snapshots',
+        await sql`SELECT count(*),sum(pg_column_size(snapshot)) payload FROM profile_posts_revisions`,
+      )
+      // Outside measured samples, race two independent publishers at the same version.
+      const peer = await createAppServices({
+        models,
+        database: postgres({ url, maxConnections: concurrency }),
+      })
+      try {
+        const { target, expectedVersion } = keys[0]!
+        const results = await Promise.allSettled(
+          [app, peer].map((instance) => instance.api.publish({ ...target, expectedVersion })),
+        )
+        const statuses = results.map((result) =>
+          result.status === 'fulfilled' ? 'published' : result.reason.code,
+        )
+        emit('publication-race', statuses)
+        assert.equal(statuses.filter((status) => status === 'published').length, 1)
+        assert(statuses.includes('REFERENCE_BUSY') || statuses.includes('CONCURRENCY_CONFLICT'))
+        assert.equal(
+          (await app.api.findById({ ...target, stage: 'published' }))?.title,
+          'Changed 0',
+        )
+        assert.equal(
+          (await app.api.getLifecycleMetadata({ model, ids: [target.id] }))[0]!.version,
+          expectedVersion + 1,
+        )
+      } finally {
+        await peer.close()
+      }
+      return
+    }
     const idFor = (i: number) => 'profile_posts_01ma4s8p5qeqr90d71' + String(i).padStart(8, '0')
     for (let lower = 0; lower < size;) {
       const upper = Math.min(size, lower ? lower * 10 : 1000)
