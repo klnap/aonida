@@ -224,7 +224,7 @@ export function TagNavigation() {
       {catalog.error ? <p role="alert">{t('nativeTags.failed')}</p> : !catalog.data ? <p role="status">{t('nativeTags.loading')}</p>
         : !catalog.data.length ? <p>{t('nativeTags.empty')}</p> : search ? catalog.data.filter(tag => tag.path.toLowerCase().includes(search.toLowerCase())).map(tag => <div key={tag.id}>{button(tag)}</div>) : branch(null)}
     </>}
-    <Dialog open={selected !== undefined} onOpenChange={open => { if (!open) select(undefined) }}>
+    <Dialog open={selected === 'new' || Boolean(tag)} onOpenChange={open => { if (!open) select(undefined) }}>
       <DialogContent><DialogHeader><DialogTitle>{tag?.path ?? t('nativeTags.create')}</DialogTitle></DialogHeader>
         <DialogBody>{catalog.data && (tag || selected === 'new') && <Manage key={selected} tag={tag} tags={catalog.data} close={() => select(undefined)} />}</DialogBody>
       </DialogContent>

@@ -59,6 +59,7 @@ import { DashboardMessageError, message, messageText } from '../../i18n/errors.j
 import type { DashboardClient } from '../../api/client.js'
 import { RelationshipPicker } from '../fields/relationship-picker.js'
 type UI = ReactNode
+const tagColumnId = 'native:tags'
 const rowActionsColumnId = '$actions'
 
 function RelationshipFilterValue({ client, model, stage, locale, fieldLabel, label, value, multiple, onChange }: {
@@ -460,7 +461,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     const ordered = [...configured, ...eligible.filter(field => !configuredNames.has(field.name))]
     return ordered.filter(field => field.name !== titleField).slice(0, 64)
   }, [model, titleField])
-  const columnIds = useMemo(() => [...new Set([titleField, ...fields.map(field => field.name), ...(canTag ? ['$nativeTags'] : []),
+  const columnIds = useMemo(() => [...new Set([titleField, ...fields.map(field => field.name), ...(canTag ? [tagColumnId] : []),
     ...(model.localization !== 'none' ? ['translations'] : []), ...(model.publishing && !allLocales ? ['publication-status'] : []), 'updatedAt'])],
     [allLocales, canTag, fields, model.localization, model.publishing, titleField])
   const defaultColumnVisibility = useMemo(() => {
@@ -472,7 +473,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     }
     if (model.localization !== 'none') visibility.translations = true
     if (model.publishing && !allLocales) visibility['publication-status'] = true
-    if (canTag) visibility.$nativeTags = false
+    if (canTag) visibility[tagColumnId] = false
     visibility.updatedAt = true
     return visibility
   }, [allLocales, canTag, configuredColumns, fields, model.admin?.columns, model.localization, model.publishing, titleField])
@@ -489,7 +490,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     setColumnOverride({ visibility, order })
     preferences.setCollectionColumnPreference(model.id, { visibility, order })
   }
-  const tagCell = useTagColumn({ model:model.id,locale,documentIds:result.docs.map(doc => doc.id) }, Boolean(canTag && columnPreference.visibility.$nativeTags))
+  const tagCell = useTagColumn({ model:model.id,locale,documentIds:result.docs.map(doc => doc.id) }, Boolean(canTag && columnPreference.visibility[tagColumnId]))
   const rowData = useMemo(() => [...result.docs], [result.docs])
   const extensions = useDashboardExtensions()
   const cells = {
@@ -561,7 +562,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
         cell: ({ row }) => <CollectionCell document={row.original} field={field} thumbnail={config?.thumbnail} />,
       })
     })
-    const tags = canTag ? [helper.display({ id:'$nativeTags',header:t('nativeTags.title'),cell:context => tagCell(context.row.original.id) })] : []
+    const tags = canTag ? [helper.display({ id:tagColumnId,header:t('nativeTags.title'),cell:context => tagCell(context.row.original.id) })] : []
     const translated = model.localization !== 'none' ? [helper.display({ id: 'translations', header: t('collections.table.translations'), cell: context => <TranslationCell document={context.row.original} /> })] : []
     const status = model.publishing && !allLocales ? [helper.display({ id: 'publication-status', header: t('collections.table.status'), cell: context => <PublicationCell document={context.row.original} /> })] : []
     const updated = helper.accessor('updatedAt', { header: t('collections.table.updated'), enableSorting: true, cell: context => formatDate(context.getValue(), i18n.language) })
