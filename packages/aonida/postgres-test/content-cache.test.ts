@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test'
+import { redisCache } from '../src/providers/cache/redis.js'
 import { memoryCache } from '../src/providers/cache/memory.js'
 import { MikroORM } from '@mikro-orm/postgresql'
 import { compileAppSchema, createAppServices } from '../src/application/app-services.js'
@@ -128,5 +129,50 @@ test('commit between reading and filling cannot populate the next generation', a
       for (let i = 0; i < 2; i++) expect(await query()).toMatchObject({ items: [{ name: 'After' }] })
       expect((await app.diagnostics()).cache).toMatchObject({ hits: 1, fills: 1 })
     } finally { release.resolve(); await app.close() }
+  })
+}, 30000)
+
+test.skipIf(!process.env.AONIDA_CACHE_REDIS_URL)('shared stores survive application replacement and reject damaged envelopes', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const options = { url: process.env.AONIDA_CACHE_REDIS_URL!, namespace: crypto.randomUUID(), secret: crypto.randomUUID(), timeoutMs: 500 }
+    const provider = redisCache(options)
+    let key = ''
+    const open = () => createAppServices({ models, database: postgres({ url }), providers: { cache: {
+      ...provider, open() {
+        const store = provider.open()
+        return { ...store, async get(id, size) { key = id; return store.get(id, size) } }
+      },
+    } } })
+    const writer = await open()
+    const control = provider.open()
+    const request = { model: 'authors', select: { name: true } }
+    try {
+      const row = await writer.api.create({ model: 'authors', data: { name: 'Initial' } })
+      const expected = await writer.content.query(request)
+      expect((await writer.diagnostics()).cache!.fills).toBe(1)
+      for (let n = 0; n < 2; n++) {
+        const peer = await open()
+        try {
+          expect(await peer.content.query(request)).toEqual(expected)
+          expect((await peer.diagnostics()).cache!.hits).toBe(1)
+        } finally { await peer.close() }
+      }
+      expect(key).toMatch(/^aonida:content:v1:[\w-]{43}$/)
+      const signed = await control.get(key, 1024)
+      expect(signed).toContain('Initial')
+      await control.set(key, signed!.replace('Initial', 'Forged'), 30000)
+      expect(await writer.content.query(request)).toEqual(expected)
+      expect((await writer.diagnostics()).cache!.corrupt).toBe(1)
+      await writer.api.update({ model: 'authors', id: row.id, data: { name: 'Current' } })
+      const peer = await open()
+      try {
+        expect(await peer.content.query(request)).toMatchObject({ items: [{ name: 'Current' }] })
+        expect((await peer.diagnostics()).cache!.misses).toBe(1)
+      } finally { await peer.close() }
+    } finally { await control.close(); await writer.close() }
   })
 }, 30000)

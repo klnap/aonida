@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test'
+import { redisCache } from './redis.js'
 import { memoryCache } from './memory.js'
 import { createContentCache, type ContentCacheProvider } from '../../../../modules/content/public/cache.js'
 import { createContentQueryPlan } from '../../../../modules/content/public/plan.js'
@@ -91,4 +92,17 @@ test('provider rejection, corruption, timeouts and oversized data cannot replace
   await cache.close()
   expect(() => fixture(memoryCache({ ttlMs: 0 }))).toThrow(/limits/)
   expect(() => memoryCache({ maxBytes: Infinity })).toThrow(/limits/)
+})
+
+test('unreachable Redis stays optional, with bounded fallbacks and no endpoint in diagnostics', async () => {
+  const options = { url: 'redis://127.0.0.1:1', namespace: 'test', secret: crypto.randomUUID() }
+  expect(() => redisCache({ ...options, secret: '' })).toThrow(/secret/)
+  expect(() => redisCache({ ...options, url: 'http://example.test' })).toThrow(/URL/)
+  const { run, cache } = fixture(redisCache(options))
+  try {
+    expect(await run()).toBe(1)
+    expect(await run()).toBe(1)
+    expect(cache.stats()).toMatchObject({ providerErrors: 1, bypasses: 2 })
+    expect(JSON.stringify(cache.stats())).not.toContain('127.0.0.1')
+  } finally { await cache.close() }
 })

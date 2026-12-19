@@ -1,0 +1,59 @@
+import { OperationError } from '../../errors.js'
+import { cacheSettings, type ContentCacheOptions, type ContentCacheProvider } from '../../../../modules/content/public/cache.js'
+
+/** One lazy, disposable connection per application. The cache controller bounds retries. */
+export function redisCache(options: ContentCacheOptions & {
+  url: string; namespace: string; secret: string
+}): ContentCacheProvider {
+  const { url, namespace, secret, ...limits } = options
+  const endpoint = typeof url === 'string' && URL.canParse(url) ? new URL(url) : undefined
+  if (!endpoint || !['redis:', 'rediss:'].includes(endpoint.protocol) || !endpoint.hostname ||
+    endpoint.search || endpoint.hash || !/^\/?\d*$/.test(endpoint.pathname))
+    throw new OperationError('INVALID_CONFIG', 'Supply a Redis or TLS Redis cache URL with an optional database number.')
+  const provider: ContentCacheProvider = {
+    ...limits, identity: () => ({ namespace, secret }),
+    open() {
+      type Client = import('ioredis').Redis
+      let client: Client | undefined
+      let connecting: Promise<Client> | undefined
+      let closed = false
+      async function connect() {
+        const { Redis } = await import('ioredis')
+        if (closed) throw Error('Cache closed')
+        const connection = new Redis(url, {
+          lazyConnect: true, enableOfflineQueue: false, connectTimeout: timeout, commandTimeout: timeout, socketTimeout: timeout,
+          maxRetriesPerRequest: 0, retryStrategy: () => null, autoResendUnfulfilledCommands: false,
+        })
+        client = connection
+        connection.on('error', () => { /* The controller counts failed requests without logging client errors. */ })
+        try {
+          await connection.connect()
+          return connection
+        } catch (error) {
+          connection.disconnect()
+          throw error
+        }
+      }
+      async function execute<T>(work: (ready: Client) => Promise<T>) {
+        if (closed) throw Error('Cache closed')
+        if (!connecting && client?.status !== 'ready') {
+          client?.disconnect()
+          connecting = connect().finally(() => { connecting = undefined })
+        }
+        const ready = connecting ? await connecting : client!
+        try { return await work(ready) }
+        catch (error) { ready.disconnect(); throw error }
+      }
+      return {
+        async get(key, maxBytes) {
+          // Inclusive end allows the envelope verifier to reject a truncated oversized value.
+          return await execute(c => c.getrange(key, 0, maxBytes)) || undefined
+        },
+        async set(key, value, ttl) { await execute(c => c.set(key, value, 'PX', ttl)) },
+        close() { closed = true; client?.disconnect() },
+      }
+    },
+  }
+  const { timeout } = cacheSettings(provider)
+  return provider
+}
