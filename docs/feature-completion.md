@@ -1,5 +1,9 @@
 # Feature Completion Ledger
 
+## Stage 15.4.1.A · Source and architecture audit
+
+[Audit, contract matrix, traces, mutation evidence and contention samples](architecture/cache-audit/README.md) at PR #57. Audit complete. Implementation partially qualified. D1 reproduces a Local API list with two rows and total one under a concurrent insert. Public Content retained a consistent snapshot in the same experiment. Separate repair and differential verification are required before relying on Local list equivalence. No production changes, implementation of later stages or release approval.
+
 ## Stage 15.4 · Cache and performance
 
 Private baseline `b989b19` (PR #56). The Stage 15.3 prerequisites below describe the earlier decision point. [Architecture, measurements and failure probes](architecture/content-cache.md) and [consumer setup](aonida/caching.md) cover the implemented scope.

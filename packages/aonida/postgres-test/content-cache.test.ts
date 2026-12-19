@@ -250,3 +250,84 @@ test('warm filtered and sorted lists match uncached reads across deletion and cu
     } finally { await reader.close(); await writer.close() }
   })
 })
+
+test('post-commit readers cannot join an earlier Content flight', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const app = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache() } })
+    const release = Promise.withResolvers<void>()
+    try {
+      const row = await app.api.create({ model: 'authors', data: { name: 'Before' } })
+      const request = { model: 'authors', select: { name: true } }
+      const query = () => app.content.query(request)
+      const db = app.database!.content!
+      const read = db.read.bind(db)
+      const loaded = Promise.withResolvers<void>()
+      vi.spyOn(db, 'read').mockImplementationOnce(async (context, execute) => {
+        const result = await read(context, execute)
+        loaded.resolve()
+        await release.promise
+        return result
+      })
+      const first = query()
+      await Promise.race([loaded.promise, first.then(() => { throw Error('missing snapshot') })])
+      await app.api.update({ model: 'authors', id: row.id, data: { name: 'After' } })
+      const second = query()
+      // Release only after the follower either joins or completes independently.
+      let completed = false
+      void second.then(() => { completed = true }, () => { completed = true })
+      while (!completed && !(await app.diagnostics()).cache!.coalesced) {
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      release.resolve()
+      expect(await first).toMatchObject({ items: [{ name: 'Before' }] })
+      expect(await second).toMatchObject({ items: [{ name: 'After' }] })
+      expect((await app.diagnostics()).cache!.coalesced).toBe(0)
+      expect(await query()).toMatchObject({ items: [{ name: 'After' }] })
+      const context = {
+        publishableGrants: [{ model: 'authors', locales: '*' as const, operations: ['find'] as const,
+          fields: [{ path: 'name', read: true, filter: false, sort: false, search: false }] }],
+        keyScope: { models: ['authors'], locales: '*' as const },
+      }
+      expect(await app.content.query(request, context)).toMatchObject({ items: [{ name: 'After' }] })
+      expect((await app.diagnostics()).cache).toMatchObject({ hits: 1, fills: 1, bypasses: 1 })
+    } finally { release.resolve(); await app.close() }
+  })
+}, 30000)
+
+test('raw bulk statements advance once per transaction and rollback restores the vector', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const app = await createAppServices({ models, database: postgres({ url }) })
+    try {
+      const version = () => app.database!.content!.version!(['authors'])
+      const before = await version()
+      expect(before).toBeTruthy()
+      await sql.begin(async tx => {
+        await tx`INSERT INTO authors(id,name) SELECT i::text,'One' FROM generate_series(1,16) i`
+        const token = () => tx`SELECT token FROM aonida_cache.versions WHERE model='authors' AND writer=pg_current_xact_id()`
+        const first = await token()
+        expect(first).toHaveLength(1)
+        await tx`UPDATE authors SET name='Two'`
+        expect(await token()).toEqual(first)
+        expect(await version()).toBe(before)
+      })
+      const committed = await version()
+      expect(committed).toBeTruthy()
+      expect(committed).not.toBe(before)
+      await expect(sql.begin(async tx => {
+        await tx`DELETE FROM authors`
+        expect(await version()).toBe(committed)
+        throw Error('abort delete')
+      })).rejects.toThrow('abort delete')
+      expect(await version()).toBe(committed)
+      expect(await sql`SELECT id FROM authors WHERE name='Two'`).toHaveLength(16)
+    } finally { await app.close() }
+  })
+}, 30000)

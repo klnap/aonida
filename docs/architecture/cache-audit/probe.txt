@@ -1,0 +1,121 @@
+import { Pool, Client } from 'pg'
+import { writeFileSync } from 'node:fs'
+
+test('inspect installed triggers, SQL paths, locking and preliminary write costs', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const pool = new Pool({ connectionString: url, max: 4 })
+    const inventory = () => sql`SELECT s.model, s.relation::text, pg_get_triggerdef(t.oid) AS ddl,
+      t.tgenabled, t.tgdeferrable FROM aonida_cache.sources s JOIN pg_trigger t ON s.handler=t.oid ORDER BY 1,2`
+    const report: any = {
+      settings: await sql`SELECT name,setting,unit FROM pg_settings WHERE name IN
+        ('server_version','default_transaction_isolation','synchronous_commit','fsync','full_page_writes',
+         'max_connections','shared_buffers','wal_level','shared_preload_libraries','track_counts','deadlock_timeout') ORDER BY name`,
+      installed: await inventory(),
+      fn: await sql`SELECT pg_get_functiondef('aonida_cache.advance()'::regprocedure) AS ddl`,
+      paths: {}, samples: [],
+    }
+    const tables = ['authors','writers']
+    const toggle = async (on: boolean) => {
+      for (const table of tables) await sql.unsafe('ALTER TABLE public.' + table +
+        (on ? ' ENABLE' : ' DISABLE') + ' TRIGGER aonida_cache_version')
+    }
+    try {
+      const app = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache() } })
+      const plain = await createAppServices({ models, database: postgres({ url }) })
+      try {
+        const row = await plain.api.create({ model: 'authors', data: { name: 'Initial' } })
+        const original = Client.prototype.query
+        const trace = async (label: string, work: () => Promise<unknown>) => {
+          const events: unknown[] = []
+          const spy = vi.spyOn(Client.prototype, 'query').mockImplementation(function(this: any, ...args: any[]) {
+            const text = typeof args[0] === 'string' ? args[0] : args[0].text
+            events.push([this.processID, text.trim().replace(/\s+/g,' ').replace(/'[^']*'/g,'?').slice(0,72)])
+            return Reflect.apply(original, this, args)
+          })
+          try { await work() } finally { spy.mockRestore() }
+          expect(events.length).toBeGreaterThan(0)
+          report.paths[label] = events
+        }
+        const query = { model: 'authors', select: { name: true } }
+        await trace('plain', () => plain.content.query(query))
+        await trace('cold', () => app.content.query(query))
+        await trace('warm', () => app.content.query(query))
+        await trace('localFind', () => plain.api.find({ model: 'authors' }))
+        await trace('localUpdate', () => plain.api.update({ model: 'authors', id: row.id, data: { name: 'Updated' } }))
+        expect(await app.content.query(query)).toMatchObject({items:[{name:'Updated'}]})
+      } finally { await app.close(); await plain.close() }
+      for (const table of tables) {
+        await sql.unsafe('DELETE FROM '+table)
+        await sql.unsafe("INSERT INTO "+table+"(id,name) SELECT i::text,'x' FROM generate_series(1,32) i")
+        for (let i=0;i<64;i++) await sql.unsafe("UPDATE "+table+" SET name='x' WHERE id='1'")
+      }
+      const holder = await pool.connect(), waiter = await pool.connect()
+      try {
+        await holder.query('BEGIN')
+        const start = performance.now()
+        await holder.query("UPDATE authors SET name='held' WHERE id='1'")
+        const after = performance.now()
+        const { rows: [info] } = await holder.query("SELECT slot,pg_backend_pid() AS pid FROM aonida_cache.versions WHERE model='authors' AND writer=pg_current_xact_id()")
+        const pid = (await waiter.query('SELECT pg_backend_pid() AS pid')).rows[0].pid
+        const waitStart = performance.now()
+        const blocked = waiter.query("SELECT slot FROM aonida_cache.versions WHERE model='authors' AND slot=$1 FOR UPDATE",[info.slot])
+        for (;;) {
+          const [state] = await sql`SELECT wait_event, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity WHERE pid=${pid}`
+          if ((state.blockers as number[]).includes(info.pid)) { report.lock = state; break }
+          if (performance.now()-waitStart > 2000) throw Error('version row not blocked')
+        }
+        await holder.query('SELECT pg_sleep(0.05)')
+        const commit = performance.now()
+        await holder.query('COMMIT')
+        expect((await blocked).rowCount).toBe(1)
+        Object.assign(report.lock,{updateMs:after-start,heldAfterStatementMs:commit-after,waiterMs:performance.now()-waitStart})
+      } finally { holder.release(true); waiter.release(true) }
+
+      // Fixed before measurement: 4 clients except single/bulk, 5 warmups and 40 measured transactions per client.
+      for (const mode of ['single','same','multi','hot','bulk']) for (const on of [true,false,false,true]) {
+        await toggle(on)
+        for (const table of tables) await sql.unsafe("UPDATE "+table+" SET name='x'")
+        const clients = ['single','bulk'].includes(mode) ? 1 : 4
+        const run = async (n: number) => Promise.all(Array.from({length:clients},async (_,i) => {
+          const table = mode==='multi' ? tables[i%2] : 'authors'
+          const where = mode==='bulk' ? '' : " WHERE id='"+(mode==='hot'?1:i+1)+"'"
+          const times = []
+          for(let j=0;j<n;j++){
+            const start = performance.now()
+            const c = await pool.connect()
+            const acquired = performance.now()
+            try {
+              await c.query('BEGIN')
+              const changed = await c.query("UPDATE "+table+" SET name=name||'x'"+where)
+              const stats = await c.query("SELECT count(*) AS bumps FROM aonida_cache.versions WHERE writer=pg_current_xact_id()")
+              await c.query('COMMIT')
+              times.push([performance.now()-start,acquired-start,Number(stats.rows[0].bumps),changed.rowCount])
+            } finally { c.release() }
+          }
+          return times
+        }))
+        await run(5)
+        const wal = async () => (await sql`SELECT pg_current_wal_insert_lsn()-'0/0'::pg_lsn AS bytes`)[0].bytes
+        const before = Number(await wal())
+        const start = performance.now()
+        const samples = (await run(40)).flat()
+        const elapsed = performance.now()-start
+        const bytes = Number(await wal())-before
+        expect(samples.every(s=>s[2]===Number(on))).toBe(true)
+        const [result] = await sql`SELECT sum(length(name)-1)::int AS edits FROM (SELECT name FROM authors UNION ALL SELECT name FROM writers) a`
+        expect(result.edits).toBe(45*clients*(mode==='bulk'?32:1))
+        report.samples.push({mode,on,elapsed,bytes,samples})
+      }
+    } finally {
+      await toggle(true)
+      await pool.end()
+      report.restored = await inventory()
+      expect(report.restored).toEqual(report.installed)
+      writeFileSync(process.env.D+'/probe.json',JSON.stringify(report))
+    }
+  })
+},120000)
