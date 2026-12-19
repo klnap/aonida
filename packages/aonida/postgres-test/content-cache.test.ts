@@ -14,7 +14,7 @@ const models = [
       { name: 'brand', type: 'text' as const, localized: false, content: { public: true } },
       { name: 'editors', type: 'relationship' as const, localized: false, hasMany: true,
         relationTo: 'authors', content: { public: true } }] },
-  { id: 'authors', localization: 'none' as const, content: { public: true }, fields: [{ name: 'name', type: 'text' as const, content: { public: true } }] },
+  { id: 'authors', localization: 'none' as const, content: { public: true }, fields: [{ name: 'name', type: 'text' as const, content: { public: true, sort: true } }] },
   { id: 'briefs', localization: 'field' as const, content: { public: true }, lifecycle: { drafts: true, revisions: true },
     fields: [{ name: 'title', type: 'text' as const, localized: true, content: { public: true } },
       { name: 'author', type: 'relationship' as const, relationTo: 'authors', localized: false, content: { public: true } },
@@ -215,3 +215,38 @@ test('singleton shared changes invalidate both locales and preserve reference or
     } finally { await app.close() }
   })
 }, 30000)
+
+test('warm filtered and sorted lists match uncached reads across deletion and cursor bypass', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    const contentAPI = { cursorSecret: crypto.randomUUID() }
+    await provisionCache(url, schema)
+    const reader = await createAppServices({ models, contentAPI, database: postgres({ url }), providers: { cache: memoryCache() } })
+    const writer = await createAppServices({ models, contentAPI, database: postgres({ url }) })
+    try {
+      const model = 'authors'
+      const first = await writer.api.create({ model, data: { name: 'Ana' } })
+      const second = await writer.api.create({ model, data: { name: 'Lee' } })
+      const requests = [
+        { model, sort: 'name' }, { model, sort: '-name' },
+        ...[first, second].map(({ id }) => ({ model, where: { id: { equals: id } } })),
+      ]
+      for (const request of requests) {
+        const expected = await writer.content.query(request)
+        expect(await reader.content.query(request)).toEqual(expected)
+        expect(await reader.content.query(request)).toEqual(expected)
+      }
+      expect((await reader.diagnostics()).cache).toMatchObject({ hits: 4, fills: 4 })
+      const cursor = { model, pagination: { mode: 'cursor' as const, limit: 1 } }
+      expect(await reader.content.query(cursor)).toEqual(await writer.content.query(cursor))
+      expect((await reader.diagnostics()).cache).toMatchObject({ bypasses: 1, fills: 4 })
+      await writer.api.delete({ model, id: first.id, expectedVersion: first.version })
+      for (const request of requests) {
+        expect(await reader.content.query(request)).toEqual(await writer.content.query(request))
+      }
+      expect(await reader.content.query(requests[2]!)).toMatchObject({ items: [] })
+    } finally { await reader.close(); await writer.close() }
+  })
+})
