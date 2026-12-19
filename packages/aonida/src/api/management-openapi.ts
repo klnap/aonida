@@ -64,13 +64,6 @@ const schemas: Record<string, Schema> = {
   AccessUserSessionRevokeResponse: envelope({ revoked: bool, sessionId: str, userId: str }),
   DiagnosticsResponse: envelope({ components: obj({
     process: { const: 'available' },
-    cache: obj({
-      hits: int, misses: int, bypasses: int, coalesced: int, invalidations: int, providerErrors: int,
-      corrupt: int, oversized: int, versionBypasses: int, validations: int, validationMs: { type: 'number' },
-      lookupMs: { type: 'number' }, populationMs: { type: 'number' }, fills: int, pending: int,
-      entries: int, bytes: int, evictions: int,
-    }, ['hits','misses','bypasses','coalesced','invalidations','providerErrors','corrupt','oversized',
-      'versionBypasses','validations','validationMs','lookupMs','populationMs','fills','pending']),
     database: { enum: ['available', 'unavailable', 'unconfigured', 'unknown'] },
     schema: { enum: ['available', 'incompatible', 'unavailable', 'unknown'], description: 'From reading the project registry; incompatible means a required table or column is missing.' },
     project: { enum: ['initialized', 'uninitialized', 'unknown'] },
@@ -82,7 +75,7 @@ const schemas: Record<string, Schema> = {
     dispatcher: { const: 'unknown', description: 'Webhook dispatcher availability is not probed.' },
     checks: list(obj({ code: str, severity: { enum: ['info', 'warning', 'error'] }, capability: str, status: { enum: ['healthy', 'disabled', 'misconfigured', 'unavailable', 'degraded', 'unknown'] }, message: str, remediation: str, correlationId: str, location: obj({ file: str, line: int, column: int }, ['file', 'line', 'column']) }, ['code', 'severity', 'capability', 'status', 'message'])),
     authentication: obj({ schema: { enum: ['available', 'incompatible', 'unavailable'] }, administrator: { enum: ['provisioned', 'unprovisioned', 'unknown'] }, recovery: bool }),
-  }, ['process','database','schema','project','migrations','storage','translation','outbox','worker','dispatcher','checks','authentication']) }),
+  }) }),
   BoundedCount: obj({ count: int, capped: bool }),
   OutboxStatusResponse: envelope({ outbox: obj({ pending: ref('BoundedCount'), claimed: ref('BoundedCount'), accepted: ref('BoundedCount'), skipped: ref('BoundedCount'), rejected: ref('BoundedCount'), exhausted: ref('BoundedCount'), oldestDueSeconds: { type: ['integer', 'null'] } }) }),
   OutboxFailuresResponse: envelope({ failures: list(obj({ eventId: str, target: str, status: { enum: ['rejected', 'exhausted'] }, attempts: int, eventType: { type: ['string', 'null'] }, subject: { type: ['string', 'null'] }, lastOutcome: { type: ['string', 'null'] }, lastErrorCode: { type: ['string', 'null'] }, lastHttpStatus: { type: ['integer', 'null'] }, finishedAt: { type: ['string', 'null'] } })), page: int, limit: int, hasMore: bool }),
