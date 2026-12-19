@@ -1,0 +1,163 @@
+import { Client } from 'pg'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { writeFileSync, appendFileSync, readFileSync, existsSync, renameSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const dir = process.env.D!
+const channel = process.env.B_CHANNEL
+const authors = { model:'authors', sort:'name', select:{name:true} }
+const landing = { model:'landing', operation:'single', locale:'en', select:{title:true,brand:true,editors:{name:true}} }
+const briefs = { model:'briefs', locale:'en', select:{title:true,author:{name:true}} }
+function send(path,data) {
+  writeFileSync(path+'.tmp',JSON.stringify(data))
+  renameSync(path+'.tmp',path)
+}
+async function receive(path) {
+  const end = Date.now()+25000
+  while(!existsSync(path)) {
+    if(Date.now()>end) throw Error('Barrier expired '+path)
+    await delay(2)
+  }
+  return JSON.parse(readFileSync(path,'utf8'))
+}
+async function openApp(url,mode,namespace,secret) {
+  const provider = mode==='disabled' ? null : mode==='memory' ? memoryCache({timeoutMs:500}) :
+    redisCache({url:mode==='valkey'?process.env.B_VALKEY:process.env.AONIDA_CACHE_REDIS_URL,namespace,secret,timeoutMs:500})
+  const keys = []
+  let hold
+  const pids = new Set()
+  const original = Client.prototype.query
+  const spy = vi.spyOn(Client.prototype,'query').mockImplementation(function(...args){
+    if(this.processID) pids.add(this.processID)
+    return Reflect.apply(original,this,args)
+  })
+  const app = await createAppServices({models,database:postgres({url,maxConnections:2}),
+    ...(provider ? {providers:{cache:{...provider,open(){
+      const store=provider.open()
+      return {...store,async get(k,n){keys.push(['get',k]);return store.get(k,n)},
+        async set(k,v,t){keys.push(['set',k]);if(hold)await hold();return store.set(k,v,t)}}
+    }}}}: {})})
+  async function run(op,input){
+    const value = op==='read'?await app.content.query(input):await app.api[op](input)
+    const stats=(await app.diagnostics()).cache
+    return {pid:process.pid,backends:[...pids],value:op==='read'?value:{version:value?.version},
+      hits:stats?.hits,fills:stats?.fills,keys:keys.splice(0)}
+  }
+  return {app,run,freeze:f=>hold=f,async close(){await app.close();spy.mockRestore()}}
+}
+
+if(channel) test('peer',async()=>{
+  const peer=await openApp(process.env.B_URL,process.env.B_MODE,process.env.B_NS,process.env.B_SECRET)
+  try {
+    for(let i=0;;i++){
+      const path=channel+i
+      const {op,input}=await receive(path)
+      if(op==='stop')break
+      send(path+'.reply',await peer.run(op,input))
+    }
+  }finally{await peer.close()}
+},90000)
+else test('independent readers',async()=>{
+  for(const mode of ['disabled','memory','redis','valkey']) await withDatabase(async(url,sql)=>{
+    await install(url)
+    const plan=await diffSchema({url,schema:physical})
+    await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+    await provisionCache(url,schema)
+    const namespace=crypto.randomUUID(),secret=crypto.randomUUID()
+    const local=await openApp(url,mode,namespace,secret)
+    const {app}=local
+    const log=(event,data)=>appendFileSync(dir+'/process.jsonl',JSON.stringify({mode,event,...data})+'\n')
+    let child,exit,pipe,i
+    function start(){
+      pipe=dir+'/'+crypto.randomUUID()+'-'
+      i=0
+      child=spawn('node_modules/.bin/vp',['test','--config','coverage.config.ts','--maxWorkers=1','packages/aonida/postgres-test/cache-preliminary.test.ts'],
+        {timeout:90000,stdio:'inherit',env:{...process.env,B_CHANNEL:pipe,B_URL:url,B_MODE:mode,B_NS:namespace,B_SECRET:secret}})
+      exit=once(child,'exit')
+    }
+    async function peer(op,input){
+      const path=pipe+i++
+      send(path,{op,input})
+      if(op==='stop'){
+        const [code]=await exit
+        log('exit',{code});expect(code).toBe(0);return
+      }
+      const result=await receive(path+'.reply')
+      log('B '+op,result)
+      expect(result.pid).not.toBe(process.pid)
+      return result
+    }
+    const a=async(op,input)=>{const r=await local.run(op,input);log('A '+op,r);return r}
+    const read=async q=>(await peer('read',q)).value
+    try {
+      const row=await app.api.create({model:'authors',data:{name:'Alpha'}})
+      const target={model:'authors',id:row.id}
+      const page=await app.api.update({model:'landing',locale:'en',data:{title:'Home',brand:'Old',editors:[row.id]}})
+      const draft=await app.api.create({model:'briefs',locale:'en',data:{title:'Release',author:row.id,privateNote:'restricted'}})
+      const doc={model:'briefs',locale:'en',id:draft.id}
+      const first=await a('read',authors)
+      expect((await a('read',authors)).value).toEqual(first.value)
+      start()
+      const other=await peer('read',authors)
+      expect(other.value).toEqual(first.value)
+      expect(first.backends.length*other.backends.length).toBeGreaterThan(0)
+      expect(other.backends.some(id=>first.backends.includes(id))).toBe(false)
+      if(mode==='redis'||mode==='valkey')expect(other.hits).toBe(1)
+      if(mode!=='disabled')expect((await peer('read',authors)).hits).toBeGreaterThan(0)
+      expect(await read(landing)).toMatchObject({editors:[{name:'Alpha'}]})
+      await a('update',{...target,data:{name:'Bravo'}})
+      expect(await read(landing)).toMatchObject({editors:[{name:'Bravo'}]})
+      expect(await read(authors)).toMatchObject({items:[{name:'Bravo'}]})
+      await peer('update',{...target,data:{name:'Charlie'}})
+      expect((await a('read',authors)).value).toMatchObject({items:[{name:'Charlie'}]})
+      await expect(app.api.transaction(async tx=>{
+        await tx.update({...target,data:{name:'Hidden'}})
+        expect(await read(authors)).toMatchObject({items:[{name:'Charlie'}]})
+        log('A rollback requested',{});throw Error('rollback B')
+      })).rejects.toThrow('rollback B')
+      for(const r of [await read(authors),(await a('read',authors)).value])expect(r).toMatchObject({items:[{name:'Charlie'}]})
+      await a('update',{model:'landing',id:page.id,locale:'en',expectedVersion:1,data:{title:'New'}})
+      expect(await read(landing)).toMatchObject({title:'New'})
+      await a('read',landing)
+      await peer('update',{model:'landing',id:page.id,scope:'shared',expectedVersion:2,data:{brand:'Fresh'}})
+      expect((await a('read',landing)).value).toMatchObject({brand:'Fresh'})
+      expect(await read(briefs)).toMatchObject({items:[]})
+      await a('publish',{...doc,expectedVersion:1})
+      expect(await read(briefs)).toMatchObject({items:[{title:'Release'}]})
+      await a('read',briefs)
+      await peer('unpublish',{...doc,expectedVersion:2})
+      expect((await a('read',briefs)).value).toMatchObject({items:[]})
+      if(mode!=='disabled'){
+        await a('update',{...target,data:{name:'Delayed'}})
+        const reached=Promise.withResolvers(),release=Promise.withResolvers()
+        local.freeze(()=>{local.freeze(undefined);log('A paused before SET',{});reached.resolve();return release.promise})
+        const old=a('read',authors)
+        await Promise.race([reached.promise,old.then(()=>{throw Error('missing SET')})])
+        let fresh
+        try{
+          await peer('update',{...target,data:{name:'Newest'}})
+          fresh=await peer('read',authors)
+        }finally{release.resolve()}
+        const late=await old
+        expect(late.value).toMatchObject({items:[{name:'Delayed'}]})
+        expect(late.keys.at(-1)[1]).not.toBe(fresh.keys.at(-1)[1])
+        expect(fresh.value).toMatchObject({items:[{name:'Newest'}]})
+        expect((await a('read',authors)).value).toEqual(fresh.value)
+        expect(await read(authors)).toEqual(fresh.value)
+        expect((await a('read',authors)).fills).toBe(late.fills+(mode==='memory'?1:0))
+      }
+      await peer('stop')
+      start()
+      const restarted=await peer('read',authors)
+      expect(restarted.pid).not.toBe(other.pid)
+      expect(restarted.value).toEqual((await a('read',authors)).value)
+      const extra=await app.api.create({model:'authors',data:{name:'Delete'}})
+      expect((await read(authors)).items).toHaveLength(2)
+      await a('delete',{model:'authors',id:extra.id,expectedVersion:extra.version})
+      expect((await read(authors)).items).toHaveLength(1)
+    }finally{
+      try{if(child?.exitCode===null)await peer('stop')}finally{await local.close()}
+    }
+  })
+},240000)

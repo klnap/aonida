@@ -1,0 +1,458 @@
+{
+  "baseline": "3be9d47d8abbcf0318b1a1065f15ca02b21e46ab",
+  "runs": {
+    "focus.log": "73 passed (73)",
+    "tx.log": "3 passed (3)",
+    "probes/diff3.log": "3 passed (3)",
+    "sockets3.log": "2 passed (2)",
+    "process3.log": "1 passed (1)"
+  },
+  "browser": "Dashboard query and editor storage passed in Chromium 160.0.8195.19",
+  "mutations": {
+    "fill": [
+      [
+        "1 passed | 7 skipped (8)",
+        "1 failed | 7 skipped (8)",
+        "1 passed | 7 skipped (8)"
+      ],
+      [
+        "expected 1 to be +0 // Object.is equality"
+      ]
+    ],
+    "flight": [
+      [
+        "1 passed | 7 skipped (8)",
+        "1 failed | 7 skipped (8)",
+        "1 passed | 7 skipped (8)"
+      ],
+      [
+        "expected 1 to be +0 // Object.is equality"
+      ]
+    ],
+    "bump": [
+      [
+        "1 passed | 7 skipped (8)",
+        "1 failed | 7 skipped (8)",
+        "1 passed | 7 skipped (8)"
+      ],
+      [
+        "expected [ Array(1) ] to deeply equal [ Array(1) ]"
+      ]
+    ],
+    "auth": [
+      [
+        "1 passed | 6 skipped (7)",
+        "1 failed | 6 skipped (7)",
+        "1 passed | 6 skipped (7)"
+      ],
+      [
+        "expected 1 to be 4 // Object.is equality"
+      ]
+    ],
+    "evidence": [
+      [
+        "1 passed | 7 skipped (8)",
+        "1 failed | 7 skipped (8)",
+        "1 passed | 7 skipped (8)"
+      ],
+      [
+        "expected '<token>,\u2026' to be undefined"
+      ]
+    ],
+    "generation": [
+      [
+        "1 passed | 7 skipped (8)",
+        "1 failed | 7 skipped (8)",
+        "1 passed | 7 skipped (8)"
+      ],
+      [
+        "expected { items: [ { \u2026(2) } ], \u2026(1) } to match object { items: [ { \u2026(2) } ] }"
+      ]
+    ],
+    "integrity": [
+      [
+        "1 passed | 7 skipped (8)",
+        "1 failed | 7 skipped (8)",
+        "1 passed | 7 skipped (8)"
+      ],
+      [
+        "expected { items: [ { name: 'Forged' } ], \u2026(1) } to deeply equal { Object (items, pageInfo) }"
+      ]
+    ],
+    "lru": [
+      [
+        "1 passed | 6 skipped (7)",
+        "1 failed | 6 skipped (7)",
+        "1 passed | 6 skipped (7)"
+      ],
+      [
+        "expected '2' to be undefined"
+      ]
+    ],
+    "metrics": [
+      [
+        "1 passed | 7 skipped (8)",
+        "1 failed | 7 skipped (8)",
+        "1 passed | 7 skipped (8)"
+      ],
+      [
+        "expected { hits: +0, misses: 2, \u2026(16) } to match object { hits: 1, fills: 1, entries: 1 }"
+      ]
+    ],
+    "atomic": [
+      [
+        "1 passed | 7 skipped (8)",
+        "1 failed | 7 skipped (8)",
+        "1 passed | 7 skipped (8)"
+      ],
+      [
+        "expected [] to have a length of 1 but got +0"
+      ]
+    ],
+    "related": [
+      [
+        "1 passed | 7 skipped (8)",
+        "1 failed | 7 skipped (8)",
+        "1 passed | 7 skipped (8)"
+      ],
+      [
+        "expected { items: [ { \u2026(2) } ], \u2026(1) } to match object { items: [ { \u2026(2) } ] }"
+      ]
+    ],
+    "pending": [
+      [
+        "1 passed | 1 skipped (2)",
+        "1 failed | 1 skipped (2)",
+        "1 passed | 1 skipped (2)"
+      ],
+      [
+        "expected 9 to be 8 // Object.is equality"
+      ]
+    ],
+    "snapshot": [
+      [
+        "2 passed | 1 skipped (3)",
+        "2 failed | 1 skipped (3)",
+        "2 passed | 1 skipped (3)"
+      ],
+      [
+        "expected [ 'Ahead', 'First' ] to deeply equal [ 'First', 'Last' ]",
+        "expected [ { id: 'two' } ] to have a length of +0 but got 1"
+      ]
+    ],
+    "R1": [
+      [
+        "8 passed (8)",
+        "7 failed | 1 passed (8)",
+        "8 passed (8)"
+      ],
+      [
+        "expected [ 1, 2 ] to deeply equal [ 1, 1 ]",
+        "expected { docs: [], totalDocs: 2, \u2026(3) } to match object { totalDocs: 2, totalPages: 2, \u2026(1) }"
+      ]
+    ]
+  },
+  "coldWarm": [
+    {
+      "mode": "memory",
+      "stats": {
+        "hits": 12,
+        "misses": 12,
+        "bypasses": 0,
+        "coalesced": 0,
+        "invalidations": 0,
+        "providerErrors": 0,
+        "corrupt": 0,
+        "oversized": 0,
+        "versionBypasses": 0,
+        "validations": 36,
+        "validationMs": 36.3275990000011,
+        "lookupMs": 0.9501999999993131,
+        "populationMs": 13.258499999999913,
+        "fills": 12,
+        "pending": 0,
+        "entries": 12,
+        "bytes": 2618,
+        "evictions": 0
+      }
+    },
+    {
+      "mode": "redis",
+      "stats": {
+        "hits": 12,
+        "misses": 12,
+        "bypasses": 0,
+        "coalesced": 0,
+        "invalidations": 0,
+        "providerErrors": 0,
+        "corrupt": 0,
+        "oversized": 0,
+        "versionBypasses": 0,
+        "validations": 36,
+        "validationMs": 33.64589599999999,
+        "lookupMs": 53.236995999998726,
+        "populationMs": 16.085699000000204,
+        "fills": 12,
+        "pending": 0
+      }
+    },
+    {
+      "mode": "valkey",
+      "stats": {
+        "hits": 12,
+        "misses": 12,
+        "bypasses": 0,
+        "coalesced": 0,
+        "invalidations": 0,
+        "providerErrors": 0,
+        "corrupt": 0,
+        "oversized": 0,
+        "versionBypasses": 0,
+        "validations": 36,
+        "validationMs": 32.08050000000094,
+        "lookupMs": 9.521199999998771,
+        "populationMs": 15.302700000000641,
+        "fills": 12,
+        "pending": 0
+      }
+    }
+  ],
+  "outages": [
+    {
+      "mode": "redis",
+      "stats": {
+        "hits": 2,
+        "misses": 2,
+        "bypasses": 6,
+        "coalesced": 1,
+        "invalidations": 1,
+        "providerErrors": 1,
+        "corrupt": 0,
+        "oversized": 0,
+        "versionBypasses": 0,
+        "validations": 12,
+        "validationMs": 147.496306,
+        "lookupMs": 118.21530400000029,
+        "populationMs": 5.796200000000681,
+        "fills": 2,
+        "pending": 0
+      }
+    },
+    {
+      "mode": "valkey",
+      "stats": {
+        "hits": 2,
+        "misses": 2,
+        "bypasses": 6,
+        "coalesced": 1,
+        "invalidations": 1,
+        "providerErrors": 1,
+        "corrupt": 0,
+        "oversized": 0,
+        "versionBypasses": 0,
+        "validations": 12,
+        "validationMs": 46.153401000000486,
+        "lookupMs": 9.887000999999145,
+        "populationMs": 3.721099999999751,
+        "fills": 2,
+        "pending": 0
+      }
+    },
+    {
+      "mode": "postgres",
+      "stats": {
+        "hits": 2,
+        "misses": 2,
+        "bypasses": 1,
+        "coalesced": 0,
+        "invalidations": 1,
+        "providerErrors": 0,
+        "corrupt": 0,
+        "oversized": 0,
+        "versionBypasses": 1,
+        "validations": 7,
+        "validationMs": 25.0991010000007,
+        "lookupMs": 0.47189999999864085,
+        "populationMs": 4.679500000000189,
+        "fills": 2,
+        "pending": 0,
+        "entries": 2,
+        "bytes": 482,
+        "evictions": 0
+      },
+      "usage": {
+        "hits": 2,
+        "misses": 42,
+        "bypasses": 1,
+        "coalesced": 0,
+        "invalidations": 1,
+        "providerErrors": 0,
+        "corrupt": 0,
+        "oversized": 0,
+        "versionBypasses": 1,
+        "validations": 87,
+        "validationMs": 135.85430600000382,
+        "lookupMs": 2.1788000000005923,
+        "populationMs": 65.84530399999767,
+        "fills": 42,
+        "pending": 0,
+        "entries": 4,
+        "bytes": 888,
+        "evictions": 38
+      }
+    }
+  ],
+  "processEvents": [
+    {"mode": "disabled", "event": "A read", "pid": 128338, "backends": [128402], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "A read", "pid": 128338, "backends": [128402], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "B read", "pid": 128449, "backends": [128463], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "B read", "pid": 128449, "backends": [128463], "value": {"title": "Home", "brand": "Old", "editors": [{"name": "Alpha"}]}, "keys": []},
+    {"mode": "disabled", "event": "A update", "pid": 128338, "backends": [128402], "value": {}, "keys": []},
+    {"mode": "disabled", "event": "B read", "pid": 128449, "backends": [128463], "value": {"title": "Home", "brand": "Old", "editors": [{"name": "Bravo"}]}, "keys": []},
+    {"mode": "disabled", "event": "B read", "pid": 128449, "backends": [128463], "value": {"items": [{"name": "Bravo"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "B update", "pid": 128449, "backends": [128463], "value": {}, "keys": []},
+    {"mode": "disabled", "event": "A read", "pid": 128338, "backends": [128402], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "B read", "pid": 128449, "backends": [128463], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "A rollback requested"},
+    {"mode": "disabled", "event": "B read", "pid": 128449, "backends": [128463], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "A read", "pid": 128338, "backends": [128402], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "A update", "pid": 128338, "backends": [128402], "value": {}, "keys": []},
+    {"mode": "disabled", "event": "B read", "pid": 128449, "backends": [128463], "value": {"title": "New", "brand": "Old", "editors": [{"name": "Charlie"}]}, "keys": []},
+    {"mode": "disabled", "event": "A read", "pid": 128338, "backends": [128402], "value": {"title": "New", "brand": "Old", "editors": [{"name": "Charlie"}]}, "keys": []},
+    {"mode": "disabled", "event": "B update", "pid": 128449, "backends": [128463], "value": {}, "keys": []},
+    {"mode": "disabled", "event": "A read", "pid": 128338, "backends": [128402], "value": {"title": "New", "brand": "Fresh", "editors": [{"name": "Charlie"}]}, "keys": []},
+    {"mode": "disabled", "event": "B read", "pid": 128449, "backends": [128463], "value": {"items": [], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "A publish", "pid": 128338, "backends": [128402], "value": {"version": 2}, "keys": []},
+    {"mode": "disabled", "event": "B read", "pid": 128449, "backends": [128463], "value": {"items": [{"title": "Release", "author": {"name": "Charlie"}}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "A read", "pid": 128338, "backends": [128402], "value": {"items": [{"title": "Release", "author": {"name": "Charlie"}}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "B unpublish", "pid": 128449, "backends": [128463], "value": {}, "keys": []},
+    {"mode": "disabled", "event": "A read", "pid": 128338, "backends": [128402], "value": {"items": [], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "exit", "code": 0},
+    {"mode": "disabled", "event": "B read", "pid": 128514, "backends": [128549], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "A read", "pid": 128338, "backends": [128402], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "B read", "pid": 128514, "backends": [128549], "value": {"items": [{"name": "Charlie"}, {"name": "Delete"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "A delete", "pid": 128338, "backends": [128402], "value": {}, "keys": []},
+    {"mode": "disabled", "event": "B read", "pid": 128514, "backends": [128549], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "keys": []},
+    {"mode": "disabled", "event": "exit", "code": 0},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 0, "fills": 1, "keys": [["get", 1], ["set", 1]]},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 1, "keys": [["get", 1]]},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 0, "fills": 1, "keys": [["get", 2], ["set", 2]]},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 1, "keys": [["get", 2]]},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"title": "Home", "brand": "Old", "editors": [{"name": "Alpha"}]}, "hits": 1, "fills": 2, "keys": [["get", 3], ["set", 3]]},
+    {"mode": "memory", "event": "A update", "pid": 128338, "backends": [128563], "value": {}, "hits": 1, "fills": 1, "keys": []},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"title": "Home", "brand": "Old", "editors": [{"name": "Bravo"}]}, "hits": 1, "fills": 3, "keys": [["get", 4], ["set", 4]]},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"items": [{"name": "Bravo"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 4, "keys": [["get", 5], ["set", 5]]},
+    {"mode": "memory", "event": "B update", "pid": 128610, "backends": [128641], "value": {}, "hits": 1, "fills": 4, "keys": []},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 2, "keys": [["get", 6], ["set", 6]]},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 5, "keys": [["get", 7], ["set", 7]]},
+    {"mode": "memory", "event": "A rollback requested"},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 5, "keys": [["get", 7]]},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 2, "keys": [["get", 6]]},
+    {"mode": "memory", "event": "A update", "pid": 128338, "backends": [128563], "value": {}, "hits": 2, "fills": 2, "keys": []},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"title": "New", "brand": "Old", "editors": [{"name": "Charlie"}]}, "hits": 2, "fills": 6, "keys": [["get", 8], ["set", 8]]},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"title": "New", "brand": "Old", "editors": [{"name": "Charlie"}]}, "hits": 2, "fills": 3, "keys": [["get", 9], ["set", 9]]},
+    {"mode": "memory", "event": "B update", "pid": 128610, "backends": [128641], "value": {}, "hits": 2, "fills": 6, "keys": []},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"title": "New", "brand": "Fresh", "editors": [{"name": "Charlie"}]}, "hits": 2, "fills": 4, "keys": [["get", 10], ["set", 10]]},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"items": [], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 7, "keys": [["get", 11], ["set", 11]]},
+    {"mode": "memory", "event": "A publish", "pid": 128338, "backends": [128563], "value": {"version": 2}, "hits": 2, "fills": 4, "keys": []},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"items": [{"title": "Release", "author": {"name": "Charlie"}}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 8, "keys": [["get", 12], ["set", 12]]},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"items": [{"title": "Release", "author": {"name": "Charlie"}}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 5, "keys": [["get", 13], ["set", 13]]},
+    {"mode": "memory", "event": "B unpublish", "pid": 128610, "backends": [128641], "value": {}, "hits": 2, "fills": 8, "keys": []},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"items": [], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 6, "keys": [["get", 14], ["set", 14]]},
+    {"mode": "memory", "event": "A update", "pid": 128338, "backends": [128563], "value": {}, "hits": 2, "fills": 6, "keys": []},
+    {"mode": "memory", "event": "A paused before SET"},
+    {"mode": "memory", "event": "B update", "pid": 128610, "backends": [128641], "value": {}, "hits": 2, "fills": 8, "keys": []},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 9, "keys": [["get", 15], ["set", 15]]},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"items": [{"name": "Delayed"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 7, "keys": [["get", 16], ["set", 16]]},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 8, "keys": [["get", 17], ["set", 17]]},
+    {"mode": "memory", "event": "B read", "pid": 128610, "backends": [128641], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 3, "fills": 9, "keys": [["get", 15]]},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 3, "fills": 8, "keys": [["get", 17]]},
+    {"mode": "memory", "event": "exit", "code": 0},
+    {"mode": "memory", "event": "B read", "pid": 128702, "backends": [128747], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 0, "fills": 1, "keys": [["get", 18], ["set", 18]]},
+    {"mode": "memory", "event": "A read", "pid": 128338, "backends": [128563], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 8, "keys": [["get", 17]]},
+    {"mode": "memory", "event": "B read", "pid": 128702, "backends": [128747], "value": {"items": [{"name": "Delete"}, {"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 0, "fills": 2, "keys": [["get", 19], ["set", 19]]},
+    {"mode": "memory", "event": "A delete", "pid": 128338, "backends": [128563], "value": {}, "hits": 4, "fills": 8, "keys": []},
+    {"mode": "memory", "event": "B read", "pid": 128702, "backends": [128747], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 0, "fills": 3, "keys": [["get", 20], ["set", 20]]},
+    {"mode": "memory", "event": "exit", "code": 0},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 0, "fills": 1, "keys": [["get", 21], ["set", 21]]},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 1, "keys": [["get", 21]]},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 0, "keys": [["get", 21]]},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 0, "keys": [["get", 21]]},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"title": "Home", "brand": "Old", "editors": [{"name": "Alpha"}]}, "hits": 2, "fills": 1, "keys": [["get", 22], ["set", 22]]},
+    {"mode": "redis", "event": "A update", "pid": 128338, "backends": [128761], "value": {}, "hits": 1, "fills": 1, "keys": []},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"title": "Home", "brand": "Old", "editors": [{"name": "Bravo"}]}, "hits": 2, "fills": 2, "keys": [["get", 23], ["set", 23]]},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"items": [{"name": "Bravo"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 3, "keys": [["get", 24], ["set", 24]]},
+    {"mode": "redis", "event": "B update", "pid": 128809, "backends": [128851], "value": {}, "hits": 2, "fills": 3, "keys": []},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 2, "keys": [["get", 25], ["set", 25]]},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 3, "fills": 3, "keys": [["get", 25]]},
+    {"mode": "redis", "event": "A rollback requested"},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 3, "keys": [["get", 25]]},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 2, "keys": [["get", 25]]},
+    {"mode": "redis", "event": "A update", "pid": 128338, "backends": [128761], "value": {}, "hits": 2, "fills": 2, "keys": []},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"title": "New", "brand": "Old", "editors": [{"name": "Charlie"}]}, "hits": 4, "fills": 4, "keys": [["get", 26], ["set", 26]]},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"title": "New", "brand": "Old", "editors": [{"name": "Charlie"}]}, "hits": 3, "fills": 2, "keys": [["get", 26]]},
+    {"mode": "redis", "event": "B update", "pid": 128809, "backends": [128851], "value": {}, "hits": 4, "fills": 4, "keys": []},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"title": "New", "brand": "Fresh", "editors": [{"name": "Charlie"}]}, "hits": 3, "fills": 3, "keys": [["get", 27], ["set", 27]]},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"items": [], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 5, "keys": [["get", 28], ["set", 28]]},
+    {"mode": "redis", "event": "A publish", "pid": 128338, "backends": [128761], "value": {"version": 2}, "hits": 3, "fills": 3, "keys": []},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"items": [{"title": "Release", "author": {"name": "Charlie"}}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 6, "keys": [["get", 29], ["set", 29]]},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"items": [{"title": "Release", "author": {"name": "Charlie"}}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 3, "keys": [["get", 29]]},
+    {"mode": "redis", "event": "B unpublish", "pid": 128809, "backends": [128851], "value": {}, "hits": 4, "fills": 6, "keys": []},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"items": [], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 4, "keys": [["get", 30], ["set", 30]]},
+    {"mode": "redis", "event": "A update", "pid": 128338, "backends": [128761], "value": {}, "hits": 4, "fills": 4, "keys": []},
+    {"mode": "redis", "event": "A paused before SET"},
+    {"mode": "redis", "event": "B update", "pid": 128809, "backends": [128851], "value": {}, "hits": 4, "fills": 6, "keys": []},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 7, "keys": [["get", 31], ["set", 31]]},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"items": [{"name": "Delayed"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 5, "keys": [["get", 32], ["set", 32]]},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 5, "fills": 5, "keys": [["get", 31]]},
+    {"mode": "redis", "event": "B read", "pid": 128809, "backends": [128851], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 5, "fills": 7, "keys": [["get", 31]]},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 6, "fills": 5, "keys": [["get", 31]]},
+    {"mode": "redis", "event": "exit", "code": 0},
+    {"mode": "redis", "event": "B read", "pid": 128920, "backends": [129022], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 0, "keys": [["get", 31]]},
+    {"mode": "redis", "event": "A read", "pid": 128338, "backends": [128761], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 7, "fills": 5, "keys": [["get", 31]]},
+    {"mode": "redis", "event": "B read", "pid": 128920, "backends": [129022], "value": {"items": [{"name": "Delete"}, {"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 1, "keys": [["get", 33], ["set", 33]]},
+    {"mode": "redis", "event": "A delete", "pid": 128338, "backends": [128761], "value": {}, "hits": 7, "fills": 5, "keys": []},
+    {"mode": "redis", "event": "B read", "pid": 128920, "backends": [129022], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 2, "keys": [["get", 34], ["set", 34]]},
+    {"mode": "redis", "event": "exit", "code": 0},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 0, "fills": 1, "keys": [["get", 35], ["set", 35]]},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 1, "keys": [["get", 35]]},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 0, "keys": [["get", 35]]},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"items": [{"name": "Alpha"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 0, "keys": [["get", 35]]},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"title": "Home", "brand": "Old", "editors": [{"name": "Alpha"}]}, "hits": 2, "fills": 1, "keys": [["get", 36], ["set", 36]]},
+    {"mode": "valkey", "event": "A update", "pid": 128338, "backends": [129164], "value": {}, "hits": 1, "fills": 1, "keys": []},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"title": "Home", "brand": "Old", "editors": [{"name": "Bravo"}]}, "hits": 2, "fills": 2, "keys": [["get", 37], ["set", 37]]},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"items": [{"name": "Bravo"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 3, "keys": [["get", 38], ["set", 38]]},
+    {"mode": "valkey", "event": "B update", "pid": 129211, "backends": [129225], "value": {}, "hits": 2, "fills": 3, "keys": []},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 2, "keys": [["get", 39], ["set", 39]]},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 3, "fills": 3, "keys": [["get", 39]]},
+    {"mode": "valkey", "event": "A rollback requested"},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 3, "keys": [["get", 39]]},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"items": [{"name": "Charlie"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 2, "fills": 2, "keys": [["get", 39]]},
+    {"mode": "valkey", "event": "A update", "pid": 128338, "backends": [129164], "value": {}, "hits": 2, "fills": 2, "keys": []},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"title": "New", "brand": "Old", "editors": [{"name": "Charlie"}]}, "hits": 4, "fills": 4, "keys": [["get", 40], ["set", 40]]},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"title": "New", "brand": "Old", "editors": [{"name": "Charlie"}]}, "hits": 3, "fills": 2, "keys": [["get", 40]]},
+    {"mode": "valkey", "event": "B update", "pid": 129211, "backends": [129225], "value": {}, "hits": 4, "fills": 4, "keys": []},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"title": "New", "brand": "Fresh", "editors": [{"name": "Charlie"}]}, "hits": 3, "fills": 3, "keys": [["get", 41], ["set", 41]]},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"items": [], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 5, "keys": [["get", 42], ["set", 42]]},
+    {"mode": "valkey", "event": "A publish", "pid": 128338, "backends": [129164], "value": {"version": 2}, "hits": 3, "fills": 3, "keys": []},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"items": [{"title": "Release", "author": {"name": "Charlie"}}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 6, "keys": [["get", 43], ["set", 43]]},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"items": [{"title": "Release", "author": {"name": "Charlie"}}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 3, "keys": [["get", 43]]},
+    {"mode": "valkey", "event": "B unpublish", "pid": 129211, "backends": [129225], "value": {}, "hits": 4, "fills": 6, "keys": []},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"items": [], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 4, "keys": [["get", 44], ["set", 44]]},
+    {"mode": "valkey", "event": "A update", "pid": 128338, "backends": [129164], "value": {}, "hits": 4, "fills": 4, "keys": []},
+    {"mode": "valkey", "event": "A paused before SET"},
+    {"mode": "valkey", "event": "B update", "pid": 129211, "backends": [129225], "value": {}, "hits": 4, "fills": 6, "keys": []},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 7, "keys": [["get", 45], ["set", 45]]},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"items": [{"name": "Delayed"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 4, "fills": 5, "keys": [["get", 46], ["set", 46]]},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 5, "fills": 5, "keys": [["get", 45]]},
+    {"mode": "valkey", "event": "B read", "pid": 129211, "backends": [129225], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 5, "fills": 7, "keys": [["get", 45]]},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 6, "fills": 5, "keys": [["get", 45]]},
+    {"mode": "valkey", "event": "exit", "code": 0},
+    {"mode": "valkey", "event": "B read", "pid": 129277, "backends": [129381], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 0, "keys": [["get", 45]]},
+    {"mode": "valkey", "event": "A read", "pid": 128338, "backends": [129164], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 7, "fills": 5, "keys": [["get", 45]]},
+    {"mode": "valkey", "event": "B read", "pid": 129277, "backends": [129381], "value": {"items": [{"name": "Delete"}, {"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 1, "keys": [["get", 47], ["set", 47]]},
+    {"mode": "valkey", "event": "A delete", "pid": 128338, "backends": [129164], "value": {}, "hits": 7, "fills": 5, "keys": []},
+    {"mode": "valkey", "event": "B read", "pid": 129277, "backends": [129381], "value": {"items": [{"name": "Newest"}], "pageInfo": {"mode": "page", "page": 1, "limit": 20, "hasNextPage": false, "hasPreviousPage": false}}, "hits": 1, "fills": 2, "keys": [["get", 48], ["set", 48]]},
+    {"mode": "valkey", "event": "exit", "code": 0}
+  ]
+}

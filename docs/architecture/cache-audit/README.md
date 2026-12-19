@@ -1,5 +1,7 @@
 # Stage 15.4.1.A · Source and architecture audit
 
+**B update.** [Correctness and independent processes](#b-correctness-and-independent-processes). The matrix incorporates B evidence. Earlier execution traces remain historical.
+
 **R1 update.** D1 is resolved for standalone PostgreSQL list reads. [Repair and verification](#r1-snapshot-consistency-repair). Stage 15.4.1.B can proceed separately.
 
 2026-12-19. **Historical audit at PR #57.** No production code, provider contract or deployment change. This assessment applies to integrated private main `a1c776e532bde851c88c9feed621b54b898dbe51` (PR #57), with the added tests identified below. [F] The fetched remote matched the clean single checkout on main, no PR was open and the private checkpoint matched. Other worktrees were left alone. Node 26.13.1, Bun 1.4.5, Vite+ test runner 5.1.2, local PostgreSQL 18.7. No independent human security approval. Existing release and production Remote MCP restrictions stand.
@@ -58,28 +60,28 @@ All range references below use the following paths. Test ranges use the audit re
 
 | ID | Required behavior | Actual path and evidence | Status | Gap, mutation or next check |
 | --- | --- | --- | --- | --- |
-| C01 | Equal authorized results | [F] P → K or direct load. T62,185,219 compare published, locale, sorting and deletion. | IMPLEMENTED | B differential across providers and scopes, drop projection from key. |
-| C02 | Reads after commit see new data | [F] V99–117 before K148. T62,109,254 and snapshot.json observe subsequent reads. | IMPLEMENTED | B independent writers, pause late storage and skip validation as control. |
-| C03 | Primary evidence before hits | [F] K100–114,145 → V. U133, T31, warm trace. | PARTIAL | No routing enforcement. B remove validation and test lost evidence, 15.4.3 deployment checks. |
-| C04 | Atomic bump and rollback | [F] V39–47,89–94. T31,301 show uncommitted changes hidden and rollback. | IMPLEMENTED | B suppress in-transaction bump or defer past commit. P0.3 mutant isolates deduplication only. |
-| C05 | No ABA in one history | [F] V32–47 uses fresh random tokens, writer xid8 and ordered slots. T31 reprovision. | PARTIAL | [W] Probabilistic uniqueness, no order proof. B force reuse, 15.4.3 investigate history and slot reuse. |
-| C06 | Late, ordered and deduplicated bump | [F] V39–47 fires after statement. T301, P0.3 and lock sample. | PARTIAL | Dedup VERIFIED only. B opposing resource order, 15.4.3 measure late alternatives. |
-| C07 | Consistent logical reads | [F] D1 at L1347–1372 (original). R1: L1347–1379, DB115–127, M-C07-R1 and [results](r1.json). | VERIFIED | Standalone PostgreSQL Local list only. Other snapshot paths remain outside this verdict. B substitute RC in public loader and interleave commits. |
-| C08 | Fill only against matching observations | [F] K145–149,188–205, DB162–174. T109, M-fill. | VERIFIED | Current RR publication path only. B independent late fills. |
-| C09 | Complete dependency closure | [F] P database.ts:48–99 → K44–65 → V49–76. T62,185. | PARTIAL | B omit target or global source. Qualify inverse relations, target filters, sorting, omitted locale, publication and configuration changes. 15.4.3. |
+| C01 | Equal authorized results | [F] P → K or direct load. T62,185,219 compare published, locale, sorting and deletion. | IMPLEMENTED | B differential and process traces. C measure reuse. Extend inverse and locale configuration coverage in 15.4.3. |
+| C02 | Reads after commit see new data | [F] V99–117 before K148. T62,109,254 and snapshot.json observe subsequent reads. | VERIFIED | VERIFIED scope only for committed related author edits on T62, M-generation. B process traces support other cases without promoting them. Recovery in 15.4.3. |
+| C03 | Primary evidence before hits | [F] K100–114,145 → V. U133, T31, warm trace. | PARTIAL | B evidence and sockets. No primary enforcement. Routing remains unqualified for 15.4.3. |
+| C04 | Atomic bump and rollback | [F] V39–47,89–94. T31,301 show uncommitted changes hidden and rollback. | IMPLEMENTED | B atomic and tx show trigger participation, rollback, savepoint and TRUNCATE. No general raw DDL or release cache verdict. 15.4.3. |
+| C05 | No ABA in one history | [F] V32–47 uses fresh random tokens, writer xid8 and ordered slots. T31 reprovision. | PARTIAL | B tx colliding slots and fresh writer checks. Random uniqueness remains probabilistic. Forced token reuse and recovery in 15.4.3. |
+| C06 | Late, ordered and deduplicated bump | [F] V39–47 fires after statement. T301, P0.3 and lock sample. | PARTIAL | Dedup only VERIFIED via M-bump. B tx reproduced a slot deadlock. 15.4.3 address ordering and acquisition timing. |
+| C07 | Consistent logical reads | [F] D1 at L1347–1372 (original). R1: L1347–1379, DB115–127, M-C07-R1 and [results](r1.json). | VERIFIED | VERIFIED standalone PostgreSQL Local lists via R1. B snapshot also verifies the tested composite read across two projections. No RC caller upgrade. |
+| C08 | Fill only against matching observations | [F] K145–149,188–205, DB162–174. T109, M-fill. | VERIFIED | RR publication admission via M-fill only. B process also exercises delayed SET. Retention and replacement in 15.4.5. |
+| C09 | Complete dependency closure | [F] P database.ts:48–99 → K44–65 → V49–76. T62,185. | PARTIAL | M-related detects missing expansion target. B differential covers related filters, totals and empty pages. Inverse/configuration closure open in 15.4.3. |
 | C10 | Stable physical key | [F] K148 changes key on every generation. T140–183 exercises signed storage only. | MISSING — no implementation identified | Stable key plus metadata in 15.4.3/15.4.5. Test churn after implementation. |
-| C11 | Exact entry evidence | [F] K148,174–184 signs for the exact observed generation, K196 compares equality. T109,140. | PARTIAL | No explicit epoch or vector metadata. B swap envelopes. 15.4.3 test future-version acceptance via ≥. |
+| C11 | Exact entry evidence | [F] K148,174–184 signs for the exact observed generation, K196 compares equality. T109,140. | PARTIAL | M-integrity and generation exercise signed binding and freshness. No epoch or comparable metadata. 15.4.3. |
 | C12 | Atomic monotonic replacement | [F] S memory 26–40 and Redis 48–54 unconditionally set by generation. | MISSING — no implementation identified | 15.4.5 test non-atomic compare/set, regression, equal skip, expired replacement and incomparable vectors. |
 | C13 | Epoch observed with versions | [F] V99–117 returns tokens only, K148 uses configured identity. | MISSING — no implementation identified | 15.4.3 remove namespace isolation or use startup epoch during delayed fills. |
 | C14 | Recovery rotates history | [F] A174–176 and V80–95 reprepare. [Operator instructions](../../aonida/caching.md) require namespace rotation. T31 checks fresh tokens. | PARTIAL | [?] No enforced recovery barrier. 15.4.3 restore, PITR, reset and lossy failover with old entry acceptance mutant. |
 | C15 | Bounded retired namespace cleanup | [F] S expiry and LRU only, U21 covers ordinary expiry. | MISSING — no implementation identified | 15.4.3/15.4.5 test late writes during bounded cleanup and failure recovery. |
-| C16 | Compatible readers only | [F] K148–167, P255–256, T254 and U46,67. M-flight. | VERIFIED | Anonymous generation separation only. B processes, cancellation and pending transactions. Future epochs and effective grants in 15.4.3/15.4.6. |
-| C26 | Safe bounded provider failure | [F] K76–114,127–138,169–205 and S. U82,97,133 and T140. | IMPLEMENTED | B inject hangs, bad signatures, closed providers, failed DB and restart. Remove fallback check. |
-| C27 | Bound storage and work | [F] K27–42,76–104,190–199, S and U21,82. | PARTIAL | Remote cardinality operator-managed. Timeouts cannot cancel arbitrary work. B remove pending cap. C high-cardinality and heap tests. |
+| C16 | Compatible readers only | [F] K148–167, P255–256, T254 and U46,67. M-flight. | VERIFIED | VERIFIED anonymous generation separation only. B sockets, pages and process evidence. No distributed flight claim. 15.4.3/15.4.6. |
+| C26 | Safe bounded provider failure | [F] K76–114,127–138,169–205 and S. U82,97,133 and T140. | IMPLEMENTED | B sockets, pending and integrity. Further combined outages and sustained recovery tests in 15.4.5/15.4.8. |
+| C27 | Bound storage and work | [F] K27–42,76–104,190–199, S and U21,82. | PARTIAL | B pending, LRU and socket probes. Remote retention, retained heap and close races in C and 15.4.5. |
 | C28 | Admit by cost and reuse | [F] K44–65,142,190–199, T219 and previous distinct-ID measurements. | PARTIAL | Eligibility and size only. C measure avoided work and unsuccessful fills, 15.4.5 test forced admission. |
-| C30 | Independent processes | [F] T62,137,185 and profile multi use two Apps in one process. | UNKNOWN | B launch independent workers and connections with cold private stores and shared stores. Mutate to trust local generation only. |
-| C31 | No notification dependency | [F] V99–117 and K145 before every lookup. T62 uses no delivery. | IMPLEMENTED | B suppress, reorder and duplicate delivery, substitute notification-only freshness. |
-| C32 | Bounded diagnostics | [F] K67–125, A441 and admin-api.ts:1042–1055. T254, routes.json. | PARTIAL | B assert counter deltas and redaction, C overhead, 15.4.3, 15.4.5 and 15.4.8 add distinctions listed below. |
+| C30 | Independent processes | [F] B b-process.txt and b-results.json supersede T62 same-process evidence. | IMPLEMENTED | B process events show distinct PIDs, pools, reverse commits, late writes and restart. No process-specific mutation verdict. C and 15.4.8 cover sustained load and abrupt death. |
+| C31 | No notification dependency | [F] V99–117 and K145 before every lookup. T62 uses no delivery. | IMPLEMENTED | B process uses no notifications. No delivery mechanism to mutate. Future delivery loss in 15.5. |
+| C32 | Bounded diagnostics | [F] K67–125, A441 and admin-api.ts:1042–1055. T254, routes.json. | PARTIAL | M-metrics and B results cover hits, misses, fills, validation, errors and pending. C overhead and 15.4.5 richer counters. |
 
 ## Reproduction and mutation record
 
@@ -221,3 +223,78 @@ sed '/^test(/,$d' "$fixture" > "$target"
 cat "$PROBE" >> "$target"
 node_modules/.bin/vp test --config coverage.config.ts --maxWorkers=1 "$target"
 ```
+
+## B correctness and independent processes
+
+[F] Clean synchronized private main `3be9d47d8abbcf0318b1a1065f15ca02b21e46ab`, PR #59, integrated CI 50508210810 successful, no competing PR. No production changes. [Results](b-results.json) contain the selected run summaries, mutation assertions, metrics and ordered process trace. The private raw directory is `~/aonida154b`. Files in runs identify the accepted trials. The initial trigger mask, missing explicit English locale and invalid synthetic identity filters were fixture mistakes. The unqualified locale returned zero in both modes. The first saturation trial hit the outer API queue before the provider cap. The final test distinguishes both limits.
+
+**Campaign PASS for the stated local scenarios. Implementation PARTIAL. Access boundaries PARTIAL. Independent processes PASS. GO for separate C measurements on this topology.** No new confirmed correctness or security defect. D1 remains closed in R1 scope. Matrix totals after R1 were 3 VERIFIED, 5 IMPLEMENTED, 17 PARTIAL, 6 MISSING and 1 UNKNOWN. After B they are 4 scoped VERIFIED, 5 IMPLEMENTED, 17 PARTIAL and 6 MISSING. C02 gains a scoped mutation verdict and C30 gains direct evidence. [Interface rows](../cache-interfaces-audit.md#stage-1541b-interface-evidence) retain their limitations.
+
+### Reproduce
+
+Use the built workspace, Node 26, a fresh private D and the loopback disposable cluster from the audit. Supply AONIDA_TEST_POSTGRES_ADMIN_URL, AONIDA_CACHE_REDIS_URL and B_VALKEY separately. This run used PostgreSQL 18.7, Redis 8.0.5 and Valkey 9.0.6 on 127.0.0.1. Use distinct standalone endpoints, no production data. Each probe replaces only the generated test in the disposable copy. Run sequentially. B used a second restored copy for the public snapshot and final differential runs (logs under probes). The scripts use the existing Vite+ fixture, not a separately compiled runtime. The fragments are executed as tests, outside package typechecking.
+
+```sh
+export D="$(mktemp -d)"
+a=docs/architecture/cache-audit
+bash "$a/mutate.sh"
+bash "$a/mutate-r1.sh"
+bash "$a/b-mutate.sh" auth evidence generation integrity lru metrics atomic related
+bash "$a/b-diff.sh"
+bash "$a/b-mutate.sh" snapshot
+bash "$a/probe.sh" b-tx
+bash "$a/probe.sh" b-failure
+bash "$a/b-mutate.sh" pending
+bash "$a/probe.sh" b-process
+node_modules/.bin/vp test --config coverage.config.ts --maxWorkers=1 packages/aonida/postgres-test/{content-cache.test.ts,document-snapshot.test.mjs,content-query.test.ts,content-releases.test.ts,access-control.test.ts,management-bulk-access.test.mjs} packages/aonida/src/providers/cache/cache.test.ts packages/aonida/src/api/content-http.test.ts packages/modules/content/public/key-access.test.ts packages/aonida/src/dashboard/api/{dashboard-queries,workspace-state,account,access-contract}.test.mjs
+node tooling/maintainers/dashboard-storage.mjs "$PLAYWRIGHT_TOOLS"
+```
+
+The focused suite passed 73 tests in 13 files. The other results overlap and must not be added to that count. Chromium storage evidence covers the isolated modules only. PLAYWRIGHT_TOOLS points at the existing local Playwright installation directory.
+
+### Transparency and snapshots
+
+[F] [Fixture](b-diff.sh) and [assertions](b-diff.txt) use T's models with explicit author filters. Each provider compared full strict cold and warm responses against the disabled App on the same committed data. Twelve requests per provider yielded 12 misses, 12 fills, 12 hits and 36 validations each. They cover find, sorted second page with total, identity-filtered findOne, findById, count, ID projection, English, Polish and omitted locale singleton, published relation, filtered count and page. A related rename changed zero matches to one then zero. Draft denial, unsupported locale and dotted related sort produced the expected error codes. No response normalization. T covers cursor bypass, invalid private projection, draft preview grant, related updates and reference reversal. Unsupported sorting is rejected by planning. No assumption of cross-language fallback from a missing translation.
+
+[F] The sort barrier commits after localization and before the page SELECT. Disabled and cold memory returned First then Last, next read Ahead then First, warm identical. The older cold result was not stored. Order alone does not demonstrate a torn representation. The composite barrier changes membership between two projections, which must agree. M-snapshot returned zero then one within the same result. R1 still passes its eight cases including caller visibility, rollback, record policies, localized drafts, Dashboard and Management. Caller RC can observe independent statement snapshots. No new guarantee for adapters without readDocumentSnapshot.
+
+### Transactions and contention
+
+[F] [Transaction probe](b-tx.txt) checks enabled advance triggers with mask 60 (statement AFTER INSERT/DELETE/UPDATE/TRUNCATE), multi-model abort, savepoint rollback with outer commit, direct insert and cascading truncate, publication plus shared field and relationship reorder rollback, separate reader invisibility and exact vector restoration. T301 and M-bump cover bulk deduplication. The existing release suite tests atomic publication, not a separate release-specific warm cache scenario. The V source and installed inventory in A describe the unchanged 32-slot UUID design. B checks behavior and event mask, not a new complete catalog dump.
+
+**L1 · reproduced contention limitation, nonblocking for C.** V39–47 acquires resources in statement order. Two clients force equal XID modulo 32, insert distinct IDs in authors and writers, then acquire the other model in reverse order. A five-second statement timeout bounds each competing statement. The test requires exactly one 40P01 with advance in its PostgreSQL context, one matching survivor in each table and a successful subsequent update. No application row is shared. The database correctly aborts one writer. This can surface an operation failure without stale data or a partial commit. No automatic retry claim. Compare with non-colliding traffic and shared relation contention in 15.4.3. No new lock-duration estimate.
+
+### Processes and fill boundaries
+
+[F] [Process probe](b-process.txt) starts a separate Vite+ child after warm-up, then closes and restarts it. Each App has its own ORM pool capped at two. Atomic file renames communicate commands and acknowledgements. PID and observed pg Client backend IDs distinguish the runtimes. Trace keys are replaced with consistent integers. Writes are logged upon successful return. Each provider uses a fresh database. Memory stores are private. Shared stores use one fresh namespace and signing secret per pair. Initial shared peer reads must hit. No delivery service runs.
+
+The trace checks both write directions, related authors, localized title, shared brand, publication, withdrawal, deletion, a reader during an uncommitted write, rollback and restart. For each enabled store, A pauses after final validation at SET. B commits and reads Newest. A completes Delayed. The older response is valid for A's overlapping invocation. Later reads on both sides must return Newest. Obsolete physical keys can consume capacity until expiration or eviction. In memory, distinct App secrets also distinguish physical keys. There is no distributed coalescing or monotonic replacement claim. P0.1 and P0.2 separately isolate revalidation and the in-flight window. Not every instruction boundary, abrupt OS death or incompatible deployment configuration was exercised.
+
+### Failure and resource behavior
+
+[F] [Socket and pressure probe](b-failure.txt) destroys both ends of a test-only loopback proxy and blocks new connections to the App. A direct writer commits through a separate connection. Six simultaneous reads per remote store returned the new value with fallback. After backoff both stores reconnected and hit. With PostgreSQL disconnected a warm read rejected, then recovered with current data. This tests App-side loss, not server failover. U covers refused startup, malformed data, failed SET, expiration, timer cleanup, follower cancellation, leader rejection and missing evidence. T140 tests damaged Redis values and replacement Apps.
+
+Forty distinct pages with capacity four ended with four entries and 38 evictions including earlier generations. Usage is encoded payload and key bytes, not RSS. Eight held GETs exhausted request capacity. The next request hit QUERY_LIMIT. After timeout and backoff, pending stayed at eight, validation bypassed and a correct database read succeeded. Releasing underlying operations returned pending to zero. This does not guarantee cancellation of arbitrary hung work on close. No sustained heap test. Metrics in results show no payloads or credentials. A fill counts successful SET completion, not guaranteed retention. No independent aborted-fill counter exists.
+
+### Mutation register
+
+[F] [B patches and exact filters](b-mutate.sh), [P0](mutate.sh), [R1](mutate-r1.sh). Baseline as above. Each row passed before mutation, failed semantically and passed after byte comparison. See results.mutations in [evidence](b-results.json), indexed by script ID. Raw files use ID.original, ID.mutant and ID.restored, except R1 repaired/mutant/restored and snapshot under probes. No survivors. Each assertion covers only the named behavior.
+
+| ID | Contract | Expected and observed distinguishing behavior |
+| --- | --- | --- |
+| fill / flight / bump | C08 / C16 / C06 | Same extra fill, incompatible join and changed second token as A |
+| R1 | C07 | 1/2 mismatch returned, seven failures and caller control passed |
+| snapshot | C07 | Public RC changed sort and split composite membership |
+| generation | C02 | Omitting generation in K148 returned Ana after Lee committed |
+| related | C09 | Restricting dependencies to primary model returned Ana instead of Lee |
+| evidence | C03 | Ignoring enabled state returned a token despite disabled trigger |
+| atomic | C04 | Suppressing trigger insert left zero writer slots instead of one |
+| auth | C19 | Removing anonymous guard reused result 1 instead of executing load 4 |
+| integrity | C11/C26 | Disabling signature verification accepted Forged |
+| lru | C27 | Delayed count eviction retained value 2 |
+| pending | C27 | Raised bound permitted a ninth GET |
+| metrics | C32 | Counting a hit as a miss reported zero hits instead of one |
+
+### Handoff to C
+
+Use integrated R1 and the unchanged B production tree. Retain the R1 two additional driver calls and measured medians above. Use all four process configurations and the earlier C plan. Measure pending saturation, obsolete keys, connection pressure, independent warm hits and transaction aborts separately. No new latency gates. Open limits include forced ABA and recovery, language-policy edits, localized related fallback, inverse and custom closure, every grant transition, client identity switching, combined outages, conflicting relationship writes, replicas, poolers and sustained memory behavior. No pooler was available in the tested setup. Technical review only, no independent human security approval. No later stage executed.
