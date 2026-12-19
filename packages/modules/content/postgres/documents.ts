@@ -1,3 +1,4 @@
+import { tagPredicate } from './tags.js'
 import { fieldLeases } from './leases.js'
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { includesMissingLocale } from '../query.js'
@@ -462,6 +463,8 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           DELETE FROM aonida_content.edit_evidence WHERE model = ${input.model} AND document_id = ${input.id}
         ) DELETE FROM ${sql.identifier(model.document.name)} WHERE ${sql.identifier('id')} = ${input.id} RETURNING ${sql.identifier('id')}`)
         const deleted = rowsOf(result).length > 0
+        // A separate statement sees assignments committed while DELETE waited on the parent row.
+        if (deleted) await transaction.execute(sql`DELETE FROM aonida_content.tag_assignments WHERE model=${input.model} AND document_id=${input.id}`)
         if (deleted) await domains.removeRankings(transaction, input, !!model.model.orderable, [...models.values()].some(entry => entry.model.orderable))
         return deleted
       }))
@@ -1020,6 +1023,7 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
     : sql` FROM ${documentSource(model, undefined, input.stage)} AS p`
   const predicates: SQL[] = [activeContent(input.model, sql`p.id`)]
   const statuses = (field: '$translation' | '$publication', value: unknown) => statusPredicate(source, input, field, value)
+  if (input.tags) predicates.push(tagPredicate(input.tags, input.model, sql`p.id`))
   if (input.where) predicates.push(predicateSql(input.where, model, statuses))
   if (input.translation) predicates.push(statuses('$translation', input.translation))
   if (input.stage === 'published' && localized && includeMissing && source.localized) {
@@ -1030,7 +1034,7 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   // Every locale has exactly one parent (FK) and at most one row per
   // parent/locale. Draft membership needs neither the parent nor its snapshot.
   // Never drop a join that carries a caller or record access predicate.
-  const unfiltered = !input.where && !input.translation && !input.publication
+  const unfiltered = !input.tags && !input.where && !input.translation && !input.publication
   const working = model.model.publishing && input.stage !== 'published'
   const metadata = (path: readonly string[]) => path.length === 1 && ['id', 'createdAt', 'updatedAt'].includes(path[0]!)
   function needsShared(predicate: DatabasePredicate): boolean {

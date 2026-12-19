@@ -1,3 +1,4 @@
+import { createTags } from '../../../modules/content/tags.js'
 import { createWorkflows } from '../../../modules/workflows/runtime.js'
 import { createExecutionScope } from '../execution/scope.js'
 import type { TrustedActor } from '../contracts/actor.js'
@@ -155,6 +156,7 @@ export interface AppServices {
   readonly schema: CompiledSchema
   readonly richText: RichTextFeatureRegistry
   readonly database?: DatabaseAdapter
+  readonly tags: ReturnType<typeof createTags>
   readonly hierarchy: {
     snapshot(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: import('../../../modules/content/types.js').OperationContext }): Promise<import('../database/types.js').HierarchySnapshot>
     save(input: { readonly model: string; readonly locale?: string; readonly expectedVersion: number; readonly placements?: readonly import('../database/types.js').HierarchyPlacement[]; readonly icon?: { readonly id: string; readonly value: string | null }; readonly context?: import("../../../modules/content/types.js").OperationContext }): Promise<import('../database/types.js').HierarchySnapshot>
@@ -433,6 +435,7 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
     media,
     ...(redirects ? { redirects } : {}),
     notifications: notificationAPI,
+    tags: createTags(api, schema.models, accessManagement),
     hierarchy: createHierarchyAPI(database, api, schema.models),
     ordering: createOrderingAPI(database, schema),
     ...(database ? { database } : {}),

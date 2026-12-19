@@ -31,6 +31,7 @@ export interface MediaCatalogEntry extends MediaIdentity {
   readonly poster?: MediaIdentity & { readonly file: MediaFileDetails; readonly framing?: MediaFraming }
 }
 export interface MediaCatalogQuery {
+  readonly tags?: import('aonida/contracts/dashboard').TagFilter
   /** Trusted server context; never parsed from URL or request body. */
   readonly context?: import('../content/types.js').OperationContext
   readonly filterExpression?: FilterExpression

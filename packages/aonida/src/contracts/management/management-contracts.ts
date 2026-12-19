@@ -20,7 +20,30 @@ const contentReleaseEntriesSchema = { type: 'array', minItems: 1, maxItems: 100,
 const jobScheduleCommon = { name: jobScheduleName, input: {}, timeZone: { type: 'string', minLength: 1, maxLength: 100 }, overlap: { enum: ['allow', 'skip'] } } as const
 
 /** Shared transport request schemas. The HTTP adapter validates against these same definitions. */
+const tagId = { type: 'string', pattern: '^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$' }
+const tagIds = { type: 'array', items: tagId, maxItems: 50 }
+const resourceId = { type: 'string', minLength: 1, maxLength: 90 }
+const tagResource = { model: { type: 'string', maxLength: 128 }, locale: localeCodeSchema }
+const tagResources = { ...tagResource, documentIds: { type: 'array', items: resourceId, minItems: 1, maxItems: 100 } }
+const tagParent = { oneOf: [tagId, { type: 'null' }] }
+const tagMetadata = { name: { type: 'string', minLength: 1, maxLength: 100 }, color: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
+  description: { oneOf: [{ type: 'string', maxLength: 1000 }, { type: 'null' }] } }
+const tagAction = (action: string, properties: Record<string, unknown>, ...required: string[]) => ({
+  type: 'object', properties: { action: { const: action }, ...properties }, required: ['action', ...required], additionalProperties: false,
+})
 export const managementInputSchemas = {
+  tags: { oneOf: [
+    tagAction('list', { search: { type: 'string', maxLength: 100 }, page: { type: 'integer', minimum: 1, maximum: 100000 }, limit: { type: 'integer', minimum: 1, maximum: 500 } }),
+    tagAction('read', { id: tagId }, 'id'),
+    tagAction('create', { ...tagMetadata, parentId: tagParent }, 'name', 'color'),
+    tagAction('update', { ...tagMetadata, id: tagId }, 'id', 'name', 'color'),
+    tagAction('move', { id: tagId, parentId: tagParent }, 'id', 'parentId'),
+    tagAction('delete', { id: tagId, mode: { enum: ['branch','promote'] } }, 'id'),
+    tagAction('merge', { ids: { ...tagIds, minItems: 1 }, targetId: tagId }, 'ids', 'targetId'),
+    tagAction('assigned', tagResources, 'model', 'documentIds'),
+    ...['assign','remove'].map(action => tagAction(action, { ...tagResources, ids: { ...tagIds, minItems: 1 } }, 'model', 'documentIds', 'ids')),
+    tagAction('replace', { ...tagResource, documentId: resourceId, ids: tagIds, expectedIds: tagIds }, 'model', 'documentId', 'ids', 'expectedIds'),
+  ] },
   localeCreate: { type: 'object', properties: { code: localeCodeSchema, label: { type: 'string', minLength: 1, maxLength: 120 }, direction: { enum: ['ltr', 'rtl'] }, flag: { anyOf: [{ type: 'string', maxLength: 2 }, { type: 'null' }] } }, required: ['code'], additionalProperties: false },
   localeUpdate: { type: 'object', properties: { label: { type: 'string', minLength: 1, maxLength: 120 }, direction: { enum: ['ltr', 'rtl'] }, flag: { anyOf: [{ type: 'string', maxLength: 2 }, { type: 'null' }] } }, minProperties: 1, additionalProperties: false },
   defaultLocale: { type: 'object', properties: { code: localeCodeSchema }, required: ['code'], additionalProperties: false },

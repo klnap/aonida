@@ -7,6 +7,7 @@ import type { HumanActor, TrustedActor } from 'aonida/contracts/actor'
  * writes are separate from ordinary document writes, so no write permission implies another.
  */
 export const permissions = [
+  'tags:read', 'tags:create', 'tags:update', 'tags:move', 'tags:delete', 'tags:merge', 'tags:assignments-read', 'tags:assign', 'tags:remove', 'tags:bulk',
   'schema:read', 'documents:read', 'documents:write', 'documents:delete',
   'publication:publish', 'publication:unpublish', 'publication:schedule', 'publication:schedule-unpublish',
   'publication:schedule-manage', 'publication:schedule-manage-any', 'publication:schedule-retry', 'revisions:read', 'revisions:restore',

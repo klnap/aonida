@@ -310,6 +310,7 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
     if (!matched) return { allowed: false, reason: 'This route remains available to the protected Super Admin only.' }
     const rule = matched.operation.access
     const operation = matched.operation.id
+    if (operation === 'tags') return authorizeHumanPermissions(actor, ['tags:read'])
     const schedule = ['listPublicationSchedules', 'getPublicationSchedule', 'createPublicationSchedule',
       'updatePublicationSchedule', 'cancelPublicationSchedule', 'retryPublicationSchedule'].includes(operation)
     const release = ['listContentReleases', 'getContentRelease', 'createContentRelease', 'updateContentRelease',

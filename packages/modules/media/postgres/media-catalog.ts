@@ -1,3 +1,4 @@
+import { tagPredicate } from '../../content/postgres/tags.js'
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { OperationError } from "aonida/errors"
 import { filterConditionSql } from 'aonida/database/postgres/filter-condition'
@@ -44,6 +45,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
           LEFT JOIN aonida_media.media poster ON poster.model = ${target} AND poster.id = ${posterId}
             AND poster.state = 'ready' AND poster.kind = 'image' ${posterEntry ? sql`` : sql`AND FALSE`}
           WHERE asset.id IS NOT NULL ${recordConstraint}
+            ${input.tags ? sql`AND ${tagPredicate(input.tags, id, sql`asset.id`)}` : sql``}
         `
       })
       const conditions: SQL[] = []

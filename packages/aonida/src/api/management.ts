@@ -28,7 +28,7 @@ export type ManagementText = string | Readonly<Record<string, string>>
 
 /** Supported local Management API operations, not a claim about caller authorization. */
 export const managementCapabilities = [
-  'project.read', 'project.diagnostics', 'schedulingSettings.read', 'schedulingSettings.write', 'models.list', 'models.inspect',
+  'tags', 'project.read', 'project.diagnostics', 'schedulingSettings.read', 'schedulingSettings.write', 'models.list', 'models.inspect',
   'locales.list', 'locales.get', 'locales.create', 'locales.update', 'locales.setDefault', 'locales.delete',
   'modelLocales.read', 'modelLocales.update', 'modelLocales.reset',
   'documents.list', 'documents.get', 'documents.create', 'documents.update', 'documents.publish', 'documents.unpublish',
@@ -490,6 +490,7 @@ type ManagementInputMap = {
   trashRestore: { readonly trashedAt: string; readonly expectedVersion?: number; readonly impactToken: string }
   documentDeleteLocale: { readonly expectedVersion?: number }
   mediaUpdate: ManagementMediaUpdateInput
+  tags: import('../contracts/dashboard/tags.js').TagCommand
   mediaDelete: Record<string, never>
   collectionChange: ManagementCollectionChangeInput
   redirectCreate: Omit<import("../database/types.js").RedirectRecordInput, 'origin' | 'scopeId'> & { readonly scopeKey: string }
