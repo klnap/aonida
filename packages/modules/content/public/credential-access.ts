@@ -40,7 +40,8 @@ export function bindContentCredential(content: ContentAPI, schema: Pick<Compiled
         locales: available, models: availableModels }
     },
     query: (input: Parameters<ContentAPI['query']>[0], context?: Parameters<ContentAPI['query']>[1]) => content.query(input, {
-      ...context, publishableGrants, keyScope: { models, locales }, ...(draftGrant ? { draftGrant } : {}),
+      ...context, ...(actor.kind === 'publishable' ? { publishableIdentity: actor.id } : {}),
+      publishableGrants, keyScope: { models, locales }, ...(draftGrant ? { draftGrant } : {}),
     }),
   }
 }

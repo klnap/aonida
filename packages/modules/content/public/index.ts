@@ -274,8 +274,14 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
           check()
           return response
         })
-        return await (cache ? cache.read(requestPlan, !draftGrant && !publishableGrants && !keyScope &&
-          options?.anonymous !== false, database, deadline, check, load, context.signal, context.onRepresentation) : load())
+        if (!cache) return await load()
+        const anonymous = !draftGrant && !publishableGrants && !keyScope && options?.anonymous !== false
+        // Locale restrictions are checked inside the snapshot. Never skip that check on a hit.
+        const partition = !draftGrant && context.publishableIdentity && keyScope?.locales === '*' &&
+          publishableGrants?.every(grant => grant.locales === '*')
+          ? cursorContext(['publishable', context.publishableIdentity, keyScope, publishableGrants]) : undefined
+        return await cache.read(requestPlan, anonymous || partition !== undefined, database, deadline, check, load,
+          context.signal, anonymous ? context.onRepresentation : undefined, partition)
       } catch (error) { throw asContentError(error) }
       finally { release() }
     },

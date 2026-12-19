@@ -130,7 +130,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     },
     async read(plan: Plan, eligible: boolean, database: VersionSource, deadline: number,
       check: () => void, load: () => Promise<JsonValue>, signal?: AbortSignal,
-      onRepresentation?: (identity: string) => void): Promise<JsonValue> {
+      onRepresentation?: (identity: string) => void, partition?: string): Promise<JsonValue> {
       const bypass = () => { counters.bypasses++; check(); return load() }
       if (!eligible || !database.version || closed || retryAfter > Date.now()) return bypass()
       const ids = policy.dependencies(plan)
@@ -142,9 +142,9 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
       if (!epoch) return bypass()
       const canonical = policy.identity(plan)
       const physical = 'aonida:' + policy.namespace + ':v2:' + epoch + ':' +
-        sign(identity?.namespace ?? '', fingerprintOf([representation, ids, canonical]))
+        sign(identity?.namespace ?? '', fingerprintOf([representation, ids, canonical, partition]))
       const key = physical + ':' + before
-      const validated = () => onRepresentation?.(fingerprintOf([representation, ids, canonical, before]))
+      const validated = () => partition === undefined && onRepresentation?.(fingerprintOf([representation, ids, canonical, before]))
       const flight = flights.get(key)
       if (flight) {
         counters.coalesced++

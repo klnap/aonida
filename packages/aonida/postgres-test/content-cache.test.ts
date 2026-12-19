@@ -1,3 +1,4 @@
+import { bindContentCredential } from '../../modules/content/public/credential-access.js'
 import { postgresCache, preparePostgresCache } from '../src/providers/cache/postgres.js'
 import { expect, test, vi } from 'vite-plus/test'
 import { redisCache } from '../src/providers/cache/redis.js'
@@ -441,3 +442,30 @@ test('PostgreSQL payload storage has bounded slots, expiry and atomic cross-pool
     } finally { await Promise.all([a.close(), b.close()]) }
   })
 })
+
+test('fresh publishable grants isolate principals, field changes and revocation before reuse', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const app = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache({ timeoutMs: 500 }) } })
+    try {
+      await app.api.create({ model: 'authors', data: { name: 'Author' } })
+      const query = { model: 'authors', select: { name: true } }
+      const read = (id: string, read = true, sort = false) => bindContentCredential(app.content, schema, {
+        type: 'machine', id, name: 'reader', kind: 'publishable',
+        access: { permissions: ['content:read'], models: ['authors'], locales: '*', content: [
+          { model: 'authors', operations: ['find'], locales: '*', fields: [{ path: 'name', read, sort, filter: false, search: false }] },
+        ] },
+      }, false, false).query(query)
+      const initial = await read('key:a')
+      expect(await read('key:a')).toEqual(initial)
+      expect(await read('key:b')).toEqual(initial)
+      expect(await read('key:a', true, true)).toEqual(initial)
+      await expect(read('key:a', false)).rejects.toBeDefined()
+      expect(await app.content.query(query)).toEqual(initial)
+      expect((await app.diagnostics()).cache).toMatchObject({ fills: 4, hits: 1, entries: 4 })
+    } finally { await app.close() }
+  })
+}, 30000)
