@@ -9594,6 +9594,14 @@
                   "$ref": "#/components/schemas/DocumentResponse"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "description": "Strong edit validator for a versioned working document.",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "400": {
@@ -9626,7 +9634,7 @@
       "patch": {
         "operationId": "updateDocument",
         "summary": "Update shared or localized working data.",
-        "description": "expectedVersion is required for publishing models; 409 on mismatch. Never publishes. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
+        "description": "Publishing models require expectedVersion or a matching If-Match. A stale body version alone returns 409. Never publishes. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -9657,6 +9665,15 @@
               "type": "string"
             },
             "description": "Logical document ID (singletons: use /singleton)."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Strong ETag from the matching working document GET. Requires access to read that draft. Weak tags and * do not authorize a write."
           }
         ],
         "requestBody": {
@@ -9694,6 +9711,16 @@
           },
           "409": {
             "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "description": "The supplied validator does not match the current document revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/Error413"
@@ -9773,6 +9800,14 @@
                   "$ref": "#/components/schemas/DocumentResponse"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "description": "Strong edit validator for a versioned working document.",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "400": {
@@ -9805,7 +9840,7 @@
       "put": {
         "operationId": "saveSingleton",
         "summary": "Create or update a singleton.",
-        "description": "The first write needs no version. Later writes to a publishing singleton require expectedVersion. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
+        "description": "Create without preconditions. Later writes to a publishing singleton require expectedVersion or a matching If-Match. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -9827,6 +9862,15 @@
               "type": "string"
             },
             "description": "Model ID from GET /models."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Strong ETag from the matching working document GET. Requires access to read that draft. Weak tags and * do not authorize a write."
           }
         ],
         "requestBody": {
@@ -9864,6 +9908,16 @@
           },
           "409": {
             "$ref": "#/components/responses/Error409"
+          },
+          "412": {
+            "description": "The supplied validator does not match the current document revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/Error413"

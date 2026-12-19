@@ -23,6 +23,7 @@ import { authorizeHumanPermissions, fieldPermissionId, isPermission } from 'aoni
 import { authorizeRoleFieldWrite, roleHasEveryFieldGrant } from 'aonida/internal'
 import type { RestrictedActor, HumanActor } from 'aonida/internal'
 import { effectiveModelLocales, modelLocalePolicy, publicQuerySchema } from 'aonida/internal'
+import { matchManagementOperation } from 'aonida/contracts/management'
 import { managementOpenApi } from './management-openapi.js'
 import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
 import { managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, validateManagementInput } from './management.js'
@@ -540,6 +541,11 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.use('/api/admin/management/v1/*', async (context, next) => {
     context.header('Cache-Control', 'private, no-store')
     if (!originPolicy && production) return errorResponse(context, 403, 'LOCAL_ONLY', 'This management adapter requires an explicit application origin in production.')
+    if (context.req.raw.headers.has('if-match') && !['GET', 'HEAD'].includes(context.req.method)) {
+      const operation = matchManagementOperation(context.req.method, new URL(context.req.url).pathname)?.operation.id
+      if (operation !== 'updateDocument' && operation !== 'saveSingleton')
+        return errorResponse(context, 400, 'INVALID_OPERATION', 'This operation does not support If-Match.')
+    }
     await next()
   })
 
@@ -1800,6 +1806,21 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
+  // The write grant alone does not authorize evaluating a projected working copy.
+  async function canReadRevision(request: Request, locale: string | undefined) {
+    const actor = currentActor()
+    if (!actor) return false
+    if (actor.type === 'user' && actor.superAdmin) return true
+    const url = new URL(request.url)
+    url.search = '?stage=draft'
+    if (locale) url.searchParams.set('locale', locale)
+    const read = new Request(url)
+    const decision = actor.type === 'user'
+      ? await managementPolicy.authorizeRoleManagement(read, 'GET', actor)
+      : await managementPolicy.authorizeRestricted(read, 'GET', actor)
+    return decision.allowed
+  }
+
   async function managementDocument(model: DashboardModel, id: string, locale: string | undefined, stage: 'draft' | 'published') {
     const document = await runtime.api.findById({ model: model.id, id: id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
     if (!document) return
@@ -1832,6 +1853,20 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
+  async function managementSingleton(model: DashboardModel, locale: string | undefined, stage: 'draft' | 'published') {
+    const document = await runtime.api.get({ model: model.id, stage, ...(locale ? { locale } : {}), context: dashboardContext })
+    if (!document) return
+    const actor = currentActor()
+    const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
+    const fieldPermissions = actorFieldPermissions(actor, model.id, compiledModel, runtime.schema.models)
+    const projected = fieldPermissions
+      ? projectRoleDocument(model.id, document, compiledModel.fields.filter(field => roleReadableFields(model.id, [field], fieldPermissions).includes(field.name)), fieldPermissions) as typeof document
+      : document
+    const response: ManagementDocumentResponse = { contractVersion: 1, document: projected }
+    const tag = stage === 'draft' ? documentValidator(model.id, document.id, locale, document.version, response) : undefined
+    return { response, tag, version: document.version, id: document.id }
+  }
+
   app.get('/api/admin/management/v1/models/:model/singleton', async context => {
     try {
       const model = requireModel(models, context.req.param('model'))
@@ -1839,19 +1874,15 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const params = requireSearch(context.req.url, ['locale', 'stage'])
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
-      const document = await runtime.api.get({ model: model.id, stage, ...(locale ? { locale } : {}), context: dashboardContext })
-      if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested singleton is unavailable.')
-      const actor = currentActor()
-      const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
-      const fieldPermissions = actorFieldPermissions(actor, model.id, compiledModel, runtime.schema.models)
-      const projected = fieldPermissions
-        ? projectRoleDocument(model.id, document, compiledModel.fields.filter(field => roleReadableFields(model.id, [field], fieldPermissions).includes(field.name)), fieldPermissions) as typeof document
-        : document
-      return context.json({ contractVersion: 1, document: projected } satisfies ManagementDocumentResponse)
+      const current = await managementSingleton(model, locale, stage)
+      if (!current) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested singleton is unavailable.')
+      if (current.tag) context.header('ETag', current.tag)
+      return context.json(current.response)
     } catch (error) { return handleError(context, error) }
   })
 
   app.put('/api/admin/management/v1/models/:model/singleton', async context => {
+    const condition = context.req.raw.headers.get('if-match')
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.singleton) throw new OperationError('INVALID_OPERATION', 'This model is a collection.')
@@ -1859,12 +1890,23 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const scope = body.scope
       if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
       const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
-      // The first write needs no version. Core rejects an unversioned update once a versioned singleton exists.
-      const expectedVersion = body.expectedVersion
-      const document = await runtime.api.update({ model: model.id, ...(locale ? { locale } : {}), ...(scope ? { scope } : {}),
+      if (condition !== null && !await canReadRevision(context.req.raw, locale))
+        return errorResponse(context, 403, 'FORBIDDEN', 'Conditional edits require read access to the working document.')
+      const current = condition === null ? undefined : await managementSingleton(model, locale, 'draft')
+      if (condition !== null && (!current || !matchesRevision(condition, current.tag) ||
+          (body.expectedVersion !== undefined && body.expectedVersion !== current.version))) {
+        return errorResponse(context, 412, 'CONCURRENCY_CONFLICT', 'Reload the document before editing.')
+      }
+      const expectedVersion = current?.version ?? body.expectedVersion
+      // Bind a conditional update to the exact parent read above, never to the create path.
+      const document = await runtime.api.update({ model: model.id, ...(current ? { id: current.id } : {}), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}),
         data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion === undefined ? {} : { expectedVersion }), context: dashboardContext })
       return context.json({ contractVersion: 1, result: managementMutationResult(model.id, document) } satisfies ManagementDocumentMutationResponse)
-    } catch (error) { return handleError(context, error) }
+    } catch (error) {
+      if (condition !== null && error instanceof OperationError && error.code === 'CONCURRENCY_CONFLICT')
+        return errorResponse(context, 412, error.code, 'Reload the document before editing.')
+      return handleError(context, error)
+    }
   })
 
   app.get('/api/admin/management/v1/models/:model/documents/:id/localization', async context => {
@@ -2086,6 +2128,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (scope !== undefined && scope !== 'shared' && scope !== 'localized') throw new OperationError('INVALID_OPERATION', 'scope must be "shared" or "localized".')
       if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
       const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
+      if (condition !== null && !await canReadRevision(context.req.raw, locale))
+        return errorResponse(context, 403, 'FORBIDDEN', 'Conditional edits require read access to the working document.')
       let revision = body.expectedVersion
       if (condition !== null) {
         const current = await managementDocument(model, context.req.param('id'), locale, 'draft')

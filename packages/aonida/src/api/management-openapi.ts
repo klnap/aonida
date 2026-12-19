@@ -199,6 +199,10 @@ export function managementOpenApi(): Record<string, unknown> {
       return { name, in: 'path', required: true, schema: str, ...(operation.pathParameterDescriptions?.[name] ? { description: operation.pathParameterDescriptions[name] } : name === 'model' ? { description: modelParam.description } : name === 'id' ? { description: idParam.description } : {}) }
     })
     for (const parameter of operation.query ?? []) parameters.push({ name: parameter.name, in: 'query', required: parameter.required === true, schema: parameter.schema, ...(parameter.description ? { description: parameter.description } : {}) })
+    const conditional = operation.id === 'updateDocument' || operation.id === 'saveSingleton'
+    const revision = operation.id === 'getDocument' || operation.id === 'getSingleton'
+    if (conditional) parameters.push({ name: 'If-Match', in: 'header', required: false, schema: str,
+      description: 'Strong ETag from the matching working document GET. Requires access to read that draft. Weak tags and * do not authorize a write.' })
     const upload = operation.id === 'uploadMediaFile' || operation.id === 'createMediaRendition'
     const status = String(operation.status ?? 200)
     const requestBody = operation.multipartBody
@@ -228,7 +232,11 @@ export function managementOpenApi(): Record<string, unknown> {
         ...(parameters.length ? { parameters } : {}),
         ...(requestBody ? { requestBody } : {}),
         responses: {
-          [status]: { description: 'Success.', content },
+          [status]: { description: 'Success.', content, ...(revision ? { headers: {
+            ETag: { description: 'Strong edit validator for a versioned working document.', schema: str },
+          } } : {}) },
+          ...(conditional ? { 412: { description: 'The supplied validator does not match the current document revision.',
+            content: { 'application/json': { schema: ref('Error') } } } } : {}),
           ...(operation.id === 'downloadMediaFile' ? { 206: { description: 'Partial content for a Range request.', content }, 416: { description: 'Range not satisfiable.' } } : {}),
           ...Object.fromEntries(Object.keys(errorStatuses).filter(code => mutates || !['413', '415'].includes(code)).map(code => [code, { $ref: `#/components/responses/Error${code}` }])),
         },

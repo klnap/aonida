@@ -1,6 +1,18 @@
 # Feature Completion Ledger
 
-## Stage 15.4.8 · Cache qualification held
+## Stage 15.4 · Engineering closure
+
+**GO for Stage 15.5 development within the versioned editing scope.** This supersedes the development hold below. F8 remains failed. Deployment and public release remain NO-GO.
+
+15.4.7.1 was partial against C19 and C24. Existing authorization partitions and bypass rules remain unchanged. [Conditional edits](aonida/caching.md) now cover revisioned singleton PUT alongside collection PATCH. Both enforce draft read access and locked revision checks. PostgreSQL regressions cover competing edits, stale creation, write-only credentials and unsupported revision evidence. Require authoritative revisions for collaborative edits. Plain saves, publication and media have no such HTTP validator. No universal authorization assurance is claimed.
+
+Bounded follow-up to [F8](architecture/cache-audit/f8.md) using the C fixture, control c7e04bd and integrated runtime e12d417 in ABBA order, one process, pool two, three rounds of 40. Reversing provider order moved candidate Valkey RSS from 213.4 to 201.9 MiB and disabled RSS from 201.6 to 212.3 MiB. Valkey still missed 538/s at 471 and 460/s. Controls fell from 625 to 476/s. Hits still required one database call. Order affects RSS and the throughput cause remains unresolved.
+
+With triggers on/off/off/on, candidate hot writes reached 469/447/526/436 and 473/495/531/523 per second. Bulk reached 312/454/463/402 and 475/390/377/431. Controls also varied. No consistent trigger penalty or actionable runtime defect isolated. Keep every frozen result, including the three-request development revisit failure and two-request built Dashboard success. Private follow-up evidence lives in `~/aonida154closure`.
+
+Before deployment, resolve the failed and inconclusive gates on controlled hardware, measure sustained memory and production topology, and close outstanding recovery, browser identity and [external security obligations](architecture/outstanding-qualification.md). Framework coverage remains in 15.8.
+
+## Stage 15.4.8 · Cache qualification held (original decision)
 
 [Consolidated evidence and C01–C32](architecture/cache-audit/f8.md). Implementation through 15.4.7 remains integrated. The L1 barrier, logical restore and scoped conditional checks passed. Repeated performance breaches and incomplete operational and security scope keep F8 open. No clearance for Stage 15.5, release or production.
 

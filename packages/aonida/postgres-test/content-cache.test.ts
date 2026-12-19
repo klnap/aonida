@@ -199,12 +199,15 @@ test('singleton shared changes invalidate both locales and preserve reference or
       const a = await app.api.create({ model: 'authors', data: { name: 'A' } })
       const b = await app.api.create({ model: 'authors', data: { name: 'B' } })
       const page = await app.api.update({ model, locale: 'en', data: { title: 'Home', brand: 'Old', editors: [a.id, b.id] } })
-      await app.api.createLocale({ model, id: page.id, locale: 'pl', expectedVersion: 1, data: { title: 'Start' } })
+      await app.api.createLocale({ model, id: page.id, locale: 'pl', data: { title: 'Start' } })
       for (const locale of ['pl', 'en', 'pl', 'en']) expect(await read(locale)).toMatchObject({
         title: locale === 'pl' ? 'Start' : 'Home', brand: 'Old', editors: [{ name: 'A' }, { name: 'B' }],
       })
       expect((await app.diagnostics()).cache).toMatchObject({ hits: 2, fills: 2 })
-      await app.api.update({ model, id: page.id, scope: 'shared', expectedVersion: 2, data: { brand: 'New', editors: [b.id, a.id] } })
+      const edit = { model, id: page.id, scope: 'shared' as const, data: { brand: 'New', editors: [b.id, a.id] } }
+      await expect(app.api.update({ ...edit, expectedVersion: 2 })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      expect(await read('en')).toMatchObject({ brand: 'Old' })
+      await app.api.update(edit)
       for (const locale of ['pl', 'en']) expect(await read(locale)).toMatchObject({
         title: locale === 'pl' ? 'Start' : 'Home', brand: 'New', editors: [{ name: 'B' }, { name: 'A' }],
       })
