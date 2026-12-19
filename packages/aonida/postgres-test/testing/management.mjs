@@ -128,6 +128,7 @@ export async function scenario(
               ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             }),
           )
+          if (status === 'raw') return response
           const data = await response.json()
           expect(response.status, path + ' ' + JSON.stringify(data.error ?? {})).toBe(status)
           if (status >= 400) expect(data.error.code).toBeTruthy()
