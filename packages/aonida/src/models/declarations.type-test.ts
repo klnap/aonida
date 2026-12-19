@@ -9,6 +9,7 @@ import { z } from 'zod'
 
 const article = defineModel({
   name: 'article',
+  lifecycle: { actions: { create: false, delete: false, duplicate: true, update: true } },
   fields: {
     title: text({ required: true }),
     rank: integer({ min: 0 }),
@@ -17,8 +18,14 @@ const article = defineModel({
   },
 })
 const name: 'article' = article.name
-const models: readonly Model[] = [article, defineModel({ name: 'homepage', single: true, fields: { title: text() } })]
+const models: readonly Model[] = [article, defineModel({ name: 'homepage', single: true, lifecycle: { actions: { unpublish: false } }, fields: { title: text() } })]
 void [name, models]
+// @ts-expect-error lifecycle actions are static booleans
+defineModel({ name: 'badAction', fields: { title: text() }, lifecycle: { actions: { delete: () => false } } })
+// @ts-expect-error singleton actions do not coerce strings
+defineModel({ name: 'badSingle', single: true, fields: { title: text() }, lifecycle: { actions: { create: 'false' } } })
+// @ts-expect-error read is an access control concern
+defineModel({ name: 'badRead', fields: { title: text() }, lifecycle: { actions: { read: true } } })
 // @ts-expect-error unknown option
 text({ required: true, requred: true })
 // @ts-expect-error incompatible numeric option
