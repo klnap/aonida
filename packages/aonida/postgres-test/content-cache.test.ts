@@ -1,3 +1,4 @@
+import { postgresCache, preparePostgresCache } from '../src/providers/cache/postgres.js'
 import { expect, test, vi } from 'vite-plus/test'
 import { redisCache } from '../src/providers/cache/redis.js'
 import { memoryCache } from '../src/providers/cache/memory.js'
@@ -418,3 +419,25 @@ test('ID batches separate locales, publication, nested selections and preview gr
     } finally { await app.close() }
   })
 }, 30000)
+
+test('PostgreSQL payload storage has bounded slots, expiry and atomic cross-pool replacement', async () => {
+  await withDatabase(async (url, sql) => {
+    await preparePostgresCache(url)
+    const provider = postgresCache({ url, namespace: 'test', secret: crypto.randomUUID(), maxEntries: 1, timeoutMs: 500 })
+    const a = provider.open()
+    const b = provider.open()
+    try {
+      expect(await a.replace!('one', undefined, 'initial', 60000)).toBe(true)
+      expect(await b.get('one', 2)).toBeUndefined()
+      expect(await b.get('two', 100)).toBeUndefined()
+      expect(await b.replace!('two', undefined, 'other', 60000)).toBe(false)
+      const outcomes = await Promise.all([a.replace!('one', 'initial', 'a', 60000), b.replace!('one', 'initial', 'b', 60000)])
+      expect(outcomes.filter(Boolean)).toHaveLength(1)
+      expect(await b.get('one', 100)).toBe(outcomes[0] ? 'a' : 'b')
+      await sql`UPDATE aonida_cache.results SET expires = now()`
+      expect(await a.get('one', 100)).toBeUndefined()
+      expect(await b.replace!('two', undefined, 'other', 60000)).toBe(true)
+      expect(await sql`SELECT slot FROM aonida_cache.results`).toHaveLength(1)
+    } finally { await Promise.all([a.close(), b.close()]) }
+  })
+})

@@ -62,3 +62,11 @@ Custom `ContentCacheProvider` factories open a `ContentCacheStore` per App. Impl
 Under authorized Management diagnostics (`GET /api/admin/management/v1/diagnostics`), look for the `content-cache` capability in `components.checks` when configured. Its status is `unknown` because reporting process totals does not probe provider health. Per-process totals include hits, misses, bypasses, coalescing, observed generation changes, validations, fills, corrupt and oversized entries, provider errors and cumulative validation, lookup and population milliseconds. Population includes the second validation. Memory reports bytes, entries and capacity evictions. Check version bypasses for missing setup or slow validation. Compare PostgreSQL statements separately. These counters contain no filters, keys or values.
 
 Keep downstream caches independent. Continue using the existing public change events and webhook contracts for external invalidation.
+
+## PostgreSQL result storage
+
+For an optional bounded PostgreSQL store, run `await preparePostgresCache(url)` from `aonida` with the maintenance role on the payload database. Grant the runtime role schema usage and SELECT, INSERT, UPDATE and DELETE on `aonida_cache.results`. Configure `providers.cache` with `postgresCache({ url, namespace, secret, maxEntries: 4096 })`. Keep capacity consistent within a namespace. Use a dedicated namespace and independent secret as for Redis. This disposable unlogged table can be lost on restart or failover. The primary Content database remains the version authority.
+
+Each key maps to one slot. A collision with another live entry skips the fill. The default is 4096 slots per namespace, maximum 100000. Expired slots can be reused immediately. Each open store sweeps up to 128 expired entries every 30 seconds. Remove abandoned namespaces during maintenance after draining clients.
+
+All three providers accept `minUses` (1–16, default 1). Higher values delay population until repeated misses for a key. The coordinator remembers up to 1024 candidates and limits concurrent distinct fills to 256 per App.

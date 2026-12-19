@@ -1,6 +1,7 @@
 export * from './framework.js'
 export { redisCache } from './providers/cache/redis.js'
 export { memoryCache } from './providers/cache/memory.js'
+export { postgresCache, preparePostgresCache } from './providers/cache/postgres.js'
 export type { ContentCacheOptions, ContentCacheProvider, ContentCacheStore, ContentCacheStats } from '../../modules/content/public/cache.js'
 export * from './api/index.js'
 export { sanityStorage } from '@aonida/storage-sanity'
