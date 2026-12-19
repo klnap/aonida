@@ -111,6 +111,19 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     accessControl: postgresAccessControl(db),
     importExportArtifacts: postgresImportExportArtifacts(db, terminalExecution),
     documents,
+    async readDocumentSnapshot(read) {
+      // Preserve an ambient unit of work, including any uncommitted changes.
+      if (orm.em.isInTransaction()) return read(documents)
+      try {
+        return await db.transaction(tx => {
+          const executor = observeQueries(tx, options.onQuery)
+          return read(makeOperations(executor, models, operation => operation(executor)))
+        }, { isolationLevel: 'repeatable read', readOnly: true })
+      } catch (error) {
+        if (error instanceof Error && !('code' in error)) throw error
+        throw databaseError(error, 'find documents')
+      }
+    },
     hierarchy,
     ordering,
     redirects,
