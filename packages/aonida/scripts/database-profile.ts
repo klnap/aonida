@@ -27,6 +27,9 @@ const fanout = setting('LINKS', 10, 100)
 const emit = (event: string, data: unknown) => console.log(JSON.stringify({ event, data }))
 // The large fixture models physical payloads, not operation logs or API write throughput.
 const storageOnly = process.env.PROFILE === 'storage'
+const publicProfile = process.env.PROFILE === 'cache'
+const exposure = publicProfile ? { content: { public: true } } : {}
+const searchable = publicProfile ? { content: { public: true, filter: ['equals' as const], sort: true } } : {}
 const models = [
   ...(process.env.PROFILE === 'links' ? [{
     id: 'profile_orders', localization: 'none' as const,
@@ -34,26 +37,26 @@ const models = [
       { name: 'participants', type: 'relationship' as const, relationTo: 'profile_people', hasMany: true }],
   }] : []),
   {
-    id: 'profile_people',
+    id: 'profile_people', ...exposure,
     localization: 'none' as const,
-    fields: [{ name: 'name', type: 'text' as const }],
+    fields: [{ name: 'name', type: 'text' as const, ...exposure }],
   },
   {
-    id: 'profile_posts',
+    id: 'profile_posts', ...exposure,
     localization: 'field' as const,
     lifecycle: { drafts: true, revisions: true },
     fields: [
-      { name: 'title', type: 'text' as const, localized: true },
-      { name: 'body', type: 'text' as const, localized: true },
-      { name: 'slug', type: 'text' as const, localized: false },
+      { name: 'title', type: 'text' as const, ...searchable, localized: true },
+      { name: 'body', type: 'text' as const, ...searchable, localized: true },
+      { name: 'slug', type: 'text' as const, ...searchable, localized: false },
       {
-        name: 'author',
+        name: 'author', ...exposure,
         type: 'relationship' as const,
         relationTo: 'profile_people',
         localized: false,
       },
       {
-        name: 'credits',
+        name: 'credits', ...exposure,
         type: 'relationship' as const,
         relationTo: 'profile_people',
         hasMany: true,
@@ -513,6 +516,34 @@ await withDatabase(async (url, sql) => {
         sum(pg_column_size(snapshot)) AS payload_bytes FROM profile_posts_revisions GROUP BY status`)
       await measure('scale-' + upper)
       if (storageOnly) continue
+      if (publicProfile) {
+        if (upper < size) continue
+        const base = { model, locale, select: { title: true, slug: true } }
+        const list = { ...base, pagination: { mode: 'page' as const, limit: 25, page: 1, includeTotal: true } }
+        const point = { ...base, operation: 'findById' as const, id: post.id }
+        const cases = {
+          point, list, count: { model, locale, operation: 'count' as const },
+          deep: { ...list, pagination: { ...list.pagination, page: Math.floor(size / 50) } },
+          filter: { ...base, where: { or: [{ title: { equals: 'Profile' } }, { title: { equals: 'Other' } }] } },
+          shared: { ...base, where: { slug: { equals: 'control' } } },
+          links: { ...point, select: { title: true, author: { name: true }, credits: { name: true } } },
+        }
+        const iterations = setting('SAMPLES', 20, 200)
+        for (const [label, input] of Object.entries(cases)) {
+          const start = performance.now()
+          const expected = await app.content.query(input)
+          emit(label + '-first', { ms: performance.now() - start, bytes: Buffer.byteLength(JSON.stringify(expected)) })
+          await observe(label, iterations, async () => assert.deepEqual(await app.content.query(input), expected))
+        }
+        await observe('distinct', iterations, i => app.content.query({ ...point, id: idFor((i + 1) * 5) }))
+        await times('hot', iterations, () => app.content.query(list), concurrency)
+        await observe('mixed', iterations, async i => {
+          if (i % 5 === 0) await app.api.update({ ...key, expectedVersion: await version(), data: { body: 'Mixed ' + i } })
+          await app.content.query(i % 2 ? list : point)
+        })
+        emit('memory', process.memoryUsage())
+        return
+      }
       if (process.env.PROFILE === 'queries') {
         if (upper < size) continue
         const entry = schema.models.find(item => item.model.id === model)!
