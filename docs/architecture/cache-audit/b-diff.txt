@@ -1,0 +1,126 @@
+import { Client } from 'pg'
+import { writeFileSync } from 'node:fs'
+
+test('B differential',async()=>{
+  await withDatabase(async(url,sql)=>{
+    await install(url)
+    const plan=await diffSchema({url,schema:physical})
+    await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+    await provisionCache(url,schema)
+    const plain=await createAppServices({models,database:postgres({url})})
+    const report=[]
+    try {
+      const model='authors'
+      const a=await plain.api.create({model,data:{name:'First'}})
+      const b=await plain.api.create({model,data:{name:'Last'}})
+      const page=await plain.api.update({model:'landing',locale:'en',data:{title:'Home',brand:'Common',editors:[a.id,b.id]}})
+      await plain.api.createLocale({model:'landing',id:page.id,locale:'pl',expectedVersion:1,data:{title:'Start'}})
+      const doc=await plain.api.create({model:'briefs',locale:'en',data:{title:'Public',privateNote:'restricted',author:a.id}})
+      await plain.api.publish({model:'briefs',locale:'en',id:doc.id,expectedVersion:1})
+      const filter={model:'briefs',locale:'en',where:{author:{name:{equals:'Match'}}}}
+      const requests=[
+        {model},{model,sort:'-name',pagination:{mode:'page',page:2,limit:1,includeTotal:true}},
+        {model,operation:'findOne',where:{id:{equals:b.id}}},
+        {model,operation:'findById',id:a.id,select:{name:true}},
+        {model,operation:'count'},{model,select:{id:true}},
+        ...['en','pl',undefined].map(locale=>({model:'landing',locale,operation:'single',select:{title:true,brand:true,editors:{name:true}}})),
+        {model:'briefs',locale:'en',select:{title:true,author:{name:true}}},
+        {...filter,operation:'count'},{...filter,select:{title:true},pagination:{mode:'page',limit:1,page:1,includeTotal:true}}
+      ]
+      for(const mode of ['memory','redis','valkey']){
+        const provider=mode==='memory'?memoryCache():redisCache({url:mode==='redis'?process.env.AONIDA_CACHE_REDIS_URL:process.env.B_VALKEY,namespace:crypto.randomUUID(),secret:crypto.randomUUID(),timeoutMs:500})
+        const cached=await createAppServices({models,database:postgres({url}),providers:{cache:provider}})
+        try{
+          const read=q=>cached.content.query(q)
+          for(const q of requests){
+            const expected=await plain.content.query(q)
+            expect(await read(q)).toStrictEqual(expected)
+            expect(await read(q)).toStrictEqual(expected)
+          }
+          const stats=(await cached.diagnostics()).cache
+          expect(stats.hits).toBeGreaterThanOrEqual(requests.length)
+          report.push({mode,stats})
+          for(const [q,code] of [[{model:'briefs',draft:true},'DRAFT_UNAUTHORIZED'],[{model:'landing',operation:'single',locale:'zz'},'INVALID_LOCALE'],[{model:'briefs',sort:'author.name'},'INVALID_SORT']]){
+            for(const service of [plain,cached])await expect(service.content.query(q)).rejects.toMatchObject({code})
+          }
+          expect(await read(requests[10])).toBe(0)
+          await plain.api.update({model,id:a.id,data:{name:'Match'}})
+          writeFileSync(process.env.D+'/compare.json', JSON.stringify({plain:await plain.content.query(requests[10]),cached:await read(requests[10]),list:await plain.content.query(requests[11]),expanded:await plain.content.query(requests[9]),stats:(await cached.diagnostics()).cache}))
+          expect(await read(requests[10])).toBe(1)
+          expect(await read(requests[11])).toMatchObject({items:[{title:'Public'}],pageInfo:{total:1}})
+          await plain.api.update({model,id:a.id,data:{name:'First'}})
+          expect(await read(requests[10])).toBe(0)
+        }finally{await cached.close()}
+      }
+      writeFileSync(process.env.D+'/diff.json',JSON.stringify(report))
+    }finally{await plain.close()}
+  })
+},45000)
+
+test('B public snapshot',async()=>{
+  await withDatabase(async(url,sql)=>{
+    await install(url)
+    const plan=await diffSchema({url,schema:physical})
+    await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+    await provisionCache(url,schema)
+    for(const enabled of [false,true]){
+      await sql`DELETE FROM authors`
+      await sql`INSERT INTO authors(id,name) VALUES ('one','First'),('two','Last')`
+      const app=await createAppServices({models,database:postgres({url}),...(enabled?{providers:{cache:memoryCache()}}:{})})
+      const original=Client.prototype.query
+      let entered=false
+      const spy=vi.spyOn(Client.prototype,'query').mockImplementation(function(...args){
+        const text=typeof args[0]==='string'?args[0]:args[0].text
+        if(!entered&&text.trim().startsWith('WITH page_rows')){
+          entered=true
+          return sql`UPDATE authors SET name='Ahead' WHERE id='two'`.then(()=>Reflect.apply(original,this,args))
+        }
+        return Reflect.apply(original,this,args)
+      })
+      try{
+        const read=()=>app.content.query({model:'authors',sort:'name',select:{name:true}})
+        const first=await read()
+        expect(entered).toBe(true)
+        expect(first.items.map(r=>r.name)).toEqual(['First','Last'])
+        if(enabled)expect((await app.diagnostics()).cache.fills).toBe(0)
+        const fresh=await read()
+        expect(fresh.items.map(r=>r.name)).toEqual(['Ahead','First'])
+        expect(await read()).toEqual(fresh)
+      }finally{spy.mockRestore();await app.close()}
+    }
+  })
+},30000)
+
+test('B public snapshot across composite results and memo lifetime',async()=>{
+  await withDatabase(async(url,sql)=>{
+    await install(url)
+    const plan=await diffSchema({url,schema:physical})
+    await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+    await provisionCache(url,schema)
+    const app=await createAppServices({models,database:postgres({url}),providers:{cache:memoryCache()}})
+    const model='authors'
+    const list={model,select:{name:true}}
+    const query=()=>app.content.query({queries:{list,duplicate:list,other:{model,select:{id:true}}}})
+    const original=Client.prototype.query
+    let pages=0
+    const spy=vi.spyOn(Client.prototype,'query').mockImplementation(function(...args){
+      const text=typeof args[0]==='string'?args[0]:args[0].text
+      if(text.trim().startsWith('WITH page_rows')&&++pages===2){
+        return sql`INSERT INTO authors(id,name) VALUES ('two','New')`.then(()=>Reflect.apply(original,this,args))
+      }
+      return Reflect.apply(original,this,args)
+    })
+    try{
+      const before=await query()
+      expect(pages).toBe(2)
+      expect(before.list).toEqual(before.duplicate)
+      expect(before.list.items).toHaveLength(0)
+      expect(before.other.items).toHaveLength(0)
+      const after=await query()
+      expect(after.list.items).toEqual([{name:'New'}])
+      expect(after.other.items).toHaveLength(1)
+      expect(pages).toBe(4)
+      expect((await app.diagnostics()).cache).toMatchObject({bypasses:2,validations:0})
+    }finally{spy.mockRestore();await app.close()}
+  })
+},30000)

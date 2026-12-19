@@ -1,0 +1,118 @@
+test('B transaction rollback, savepoint and multi-model triggers remain atomic', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const app = await createAppServices({ models, database: postgres({ url }) })
+    try {
+      const versions = () => app.database!.content!.version!(['authors','writers','briefs'])
+      const initial = await versions()
+      const triggerInventory = await sql`SELECT c.relname,t.tgtype, p.proname, t.tgenabled FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid WHERE t.tgname='aonida_cache_version' ORDER BY c.relname`
+      expect(triggerInventory.length).toBeGreaterThan(3)
+      expect(triggerInventory.every(t => Number(t.tgtype) === 60)).toBe(true)
+      expect(triggerInventory.every(t => t.proname === 'advance' && t.tgenabled === 'O')).toBe(true)
+
+      await expect(sql.begin(async tx => {
+        await tx`INSERT INTO authors(id,name) VALUES ('rollback-a','Rollback')`
+        await tx`INSERT INTO writers(id,name) VALUES ('rollback-w','Rollback')`
+        expect(await versions()).toEqual(initial)
+        throw Error('abort multi-model')
+      })).rejects.toThrow('abort multi-model')
+      expect(await versions()).toEqual(initial)
+
+      await sql.begin(async tx => {
+        await tx`SAVEPOINT btx_inner`
+        await tx`INSERT INTO authors(id,name) VALUES ('savepoint-a','Inner')`
+        await tx`ROLLBACK TO SAVEPOINT btx_inner`
+        await tx`INSERT INTO writers(id,name) VALUES ('savepoint-w','Outer')`
+      })
+      expect(await sql`SELECT id FROM authors WHERE id='savepoint-a'`).toHaveLength(0)
+      expect(await sql`SELECT id FROM writers WHERE id='savepoint-w'`).toHaveLength(1)
+      expect(await versions()).not.toEqual(initial)
+
+      const committed = await versions()
+      await sql`INSERT INTO authors(id,name) VALUES ('raw-a','Raw')`
+      expect(await versions()).not.toEqual(committed)
+      const preTruncate=await versions()
+      await sql`TRUNCATE authors CASCADE`
+      expect(await versions()).not.toEqual(preTruncate)
+      expect(await sql`SELECT id FROM authors`).toHaveLength(0)
+    } finally { await app.close() }
+  })
+}, 30000)
+
+import { Client } from 'pg'
+test('B opposite orders collide only on version resources',async()=>{
+  await withDatabase(async(url,sql)=>{
+    await install(url)
+    const plan=await diffSchema({url,schema:physical})
+    await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+    await provisionCache(url,schema)
+    const x=new Client({connectionString:url}),y=new Client({connectionString:url})
+    await Promise.all([x.connect(),y.connect()])
+    try{
+      for(const client of [x,y])await client.query("SET statement_timeout='5s'")
+      const begin=async client=>{
+        await client.query('BEGIN')
+        return (await client.query('SELECT mod(pg_current_xact_id()::text::bigint,32) AS slot')).rows[0].slot
+      }
+      const slot=await begin(x)
+      for(let i=0;;i++){
+        if(await begin(y)===slot)break
+        await y.query('ROLLBACK')
+        if(i>128)throw Error('slot collision unavailable')
+      }
+      await x.query("INSERT INTO authors(id,name) VALUES ('a1','X')")
+      await y.query("INSERT INTO writers(id,name) VALUES ('w1','Y')")
+      const results=await Promise.allSettled([
+        x.query("INSERT INTO writers(id,name) VALUES ('w2','X')"),
+        y.query("INSERT INTO authors(id,name) VALUES ('a2','Y')")])
+      const errors=results.filter(r=>r.status==='rejected').map(r=>r.reason)
+      console.log('opposite',slot,errors.map(e=>[e.code,e.where]))
+      expect(errors.map(e=>e.code)).toEqual(['40P01'])
+      expect(errors[0].where).toContain('advance')
+      await Promise.all([x.query('COMMIT'),y.query('COMMIT')])
+      expect(await sql`SELECT name FROM writers`).toEqual(await sql`SELECT name FROM authors`)
+      expect(await sql`SELECT name FROM authors`).toHaveLength(1)
+      await sql`UPDATE authors SET name='Recovered'`
+      expect(await sql`SELECT name FROM authors`).toEqual([{name:'Recovered'}])
+    } finally {await Promise.all([x.end(),y.end()])}
+  })
+},30000)
+
+test('B rollback of publication, reference order and shared fields',async()=>{
+  await withDatabase(async(url,sql)=>{
+    await install(url)
+    const plan=await diffSchema({url,schema:physical})
+    await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+    await provisionCache(url,schema)
+    const app=await createAppServices({models,database:postgres({url}),providers:{cache:memoryCache()}})
+    const peer=await createAppServices({models,database:postgres({url}),providers:{cache:memoryCache()}})
+    try{
+      const a=await app.api.create({model:'authors',data:{name:'First'}})
+      const b=await app.api.create({model:'authors',data:{name:'Second'}})
+      const landing={model:'landing',locale:'en'}
+      const brief={model:'briefs',locale:'en'}
+      const page=await app.api.update({...landing,data:{title:'Home',brand:'Old',editors:[a.id,b.id]}})
+      const row=await app.api.create({...brief,data:{title:'Draft',author:b.id}})
+      const version=()=>peer.database.content.version(['briefs','authors','landing'])
+      const view=async service=>[await service.content.query(brief),await service.content.query({...landing,operation:'single',select:{brand:true,editors:{name:true}}})]
+      const before=await version()
+      expect(before).toBeTruthy()
+      const stable=await view(peer)
+      expect(stable).toMatchObject([{items:[]},{brand:'Old',editors:[{name:'First'},{name:'Second'}]}])
+      await expect(app.api.transaction(async tx=>{
+        await tx.publish({...brief,id:row.id,expectedVersion:1})
+        await tx.update({model:'landing',id:page.id,scope:'shared',expectedVersion:1,data:{brand:'New',editors:[b.id,a.id]}})
+        expect(await app.database.content.version(['briefs'])).toBeUndefined()
+        expect(await version()).toEqual(before)
+        expect(await view(peer)).toEqual(stable)
+        throw Error('abort publication')
+      })).rejects.toThrow('abort publication')
+      expect(await version()).toEqual(before)
+      expect(await view(peer)).toEqual(stable)
+      expect(await view(app)).toEqual(stable)
+    }finally{await peer.close();await app.close()}
+  })
+},30000)

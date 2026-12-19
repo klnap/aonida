@@ -1,0 +1,113 @@
+import {createServer,connect} from 'node:net'
+import {once} from 'node:events'
+import {setTimeout as delay} from 'node:timers/promises'
+import {writeFileSync} from 'node:fs'
+
+test('B real socket failures',async()=>{
+  const results=[]
+  await withDatabase(async(url,sql)=>{
+    await install(url)
+    const plan=await diffSchema({url,schema:physical})
+    await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+    await provisionCache(url,schema)
+    await sql`INSERT INTO authors(id,name) VALUES ('one','Old')`
+    for(const mode of ['redis','valkey','postgres']){
+      const endpoint=new URL(mode==='postgres'?url:mode==='redis'?process.env.AONIDA_CACHE_REDIS_URL:process.env.B_VALKEY)
+      expect(endpoint.hostname).toBe('127.0.0.1')
+      const port=Number(endpoint.port)
+      let down=false
+      const sockets=new Set()
+      const server=createServer(socket=>{
+        if(down){socket.destroy();return}
+        const upstream=connect(port,'127.0.0.1')
+        for(const s of [socket,upstream]){
+          sockets.add(s)
+          s.on('error',()=>s.destroy())
+          s.on('close',()=>sockets.delete(s))
+        }
+        upstream.pipe(socket).pipe(upstream)
+      })
+      server.listen(0,'127.0.0.1')
+      await once(server,'listening')
+      endpoint.port=String(server.address().port)
+      const cache=mode==='postgres'?memoryCache({maxEntries:4}):redisCache({url:endpoint.href,namespace:crypto.randomUUID(),secret:crypto.randomUUID(),timeoutMs:500})
+      const app=await createAppServices({models,database:postgres({url:mode==='postgres'?endpoint.href:url,maxConnections:2}),providers:{cache}})
+      try{
+        const read=()=>app.content.query({model:'authors',select:{name:true}})
+        await read();await read()
+        expect((await app.diagnostics()).cache.hits).toBe(1)
+        expect(sockets.size).toBeGreaterThan(0)
+        down=true
+        for(const s of sockets)s.destroy()
+        await sql`UPDATE authors SET name=${mode}`
+        if(mode==='postgres'){
+          await expect(read()).rejects.toBeDefined()
+        }else{
+          const values=await Promise.all(Array.from({length:6},read))
+          for(const value of values)expect(value).toMatchObject({items:[{name:mode}]})
+          expect((await app.diagnostics()).cache.providerErrors).toBeGreaterThan(0)
+        }
+        down=false
+        await delay(1100) // cross the controller's one-second backoff
+        for(let i=0;i<2;i++)expect(await read()).toMatchObject({items:[{name:mode}]})
+        const stats=(await app.diagnostics()).cache
+        expect(stats.pending).toBe(0)
+        expect(stats.hits).toBeGreaterThan(1)
+        if(mode==='postgres'){
+          for(let i=0;i<40;i++)await app.content.query({model:'authors',pagination:{mode:'page',page:i+1,limit:1}})
+          const usage=(await app.diagnostics()).cache
+          expect(usage.entries).toBe(4)
+          expect(usage.evictions).toBeGreaterThanOrEqual(36)
+          results.push({mode,stats,usage})
+        }else results.push({mode,stats})
+      }finally{
+        await app.close()
+        server.close()
+        for(const s of sockets)s.destroy()
+      }
+    }
+  })
+  writeFileSync(process.env.D+'/failure.json',JSON.stringify(results))
+},45000)
+
+test('B bounded provider work and flight isolation',async()=>{
+  await withDatabase(async(url,sql)=>{
+    await install(url)
+    const plan=await diffSchema({url,schema:physical})
+    await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+    await provisionCache(url,schema)
+    const provider=memoryCache({timeoutMs:500})
+    const release=Promise.withResolvers(),entered=Promise.withResolvers()
+    let lookups=0
+    const app=await createAppServices({models,database:postgres({url,maxConnections:3}),providers:{cache:{
+      ...provider,open(){
+        const store=provider.open()
+        return {...store,async get(k,n){
+          if(++lookups===8)entered.resolve()
+          await release.promise
+          return store.get(k,n)
+        }}
+      }
+    }}})
+    try{
+      const model='authors'
+      await app.api.create({model,data:{name:'First'}})
+      const read=page=>app.content.query({model,pagination:{mode:'page',page,limit:1}})
+      const work=Promise.all(Array.from({length:8},(_,i)=>read(i+1)))
+      await Promise.race([entered.promise,work.then(()=>{throw Error('missing barrier')})])
+      expect((await app.diagnostics()).cache.pending).toBe(8)
+      await expect(read(9)).rejects.toMatchObject({code:"QUERY_LIMIT"})
+      expect(lookups).toBe(8)
+      const responses=await work
+      await delay(1100) // cross backoff while underlying requests are still held
+      expect((await read(10)).items).toHaveLength(0)
+      expect(lookups).toBe(8)
+      expect(responses[0].items).toHaveLength(1)
+      for(const row of responses.slice(1))expect(row.items).toHaveLength(0)
+      expect((await app.diagnostics()).cache).toMatchObject({pending:8,coalesced:0,versionBypasses:1})
+      release.resolve()
+      await new Promise(resolve=>setImmediate(resolve))
+      expect((await app.diagnostics()).cache.pending).toBe(0)
+    }finally{release.resolve();await app.close()}
+  })
+},30000)
