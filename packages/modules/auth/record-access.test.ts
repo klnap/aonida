@@ -55,7 +55,7 @@ describe('native record access', () => {
     let data: Record<string, unknown> = { owner: 'alice', status: 'draft' }
     const stored = () => ({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' })
     const operations = {
-      async lockDocument() {},
+      async lockDocument() {}, async lockLifecycleDocument() { return 1 }, async advanceLifecycleVersion() { return 2 },
       async getDocument() { return stored() },
       async getLifecycleSnapshots(input: { ids: readonly string[] }) { return [{ id: input.ids[0]!, working: { data, createdAt: '', updatedAt: '' }, locales: [] }] },
       async updateDocument(input: { data: Record<string, unknown> }) { data = { ...data, ...input.data }; return stored() },
@@ -65,15 +65,15 @@ describe('native record access', () => {
     const connection = { ...operations, localization, integrity: { lock: async () => {}, lockModelReferences: async () => {}, replaceReferences: async () => {} } }
     const database = { documents: connection, localization, transaction: async (run: (connection: typeof operations) => Promise<unknown>) => run(connection) } as unknown as DatabaseAdapter
     const api = createLocalAPI(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
-    const denied = await api.update({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { owner: 'bob' }, context }).catch(error => error)
+    const denied = await api.update({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { owner: 'bob' }, context }).catch(error => error)
     expect(denied).toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect(data.owner).toBe('alice')
-    await api.update({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { status: 'review' }, context })
+    await api.update({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { status: 'review' }, context })
     expect(data).toEqual({ owner: 'alice', status: 'review' })
     const deleteDeniedSchema = { version: 1, models: [{ ...model, access: { ...model.access, delete: false } }] } as CompiledSchema
     expect(deleteDeniedSchema.models[0]!.access?.delete).toBe(false)
     const deleteApi = createLocalAPI(deleteDeniedSchema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
-    await expect(deleteApi.delete({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(deleteApi.delete({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect(data).toEqual({ owner: 'alice', status: 'review' })
 
     const trashedAt = '2025-01-02T00:00:00.000Z'
@@ -86,7 +86,7 @@ describe('native record access', () => {
     } }
     const restoreDatabase = { documents: restoreConnection, transaction: async (run: (connection: typeof restoreConnection) => Promise<unknown>) => run(restoreConnection) } as unknown as DatabaseAdapter
     const restoreApi = createLocalAPI({ version: 1, models: [restoreModel] }, [], restoreDatabase, undefined, undefined, fields(), undefined, {} as EmailService).api
-    await expect(restoreApi.restoreTrash({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', trashedAt, context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(restoreApi.restoreTrash({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', trashedAt, context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
   })
 
   it('passes record conditions to the database before pagination and count', async () => {
@@ -184,7 +184,7 @@ describe('native record access', () => {
     let data: Record<string, unknown> = { owner: 'alice', status: 'draft', assignee: null }
     const record = () => ({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' })
     const connection = {
-      async lockDocument() {}, async getDocument() { return record() },
+      async lockDocument() {}, async lockLifecycleDocument() { return 1 }, async advanceLifecycleVersion() { return 2 }, async getDocument() { return record() },
       async updateDocument(input: { data: Record<string, unknown> }) { data = { ...data, ...input.data }; return record() },
       async findDocuments() { return { records: [], totalDocs: 0 } }, async insertOperationRecord() {},
       integrity: { async lock() {}, async lockModelReferences() {} },
@@ -196,10 +196,10 @@ describe('native record access', () => {
     } } as unknown as DatabaseAdapter
     const api = createLocalAPI(relatedSchema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     const withoutTargetGrant = { ...context, authorization: { ...context.authorization, permissions: ['model.articles:update'] } }
-    await expect(api.update({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { assignee: targetId }, context: withoutTargetGrant })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(api.update({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { assignee: targetId }, context: withoutTargetGrant })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect(data.assignee).toBeNull()
     const targetReadButUnmatched = { ...context, authorization: { ...context.authorization, permissions: ['model.articles:update', 'model.users:read'] } }
-    await expect(api.update({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { assignee: targetId }, context: targetReadButUnmatched })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(api.update({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { assignee: targetId }, context: targetReadButUnmatched })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect(data.assignee).toBeNull()
   })
 

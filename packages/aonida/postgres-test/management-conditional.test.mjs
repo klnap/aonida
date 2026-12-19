@@ -132,8 +132,8 @@ test('leases guard every writer and fence expired editors, including same-accoun
     expect((await coordinate(b, 'sync')).leases[0].fence).toBeUndefined()
     await expect(api.update({ model, id, atomic: true, data: { title: 'Bypass' } }))
       .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
-    const save = (clientId, proof, expectedVersion, status) => request(path, 'PATCH', {
-      expectedVersion, data: { title: clientId }, edit: { clientId, fences: proof },
+    const save = (clientId, proof, expectedVersion, status, releaseOnSave = false) => request(path, 'PATCH', {
+      expectedVersion, data: { title: clientId }, edit: { clientId, fences: proof, releaseOnSave },
     }, status)
     await save(b, fences, 1, 409)
     await save(a, fences, 1, 200)
@@ -143,7 +143,10 @@ test('leases guard every writer and fence expired editors, including same-accoun
     expect(second.fence).not.toBe(first.fence)
     await coordinate(a, 'release', fences)
     await save(a, fences, 2, 409)
-    await save(b, { [second.key]: second.fence }, 2, 200)
+    const fresh = { [second.key]: second.fence }
+    await save(b, fresh, 1, 409, true)
+    await save(b, fresh, 2, 200, true)
+    expect((await coordinate(a, 'sync')).leases).toEqual([])
     expect((await api.findById({ model, id })).title).toBe(b)
   })
 }, 30000)

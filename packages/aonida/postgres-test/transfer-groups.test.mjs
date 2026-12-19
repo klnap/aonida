@@ -30,12 +30,12 @@ test(
       [brochures],
       async ({ dashboard, services: { api } }) => {
         const client = await dashboard()
-        const { id } = await api.create({
+        const { id, version } = await api.create({
           model,
           locale: 'en',
           data: { info: { code: 'F1', label: 'Guide', pages: 12 } },
         })
-        await api.createLocale({ model, id, locale: 'pl', data: { info: { label: 'Poradnik' } } })
+        await api.createLocale({ model, expectedVersion: version, id, locale: 'pl', data: { info: { label: 'Poradnik' } } })
         const selection = { scope: 'selected', ids: [id], locales: ['en', 'pl'] }
         const download = (format, fields) =>
           client.exportContentTransfer(model, { ...selection, format, fields })
@@ -81,7 +81,7 @@ test(
         const preview = await client.inspectContentTransfer(model, upload)
         const pl = preview.preview.find((row) => row.locale === 'pl')
         expect(JSON.parse(pl.info)).toEqual({ code: 'F1', pages: 12, label: 'Poradnik' })
-        await api.update({ model, id, locale: 'pl', data: { info: { pages: 20, label: 'Nowy' } } })
+        await api.update({ model, atomic: true, id, locale: 'pl', data: { info: { pages: 20, label: 'Nowy' } } })
         const options = { mode: 'update', idColumn: 'id', localeColumn: 'locale' }
         const result = await client.importContentTransfer(model, upload, options)
         expect(result).toMatchObject({ updated: 1, failed: 0 })

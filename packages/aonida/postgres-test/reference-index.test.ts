@@ -37,7 +37,7 @@ describe('transactional content reference index', () => {
           WHERE source_model='index_sources' AND source_id=${source.id} ORDER BY target_id`
         const initial = await identities()
         expect(initial).toHaveLength(2)
-        await runtime.api.update({ model: 'index_sources', id: source.id, data: { title: 'Edited' } })
+        await runtime.api.update({ atomic: true, model: 'index_sources', id: source.id, data: { title: 'Edited' } })
         expect(await identities()).toEqual(initial)
 
         const diagnostics = () => runtime.diagnostics()
@@ -49,17 +49,17 @@ describe('transactional content reference index', () => {
         const indexBefore = await sql.unsafe('SELECT target_id,weak FROM aonida_content.content_reference_index WHERE source_model=$1 AND source_id=$2 ORDER BY target_id', ['index_sources', source.id])
         expect(indexBefore).toEqual([{ target_id: first.id, weak: false }, { target_id: optional.id, weak: true }])
 
-        await runtime.api.update({ model: 'index_sources', id: source.id, data: { strong: second.id } })
+        await runtime.api.update({ atomic: true, model: 'index_sources', id: source.id, data: { strong: second.id } })
         await expect(runtime.api.transaction(async transaction => {
-          await transaction.update({ model: 'index_sources', id: source.id, data: { strong: first.id } })
+          await transaction.update({ atomic: true, model: 'index_sources', id: source.id, data: { strong: first.id } })
           throw new Error('rollback the enclosing transaction')
         })).rejects.toThrow('rollback the enclosing transaction')
 
         const afterRollback = await sql.unsafe('SELECT target_id,weak FROM aonida_content.content_reference_index WHERE source_model=$1 AND source_id=$2 ORDER BY target_id', ['index_sources', source.id])
         expect(afterRollback).toEqual([{ target_id: second.id, weak: false }, { target_id: optional.id, weak: true }])
-        await expect(runtime.api.delete({ model: 'index_targets', id: first.id })).resolves.toBe(true)
-        await expect(runtime.api.delete({ model: 'index_targets', id: second.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
-        await expect(runtime.api.delete({ model: 'index_targets', id: optional.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.delete({ atomic: true, model: 'index_targets', id: first.id })).resolves.toBe(true)
+        await expect(runtime.api.delete({ atomic: true, model: 'index_targets', id: second.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.delete({ atomic: true, model: 'index_targets', id: optional.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         // Reproduce an unresolved pre-consolidation link outside managed Content.
         await sql.unsafe('DELETE FROM index_targets WHERE id=$1', [optional.id])
         await expect(runtime.api.reindexReferences({ model: 'index_sources', context: { actor: { type: 'system', id: 'test' } } }))
@@ -71,10 +71,10 @@ describe('transactional content reference index', () => {
         await sql.unsafe('DELETE FROM aonida_content.content_reference_index WHERE source_model=$1 AND source_id=$2', ['index_sources', source.id])
         await sql.unsafe('DELETE FROM aonida_content.content_reference_index_state WHERE model=$1', ['index_sources'])
         expect((await diagnostics()).checks.find(item => item.capability === 'references')).toMatchObject({ status: 'degraded' })
-        await expect(runtime.api.delete({ model: 'index_sources', id: source.id })).resolves.toBe(true)
+        await expect(runtime.api.delete({ atomic: true, model: 'index_sources', id: source.id })).resolves.toBe(true)
         // Recreate authoritative content and run the explicit repair; it must rebuild from persisted documents.
         const replacement = await runtime.api.create({ model: 'index_sources', data: { title: 'Replacement', strong: second.id } })
-        await expect(runtime.api.delete({ model: 'index_targets', id: second.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.delete({ atomic: true, model: 'index_targets', id: second.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         await expect(runtime.api.reindexReferences({ model: 'index_sources', context: { actor: { type: 'system', id: 'test' } } }))
           .resolves.toMatchObject({ model: 'index_sources', documents: 2, references: 3 })
         expect((await diagnostics()).checks.find(item => item.capability === 'references')).toMatchObject({ status: 'healthy' })
@@ -100,7 +100,7 @@ describe('transactional content reference index', () => {
           BEGIN RAISE EXCEPTION 'injected reference index failure'; END $$`)
         await sql.unsafe(`CREATE TRIGGER reject_reference_index_write BEFORE INSERT ON aonida_content.content_reference_index
           FOR EACH ROW EXECUTE FUNCTION reject_reference_index_write()`)
-        await expect(runtime.api.update({ model: 'index_sources', id: source.id, data: { title: 'After', strong: second.id } }))
+        await expect(runtime.api.update({ atomic: true, model: 'index_sources', id: source.id, data: { title: 'After', strong: second.id } }))
           .rejects.toThrow()
 
         await expect(runtime.api.findById({ model: 'index_sources', id: source.id })).resolves.toMatchObject({ title: 'Before', strong: first.id })
@@ -109,7 +109,7 @@ describe('transactional content reference index', () => {
 
         await sql.unsafe('DROP TRIGGER reject_reference_index_write ON aonida_content.content_reference_index')
         await sql.unsafe('DROP FUNCTION reject_reference_index_write()')
-        await expect(runtime.api.update({ model: 'index_sources', id: source.id, data: { title: 'After', strong: second.id } }))
+        await expect(runtime.api.update({ atomic: true, model: 'index_sources', id: source.id, data: { title: 'After', strong: second.id } }))
           .resolves.toMatchObject({ title: 'After', strong: second.id })
       } finally { await runtime.close() }
     })
@@ -138,8 +138,8 @@ describe('transactional content reference index', () => {
         const rows = await sql.unsafe(`SELECT target_id,path FROM aonida_content.content_reference_index
           WHERE source_model=$1 AND source_id=$2 AND path='many' ORDER BY target_id`, ['index_sources', source.id])
         expect(rows).toEqual([{ target_id: first.id, path: 'many' }, { target_id: second.id, path: 'many' }])
-        await expect(runtime.api.delete({ model: 'index_targets', id: first.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
-        await expect(runtime.api.delete({ model: 'index_targets', id: second.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.delete({ atomic: true, model: 'index_targets', id: first.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.delete({ atomic: true, model: 'index_targets', id: second.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         expect(await sql`SELECT size FROM insert_batches`).toEqual([{ size: 2 }, { size: 2 }])
         const third = await runtime.api.create({ model: 'index_targets', data: { title: 'Third' } })
         expect(await sql`SELECT size FROM insert_batches WHERE size = 0`).toEqual([])
@@ -147,7 +147,7 @@ describe('transactional content reference index', () => {
         const selection = fc.shuffledSubarray([first.id, second.id, third.id])
         await fc.assert(fc.asyncProperty(fc.array(selection, { minLength: 1, maxLength: 5 }), async sequence => {
           for (const many of sequence) {
-            await runtime.api.update({ model: 'index_sources', id: source.id, data: { many } })
+            await runtime.api.update({ atomic: true, model: 'index_sources', id: source.id, data: { many } })
             const stored = await sql`SELECT target_id,position FROM index_sources_many_relations WHERE source_id=${source.id} ORDER BY position`
             expect(stored).toEqual(many.map((target_id, position) => ({ target_id, position })))
             const projected = await sql`SELECT target_id FROM aonida_content.content_reference_index

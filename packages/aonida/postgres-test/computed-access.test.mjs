@@ -84,6 +84,7 @@ test(
         const hidden = await writer('Private', false)
         const english = await writer('Bob', true)
         await api.createLocale({
+          expectedVersion: lead.version,
           model: 'writers',
           id: lead.id,
           locale: 'pl',
@@ -95,6 +96,7 @@ test(
           data: { title: 'News', lead: lead.id, credits: [lead.id, hidden.id, english.id] },
         })
         await api.createLocale({
+          expectedVersion: story.version,
           model: 'stories',
           id: story.id,
           locale: 'pl',
@@ -179,7 +181,7 @@ test(
             expect(loads).toHaveLength(11)
           })
         } finally { spy.mockRestore() }
-        await api.update({ model: 'writers', id: lead.id, locale: 'en', data: { listed: false } })
+        await api.update({ atomic: true, model: 'writers', id: lead.id, locale: 'en', data: { listed: false } })
         expect((await list()).docs[0]).toMatchObject({ byline: null, contributors: 1 })
         expect(await read('editor', 'en')).toMatchObject({
           leadCount: 0,

@@ -36,7 +36,7 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
         const ready = new Promise<void>(resolve => { signalReady = resolve })
         const hold = new Promise<void>(resolve => { allowCommit = resolve })
         const assignment = runtime.api.transaction(async transaction => {
-          await transaction.update({ model: 'reference_sources', id: source.id, data: { target: target.id } })
+          await transaction.update({ atomic: true, model: 'reference_sources', id: source.id, data: { target: target.id } })
           signalReady()
           await hold
         })
@@ -45,14 +45,14 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
         // The assignment owns an independent PostgreSQL transaction and has
         // already written both the source row and reverse-reference index.
         // Deletion must fail closed while those changes are uncommitted.
-        await expect(runtime.api.delete({ model: 'reference_targets', id: target.id }))
+        await expect(runtime.api.delete({ atomic: true, model: 'reference_targets', id: target.id }))
           .rejects.toMatchObject({ code: 'REFERENCE_BUSY' })
         allowCommit()
         await assignment
 
         // A fresh transaction sees the committed reverse index and rejects the
         // deletion instead of relying on the earlier in-flight observation.
-        await expect(runtime.api.delete({ model: 'reference_targets', id: target.id }))
+        await expect(runtime.api.delete({ atomic: true, model: 'reference_targets', id: target.id }))
           .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         const orphanRows = await sql.unsafe(`SELECT s.id FROM reference_sources s
           LEFT JOIN reference_targets t ON t.id = s.target
@@ -128,20 +128,20 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
         const createStory = () => app.api.create({ model: 'story', data: { title: 'Before' } })
         const left = await createStory()
         const right = await createStory()
-        const assign = { model: 'reference_sources', data: { target: target.id } }
-        const attach = { model: 'story', data: { cover } }
+        const assign = { atomic: true as const, model: 'reference_sources', data: { target: target.id } }
+        const attach = { atomic: true as const, model: 'story', data: { cover } }
         await app.api.transaction(async tx => {
           await tx.update({ ...assign, id: first.id })
           await tx.update({ ...attach, id: left.id })
           expect(await sql`SELECT pg_try_advisory_xact_lock(741129, 9) AS maintenance`).toEqual([{ maintenance: false }])
           await peer.api.update({ ...assign, id: second.id })
           await peer.api.update({ ...attach, id: right.id })
-          await expect(peer.api.update({ model: 'story', id: left.id, data: { title: 'Rejected' } }))
+          await expect(peer.api.update({ atomic: true, model: 'story', id: left.id, data: { title: 'Rejected' } }))
             .rejects.toMatchObject({ code: 'REFERENCE_BUSY' })
         })
         expect(await sql`SELECT pg_try_advisory_xact_lock(741129, 9) AS maintenance`).toEqual([{ maintenance: true }])
         expect(await peer.api.findById({ model: 'story', id: left.id })).toMatchObject({ title: 'Before', cover })
-        await peer.api.update({ model: 'story', id: left.id, data: { title: 'Reviewed' } })
+        await peer.api.update({ atomic: true, model: 'story', id: left.id, data: { title: 'Reviewed' } })
         expect(await sql`SELECT count(*)::int AS n FROM aonida_content.content_reference_index
           WHERE target_id=${target.id} AND source_model='reference_sources'`).toEqual([{ n: 2 }])
         expect(await sql`SELECT count(*)::int AS n FROM aonida_media.media_reference
@@ -165,8 +165,8 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
         const selfId = createDocumentId()
         const self = await runtime.api.create({ model: 'reference_nodes', id: selfId, data: { title: 'Self', related: selfId } })
         const other = await runtime.api.create({ model: 'reference_nodes', data: { title: 'Other' } })
-        await runtime.api.update({ model: 'reference_nodes', id: self.id, data: { related: other.id } })
-        await runtime.api.update({ model: 'reference_nodes', id: other.id, data: { related: self.id } })
+        await runtime.api.update({ atomic: true, model: 'reference_nodes', id: self.id, data: { related: other.id } })
+        await runtime.api.update({ atomic: true, model: 'reference_nodes', id: other.id, data: { related: self.id } })
 
         const references = await sql.unsafe(`SELECT source_id,target_id FROM aonida_content.content_reference_index
           WHERE source_model='reference_nodes' AND target_model='reference_nodes' ORDER BY source_id`)
@@ -174,8 +174,8 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
           { source_id: self.id, target_id: other.id },
           { source_id: other.id, target_id: self.id },
         ].sort((a, b) => a.source_id.localeCompare(b.source_id)))
-        await expect(runtime.api.delete({ model: 'reference_nodes', id: self.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
-        await expect(runtime.api.delete({ model: 'reference_nodes', id: other.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.delete({ atomic: true, model: 'reference_nodes', id: self.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.delete({ atomic: true, model: 'reference_nodes', id: other.id })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
       } finally { await runtime.close() }
     })
   }, 60_000)

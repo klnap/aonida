@@ -19,8 +19,8 @@ test('registered owners isolate document persistence, status and reversible modu
   const schema = compileAppSchema(config)
   try {
     for (const [id, table, columns] of [
-      ['catalog', 'settings', 'id text PRIMARY KEY, title text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()'],
-      ['product', 'product', 'id text PRIMARY KEY, title text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()'],
+      ['catalog', 'settings', 'id text PRIMARY KEY, version integer NOT NULL DEFAULT 1, title text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()'],
+      ['product', 'product', 'id text PRIMARY KEY, version integer NOT NULL DEFAULT 1, title text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()'],
     ] as const) {
       const dir = join(folder, 'owners', id, 'orm')
       await mkdir(dir, { recursive: true })
@@ -99,7 +99,7 @@ test('native Redirects uses the registered owner in and outside transactions and
         await preparePostgresSearch({ url, schema })
         expect(await backfillPostgresSearch({ url, schema })).toMatchObject({ rows: 1 })
         expect(await sql`SELECT normalized FROM tbd_search.entries WHERE field='title'`).toEqual([{ normalized: 'first' }])
-        await app.api.update({ model: post.name, id: story.id, data: { title: 'Second' } })
+        await app.api.update({ model: post.name, id: story.id, expectedVersion: story.version, data: { title: 'Second' } })
         expect(await sql`SELECT normalized FROM tbd_search.entries WHERE field='title'`).toEqual([{ normalized: 'second' }])
         expect((await migrateOwner({ url, owner: 'module:editorial', folder: join(folder, 'owners/editorial') })).applied).toEqual([])
         const [trigger] = await sql`SELECT pg_get_triggerdef(oid) AS ddl FROM pg_trigger

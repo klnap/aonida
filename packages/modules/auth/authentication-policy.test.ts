@@ -78,7 +78,7 @@ test('a provider verdict requires current administrator authority before establi
     getSession.mockResolvedValue({ headers: new Headers(), response: {
       session: { id: 'session' }, user: { id: 'editor', name: administrator.name, email: administrator.email },
     } })
-    query.mockResolvedValueOnce({ rowCount: 0 }).mockResolvedValueOnce({ rowCount: 1 })
+    query.mockResolvedValueOnce({ rowCount: 1, rows: [{ granted: false }] }).mockResolvedValueOnce({ rowCount: 1, rows: [{ granted: true }] })
     expect(await auth.actor(new Request(baseURL))).toEqual({ status: 'forbidden' })
     const result = await auth.actor(new Request(baseURL))
     if (result.status !== 'ok') throw new Error('Expected a verified session')
@@ -156,12 +156,12 @@ test('identity coalesces per request while role refresh revokes stale authority'
     getSession.mockResolvedValue({ headers: new Headers({ 'set-cookie': 'renewed=yes' }), response: {
       session: { id: 'verified' }, user: { id: 'editor', name: 'Editor', email: administrator.email, superAdmin: true },
     } })
-    query.mockResolvedValue({ rowCount: 1 })
+    query.mockResolvedValue({ rowCount: 1, rows: [{ status: 'active' }] })
     const identity = await Promise.all([auth.sessionIdentity(request), auth.sessionIdentity(request)])
     expect(getSession).toHaveBeenCalledTimes(1)
     expect(identity[0]).toEqual({ status: 'ok', sessionId: 'verified', user: { id: 'editor', name: 'Editor', email: administrator.email }, setCookies: ['renewed=yes'] })
     expect(identity[1]).toEqual(identity[0])
-    query.mockResolvedValueOnce({ rowCount: 0 })
+    query.mockResolvedValueOnce({ rowCount: 1, rows: [{ status: 'inactive' }] })
     expect(await auth.sessionIdentity(new Request(baseURL))).toEqual({ status: 'forbidden' })
     const access = { status: 'active', superAdmin: false, permissions: ['documents:read'], roles: [{ id: 'reader' }] }
     resolveUserAccess.mockResolvedValue(access)
