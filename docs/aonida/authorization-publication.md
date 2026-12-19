@@ -87,3 +87,121 @@ const archive = defineModel({
   lifecycle: { actions: { ...appendOnly, create: false } },
 })
 ```
+
+## Native organizational tags
+
+Collections, Singletons and Media share a built-in catalog. No model declarations
+or lifecycle switches are needed. Use these tags for internal organization.
+Keep business categories, public taxonomies and author-supplied tag fields in
+your schema. Cache invalidation tags are separate dependency keys.
+
+Expand **Tags** in the Dashboard to search, create, edit or move tags. Select a
+tag to open a filtered Collection or Media Library, or check a specific Singleton.
+Browsing includes descendants by default. Use **Resource tags** on an existing
+resource, the row menu or a selection to assign or remove tags. The optional
+Tags column batches a page of assignments. The catalog loads on demand in
+pages of 500 and the browser builds its tree locally. There is no startup count
+fan-out or polling. Browsing uses the existing per-model lists. Clear tag
+filters before using hierarchy view or content transfer.
+
+### Permissions
+
+Every operation requires `tags:read`. The catalog exposes no resource counts.
+Grant additional permissions through existing Access Control.
+
+| Operation | Additional requirements |
+| --- | --- |
+| Create, edit, move, merge, delete | Corresponding global `tags:create`, `tags:update`, `tags:move`, `tags:merge`, `tags:delete` |
+| Filter lists | `tags:assignments-read` and ordinary authorized list scope |
+| Read assignments | `tags:assignments-read` and authorized document read, including model, record and field checks, draft and all-locale scope, plus `media:read` for uploads |
+| Assign or remove | Assignment read plus `tags:assign` or `tags:remove` respectively |
+| Replace | Both assign and remove grants |
+| Mutate multiple resources | Also `tags:bulk` |
+
+Global deletion and merge can change assignments across the entire catalog
+without granting any resource visibility. Restrict those permissions to trusted
+administrators. A missing or inaccessible resource gives the same denial.
+Organizers can tag update-disabled documents. No tag grant permits content
+edits, publishing, resource deletion or initialization.
+
+### Commands and filters
+
+Pass an authenticated actor issued by the application. For example, with an
+existing article and its ID in `articleId`:
+
+```ts
+const options = { actor }
+const result = await app.api.tags({
+  action: 'create', name: 'Editorial', color: '#4263eb',
+}, options)
+const editorial = result.tags[0]!
+const scope = { model: 'articles', documentIds: [articleId], locale: 'en' }
+await app.api.tags({ action: 'assign', ...scope, ids: [editorial.id] }, options)
+const page = await app.api.find({
+  model: 'articles', locale: 'en',
+  tags: { ids: [editorial.id], match: 'all', includeDescendants: true },
+}, options)
+```
+
+Send the same command as JSON to `POST /api/admin/management/v1/tags`.
+Responses include `tags`, `total`, `assignments` keyed by document ID and
+`changed`. Use `list` with optional `search`, `page` and `limit` (default 100,
+maximum 500), `read` by ID, or `assigned` with the resource scope above.
+`assign` and `remove` accept up to 100 document IDs from one model and 50
+tag IDs per atomic command. Repeating either is safe. Each resource can have
+up to 50 tags. To replace the entire set, send `replace` with `model`,
+`documentId`, optional `locale`, desired `ids` and the last observed
+`expectedIds`. On `CONCURRENCY_CONFLICT` refresh and reconcile before retrying.
+A deleted tag requires a catalog refresh.
+
+Management document and media lists accept a JSON-encoded `tags` query.
+The default is any direct match. With `match: 'all'` and descendants enabled,
+each selected branch must match at least once. One assignment may satisfy
+overlapping branches. Missing IDs match nothing for their branch. Use
+`{ untagged: true }` alone for resources with no assignments. Existing
+visibility, search, locale, sorting and pagination still apply. MCP exposes
+`aonida_list_tags` and the write-enabled `aonida_tags` with a `command`
+argument. The public Content API and its read-only SDK omit organizational tags.
+
+### Integrity and lifecycle
+
+Names are trimmed, normalized to NFC and case-sensitive among siblings,
+including roots. Input limits are 100 UTF-16 units for names and 1,000 for
+descriptions. Both reject angle brackets and NUL. Colors use six hexadecimal
+digits prefixed with #. The stable tag ID survives `update` and `move`.
+Move to `parentId: null` for a root. Every level is assignable independently,
+up to 16 levels. Children never imply an assignment to an ancestor.
+
+For `delete`, parents require `mode: 'promote'` to lift direct children one
+level or `mode: 'branch'` to delete the subtree. A sibling collision rolls
+back promotion. Deletion removes affected assignments and keeps resources.
+For `merge`, supply leaf source `ids` and a distinct `targetId` outside their
+ancestry. Move children or related sources first. The target retains its ID
+and metadata and receives the deduplicated assignments.
+
+| Resource operation | Effect on organizational tags |
+| --- | --- |
+| Create, initialize or duplicate | New ID starts untagged. Assign separately after success. The create contract supplies no authorized source for copying. |
+| Update, autosave, publish, unpublish, restore revision, discard draft | Preserve the current set |
+| Add or remove translations, replace media under the same ID | Preserve the shared logical set |
+| Trash and restore | Retain assignments while hidden, then expose them again subject to access |
+| Permanent deletion, including Media | Remove assignments in the deletion transaction |
+| Retire a model outside normal deletion | Purge its resources first or explicitly clean up its assignment rows in the maintenance migration |
+
+Apply Content migration `Native0004_content`. PostgreSQL stores the adjacency
+list in `aonida_content.tags` with a self-reference and a unique
+`(parent_id, name) NULLS NOT DISTINCT` constraint. The `tag_assignments`
+primary key is `(model, document_id, tag_id)`. A reverse index starts with
+`tag_id`, which references the catalog with cascading cleanup. The service
+locks and authorizes real resource rows in ID order because dynamic document
+tables cannot share a foreign key. Direct SQL bypasses this protection.
+Structural writes serialize on the catalog. Merge also fences assignment
+writes during transfer. Ordinary assignments lock the affected resources
+and share-lock selected tags.
+
+Tag commands run in their own transaction outside document transactions.
+Changed commands record one organizational operation summary. They leave
+content timestamps, versions, revisions, leases, hooks, publication and
+public caches alone. Management reads use PostgreSQL directly. Dashboard
+queries refresh affected metadata and filtered lists after mutations.
+Other open clients see changes on refetch, without push or polling.
