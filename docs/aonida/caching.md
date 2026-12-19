@@ -72,3 +72,9 @@ Each key maps to one slot. A collision with another live entry skips the fill. T
 All three providers accept `minUses` (1–16, default 1). Higher values delay population until repeated misses for a key. The coordinator remembers up to 1024 candidates and limits concurrent distinct fills to 256 per App.
 
 Publishable keys are resolved on each request. Only published public projections with unrestricted locale grants qualify. The credential ID, model ceiling, operations and field grants partition both entries and in-flight requests. Changes to effective grants select a different partition. Authorization decisions, sessions, privileged operations and preview grants are never stored. Credentialed HTTP responses remain private and non-storable.
+
+## Conditional requests
+
+For eligible anonymous Content queries, GET and HEAD return a weak ETag after validating the published result. Send it in `If-None-Match` on the same URL. A matching authorized response returns 304 with no body. Keep the matching original response for reuse. The server requires revalidation on every use. The tag covers the query plan, format, database history, exact dependencies and serialized bytes. POST, credentialed requests and reads without sufficient evidence use private no-store responses. The SDK can continue using unconditional queries.
+
+For versioned Management collection documents, read the draft document and send its strong ETag in `If-Match` on PATCH for the same document and locale. A mismatch returns 412. A wildcard or a weak public Content validator cannot authorize an edit. The write checks the document revision again under lock. Existing `expectedVersion` callers retain their normal concurrency checks. If supplying both conditions, use the same revision. Management responses remain private and non-storable.
