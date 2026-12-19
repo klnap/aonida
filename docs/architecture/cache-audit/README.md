@@ -1,5 +1,7 @@
 # Stage 15.4.1.A · Source and architecture audit
 
+**C update.** [Performance baseline, frozen gates and handoff](c-baseline.md) on integrated B. No contract status promotion.
+
 **B update.** [Correctness and independent processes](#b-correctness-and-independent-processes). The matrix incorporates B evidence. Earlier execution traces remain historical.
 
 **R1 update.** D1 is resolved for standalone PostgreSQL list reads. [Repair and verification](#r1-snapshot-consistency-repair). Stage 15.4.1.B can proceed separately.
