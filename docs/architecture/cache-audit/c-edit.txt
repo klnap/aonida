@@ -1,0 +1,76 @@
+import {appendFileSync} from 'node:fs'
+import {Client} from 'pg'
+import {Redis} from 'ioredis'
+import {setTimeout as delay} from 'node:timers/promises'
+test('C editorial',async()=>{
+ for(let r=0;r<3;r++)await withDatabase(async(url,sql)=>{
+ await install(url)
+ const plan=await diffSchema({url,schema:physical})
+ await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+ await provisionCache(url,schema)
+ const base=await createAppServices({models,database:postgres({url,maxConnections:2})})
+ const model='authors'
+ try{
+ const a=await base.api.create({model,data:{name:'First'}}),b=await base.api.create({model,data:{name:'Second'}})
+ const page=await base.api.update({model:'landing',locale:'en',data:{title:'Home',brand:'Common',editors:[a.id,b.id]}})
+ let version=1
+ for(const mode of ['off','memory','redis','valkey']){
+ const remote=mode==='valkey'?process.env.B_VALKEY:process.env.AONIDA_CACHE_REDIS_URL
+ const db=['redis','valkey'].includes(mode)?new Redis(remote):null
+ const provider=mode==='off'?null:mode==='memory'?memoryCache({maxEntries:64,ttlMs:5000}):redisCache({url:remote,namespace:crypto.randomUUID(),secret:crypto.randomUUID(),timeoutMs:500,ttlMs:5000})
+ const keys=new Set()
+ const cache=provider&&{...provider,open(){
+ const store=provider.open()
+ return {...store,async set(k,v,t){await store.set(k,v,t);keys.add(k)}}
+ }}
+ const app=await createAppServices({models,database:postgres({url,maxConnections:2}),...cache?{providers:{cache}}:{}})
+ let calls=0,pages=0
+ const orig=Client.prototype.query
+ const spy=vi.spyOn(Client.prototype,'query').mockImplementation(function(...args){
+ calls++;if((typeof args[0]==='string'?args[0]:args[0].text).includes('WITH page_rows'))pages++
+ return Reflect.apply(orig,this,args)})
+ try{
+ const log=x=>appendFileSync(process.env.D+'/edit.jsonl',JSON.stringify({r,mode,...x})+'\n')
+ const list={model,sort:'name',select:{name:true}}
+ for(const key of ['composition','cycle','missing']){
+ if(key==='missing')await sql`alter table authors disable trigger aonida_cache_version`
+ const times=[]
+ calls=pages=0
+ try{
+ for(let i=0;i<10;i++){
+ const t=performance.now()
+ if(key==='cycle'){
+ const input={model:'briefs',locale:'en'}
+ const doc=await app.api.create({...input,data:{title:'Draft',author:a.id}})
+ const target={...input,id:doc.id}
+ await app.api.update({...target,expectedVersion:1,data:{title:'Edit'+i}})
+ await app.api.publish({...target,expectedVersion:2})
+ const read=()=>app.content.query({...input,select:{title:true,author:{name:true}}})
+ expect(await read()).toMatchObject({items:[{title:'Edit'+i,author:{name:'First'}}]})
+ await app.api.unpublish({...target,expectedVersion:3})
+ expect(await read()).toMatchObject({items:[]})
+ await app.api.update({model:'landing',id:page.id,scope:'shared',expectedVersion:version++,data:{brand:'Brand'+i,editors:i%2?[a.id,b.id]:[b.id,a.id]}})
+ const v=await app.content.query({model:'landing',operation:'single',locale:'en',select:{brand:true,editors:{name:true}}})
+ expect(v.editors[0].name).toBe(i%2?'First':'Second')
+ }else if(key==='composition'){
+ const v=await app.content.query({queries:{list,duplicate:list,other:{model,select:{id:true}}}})
+ expect(v.list).toStrictEqual(v.duplicate);expect(v.other.items).toHaveLength(2)
+ }else expect((await app.content.query(list)).items).toHaveLength(2)
+ times.push(performance.now()-t)
+ }
+ log({key,times,calls,pages,stats:(await app.diagnostics()).cache})
+ }finally{if(key==='missing')await sql`alter table authors enable trigger aonida_cache_version`}
+ }
+ if(provider){
+ const usage=async()=>db?(await Promise.all([...keys].map(k=>db.memory('USAGE',k)))).reduce((a,b)=>a+Number(b),0):(await app.diagnostics()).cache.bytes
+ const count=keys.size,bytes=await usage()
+ if(!r){
+ await delay(5500)
+ log({key:'expiration',count,bytes,after:await usage()})
+ }
+ }
+ }finally{spy.mockRestore();db?.disconnect();await app.close()}
+ }
+ }finally{await base.close()}
+ })
+},120000)

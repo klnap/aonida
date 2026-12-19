@@ -1,0 +1,51 @@
+async function bench(app,pipe,role){
+ const read=()=>app.app.content.query(authors)
+ const first=await read()
+ expect(first.items[0].name).toBe('Name1')
+ for(let i=0;i<5;i++)await read()
+ const results=[]
+ for(let i=0;i<3;i++){
+ const before=(await app.app.diagnostics()).cache
+ if(pipe){
+ send(pipe+role+i,true)
+ await receive(pipe+(1-role)+i)
+ }
+ const calls=app.calls(),cpu=process.cpuUsage(),start=Date.now(),times=[]
+ for(let j=0;j<40;j++){
+ const t=performance.now(),v=await read()
+ times.push(performance.now()-t)
+ expect(v).toStrictEqual(first)
+ }
+ results.push({start,end:Date.now(),times,calls:app.calls()-calls,cpu:process.cpuUsage(cpu),mem:process.memoryUsage(),before,after:(await app.app.diagnostics()).cache})
+ }
+ return {pid:process.pid,pids:[...app.pids],results}
+}
+if(channel)test('peer',async()=>{
+ const p=await openApp(process.env.B_URL,process.env.B_MODE,process.env.B_NS,process.env.B_SECRET,+process.env.B_POOL)
+ try{send(channel+'end',await bench(p,channel,1))}finally{await p.close()}
+},30000)
+else test('C processes',async()=>withDatabase(async(url,sql)=>{
+ await install(url)
+ const plan=await diffSchema({url,schema:physical})
+ await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+ await provisionCache(url,schema)
+ await sql`insert into authors(id,name) select i::text,'Name'||i from generate_series(1,1000)i`
+ for(const mode of ['disabled','memory','redis','valkey'])for(const [workers,pool] of [[1,2],[2,1],[2,2]]){
+ const ns=crypto.randomUUID(),secret=crypto.randomUUID(),pipe=workers===2?dir+'/'+ns:''
+ const p=await openApp(url,mode,ns,secret,pool)
+ let child
+ try{
+ if(pipe)child=spawn('node_modules/.bin/vp',['test','--config','coverage.config.ts','--maxWorkers=1','packages/aonida/postgres-test/cache-preliminary.test.ts'],{timeout:40000,stdio:'inherit',env:{...process.env,B_CHANNEL:pipe,B_URL:url,B_MODE:mode,B_NS:ns,B_SECRET:secret,B_POOL:String(pool)}})
+ const exited=child&&once(child,'exit')
+ const local=await bench(p,pipe,0),rows=[local]
+ if(pipe){
+ const peer=await receive(pipe+'end')
+ expect(peer.pid).not.toBe(local.pid)
+ expect(peer.pids.some(id=>local.pids.includes(id))).toBe(false)
+ rows.push(peer)
+ expect((await exited)[0]).toBe(0)
+ }
+ appendFileSync(dir+'/scale.jsonl',JSON.stringify({mode,workers,pool,rows})+'\n')
+ }finally{if(child&&child.exitCode===null)child.kill();await p.close()}
+ }
+}),180000)

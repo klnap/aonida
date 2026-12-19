@@ -1,0 +1,11 @@
+{
+  "baselineCommit": "c7e04bd8489b1b01e954f8224b2a3621875fc64e",
+  "host": "WSL2 x86_64, Linux 6.18.58.1-microsoft-standard-WSL2; 8 visible CPUs, cgroup cpu.max=max, memory.max=max; host memory reported 6935 MiB (shared host, non-dedicated)",
+  "runtime": "Node v26.13.1; PostgreSQL 18.7 loopback 127.0.0.1:55354; Redis-compatible ports 56355 and 56356 were listening; Redis/Valkey identity not independently recorded in this subcampaign",
+  "measurement": {"seed": "fixed fixture inherited from Stage B", "warmup": 5, "samplesPerCell": 40, "repetitions": 3, "percentiles": "nearest-rank, p50/p95; p99 only if >=1000 requests", "order": "fixed sequential, baseline then variants", "timeoutMs": 30000},
+  "profiles": [
+    {"id":"process-scaling","processes":[1,2],"poolPerProcess":2,"totalBudget":"fixed 2 connections by dividing across processes","provider":["disabled","memory","redis","valkey"],"ops":"authors public list warmed; cold-process first read excluded from warm distribution and recorded separately"},
+    {"id":"network-rtt","postgresAdditionalRttMs":[0,1,5,10,20],"providerAdditionalRttMs":[0,1,5,10,20],"mechanism":"Linux tc netem on loopback (only if qdisc permitted); ping observed before and after each condition","ops":"short warmed public read, cache disabled and shared provider"}
+  ],
+  "exclusionRules": "Exclude a cell only for infrastructure setup failure or correctness mismatch, record reason and raw output. Do not remove slow requests or errors. No dedicated CPU, PostgreSQL cold-buffer claim, or managed-service projection."
+}

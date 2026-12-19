@@ -1,0 +1,9 @@
+{
+  "baseline": "c7e04bd8489b1b01e954f8224b2a3621875fc64e",
+  "environment": "loopback disposable PostgreSQL supplied by ~/aonida154/env; PostgreSQL 18.7; max_connections 100; shared_buffers 128 MiB; synchronous_commit and fsync on; Node v26.13.1; Intel Core i3-10105; 8 visible CPUs; no CPU or memory cgroup cap reported",
+  "fixture": "existing Stage 15.4.1.A probe schema; authors and writers; identical reset state for each run",
+  "workloads": "one writer/single record; 4 concurrent writers to distinct records in one model; 4 concurrent writers across two models; 4 hot-record writers; one bulk writer; 5 warmups and 40 measured transactions per client; repeat order ON/OFF/OFF/ON",
+  "versioning_off": "disable only aonida_cache_version trigger on authors and writers in disposable test DB; no application-level cache; verify versions remain unchanged on writes and restore triggers in finally; schema/database dropped by test harness",
+  "statistics": "retain per-transaction samples; report p50/p95, throughput, raw sample counts, errors and transaction aborts; no failed samples removed",
+  "exclusions": "invalid only on fixture/setup failure, timeout, or unexpected database state; preserve failed run output; one local environment and short runs are not capacity evidence"
+}

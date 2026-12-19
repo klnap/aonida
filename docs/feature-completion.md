@@ -1,5 +1,9 @@
 # Feature Completion Ledger
 
+## Stage 15.4.1.C · Performance baseline and acceptance gates
+
+[Local baseline and gate register](architecture/cache-audit/c-baseline.md) on integrated B. Selected measurements complete, reliability and gate coverage partial. L1 persists. Separate 15.4.2 work may proceed under the documented limits. No production qualification.
+
 ## Stage 15.4.1.B · Correctness and independent processes
 
 [Qualification and matrix](architecture/cache-audit/README.md#b-correctness-and-independent-processes) on integrated R1. Direct PostgreSQL, separate memory, shared Redis and shared Valkey passed the process scenarios. Forced opposite acquisition with colliding slots reproduced a transactional deadlock with clean abort and recovery. Carry this risk to 15.4.3. Security coverage remains partial. GO for separate C measurement of the supported topology only. No production changes or release approval.
