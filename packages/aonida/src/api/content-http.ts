@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { ContentAPI } from '@aonida/modules/content'
 import { ContentError, CONTENT_LOCALIZATION_PATH, CONTENT_REDIRECT_PATH, CONTENT_QUERY_LIMITS } from '@aonida/modules/content'
 import type { ContentQueryRequest } from '@aonida/modules/content'
@@ -12,9 +13,9 @@ export function createContentRequestHandler(content: Pick<ContentAPI, 'query'> &
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(CONTENT_QUERY_LIMITS.requestMs)])
     const headers = { 'Cache-Control': 'private, no-store', 'X-Request-Id': requestId, 'X-Content-Type-Options': 'nosniff' }
     function problem(status: number, code: string, detail: string, extra?: object, allow?: string): Response {
-      return Response.json({ type: `urn:aonida:problem:${code.toLowerCase().replaceAll('_', '-')}`, title: title(status), status, code, detail, requestId, ...extra }, {
+      return new Response(request.method === 'HEAD' ? null : JSON.stringify({ type: `urn:aonida:problem:${code.toLowerCase().replaceAll('_', '-')}`, title: title(status), status, code, detail, requestId, ...extra }), {
         status,
-        headers: { ...headers, 'Content-Type': 'application/problem+json; charset=UTF-8', ...(status === 405 ? { Allow: allow ?? 'GET, POST' } : {}) },
+        headers: { ...headers, 'Content-Type': 'application/problem+json; charset=UTF-8', ...(status === 405 ? { Allow: allow ?? 'GET, HEAD, POST' } : {}) },
       })
     }
     try {
@@ -42,7 +43,8 @@ export function createContentRequestHandler(content: Pick<ContentAPI, 'query'> &
         return Response.json(result, { headers })
       }
       let serialized: string
-      if (request.method === 'GET') {
+      const head = request.method === 'HEAD'
+      if (request.method === 'GET' || head) {
         if (Buffer.byteLength(url.href) > CONTENT_QUERY_LIMITS.getUrlBytes) return problem(414, 'REQUEST_TOO_LARGE', 'The query URL exceeds the supported size limit.', { limit: CONTENT_QUERY_LIMITS.getUrlBytes })
         if ([...url.searchParams.keys()].some(key => key !== 'query') || url.searchParams.getAll('query').length !== 1) {
           return problem(400, 'INVALID_REQUEST', 'GET requires exactly one query parameter.')
@@ -60,13 +62,29 @@ export function createContentRequestHandler(content: Pick<ContentAPI, 'query'> &
           return problem(413, 'REQUEST_TOO_LARGE', 'The request body exceeds the supported size limit.', { limit: CONTENT_QUERY_LIMITS.requestBytes })
         }
         serialized = await readBody(request, signal)
-      } else return problem(405, 'METHOD_NOT_ALLOWED', 'This endpoint accepts GET and POST requests.')
+      } else return problem(405, 'METHOD_NOT_ALLOWED', 'This endpoint accepts GET, HEAD and POST requests.')
       let input: unknown
       try { input = JSON.parse(serialized) } catch { return problem(400, 'INVALID_JSON', 'The query must contain valid JSON.') }
       signal.throwIfAborted()
-      const result = await untilAbort(content.query(input as ContentQueryRequest, { signal }), signal)
+      const eligible = request.method !== 'POST' &&
+        !['authorization', 'cookie', 'x-api-key'].some(name => request.headers.has(name))
+      let identity: string | undefined
+      const result = await untilAbort(content.query(input as ContentQueryRequest, {
+        signal, ...(eligible ? { onRepresentation: (value: string) => { identity = value } } : {}),
+      }), signal)
       signal.throwIfAborted()
-      return Response.json(result, { headers })
+      const body = JSON.stringify(result)
+      const json = { ...headers, 'Content-Type': 'application/json' }
+      if (!identity) return new Response(head ? null : body, { headers: json })
+      const digest = createHash('sha256').update(identity).update('\0application/json\0').update(body).digest('base64url')
+      const etag = 'W/"' + digest + '"'
+      const metadata = { ...json, ETag: etag, Vary: 'Authorization, Cookie, X-API-Key, Accept-Encoding',
+        'Cache-Control': 'public, no-cache, must-revalidate' }
+      const condition = request.headers.get('if-none-match')?.trim()
+      if (condition === '*' || condition?.split(',').some(tag => tag.trim().replace(/^W\//, '') === etag.slice(2))) {
+        return new Response(null, { status: 304, headers: metadata })
+      }
+      return new Response(head ? null : body, { headers: metadata })
     } catch (error) {
       if (signal.aborted) return problem(504, 'DATABASE_TIMEOUT', 'The content request timed out.')
       if (error instanceof ContentError) {

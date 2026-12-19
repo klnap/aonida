@@ -91,6 +91,8 @@ export interface ContentDraftGrant {
   }[]
 }
 export interface ContentExecutionContext {
+  /** Server transport only. Emitted for validated anonymous published representations. */
+  readonly onRepresentation?: (identity: string) => void
   readonly signal?: AbortSignal
   /** Supplied only by trusted server integration after authenticating the preview grant. */
   readonly draftGrant?: ContentDraftGrant

@@ -275,7 +275,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
           return response
         })
         return await (cache ? cache.read(requestPlan, !draftGrant && !publishableGrants && !keyScope &&
-          options?.anonymous !== false, database, deadline, check, load, context.signal) : load())
+          options?.anonymous !== false, database, deadline, check, load, context.signal, context.onRepresentation) : load())
       } catch (error) { throw asContentError(error) }
       finally { release() }
     },

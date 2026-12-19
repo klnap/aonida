@@ -177,7 +177,44 @@ test('GET and POST deliver the same multilingual query and reject ambiguous or o
   ]) {
     const response = await handler(input)
     expect(response.status).toBe(status)
-    if (status === 405) expect(response.headers.get('allow')).toBe('GET, POST')
+    if (status === 405) expect(response.headers.get('allow')).toBe('GET, HEAD, POST')
   }
   expect(query).toHaveBeenCalledTimes(2)
+})
+
+test('conditional requests execute authorization and bind the actual bytes and validated plan', async () => {
+  let evidence = 'en-title-v1'
+  let value = 'published'
+  let denied = false
+  const handler = createContentRequestHandler({ async query(_, context) {
+    if (denied) throw new ContentError(403, 'CONTENT_KEY_FORBIDDEN', 'Forbidden')
+    context.onRepresentation?.(evidence)
+    return { value }
+  } })
+  const read = (method, headers) => handler(new Request(origin + CONTENT_QUERY_PATH + '?query={}', { method, headers }))
+  const first = await read('GET')
+  const tag = first.headers.get('etag')
+  expect(tag).toMatch(/^W\//)
+  const headers = { 'If-None-Match': '"old", ' + tag.slice(2) }
+  for (const method of ['GET', 'HEAD']) {
+    const response = await read(method, headers)
+    expect(response.status).toBe(304)
+    expect(response.headers.get('etag')).toBe(tag)
+    expect(response.headers.get('cache-control')).toContain('no-cache')
+    expect(await response.text()).toBe('')
+  }
+  expect(await (await read('HEAD')).text()).toBe('')
+  value = 'changed'
+  expect((await read('GET', headers)).status).toBe(200)
+  value = 'published'
+  evidence = 'pl-title-v1'
+  expect((await read('GET', headers)).status).toBe(200)
+  for (const name of ['Authorization', 'Cookie', 'X-API-Key']) {
+    const response = await read('GET', { [name]: 'private', 'If-None-Match': '*' })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('etag')).toBeNull()
+    expect(response.headers.get('cache-control')).toContain('no-store')
+  }
+  denied = true
+  expect((await read('GET', { 'If-None-Match': '*' })).status).toBe(403)
 })

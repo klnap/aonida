@@ -141,7 +141,8 @@ export function createContentCache(provider: ContentCacheProvider, schema: Compi
       }
     },
     async read(plan: ContentQueryPlan, anonymous: boolean, database: ContentDatabase, deadline: number,
-      check: () => void, load: () => Promise<JsonValue>, signal?: AbortSignal): Promise<JsonValue> {
+      check: () => void, load: () => Promise<JsonValue>, signal?: AbortSignal,
+      onRepresentation?: (identity: string) => void): Promise<JsonValue> {
       const bypass = () => { counters.bypasses++; check(); return load() }
       if (!anonymous || !database.version || closed || retryAfter > Date.now()) return bypass()
       const ids = plan.composite ? undefined : readDependencies(plan.queries[0]!, schema)
@@ -154,6 +155,7 @@ export function createContentCache(provider: ContentCacheProvider, schema: Compi
       const physical = 'aonida:content:v2:' + epoch + ':' +
         sign(identity?.namespace ?? '', cursorContext([representation, ids, plan]))
       const key = physical + ':' + before
+      const validated = () => onRepresentation?.(cursorContext([representation, ids, plan, before]))
       const flight = flights.get(key)
       if (flight) {
         counters.coalesced++
@@ -169,7 +171,9 @@ export function createContentCache(provider: ContentCacheProvider, schema: Compi
           signal?.removeEventListener('abort', wake)
         })
         check()
-        return shared === undefined ? bypass() : JSON.parse(shared)
+        if (shared === undefined) return bypass()
+        validated()
+        return JSON.parse(shared)
       }
       let finish!: (value?: string) => void
       flights.set(key, new Promise(resolve => { finish = resolve }))
@@ -186,6 +190,7 @@ export function createContentCache(provider: ContentCacheProvider, schema: Compi
             try {
               const [expires, evidence, data] = JSON.parse(raw.slice(43))
               if (expires > Date.now() && evidence === before) {
+                validated()
                 counters.hits++
                 finish(JSON.stringify(data))
                 return data
@@ -216,6 +221,7 @@ export function createContentCache(provider: ContentCacheProvider, schema: Compi
           if (Buffer.byteLength(raw) + 43 > bytes) counters.oversized++
           else if (await version(database, ids, deadline) === before) {
             check()
+            validated()
             finish(JSON.stringify(data))
             const signed = sign(physical, raw) + raw
             const stored = await access(async s => {
