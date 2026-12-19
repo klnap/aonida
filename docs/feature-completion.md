@@ -1,5 +1,9 @@
 # Feature Completion Ledger
 
+## Stage 15.4.1.B · Correctness and independent processes
+
+[Qualification and matrix](architecture/cache-audit/README.md#b-correctness-and-independent-processes) on integrated R1. Direct PostgreSQL, separate memory, shared Redis and shared Valkey passed the process scenarios. Forced opposite acquisition with colliding slots reproduced a transactional deadlock with clean abort and recovery. Carry this risk to 15.4.3. Security coverage remains partial. GO for separate C measurement of the supported topology only. No production changes or release approval.
+
 ## Stage 15.4.1.A.R1 · Snapshot consistency repair
 
 [Closed D1 and qualified C07 for standalone PostgreSQL Local API lists](architecture/cache-audit/README.md#r1-snapshot-consistency-repair). The original race returned one total with two rows. It now returns one with one, then two with two. The read-only snapshot includes count, page and dependent loads. Explicit and ambient transactions keep their isolation. Eight PostgreSQL cases passed, seven detected the targeted isolation mutation and all eight passed after restoration. See the report for the two additional driver calls and measured latency. Ready for separate Stage 15.4.1.B qualification. No broader C07 or production readiness claim.
