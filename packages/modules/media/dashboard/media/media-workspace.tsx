@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { Icon, AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, IconButton, Checkbox, DropdownMenu, Select, Text, Empty, EmptyHeader, EmptyTitle, Skeleton } from 'aonida/ui'
 import type { FilterCondition, FilterExpression } from 'aonida/contracts/dashboard'
 import { editorialMenuDensity } from 'aonida/dashboard/models/components/editorial-components.js'
@@ -62,18 +63,18 @@ export function MediaWorkspace(props: Props) {
   const maxSelection = props.maxSelection ?? Infinity
   const models = bootstrap.models.filter(model => model.upload && (!allowedModels || allowedModels.includes(model.id)))
   const canDeleteAsset = (asset: MediaIdentity) => bootstrap.mutationsAllowed === true &&
-    bootstrap.models.find(model => model.id === asset.model)?.access?.mediaDelete !== false
+    models.some(model => model.id === asset.model && dashboardActions(model).delete)
   const expressionCollection = state.filterExpression?.every(condition => !condition.join)
     ? state.filterExpression.find(condition => condition.field === 'collection' && condition.operator === 'eq')?.value : undefined
   const collection = models.find(model => model.id === (state.collection ?? expressionCollection))?.id
-  const uploadModels = models.filter(model => model.access?.mediaUpload !== false && (!allowedKinds || model.upload!.mimeTypes.some(mime => {
+  const uploadModels = models.filter(model => dashboardActions(model).create && (!allowedKinds || model.upload!.mimeTypes.some(mime => {
     if (mime === '*/*') return true
     const major = mime.split('/')[0]
     const kind = major === 'image' || major === 'video' || major === 'audio' ? major : 'file'
     return allowedKinds.includes(kind)
   })))
   const canUpload = bootstrap.mutationsAllowed === true && uploadModels.length > 0
-  const canDeleteAny = bootstrap.mutationsAllowed === true && models.some(model => model.access?.mediaDelete !== false)
+  const canDeleteAny = bootstrap.mutationsAllowed === true && models.some(model => dashboardActions(model).delete)
   const [uploadOpen, setUploadOpen] = useState(Boolean(props.droppedFiles?.length))
   const [nestedModal, setNestedModal] = useState(false)
   const [inspection, setInspection] = useState<{ asset: MediaCatalogEntry; placement: 'drawer' | 'panel' }>()

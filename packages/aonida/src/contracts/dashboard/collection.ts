@@ -99,3 +99,20 @@ export interface CollectionChangeRecord {
   sharedImpact?: boolean
 }
 export interface CollectionChangePreview { token: string; records: readonly CollectionChangeRecord[] }
+
+/** Static model and actor restrictions. Document state and record grants still apply. */
+export function dashboardActions(model: DashboardModel) {
+  const { access, publishing, singleton, upload } = model
+  const actions = model.lifecycle?.actions
+  const create = actions?.create !== false && access?.create !== false && (!upload || access?.mediaUpload !== false)
+  const update = actions?.update !== false && access?.update !== false
+  return {
+    create, update,
+    delete: actions?.delete !== false && (upload ? access?.mediaDelete !== false : access?.trash !== false),
+    duplicate: create && publishing && !singleton && !upload && actions?.duplicate !== false,
+    publish: publishing && actions?.publish !== false && access?.publication !== false,
+    unpublish: publishing && actions?.unpublish !== false && access?.unpublish !== false,
+    discardDraft: publishing && actions?.discardDraft !== false && access?.discard !== false,
+    restore: update && actions?.restore !== false,
+  }
+}

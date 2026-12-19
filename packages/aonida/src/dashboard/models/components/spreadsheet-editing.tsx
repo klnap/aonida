@@ -56,6 +56,7 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
     editors.current.clear()
   }, [model.id, open])
   const lease = (cell: Cell) => {
+    if (!open || model.lifecycle?.actions?.update === false) return Promise.reject(new DashboardMessageError('errors.methodUnavailable'))
     let editor = editors.current.get(cell.key)
     if (!editor) {
       editor = new FieldEditing(client, model.id, cell.document.id, cell.field.localized ? cell.locale : undefined)

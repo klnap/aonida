@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { dashboardBasePath, dashboardMediaId, dashboardRoutes } from '../../navigation/dashboard-routes.js'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
@@ -46,7 +47,7 @@ export function CreateView({ model: id, inline = false }: { model: string; inlin
     }
   }
 
-  if (search.stage === 'published' || bootstrap.data?.mutationsAllowed !== true || model.access?.create === false) return <FocusModal open onOpenChange={open => { if (!open) dismiss() }}>
+  if (search.stage === 'published' || bootstrap.data?.mutationsAllowed !== true || !dashboardActions(model).create) return <FocusModal open onOpenChange={open => { if (!open) dismiss() }}>
     <FocusModal.Content onCloseAutoFocus={restoreFocus}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{creationTitle(model, t)}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="min-h-0">

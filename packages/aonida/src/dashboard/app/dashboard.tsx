@@ -464,7 +464,7 @@ function ModelRoute(): UI {
   const model = data?.models.find(candidate => candidate.id === segment)
   if (!data || isUnavailableResource(error)) return <DashboardNotFound />
   if (routeId === documentRoute.id) return model && !model.singleton && isDocumentId(documentId) ? <Outlet /> : <DashboardNotFound />
-  if (routeId === collectionOrganizeRoute.id && (!model || (!model.hierarchy && !model.orderable) || (!data.administrator && model.access?.organize !== true) || stage !== 'draft' || data.mutationsAllowed !== true)) return <DashboardNotFound />
+  if (routeId === collectionOrganizeRoute.id && (!model || model.lifecycle?.actions?.update === false || (!model.hierarchy && !model.orderable) || (!data.administrator && model.access?.organize !== true) || stage !== 'draft' || data.mutationsAllowed !== true)) return <DashboardNotFound />
   if (model) {
     if (model.singleton && routeId !== collectionIndexRoute.id) return <DashboardNotFound />
     const Override = model.singleton ? singletonOverride : collectionOverride
@@ -1260,6 +1260,7 @@ function HomeView(): UI {
     <InjectionZone name="home.main" context={context} />
     <DashboardView name="EditorialHome" {...workspace} stage={stage} locale={selection}
     onCreate={model => {
+      if (!workspace.bootstrap.models.some(item => item.id === model && item.lifecycle?.actions?.create !== false && item.access?.create !== false)) return
       if (router.history.location.href !== router.state.location.publicHref ||
         router.state.matches.at(-1)?.routeId !== homeRoute.id) return
       void navigate({ to: dashboardRoutes.create, params: { model }, search: { locale: selection, stage: 'draft' },

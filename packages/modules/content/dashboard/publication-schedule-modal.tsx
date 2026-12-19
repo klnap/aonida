@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { DashboardMessageError, dashboardErrorMessage } from 'aonida/dashboard/i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import { useState, useEffect, useMemo } from 'react'
@@ -17,7 +18,10 @@ export function PublicationScheduleModal({ model, documentId, version, action, w
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
-  const projectTimeZone = useBootstrap().data?.project.defaultSchedulingTimeZone
+  const bootstrap = useBootstrap().data
+  const projectTimeZone = bootstrap?.project.defaultSchedulingTimeZone
+  const target = bootstrap?.models.find(item => item.id === model)
+  const actions = target && dashboardActions(target)
   const choices = existing?.locales ?? (action === 'publish' ? availableLocales : publishedLocales)
   const [timeZone, setTimeZone] = useState(existing?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC')
   useEffect(() => { if (!existing && projectTimeZone) setTimeZone(projectTimeZone) }, [existing, projectTimeZone])
@@ -34,6 +38,7 @@ export function PublicationScheduleModal({ model, documentId, version, action, w
   }, [timeZone])
   async function submit(event: FormEvent) {
     event.preventDefault()
+    if (!actions?.[existing?.status === 'active' ? 'unpublish' : action] || windowEnabled && !actions.unpublish) return
     setBusy(true); setError(undefined)
     try {
       if (choices.length && !selected.length) throw new DashboardMessageError('publishing.scheduleChooseLocale')
@@ -76,7 +81,7 @@ export function PublicationScheduleModal({ model, documentId, version, action, w
             <Select.Trigger aria-label={t('publishing.scheduleTimeZone')}><Select.Value /></Select.Trigger><Select.Content>{timeZones.map(zone => <Select.Item key={zone} value={zone}>{zone}</Select.Item>)}</Select.Content>
           </Select></label>
           <label className="grid gap-2 text-sm">{t('publishing.scheduleStartsAt')}<Input type="datetime-local" required disabled={existing?.status === 'active'} value={when} onChange={event => setWhen(event.target.value)} /></label>
-          {existing && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={windowEnabled} onChange={event => setWindowEnabled(event.target.checked)} />{t('publishing.scheduleWindowEnabled')}</label>}
+          {existing && actions?.unpublish && action === 'publish' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={windowEnabled} onChange={event => setWindowEnabled(event.target.checked)} />{t('publishing.scheduleWindowEnabled')}</label>}
           {windowEnabled && <label className="grid gap-2 text-sm">{t('publishing.scheduleEndsAt')}<Input type="datetime-local" required value={ends} onChange={event => setEnds(event.target.value)} /></label>}
           {choices.length > 0 && <fieldset className="grid gap-2"><legend className="text-sm font-medium">{t('publishing.scheduleLocales')}</legend>{choices.map(locale => <label key={locale} className="flex items-center gap-2 text-sm">
             <input type="checkbox" disabled={Boolean(existing)} checked={selected.includes(locale)} onChange={event => toggleLocale(locale, event.target.checked)} />{localeName(locale)}

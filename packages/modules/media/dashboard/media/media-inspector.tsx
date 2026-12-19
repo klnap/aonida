@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { Icon, Badge, Button, Heading, Text, Skeleton, Drawer } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { MediaEditorSlot } from './media-editor-slot.js'
@@ -81,7 +82,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
     } : {}),
   }))
   const url = client.assetDeliveryURL(model, id)
-  const editable = bootstrap.mutationsAllowed === true && modelSchema?.access?.update !== false && file && (file.kind === 'image' || file.kind === 'video' || file.kind === 'audio') &&
+  const editable = bootstrap.mutationsAllowed === true && modelSchema && dashboardActions(modelSchema).update && file && (file.kind === 'image' || file.kind === 'video' || file.kind === 'audio') &&
     modelSchema?.fields.some(field => field.name === 'framing' && field.type === 'mediaFraming')
   const setEditor = (open: boolean) => { setEditing(open); registerModal(open) }
   const visibleFields = modelSchema?.fields.filter(field => field.trackChanges !== false && !field.admin?.condition &&

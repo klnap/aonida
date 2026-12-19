@@ -284,7 +284,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
                   : <div className="grid gap-2 rounded-md bg-ui-bg-subtle p-3">
                     <RevisionChangeList changes={[{ field: historyField, path: field.identity, key: fieldRevision, scope: { key: '' }, name: field.path, before: historicalValue, after: currentValue, details: [] }]}
                       before={detail.data?.version === undefined ? t('editor.document.viewRevision') : t('editor.document.revisionNumber', { version: detail.data.version })} after={t('editor.document.latestSavedValue')} />
-                    {canMutate && recoveryField(historyField) && historicalValue !== undefined && !equalContent(historicalValue, currentValue) && <Button type="button" size="sm" loading={pendingAction === 'restore-field'} disabled={busy}
+                    {canMutate && canRestoreRevision && recoveryField(historyField) && historicalValue !== undefined && !equalContent(historicalValue, currentValue) && <Button type="button" size="sm" loading={pendingAction === 'restore-field'} disabled={busy}
                       onClick={() => void run('restore-field', async () => {
                         if (!await prompt(t => ({ title: t('editor.document.restoreFieldTitle'), description: t('editor.document.restoreFieldDescription'), confirmText: t('editor.document.restoreFieldAction'), confirmIcon: icons.action.restore, cancelText: t('common.actions.cancel') }))) return
                         await restoreField(field.identity!, field.localized ? scopedLocale : undefined, historicalValue)

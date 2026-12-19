@@ -1,10 +1,11 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Drawer, StatusBadge } from 'aonida/ui'
 import { useDashboardPrompt } from 'aonida/dashboard/components/dashboard-prompt.js'
-import { useDashboardClient } from 'aonida/dashboard/api/dashboard-queries.js'
+import { useBootstrap, useDashboardClient } from 'aonida/dashboard/api/dashboard-queries.js'
 import { dashboardRoutes } from 'aonida/dashboard/navigation/dashboard-routes.js'
 import { Page, Section } from 'aonida/dashboard/layouts/page.js'
 import { dashboardErrorMessage } from 'aonida/dashboard/i18n/errors.js'
@@ -15,6 +16,9 @@ const publicationSchedulesQueryKey = ['dashboard', 'publication-schedules'] as c
 export function PublicationSchedulesSettings() {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
+  const bootstrap = useBootstrap().data
+  const retryAllowed = (schedule: DashboardPublicationSchedule) => bootstrap?.models.some(model =>
+    model.id === schedule.model && dashboardActions(model)[schedule.action] && (!schedule.endsAt || dashboardActions(model).unpublish))
   const queryClient = useQueryClient()
   const prompt = useDashboardPrompt()
   const [selected, setSelected] = useState<DashboardPublicationSchedule>()
@@ -30,6 +34,7 @@ export function PublicationSchedulesSettings() {
   const query = useQuery({ queryKey: publicationSchedulesQueryKey, queryFn: ({ signal }) => client.listPublicationSchedules({ limit: 100 }, signal), refetchInterval: 10000 })
   async function act(schedule: DashboardPublicationSchedule, action: 'cancel' | 'retry') {
     setError(undefined)
+    if (action === 'retry' && !retryAllowed(schedule)) return
     if (action === 'cancel' && !await prompt(translate => ({
       title: translate('publishing.scheduleCancelTitle'), description: translate('publishing.scheduleCancelDescription'),
       confirmText: translate('publishing.scheduleCancel'), cancelText: translate('common.actions.keep'), variant: 'danger',
@@ -56,7 +61,7 @@ export function PublicationSchedulesSettings() {
             <TableCell>{formatScheduleTime(schedule.startsAt, schedule.timeZone)}<p className="text-xs text-ui-fg-subtle">{schedule.timeZone}</p></TableCell>
             <TableCell><button type="button" className="underline-offset-4 hover:underline" onClick={() => setSelected(schedule)}><StatusBadge>{t(`publishing.scheduleStatus.${schedule.status}`)}</StatusBadge><span className="sr-only">{t('settings.jobs.details')}</span></button>
               {schedule.failure && <p className="max-w-xs text-xs text-ui-tag-red-text">{schedule.failure.message}</p>}</TableCell>
-            <TableCell className="space-x-2">{schedule.status === 'failed' && <Button type="button" size="sm" variant="secondary" loading={busy === schedule.id} onClick={() => void act(schedule, 'retry')}>{t('publishing.scheduleRetry')}</Button>}
+            <TableCell className="space-x-2">{schedule.status === 'failed' && retryAllowed(schedule) && <Button type="button" size="sm" variant="secondary" loading={busy === schedule.id} onClick={() => void act(schedule, 'retry')}>{t('publishing.scheduleRetry')}</Button>}
               {schedule.status === 'scheduled' && <Button type="button" size="sm" variant="secondary" loading={busy === schedule.id} onClick={() => void act(schedule, 'cancel')}>{t('publishing.scheduleCancel')}</Button>}</TableCell>
           </TableRow>)}</TableBody></Table>}
     </Section.Body></Section></Page.Body>

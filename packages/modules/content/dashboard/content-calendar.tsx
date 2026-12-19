@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { IconButton, Button, Select, Drawer } from 'aonida/ui'
 import type { DashboardCalendarEvent } from 'aonida/contracts/dashboard'
 import { useEffect, useMemo, useState } from 'react'
@@ -108,8 +109,10 @@ export function ContentCalendar() {
     setPreferenceState({ key: preferenceKey, value: { ...preferences, ...next } })
   }
   function setFilter(key: keyof Filters, value: string | null) { updatePreferences({ filters: { ...filters, [key]: value ?? '' } }) }
+  const retryAllowed = (event: DashboardCalendarEvent) => bootstrap.data?.models.some(model =>
+    model.id === event.model && event.type !== 'release' && dashboardActions(model)[event.type])
   async function scheduleAction(event: DashboardCalendarEvent, action: 'cancel' | 'retry') {
-    if (!event.scheduleId || event.version === undefined) return
+    if (!event.scheduleId || event.version === undefined || action === 'retry' && !retryAllowed(event)) return
     setError(undefined)
     try {
       if (action === 'cancel') await client.cancelPublicationSchedule(event.scheduleId, event.version)
@@ -184,7 +187,7 @@ export function ContentCalendar() {
           {drawerEvent?.scheduleId && <a className="inline-flex h-9 items-center rounded-md border border-ui-border-base px-3 text-sm hover:bg-ui-bg-subtle" href={`${dashboardPagePath('/settings/publication-schedules')}?scheduleId=${encodeURIComponent(drawerEvent.scheduleId)}`}>{t('calendar.openSchedule')}</a>}
           {drawerEvent?.releaseId && <a className="inline-flex h-9 items-center rounded-md border border-ui-border-base px-3 text-sm hover:bg-ui-bg-subtle" href={`${dashboardPagePath('/releases')}?releaseId=${encodeURIComponent(drawerEvent.releaseId)}`}>{t('calendar.openRelease')}</a>}
           {drawerEvent?.scheduleId && drawerEvent.status === 'scheduled' && <Button type="button" variant="secondary" onClick={() => void scheduleAction(drawerEvent, 'cancel')}>{t('publishing.scheduleCancel')}</Button>}
-          {drawerEvent?.scheduleId && drawerEvent.status === 'failed' && <Button type="button" variant="secondary" onClick={() => void scheduleAction(drawerEvent, 'retry')}>{t('publishing.scheduleRetry')}</Button>}
+          {drawerEvent?.scheduleId && drawerEvent.status === 'failed' && retryAllowed(drawerEvent) && <Button type="button" variant="secondary" onClick={() => void scheduleAction(drawerEvent, 'retry')}>{t('publishing.scheduleRetry')}</Button>}
         </Drawer.Footer>
       </Drawer.Content>
     </Drawer.Root>

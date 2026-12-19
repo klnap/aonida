@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import type { DashboardEditorialHomeProps } from 'aonida/dashboard/extensions/dashboard-views.js'
 import { Icon, StatusBadge, Button, IconButton, Popover, Tabs, Tooltip, Container, Heading, Text, Skeleton, Command, CommandInput, CommandItem, CommandList } from 'aonida/ui'
 import { useContext, useMemo, useRef, useState } from 'react'
@@ -55,9 +56,9 @@ export function EditorialHome({ bootstrap, preferences, destinations, stage, loc
   const writable = stage === 'draft' && bootstrap.mutationsAllowed === true
   return <Page>
     <PageHeading title={t('navigation.dashboard')} actions={<>
-      <MediaUploadAction client={client} models={collections.filter(model => model.upload)} enabled={writable}
+      <MediaUploadAction client={client} models={collections.filter(model => model.upload && dashboardActions(model).create)} enabled={writable}
         label={t('navigation.home.upload')} variant="secondary" />
-      {writable && <CreatePicker models={collections.filter(model => !model.upload)} destinations={destinations} onSelect={onCreate} />}
+      {writable && <CreatePicker models={collections.filter(model => !model.upload && dashboardActions(model).create)} destinations={destinations} onSelect={onCreate} />}
     </>} />
     {writable && bootstrap.recoveryIdentity && <RecoveryNotice bootstrap={bootstrap} recents={preferences.recents} locale={locale}
       actor={bootstrap.recoveryIdentity} />}
