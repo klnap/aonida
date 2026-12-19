@@ -62,6 +62,8 @@ export function createContentReleases(options: {
     const user = await options.accessManagement.resolveUser(actor)
     if (user?.status !== 'active' || !user.superAdmin && !canManagePublication(modelFor(entry.model), options.models, user.permissions))
       throw new OperationError('RECORD_ACCESS_DENIED', 'Publication access is no longer available.')
+  }
+  const requireEntry = (entry: StoredContentReleaseEntry) => {
     const model = modelFor(entry.model)
     requireLifecycleAction(model, entry.operation)
     if (entry.revisionIds?.length) requireLifecycleAction(model, 'restore')
@@ -108,6 +110,7 @@ export function createContentReleases(options: {
     const issues: string[] = []
     for (const entry of record.entries) {
       await authorize(actor, entry)
+      requireEntry(entry)
       const state = (await options.api.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
       if (!state) { issues.push(`${entry.model}/${entry.documentId} no longer exists.`); continue }
       if (state.version !== entry.expectedVersion) issues.push(`${entry.model}/${entry.documentId} changed from reviewed version ${entry.expectedVersion} to ${state.version}.`)
@@ -266,6 +269,7 @@ export function createContentReleases(options: {
       validateEntries(inputData.entries)
       if (!inputData.name.trim() || inputData.name.trim().length > 160 || (inputData.description?.length ?? 0) > 2000) throw new OperationError('INVALID_OPERATION', 'Release name and description exceed their allowed lengths.')
       for (const entry of inputData.entries) await authorize(actorId, entry)
+      inputData.entries.forEach(requireEntry)
       return executions(await store().create({ id: randomUUID(), name: inputData.name.trim(), ...(inputData.description ? { description: inputData.description.trim() } : {}), status: 'draft', entries: inputData.entries, createdBy: actorId }))
     },
     async get(id) { const result = await store().get(id); return result ? executions(result) : null },
@@ -273,6 +277,7 @@ export function createContentReleases(options: {
     async update(id, inputData, actorId) {
       validateEntries(inputData.entries)
       for (const entry of inputData.entries) await authorize(actorId, entry)
+      inputData.entries.forEach(requireEntry)
       const current = await store().get(id)
       if (!current || !['draft','failed','conflict'].includes(current.status)) throw new OperationError('INVALID_OPERATION', 'Only draft releases or releases requiring review can be edited.')
       await assertManager(current, actorId)
@@ -290,12 +295,14 @@ export function createContentReleases(options: {
     async publish(id, expectedVersion, actorId) {
       const current = await store().get(id)
       if (current) await assertManager(current, actorId)
+      current?.entries.forEach(requireEntry)
       return publishReviewed(id, expectedVersion, actorId)
     },
     async retry(id, expectedVersion, actorId) {
       const current = await store().get(id)
       if (!current || current.version !== expectedVersion || current.status !== 'failed') throw new OperationError('CONCURRENCY_CONFLICT', 'Only the current failed release can be retried.')
       await assertManager(current, actorId)
+      current.entries.forEach(requireEntry)
       const reset = await store().update({ id, expectedVersion, status: 'draft', failure: null })
       if (!reset) throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed before retry.')
       return publishReviewed(id, reset.version, actorId)

@@ -1,3 +1,5 @@
+import { createAppHost } from '../src/application/instance.js'
+import { aonidaRepositoryRoot, playgroundMigrations } from '../../../tooling/testing/postgres/support.js'
 import { test, expect } from 'vite-plus/test'
 import { defineModel, text } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
@@ -10,6 +12,8 @@ const model = (name, actions, options = {}) => defineModel({
 const data = { title: 'Initial' }
 
 test('disabled mutations roll back the enclosing transaction and leave an independent publication available', async () => {
+  let hooks = 0
+  const hook = { model: 'proof', beforeUpdate() { hooks++ }, beforeDelete() { hooks++ } }
   await customScenario([model('proof', { update: false, delete: false, duplicate: false, unpublish: false, discardDraft: false, restore: false }),
     model('locked', { create: false, duplicate: true })], async ({ services: { api } }) => {
     const input = { model: 'proof', data }
@@ -26,11 +30,12 @@ test('disabled mutations roll back the enclosing transaction and leave an indepe
     await expect(api.create({ ...input, model: 'locked', duplicate: true })).rejects.toMatchObject(disabled('create'))
     await expect(api.restoreRevision({ ...key, revisionId: 'unused' })).rejects.toMatchObject(disabled('restore'))
     await expect(api.discardDraft(key)).rejects.toMatchObject(disabled('discardDraft'))
+    expect(hooks).toBe(0)
     const published = await api.publish(key)
     expect(published.version).toBe(version + 1)
     await expect(api.unpublish({ ...key, expectedVersion: published.version })).rejects.toMatchObject(disabled('unpublish'))
     expect(await api.findById({ ...key, stage: 'published' })).toMatchObject(data)
-  })
+  }, [{ name: 'observer', hooks: [hook] }])
 }, 30000)
 
 test('singleton upserts check the selected branch and locale changes cannot bypass update', async () => {
@@ -78,4 +83,35 @@ test('Management, stale Dashboard clients, leases, bulk previews and schedules e
       expect(await sql`SELECT path FROM aonida_content.field_leases WHERE document_id=${id}`).toEqual([])
       expect(await api.findById({ model: name, id, locale: 'en', stage: 'draft' })).toMatchObject({ ...data, version })
     })
+}, 30000)
+
+test('a worker starting with new configuration fails an old schedule without publishing the draft', async () => {
+  const name = 'scheduledposts'
+  await customScenario([model(name, {})], async ({ url, services, sql, owner }) => {
+    const { id, version } = await services.api.create({ model: name, data })
+    const { token } = await services.api.previewImpact({ model: name, id, operation: 'publish', includeShared: false })
+    const pending = await services.publicationSchedules.create({ model: name, documentId: id, expectedVersion: version,
+      action: 'publish', locales: [], timeZone: 'UTC', startsAt: new Date(Date.now() + 600000).toISOString(),
+      includeShared: false, impactTokens: [{ token }] }, owner.id)
+    const release = await services.contentReleases.create({ name: 'Pending', entries: [{
+      model: name, documentId: id, operation: 'publish', locales: [], expectedVersion: version, includeShared: true,
+    }] }, owner.id)
+    const queued = await services.contentReleases.schedule(release.id, release.version, new Date(Date.now() + 600000), 'UTC', owner.id)
+    const next = await createAppHost({ models: [model(name, { publish: false, delete: false })],
+      database: { url, migrations: playgroundMigrations },
+      authentication: { baseURL: 'http://127.0.0.1:4178', secret: crypto.randomUUID() },
+    }, { root: aonidaRepositoryRoot, production: false })
+    try {
+      await sql`UPDATE aonida_publication.cms_publication_schedule SET starts_at=now()-interval '1 minute' WHERE id=${pending.id}::uuid`
+      await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now()-interval '1 minute' WHERE id=${pending.startExecutionId}::uuid`
+      expect(await next.services.contentReleases.cancel(queued.id, queued.version, owner.id)).toMatchObject({ status: 'cancelled' })
+      await next.services.jobs.processBatch({ limit: 10 })
+      expect(await next.services.publicationSchedules.get(pending.id)).toMatchObject({
+        status: 'failed', failure: { code: 'LIFECYCLE_ACTION_DISABLED' },
+      })
+      expect(await next.services.api.findById({ model: name, id, stage: 'published' })).toBeNull()
+      await expect(next.services.api.delete({ model: name, id, expectedVersion: version })).rejects.toMatchObject(disabled('delete'))
+      expect(await next.services.api.findById({ model: name, id, stage: 'draft' })).toMatchObject({ ...data, version })
+    } finally { await next.close() }
+  })
 }, 30000)
