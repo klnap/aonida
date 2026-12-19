@@ -7,11 +7,10 @@ The owner authorized engineering continuation. [F8](cache-audit/f8.md) remains f
 15.5.2 absolute deadline enforcement covers browser session routes, actor resolution and revalidation.
 PostgreSQL 18 disposable integration passed all 12 authentication email tests, including
 an inconsistent future expiry after 24 hours, passive reads, activity and rotation.
-Mutation-time authorization and revocation ordering still need verification with lease transactions.
 
-15.5.3 universal versions and 15.5.6 Dashboard saves were interrupted mid-implementation.
-Changed-path evidence, lease fencing, adaptive synchronization, Batch Editing, Team Activity,
-avatars and final qualification remain open. No transport expansion or standalone Broadcasting.
+The interrupted implementation stopped during universal version and Dashboard save
+work. The sections below record the continuation through 15.5.8. Standalone
+Broadcasting, WebSockets and LISTEN/NOTIFY remain outside this implementation.
 
 ## 15.5.3 parent versions
 
@@ -22,7 +21,6 @@ Local atomic commands lock the current row directly. Management rejects the atom
 Media removal is an identity-based command with reference checks under lock.
 Focused PostgreSQL checks passed for the four lifecycle combinations, upgrade with
 an existing row, competing saves, stale validators, cache invalidation and media removal.
-Granular merging and mutation coverage outside these paths remain open.
 
 ## 15.5.3 disjoint patches
 
@@ -46,7 +44,7 @@ A save derives touched paths from the patch and validates fences inside its tran
 Structural mutations conservatively require the whole document to be free.
 PostgreSQL tests cover competing tabs, hidden foreign fences, expired renewal,
 stale release, takeover, atomic exclusion and a valid fenced save.
-Dashboard demand handling, role-specific browser qualification and cost measurements remain open.
+A failed conditional save retains the original fence for a valid retry.
 
 ## 15.5.5–6 editing demand
 
@@ -101,3 +99,17 @@ saves consume presented fences in the guard statement. Cancellation still releas
 explicitly. An acquire, renewal and save use three HTTP requests and 81 statements,
 down from four requests and 118. No additional workers, pools or services.
 This sample does not establish a production throughput or latency bound.
+
+## 15.5.8 qualification record
+
+The local offline campaign passed 1,091 tests with four failures. PostgreSQL 18.7
+passed 475 tests with 16 failures and one opt-in measurement skipped. All failed
+suites passed on focused reruns after aligning fixtures with current session queries,
+parent versions and transaction methods and finishing the workspace build.
+The opt-in measurement ran separately against a disposable cluster with statement
+statistics. The dependency audit passed. These are aggregate results across runs.
+
+Before deployment, verify real browser behavior across roles, session revocation
+during editing, interrupted networks, multi-instance load and private avatar storage
+reconciliation. Carry forward the outstanding security and recovery work and the
+failed F8 gate. No production, release or public deployment approval follows.

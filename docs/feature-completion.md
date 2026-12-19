@@ -1,5 +1,13 @@
 # Feature Completion Ledger
 
+## Stage 15.5 · Session lifecycle and collaborative editing
+
+[Engineering checkpoint and qualification](architecture/session-collaboration.md)
+covers absolute session deadlines, universal versions, disjoint edits, field leases,
+demand-driven HTTP, forms, Batch Editing, Team Activity and private avatars.
+The historical 15.4 restriction to revisioned edits is superseded. Apply owner
+migrations before upgrading. F8 remains failed. Deployment and public release remain NO-GO.
+
 ## Stage 15.4 · Engineering closure
 
 **GO for Stage 15.5 development within the versioned editing scope.** This supersedes the development hold below. F8 remains failed. Deployment and public release remain NO-GO.
