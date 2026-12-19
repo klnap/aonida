@@ -1,5 +1,6 @@
 import { expect, test } from 'vite-plus/test'
-import { scenario } from './testing/management.mjs'
+import { defineModel, text } from '../src/models/declarations.js'
+import { customScenario, scenario } from './testing/management.mjs'
 
 test('Management checks the draft revision under lock and authenticates before If-Match', async () => {
   await scenario(async ({ request, anonymous, services: { api } }) => {
@@ -30,5 +31,65 @@ test('Management checks the draft revision under lock and authenticates before I
     const current = await read()
     expect(current.headers.get('etag')).not.toBe(tag)
     expect((await current.json()).document.version).toBe(draft.version + 1)
+  })
+}, 30000)
+
+test('conditional edits require draft read access and unsupported mutations reject If-Match', async () => {
+  await scenario(async ({ dashboard, request, anonymous, services: { api } }) => {
+    const model = 'categories'
+    const draft = await api.create({
+      model,
+      locale: 'en',
+      data: { identifier: 'hero', slug: 'hero', name: 'Initial' },
+    })
+    const path = 'models/categories/documents/' + draft.id
+    const input = { locale: 'en', scope: 'localized', data: { name: 'Changed' } }
+    const client = await dashboard()
+    const { secret } = await client.createCredential({
+      name: 'Scoped writer',
+      kind: 'secret',
+      permissions: ['documents:read', 'documents:write'],
+      models: [model],
+      locales: ['en'],
+      expiresInDays: 1,
+      fieldGrants: [{ model, fields: [{ path: 'name', read: true, write: true }] }],
+    })
+    const headers = { 'x-api-key': secret }
+    const condition = { 'If-Match': '"unrelated"' }
+    await anonymous(path, 'PATCH', input, 403, { ...headers, ...condition })
+    await request(path + '/publish', 'POST', { locale: 'en', expectedVersion: draft.version }, 400, condition)
+    await anonymous(path, 'PATCH', { ...input, expectedVersion: draft.version }, 200, headers)
+  })
+}, 30000)
+
+test('direct saves accept revision evidence only when history is enabled', async () => {
+  const models = ['tracked', 'plain'].map((name) =>
+    defineModel({
+      name,
+      localization: 'none',
+      ...(name === 'tracked' ? { lifecycle: { revisions: true } } : {}),
+      fields: { title: text({ required: true }) },
+    }),
+  )
+  await customScenario(models, async ({ request, services: { api } }) => {
+    for (const model of ['tracked', 'plain']) {
+      const doc = await api.create({ model, data: { title: 'Initial' } })
+      const path = 'models/' + model + '/documents/' + doc.id
+      const response = await request(path, 'GET', undefined, 'raw')
+      expect(response.status).toBe(200)
+      const tag = response.headers.get('etag')
+      const body = { data: { title: 'New' } }
+      if (model === 'tracked') {
+        expect(tag).toMatch(/^"document-/)
+        await request(path, 'PATCH', body, 200, { 'If-Match': tag })
+        await request(path, 'PATCH', body, 412, { 'If-Match': tag })
+      } else {
+        expect(tag).toBeNull()
+        await request(path, 'PATCH', body, 412, { 'If-Match': '*' })
+        await request(path, 'PATCH', { ...body, expectedVersion: 1 }, 400)
+        expect((await api.findById({ model, id: doc.id })).title).toBe('Initial')
+        await request(path, 'PATCH', body)
+      }
+    }
   })
 }, 30000)

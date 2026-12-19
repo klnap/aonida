@@ -716,6 +716,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         (input.mode === 'autosave' && !model.lifecycle.drafts.autosave))) {
       throw new OperationError('INVALID_OPERATION', 'The requested draft save mode is disabled.')
     }
+    if ('expectedVersion' in input && input.expectedVersion !== undefined && !model.publishing && !model.lifecycle.revisions)
+      throw new OperationError('INVALID_OPERATION', 'This model does not support document revisions.')
     if (!('id' in input) || !input.id) {
       if (!model.singleton) throw new OperationError('INVALID_OPERATION', `update for collection "${model.id}" requires a document id.`)
       return updateSingletonInternal(connection, after, input)
@@ -787,6 +789,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const locale = scope === 'shared' ? undefined : await resolveLocale(model, input.locale, connection)
     const current = await connection.getSingleton({ model: model.id, ...(locale ? { locale } : {}) })
     if (!current) {
+      if (input.expectedVersion !== undefined) throw new OperationError('CONCURRENCY_CONFLICT', 'The expected singleton no longer exists.')
       const data = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
       if (scope) assertInputScope(model.fields, data, scope === 'shared' ? 'document' : 'localized')
       assertNoGeneratedInput(model.fields, data)

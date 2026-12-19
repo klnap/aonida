@@ -320,3 +320,33 @@ test(
     ),
   30000,
 )
+
+test('conditional singleton saves bind the authorized draft and never create on stale evidence', async () => {
+  await page(async ({ request, anonymous, services }) => {
+    const body = { locale: 'en', data: { headline: 'Original' } }
+    const save = (client, condition, input = body) =>
+      client(path, 'PUT', input, 'raw', { 'If-Match': condition })
+    const read = () => request(path + '?locale=en&stage=draft', 'GET', undefined, 'raw')
+    expect((await save(anonymous, '*')).status).toBe(401)
+    expect((await save(request, '*')).status).toBe(412)
+    await request(path, 'PUT', { ...body, expectedVersion: 1 }, 409)
+    expect(await services.api.get({ model, locale: 'en' })).toBeNull()
+    await request(path, 'PUT', body)
+    const draft = await read()
+    expect(draft.headers.get('cache-control')).toContain('no-store')
+    const tag = draft.headers.get('etag')
+    expect(tag).toMatch(/^"document-/)
+    expect((await save(request, 'W/' + tag)).status).toBe(412)
+    expect((await save(request, tag, { ...body, expectedVersion: 2 })).status).toBe(412)
+    const update = (headline) => save(request, tag, { locale: 'en', data: { headline } })
+    const results = await Promise.all([update('First'), update('Second')])
+    expect(results.filter((result) => result.status === 200)).toHaveLength(1)
+    const conflict = results.find((result) => result.status !== 200)
+    if (conflict.status === 409) expect((await conflict.json()).error.code).toBe('REFERENCE_BUSY')
+    else expect(conflict.status).toBe(412)
+    expect((await update('Stale')).status).toBe(412)
+    const latest = await read()
+    expect(latest.headers.get('etag')).not.toBe(tag)
+    expect((await latest.json()).document.version).toBe(2)
+  })
+}, 30000)
