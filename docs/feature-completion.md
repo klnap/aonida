@@ -1,5 +1,9 @@
 # Feature Completion Ledger
 
+## Stage 15.4.2 · Request memoization and batch loading
+
+[Scoped PostgreSQL reads and compatible composite batches](architecture/cache-audit/m2.md). Implemented within existing read snapshots. C17 and C18 remain partial overall. Frozen performance exceptions and L1 remain open.
+
 ## Stage 15.4.1.C · Performance baseline and acceptance gates
 
 [Local baseline and gate register](architecture/cache-audit/c-baseline.md) on integrated B. Selected measurements complete, reliability and gate coverage partial. L1 persists. Separate 15.4.2 work may proceed under the documented limits. No production qualification.
