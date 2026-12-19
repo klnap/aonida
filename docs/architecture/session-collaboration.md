@@ -23,3 +23,15 @@ Media removal is an identity-based command with reference checks under lock.
 Focused PostgreSQL checks passed for the four lifecycle combinations, upgrade with
 an existing row, competing saves, stale validators, cache invalidation and media removal.
 Granular merging and mutation coverage outside these paths remain open.
+
+## 15.5.3 disjoint patches
+
+Native0002_content adds one evidence row per participating document. An explicit
+Local API mergeDisjoint patch records the last version per touched schema path and
+locale in the parent update statement. Repeated autosaves replace the same keys.
+Groups use child paths. Rich text and replacement collections use whole fields.
+The map grows with distinct field and locale keys, independently of edit count.
+A strict write creates a gap. The next tracked edit starts a new continuous range.
+Stale merges check both requested and generated paths. No field values are stored.
+PostgreSQL regressions cover fresh and incremental owner migration, gap rejection,
+overlap, independent fields, locale separation and shared collisions.

@@ -98,3 +98,20 @@ test('direct saves require parent versions independently of history', async () =
     }
   })
 }, 30000)
+
+test('granular edits require continuous evidence and preserve unrelated changes', async () => {
+  const model = 'mergeproof'
+  await customScenario([defineModel({ name: model, localization: 'none',
+    fields: { title: text(), caption: text() } })], async ({ services: { api } }) => {
+    const { id } = await api.create({ model, data: { title: 'Initial', caption: 'Before' } })
+    const edit = (expectedVersion, data) => api.update({ model, id, expectedVersion, data, mergeDisjoint: true })
+    await edit(1, { title: 'First' })
+    await expect(edit(1, { title: 'Conflict' })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    expect(await edit(1, { caption: 'Second' })).toMatchObject({ title: 'First', caption: 'Second', version: 3 })
+    await api.update({ model, id, atomic: true, data: { title: 'Untracked' } })
+    await expect(edit(3, { caption: 'Gap' })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    await edit(4, { title: 'Restart' })
+    await expect(edit(3, { caption: 'Still stale' })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    expect(await edit(4, { caption: 'Fresh' })).toMatchObject({ title: 'Restart', version: 6 })
+  })
+}, 30000)

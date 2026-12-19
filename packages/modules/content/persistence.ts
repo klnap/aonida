@@ -145,7 +145,8 @@ export interface DocumentDatabaseOperations {
   deleteDocument(input: DocumentReference): Promise<boolean>
   deleteLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly locale: string }): Promise<boolean>
   lockLifecycleDocument(input: DocumentReference): Promise<number>
-  advanceLifecycleVersion(input: DocumentReference & { readonly expectedVersion: number }): Promise<number>
+  canMergeEdit?(input: DocumentReference & { base: number; version: number; paths: readonly string[] }): Promise<boolean>
+  advanceLifecycleVersion(input: DocumentReference & { readonly expectedVersion: number; readonly paths?: readonly string[] }): Promise<number>
   publicationDraft(input: DocumentReference & { readonly locale?: string }): Promise<{ readonly base: DocumentData; readonly draft: DocumentData } | null>
   writePublishedState(input: { readonly model: string; readonly id: string; readonly shared: DocumentData; readonly locale?: string; readonly localeId?: string; readonly localized?: DocumentData; readonly includeShared: boolean; readonly publishedAt: string }): Promise<void>
   deletePublishedLocale(input: { readonly model: string; readonly id: string; readonly locale?: string }): Promise<boolean>

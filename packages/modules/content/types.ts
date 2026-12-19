@@ -195,6 +195,8 @@ export interface FindByIdInput {
 }
 
 export interface UpdateInput extends FindByIdInput {
+  /** Permit a stale patch only when all intervening changes are proven disjoint. */
+  readonly mergeDisjoint?: true
   readonly scope?: 'shared' | 'localized'
   /** Optional media editing precondition for non-publishing upload records. */
   readonly expectedUpdatedAt?: string

@@ -151,6 +151,21 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           expect(await api.find({ ...tied, stage: 'published' })).toMatchObject({ docs: [{ id: twin.id }], totalDocs: 1 })
           expect(await api.count({ model, locale: 'en', where: tied.where, stage: 'published' })).toBe(1)
         }
+        if (!drafts && !history) {
+          const base = version!
+          const edit = { ...key, mergeDisjoint: true as const, expectedVersion: base }
+          await api.update({ ...edit, data: { title: 'English' } })
+          const localized = await api.update({ ...edit, locale: 'pl', data: { title: 'Polski' } })
+          expect(localized.version).toBe(base + 2)
+          const shared = await api.update({ ...edit, data: { slug: 'shared' } })
+          await expect(api.update({ ...edit, locale: 'pl', data: { slug: 'competing' } }))
+            .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+          expect(await api.findById(key)).toMatchObject({ title: 'English', slug: 'shared' })
+          const evidence = await sql`SELECT paths FROM aonida_content.edit_evidence WHERE document_id = ${key.id}`
+          expect(evidence).toHaveLength(1)
+          expect(Object.values(evidence[0]!.paths)).toEqual(expect.arrayContaining([base + 1, base + 2, base + 3]))
+          expect(shared.version).toBe(base + 3)
+        }
       } finally { await app.close() }
     })
   }, 60000)

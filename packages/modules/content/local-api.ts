@@ -730,7 +730,19 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     await lockForRecordPolicy(connection, model, input.id, 'update')
     const scope = input.scope
     const locale = scope === 'shared' ? undefined : await resolveLocale(model, input.locale, connection)
-    const version = await editVersion(connection, model, input.id, input)
+    const merge = input.mergeDisjoint === true
+    if (merge && (input.atomic || model.upload || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion! < 1))
+      throw new OperationError('INVALID_OPERATION', 'A disjoint edit requires a base version and a non-media document.')
+    const version = merge ? await connection.lockLifecycleDocument({ model: model.id, id: input.id })
+      : await editVersion(connection, model, input.id, input)
+    const stale = merge && input.expectedVersion !== version
+    const checkPaths = async (paths: readonly string[]) => {
+      if (!paths.length || input.expectedVersion! >= version || !await connection.canMergeEdit?.({
+        model: model.id, id: input.id, base: input.expectedVersion!, version, paths,
+      })) throw new OperationError('CONCURRENCY_CONFLICT', 'Reload the document to review overlapping or unverified changes.')
+    }
+    const requested = merge ? editPaths(model.fields, input.data, locale) : []
+    if (stale) await checkPaths(requested)
     const current: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'draft' })
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
@@ -755,9 +767,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     validateRules(model.rules, mergeFieldInput(model.fields, currentData, materialized), 'document', true)
     assertExistingStructureIds(model.fields, materialized, current, model)
     requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, materialized), locale)
+    const paths = merge ? editPaths(model.fields, materialized, locale) : undefined
+    if (stale && paths?.some(path => !requested.includes(path))) await checkPaths(paths)
     if (isPatchNoop(currentData, materialized)) return composeDocument(model, current, version)
     if (Object.keys(split.locale).length && (!locale || !current.localeDocument)) throw new OperationError('OPERATION_NOT_FOUND', 'Create the translation before editing it.')
-    const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
+    const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version, ...(paths && { paths }) })
     if ((model.publishing || model.lifecycle.revisions) && nextVersion !== undefined) {
       const save = async (code: string | undefined, source: StoredDocumentResult) => {
         const before = contentData(model, composeDocument(model, source))
@@ -2462,6 +2476,23 @@ function containsComputation(field: CompiledField): boolean {
 
 function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
   return fields.flatMap(field => [field, ...flattenFields(field.fields ?? [])])
+}
+
+// Groups are patched recursively. Lists, blocks and rich text are replaced as whole fields.
+function editPaths(fields: readonly CompiledField[], patch: Readonly<Record<string, JsonValue>>, locale?: string): string[] {
+  const paths: string[] = []
+  for (const field of fields) {
+    if (!Object.hasOwn(patch, field.name)) continue
+    const value = patch[field.name]
+    if (field.type === 'group') {
+      if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'A granular group edit must specify its child fields.')
+      paths.push(...editPaths(field.fields ?? [], value, locale))
+    } else {
+      if (field.localized && !locale) throw new OperationError('INVALID_LOCALIZATION', 'Choose a locale for localized edits.')
+      paths.push(JSON.stringify([field.localized ? locale : null, field.path]))
+    }
+  }
+  return paths
 }
 
 function mergeFieldInput(fields: readonly CompiledField[], current: Readonly<Record<string, JsonValue>>, patch: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
