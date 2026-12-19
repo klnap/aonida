@@ -350,6 +350,7 @@ test('only explicit activity renews a live human session and rotation preserves 
     const origin = 'https://cms.example.test'
     const auth = createAuthentication({
       databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true,
+      resolveUserAccess: async () => ({ status: 'active', superAdmin: true, permissions: [], roles: [] }),
       secret: crypto.randomUUID(), logger: () => {},
     })
     const email = 'session@example.test'
@@ -379,6 +380,17 @@ test('only explicit activity renews a live human session and rotation preserves 
       expect((await clocks()).remaining).toBeLessThanOrEqual(60)
       expect(await read(true)).toBeTruthy()
       expect((await clocks()).remaining).toBeGreaterThan(3590)
+      await sql.unsafe(`UPDATE auth.session SET "createdAt" = now() - interval '24 hours 1 second',
+        "updatedAt" = now() - interval '59 minutes', "expiresAt" = now() + interval '1 minute'`)
+      expect((await auth.actor(request())).status).toBe('unauthenticated')
+      expect((await auth.humanActor(request())).status).toBe('unauthenticated')
+      expect((await auth.sessionIdentity(request())).status).toBe('unauthenticated')
+      expect((await auth.roleActor(request())).status).toBe('unauthenticated')
+      expect(await read()).toBeNull()
+      expect(await read(true)).toBeNull()
+      const replacementCookie = sessionCookie(await post('sign-in/email', { email, password }))
+      expect(replacementCookie).not.toBe(cookie)
+      cookie = replacementCookie
       await sql.unsafe(`UPDATE auth.session SET "createdAt" = now() - interval '23 hours 55 minutes',
         "expiresAt" = now() + interval '2 minutes'`)
       await Promise.all([read(true), read(true), read()])
