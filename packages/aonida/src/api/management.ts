@@ -156,6 +156,7 @@ export interface ManagementAccessUserRolesResponse { readonly contractVersion: 1
 export interface ManagementDiagnosticsResponse {
   readonly contractVersion: 1
   readonly components: AppDiagnostics & {
+    readonly cache?: import("../../../modules/content/public/cache.js").ContentCacheStats
     /** Authentication readiness. Never lists users, sessions or secrets. */
     readonly authentication: {
       readonly schema: 'available' | 'incompatible' | 'unavailable'

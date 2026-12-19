@@ -32,7 +32,7 @@ export interface ContentAPI {
 
 export function createContentAPI(schema: CompiledSchema, database: ContentDatabase | undefined, options: AppDefinition['contentAPI'],
   features: readonly RichTextFeatureDefinition[], localization?: LocalizationDatabaseOperations, redirects?: RedirectDatabaseOperations,
-  redirectsEnabled = false): ContentAPI {
+  redirectsEnabled = false, cache?: ReturnType<typeof import('./cache.js').createContentCache>): ContentAPI {
   for (const id of options?.publicMediaCollections ?? []) {
     if (!schema.models.some(model => model.id === id && model.upload)) {
       throw new OperationError('INVALID_CONFIG', 'Content API publicMediaCollections must list configured upload collections.')
@@ -162,7 +162,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
       else await waitForSlot(deadline, context.signal)
       try {
         check()
-        return await database.read({ ...internal, deadline }, async session => {
+        const load = () => database.read({ ...internal, deadline }, async session => {
           const plan = resolveContentPlanLocales(requestPlan, session.localization())
           if (publishableGrants) for (const query of plan.queries) {
             const grant = publishableGrants.find(entry => entry.model === query.model.id)
@@ -252,6 +252,8 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
           check()
           return response
         })
+        return await (cache ? cache.read(requestPlan, !draftGrant && !publishableGrants && !keyScope &&
+          options?.anonymous !== false, database, deadline, check, load, context.signal) : load())
       } catch (error) { throw asContentError(error) }
       finally { release() }
     },

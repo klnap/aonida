@@ -24,6 +24,7 @@ import type { AccessManagementAPI } from "../../../modules/auth/access-managemen
 import { createMediaAPI } from "../../../modules/media/api.js"
 import { createContentSearch } from "../../../modules/content/search.js"
 import type { ContentSearchInput, ContentSearchResult } from "../../../modules/content/search.js"
+import { cacheSettings, createContentCache } from '../../../modules/content/public/cache.js'
 import { createContentAPI } from "../../../modules/content/public/index.js"
 import type { ContentAPI } from "../../../modules/content/public/index.js"
 import { effectiveModelLocales } from "../../../modules/localization/localization.js"
@@ -189,7 +190,7 @@ export interface AppServices {
   /** Bounded readiness evidence: database reachable and schema readable. An uninitialized project is ready for first-run setup. */
   ready(): Promise<Readiness>
   /** Bounded, read-only operational evidence for protected diagnostics. */
-  diagnostics(): Promise<AppDiagnostics>
+  diagnostics(): Promise<AppDiagnostics & { cache?: import('../../../modules/content/public/cache.js').ContentCacheStats }>
   /**
    * Stops new outbox work, then closes the database connections this app opened. Safe to call more than once.
    * In-flight deliveries are left leased and are recovered by the lease expiry, so their outcomes stay uncertain, never lost.
@@ -200,6 +201,7 @@ export interface AppServices {
 
 function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   validateConfig(config)
+  if (config.providers?.cache !== undefined) cacheSettings(config.providers.cache)
   validateTranslationConfig(config.providers?.translation, config.translation)
   const orderedModules = resolveModules(config.modules)
   // Validate named operation contributions before opening database connections.
@@ -313,7 +315,8 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
   const project = await initializeProject(database, schema, config)
   const redirectsModule = orderedModules.find(module => module.name === 'redirects')
   const redirectsEnabled = redirectsModule?.redirects !== undefined
-  const content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization, database?.redirects, redirectsEnabled)
+  const cache = config.providers?.cache ? createContentCache(config.providers.cache, schema) : undefined
+  const content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
   const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects) : undefined
   let cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined
   const { api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
@@ -435,7 +438,7 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
     logger,
     signal: lifecycle.signal,
     ready: () => checkReadiness(health),
-    diagnostics: () => collectDiagnostics(health),
+    diagnostics: async () => ({ ...await collectDiagnostics(health), ...(cache && { cache: cache.stats() }) }),
     close() {
       closing ??= (async () => {
         const started = Date.now()
@@ -444,6 +447,7 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
         results.push(...await Promise.allSettled([
           ...(database ? [database.close()] : []),
           closeConfiguredProviders(config, logger),
+          ...(cache ? [cache.close()] : []),
         ]))
         logger({ level: 'info', component: 'runtime', event: 'stopped', durationMs: Date.now() - started })
         const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')

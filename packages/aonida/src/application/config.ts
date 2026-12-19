@@ -85,7 +85,7 @@ export function defineConfig(input: ConfigInput): AppConfig {
     passwordRecovery: true, blockedPasswordSha256: true, checkBreachedPasswords: true, legacyPasswordUntil: true,
     emailOtp: true, requireEmailCode: true, authorizePasswordRecovery: true, trustedProxyHeader: true,
   })
-  if (input.providers !== undefined) checkKeys(input.providers, 'providers', { storage: true, translation: true, email: true, upload: true })
+  if (input.providers !== undefined) checkKeys(input.providers, 'providers', { cache: true, storage: true, translation: true, email: true, upload: true })
   if (input.dashboard !== undefined) checkKeys(input.dashboard, 'dashboard', { i18n: true, entry: true, styles: true, favicon: true, developerTools: true })
   if (input.dashboard?.developerTools !== undefined) checkKeys(input.dashboard.developerTools, 'dashboard.developerTools', {
     search: true, queryPlayground: true, editorialFeed: true,

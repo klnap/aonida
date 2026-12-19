@@ -708,6 +708,7 @@ export interface LocaleMetadata {
 
 export interface AppDefinition {
   readonly providers?: {
+    readonly cache?: import("../../../modules/content/public/cache.js").ContentCacheProvider
     readonly email?: import("../providers/email/index.js").EmailConfig | import("../providers/email/index.js").EmailAdapter
     /** Named storage instances. `media` defaults to LocalStorage at the application composition boundary. */
     readonly storage?: Readonly<Record<string, import("../providers/storage/types.js").StorageAdapter>>

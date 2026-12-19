@@ -816,11 +816,11 @@ function cloneModule(module: Module): Module {
 
 export function validateConfig(config: AppDefinition): void {
   if (!config || !Array.isArray(config.models)) fail('INVALID_CONFIG', 'AppConfig must include a models array.')
-  const misplacedProvider = ['email', 'storage', 'defaultStorage', 'uploadTransport', 'serverMediaProcessor'].find(key => Object.hasOwn(config, key))
+  const misplacedProvider = ['cache', 'email', 'storage', 'defaultStorage', 'uploadTransport', 'serverMediaProcessor'].find(key => Object.hasOwn(config, key))
   if (misplacedProvider) fail('INVALID_CONFIG', 'Configure provider selections under AppConfig.providers.')
   if (config.providers !== undefined && (!isObject(config.providers) ||
-      Object.keys(config.providers).some(key => !['email', 'storage', 'translation', 'upload'].includes(key)))) {
-    fail('INVALID_CONFIG', 'AppConfig.providers accepts email, storage, translation, and upload.')
+      Object.keys(config.providers).some(key => !['email', 'storage', 'translation', 'upload', 'cache'].includes(key)))) {
+    fail('INVALID_CONFIG', 'AppConfig.providers accepts email, storage, translation, upload, and cache.')
   }
   if (config.translation && (Object.hasOwn(config.translation, 'provider') || Object.hasOwn(config.translation, 'adapter'))) {
     fail('INVALID_CONFIG', 'Select the translation adapter through AppConfig.providers.translation.')

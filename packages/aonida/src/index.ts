@@ -1,4 +1,6 @@
 export * from './framework.js'
+export { memoryCache } from './providers/cache/memory.js'
+export type { ContentCacheOptions, ContentCacheProvider, ContentCacheStore, ContentCacheStats } from '../../modules/content/public/cache.js'
 export * from './api/index.js'
 export { sanityStorage } from '@aonida/storage-sanity'
 export { localStorage } from '@aonida/storage-local'
