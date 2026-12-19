@@ -1,3 +1,4 @@
+import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { documentValidator, matchesRevision } from './document-validator.js'
 import {
   createManagementPolicy,
@@ -2717,6 +2718,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           !authorizeHumanPermissions(actor, ['documents:write', `model.${permissionSegment(model.id)}:update`]).allowed)
         throw new OperationError('RECORD_ACCESS_DENIED', 'Editing is unavailable.')
       const body = await readObjectBody(context.req.raw)
+      if (body.action === 'acquire' || body.action === 'sync') requireLifecycleAction(compiled, 'update')
       assertKeys(body, ['clientId', 'action', 'paths', 'fences', 'locale'])
       const editor = editorIdentity(body)
       const action = body.action
@@ -3624,7 +3626,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const model = requireModel(models, context.req.param('model'))
       if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['locale', 'data', 'parentId'])
+      assertKeys(body, ['locale', 'data', 'parentId', 'duplicate'])
+      if (body.duplicate !== undefined && body.duplicate !== true) throw new OperationError('INVALID_OPERATION', 'Invalid duplicate command.')
       const data = requireData(body.data)
       if (body.parentId !== undefined && !model.hierarchy) {
         throw new OperationError('INVALID_OPERATION', 'Parent selection requires a hierarchical collection.')
@@ -3634,7 +3637,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (model.hierarchy && requested === 'all' && (await runtime.hierarchy.snapshot({ model: model.id, ...(locale ? { locale } : {}) })).mode === 'per-locale') {
         throw new OperationError('INVALID_LOCALIZATION', 'Choose a locale to create a node.', { errorReason: 'localeRequired' })
       }
-      const input = { model: model.id, ...(locale ? model.localization === 'none' ? { hierarchyLocale: locale } : { locale } : {}), context: dashboardContext, data: data as Record<string, JsonValue> }
+      const input = { model: model.id, ...(body.duplicate === true && { duplicate: true as const }), ...(locale ? model.localization === 'none' ? { hierarchyLocale: locale } : { locale } : {}), context: dashboardContext, data: data as Record<string, JsonValue> }
       const document = model.hierarchy
         ? await runtime.hierarchy.createChild({ ...input, parentId: body.parentId == null ? null : readHierarchyId(body.parentId, 'parentId') })
         : await runtime.api.create(input)

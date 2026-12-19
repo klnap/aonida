@@ -910,7 +910,7 @@ export class DashboardClient {
       (value): value is DashboardTranslationDetails => isTranslationDetails(value) && value.id === id && (!value.lifecycle || value.lifecycle.id === id))
   }
 
-  createDocument(model: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; parentId?: string | null }): Promise<DashboardDocumentResult> {
+  createDocument(model: string, input: { duplicate?: true; locale?: string; data: Readonly<Record<string, unknown>>; parentId?: string | null }): Promise<DashboardDocumentResult> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents`, 'POST', input, documentFor(undefined, input.locale))
   }
 
