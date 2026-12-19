@@ -1,5 +1,7 @@
 # Stage 15.4.1.A · Source and architecture audit
 
+**15.4.8 update.** [Gate outcomes, recovery and current C01–C32 disposition](f8.md) supersede the historical status below.
+
 **15.4.2 update.** [Snapshot reuse, composite batching and qualification](m2.md).
 
 **C update.** [Performance baseline, frozen gates and handoff](c-baseline.md) on integrated B. No contract status promotion.
