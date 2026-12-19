@@ -1,5 +1,21 @@
 # Feature Completion Ledger
 
+## Stage 15.6.1 · Declarative lifecycle actions
+
+[Action dependencies and examples](aonida/authorization-publication.md#declarative-lifecycle-actions)
+cover static Collection and Singleton switches, Content enforcement, API metadata
+and Dashboard controls. PostgreSQL regression tests include rollback, hooks,
+Singleton initialization, stale clients, credentials and a worker restart with
+changed actions. Chromium smoke checks covered read-only inspection, history,
+independent publication controls and blocked creation without editing traffic.
+
+A local PostgreSQL 18 comparison against bb97216 counted identical statement
+calls before and after with one Dashboard request per operation. Bootstrap used
+6, acquire and renew 17 each, autosave 47, strict save 44, five-row list 35,
+bulk preview 32 and bulk execution 202. This sample measures incremental work
+only. F8 remains failed. Production qualification, deployment and public release
+remain NO-GO.
+
 ## Stage 15.5 · Session lifecycle and collaborative editing
 
 [Engineering checkpoint and qualification](architecture/session-collaboration.md)
