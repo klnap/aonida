@@ -1,3 +1,4 @@
+import { compileLifecycle } from 'aonida/models/lifecycle'
 import { expect, test } from 'vite-plus/test'
 import { formatQuerySource, parseQuerySource, variableNames, QuerySyntaxError } from './syntax.js'
 import { examples, validateQuery } from './validation.js'
@@ -26,6 +27,7 @@ const model = (id, fields, singleton = false) => ({
   singleton,
   contentPublic: true,
   publishing: true,
+  lifecycle: compileLifecycle({ drafts: true }, { singleton }),
   localization: 'none',
 })
 const schema = {

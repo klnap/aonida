@@ -1,3 +1,4 @@
+import { compileLifecycle } from 'aonida/models/lifecycle'
 import { describe, expect, test } from 'vite-plus/test'
 import { executeImport, exportContent, parseImportExportJson, parseImportExportCsv, serializeImportExportJson, serializeImportExportCsv } from './content-transfer.js'
 import { createImportExportAPI } from './content-transfer.js'
@@ -78,7 +79,7 @@ describe('content transfer formats', () => {
     const api = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({
       create: async ({ data }: { data: unknown }) => { captured.push(data); return { id: 'doc_' + '0'.repeat(26) } },
     }) }
-    const transfer = createImportExportAPI(api as never, { models: [{ id: 'entry', fields, localization: 'none' }] } as never)
+    const transfer = createImportExportAPI(api as never, { models: [{ id: 'entry', fields, localization: 'none', lifecycle: compileLifecycle() }] } as never)
     const input = { filename: 'data.xlsx', model: 'entry', mode: 'create' as const, authorization: { assertModel() {}, assertDocument() {}, assertFields() {} } }
     const sheet = async (field: string) => writeXlsx({ sheets: [{ name: 'Data', rows: [[field], [42]] }] })
     await expect(transfer.importFile({ ...input, bytes: await sheet('bigInteger') })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
@@ -108,7 +109,7 @@ describe('content transfer formats', () => {
       { name: 'enabled', path: 'enabled', type: 'checkbox', dataType: 'boolean', localized: false },
       { name: 'note', path: 'note', type: 'text', dataType: 'string', localized: false },
     ]
-    const model = { id: 'article', singleton: false, localization: 'none', fields }
+    const model = { lifecycle: compileLifecycle(), id: 'article', singleton: false, localization: 'none', fields }
     const transfer = createImportExportAPI(api as never, { models: [model] } as never)
     const bytes = new TextEncoder().encode(`id,title,exact,zero,enabled,note\n${id},"line 1\n雪",'9007199254740993123456789,0,false,\n`)
     const mapping = ['title', 'exact', 'zero', 'enabled', 'note'].map(field => ({ column: field, field }))
@@ -122,7 +123,7 @@ describe('content transfer formats', () => {
   })
 
   test('canonical export groups localized representations by logical document and omits generated fields', () => {
-    const model = { id: 'article', localization: 'document', fields: [
+    const model = { lifecycle: compileLifecycle(), id: 'article', localization: 'document', fields: [
       { name: 'title', path: 'title', type: 'text', dataType: 'string', localized: false },
       { name: 'computedTitle', path: 'computedTitle', type: 'computed', dataType: 'string', localized: false },
     ] } as never
@@ -135,7 +136,7 @@ describe('content transfer formats', () => {
   })
 
   test('field-localized export keeps shared values separate from each locale', () => {
-    const model = { id: 'article', localization: 'field', fields: [
+    const model = { lifecycle: compileLifecycle(), id: 'article', localization: 'field', fields: [
       { name: 'siteName', path: 'siteName', type: 'text', dataType: 'string', localized: false },
       { name: 'headline', path: 'headline', type: 'text', dataType: 'string', localized: true },
     ] } as never
@@ -149,7 +150,7 @@ describe('content transfer formats', () => {
 
   test('imports persisted array and block identities as structural metadata', async () => {
     const itemId = `itm_${'1'.repeat(26)}`, blockId = `blk_${'2'.repeat(26)}`, documentId = `doc_${'3'.repeat(26)}`
-    const model = { id: 'article', localization: 'none', fields: [
+    const model = { lifecycle: compileLifecycle(), id: 'article', localization: 'none', fields: [
       { name: 'links', path: 'links', type: 'array', dataType: 'array', fields: [{ name: 'label', path: 'links.label', type: 'text', dataType: 'string' }] },
       { name: 'layout', path: 'layout', type: 'blocks', dataType: 'blocks', blocks: [{ id: 'copy', fields: [{ name: 'label', path: 'layout.label', type: 'text', dataType: 'string' }] }] },
     ] }
@@ -180,7 +181,7 @@ describe('content transfer formats', () => {
       const requested = new Set(input.where?.id?.in ?? [])
       return { docs: [first, second, other].filter(id => requested.has(id)).map(id => ({ id, title: id })), totalDocs: requested.size, page: 1, limit: 100, totalPages: 1 }
     } }
-    const model = { id: 'article', singleton: false, localization: 'none', fields: [{ name: 'title', path: 'title', type: 'text', dataType: 'string', localized: false }] }
+    const model = { lifecycle: compileLifecycle(), id: 'article', singleton: false, localization: 'none', fields: [{ name: 'title', path: 'title', type: 'text', dataType: 'string', localized: false }] }
     const authorization = { assertModel() {}, assertDocument() {}, assertFields() {} }
     const transfer = createImportExportAPI(api as never, { models: [model] } as never)
     const response = await transfer.exportFile({ model: 'article', format: 'json', ids: [second, first], fields: ['title'], authorization })
@@ -202,7 +203,7 @@ describe('content transfer formats', () => {
       getTranslations: async () => ({ id: 'doc_123', translations: [{ locale: 'en', localeId: 'locale_en' }] }),
       transaction: async (run: (tx: typeof transaction) => Promise<unknown>) => run(transaction),
     }
-    const model = { id: 'article', localization: 'document', fields: [{ name: 'title', path: 'title', type: 'text', dataType: 'string' }] }
+    const model = { lifecycle: compileLifecycle(), id: 'article', localization: 'document', fields: [{ name: 'title', path: 'title', type: 'text', dataType: 'string' }] }
     const file = { format: 'aonida-content', version: 1, documents: [{ model: 'article', id: 'doc_123', locales: { fr: { title: 'Bonjour' } } }] } as const
     const authorization = { assertModel() {}, assertDocument() {}, assertFields() {} }
     const result = await executeImport(api as never, { models: [model] } as never, file, { mode: 'update', authorization })
@@ -218,7 +219,7 @@ describe('content transfer formats', () => {
       findById: async () => null,
       transaction: async (run: (transaction: typeof tx) => Promise<unknown>) => { const result = await run(tx); throw Object.assign(new Error('post-commit hook failed'), { committedResult: result }) },
     }
-    const model = { id: 'article', localization: 'none', fields: [{ name: 'title', path: 'title', type: 'text', dataType: 'string', localized: false }] }
+    const model = { lifecycle: compileLifecycle(), id: 'article', localization: 'none', fields: [{ name: 'title', path: 'title', type: 'text', dataType: 'string', localized: false }] }
     const file = { format: 'aonida-content', version: 1, documents: [
       { model: 'article', id: 'doc_123', data: { title: 'first' } }, { model: 'article', id: 'doc_456', data: { title: 'second' } },
     ] } as const
@@ -296,7 +297,7 @@ describe('content transfer formats', () => {
     const normalized = splitAndValidateDocument(fields, independentlyExpected, {
       complete: true, defaults: false, richText: new RichTextFeatureRegistry([]), validateCustomField: () => undefined,
     }).document
-    const model = { id: 'article', localization: 'none', fields } as never
+    const model = { lifecycle: compileLifecycle(), id: 'article', localization: 'none', fields } as never
     const exported = exportContent(model, [{ id: documentId, ...normalized } as never])
     const actual = parseImportExportJson(serializeImportExportJson(exported))
     expect(actual.documents[0]?.data).toEqual({ ...independentlyExpected,
@@ -313,7 +314,7 @@ test('CSV converts dates, offset timestamps and structured cells before persiste
   const api = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({
     create: async ({ data }: { data: unknown }) => { captured.push(data); return { id: 'doc_' + '0'.repeat(26) } },
   }) }
-  const transfer = createImportExportAPI(api as never, { models: [{ id: 'entry', fields, localization: 'none' }] } as never)
+  const transfer = createImportExportAPI(api as never, { models: [{ id: 'entry', fields, localization: 'none', lifecycle: compileLifecycle() }] } as never)
   const load = (row: string) => transfer.importFile({
     bytes: new TextEncoder().encode('date,datetime\n' + row), filename: 'data.csv', model: 'entry', mode: 'create',
     authorization: { assertModel() {}, assertDocument() {}, assertFields() {} },
