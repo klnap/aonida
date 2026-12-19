@@ -226,6 +226,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   async function recordRevision(connection: DatabaseTransaction, model: string, documentId: string, locale: string | undefined, operation: string, version: number, snapshot: Readonly<Record<string, JsonValue>>, operationId?: string,
     status: 'draft' | 'historical' = ['create', 'createLocale', 'save', 'draft', 'autosave', 'restoreRevision'].includes(operation) ? 'draft' : 'historical'): Promise<void> {
     const definition = resolveModel(model)
+    if (!definition.publishing && !definition.lifecycle.revisions) return
     let base: Readonly<Record<string, JsonValue>> | undefined
     if (definition.publishing && !definition.lifecycle.revisions) {
       if (operation === 'unpublish') base = snapshot
@@ -245,9 +246,14 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return model
   }
 
-  async function editVersion(connection: DatabaseTransaction, model: CompiledModel, id: string, expected?: number) {
-    if (model.publishing || (model.lifecycle.revisions && expected !== undefined)) return lockVersion(connection, model.id, id, expected)
-    return model.lifecycle.revisions ? connection.lockLifecycleDocument({ model: model.id, id }) : undefined
+  async function editVersion(connection: DatabaseTransaction, model: CompiledModel, id: string, input: {
+    readonly expectedVersion?: number; readonly atomic?: true; readonly expectedUpdatedAt?: string
+  }) {
+    if (input.atomic && input.expectedVersion !== undefined)
+      throw new OperationError('INVALID_OPERATION', 'Choose either an atomic command or a versioned edit.')
+    if (input.atomic === true || (model.upload && input.expectedUpdatedAt !== undefined && input.expectedVersion === undefined))
+      return connection.lockLifecycleDocument({ model: model.id, id })
+    return lockVersion(connection, model.id, id, input.expectedVersion)
   }
 
   const requirePublishing = (id: string): CompiledModel => {
@@ -542,6 +548,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       // Serialize the source read, write and reference diff, including models without versioned drafts.
       if (db.integrity || reducingAvailability) await requireIntegrity(db).lock({ model: model.id, id: identity }, true)
     }
+    if (identity && action !== 'content.update' && action !== 'content.autosave')
+      await db.leases?.guard({ model: model.id, id: identity })
     const before = await read(identity)
     const beforePublished = action === 'content.publish' || action === 'content.unpublish' ? await read(identity, 'published') : null
     const trackPublic = emitOutbox && db.outbox && model.contentPublic && (model.publishing
@@ -678,7 +686,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const locale = (await resolveLocale(model, input.locale, connection))!
     assertTypeId(input.id, 'doc')
     await lockForRecordPolicy(connection, model, input.id, 'create')
-    const version = await editVersion(connection, model, input.id, input.expectedVersion)
+    const version = await editVersion(connection, model, input.id, input)
     const parent = await connection.getDocument({ model: model.id, id: input.id })
     if (!parent) throw new OperationError('OPERATION_NOT_FOUND', `Document "${input.id}" does not exist in model "${model.id}".`)
     requireRecordAccess(model, 'read', input.context, parent.data)
@@ -716,8 +724,6 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         (input.mode === 'autosave' && !model.lifecycle.drafts.autosave))) {
       throw new OperationError('INVALID_OPERATION', 'The requested draft save mode is disabled.')
     }
-    if ('expectedVersion' in input && input.expectedVersion !== undefined && !model.publishing && !model.lifecycle.revisions)
-      throw new OperationError('INVALID_OPERATION', 'This model does not support document revisions.')
     if (!('id' in input) || !input.id) {
       if (!model.singleton) throw new OperationError('INVALID_OPERATION', `update for collection "${model.id}" requires a document id.`)
       return updateSingletonInternal(connection, after, input)
@@ -726,7 +732,19 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     await lockForRecordPolicy(connection, model, input.id, 'update')
     const scope = input.scope
     const locale = scope === 'shared' ? undefined : await resolveLocale(model, input.locale, connection)
-    const version = await editVersion(connection, model, input.id, input.expectedVersion)
+    const merge = input.mergeDisjoint === true
+    if (merge && (input.atomic || model.upload || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion! < 1))
+      throw new OperationError('INVALID_OPERATION', 'A disjoint edit requires a base version and a non-media document.')
+    const version = merge ? await connection.lockLifecycleDocument({ model: model.id, id: input.id })
+      : await editVersion(connection, model, input.id, input)
+    const stale = merge && input.expectedVersion !== version
+    const checkPaths = async (paths: readonly string[]) => {
+      if (!paths.length || input.expectedVersion! >= version || !await connection.canMergeEdit?.({
+        model: model.id, id: input.id, base: input.expectedVersion!, version, paths,
+      })) throw new OperationError('CONCURRENCY_CONFLICT', 'Reload the document to review overlapping or unverified changes.')
+    }
+    const requested = merge ? editPaths(model.fields, input.data, locale) : []
+    if (stale) await checkPaths(requested)
     const current: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'draft' })
       : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
@@ -751,10 +769,20 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     validateRules(model.rules, mergeFieldInput(model.fields, currentData, materialized), 'document', true)
     assertExistingStructureIds(model.fields, materialized, current, model)
     requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, materialized), locale)
-    if ((model.publishing || model.lifecycle.revisions) && isPatchNoop(currentData, materialized)) return composeDocument(model, current, version)
+    const paths = merge || connection.leases ? editPaths(model.fields, materialized, locale) : undefined
+    if (input.editor && (!merge || !connection.leases || input.context?.actor?.id !== 'user:' + input.editor.userId))
+      throw new OperationError('RECORD_ACCESS_DENIED', 'The editor session is unavailable.')
+    if (input.editor) await connection.leases!.verify(input.editor)
+    if (input.editor) {
+      await connection.leases!.guard({ model: model.id, id: input.id }, requested, input.editor)
+      const derived = paths?.filter(path => !requested.includes(path))
+      if (derived?.length) await connection.leases!.guard({ model: model.id, id: input.id }, derived)
+    } else if (!model.upload) await connection.leases?.guard({ model: model.id, id: input.id }, paths)
+    if (stale && paths?.some(path => !requested.includes(path))) await checkPaths(paths)
+    if (isPatchNoop(currentData, materialized)) return composeDocument(model, current, version)
     if (Object.keys(split.locale).length && (!locale || !current.localeDocument)) throw new OperationError('OPERATION_NOT_FOUND', 'Create the translation before editing it.')
-    const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    if (nextVersion !== undefined) {
+    const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version, ...(merge && paths && { paths }) })
+    if ((model.publishing || model.lifecycle.revisions) && nextVersion !== undefined) {
       const save = async (code: string | undefined, source: StoredDocumentResult) => {
         const before = contentData(model, composeDocument(model, source))
         await recordRevision(connection, model.id, input.id, code, input.mode ?? 'save', nextVersion,
@@ -823,7 +851,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     assertTypeId(input.id, 'doc')
     if (input.locale !== undefined) await resolveLocale(model, input.locale, connection)
     await lockForRecordPolicy(connection, model, input.id, 'delete')
-    const version = await editVersion(connection, model, input.id, input.expectedVersion)
+    const version = await editVersion(connection, model, input.id, input)
     await requireIntegrity(connection).lock({ model: model.id, id: input.id }, true)
     const current = await connection.getDocument({ model: model.id, id: input.id })
     if (!current) return false
@@ -870,7 +898,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const locale = (await resolveLocale(model, input.locale, connection))!
     assertTypeId(input.id, 'doc')
     await lockForRecordPolicy(connection, model, input.id, 'delete')
-    const version = await editVersion(connection, model, input.id, input.expectedVersion)
+    const version = await editVersion(connection, model, input.id, input)
     await requireIntegrity(connection).lock({ model: model.id, id: input.id }, true)
     const current = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
     if (!current?.localeDocument) return false
@@ -2211,7 +2239,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The trashed document is unavailable.')
     requireTrashRestoreAccess(model, input.context, snapshot)
     const version = snapshot.working.version
-    if (model.publishing && (!Number.isSafeInteger(input.expectedVersion) || version !== input.expectedVersion)) {
+    if (!Number.isSafeInteger(input.expectedVersion) || version !== input.expectedVersion) {
       throw new OperationError('CONCURRENCY_CONFLICT', 'The trashed document version has changed.')
     }
     assertImpact(await previewImpact({ ...identity, operation: 'purge' }, db), input.impactToken)
@@ -2253,7 +2281,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const issues = await restorationIssues(db, model, snapshot, true)
     if (issues.length) throw new OperationError('RELATIONSHIP_CONFLICT', issues[0]!.message, { issues })
     const version = snapshot.working.version
-    if (model.publishing && (!Number.isSafeInteger(input.expectedVersion) || version !== input.expectedVersion)) {
+    if (!Number.isSafeInteger(input.expectedVersion) || version !== input.expectedVersion) {
       throw new OperationError('CONCURRENCY_CONFLICT', 'The trashed document version has changed.')
     }
     await integrity.clearTrash(identity)
@@ -2458,6 +2486,23 @@ function containsComputation(field: CompiledField): boolean {
 
 function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
   return fields.flatMap(field => [field, ...flattenFields(field.fields ?? [])])
+}
+
+// Groups are patched recursively. Lists, blocks and rich text are replaced as whole fields.
+function editPaths(fields: readonly CompiledField[], patch: Readonly<Record<string, JsonValue>>, locale?: string): string[] {
+  const paths: string[] = []
+  for (const field of fields) {
+    if (!Object.hasOwn(patch, field.name)) continue
+    const value = patch[field.name]
+    if (field.type === 'group') {
+      if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'A granular group edit must specify its child fields.')
+      paths.push(...editPaths(field.fields ?? [], value, locale))
+    } else {
+      if (field.localized && !locale) throw new OperationError('INVALID_LOCALIZATION', 'Choose a locale for localized edits.')
+      paths.push(JSON.stringify([field.localized ? locale : null, field.path]))
+    }
+  }
+  return paths
 }
 
 function mergeFieldInput(fields: readonly CompiledField[], current: Readonly<Record<string, JsonValue>>, patch: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
@@ -2672,7 +2717,7 @@ function resolveStage(model: CompiledModel, stage: 'draft' | 'published' | undef
 }
 
 async function lockVersion(connection: DatabaseTransaction, model: string, id: string, expectedVersion?: number): Promise<number> {
-  if (!Number.isSafeInteger(expectedVersion) || expectedVersion! < 1) throw new OperationError('CONCURRENCY_CONFLICT', `A valid expectedVersion is required when changing publishable document "${id}".`)
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion! < 1) throw new OperationError('CONCURRENCY_CONFLICT', `A valid expectedVersion is required when changing document "${id}".`)
   const actual = await connection.lockLifecycleDocument({ model, id })
   if (actual !== expectedVersion) throw new OperationError('CONCURRENCY_CONFLICT', `Document "${id}" has changed: expected version ${expectedVersion}, current version is ${actual}.`)
   return actual

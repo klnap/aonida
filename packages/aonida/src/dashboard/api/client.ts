@@ -52,6 +52,18 @@ export interface OAuthConsentDecision {
 
 export interface CommentCounts { total: number; fields: Record<string, number>; writable: boolean; actorId: string }
 export interface DashboardIdentityOption { id: string; name: string }
+export interface DocumentCoordination {
+  version: number
+  leases: readonly { key: string; path: readonly string[]; mine: boolean; fence?: string; expiresAt: string }[]
+  participants: readonly { id: string; name: string }[]
+  now: string
+}
+export interface DocumentEditProof {
+  releaseOnSave?: boolean
+  clientId: string
+  paths: readonly (readonly string[])[]
+  fences: Readonly<Record<string, string>>
+}
 export interface CommentThreadResult {
   thread: CommentThreadView
   access: { actorId: string; writable: boolean }
@@ -174,6 +186,15 @@ export class DashboardClient {
   leaveEditorPresence(model: string, id: string, clientId: string, locale: string | null): Promise<void> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/presence`, 'DELETE', { clientId, locale },
       (value): value is { readonly ok: true } => isRecord(value) && value.ok === true).then(() => undefined)
+  }
+
+  coordinateDocument(model: string, id: string, input: { clientId: string; locale?: string; action: 'sync' | 'acquire' | 'release' | 'leave'; paths?: readonly (readonly string[])[]; fences?: Readonly<Record<string, string>> }, signal?: AbortSignal): Promise<DocumentCoordination> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/coordination`, 'POST', input,
+      (value): value is DocumentCoordination => isRecord(value) && isNumber(value.version) &&
+        Array.isArray(value.leases) && value.leases.every(item => isRecord(item) && isString(item.key) && Array.isArray(item.path) &&
+          item.path.every(isString) && typeof item.mine === 'boolean' &&
+          (item.fence === undefined || isString(item.fence)) && isString(item.expiresAt)) &&
+        Array.isArray(value.participants) && value.participants.every(item => isRecord(item) && isString(item.id) && isString(item.name)) && isString(value.now), {}, signal)
   }
 
   notifications(options: { category?: string; type?: string; unread?: boolean; cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<NotificationPage> {
@@ -309,6 +330,14 @@ export class DashboardClient {
   revokeSession(token: string, currentPassword: string): Promise<unknown> { return this.#auth('/revoke-session', 'POST', { token, currentPassword }) }
   revokeOtherSessions(currentPassword: string): Promise<unknown> { return this.#auth('/revoke-other-sessions', 'POST', { currentPassword }) }
 
+  avatarURL(id: string) { return this.#baseUrl + '/account/avatar/' + encodeURIComponent(id) }
+  async changeAvatar(expected: string | undefined, image?: Blob, x = 0.5, y = 0.5): Promise<string | null> {
+    const params = new URLSearchParams({ expected: expected ?? 'none', x: String(x), y: String(y) })
+    const result = await this.#request('/account/avatar?' + params, undefined,
+      (value): value is { avatar: string | null } => isRecord(value) && (value.avatar === null || isString(value.avatar)),
+      image ? { method: 'POST', body: image } : { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: '{}' })
+    return result.avatar
+  }
   getOwnProfile(signal?: AbortSignal): Promise<AccountProfile> {
     return this.#request('/management/v1/account/profile', signal, (value): value is { contractVersion: 1; profile: AccountProfile } =>
       isRecord(value) && value.contractVersion === 1 && isAccountProfile(value.profile)).then(result => result.profile)
@@ -1079,7 +1108,7 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/singleton`, 'POST', input, documentFor(undefined, input.locale))
   }
 
-  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized' }): Promise<DashboardDocumentResult> {
+  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized'; edit?: DocumentEditProof }): Promise<DashboardDocumentResult> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'PATCH', input, documentFor(id, input.locale))
   }
 
@@ -1554,7 +1583,12 @@ function isAuthenticationEnvelope(value: unknown): value is { authentication: Au
 function isBootstrap(value: unknown): value is DashboardBootstrap {
   if (!isRecord(value) || !isProjectLocalizationState(value.project)) return false
   const project = value.project
-  return (value.comments === undefined || typeof value.comments === 'boolean') &&
+  return (value.avatars === undefined || typeof value.avatars === 'boolean') &&
+    (value.teamActivity === undefined || Array.isArray(value.teamActivity) && value.teamActivity.every(person =>
+      isRecord(person) && isString(person.name) && isString(person.id) &&
+      (person.avatar === undefined || isString(person.avatar)) &&
+      (person.lastActive === undefined || isString(person.lastActive) && Number.isFinite(Date.parse(person.lastActive))))) &&
+    (value.comments === undefined || typeof value.comments === 'boolean') &&
     (value.dashboardModules === undefined || Array.isArray(value.dashboardModules) && value.dashboardModules.every(isString)) &&
     (value.jobs === undefined || Array.isArray(value.jobs) && value.jobs.every(job => isRecord(job) && isString(job.name) && typeof job.adminInput === 'boolean')) &&
     (value.queryPlayground === undefined || typeof value.queryPlayground === 'boolean') &&

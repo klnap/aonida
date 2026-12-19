@@ -342,16 +342,17 @@ export function createAuthentication(options: AuthenticationOptions) {
           if (!live || !live.rowCount) throw new APIError('BAD_REQUEST', { error: 'invalid_grant', error_description: 'Authorize the application again.' })
         }
         const token = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret)
-        if (token && !token.startsWith('v2_')) {
-          // Pre-policy sessions lack trustworthy activity history. Retire only the presented human session.
-          await pool.query('UPDATE "session" SET "expiresAt" = to_timestamp(0) WHERE token = $1 AND "expiresAt" > now()', [token])
-        } else if (token && ctx.path === '/get-session' && ctx.request?.method === 'GET' &&
-          ctx.headers?.get('x-aonida-activity') === '1' && ctx.headers.get('sec-fetch-site') === 'same-origin') {
-          // Serialize against revocation and competing activity. Never revive an expired row.
+        if (token && (ctx.request || !token.startsWith('v2_'))) {
+          // Retire legacy sessions and enforce the absolute deadline even on Better Auth routes.
+          const activity = ctx.path === '/get-session' && ctx.request?.method === 'GET' &&
+            ctx.headers?.get('x-aonida-activity') === '1' && ctx.headers.get('sec-fetch-site') === 'same-origin'
           await pool.query(`UPDATE "session" SET "updatedAt" = clock_timestamp(),
-            "expiresAt" = least("createdAt" + $2 * interval '1 second', clock_timestamp() + interval '1 hour')
+            "expiresAt" = CASE WHEN NOT $3::boolean OR "createdAt" > clock_timestamp() THEN to_timestamp(0)
+              ELSE least("createdAt" + $2 * interval '1 second', clock_timestamp() + interval '1 hour') END
             WHERE token = $1 AND "expiresAt" > clock_timestamp()
-              AND "createdAt" + $2 * interval '1 second' > clock_timestamp()`, [token, lifetime])
+              AND ($4::boolean OR NOT $3::boolean OR "createdAt" > clock_timestamp()
+                OR "createdAt" + $2 * interval '1 second' <= clock_timestamp())`,
+          [token, lifetime, token.startsWith('v2_'), Boolean(activity)])
         }
         if (ctx.path === '/email-otp/send-verification-otp' && ctx.body?.type !== (requireEmailCode ? 'email-verification' : 'sign-in')) {
           throw new APIError('BAD_REQUEST')
@@ -460,10 +461,13 @@ export function createAuthentication(options: AuthenticationOptions) {
       const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
       const session = result.response
       if (!session) return { status: 'unauthenticated' }
-      const granted = await pool.query(`SELECT 1 FROM auth.cms_administrators a
-        JOIN auth.cms_users u ON u.user_id = a.user_id
-        WHERE a.user_id = $1 AND u.status = 'active'`, [session.user.id])
-      if (!granted.rowCount) return { status: 'forbidden' }
+      const live = await pool.query(`SELECT EXISTS (SELECT 1 FROM auth.cms_administrators a
+        JOIN auth.cms_users u ON u.user_id = a.user_id WHERE a.user_id = $2 AND u.status = 'active') AS granted
+        FROM "session" WHERE id = $1 AND "userId" = $2 AND "expiresAt" > clock_timestamp()
+        AND "createdAt" <= clock_timestamp() AND "createdAt" + $3 * interval '1 second' > clock_timestamp()`,
+      [session.session.id, session.user.id, lifetime])
+      if (!live.rowCount) return { status: 'unauthenticated' }
+      if (!live.rows[0].granted) return { status: 'forbidden' }
       const actor = registerActor<HumanActor>({
         type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, superAdmin: true, permissions: [],
       })
@@ -481,8 +485,12 @@ export function createAuthentication(options: AuthenticationOptions) {
       const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
       const session = result.response
       if (!session) return { status: 'unauthenticated' }
-      const active = await pool.query(`SELECT 1 FROM auth.cms_users WHERE user_id = $1 AND status = 'active'`, [session.user.id])
-      if (!active.rowCount) return { status: 'forbidden' }
+      const active = await pool.query(`SELECT u.status FROM "session" s LEFT JOIN auth.cms_users u ON u.user_id = s."userId"
+        WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > clock_timestamp()
+          AND s."createdAt" <= clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()`,
+      [session.session.id, session.user.id, lifetime])
+      if (!active.rowCount) return { status: 'unauthenticated' }
+      if (active.rows[0].status !== 'active') return { status: 'forbidden' }
       return { status: 'ok', sessionId: session.session.id, user: { id: session.user.id, name: session.user.name, email: session.user.email }, setCookies: result.headers.getSetCookie() }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'identity.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
@@ -494,19 +502,16 @@ export function createAuthentication(options: AuthenticationOptions) {
   async function resolveRoleActor(request: Request): Promise<HumanActorResult> {
     if (request.headers.has(apiKeyHeader) || !options.resolveUserAccess) return { status: 'forbidden' }
     try {
-      const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
-      const session = result.response
-      if (!session) return { status: 'unauthenticated' }
-      const active = await pool.query('SELECT 1 FROM auth.cms_users WHERE user_id = $1 AND status = \'active\'', [session.user.id])
-      if (!active.rowCount) return { status: 'forbidden' }
+      const session = await resolveSessionIdentity(request)
+      if (session.status !== 'ok') return { status: session.status }
       const access = await options.resolveUserAccess(session.user.id)
       if (access?.status !== 'active') return { status: 'forbidden' }
       const actor = registerActor<HumanActor>({
         type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email,
         superAdmin: access.superAdmin, permissions: [...access.permissions], roles: access.roles.map(role => role.id),
       })
-      actorSessions.set(actor, session.session.id)
-      return { status: 'ok', actor, setCookies: result.headers.getSetCookie() }
+      actorSessions.set(actor, session.sessionId!)
+      return { status: 'ok', actor, setCookies: session.setCookies }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'role-actor.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }
@@ -665,9 +670,10 @@ export function createAuthentication(options: AuthenticationOptions) {
         const userId = trusted.id.replace(/^user:/, '')
         const current = await pool.query(`SELECT 1 FROM "session" s
           JOIN auth.cms_users u ON u.user_id = s."userId" AND u.status = 'active'
-          WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > now()
-            AND (($3::boolean AND EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id))
-              OR (NOT $3::boolean AND NOT EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id)))`, [sessionId, userId, trusted.superAdmin])
+          WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > clock_timestamp()
+            AND s."createdAt" <= clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()
+            AND (($4::boolean AND EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id))
+              OR (NOT $4::boolean AND NOT EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id)))`, [sessionId, userId, lifetime, trusted.superAdmin])
         if (!current.rowCount) return undefined
         if (!options.resolveUserAccess) return trusted.superAdmin ? trusted : undefined
         const access = await options.resolveUserAccess(userId)

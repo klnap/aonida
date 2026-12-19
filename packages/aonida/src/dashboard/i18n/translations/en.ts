@@ -182,6 +182,17 @@ export const en = {
 
   account: {
     title: 'Account',
+    teamActivity: 'Team activity',
+    activityHint: 'Approximate activity from recent sessions. Times update when the workspace refreshes.',
+    recentlyActive: 'Recently active',
+    lastActive: 'Last active',
+    searchTeam: 'Search team members',
+    noMatches: 'No matching team members.',
+    avatar: 'Profile picture',
+    avatarLimit: 'Choose a JPEG or PNG up to 5 MB.',
+    avatarCrop: 'Adjust crop position',
+    saveAvatar: 'Save picture',
+    removeAvatar: 'Remove picture',
     saveProfile: 'Save profile',
     profileSaved: 'Your profile was updated.',
     profileFailed: 'Your profile could not be updated. Try again.',

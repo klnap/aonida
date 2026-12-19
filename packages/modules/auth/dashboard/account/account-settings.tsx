@@ -1,8 +1,9 @@
 import { InjectionZone } from 'aonida/dashboard/extensions/injection-zone.js'
-import { Icon, Alert, Button, Container, Input, Heading, Text } from 'aonida/ui'
+import { Avatar, AvatarImage, Icon, Alert, Button, Container, Input, Heading, Text } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { resolveMediaCrop } from '@aonida/modules/browser'
 import type { FormEvent } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -54,6 +55,31 @@ export function AccountSettings() {
   const displayedProfile = profileDraft ?? profileQuery.data
   const [profileBusy, setProfileBusy] = useState(false)
   const [profileMessage, setProfileMessage] = useState<{ ok: boolean; text: string }>()
+  const ownAvatar = bootstrap?.teamActivity?.find(person => person.id === bootstrap.workspaceIdentity)?.avatar
+  const [photo, setPhoto] = useState<File>()
+  const [preview, setPreview] = useState<string>()
+  const [dimensions, setDimensions] = useState({ width: 1, height: 1 })
+  const [focus, setFocus] = useState({ x: 0.5, y: 0.5 })
+  useEffect(() => {
+    if (!photo) { setPreview(undefined); return }
+    const url = URL.createObjectURL(photo)
+    setPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [photo])
+  const crop = resolveMediaCrop(dimensions.width, dimensions.height, { aspectRatio: 1, focalPoint: focus })
+  async function saveAvatar(file?: File) {
+    if (profileBusy) return
+    setProfileBusy(true)
+    setProfileMessage(undefined)
+    try {
+      await client.changeAvatar(ownAvatar, file, focus.x, focus.y)
+      setPhoto(undefined)
+      await queryClient.invalidateQueries({ queryKey: bootstrapKey })
+      setProfileMessage({ ok: true, text: t('account.profileSaved') })
+    } catch (reason) {
+      setProfileMessage({ ok: false, text: reason instanceof DashboardRequestError && reason.status === 409 ? t('account.profileConflict') : t('account.profileFailed') })
+    } finally { setProfileBusy(false) }
+  }
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -129,6 +155,36 @@ export function AccountSettings() {
 
   const sections: Record<string, ReactNode> = {
     profile: <Container className="grid gap-4 p-5">
+      {bootstrap?.avatars && <fieldset className="grid gap-3" disabled={profileBusy}>
+        <legend className="mb-2 text-sm font-medium">{t('account.avatar')}</legend>
+        {preview ? <div className="relative size-32 overflow-hidden rounded-full">
+          <img alt={t('account.avatar')} src={preview} className="absolute max-w-none"
+            onLoad={event => setDimensions({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+            style={{ width: 100 / crop.width + '%', height: 100 / crop.height + '%', left: -100 * crop.x / crop.width + '%', top: -100 * crop.y / crop.height + '%' }} />
+        </div> : <Avatar size="lg" fallback={displayedProfile?.name.slice(0, 2) ?? ''}>
+          {ownAvatar && <AvatarImage alt="" src={client.avatarURL(ownAvatar)} />}
+        </Avatar>}
+        <Input type="file" aria-label={t('account.avatar')} accept="image/png,image/jpeg" onChange={event => {
+          const file = event.target.files?.[0]
+          event.target.value = ''
+          if (!file) return
+          if (file.size > 5 * 1024 * 1024 || !['image/png', 'image/jpeg'].includes(file.type)) {
+            setProfileMessage({ ok: false, text: t('account.avatarLimit') })
+            return
+          }
+          setPhoto(file)
+          setFocus({ x: 0.5, y: 0.5 })
+        }} />
+        {photo && dimensions.width !== dimensions.height && <label className="grid gap-1 text-sm">{t('account.avatarCrop')}
+          <input type="range" min="0" max="1" step="0.01" value={dimensions.width > dimensions.height ? focus.x : focus.y}
+            onChange={event => setFocus(dimensions.width > dimensions.height ? { x: event.target.valueAsNumber, y: 0.5 } : { x: 0.5, y: event.target.valueAsNumber })} />
+        </label>}
+        <div className="flex gap-2">
+          {photo && <><Button type="button" onClick={() => void saveAvatar(photo)}>{t('account.saveAvatar')}</Button>
+            <Button type="button" variant="secondary" onClick={() => setPhoto(undefined)}>{t('common.actions.cancel')}</Button></>}
+          {!photo && ownAvatar && <Button type="button" variant="secondary" onClick={() => void saveAvatar()}>{t('account.removeAvatar')}</Button>}
+        </div>
+      </fieldset>}
       {profileQuery.isError ? <Text role="alert" size="small" className="text-ui-fg-error">{t('account.profileFailed')}</Text> : <form className="grid gap-4" onSubmit={event => void saveProfile(event)}>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-1 text-sm">{t('auth.firstName')}<Input autoComplete="given-name" maxLength={120} value={displayedProfile?.firstName ?? ''} disabled={!profileQuery.data || profileBusy} onChange={event => { if (displayedProfile) setProfileDraft({ ...displayedProfile, firstName: event.target.value }) }} /></label>

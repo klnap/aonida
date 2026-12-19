@@ -1,3 +1,4 @@
+import { fieldLeases } from './leases.js'
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { includesMissingLocale } from '../query.js'
 import { effectiveModelLocales } from '../../localization/localization.js'
@@ -79,6 +80,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
   const media = hasUploads ? domains.media(executor, extractData) : undefined
   return {
     ...(media ? { media: media.operations } : {}),
+    leases: fieldLeases(executor),
     integrity: {
       async lockModelReferences(model, exclusive) {
         const key = `tbd-content-reference-index/${model}`
@@ -454,7 +456,11 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       return safeOperation('delete document', () => atomic(async transaction => {
         assertTypeId(input.id, 'doc')
         const model = getModel(models, input.model)
-        const result = await transaction.execute(sql`DELETE FROM ${sql.identifier(model.document.name)} WHERE ${sql.identifier('id')} = ${input.id} RETURNING ${sql.identifier('id')}`)
+        const result = await transaction.execute(sql`WITH released AS (
+          DELETE FROM aonida_content.field_leases WHERE model = ${input.model} AND document_id = ${input.id}
+        ), removed AS (
+          DELETE FROM aonida_content.edit_evidence WHERE model = ${input.model} AND document_id = ${input.id}
+        ) DELETE FROM ${sql.identifier(model.document.name)} WHERE ${sql.identifier('id')} = ${input.id} RETURNING ${sql.identifier('id')}`)
         const deleted = rowsOf(result).length > 0
         if (deleted) await domains.removeRankings(transaction, input, !!model.model.orderable, [...models.values()].some(entry => entry.model.orderable))
         return deleted
@@ -477,16 +483,34 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async lockLifecycleDocument(input) {
       return safeOperation('lock lifecycle document', async () => {
         const model = getModel(models, input.model)
-        if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Publishing is not enabled for model "${input.model}".`)
         const row = firstRow(await executor.execute(sql`SELECT ${sql.identifier('version')} FROM ${sql.identifier(model.document.name)} WHERE ${sql.identifier('id')} = ${input.id} AND ${activeContent(input.model, sql`id`)} FOR UPDATE`))
         if (!row) throw new OperationError('OPERATION_NOT_FOUND', `Document "${input.id}" does not exist in model "${input.model}".`)
         return Number(row.version)
       })
     },
+    async canMergeEdit(input) {
+      const row = firstRow(await executor.execute(sql`SELECT 1 FROM aonida_content.edit_evidence e
+        WHERE model = ${input.model} AND document_id = ${input.id}
+          AND base_version <= ${input.base} AND version = ${input.version}
+          AND NOT EXISTS (SELECT FROM unnest(${textArray(input.paths)}) AS touched(path)
+            WHERE (e.paths ->> touched.path)::integer > ${input.base})`))
+      return Boolean(row)
+    },
     async advanceLifecycleVersion(input) {
       return safeOperation('advance lifecycle version', async () => {
         const model = getModel(models, input.model)
-        const row = firstRow(await executor.execute(sql`UPDATE ${sql.identifier(model.document.name)} SET updated_at = clock_timestamp(), ${sql.identifier('version')} = ${sql.identifier('version')} + 1 WHERE ${sql.identifier('id')} = ${input.id} AND ${sql.identifier('version')} = ${input.expectedVersion} RETURNING ${sql.identifier('version')}`))
+        const advance = sql`UPDATE ${sql.identifier(model.document.name)} SET updated_at = clock_timestamp(), ${sql.identifier('version')} = ${sql.identifier('version')} + 1 WHERE ${sql.identifier('id')} = ${input.id} AND ${sql.identifier('version')} = ${input.expectedVersion} AND ${activeContent(input.model, sql`id`)} RETURNING ${sql.identifier('version')}`
+        // The parent lock serializes updates. A gap resets the oldest provable base.
+        const row = firstRow(await executor.execute(input.paths?.length ? sql`WITH advanced AS (${advance})
+          INSERT INTO aonida_content.edit_evidence AS e (model, document_id, base_version, version, paths)
+          SELECT ${input.model}, ${input.id}, ${input.expectedVersion}, version,
+            (SELECT jsonb_object_agg(path, advanced.version) FROM unnest(${textArray(input.paths)}) AS p(path))
+          FROM advanced
+          ON CONFLICT (model, document_id) DO UPDATE SET
+            base_version = CASE WHEN e.version = excluded.base_version THEN e.base_version ELSE excluded.base_version END,
+            version = excluded.version,
+            paths = CASE WHEN e.version = excluded.base_version THEN e.paths || excluded.paths ELSE excluded.paths END
+          RETURNING version` : advance))
         if (!row) throw new OperationError('CONCURRENCY_CONFLICT', `Document "${input.id}" has changed since version ${input.expectedVersion}.`)
         return Number(row.version)
       })

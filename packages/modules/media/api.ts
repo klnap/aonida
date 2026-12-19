@@ -502,9 +502,9 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     },
     async delete(input) {
       const { model } = modelFor(input.model)
-      if (model.contentPublic || !publiclyDelivered(model, input.id)) return api.delete(input)
+      if (model.contentPublic || !publiclyDelivered(model, input.id)) return api.delete({ ...input, atomic: true })
       return transaction(async (tx, db) => {
-        const deleted = await tx.delete(input)
+        const deleted = await tx.delete({ ...input, atomic: true })
         if (deleted) await enqueuePublicMediaChange(db, model.id, input.id, 'removed')
         return deleted
       })

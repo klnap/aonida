@@ -97,7 +97,7 @@ test('two instances distinguish draft, published and related state without deliv
       const grant = { expiresAt: Date.now() + 60000, resources: [{ model: key.model, ids: [doc.id], locales: ['en'] }] }
       expect(await reader.content.query({ ...key, select: { title: true }, draft: true }, { draftGrant: grant }))
         .toMatchObject({ items: [{ title: 'Working' }] })
-      await writer.api.update({ model: 'authors', id: author.id, data: { name: 'Lee' } })
+      await writer.api.update({ atomic: true, model: 'authors', id: author.id, data: { name: 'Lee' } })
       expect(await read()).toMatchObject({ items: [{ title: 'Release', author: { name: 'Lee' } }] })
       await writer.api.publish({ ...target, expectedVersion: 3 })
       expect(await read()).toMatchObject({ items: [{ title: 'Working' }] })
@@ -129,7 +129,7 @@ test('commit between reading and filling cannot populate the next generation', a
       })
       const first = query()
       await Promise.race([loaded.promise, first.then(() => { throw Error('missing validation') })])
-      await app.api.update({ model: 'authors', id: row.id, data: { name: 'After' } })
+      await app.api.update({ atomic: true, model: 'authors', id: row.id, data: { name: 'After' } })
       release.resolve()
       expect(await first).toMatchObject({ items: [{ name: 'Before' }] })
       expect((await app.diagnostics()).cache!.fills).toBe(0)
@@ -174,7 +174,7 @@ test.skipIf(!process.env.AONIDA_CACHE_REDIS_URL)('shared stores survive applicat
       await control.set(key, signed!.replace('Initial', 'Forged'), 30000)
       expect(await writer.content.query(request)).toEqual(expected)
       expect((await writer.diagnostics()).cache!.corrupt).toBe(1)
-      await writer.api.update({ model: 'authors', id: row.id, data: { name: 'Current' } })
+      await writer.api.update({ atomic: true, model: 'authors', id: row.id, data: { name: 'Current' } })
       const peer = await open()
       try {
         expect(await peer.content.query(request)).toMatchObject({ items: [{ name: 'Current' }] })
@@ -199,22 +199,22 @@ test('singleton shared changes invalidate both locales and preserve reference or
       const a = await app.api.create({ model: 'authors', data: { name: 'A' } })
       const b = await app.api.create({ model: 'authors', data: { name: 'B' } })
       const page = await app.api.update({ model, locale: 'en', data: { title: 'Home', brand: 'Old', editors: [a.id, b.id] } })
-      await app.api.createLocale({ model, id: page.id, locale: 'pl', data: { title: 'Start' } })
+      await app.api.createLocale({ model, id: page.id, expectedVersion: page.version!, locale: 'pl', data: { title: 'Start' } })
       for (const locale of ['pl', 'en', 'pl', 'en']) expect(await read(locale)).toMatchObject({
         title: locale === 'pl' ? 'Start' : 'Home', brand: 'Old', editors: [{ name: 'A' }, { name: 'B' }],
       })
       expect((await app.diagnostics()).cache).toMatchObject({ hits: 2, fills: 2 })
       const edit = { model, id: page.id, scope: 'shared' as const, data: { brand: 'New', editors: [b.id, a.id] } }
-      await expect(app.api.update({ ...edit, expectedVersion: 2 })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await expect(app.api.update({ ...edit, expectedVersion: 1 })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
       expect(await read('en')).toMatchObject({ brand: 'Old' })
-      await app.api.update(edit)
+      await app.api.update({ ...edit, expectedVersion: 2 })
       for (const locale of ['pl', 'en']) expect(await read(locale)).toMatchObject({
         title: locale === 'pl' ? 'Start' : 'Home', brand: 'New', editors: [{ name: 'B' }, { name: 'A' }],
       })
       await app.database!.transaction(async () => {
         expect(await app.database!.content!.version!([model])).toBeUndefined()
       })
-      await Promise.all([a, b].map(({ id }, i) => app.api.update({ model: 'authors', id, data: { name: 'new' + i } })))
+      await Promise.all([a, b].map(({ id }, i) => app.api.update({ atomic: true, model: 'authors', id, data: { name: 'new' + i } })))
       expect(await read('en')).toMatchObject({ editors: [{ name: 'new1' }, { name: 'new0' }] })
       await expect(read('zz')).rejects.toMatchObject({ code: 'INVALID_LOCALE' })
     } finally { await app.close() }
@@ -279,7 +279,7 @@ test('post-commit readers cannot join an earlier Content flight', async () => {
       })
       const first = query()
       await Promise.race([loaded.promise, first.then(() => { throw Error('missing snapshot') })])
-      await app.api.update({ model: 'authors', id: row.id, data: { name: 'After' } })
+      await app.api.update({ atomic: true, model: 'authors', id: row.id, data: { name: 'After' } })
       const second = query()
       // Release only after the follower either joins or completes independently.
       let completed = false
@@ -383,9 +383,9 @@ test('one public snapshot batches compatible IDs without sharing results across 
         await expect(app.content.query({ queries }, { signal: denied.signal })).rejects.toMatchObject({ code: 'DATABASE_TIMEOUT' })
         await expect(app.content.query({ queries }, { publishableGrants: [] })).rejects.toMatchObject({ code: 'UNKNOWN_MODEL' })
         expect(await app.content.query({ queries })).toStrictEqual(expected)
-        await app.api.update({ model, id: first.id, data: { name: 'New' } })
+        await app.api.update({ atomic: true, model, id: first.id, data: { name: 'New' } })
         expect(await app.content.query({ queries })).toStrictEqual({ ...expected, first: { name: 'New' } })
-        await app.api.delete({ model, id: first.id })
+        await app.api.delete({ model, id: first.id, atomic: true })
         expect(await app.content.query({ queries })).toStrictEqual({ ...expected, first: null })
       } finally { spy.mockRestore() }
     } finally { await app.close() }
@@ -416,7 +416,7 @@ test('ID batches separate locales, publication, nested selections and preview gr
         .toStrictEqual({ preview: { title: 'Working' }, second: { title: 'Working' } })
       expect(await read()).toMatchObject({ b: null })
       await app.api.publish({ ...key, id: b.id, expectedVersion: 1 })
-      await app.api.update({ model: 'authors', id: author.id, data: { name: 'Bob' } })
+      await app.api.update({ atomic: true, model: 'authors', id: author.id, data: { name: 'Bob' } })
       expect(await read()).toMatchObject({ a: { author: { name: 'Bob' } }, b: { title: 'Working', author: { name: 'Bob' } } })
       await app.api.unpublish({ ...key, id: a.id, expectedVersion: 2 })
       expect(await read()).toMatchObject({ a: null })

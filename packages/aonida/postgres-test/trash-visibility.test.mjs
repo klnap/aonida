@@ -30,20 +30,21 @@ test(
     customScenario([books, notes], async ({ services: { api } }) => {
       const model = 'books'
       async function trashed(title, owner, team = 'books') {
-        const { id } = await api.create({
+        const { id, version } = await api.create({
           model,
           locale: 'pl',
           data: { team, owner, title },
           context,
         })
-        await api.createLocale({
+        const localized = await api.createLocale({
+          expectedVersion: version,
           model,
           id,
           locale: 'en',
           data: { owner: 'everyone', title: 'English ' + id },
           context,
         })
-        await api.delete({ model, id, context })
+        await api.delete({ model, id, expectedVersion: localized.version, context })
         return id
       }
       const allowed = await trashed('Public', 'alice')
@@ -51,11 +52,11 @@ test(
       await trashed('Unassigned', null)
       await trashed('Other', 'alice', 'records')
       const note = await api.create({ model: 'notes', data: { title: 'Private' }, context })
-      await api.delete({ model: 'notes', id: note.id, context })
+      await api.delete({ model: 'notes', id: note.id, expectedVersion: note.version, context })
       expect((await api.listTrash({ context })).total).toBe(5)
       const [receipt] = (await api.listTrash({ context, query: mixed })).entries
       await expect(
-        api.restoreTrash({ model, id: mixed, trashedAt: receipt.trashedAt }),
+        api.restoreTrash({ model, id: mixed, expectedVersion: receipt.version, trashedAt: receipt.trashedAt }),
       ).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       expect(await api.listTrash({ query: 'confidential' })).toEqual({ entries: [], total: 0 })
       expect(await api.listTrash({})).toMatchObject({
@@ -67,7 +68,7 @@ test(
         entries: [{ id: allowed }],
       })
       const [entry] = (await api.listTrash({ model, query: allowed })).entries
-      expect(await api.restoreTrash({ model, id: allowed, trashedAt: entry.trashedAt })).toBe(true)
+      expect(await api.restoreTrash({ model, id: allowed, expectedVersion: entry.version, trashedAt: entry.trashedAt })).toBe(true)
       expect(await api.listTrash({})).toEqual({ entries: [], total: 0 })
       expect((await api.listTrash({ context })).total).toBe(4)
     }),

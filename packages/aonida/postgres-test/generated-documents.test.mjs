@@ -44,7 +44,7 @@ test(
       }
       expect(item).toMatchObject(expected)
       expect((await api.findById(key)).breakdown).toEqual(expected.breakdown)
-      const next = await api.update({ ...key, data: { units: 5 } })
+      const next = await api.update({ ...key, expectedVersion: item.version, data: { units: 5 } })
       expect(next).toMatchObject({
         units: 5,
         subtotal: 10,
@@ -66,7 +66,7 @@ test(
       const item = await api.create({ model, data: { units: 4, label: 'Original' } })
       const key = { model, id: item.id }
       for (const forged of [{ total: 1 }, { breakdown: { charge: 1 } }]) {
-        await expect(api.update({ ...key, data: { units: 10, ...forged } })).rejects.toMatchObject({
+        await expect(api.update({ ...key, expectedVersion: item.version, data: { units: 10, ...forged } })).rejects.toMatchObject({
           code: 'INVALID_OPERATION',
         })
         await expect(api.create({ model, data: { units: 10, ...forged } })).rejects.toMatchObject({

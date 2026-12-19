@@ -113,7 +113,6 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const dashboardClient = useDashboardClient()
   const bootstrap = useBootstrap().data
   const writable = stage === 'draft' && bootstrap?.mutationsAllowed === true && model.access?.update !== false && data?.document?.recordCapabilities?.update !== false
-  const presence = useEditorPresence(dashboardClient, model.id, documentId, locale, writable && Boolean(data?.document))
   const treeSearch = useSearch({ strict: false })
   const activeTreeLocale = model.hierarchy && model.localization === 'none'
     ? resolveLocaleScope(bootstrap, model, treeSearch.locale).selection : allLocales ? allLocaleOption : locale
@@ -424,9 +423,6 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   }
   return <>
     <InjectionZone name="document.before" context={{ model: model.id, documentId: displayedDocument?.id, view: 'document' }} />
-    {presence && <div className="border-b border-ui-border-base pb-2" role="status" aria-live="polite">
-      <Text size="small" className="text-ui-fg-subtle">{presence}</Text>
-    </div>}
     {actionError !== undefined && <Text size="small" className="text-ui-fg-error" role="alert">{messageText(t, actionError)}</Text>}
     {visiblePublicationSchedules.length > 0 && <section aria-labelledby="publication-schedules-heading" className="grid gap-3 border-b border-ui-border-base py-4">
       <Heading id="publication-schedules-heading" level="h2" className="text-sm">{t('publishing.upcomingSchedules')}</Heading>
@@ -500,40 +496,6 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       publishedLocales={workspace?.locales.filter(item => item.published).map(item => item.locale) ?? []}
       currentLocale={locale} includeSharedDefault={Boolean(workspace?.hasSharedChanges)} onClose={() => setScheduleRequest(undefined)} />}
   </>
-}
-
-function useEditorPresence(client: DashboardClient, model: string, documentId: string | undefined, locale: string | undefined, enabled: boolean): string | undefined {
-  const { t } = useTranslation('dashboard')
-  const bootstrap = useBootstrap().data
-  const clientId = useRef<string | null>(null)
-  if (clientId.current === null) clientId.current = globalThis.crypto?.randomUUID?.() ?? ''
-  const active = enabled && Boolean(documentId && clientId.current)
-  const query = useQuery({
-    queryKey: ['dashboard', 'editor-presence', model, documentId],
-    enabled: active,
-    queryFn: ({ signal }) => client.editorPresence(model, documentId!, locale, signal),
-    refetchInterval: active ? 15_000 : false,
-  })
-  useEffect(() => {
-    if (!active || !documentId || !clientId.current) return
-    let disposed = false
-    const heartbeat = () => {
-      if (!disposed) void client.heartbeatEditorPresence(model, documentId, { clientId: clientId.current!, locale: locale ?? null }).catch(() => undefined)
-    }
-    heartbeat()
-    const interval = setInterval(heartbeat, 20_000)
-    return () => {
-      disposed = true
-      clearInterval(interval)
-      void client.leaveEditorPresence(model, documentId, clientId.current!, locale ?? null).catch(() => undefined)
-    }
-  }, [active, client, documentId, locale, model])
-  const others = query.data?.filter(item => item.actor.id !== bootstrap?.workspaceIdentity) ?? []
-  if (!others.length) return undefined
-  return others.map(item => t('editor.document.presence.editing', {
-    name: item.actor.name,
-    locale: item.locale ? ` · ${item.locale}` : '',
-  })).join(' · ')
 }
 
 function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {

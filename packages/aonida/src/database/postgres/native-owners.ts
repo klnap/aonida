@@ -142,6 +142,50 @@ export const nativeMigrations: { name: string; class: new (...args: ConstructorP
   },
 }))
 
+const editMigration = 'Native0002_content'
+nativeMigrations.push({
+  name: editMigration,
+  class: class extends Migration {
+    override async up() {
+      this.addSql(`CREATE TABLE aonida_content.edit_evidence (
+        model text NOT NULL, document_id text NOT NULL, base_version integer NOT NULL,
+        version integer NOT NULL, paths jsonb NOT NULL,
+        PRIMARY KEY (model, document_id), CHECK (base_version < version AND jsonb_typeof(paths) = 'object')
+      )`)
+    }
+  },
+})
+
+const leaseMigration = 'Native0003_content'
+nativeMigrations.push({
+  name: leaseMigration,
+  class: class extends Migration {
+    override async up() {
+      this.addSql(`CREATE TABLE aonida_content.field_leases (
+        model text NOT NULL, document_id text NOT NULL, path text NOT NULL,
+        user_id text NOT NULL, session_id text NOT NULL, client_id uuid NOT NULL,
+        fence uuid NOT NULL DEFAULT gen_random_uuid(), expires_at timestamptz NOT NULL,
+        PRIMARY KEY (model, document_id, path)
+      )`)
+    }
+  },
+})
+
+const avatarMigration = 'Native0002_auth'
+nativeMigrations.push({
+  name: avatarMigration,
+  class: class extends Migration {
+    override async up() {
+      this.addSql('ALTER TABLE auth.cms_users ADD COLUMN avatar jsonb')
+    }
+  },
+})
+
+function historyFor(id: string) {
+  if (id === 'auth') return ['Native0001_auth', avatarMigration]
+  return ['Native0001_' + id, ...(id === 'content' ? [editMigration, leaseMigration] : [])]
+}
+
 export async function nativeStatuses(db: Database, hierarchy: boolean) {
   const rows = await db.execute(sql`SELECT n.nspname, c.relname, c.relkind,
     ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS columns,
@@ -150,7 +194,7 @@ export async function nativeStatuses(db: Database, hierarchy: boolean) {
       AND source.relnamespace<>target.relnamespace) AS foreign_edge
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE (n.nspname IN (${sql.join(['public', ...namespaces])}) OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$')
-      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...names,'mikro_orm_migrations'])})
+      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...names,'edit_evidence','field_leases','mikro_orm_migrations'])})
         OR n.nspname='auth' AND c.relname IN (${sql.join(authTables)}))`)
   const reads = namespaces.filter(schema => rows.some(r => r.nspname === schema && r.relname === 'mikro_orm_migrations' && r.relkind === 'r'))
     .map(schema => sql`SELECT ${schema}::text AS schema, ARRAY(SELECT name::text FROM ${sql.identifier(schema,'mikro_orm_migrations')} ORDER BY id) AS names`)
@@ -160,11 +204,23 @@ export async function nativeStatuses(db: Database, hierarchy: boolean) {
     const installed = rows.filter(r => Object.hasOwn(tables, r.relname))
     const history = histories.find(r => r.schema === schema)
     if (id === 'hierarchy' && !hierarchy && !installed.length && !history) continue
-    const status = compareHistory(['Native0001_' + id], history?.names ?? [])
+    const status = compareHistory(historyFor(id), history?.names ?? [])
     const expected = status.applied ? schema : 'public'
     const missing = installed.length !== Object.keys(tables).length
     const canCreate = !status.applied && !installed.length && (id === 'hierarchy' || id === 'ordering' || id === 'workflows')
-    const conflict = id === 'workflows' && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
+    const invalidTable = (table: string, migration: number, columns: string[]) => {
+      const matches = rows.filter(r => r.relname === table)
+      return (status.applied ?? 0) >= migration
+        ? matches.length !== 1 || matches.some(r => r.nspname !== schema || r.relkind !== 'r' || r.foreign_edge ||
+          columns.some(column => !r.columns.includes(column)))
+        : matches.length !== 0
+    }
+    const invalidEvidence = id === 'content' && (
+      invalidTable('edit_evidence', 2, ['model', 'document_id', 'base_version', 'version', 'paths']) ||
+      invalidTable('field_leases', 3, ['model', 'document_id', 'path', 'user_id', 'session_id', 'client_id', 'fence', 'expires_at']))
+    const invalidAvatar = id === 'auth' && installed.some(r => r.relname === 'cms_users' &&
+      r.columns.includes('avatar') !== ((status.applied ?? 0) >= 2))
+    const conflict = invalidAvatar || invalidEvidence || id === 'workflows' && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
         r.relkind === 'r' && (!status.applied || !r.foreign_edge)))
@@ -179,9 +235,9 @@ export async function migrateNative(em: EntityManager, migrator: Migrator, hiera
   const conflict = before.find(entry => entry.state === 'incompatible')
   if (conflict) throw new OwnerMigrationError('Conflicting storage or history for ' + conflict.owner)
   const owners = []
-  for (const { owner, schema, state } of before) {
+  for (const { owner, schema, state, applied: count } of before) {
     if (state !== 'pending') continue
-    const migrations = ['Native0001_' + owner.slice('native:'.length)]
+    const migrations = historyFor(owner.slice('native:'.length)).slice(count)
     const applied = await migrator.up({ schema, migrations, transaction: em.getTransactionContext() })
     owners.push({ owner, schema, applied: applied.map(entry => entry.name) })
   }

@@ -20,6 +20,7 @@ describe('editor presence Admin API', () => {
         const owner = await managed.services.accessManagement.lookupActiveUsers({ query: 'owner@example.test', limit: 1 })
         const role = await managed.services.accessManagement.createRole({ name: 'Note editor', permissions: [
           'documents:read', 'documents:write', 'model.categories:read', 'model.categories:update',
+          'field.categories.name:read', 'field.categories.name:write',
         ], actorId: owner[0]!.id })
         const invitation = await managed.services.accessManagement.createInvitation({ email: 'editor@example.test', roleIds: [role.id], expiresInDays: 2, actorId: owner[0]!.id })
         const userId = await managed.authentication.establishInvitedAccount({ email: 'editor@example.test', firstName: 'Note', lastName: 'Editor', password: 'a-secure-editor-password-2026' })
@@ -33,7 +34,7 @@ describe('editor presence Admin API', () => {
         const document = await managed.services.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'Presence', slug: 'presence', identifier: 'presence' } })
         const api = createAdminAPI(managed.services, { authentication: managed.authentication, runRequest: managed.runRequest, production: false, allowLocalMutations: true })
         const url = `http://127.0.0.1:4178/api/admin/models/categories/documents/${document.id}/presence`
-        const request = (method: string, body?: unknown) => new Request(`${url}${method === 'GET' ? '?locale=en' : ''}`, {
+        const request = (method: string, body?: unknown, endpoint = url) => new Request(`${endpoint}${method === 'GET' ? '?locale=en' : ''}`, {
           method, headers: { cookie, host: '127.0.0.1:4178', origin: 'http://127.0.0.1:4178', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         })
@@ -47,8 +48,27 @@ describe('editor presence Admin API', () => {
         expect(left.status).toBe(200)
         expect(await (await api.request(request('GET'))).json()).toEqual({ items: [] })
 
+        const endpoint = url.replace(/\/presence$/, '')
+        const clientId = crypto.randomUUID()
+        const coordinate = (action: string, fences = {}) => api.request(request('POST', {
+          clientId, locale: 'en', paths: [['name']], action, fences,
+        }, endpoint + '/coordination'))
+        const grant = await coordinate('acquire')
+        expect(grant.status).toBe(200)
+        const { leases: [lease] } = await grant.json()
+        const fences = { [lease.key]: lease.fence }
+        expect((await coordinate('sync', fences)).status).toBe(200)
+        const edit = (name: string, expectedVersion: number) => api.request(request('PATCH', {
+          locale: 'en', scope: 'localized', expectedVersion,
+          data: { name }, edit: { clientId, fences },
+        }, endpoint))
+        const saved = await edit('Permitted', document.version!)
+        expect(saved.status, await saved.clone().text()).toBe(200)
         await managed.services.accessManagement.assignRoles({ userId, roleIds: [], actorId: owner[0]!.id })
         await managed.services.accessManagement.deleteRole({ id: role.id, actorId: owner[0]!.id })
+        expect((await coordinate('sync', fences)).status).toBe(403)
+        expect((await edit('Revoked', document.version! + 1)).status).toBe(403)
+        expect((await managed.services.api.findById({ model: 'categories', id: document.id, locale: 'en' }))?.name).toBe('Permitted')
         const denied = await api.request(request('POST', { clientId: '22222222-2222-4222-8222-222222222222', locale: 'en' }))
         expect(denied.status).toBe(403)
       } finally { await managed.close() }

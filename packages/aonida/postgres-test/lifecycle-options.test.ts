@@ -23,6 +23,17 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
       const api = app.api
       try {
         const created = await api.create({ model, locale: 'en', data: { title: 'First', slug: 'first' } })
+        expect(created.version).toBe(1)
+        if (!drafts && !history) {
+          // Simulate an existing plain model before universal parent versions.
+          await sql`ALTER TABLE editorial DROP COLUMN version`
+          const upgrade = await diffSchema({ url, schema })
+          expect(upgrade).toHaveLength(1)
+          expect(upgrade[0]).toMatch(/add( column)? "version".*default 1/i)
+          await sql.unsafe(upgrade[0]!)
+          expect(await diffSchema({ url, schema })).toEqual([])
+          expect((await sql`SELECT version FROM editorial`)[0]!.version).toBe(1)
+        }
         const key = { model, locale: 'en', id: created.id }
         expect((await sql`SELECT slug FROM editorial`)[0]!.slug).toBe(drafts ? null : 'first')
         expect(Boolean((await sql`SELECT to_regclass('editorial_revisions') AS name`)[0]!.name)).toBe(history || drafts)
@@ -139,6 +150,21 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           await api.publish({ model, locale: 'en', id: twin.id, expectedVersion: 1 })
           expect(await api.find({ ...tied, stage: 'published' })).toMatchObject({ docs: [{ id: twin.id }], totalDocs: 1 })
           expect(await api.count({ model, locale: 'en', where: tied.where, stage: 'published' })).toBe(1)
+        }
+        if (!drafts && !history) {
+          const base = version!
+          const edit = { ...key, mergeDisjoint: true as const, expectedVersion: base }
+          await api.update({ ...edit, data: { title: 'English' } })
+          const localized = await api.update({ ...edit, locale: 'pl', data: { title: 'Polski' } })
+          expect(localized.version).toBe(base + 2)
+          const shared = await api.update({ ...edit, data: { slug: 'shared' } })
+          await expect(api.update({ ...edit, locale: 'pl', data: { slug: 'competing' } }))
+            .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+          expect(await api.findById(key)).toMatchObject({ title: 'English', slug: 'shared' })
+          const evidence = await sql`SELECT paths FROM aonida_content.edit_evidence WHERE document_id = ${key.id}`
+          expect(evidence).toHaveLength(1)
+          expect(Object.values(evidence[0]!.paths)).toEqual(expect.arrayContaining([base + 1, base + 2, base + 3]))
+          expect(shared.version).toBe(base + 3)
         }
       } finally { await app.close() }
     })

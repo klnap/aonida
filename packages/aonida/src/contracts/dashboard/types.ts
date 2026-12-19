@@ -274,6 +274,8 @@ export interface HierarchySnapshot {
 }
 
 export interface DashboardBootstrap {
+  readonly avatars?: boolean
+  readonly teamActivity?: readonly { id: string; name: string; avatar?: string; lastActive?: string }[]
   readonly dashboardI18n?: DashboardI18nResources
   readonly authentication?: AuthenticationState
   /** True only when the authenticated human has the protected Super Admin grant. */

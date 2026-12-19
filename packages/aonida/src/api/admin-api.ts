@@ -299,7 +299,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
       if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin mutation requests are not accepted.')
-      const uploadRequest = context.req.method === 'POST' && (/\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path) || /\/management\/v1\/media\/[^/]+\/[^/]+\/renditions$/.test(path) || /\/management\/v1\/models\/[^/]+\/content-transfer\/(inspect|validate|import|import-job)$/.test(path))
+      const uploadRequest = context.req.method === 'POST' && (path === '/api/admin/account/avatar' || /\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path) || /\/management\/v1\/media\/[^/]+\/[^/]+\/renditions$/.test(path) || /\/management\/v1\/models\/[^/]+\/content-transfer\/(inspect|validate|import|import-job)$/.test(path))
       const contentType = context.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
       if (!uploadRequest && contentType !== 'application/json') return errorResponse(context, 415, 'JSON_REQUIRED', 'Mutation requests must use application/json.')
       const contentLengthHeader = context.req.header('content-length')
@@ -338,14 +338,15 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         : { status: 'forbidden' as const }
       : await authentication.actor(context.req.raw)
     const requestUrl = new URL(context.req.raw.url)
+    const avatarRequest = requestUrl.pathname === '/api/admin/account/avatar' || /^\/api\/admin\/account\/avatar\/[^/]+$/.test(requestUrl.pathname)
     const ownNotifications = context.req.method === 'GET' && (/^\/api\/admin\/notifications(?:\/[a-z0-9-]+)?$/.test(requestUrl.pathname) || requestUrl.pathname === '/api/admin/notification-preferences') ||
       context.req.method === 'POST' && requestUrl.pathname === '/api/admin/notifications/read-state' ||
       context.req.method === 'PUT' && requestUrl.pathname === '/api/admin/notification-preferences'
     const personalTablePreference = /^(GET|PUT)$/.test(context.req.method) && /^\/api\/admin\/perspectives\/[^/]+$/.test(requestUrl.pathname)
     const commentRequest = /^(GET|POST)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/comments$/.test(requestUrl.pathname)
-    const presenceRequest = /^(GET|POST|DELETE)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/presence$/.test(requestUrl.pathname)
+    const presenceRequest = /^(GET|POST|DELETE)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/(?:presence|coordination)$/.test(requestUrl.pathname)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
-      (personalTablePreference || ownNotifications || commentRequest || presenceRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
+      (personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
         requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
       const roleResolution = authentication.roleActor
         ? authentication.roleActor(context.req.raw)
@@ -402,7 +403,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
-          const decision = personalTablePreference || ownNotifications || commentRequest || presenceRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
+          const decision = personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', actor: roleActor, setCookies: sessionActor.setCookies }
       }
@@ -465,6 +466,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return provisioningFailure(context, error) }
   })
 
+  const privateStorage = runtime.config.providers?.storage?.private
+  const avatars = privateStorage?.durable === true && privateStorage.capabilities.publiclyReadable === false ? privateStorage : undefined
+
   app.get('/api/admin/bootstrap', async context => {
     context.header('Cache-Control', 'private, no-store')
     const project = await runtime.project.get()
@@ -510,6 +514,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const schema = projectSchema(runtime.schema, project)
     return context.json({ ...schema, ...(administrator ? {} : { models: roleModels ?? [] }), project, projectInitialized: project.initialized,
       authentication: authenticationState, administrator, dashboardI18n,
+      ...(avatars && runtime.database?.accessControl?.replaceAvatar ? { avatars: true } : {}),
+      teamActivity: await runtime.database?.accessControl?.teamActivity?.(actor.id.replace(/^user:/, '')) ?? [],
       ...(sessionRow ? { sessionRow } : {}),
       accessScope: createHash('sha256').update(JSON.stringify([actor.id, administrator,
         [...actor.permissions].sort(), [...(actor.roles ?? [])].sort()])).digest('base64url'),
@@ -2626,6 +2632,146 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
+  const editorUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  app.get('/api/admin/account/avatar/:id', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const id = context.req.param('id')
+      if (!editorUuid.test(id) || !avatars) return context.notFound()
+      const avatar = await runtime.database?.accessControl?.avatar?.(humanIssuer(), id)
+      if (!avatar || avatar.storage !== avatars.id || !['image/png', 'image/jpeg'].includes(avatar.type)) return context.notFound()
+      const object = await avatars.get({ key: avatar.key })
+      if (!object) return context.notFound()
+      return new Response(object.body, { headers: { 'Content-Type': avatar.type, 'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' } })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.on(['POST', 'DELETE'], '/api/admin/account/avatar', async context => {
+    try {
+      const userId = humanIssuer()
+      const store = runtime.database?.accessControl
+      if (!store?.replaceAvatar || !avatars) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Private avatar storage is unavailable.')
+      const params = requireSearch(context.req.url, ['expected', 'x', 'y'])
+      const expected = params.get('expected')
+      if (!expected || expected !== 'none' && !editorUuid.test(expected))
+        throw new OperationError('CONCURRENCY_CONFLICT', 'Reload the profile before changing the avatar.')
+      let next = null
+      if (context.req.method === 'POST') {
+        const stream = context.req.raw.body
+        const focalPoint = { x: Number(params.get('x') ?? 0.5), y: Number(params.get('y') ?? 0.5) }
+        if (!stream || !Object.values(focalPoint).every(n => Number.isFinite(n) && n >= 0 && n <= 1))
+          throw new OperationError('INVALID_OPERATION', 'Choose a valid avatar crop.')
+        const image = await createImageThumbnail(await readBlobWithinLimit(stream, 5 * 1024 * 1024), focalPoint)
+        const id = crypto.randomUUID()
+        const stored = await avatars.put({ key: 'avatar-' + id, filename: image.type === 'image/png' ? 'avatar.png' : 'avatar.jpg',
+          contentType: image.type, body: image.stream(), maxBytes: 65536, width: 64, height: 64 })
+        next = { id, key: stored.key, storage: avatars.id, type: image.type }
+      }
+      const result = await store.replaceAvatar(userId, expected === 'none' ? null : expected, next)
+      if (!result) {
+        if (next) await avatars.delete(next.key)
+        throw new OperationError('CONCURRENCY_CONFLICT', 'Your avatar changed. Reload the profile.')
+      }
+      const previous = result.previous
+      if (previous && previous.storage === avatars.id && previous.key !== next?.key) await avatars.delete(previous.key)
+      return context.json({ avatar: next?.id ?? null })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  function editorIdentity(value: unknown) {
+    const actor = currentActor()
+    const sessionId = actor?.type === 'user' && authentication.sessionId(actor)
+    if (!sessionId || !actor || actor.type !== 'user') throw new OperationError('RECORD_ACCESS_DENIED', 'Sign in to edit.')
+    if (!isRecord(value) || typeof value.clientId !== 'string' || !editorUuid.test(value.clientId))
+      throw new OperationError('INVALID_OPERATION', 'Invalid editor identity.')
+    const fences = value.fences ?? {}
+    if (!isRecord(fences) || Object.entries(fences).some(([key, token]) => key.length > 4096 || typeof token !== 'string' || !editorUuid.test(token)))
+      throw new OperationError('INVALID_OPERATION', 'Invalid field proof.')
+    return { administrator: actor.superAdmin, releaseOnSave: value.releaseOnSave === true, clientId: value.clientId, sessionId, userId: actor.id.replace(/^user:/, ''), fences: fences as Record<string, string> }
+  }
+
+  async function lockEditorAccess(db: import('aonida/database').DatabaseTransaction, editor: ReturnType<typeof editorIdentity>) {
+    const actor = currentActor()
+    const access = db.accessControl
+    if (!access || !db.leases || actor?.type !== 'user') throw new OperationError('RECORD_ACCESS_DENIED', 'Editing is unavailable.')
+    // The session query locks the protected administrator grant directly.
+    if (actor.superAdmin) return db.leases
+    const live = await runtime.accessManagement.resolveUser(editor.userId, {
+      getUserAuthorization: id => access.getUserAuthorization(id, 'share'),
+    })
+    if (!live || live.status !== 'active' || live.superAdmin !== actor.superAdmin ||
+        !actor.superAdmin && (actor.permissions.some(id => !live.permissions.includes(id)) ||
+          (actor.roles ?? []).some(id => !live.roles.some(role => role.id === id))))
+      throw new OperationError('RECORD_ACCESS_DENIED', 'Editing permissions changed.')
+    return db.leases
+  }
+
+  app.post('/api/admin/models/:model/documents/:id/coordination', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const compiled = runtime.schema.models.find(item => item.id === model.id)
+      const ref = { model: model.id, id: readHierarchyId(context.req.param('id'), 'id') }
+      const actor = currentActor()
+      if (!compiled || compiled.upload || actor?.type !== 'user' || !canReadEditorialDocument(actor, compiled, 'draft') ||
+          !authorizeHumanPermissions(actor, ['documents:write', `model.${permissionSegment(model.id)}:update`]).allowed)
+        throw new OperationError('RECORD_ACCESS_DENIED', 'Editing is unavailable.')
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['clientId', 'action', 'paths', 'fences', 'locale'])
+      const editor = editorIdentity(body)
+      const action = body.action
+      if (action !== 'acquire' && action !== 'sync' && action !== 'release' && action !== 'leave')
+        throw new OperationError('INVALID_OPERATION', 'Unknown editor action.')
+      const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
+      const grants = actor.superAdmin ? undefined : roleFieldScope(compiled, runtime.schema.models, actor.permissions)
+      const allowed = new Map<string, string[]>()
+      function visit(fields: readonly CompiledField[], parent: string[] = []) {
+        for (const field of fields) {
+          const path = [...parent, field.name]
+          if (field.readOnly || field.identifierFrom || grants && (!roleReadPermission(model.id, field.path, grants) ||
+              !grants.includes(fieldPermissionId(model.id, field.path, 'write')))) continue
+          if (field.type === 'group') visit(field.fields ?? [], path)
+          else if ((!field.localized || locale) && (!grants ||
+            roleHasEveryFieldGrant(model.id, [field], grants, 'write', parent.join('.')) &&
+            roleHasEveryFieldGrant(model.id, [field], grants, 'read', parent.join('.'))))
+            allowed.set(JSON.stringify([field.localized ? locale : null, field.path]), path)
+        }
+      }
+      visit(compiled.fields)
+      const requested = body.paths ?? []
+      if (!Array.isArray(requested) || requested.length > allowed.size || action === 'acquire' && !requested.length)
+        throw new OperationError('INVALID_OPERATION', 'Choose editable fields.')
+      const keys = new Map([...allowed].map(([key, path]) => [JSON.stringify(path), key]))
+      const paths = requested.map(path => {
+        const key = keys.get(JSON.stringify(path))
+        if (!key) throw new OperationError('RECORD_ACCESS_DENIED', 'This field is unavailable.')
+        return key
+      })
+      if (new Set(paths).size !== paths.length || Object.keys(editor.fences).some(key => !allowed.has(key)))
+        throw new OperationError('INVALID_OPERATION', 'Invalid editor fields.')
+      const result = await runtime.api.transaction(async (api, db) => {
+        const store = await lockEditorAccess(db, editor)
+        await store.verify(editor)
+        if (!db.integrity) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Editing is unavailable.')
+        await db.integrity.lock(ref, true)
+        const record = { ...ref, ...(locale ? { locale } : {}), stage: 'draft' as const, context: dashboardContext }
+        await api.assertRecordAccess({ ...record, operation: 'read' })
+        await api.assertRecordAccess({ ...record, operation: 'update' })
+        const version = await db.lockLifecycleDocument(ref)
+        const rows = await store.coordinate(ref, editor, action, paths)
+        const participants = new Map<string, { id: string; name: string }>()
+        const leases = rows.flatMap(({ participant, ...row }) => {
+          const path = allowed.get(row.key)
+          if (!path) return []
+          if (!row.fence) participants.set(participant.id, participant)
+          return [{ ...row, path, mine: Boolean(row.fence) }]
+        })
+        return { version, leases, participants: [...participants.values()], now: new Date().toISOString() }
+      })
+      return context.json(result)
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.on(['GET', 'POST', 'DELETE'], '/api/admin/models/:model/documents/:id/presence', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
@@ -3515,14 +3661,19 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope'])
-      const scope = body.scope
+      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope', 'edit'])
+      const scope = body.scope as 'shared' | 'localized' | undefined
       if (scope !== undefined && scope !== 'shared' && scope !== 'localized') throw new OperationError('INVALID_OPERATION', 'Unknown edit scope.')
       if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
       const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
       const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
       const expectedUpdatedAt = optionalString(body.expectedUpdatedAt, 'expectedUpdatedAt')
-      const document = await runtime.api.update({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}) })
+      const update = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}) } as const
+      const editor = body.edit === undefined ? undefined : editorIdentity(body.edit)
+      const document = editor ? await runtime.api.transaction(async (api, db) => {
+        await lockEditorAccess(db, editor)
+        return api.update({ ...update, editor, mergeDisjoint: true })
+      }) : await runtime.api.update(update)
       const reader = partialReader(model.id)
       if (reader) return context.json({ document: reader.project(document), translations: [] })
       return context.json(scope ? { document, translations: [] } : await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'))

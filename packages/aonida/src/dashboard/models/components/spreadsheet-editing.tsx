@@ -1,3 +1,4 @@
+import { FieldEditing } from './field-editing.js'
 import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
@@ -44,6 +45,24 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
   const [uncommitted, setUncommitted] = useState(false)
   const edits = useRef(new Map<string, CellChange>())
   const [changes, setChanges] = useState<ReadonlyMap<string, CellChange>>(edits.current)
+  const editors = useRef(new Map<string, FieldEditing>())
+  const release = (key: string) => {
+    const editor = editors.current.get(key)
+    editors.current.delete(key)
+    return editor?.close()
+  }
+  useEffect(() => () => {
+    for (const editor of editors.current.values()) void editor.close()
+    editors.current.clear()
+  }, [model.id, open])
+  const lease = (cell: Cell) => {
+    let editor = editors.current.get(cell.key)
+    if (!editor) {
+      editor = new FieldEditing(client, model.id, cell.document.id, cell.field.localized ? cell.locale : undefined)
+      editors.current.set(cell.key, editor)
+    }
+    return editor.proof([[cell.field.name]])
+  }
   const queues = useRef(new Map<string, DocumentQueue>())
   const values = useRef(new Map<string, DashboardDocument>())
   const touched = useRef(new Set<string>())
@@ -121,12 +140,15 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
           change(cell.key, { ...entry, error: message('collections.editCells.reviewLatest'), review: true })
           return
         }
+        const edit = await lease(cell)
         const result = await client.updateDocument(model.id, id, {
+          edit: { ...edit, releaseOnSave: true },
           ...(cell.locale ? { locale: cell.locale } : {}),
           ...(model.localization === 'none' ? {} : { scope: cell.field.localized ? 'localized' as const : 'shared' as const }),
           expectedVersion: queue.version,
           data: { [cell.field.name]: entry.value },
         })
+        editors.current.get(cell.key)?.committed()
         if (result.document?.version === undefined) throw new DashboardMessageError('collections.editCells.saveUnconfirmed')
         queue.version = result.document.version
         queue.versions.add(queue.version)
@@ -140,6 +162,7 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
         if (review) touched.current.add(id)
         change(cell.key, { ...entry, error: error instanceof Error ? error : message('collections.editCells.saveFailed'), review })
       } finally {
+        await release(cell.key)
         pending.current--
         if (!pending.current) setSaving(false)
       }
@@ -151,6 +174,7 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
     if (!current) return true
     if (!current.base || current.value === current.initial && !current.invalid) {
       const previous = edits.current.get(current.cell.key)
+      void release(current.cell.key)
       if (current.base && previous && !previous.review) change(current.cell.key)
       end()
       return true
@@ -203,6 +227,7 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
   const cancel = () => {
     const current = draft.current
     if (!current) return
+    void release(current.cell.key)
     const prior = edits.current.get(current.cell.key)
     if (prior && !prior.pending) change(current.cell.key, current.previous)
     end()
@@ -226,6 +251,7 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
       if (!await prompt(t => ({ title: t('collections.editCells.retryTitle', { field: cell.field.label ?? cell.field.name }),
         description: t('collections.editCells.retryDescription', { latest: displayValue(base[cell.field.name], t) || t('collections.editCells.emptyValue'), edit: displayValue(entry.value, t) || t('collections.editCells.emptyValue') }),
         confirmText: t('collections.editCells.retry'), confirmIcon: icons.action.refresh, cancelText: t('collections.editCells.keepEditing') }))) return
+      await release(cell.key)
       queue.version = base.version
       queue.versions = new Set([base.version])
       queue.review = false
@@ -241,6 +267,12 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
   return { active, changes, saving, uncommitted, hasErrors: [...changes.values()].some(entry => entry.error && entry.draft.base), leave, start, commit, cancel, review, sourceFor,
     update(value: string, invalid: boolean) {
       if (!draft.current) return
+      const current = draft.current
+      if (value !== current.initial && !editors.current.has(current.cell.key)) {
+        void lease(current.cell).catch(error => {
+          if (draft.current === current) change(current.cell.key, { draft: current, error, review: true })
+        })
+      }
       draft.current.value = value
       draft.current.invalid = invalid
       setUncommitted(invalid || value !== draft.current.initial)

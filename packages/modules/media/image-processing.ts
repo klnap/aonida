@@ -19,12 +19,13 @@ export async function exportFramedImage(source: Blob, framing: MediaFraming, for
   finally { processing = false }
 }
 
-/** Re-encodes an untrusted JPEG or PNG as a centered 64px square. */
-export async function createImageThumbnail(source: Blob): Promise<Blob> {
+/** Re-encodes an untrusted JPEG or PNG as a 64px square around the selected focal point. */
+export async function createImageThumbnail(source: Blob, focalPoint = { x: 0.5, y: 0.5 }): Promise<Blob> {
   const { bytes, metadata } = await readImageSource(source, 'thumbnail')
   const image = await decodeImage(bytes)
   const edge = Math.min(image.bitmap.width, image.bitmap.height)
-  image.crop({ x: Math.floor((image.bitmap.width - edge) / 2), y: Math.floor((image.bitmap.height - edge) / 2), w: edge, h: edge })
+  const crop = resolveMediaCrop(image.bitmap.width, image.bitmap.height, { aspectRatio: 1, focalPoint })
+  image.crop({ x: Math.round(crop.x * image.bitmap.width), y: Math.round(crop.y * image.bitmap.height), w: edge, h: edge })
   image.resize({ w: THUMBNAIL_EDGE, h: THUMBNAIL_EDGE })
   const format = metadata.type === 'png' ? 'image/png' : 'image/jpeg'
   return encodeImage(image, format, format === 'image/jpeg' ? 78 : undefined)
