@@ -1,3 +1,4 @@
+import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { runTransaction, settleTransactionWork } from 'aonida/execution/transaction'
 import type { AfterCommit } from 'aonida/execution/transaction'
 import { enqueuePublicChanges, snapshotPublicContent } from './public/outbox.js'
@@ -490,6 +491,29 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   const runTrackedMutation = async <T, I extends { readonly model: string; readonly id?: string; readonly locale?: string; readonly context?: import('./types.js').OperationContext }>(action: string, input: I, work: (connection: DatabaseTransaction, after: AfterCommit[], trackedInput: I) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[], emitOutbox = true): Promise<T> => runMutation(async (db, after) => {
     const model = resolveModel(input.model)
+    // Use the framework operation, never the caller's custom activity label.
+    switch (action) {
+      case 'content.create':
+        if ('duplicate' in input && input.duplicate === true) {
+          if (!model.publishing || model.singleton || model.upload) throw new OperationError('INVALID_OPERATION', 'Duplicate draft is unsupported.')
+          requireLifecycleAction(model, 'duplicate')
+        } else requireLifecycleAction(model, 'create')
+        break
+      case 'content.update':
+      case 'content.autosave':
+        if (!model.singleton || input.id) requireLifecycleAction(model, 'update')
+        break
+      case 'content.createLocale': requireLifecycleAction(model, 'update'); break
+      case 'content.deleteLocale':
+        requireLifecycleAction(model, 'update')
+        requireLifecycleAction(model, 'delete')
+        break
+      case 'content.delete': requireLifecycleAction(model, 'delete'); break
+      case 'content.publish': requireLifecycleAction(model, 'publish'); break
+      case 'content.unpublish': requireLifecycleAction(model, 'unpublish'); break
+      case 'content.restoreRevision': requireLifecycleAction(model, 'restore'); break
+      case 'content.discardDraft': requireLifecycleAction(model, 'discardDraft'); break
+    }
     await projectLocalization(db)
     if (model.localization !== 'none') {
       const repository = db.localization
@@ -816,6 +840,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const scope = input.scope
     const locale = scope === 'shared' ? undefined : await resolveLocale(model, input.locale, connection)
     const current = await connection.getSingleton({ model: model.id, ...(locale ? { locale } : {}) })
+    requireLifecycleAction(model, current ? 'update' : 'create')
     if (!current) {
       if (input.expectedVersion !== undefined) throw new OperationError('CONCURRENCY_CONFLICT', 'The expected singleton no longer exists.')
       const data = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
@@ -1041,6 +1066,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   const publishAllInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: PublishAllInput): Promise<PublishAllResult> => {
     const model = requirePublishing(input.model)
+    requireLifecycleAction(model, 'publish')
     if (model.localization === 'none') throw new OperationError('INVALID_LOCALIZATION', `Model "${model.id}" does not support locale publication.`)
     assertTypeId(input.id, 'doc')
     if (hasMedia) {
@@ -1608,6 +1634,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   async function reviewTranslation(db: DatabaseTransaction, input: TranslationReviewInput): Promise<void> {
     const model = requirePublishing(input.model)
+    requireLifecycleAction(model, 'update')
     const sourceLocale = schema.translationDrift?.sourceLocale
     if (!sourceLocale || model.localization === 'none') throw new OperationError('INVALID_LOCALIZATION', 'Translation Drift is disabled for this model.')
     assertTypeId(input.id, 'doc')
@@ -2223,6 +2250,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const model = resolveModel(input.model)
     assertTypeId(input.id, 'doc')
     if (model.upload || model.singleton) throw new OperationError('INVALID_OPERATION', 'This model does not support permanent document deletion.', { errorReason: 'permanentDeletionUnsupported' })
+    requireLifecycleAction(model, 'delete')
     if (typeof input.impactToken !== 'string' || !/^[a-f0-9]{64}$/.test(input.impactToken)) {
       throw new OperationError('INVALID_OPERATION', 'Review the permanent deletion impact before confirming.', { errorReason: 'permanentDeletionReviewRequired' })
     }
@@ -2277,6 +2305,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const snapshot = await integrity.readTrashed(identity)
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The trashed document is unavailable.')
     requireTrashRestoreAccess(model, input.context, snapshot)
+    requireLifecycleAction(model, 'restore')
     assertImpact(await previewImpact({ ...identity, operation: 'restore' }, db), input.impactToken)
     const issues = await restorationIssues(db, model, snapshot, true)
     if (issues.length) throw new OperationError('RELATIONSHIP_CONFLICT', issues[0]!.message, { issues })
@@ -2397,7 +2426,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   async function setRevisionCheckpoint(connection: DatabaseTransaction, input: RevisionReference & { readonly name: string | null; readonly context?: OperationContext }): Promise<RevisionCheckpoint | null> {
-    requireHistory(input.model)
+    requireLifecycleAction(requireHistory(input.model), 'update')
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
     const name = typeof input.name === 'string' ? input.name.trim() : input.name

@@ -1,3 +1,4 @@
+import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { createHash } from 'node:crypto'
 import { defineJob, JobError } from '../jobs/jobs.js'
 import { z } from 'zod'
@@ -972,6 +973,8 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
       }
       else await options.authorization.assertModel({ model: item.model, ...(locale ? { locale } : {}), operation: 'create' })
       if (options.signal?.aborted) { cancelled = true; break }
+      requireLifecycleAction(model, current ? 'update' : 'create')
+      if (!current && selectedLocales.length > 1) requireLifecycleAction(model, 'update')
       const operationResult = await api.transaction(async tx => {
         if (!current) {
           const document = await tx.create({ model: item.model, ...(item.id ? { id: item.id } : {}), ...(locale ? { locale } : {}), data: matchingData, ...(model.publishing ? { mode: 'draft' as const } : {}), ...(options.context ? { context: options.context } : {}) })

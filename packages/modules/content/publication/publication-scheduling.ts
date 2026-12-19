@@ -1,3 +1,4 @@
+import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { canManagePublication } from '../../auth/field-access.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -190,6 +191,8 @@ export function createPublicationScheduling(options: {
         const result = await database.update({ id: record.id, expectedVersion: record.version, status: 'completed', result: { outcome: 'already-unpublished', locales: record.locales } })
         return { outcome: result?.status ?? 'changed' }
       }
+      requireLifecycleAction(model, input.phase)
+      if (input.phase === 'publish' && record.endsAt) requireLifecycleAction(model, 'unpublish')
       const currentLifecycle = await lifecycle(model.id, record.documentId)
       if (!currentLifecycle || input.phase === 'publish' && currentLifecycle.version !== record.expectedVersion) {
         throw new JobError('The document version changed after this publication was reviewed. Review the current content and reschedule.', { code: 'PUBLICATION_CONTENT_CHANGED', retryable: false })
@@ -277,6 +280,8 @@ export function createPublicationScheduling(options: {
       if (!actorId) throw new OperationError('INVALID_OPERATION', 'A signed-in schedule owner is required.')
       await requirePermission(actorId, input.action, model.id)
       if (input.endsAt) await requirePermission(actorId, 'unpublish', model.id)
+      requireLifecycleAction(model, input.action)
+      if (input.endsAt) requireLifecycleAction(model, 'unpublish')
       const startsAt = validateTime(input.startsAt, input.timeZone, 'startsAt')
       const endsAt = input.endsAt === undefined ? undefined : validateTime(input.endsAt, input.timeZone, 'endsAt')
       if (Date.parse(startsAt) <= Date.now() || endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) throw new OperationError('INVALID_OPERATION', 'Schedule times must be future instants, and a window end must follow its start.')
@@ -336,6 +341,8 @@ export function createPublicationScheduling(options: {
         await requirePermission(actorId, record.action, record.model)
         if (record.endsAt || input.endsAt) await requirePermission(actorId, 'unpublish', record.model)
       }
+      if (record.status !== 'active') requireLifecycleAction(modelFor(record.model), record.action)
+      if (input.endsAt === undefined ? record.endsAt : input.endsAt) requireLifecycleAction(modelFor(record.model), 'unpublish')
       if (input.startsAt === undefined && input.endsAt === undefined) throw new OperationError('INVALID_OPERATION', 'Change the publication or window end time.')
       if (record.status === 'active' && input.startsAt !== undefined) throw new OperationError('INVALID_OPERATION', 'An active publication window can only have its unpublication time changed.')
       const startsAt = input.startsAt !== undefined ? validateTime(input.startsAt, record.timeZone, 'startsAt') : record.startsAt
@@ -385,6 +392,8 @@ export function createPublicationScheduling(options: {
       await checkEditor(record, actorId, 'retry')
       await requirePermission(record.createdBy, record.action, record.model)
       if (record.endsAt) await requirePermission(record.createdBy, 'unpublish', record.model)
+      requireLifecycleAction(modelFor(record.model), record.lastPhase)
+      if (record.endsAt) requireLifecycleAction(modelFor(record.model), 'unpublish')
       const status = record.lastPhase === 'publish' ? 'publishing' : 'unpublishing'
       await options.api.transaction(async (_transaction, database) => {
         const schedules = database.publicationSchedules

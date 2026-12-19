@@ -49,3 +49,15 @@ export function compileLifecycle(input: Lifecycle = {}, model: { singleton?: boo
   })
   return { actions: enabled, drafts: drafts && { autosave: autosave && { interval } }, revisions: revisions && { max } }
 }
+
+// Capability and authorization checks stay with the operation that owns them.
+export function requireLifecycleAction(model: { id: string; lifecycle: CompiledLifecycle }, action: LifecycleAction): void {
+  const actions = model.lifecycle.actions
+  if (actions?.[action] === false) {
+    throw new OperationError('LIFECYCLE_ACTION_DISABLED', `Model "${model.id}" disables the "${action}" action.`, {
+      params: { model: model.id, action },
+    })
+  }
+  if (action === 'duplicate') requireLifecycleAction(model, 'create')
+  if (action === 'restore') requireLifecycleAction(model, 'update')
+}

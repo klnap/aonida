@@ -1,3 +1,4 @@
+import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import type { DatabaseAdapter } from "aonida/database"
 import { OperationError } from "aonida/errors"
 import type { CompiledModel } from 'aonida/models/schema'
@@ -17,6 +18,8 @@ export function createHierarchyAPI(database: DatabaseAdapter | undefined, api: L
     },
     save(input: Parameters<NonNullable<DatabaseAdapter['hierarchy']>['save']>[0] & { context?: import('../content/types.js').OperationContext }) {
       const { context, model, locale } = input
+      const target = models.find(item => item.id === model)
+      if (target) requireLifecycleAction(target, 'update')
       const definition = restrictedModel(model, context)
       if (!context || !definition) return requireHierarchy(database).save(input)
       // Hierarchy placements can vary by locale even when document fields are shared.
@@ -50,6 +53,8 @@ export function createHierarchyAPI(database: DatabaseAdapter | undefined, api: L
       })
     },
     async setMode(input: Omit<Parameters<NonNullable<DatabaseAdapter['hierarchy']>['setMode']>[0], 'locales'>) {
+      const target = models.find(item => item.id === input.model)
+      if (target) requireLifecycleAction(target, 'update')
       const state = await database?.localization?.read()
       return requireHierarchy(database).setMode({ ...input, locales: state?.locales.map(locale => locale.code) ?? [] })
     },

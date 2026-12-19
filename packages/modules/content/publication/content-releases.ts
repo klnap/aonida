@@ -1,3 +1,4 @@
+import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { canManagePublication } from '../../auth/field-access.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -61,6 +62,9 @@ export function createContentReleases(options: {
     const user = await options.accessManagement.resolveUser(actor)
     if (user?.status !== 'active' || !user.superAdmin && !canManagePublication(modelFor(entry.model), options.models, user.permissions))
       throw new OperationError('RECORD_ACCESS_DENIED', 'Publication access is no longer available.')
+    const model = modelFor(entry.model)
+    requireLifecycleAction(model, entry.operation)
+    if (entry.revisionIds?.length) requireLifecycleAction(model, 'restore')
   }
   const assertManager = async (record: StoredContentRelease, actorId: string) => {
     if (record.createdBy !== actorId && !await options.accessManagement.canUser(actorId, 'documents:write')) throw new OperationError('INVALID_OPERATION', 'Only the release owner or an authorized editor can manage this release.')

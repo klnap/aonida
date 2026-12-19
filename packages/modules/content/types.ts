@@ -155,6 +155,8 @@ export interface TranslationDetails {
 }
 
 export interface CreateInput {
+  /** The Dashboard's explicit duplicate-draft command. */
+  readonly duplicate?: true
   readonly model: string
   /** Optional server-selected document identity; callers normally omit this. */
   readonly id?: string
