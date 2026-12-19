@@ -38,6 +38,11 @@ test('advertises valid tool contracts and preserves translation field limits', a
       expect(result.isError).toBeFalsy()
       expect(bodies.at(-1)).toEqual({ sourceLocale: 'en', targetLocale: 'pl', fields: ['title'] })
     }
+    await send('tools/call', { name: 'aonida_list_tags', arguments: { search:'Editorial' } })
+    expect(bodies.at(-1)).toEqual({ action:'list', search:'Editorial' })
+    const command = { action:'create', name:'Editorial', color:'#113355' }
+    await send('tools/call', { name: 'aonida_tags', arguments: { command } })
+    expect(bodies.at(-1)).toEqual(command)
     const denied = await send<{ content: [{ text: string }]; structuredContent: unknown }>('tools/call', { name: 'aonida_list_models', arguments: {} })
     expect(denied).toMatchObject({ isError: true, structuredContent: { contractVersion: 1, error: { code: 'FORBIDDEN' } } })
     expect(JSON.parse(denied.content[0].text)).toEqual(denied.structuredContent)

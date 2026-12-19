@@ -1,5 +1,45 @@
 # Feature Completion Ledger
 
+## Stage 15.6.2 · Native Tags
+
+[Commands, access and lifecycle](aonida/authorization-publication.md#native-organizational-tags)
+cover shared organizational metadata on Collections, Singletons and Media.
+Apply Content migration `Native0004_content`. The catalog is internal.
+Browse one model at a time and explicitly assign tags after duplication.
+
+Local verification included 1,098 offline tests, 92 PostgreSQL passes in 16
+suites (one optional Redis case skipped), and a separate cost probe.
+Chromium covered nested creation, assignment on all three resource types,
+descendant filtering, bulk changes, merge, confirmed deletion, restricted
+controls and preservation of unsaved text. Changing assignments in isolation
+made one tag request without an editing request.
+
+The opt-in `editing-cost.test.mjs` probe used local PostgreSQL 18 with
+`pg_stat_statements`, five documents and three tags. Each line below counts
+one authenticated Dashboard HTTP exchange per operation, including transaction
+and authorization SQL. Times are single local observations in milliseconds.
+
+| Operation | SQL at c6c22c9 → current | Time at c6c22c9 → current |
+| --- | --- | --- |
+| Bootstrap | 6 → 6 | 12.48 → 12.52 |
+| Editor document | 46 → 46 | 39.98 → 39.35 |
+| List without tags | 35 → 35 | 32.86 → 33.31 |
+| Catalog / page assignments | — → 17 / 21 | — → 17.69 / 19.45 |
+| Direct / descendant filter | — → 35 / 35 | — → 29.03 / 24.20 |
+| Assign / remove | — → 24 / 24 | — → 27.09 / 19.79 |
+| Assign / remove five documents × two tags | — → 24 / 24 | — → 36.24 / 23.74 |
+| Merge | — → 24 | — → 20.90 |
+
+A cold Tags column combines list, catalog and page assignments (73 SQL,
+three requests for this dataset). Lease acquire and renewal stayed at 17
+statements each, autosave at 47 and strict save at 44. Disposable EXPLAIN
+ANALYZE with 1,000 tags, 10,000 synthetic documents and 40,000 assignments
+used an index-only primary-key scan for one document and a bitmap scan over
+`tag_resources` in reverse. The two-branch recursive aggregate scanned
+assignments sequentially. These observations establish no production latency
+guarantee. Multi-instance load and exhaustive race qualification remain open.
+F8 remains failed. Deployment and public release remain NO-GO.
+
 ## Stage 15.6.1 · Declarative lifecycle actions
 
 [Action dependencies and examples](aonida/authorization-publication.md#declarative-lifecycle-actions)

@@ -38,6 +38,7 @@ import { postgresOrderable, removeRankings, removeLocaleRanking } from "../../..
 import type { CompiledSchema, DatabaseAdapter, DatabaseAdapterConfig, DatabaseCapabilities, DatabaseConnectionContext, DatabaseTransaction, OutboxEvent } from '../index.js'
 import { compilePostgresSchema } from './schema.js'
 import type { PostgresModelSchema } from './schema.js'
+import { postgresTags, tagPredicate } from '../../../../modules/content/postgres/tags.js'
 import { postgresDocuments, readEditorialFeed } from "../../../../modules/content/postgres/documents.js"
 import { postgresLocalization } from "../../../../modules/localization/postgres/localization.js"
 import { databaseError, firstRow, safeOperation } from './result.js'
@@ -208,6 +209,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
                 : Promise.resolve()),
               workflows: postgresWorkflows(query => executor.execute(query), inactiveDelivery),
               accessControl: postgresAccessControl(tx),
+              tags: postgresTags(executor, models),
               redirects: postgresRedirects(executor, redirectNamespace),
               ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),
               importExportArtifacts: postgresImportExportArtifacts(executor, terminalExecution),
@@ -265,7 +267,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
   return {
     ...postgresDocuments(executor, models, atomic, localization, {
       localization: tx => postgresLocalization(tx, models),
-      media: (tx, readData) => postgresMedia(tx, models, readData),
+      media: (tx, readData) => postgresMedia(tx, models, readData, tagPredicate),
       lockAssignments, removeRankings, removeLocaleRanking, commentCounts, purgeComments, releaseUsesRevision,
       validateAssignments: validateAssignmentsAfterMove,
       validatePaths: validatePostgresPaths,

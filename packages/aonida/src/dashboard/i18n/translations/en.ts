@@ -1,4 +1,21 @@
 export const en = {
+  nativeTags: {
+    singleton: 'Check a Singleton',
+    title: 'Tags', create: 'Create tag', edit: 'Edit tag', name: 'Name', color: 'Color', description: 'Description',
+    parent: 'Parent tag', root: 'Root level', move: 'Move tag', merge: 'Merge into selected tag',
+    mergeWarning: 'Source tags will be removed and their assignments transferred. Move children first.',
+    remove: 'Remove tags', assign: 'Assign tags', apply: 'Apply filter', clear: 'Clear tag filter', search: 'Search tags',
+    all: 'Match all', descendants: 'Include descendants', untagged: 'Without tags', filter: 'Filter by tags',
+    branch: 'Delete entire branch', promote: 'Move children to the parent level', delete: 'Delete tag',
+    warning: 'Assignments to deleted tags will be removed from all resources. Resources will be kept.',
+    confirm: 'Confirm deletion', browse: 'Browse resources', empty: 'No tags yet', loading: 'Loading tags…',
+    failed: 'Could not load tags. Reopen to retry.', changed: 'Tag changes saved.',
+    conflict: 'A sibling with this name already exists.', denied: 'You no longer have permission for this action.',
+    invalid: 'Check the name and hierarchy. A tag cannot contain itself and only leaf tags outside the target branch can merge.',
+    error: 'Could not save tag changes. Refresh before trying again.', limit: 'Select up to 100 resources from one collection.',
+    selection: 'Tags on {{count}} resources', single: 'Resource tags', child: 'Create child tag',
+    noResults: 'No matching tags', selected: 'Assigned tags', noSelection: 'No assigned tags',
+  },
   hierarchy: {
     table: 'Table',
     tree: 'Tree',

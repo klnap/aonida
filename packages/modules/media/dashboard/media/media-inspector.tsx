@@ -1,3 +1,4 @@
+import { ResourceTags } from 'aonida/dashboard/components/native-tags.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { Icon, Badge, Button, Heading, Text, Skeleton, Drawer } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
@@ -98,6 +99,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
       <Button type="button" size="sm" variant="ghost" loading={metadata.isFetching} onClick={() => void metadata.refetch()}><Icon icon={icons.action.refresh} />{t('media.retry')}</Button>
     </div>
   const metadataSection = <>
+    <ResourceTags key={id} model={model} documentIds={[id]} />
     <div className="flex flex-wrap items-center justify-between gap-2 wrap-anywhere"><Heading level="h3">{file?.filename ?? asset.filename}</Heading>{kindLabel && <Badge>{kindLabel}</Badge>}</div>
     <dl className="grid grid-cols-[1fr_1.5fr] gap-x-2.5 gap-y-1 text-sm [&_dt]:text-ui-fg-subtle [&_dd]:wrap-anywhere">
       <dt>{t('media.collection')}</dt><dd>{modelSchema?.label ?? model}</dd>

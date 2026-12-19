@@ -1,3 +1,4 @@
+import { validateTagFilter } from '../content/tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { parseMediaFilterExpression } from './catalog.js'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -306,6 +307,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     completeUploadTransfer,
     cancelUploadTransfer,
     async list(input = {}) {
+      validateTagFilter(input.tags, input.context)
       const requestedModels = input.models ?? schema.models.filter(model => model.upload).map(model => model.id)
       for (const id of requestedModels) modelFor(id)
       const recordWhereByModel: { model: string; where?: import("../../aonida/src/database/types.js").DatabasePredicate }[] = []

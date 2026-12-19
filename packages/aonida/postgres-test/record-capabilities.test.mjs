@@ -290,3 +290,28 @@ test('media metadata requires both media and model writes even with global docum
     { models: [asset] },
   )
 }, 60000)
+
+test('tag grants never imply resource reads, bulk access or content writes and revocation reaches an existing session', async () => {
+  await customScenario([reports], async context => {
+    const { editor,grant } = await invite(context, ['tags:read','tags:assignments-read'], ['tags:assign'])
+    const { api } = context.services
+    const doc = await api.create({ model,data:{ details:{title:'Private'} } })
+    const other = await api.create({ model,data:{ details:{title:'Second'} } })
+    const { tags:[tag] } = await context.request('tags','POST',{ action:'create',name:'Review',color:'#112233' })
+    const assignment = { action:'assign',model,documentIds:[doc.id],ids:[tag.id] }
+    await editor('tags','POST',assignment,403)
+    await editor('tags','POST',{ ...assignment,action:'create' },400)
+    await editor('tags','POST',{ action:'delete',id:tag.id },403)
+    await grant([...read,...allRead,'tags:assign'])
+    await editor('tags','POST',{ ...assignment,documentIds:[doc.id,other.id] },403)
+    expect(await context.sql`SELECT * FROM aonida_content.tag_assignments`).toEqual([])
+    expect((await editor('tags','POST',assignment)).changed).toBe(1)
+    await grant([...read,...allRead])
+    await editor('tags','POST',{ ...assignment,documentIds:[other.id] },403)
+    await grant([])
+    await editor('tags','POST',{ action:'assigned',model,documentIds:[doc.id] },403)
+    expect(await context.sql`SELECT action FROM aonida_content.operation_logs WHERE action LIKE 'tags.%' ORDER BY created_at`).toEqual([
+      { action:'tags.create' },{ action:'tags.assign' },
+    ])
+  })
+},60000)

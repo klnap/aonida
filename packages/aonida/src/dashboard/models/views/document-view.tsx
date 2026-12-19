@@ -1,3 +1,4 @@
+import { ResourceTags } from '../../components/native-tags.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { InjectionZone } from '../../extensions/injection-zone.js'
@@ -333,6 +334,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     Boolean(bootstrap.models.some(candidate => candidate.id === id && !candidate.singleton && !candidate.upload && dashboardActions(candidate)[action]))
   const canShowHistory = stage === 'draft' && model.access?.revisions !== false && Boolean(model.lifecycle?.revisions && (document || workspace))
   const editor = displayedDocument ? <>
+    <ResourceTags key={displayedDocument.id} model={model.id} documentIds={[displayedDocument.id]} locale={locale} />
     <DocumentEditor key={`${model.id}:${displayedDocument.id}:${allLocales ? 'all' : locale ?? ''}:${stage}`}
       model={model} client={dashboardClient} document={displayedDocument} locale={locale} allLocales={allLocales}
       workspace={workspace} resetKey={resetKey} localeMetadata={localeMetadata} coverage={selectedVariant}

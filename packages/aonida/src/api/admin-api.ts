@@ -1626,6 +1626,16 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
+  app.post('/api/admin/management/v1/tags', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const actor = currentActor()
+      if (!actor) throw new OperationError('RECORD_ACCESS_DENIED', 'Authentication required.')
+      const command = await managementBody(context.req.raw, 'tags')
+      return context.json({ contractVersion: 1, ...await runtime.tags(command, actor, 'studio') })
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.get('/api/admin/management/v1/media/:model/:id/metadata', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
@@ -1751,7 +1761,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
-      const params = requireSearch(context.req.url, ['page', 'limit', 'locale', 'stage', 'fields', 'where', 'sort'])
+      const params = requireSearch(context.req.url, ['page', 'limit', 'locale', 'stage', 'fields', 'where', 'sort', 'tags'])
       const page = parseInteger(params.get('page'), 1, 'page')
       const limit = parseInteger(params.get('limit'), 20, 'limit')
       if (page > 1_000_000 || limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000 and limit must be at most 100.')
@@ -1785,7 +1795,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       }
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
-      const result = await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), ...(where ? { where } : {}),
+      const result = await runtime.api.find({ model: model.id, ...tagQuery(params), ...(locale ? { locale } : {}), ...(where ? { where } : {}),
         stage, sort: sort ?? ['-updatedAt'], page, limit, context: dashboardContext })
       const projectionFields = selectedFields ?? roleReadFields
       const items: readonly ManagementDocumentListItem[] = roleReadFields ? result.docs.map(document =>
@@ -3462,6 +3472,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         model: model.id,
         ...(locale ? { locale } : {}),
         stage,
+        ...tagQuery(new URL(context.req.url).searchParams),
         ...(query.allLocales ? { allLocales: true } : {}),
         ...(query.translation ? { translation: query.translation } : {}),
         ...(query.publication ? { publication: query.publication } : {}),
@@ -4127,7 +4138,7 @@ function getStrictQuery(url: string, model: DashboardModel): { page: number; lim
   const params = new URL(url).searchParams
   for (const key of params.keys()) if (params.getAll(key).length > 1) throw new OperationError('QUERY_VALIDATION_ERROR', `Query parameter "${key}" must not be repeated.`)
   const filters: Record<string, string> = {}
-  const allowed = new Set(['page', 'limit', 'locale', 'stage', 'q', 'sort', 'workspace', 'translation', 'publication', 'view', 'filterExpression'])
+  const allowed = new Set(['page', 'limit', 'locale', 'stage', 'q', 'sort', 'workspace', 'translation', 'publication', 'view', 'filterExpression', 'tags'])
   for (const [key, value] of params) {
     if (key.startsWith('filter.')) {
       const name = key.slice('filter.'.length)
@@ -4644,8 +4655,17 @@ function readFilterExpression(raw: string | null, validate: (input: unknown) => 
   throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid filter expression.')
 }
 
+function tagQuery(params: URLSearchParams): { tags?: import('../contracts/dashboard/tags.js').TagFilter } {
+  const raw = params.get('tags')
+  if (raw === null) return {}
+  try {
+    if (raw.length <= 4096) return { tags: JSON.parse(raw) }
+  } catch { /* Report a query error without reflecting input. */ }
+  throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid tag filter.')
+}
+
 function mediaCatalogQuery(url: string): MediaCatalogQuery {
-  const params = requireSearch(url, ['models', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'minBytes', 'maxBytes', 'filterExpression'])
+  const params = requireSearch(url, ['models', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'minBytes', 'maxBytes', 'filterExpression', 'tags'])
   const models = params.get('models')?.split(',')
   if (models && (models.length > 100 || models.some(model => !model || model.length > 100))) {
     throw new OperationError('INVALID_OPERATION', 'Invalid media collections.', { errorReason: 'mediaCollectionUnavailable' })
@@ -4662,7 +4682,7 @@ function mediaCatalogQuery(url: string): MediaCatalogQuery {
     return value !== null ? [[key, value]] : []
   }))
   const filterExpression = readFilterExpression(params.get('filterExpression'), parseMediaFilterExpression)
-  return { ...numbers, ...strings, ...(filterExpression?.length ? { filterExpression } : {}), ...(models ? { models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
+  return { ...numbers, ...strings, ...tagQuery(params), ...(filterExpression?.length ? { filterExpression } : {}), ...(models ? { models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
 }
 
 function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('aonida/internal').MediaAPI['stat']>>>) {

@@ -118,6 +118,12 @@ test('single queries require matching model cardinality and reject obsolete targ
   expect(() => createContentQueryPlan(current, { collection: 'articles' } as never)).toThrow()
 })
 
+test('organizational filters are unavailable on ordinary and composite public queries', () => {
+  const request = { model:'articles', tags:{ untagged:true } }
+  expect(() => createContentQueryPlan(schema, request)).toThrow(ContentError)
+  expect(() => createContentQueryPlan(schema, { queries:{ articles:request } })).toThrow(ContentError)
+})
+
 test('draft grants expire at the deadline and remain constrained to their resources', () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
   try {

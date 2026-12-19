@@ -1,0 +1,34 @@
+export interface Tag {
+  id: string
+  name: string
+  color: string
+  description: string | null
+  parentId: string | null
+  createdAt: string
+  updatedAt: string
+}
+export interface TagFilter {
+  ids?: readonly string[]
+  match?: 'any' | 'all'
+  includeDescendants?: boolean
+  untagged?: boolean
+}
+type Metadata = Pick<Tag, 'name' | 'color'> & { description?: string | null }
+type Resources = { model: string; documentIds: readonly string[]; locale?: string }
+export type TagCommand =
+  | { action: 'list'; search?: string; page?: number; limit?: number }
+  | { action: 'read'; id: string }
+  | ({ action: 'create'; parentId?: string | null } & Metadata)
+  | ({ action: 'update'; id: string } & Metadata)
+  | { action: 'move'; id: string; parentId: string | null }
+  | { action: 'delete'; id: string; mode?: 'branch' | 'promote' }
+  | { action: 'merge'; ids: readonly string[]; targetId: string }
+  | ({ action: 'assigned' } & Resources)
+  | ({ action: 'assign' | 'remove'; ids: readonly string[] } & Resources)
+  | { action: 'replace'; model: string; documentId: string; ids: readonly string[]; expectedIds: readonly string[]; locale?: string }
+export interface TagResult {
+  tags: Tag[]
+  total: number
+  assignments: Record<string, string[]>
+  changed: number
+}

@@ -781,7 +781,7 @@ export class DashboardClient {
     return { blob, filename, count: Number(response.headers.get('x-aonida-exported-count') ?? 0) }
   }
 
-  listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/modules/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
+  listDocuments(model: string, params: { tags?: import("aonida/contracts/dashboard").TagFilter; locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/modules/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
     const query = new URLSearchParams({ page: String(params.page), limit: String(params.limit) })
     if (params.locale) query.set('locale', params.locale)
     if (params.stage) query.set('stage', params.stage)
@@ -790,6 +790,7 @@ export class DashboardClient {
     if (params.search) query.set('q', params.search)
     if (params.view) query.set('view', params.view)
     if (params.allLocales) query.set('workspace', 'all')
+    if (params.tags) query.set('tags', JSON.stringify(params.tags))
     if (params.translation) query.set('translation', params.translation)
     if (params.filterExpression?.length) query.set('filterExpression', JSON.stringify(params.filterExpression))
     for (const [field, value] of Object.entries(params.filters ?? {})) query.set(`filter.${field}`, value)
@@ -1053,9 +1054,16 @@ export class DashboardClient {
     return this.#request(`/models/${encodeURIComponent(model)}/assets?${query}`, signal, isAssetPage)
   }
 
+  tags(command: import('aonida/contracts/dashboard').TagCommand): Promise<import('aonida/contracts/dashboard').TagResult> {
+    return this.#mutation('/management/v1/tags', 'POST', command,
+      (value): value is import('aonida/contracts/dashboard').TagResult => isRecord(value) && value.contractVersion === 1 &&
+        Array.isArray(value.tags) && value.tags.every(tag => isRecord(tag) && typeof tag.id === 'string' && typeof tag.name === 'string' && typeof tag.color === 'string') &&
+        isRecord(value.assignments) && typeof value.total === 'number' && typeof value.changed === 'number')
+  }
+
   mediaCatalog(input: MediaCatalogQuery, signal?: AbortSignal): Promise<MediaCatalogPage> {
     const params = new URLSearchParams()
-    for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key, key === 'filterExpression' ? JSON.stringify(value) : String(value))
+    for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key, key === 'filterExpression' || key === 'tags' ? JSON.stringify(value) : String(value))
     return this.#request(`/media?${params}`, signal, isMediaCatalog)
   }
 

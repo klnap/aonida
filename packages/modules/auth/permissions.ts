@@ -6,6 +6,16 @@ import type { TrustedActor } from 'aonida/contracts/actor'
 import type { Field, Module, Model, PermissionDefinition } from 'aonida/models/types'
 
 const labels: Readonly<Record<string, string>> = {
+  'tags:read': 'Read tags',
+  'tags:create': 'Create tags',
+  'tags:update': 'Update tags',
+  'tags:move': 'Move tags',
+  'tags:delete': 'Delete tags',
+  'tags:merge': 'Merge tags',
+  'tags:assignments-read': 'Read tag assignments',
+  'tags:assign': 'Assign tags',
+  'tags:remove': 'Remove tags',
+  'tags:bulk': 'Bulk tag operations',
   'schema:read': 'Read schema', 'documents:read': 'Read content', 'documents:write': 'Edit content',
   'documents:delete': 'Delete content', 'publication:publish': 'Publish content', 'publication:unpublish': 'Unpublish content',
   'publication:schedule': 'Schedule publication', 'publication:schedule-unpublish': 'Schedule unpublication',
@@ -20,7 +30,7 @@ const labels: Readonly<Record<string, string>> = {
   'teams:read': 'Read teams', 'teams:write': 'Manage teams',
 }
 const groups: Readonly<Record<string, string>> = {
-  schema: 'system', documents: 'content', publication: 'content', revisions: 'content', references: 'content',
+  tags: 'content', schema: 'system', documents: 'content', publication: 'content', revisions: 'content', references: 'content',
   trash: 'content', media: 'media', translation: 'content', configuration: 'system', teams: 'access', content: 'content', 'scheduling-settings': 'system',
 }
 

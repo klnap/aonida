@@ -7573,6 +7573,78 @@
         "x-mutates": true
       }
     },
+    "/api/admin/management/v1/tags": {
+      "post": {
+        "operationId": "tags",
+        "summary": "Manage organizational tags and resource assignments.",
+        "description": "The command determines additional required grants. Bulk mutations are atomic. Credential or grant permission: tags:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "tags:read",
+        "tags": [
+          "tags"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/media": {
       "get": {
         "operationId": "listMedia",
@@ -7591,6 +7663,15 @@
           "media"
         ],
         "parameters": [
+          {
+            "name": "tags",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "JSON organizational TagFilter."
+          },
           {
             "name": "models",
             "in": "query",
@@ -8580,6 +8661,15 @@
               "type": "string"
             },
             "description": "Model ID from GET /models."
+          },
+          {
+            "name": "tags",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "JSON organizational TagFilter."
           },
           {
             "name": "locale",
@@ -15898,6 +15988,82 @@
         ],
         "additionalProperties": false
       },
+      "TagResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string"
+                },
+                "parentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "color",
+                "parentId",
+                "description",
+                "createdAt",
+                "updatedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "assignments": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "changed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "tags",
+          "total",
+          "assignments",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
       "MediaDeleteResponse": {
         "type": "object",
         "properties": {
@@ -16862,6 +17028,381 @@
       "OpenApiDocument": {
         "type": "object",
         "additionalProperties": true
+      },
+      "TagsInput": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "list"
+              },
+              "search": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "page": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "read"
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+              }
+            },
+            "required": [
+              "action",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "create"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "description": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "parentId": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action",
+              "name",
+              "color"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "update"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "description": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+              }
+            },
+            "required": [
+              "action",
+              "id",
+              "name",
+              "color"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "move"
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+              },
+              "parentId": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action",
+              "id",
+              "parentId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "delete"
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+              },
+              "mode": {
+                "enum": [
+                  "branch",
+                  "promote"
+                ]
+              }
+            },
+            "required": [
+              "action",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "merge"
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+                },
+                "maxItems": 50,
+                "minItems": 1
+              },
+              "targetId": {
+                "type": "string",
+                "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+              }
+            },
+            "required": [
+              "action",
+              "ids",
+              "targetId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "assigned"
+              },
+              "model": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 128
+              },
+              "documentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 90
+                },
+                "minItems": 1,
+                "maxItems": 100
+              }
+            },
+            "required": [
+              "action",
+              "model",
+              "documentIds"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "assign"
+              },
+              "model": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 128
+              },
+              "documentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 90
+                },
+                "minItems": 1,
+                "maxItems": 100
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+                },
+                "maxItems": 50,
+                "minItems": 1
+              }
+            },
+            "required": [
+              "action",
+              "model",
+              "documentIds",
+              "ids"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "remove"
+              },
+              "model": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 128
+              },
+              "documentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 90
+                },
+                "minItems": 1,
+                "maxItems": 100
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+                },
+                "maxItems": 50,
+                "minItems": 1
+              }
+            },
+            "required": [
+              "action",
+              "model",
+              "documentIds",
+              "ids"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "replace"
+              },
+              "model": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 128
+              },
+              "documentId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 90
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+                },
+                "maxItems": 50
+              },
+              "expectedIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+                },
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "action",
+              "model",
+              "documentId",
+              "ids",
+              "expectedIds"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "LocaleCreateInput": {
         "type": "object",

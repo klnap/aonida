@@ -1,3 +1,4 @@
+import { validateTagFilter } from './tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { runTransaction, settleTransactionWork } from 'aonida/execution/transaction'
 import type { AfterCommit } from 'aonida/execution/transaction'
@@ -1405,6 +1406,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const adapter = requireDatabase()
     const model = resolveModel(input.model)
     validateFindInput(model, input)
+    validateTagFilter(input.tags, input.context)
     if (!transaction && adapter.readDocumentSnapshot) {
       return adapter.readDocumentSnapshot(connection => findInSnapshot(model, input, connection))
     }
@@ -1421,7 +1423,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const where = combinePredicates(callerWhere, accessWhere)
     const sort = compileSort(model, input.sort)
     const stage = resolveStage(model, input.stage)
-    const result = await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
+    const result = await connection.findDocuments({ model: model.id, ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
     let docs = await Promise.all(result.records.map(record => {
       if (model.localization !== 'none' && !record.localeDocument && !input.allLocales && input.translation !== 'missing' && input.translation !== 'unpublished' && !includesMissingLocale(where)) throw new OperationError('DATABASE_OPERATION_ERROR', `Adapter returned a document without locale "${locale}".`)
       const document = composeDocument(model, record)
@@ -1466,6 +1468,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
     validateFindInput(model, input)
+    validateTagFilter(input.tags, input.context)
     const locale = await resolveLocale(model, input.locale, connection)
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
     if (access === false) return 0
@@ -1473,7 +1476,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const stage = resolveStage(model, input.stage)
-    return (await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })).totalDocs
+    return (await connection.findDocuments({ model: model.id, ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })).totalDocs
   }
 
   async function getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {

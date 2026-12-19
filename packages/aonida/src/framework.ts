@@ -99,3 +99,5 @@ export { canReadLocalComputation } from "../../modules/content/computation.js"
 
 export { defineModule } from './models/types.js'
 export type { UploadTransport } from "../../modules/media/upload-transport.js"
+
+export type { Tag, TagCommand, TagFilter, TagResult } from './contracts/dashboard/tags.js'

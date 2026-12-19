@@ -101,6 +101,7 @@ export async function invokeOperation<Input, Output>(operation: Operation<Input,
 type DocumentOptions = { readonly actor?: unknown }
 type DocumentInput<K extends 'find' | 'create'> = Omit<Parameters<AppContext['documents'][K]>[0], 'id'>
 export interface AppAPI {
+  tags(command: import('../contracts/dashboard/tags.js').TagCommand, options?: DocumentOptions): Promise<import('../contracts/dashboard/tags.js').TagResult>
   find(input: DocumentInput<'find'> & { readonly select?: Readonly<Record<string, true>> }, options?: DocumentOptions): ReturnType<LocalTransactionAPI['find']>
   create(input: DocumentInput<'create'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['create']>
   execute<Input, Output>(operation: Operation<Input, Output>, input: NoInfer<Input>, options?: { readonly actor?: unknown; readonly locale?: string }): Promise<Output>
@@ -212,7 +213,7 @@ type ConfiguredApp<C> = Omit<App, 'storage' | 'api' | 'jobs' | 'workflows'> & {
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
-  readonly api: ConfiguredExecution<C> & DocumentMethods<C, Pick<AppAPI, 'find' | 'create'>>
+  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'tags'> & DocumentMethods<C, Pick<AppAPI, 'find' | 'create'>>
 }
 /** Compose a non-HTTP App. Authorized operations receive a transaction-bound context. */
 export function createApp<const C extends AppConfig>(config: C, options?: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean }): Promise<ConfiguredApp<C>>
@@ -420,6 +421,12 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   const publicApp = Object.freeze<App>({
     api: Object.freeze<AppAPI>({
       execute,
+      tags: (command, options = {}) => {
+        const active = services.execution.current()
+        if (active?.transaction || active && options.actor && options.actor !== active.actor)
+          throw new OperationError('INVALID_OPERATION', 'Run tag commands outside nested document transactions.')
+        return track(() => inActorScope(options.actor ?? active?.actor, 'local-api', actor => services.tags(command, actor)))
+      },
       find: ({ select, ...input }, options = {}) => runAuthorized(options, async ctx =>
         selectDocuments(await ctx.documents.find(input), select, services.schema.models.find(model => model.id === input.model))),
       create: (input, options = {}) => runAuthorized(options, ctx => {

@@ -12,7 +12,8 @@ import type { PhysicalTable, PostgresModelSchema } from 'aonida/database/postgre
 type Row = Record<string, unknown>
 type ReadData = (executor: Executor, model: PostgresModelSchema, table: PhysicalTable, row: Row) => Promise<DocumentData>
 
-export function postgresMedia(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, readData: ReadData) {
+export function postgresMedia(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, readData: ReadData,
+  tagPredicate: Parameters<typeof postgresMediaCatalog>[3]) {
   const uploads = new Set([...models.values()].filter(entry => entry.model.upload).map(entry => entry.model.id))
   const fingerprint = JSON.stringify([2, ...[...models.values()].map(entry => entry.model)])
   const canReference = (model: PostgresModelSchema) => {
@@ -60,7 +61,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
   }
 
   const operations: DatabaseMediaOperations = {
-    ...postgresMediaCatalog(db, models, fingerprint),
+    ...postgresMediaCatalog(db, models, fingerprint, tagPredicate),
     async invalidateIndex() {
       await operations.lockIndex()
       await db.execute(sql`DELETE FROM aonida_media.media_index_state WHERE id = 'references'`)

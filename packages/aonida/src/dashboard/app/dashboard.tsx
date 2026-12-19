@@ -1,3 +1,5 @@
+import { TagNavigation } from '../components/native-tags.js'
+import { parseTagFilter } from '../api/media-state.js'
 import { CollectionView } from '../models/views/collection-view.js'
 import { DocumentView } from '../models/views/document-view.js'
 import { SingletonView } from '../models/views/singleton-view.js'
@@ -125,6 +127,7 @@ const collectionRoute = createRoute({
     q: typeof search.q === 'string' ? search.q : undefined,
     sort: typeof search.sort === 'string' ? search.sort : undefined,
     filters: isStringRecord(search.filters) ? search.filters : undefined,
+    tags: parseTagFilter(search.tags),
     filterExpression: parseFilterExpression(search.filterExpression),
   }),
   component: ModelRoute,
@@ -1020,6 +1023,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
             contentClassName="flex min-w-0 flex-col gap-1.5 p-3 group-data-[collapsible=icon]:px-2">
             <InjectionZone name="navigation.before" />
             {orderedNavigation}
+            <TagNavigation />
             {rows.length > customizableRows.length && <NavigationTree rows={rows.slice(customizableRows.length)} expanded={expanded} onToggle={onToggle} />}
           </ScrollArea>
         </div>

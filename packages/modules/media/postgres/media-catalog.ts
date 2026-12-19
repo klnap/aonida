@@ -12,7 +12,8 @@ type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
 type UsageInput = Parameters<DatabaseMediaOperations['listUsage']>[0]
 type Row = Record<string, unknown>
 
-export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, fingerprint: string) {
+export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, fingerprint: string,
+  tagPredicate: (filter: NonNullable<CatalogInput['tags']>, model: string, document: SQL) => SQL) {
   return {
     async listCatalog(input: CatalogInput) {
       const { page, limit } = input
@@ -44,6 +45,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
           LEFT JOIN aonida_media.media poster ON poster.model = ${target} AND poster.id = ${posterId}
             AND poster.state = 'ready' AND poster.kind = 'image' ${posterEntry ? sql`` : sql`AND FALSE`}
           WHERE asset.id IS NOT NULL ${recordConstraint}
+            ${input.tags ? sql`AND ${tagPredicate(input.tags, id, sql`asset.id`)}` : sql``}
         `
       })
       const conditions: SQL[] = []
