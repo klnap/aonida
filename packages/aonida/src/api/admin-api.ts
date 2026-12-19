@@ -471,6 +471,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const status = await authentication.status()
     let actor: HumanActor | undefined = resolved.status === 'ok' ? resolved.actor : undefined
     let setCookies: readonly string[] = resolved.status === 'ok' ? resolved.setCookies : []
+    let sessionRow = actor && authentication.sessionId?.(actor)
     let roleModels: readonly DashboardModel[] | undefined
     if (!actor && authentication.sessionIdentity) {
       const identity = await authentication.sessionIdentity(context.req.raw)
@@ -483,6 +484,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           // A valid active account remains signed in even when its current grants expose no supported content model.
           // The authenticated shell still provides account and allowed module workflows; model navigation stays empty.
           actor = roleActor
+          sessionRow = identity.sessionId
           setCookies = identity.setCookies
         }
       }
@@ -507,6 +509,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const schema = projectSchema(runtime.schema, project)
     return context.json({ ...schema, ...(administrator ? {} : { models: roleModels ?? [] }), project, projectInitialized: project.initialized,
       authentication: authenticationState, administrator, dashboardI18n,
+      ...(sessionRow ? { sessionRow } : {}),
+      accessScope: createHash('sha256').update(JSON.stringify([actor.id, administrator,
+        [...actor.permissions].sort(), [...(actor.roles ?? [])].sort()])).digest('base64url'),
       permissions: administrator ? runtime.permissions.all().map(permission => permission.id) : actor.permissions,
       ...(administrator ? { dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed),
         serverMediaProcessing: Boolean(runtime.config.media?.serverProcessor),

@@ -128,7 +128,7 @@ export type ActorResult =
 
 export type HumanActorResult = Exclude<ActorResult, { status: 'ok' }> | { readonly status: 'ok'; readonly actor: HumanActor; readonly setCookies: readonly string[] }
 export type SessionIdentityResult =
-  | { readonly status: 'ok'; readonly user: { readonly id: string; readonly name: string; readonly email: string }; readonly setCookies: readonly string[] }
+  | { readonly status: 'ok'; readonly sessionId?: string; readonly user: { readonly id: string; readonly name: string; readonly email: string }; readonly setCookies: readonly string[] }
   | { readonly status: 'unauthenticated' | 'forbidden' | 'unavailable' }
 
 export interface CredentialInput {
@@ -483,7 +483,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (!session) return { status: 'unauthenticated' }
       const active = await pool.query(`SELECT 1 FROM auth.cms_users WHERE user_id = $1 AND status = 'active'`, [session.user.id])
       if (!active.rowCount) return { status: 'forbidden' }
-      return { status: 'ok', user: { id: session.user.id, name: session.user.name, email: session.user.email }, setCookies: result.headers.getSetCookie() }
+      return { status: 'ok', sessionId: session.session.id, user: { id: session.user.id, name: session.user.name, email: session.user.email }, setCookies: result.headers.getSetCookie() }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'identity.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }
