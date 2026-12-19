@@ -1,3 +1,4 @@
+import { readSnapshot } from './snapshot.js'
 import { versionReader } from './content-cache.js'
 import { postgresWorkflows } from '../../../../modules/workflows/postgres/store.js'
 import { migrationOwnerSchema } from './owner-migrations.js'
@@ -117,7 +118,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
       try {
         return await db.transaction(tx => {
           const executor = observeQueries(tx, options.onQuery)
-          return read(makeOperations(executor, models, operation => operation(executor)))
+          return readSnapshot(makeOperations(executor, models, operation => operation(executor)), read)
         }, { isolationLevel: 'repeatable read', readOnly: true })
       } catch (error) {
         if (error instanceof Error && !('code' in error)) throw error

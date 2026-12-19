@@ -6,7 +6,8 @@ import { migrate } from '../src/database/postgres/migrations.js'
 import { buildEntitySchemas } from '../src/database/postgres/entities.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
-import { expect, test } from 'vite-plus/test'
+import { Client } from 'pg'
+import { expect, test, vi } from 'vite-plus/test'
 
 const models = [
   {
@@ -149,7 +150,37 @@ test(
           byline: null,
           contributors: 0,
         })
+        // A list owns its read-only snapshot. Both the visibility count and
+        // the byline read Alice, but the storage lookup runs just once.
+        const list = () => api.find({ model: 'stories', locale: 'en' })
+        const query = Client.prototype.query
+        const loads = []
+        let metadata = 0
+        const spy = vi.spyOn(Client.prototype, 'query').mockImplementation(function (...args) {
+          const text = typeof args[0] === 'string' ? args[0] : args[0].text
+          if (text.includes('SELECT settings.project_name')) metadata++
+          if (text.includes('AS parent_row') && text.includes('writers')) loads.push(text)
+          return Reflect.apply(query, this, args)
+        })
+        try {
+          expect((await list()).docs[0]).toMatchObject({ byline: 'Alice', contributors: 2 })
+          expect(loads).toHaveLength(3)
+          expect(metadata).toBe(1)
+          await Promise.all([list(), list()])
+          expect(loads).toHaveLength(9)
+          await runtime.database.readDocumentSnapshot(async db => {
+            const target = { model: 'writers', id: lead.id, locale: 'en' }
+            const [a, b] = await Promise.all([db.getDocumentWithLocale(target), db.getDocumentWithLocale(target)])
+            a.localeDocument.data.name = 'modified'
+            expect(b.localeDocument.data.name).toBe('Alice')
+            expect((await db.getDocumentWithLocale(target)).localeDocument.data.name).toBe('Alice')
+            expect(loads).toHaveLength(10)
+            expect((await db.getDocumentWithLocale({ ...target, locale: 'pl' })).localeDocument.data.name).toBe('Alicja')
+            expect(loads).toHaveLength(11)
+          })
+        } finally { spy.mockRestore() }
         await api.update({ model: 'writers', id: lead.id, locale: 'en', data: { listed: false } })
+        expect((await list()).docs[0]).toMatchObject({ byline: null, contributors: 1 })
         expect(await read('editor', 'en')).toMatchObject({
           leadCount: 0,
           byline: null,

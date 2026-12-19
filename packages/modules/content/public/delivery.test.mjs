@@ -220,3 +220,51 @@ test('query errors retain composite attribution and hide provider diagnostics', 
     })
   }
 })
+
+test('point batches keep one effective grant, fall back by ID and release failed work', async () => {
+  const other = 'doc_01ar8z5nr9rdqag8m75zcdr002'
+  const point = (id) => ({ model: 'article', operation: 'findById', id, select: { title: true } })
+  const queries = { first: point(other), second: point(id), duplicate: point(other) }
+  const query = vi.fn(async ({ id }) => ({ rows: [{ value: { title: id }, keys: [] }] }))
+  const queryByIds = vi.fn(async () => undefined).mockRejectedValueOnce(Error('unavailable'))
+  const api = service({ session: { query, queryByIds } })
+  const grant = {
+    model: 'article',
+    locales: ['en'],
+    operations: ['findById'],
+    fields: [{ path: 'title', read: true }],
+  }
+  const context = { publishableGrants: [grant] }
+  const request = { locale: 'en', queries }
+  await expect(api.query(request, context)).rejects.toMatchObject({ details: { queryKey: 'first' } })
+  expect(query).not.toHaveBeenCalled()
+  expect(await api.query(request, context)).toEqual({
+    first: { title: other },
+    second: { title: id },
+    duplicate: { title: other },
+  })
+  expect(query).toHaveBeenCalledTimes(2)
+  expect(queryByIds.mock.calls[1][1]).toEqual([other, id])
+  await expect(api.query(request, { publishableGrants: [{ ...grant, fields: [] }] })).rejects.toBeDefined()
+  await expect(api.query({ ...request, locale: 'pl' }, context)).rejects.toMatchObject({ code: 'CONTENT_KEY_FORBIDDEN' })
+  expect(queryByIds).toHaveBeenCalledTimes(2)
+  expect(query).toHaveBeenCalledTimes(2)
+})
+
+test('dynamic models never join a point batch or reuse a previous result', async () => {
+  const query = vi.fn(async () => ({ rows: [] }))
+  const queryByIds = vi.fn()
+  const dynamic = { ...article, access: { read: () => true } }
+  const api = createContentAPI({ models: [dynamic] }, {
+    read: (_, run) => run({ localization: () => state, query, queryByIds }),
+  }, {}, [])
+  const first = { model: 'article', operation: 'findById', id, select: { title: true } }
+  const second = { ...first, id: 'doc_01ar8z5nr9rdqag8m75zcdr002' }
+  expect(await api.query({ queries: { first, second, again: first } })).toEqual({
+    first: null,
+    second: null,
+    again: null,
+  })
+  expect(query).toHaveBeenCalledTimes(3)
+  expect(queryByIds).not.toHaveBeenCalled()
+})

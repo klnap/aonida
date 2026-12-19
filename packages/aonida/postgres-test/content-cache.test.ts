@@ -331,3 +331,90 @@ test('raw bulk statements advance once per transaction and rollback restores the
     } finally { await app.close() }
   })
 }, 30000)
+
+test('one public snapshot batches compatible IDs without sharing results across requests', async () => {
+  const { Client } = await import('pg')
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const app = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache() } })
+    const model = 'authors'
+    const point = (id: string) => ({ model, operation: 'findById' as const, id, select: { name: true } })
+    try {
+      const ids: string[] = []
+      for (let i = 0; i < 12; i++) ids.push((await app.api.create({ model, data: { name: 'Author' + i } })).id)
+      const first = point(ids[0]!)
+      const last = point(ids[11]!)
+      const absent = point('doc_01ar8z5nr9rdqag8m75zcdr001')
+      const queries = { last, first, again: last, absent }
+      const expected = { last: { name: 'Author11' }, first: { name: 'Author0' }, again: { name: 'Author11' }, absent: null }
+      const original = Client.prototype.query
+      const statements: string[] = []
+      const spy = vi.spyOn(Client.prototype, 'query').mockImplementation(function (this: InstanceType<typeof Client>, ...args) {
+        statements.push(typeof args[0] === 'string' ? args[0] : args[0].text)
+        return Reflect.apply(original, this, args)
+      })
+      try {
+        const result = await app.content.query({ queries })
+        expect(result).toStrictEqual(expected)
+        expect(statements.filter(s => s.includes('AS lookup_id'))).toHaveLength(1)
+        expect(statements.filter(s => s.includes('WITH page_rows'))).toHaveLength(0)
+        expect(statements.filter(s => /start transaction isolation level repeatable read read only/i.test(s))).toHaveLength(1)
+        expect((await app.diagnostics()).cache).toMatchObject({ validations: 0, bypasses: 1 })
+        const values = result as typeof expected
+        values.last.name = 'Changed'
+        expect(values.again.name).toBe('Author11')
+        statements.length = 0
+        const batch = Object.fromEntries(ids.map((id, i) => ['k' + i, point(id)]))
+        expect(await app.content.query({ queries: batch })).toStrictEqual(Object.fromEntries(ids.map((_, i) => ['k' + i, { name: 'Author' + i }])))
+        expect(statements.filter(s => s.includes('AS lookup_id'))).toHaveLength(1)
+        await expect(app.content.query({ queries: { ...batch, extra: first } })).rejects.toMatchObject({ code: 'QUERY_LIMIT' })
+        expect(await app.content.query({ queries: { ...queries, identity: { ...last, select: { id: true } } } }))
+          .toStrictEqual({ ...expected, identity: { id: last.id } })
+        const denied = new AbortController()
+        denied.abort()
+        await expect(app.content.query({ queries }, { signal: denied.signal })).rejects.toMatchObject({ code: 'DATABASE_TIMEOUT' })
+        await expect(app.content.query({ queries }, { publishableGrants: [] })).rejects.toMatchObject({ code: 'UNKNOWN_MODEL' })
+        expect(await app.content.query({ queries })).toStrictEqual(expected)
+        await app.api.update({ model, id: first.id, data: { name: 'New' } })
+        expect(await app.content.query({ queries })).toStrictEqual({ ...expected, first: { name: 'New' } })
+        await app.api.delete({ model, id: first.id })
+        expect(await app.content.query({ queries })).toStrictEqual({ ...expected, first: null })
+      } finally { spy.mockRestore() }
+    } finally { await app.close() }
+  })
+}, 30000)
+
+test('ID batches separate locales, publication, nested selections and preview grants', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    const app = await createAppServices({ models, database: postgres({ url }) })
+    try {
+      const author = await app.api.create({ model: 'authors', data: { name: 'Alice' } })
+      const key = { model: 'briefs', locale: 'en' }
+      const record = (title: string) => app.api.create({ ...key, data: { title, privateNote: 'Hidden', author: author.id } })
+      const a = await record('Visible'), b = await record('Working')
+      await app.api.publish({ ...key, id: a.id, expectedVersion: 1 })
+      const point = (id: string, locale = 'en') => ({ model: key.model, locale, operation: 'findById' as const, id, select: { title: true, author: { name: true } } })
+      const queries = { a: point(a.id), b: point(b.id), pl: point(a.id, 'pl') }
+      const read = () => app.content.query({ queries })
+      expect(await read()).toStrictEqual({ a: { title: 'Visible', author: { name: 'Alice' } }, b: null, pl: null })
+      await expect(app.content.query({ queries: { ...queries, bad: { ...point(a.id), select: { privateNote: true } } } })).rejects.toBeDefined()
+      await expect(app.content.query({ queries, draft: true })).rejects.toMatchObject({ code: 'DRAFT_UNAUTHORIZED' })
+      const grant = { expiresAt: Date.now() + 60000, resources: [{ model: key.model, ids: [b.id], locales: ['en'] }] }
+      const preview = { ...point(b.id), select: { title: true } }
+      expect(await app.content.query({ draft: true, queries: { preview, second: preview } }, { draftGrant: grant }))
+        .toStrictEqual({ preview: { title: 'Working' }, second: { title: 'Working' } })
+      expect(await read()).toMatchObject({ b: null })
+      await app.api.publish({ ...key, id: b.id, expectedVersion: 1 })
+      await app.api.update({ model: 'authors', id: author.id, data: { name: 'Bob' } })
+      expect(await read()).toMatchObject({ a: { author: { name: 'Bob' } }, b: { title: 'Working', author: { name: 'Bob' } } })
+      await app.api.unpublish({ ...key, id: a.id, expectedVersion: 2 })
+      expect(await read()).toMatchObject({ a: null })
+    } finally { await app.close() }
+  })
+}, 30000)

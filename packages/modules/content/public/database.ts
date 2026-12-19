@@ -36,6 +36,8 @@ export interface ContentAssetDeliveryRecord extends ContentAssetRecord {
 export interface ContentReadSession {
   localization(): ProjectLocalizationState
   query(input: ContentQuery, after?: readonly CursorKey[]): Promise<ContentQueryResult>
+  /** Same authorized findById plan except for IDs. Undefined requests individual execution. */
+  queryByIds?(input: ContentQuery, ids: readonly string[]): Promise<ReadonlyMap<string, JsonValue> | undefined>
   visible(model: CompiledModel, ids: readonly string[], locale: string | undefined, draft: boolean): Promise<ReadonlySet<string>>
   assets(model: CompiledModel, ids: readonly string[]): Promise<readonly ContentAssetDeliveryRecord[]>
 }

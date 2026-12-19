@@ -1,5 +1,7 @@
 # Stage 15.4.1.A · Source and architecture audit
 
+**15.4.2 update.** [Snapshot reuse, composite batching and qualification](m2.md).
+
 **C update.** [Performance baseline, frozen gates and handoff](c-baseline.md) on integrated B. No contract status promotion.
 
 **B update.** [Correctness and independent processes](#b-correctness-and-independent-processes). The matrix incorporates B evidence. Earlier execution traces remain historical.

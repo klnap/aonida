@@ -3,7 +3,7 @@ import type { CompiledSchema } from 'aonida/models/schema'
 import type { JsonValue } from 'aonida/models'
 import { OperationError } from 'aonida/errors'
 import { contentFieldUsage, type ContentDatabase } from './database.js'
-import type { ContentQueryPlan } from './types.js'
+import type { ContentPlannedQuery, ContentQueryPlan } from './types.js'
 import { cursorContext } from './cursor.js'
 
 export interface ContentCacheStore {
@@ -41,9 +41,7 @@ export function cacheSettings(provider: ContentCacheProvider) {
 }
 
 const scalar = new Set(['text','textarea','number','boolean','date','datetime','select','slug','email','relationship'])
-function dependencies(plan: ContentQueryPlan, schema: CompiledSchema) {
-  if (plan.composite) return
-  const query = plan.queries[0]!
+export function readDependencies(query: ContentPlannedQuery, schema: CompiledSchema) {
   if (query.draft || query.search !== undefined || query.order || query.pagination?.mode === 'cursor') return
   const ids = new Set([query.model.id])
   for (const [model, fields] of contentFieldUsage(query)) {
@@ -140,7 +138,7 @@ export function createContentCache(provider: ContentCacheProvider, schema: Compi
       check: () => void, load: () => Promise<JsonValue>, signal?: AbortSignal): Promise<JsonValue> {
       const bypass = () => { counters.bypasses++; check(); return load() }
       if (!anonymous || !database.version || closed || retryAfter > Date.now()) return bypass()
-      const ids = dependencies(plan, schema)
+      const ids = plan.composite ? undefined : readDependencies(plan.queries[0]!, schema)
       if (!ids || ids.length > 32) return bypass()
       const before = await version(database, ids, deadline)
       check()

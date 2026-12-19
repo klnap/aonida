@@ -1,0 +1,19 @@
+ for(let r=0;r<3;r++)for(const ids of [[1,1],[9,1,7,5,9,1001],[12,11,10,9,8,7,6,5,4,3,2,1]]){
+   const queries=Object.fromEntries(ids.map((v,i)=>['item'+i,{...point,operation:'findById',id:id(v)}]))
+   const expected=Object.fromEntries(ids.map((v,i)=>['item'+i,v>1000?null:{name:'Name'+v}]))
+   const fn=()=>app.content.query({queries})
+   const n=delay?10:40
+   for(let i=0;i<(delay?2:4);i++)await fn()
+   calls=lags.length=0
+   const times=[],cpu=process.cpuUsage(),start=performance.now()
+   for(let j=0;j<n;j++){
+     const t=performance.now(),v=await fn()
+     times.push(performance.now()-t)
+     expect(v).toStrictEqual(expected)
+   }
+   log({mode,delay,r,ids,times,calls,elapsed:performance.now()-start,lags:[...lags],cpu:process.cpuUsage(cpu),mem:process.memoryUsage(),cache:(await app.diagnostics()).cache})
+ }
+ }finally{await app.close();proxy.close();for(const s of sockets)s.destroy()}
+ }
+ }finally{spy.mockRestore()}
+}),240000)
