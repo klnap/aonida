@@ -13,10 +13,12 @@ export function fieldLeases(db: Executor): LeaseStore {
   const owner = (editor: EditorIdentity) => sql`session_id = ${editor.sessionId} AND user_id = ${editor.userId} AND client_id = ${editor.clientId}::uuid`
   return {
     async verify(editor) {
-      const [row] = await db.execute(sql`SELECT 1 FROM auth.session s
+      const [row] = await db.execute(sql`SELECT 1 FROM auth.session s JOIN auth.cms_users u ON u.user_id = s."userId" AND u.status = 'active'
         WHERE s.id = ${editor.sessionId} AND s."userId" = ${editor.userId}
           AND s."createdAt" <= clock_timestamp() AND s."expiresAt" > clock_timestamp()
-          AND s."createdAt" + interval '1 day' > clock_timestamp() FOR SHARE`)
+          AND s."createdAt" + interval '1 day' > clock_timestamp()
+          ${editor.administrator ? sql`AND EXISTS (SELECT FROM auth.cms_administrators a WHERE a.user_id = u.user_id FOR SHARE)` : sql``}
+          FOR SHARE OF s, u`)
       if (!row) conflict()
     },
     async coordinate(ref, editor, action, paths) {
@@ -52,7 +54,11 @@ export function fieldLeases(db: Executor): LeaseStore {
         ...(row.fence ? { fence: String(row.fence) } : {}) }))
     },
     async guard(ref, paths, editor) {
-      const rows = await db.execute(sql`SELECT path, ${editor ? sql`CASE WHEN ${owner(editor)} THEN fence END` : sql`NULL`} AS fence
+      // A failed guard or later write rolls the deletion back with the document.
+      const rows = editor?.releaseOnSave ? await db.execute(sql`DELETE FROM aonida_content.field_leases
+        WHERE ${target(ref)} AND ${owner(editor)} AND expires_at > clock_timestamp()
+          AND fence::text = (${JSON.stringify(editor.fences)}::jsonb ->> path) RETURNING path, fence`)
+        : await db.execute(sql`SELECT path, ${editor ? sql`CASE WHEN ${owner(editor)} THEN fence END` : sql`NULL`} AS fence
         FROM aonida_content.field_leases WHERE ${target(ref)} AND expires_at > clock_timestamp()`)
       if (!paths && rows.length) conflict()
       const live = new Map(rows.map(row => [String(row.path), row.fence]))

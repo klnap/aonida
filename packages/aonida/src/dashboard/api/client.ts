@@ -59,6 +59,7 @@ export interface DocumentCoordination {
   now: string
 }
 export interface DocumentEditProof {
+  releaseOnSave?: boolean
   clientId: string
   paths: readonly (readonly string[])[]
   fences: Readonly<Record<string, string>>

@@ -81,6 +81,11 @@ export class FieldEditing {
     })
   }
 
+  committed() {
+    this.held.clear()
+    clearTimeout(this.timer)
+  }
+
   close() {
     this.closed = true
     clearTimeout(this.timer)

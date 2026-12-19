@@ -744,9 +744,10 @@ export function DocumentEditor(props: {
             const response = creating && scope.locale ? await currentProps.client.createLocale(currentProps.model.id, workspace.id, {
               locale: scope.locale, data, explicitOnly: true, ...expected,
             }) : await currentProps.client.updateDocument(currentProps.model.id, workspace.id, {
-              ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected, ...(edit && { edit }),
+              ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected, ...(edit && { edit: { ...edit, releaseOnSave: true } }),
               ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
             })
+            if (edit) editing.current.get(scope.locale ?? '')?.committed()
             if (!response.document?.version) throw new DashboardMessageError('editor.document.scopeReloadFailed')
             if (creating && scope.locale) createdTranslationLocale = scope.locale
             if (scope.locale) existingLocales.current.add(scope.locale)
@@ -799,10 +800,11 @@ export function DocumentEditor(props: {
         const response = await currentProps.client.updateDocument(currentProps.model.id, currentProps.document.id, {
           ...(saveShared ? { scope: 'shared' as const }
             : currentProps.locale ? { scope: 'localized' as const, locale: currentProps.locale } : {}),
-          data: persistedStructureData(fields, patch), ...(edit && { edit }),
+          data: persistedStructureData(fields, patch), ...(edit && { edit: { ...edit, releaseOnSave: true } }),
           expectedVersion: version.current,
           ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
         })
+        if (edit) editing.current.get(saveShared ? '' : currentProps.locale ?? '')?.committed()
         // Shared responses omit translations. Keep the active locale in the document cache.
         const document = saveShared && currentProps.locale && response.document
           ? (await currentProps.client.getDocument(currentProps.model.id, currentProps.document.id, currentProps.locale)).document

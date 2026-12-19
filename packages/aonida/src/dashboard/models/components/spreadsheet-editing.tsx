@@ -142,12 +142,13 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
         }
         const edit = await lease(cell)
         const result = await client.updateDocument(model.id, id, {
-          edit,
+          edit: { ...edit, releaseOnSave: true },
           ...(cell.locale ? { locale: cell.locale } : {}),
           ...(model.localization === 'none' ? {} : { scope: cell.field.localized ? 'localized' as const : 'shared' as const }),
           expectedVersion: queue.version,
           data: { [cell.field.name]: entry.value },
         })
+        editors.current.get(cell.key)?.committed()
         if (result.document?.version === undefined) throw new DashboardMessageError('collections.editCells.saveUnconfirmed')
         queue.version = result.document.version
         queue.versions.add(queue.version)

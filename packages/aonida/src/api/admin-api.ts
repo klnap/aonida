@@ -2687,13 +2687,15 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const fences = value.fences ?? {}
     if (!isRecord(fences) || Object.entries(fences).some(([key, token]) => key.length > 4096 || typeof token !== 'string' || !editorUuid.test(token)))
       throw new OperationError('INVALID_OPERATION', 'Invalid field proof.')
-    return { clientId: value.clientId, sessionId, userId: actor.id.replace(/^user:/, ''), fences: fences as Record<string, string> }
+    return { administrator: actor.superAdmin, releaseOnSave: value.releaseOnSave === true, clientId: value.clientId, sessionId, userId: actor.id.replace(/^user:/, ''), fences: fences as Record<string, string> }
   }
 
   async function lockEditorAccess(db: import('aonida/database').DatabaseTransaction, editor: ReturnType<typeof editorIdentity>) {
     const actor = currentActor()
     const access = db.accessControl
     if (!access || !db.leases || actor?.type !== 'user') throw new OperationError('RECORD_ACCESS_DENIED', 'Editing is unavailable.')
+    // The session query locks the protected administrator grant directly.
+    if (actor.superAdmin) return db.leases
     const live = await runtime.accessManagement.resolveUser(editor.userId, {
       getUserAuthorization: id => access.getUserAuthorization(id, 'share'),
     })

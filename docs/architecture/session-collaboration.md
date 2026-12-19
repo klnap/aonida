@@ -78,3 +78,26 @@ Replacement compares the previous ID and deletes displaced objects. Failed stora
 cleanup or an uncertain database commit requires provider reconciliation.
 Tests cover upload, stale replacement, removal, invalid content, private delivery,
 anonymous denial and exclusion of users outside a shared team.
+
+## 15.5.8 exchange measurements
+
+Disposable PostgreSQL 18.7 with pg_stat_statements, one administrator, one
+localized Categories document. The opt-in editing-cost test counts top-level
+statements including transaction control, excluding the observer. Run with
+AONIDA_MEASURE_EDITING=1 and a disposable admin URL, using vp test --silent=false.
+
+| Exchange | Before consolidation | After |
+| --- | ---: | ---: |
+| Bootstrap | 6 | 6 |
+| Acquire | 22 | 17 |
+| Renew | 22 | 17 |
+| Autosave | 52 | 47 |
+| Separate release after save | 22 | 0 |
+| Strict save without a lease | 44 | 44 |
+
+The session query locks the protected administrator grant directly. Role actors
+still resolve effective grants with transaction locks. Successful form and grid
+saves consume presented fences in the guard statement. Cancellation still releases
+explicitly. An acquire, renewal and save use three HTTP requests and 81 statements,
+down from four requests and 118. No additional workers, pools or services.
+This sample does not establish a production throughput or latency bound.

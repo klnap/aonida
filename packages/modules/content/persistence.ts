@@ -127,6 +127,8 @@ export interface DatabaseContentIntegrity {
 }
 
 export interface EditorIdentity {
+  readonly administrator?: boolean
+  readonly releaseOnSave?: boolean
   readonly userId: string
   readonly sessionId: string
   readonly clientId: string
