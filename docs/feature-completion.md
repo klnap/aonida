@@ -1,5 +1,9 @@
 # Feature Completion Ledger
 
+## Stage 15.4.8 · Cache qualification held
+
+[Consolidated evidence and C01–C32](architecture/cache-audit/f8.md). Implementation through 15.4.7 remains integrated. The L1 barrier, logical restore and scoped conditional checks passed. Repeated performance breaches and incomplete operational and security scope keep F8 open. No clearance for Stage 15.5, release or production.
+
 ## Stages 15.4.3–15.4.7 · Cache implementation
 
 [Current configuration and recovery](aonida/caching.md). PostgreSQL epoch and transactional counters, contention avoidance, conditional Content reads and Management edits, core admission and atomic Memory, Redis, Valkey and PostgreSQL storage. Verified publishable credentials partition eligible public results. Dashboard session and permission changes retire the query client. Existing list/detail prefetch, cancellation, targeted invalidation and request-scoped batching remain in place.
