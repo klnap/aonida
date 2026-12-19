@@ -131,3 +131,11 @@ test('draft grants expire at the deadline and remain constrained to their resour
     expect(isDraftResourceGranted({ ...grant, resources: [{ model: 'articles', ids: 'all', locales: 'all' }] }, 'articles', 'other', 'en')).toBe(true)
   } finally { clock.mockRestore() }
 })
+
+test('validated membership lists cannot be changed between cache key creation and execution', () => {
+  const values = ['articles_01ma4s8p5qeqr90d7100000001']
+  const expected = [...values]
+  const plan = createContentQueryPlan(schema, { model: 'articles', where: { id: { in: values } } })
+  values[0] = 'articles_01ma4s8p5qeqr90d7100000002'
+  expect(plan.queries[0]!.where).toMatchObject({ kind: 'identity', value: expected })
+})

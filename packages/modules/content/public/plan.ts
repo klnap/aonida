@@ -640,7 +640,7 @@ function parseOperators(condition: unknown, allowed: readonly string[], path: st
     } else if (operator === 'exists') {
       if (typeof value !== 'boolean') invalid('exists requires a boolean.', key, `${path}.${operator}`)
     } else if (!scalarValue(value)) invalid('Filter operators accept scalar values.', key, `${path}.${operator}`)
-    return [operator, value]
+    return [operator, Array.isArray(value) ? [...value] : value]
   })
 }
 

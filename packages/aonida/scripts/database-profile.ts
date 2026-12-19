@@ -1,3 +1,6 @@
+import { memoryCache } from '../src/providers/cache/memory.js'
+import { redisCache } from '../src/providers/cache/redis.js'
+import { provisionCache } from '../src/database/postgres/content-cache.js'
 import { createOrm, databaseOf, sql as fragment } from '../src/database/postgres/orm/index.js'
 import { PostgresQueryCompiler, createQueryId } from 'kysely'
 import { postgresDocuments } from '../../modules/content/postgres/documents.js'
@@ -27,6 +30,9 @@ const fanout = setting('LINKS', 10, 100)
 const emit = (event: string, data: unknown) => console.log(JSON.stringify({ event, data }))
 // The large fixture models physical payloads, not operation logs or API write throughput.
 const storageOnly = process.env.PROFILE === 'storage'
+const publicProfile = process.env.PROFILE === 'cache'
+const exposure = publicProfile ? { content: { public: true } } : {}
+const searchable = publicProfile ? { content: { public: true, filter: ['equals' as const], sort: true } } : {}
 const models = [
   ...(process.env.PROFILE === 'links' ? [{
     id: 'profile_orders', localization: 'none' as const,
@@ -34,26 +40,26 @@ const models = [
       { name: 'participants', type: 'relationship' as const, relationTo: 'profile_people', hasMany: true }],
   }] : []),
   {
-    id: 'profile_people',
+    id: 'profile_people', ...exposure,
     localization: 'none' as const,
-    fields: [{ name: 'name', type: 'text' as const }],
+    fields: [{ name: 'name', type: 'text' as const, ...exposure }],
   },
   {
-    id: 'profile_posts',
+    id: 'profile_posts', ...exposure,
     localization: 'field' as const,
     lifecycle: { drafts: true, revisions: true },
     fields: [
-      { name: 'title', type: 'text' as const, localized: true },
-      { name: 'body', type: 'text' as const, localized: true },
-      { name: 'slug', type: 'text' as const, localized: false },
+      { name: 'title', type: 'text' as const, ...searchable, localized: true },
+      { name: 'body', type: 'text' as const, ...searchable, localized: true },
+      { name: 'slug', type: 'text' as const, ...searchable, localized: false },
       {
-        name: 'author',
+        name: 'author', ...exposure,
         type: 'relationship' as const,
         relationTo: 'profile_people',
         localized: false,
       },
       {
-        name: 'credits',
+        name: 'credits', ...exposure,
         type: 'relationship' as const,
         relationTo: 'profile_people',
         hasMany: true,
@@ -113,10 +119,16 @@ await withDatabase(async (url, sql) => {
     constraints:
       await sql`SELECT conrelid::regclass,pg_get_constraintdef(oid) FROM pg_constraint WHERE contype='f'`,
   })
-  const app = await createAppServices({
-    models,
+  const mode = publicProfile ? process.env.CACHE ?? 'disabled' : 'disabled'
+  assert(['disabled', 'memory', 'redis', 'multi'].includes(mode))
+  const cache = mode === 'disabled' ? undefined : mode === 'memory' ? memoryCache() :
+    redisCache({ namespace: crypto.randomUUID(), secret: crypto.randomUUID(), url: process.env.AONIDA_CACHE_REDIS_URL! })
+  const instance = () => createAppServices({
+    models, ...(cache && { providers: { cache } }),
     database: postgres({ url, maxConnections: concurrency }),
   })
+  const app = await instance()
+  let peer: typeof app | undefined
   try {
     const people: string[] = []
     for (let i = 0; i < fanout; i++)
@@ -196,7 +208,7 @@ await withDatabase(async (url, sql) => {
     if (!storageOnly) await sql`CREATE EXTENSION IF NOT EXISTS pg_stat_statements`
     const queries = async () =>
       (
-        await sql`SELECT sum(calls) n,(SELECT dealloc FROM pg_stat_statements_info) evictions
+        await sql`SELECT sum(calls) n, sum(total_exec_time) execution,(SELECT dealloc FROM pg_stat_statements_info) evictions
       FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())`
       )[0]!
     const observe = async (
@@ -209,6 +221,7 @@ await withDatabase(async (url, sql) => {
       await times(label, count, run)
       const after = await queries()
       emit(label + '-cost', {
+        executionMs: Number(after.execution) - Number(before.execution),
         calls:
           before.evictions === after.evictions ? Number(after.n) - Number(before.n) - 1 : null,
         wal: (
@@ -513,6 +526,59 @@ await withDatabase(async (url, sql) => {
         sum(pg_column_size(snapshot)) AS payload_bytes FROM profile_posts_revisions GROUP BY status`)
       await measure('scale-' + upper)
       if (storageOnly) continue
+      if (publicProfile) {
+        if (upper < size) continue
+        const iterations = setting('SAMPLES', 20, 200)
+        const edit = (name: string) => app.api.update({ model: 'profile_people', id: people[0]!, data: { name } })
+        emit('cache-mode', mode)
+        await observe('edit-before', iterations, i => edit('Before ' + i))
+        if (cache) {
+          await provisionCache(url, compileAppSchema({ models }))
+          if (mode === 'multi') peer = await instance()
+          await observe('single-version', iterations, () => app.database!.content!.version!([model]))
+          await observe('batch-version', iterations, () => app.database!.content!.version!([model, 'profile_people']))
+        }
+        await observe('edit-after', iterations, i => edit('After ' + i))
+        let index = 0
+        const client = () => peer && index++ % 2 === 0 ? peer : app
+        const base = { model, locale, select: { title: true, slug: true } }
+        const list = { ...base, pagination: { mode: 'page' as const, limit: 25, page: 1, includeTotal: true } }
+        const point = { ...base, operation: 'findById' as const, id: post.id }
+        const cases = {
+          point, list, count: { model, locale, operation: 'count' as const },
+          deep: { ...list, pagination: { ...list.pagination, page: Math.floor(size / 50) } },
+          filter: { ...base, where: { or: [{ title: { equals: 'Profile' } }, { title: { equals: 'Other' } }] } },
+          shared: { ...base, where: { slug: { equals: 'control' } } },
+          links: { ...point, select: { title: true, author: { name: true }, credits: { name: true } } },
+        }
+        let sample = ''
+        for (const [label, input] of Object.entries(cases)) {
+          const start = performance.now()
+          const expected = await app.content.query(input)
+          if (label === 'list') sample = JSON.stringify(expected)
+          emit(label + '-first', { ms: performance.now() - start, bytes: Buffer.byteLength(JSON.stringify(expected)) })
+          await observe(label, iterations, async () => assert.deepEqual(await client().content.query(input), expected))
+        }
+        await observe('distinct', iterations, i => client().content.query({ ...point, id: idFor((i + 1) * 5) }))
+        await times('hot', iterations, () => client().content.query(list), concurrency)
+        await observe('mixed', iterations, async i => {
+          if (i % 5 === 0) await app.api.update({ ...key, expectedVersion: await version(), data: { body: 'Mixed ' + i } })
+          await client().content.query(i % 2 ? list : point)
+        })
+        await observe('refresh', iterations, async i => {
+          const name = 'Changed ' + i
+          await edit(name)
+          const current = await (peer ?? app).content.query(cases.links)
+          assert(JSON.stringify(current).includes(name))
+        })
+        await times('serialization', 200, (() => {
+          const payload = sample
+          return async () => JSON.stringify(JSON.parse(payload))
+        })())
+        if (cache) emit('cache-stats', [(await app.diagnostics()).cache, ...(peer ? [(await peer.diagnostics()).cache] : [])])
+        emit('memory', process.memoryUsage())
+        return
+      }
       if (process.env.PROFILE === 'queries') {
         if (upper < size) continue
         const entry = schema.models.find(item => item.model.id === model)!
@@ -727,6 +793,7 @@ await withDatabase(async (url, sql) => {
       )
     }
   } finally {
+    await peer?.close()
     await app.close()
   }
 })

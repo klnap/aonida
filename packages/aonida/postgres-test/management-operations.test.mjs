@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test'
+import { memoryCache } from '../src/providers/cache/memory.js'
 import { scenario } from './testing/management.mjs'
 import { defineJob } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
@@ -431,3 +432,13 @@ test(
     }),
   60000,
 )
+
+test('cache counters respect protected Management v1 closed diagnostics', () =>
+  scenario(async ({ anonymous, request }) => {
+    await anonymous('diagnostics', 'GET', undefined, 401)
+    const { components } = await request('diagnostics')
+    expect(components).not.toHaveProperty('cache')
+    const check = components.checks.find(item => item.capability === 'content-cache')
+    expect(check).toMatchObject({ status: 'unknown', message: expect.stringContaining('hits=0') })
+    expect(check.message).toContain('validations=0')
+  }, [], undefined, undefined, { cache: memoryCache() }), 60000)

@@ -1,5 +1,16 @@
 # Feature Completion Ledger
 
+## Stage 15.4 · Cache and performance
+
+Private baseline `b989b19` (PR #56). The Stage 15.3 prerequisites below describe the earlier decision point. [Architecture, measurements and failure probes](architecture/content-cache.md) and [consumer setup](aonida/caching.md) cover the implemented scope.
+
+| Obligation | Result | Evidence and limits |
+| --- | --- | --- |
+| Published Content and isolation | PASS | Opt-in per-App memory or optional Redis/Valkey, PostgreSQL version vectors, no new delivery infrastructure. Seven unit cases and six PostgreSQL cache cases include access denial, draft isolation, publication, withdrawal, shared fields, dependency edits, rollback, concurrent fill, invalid evidence, sorted and filtered deletion and cursor bypass. Independent read-only code review found no material defect. No external security approval. |
+| Regression fixes | PASS | Copied membership inputs before asynchronous work. Reported counters through existing diagnostics checks to preserve the closed response contract. OpenAPI self-test rejected the incompatible shape and accepted the integrated baseline comparison. Removing signature checks, fill revalidation or reference dependencies each failed targeted tests. |
+| Local qualification | PASS | 1,082 offline tests, 237 module tests, 106 PostgreSQL files across three successful partitions (469 tests), focused cache rerun, 2 queue, 7 cross-package, 4 upload and 17 migration tests. Reused matching build, type, audit, consumer (Bun, npm, pnpm, Yarn), protected HTTP and Chromium evidence. A missing compiled migration import during build cleared after build completion. |
+| Performance and operations | PASS | Three sizes through 100,000 documents, four modes, local hot and mixed workloads, provider recovery and lost version evidence. Warm list hits cost one primary statement. Distinct misses cost more. No sustained-load, p99, cross-region, public site or production capacity claim. Release and production Remote MCP remain blocked. |
+
 ## Stage 15.3 · Final engineering closure
 
 Private engineering baseline from `f595356` (PR #55). The clean `perf/postgres-lists` checkout had eight unpublished commits through `aca0619` and no open PR. The checkpoint stopped at `7b892f5`. The next commit already recorded the completed scale and pool series. The closure retained all eight commits. The dispositions below cover the tested revision. Release remains blocked.

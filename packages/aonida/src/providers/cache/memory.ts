@@ -1,0 +1,44 @@
+import { limit, type ContentCacheOptions, type ContentCacheProvider } from '../../../../modules/content/public/cache.js'
+
+export function memoryCache(options: ContentCacheOptions & { maxEntries?: number; maxBytes?: number } = {}): ContentCacheProvider {
+  const capacity = limit(options.maxEntries, 1024, 100000)
+  const budget = limit(options.maxBytes, 16 * 1024 * 1024, 1024 ** 3)
+  return { ...options, open() {
+    const entries = new Map<string, { value: string; expires: number; size: number }>()
+    let bytes = 0
+    let evictions = 0
+    const remove = (key: string) => {
+      bytes -= entries.get(key)?.size ?? 0
+      entries.delete(key)
+    }
+    const timer = setInterval(() => {
+      const now = Date.now()
+      for (const [key, entry] of entries) if (entry.expires <= now) remove(key)
+    }, 30000)
+    timer.unref()
+    return {
+      async get(key) {
+        const entry = entries.get(key)
+        if (!entry) return
+        remove(key)
+        if (entry.expires <= Date.now()) return
+        entries.set(key, entry)
+        bytes += entry.size
+        return entry.value
+      },
+      async set(key, value, ttl) {
+        const size = Buffer.byteLength(value) + Buffer.byteLength(key)
+        if (size > budget) return
+        remove(key)
+        while (entries.size >= capacity || bytes + size > budget) {
+          remove(entries.keys().next().value!)
+          evictions++
+        }
+        entries.set(key, { value, expires: Date.now() + ttl, size })
+        bytes += size
+      },
+      usage: () => ({ bytes, entries: entries.size, evictions }),
+      close() { clearInterval(timer); entries.clear(); bytes = 0 },
+    }
+  } }
+}

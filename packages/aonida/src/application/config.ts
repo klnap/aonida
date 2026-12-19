@@ -1,3 +1,4 @@
+import { provisionCache } from '../database/postgres/content-cache.js'
 import { legacyDeadline, validateExclusions } from '../../../modules/auth/password-policy.js'
 import { validateOutboxOptions } from '../../../modules/content/postgres/outbox.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
@@ -84,7 +85,7 @@ export function defineConfig(input: ConfigInput): AppConfig {
     passwordRecovery: true, blockedPasswordSha256: true, checkBreachedPasswords: true, legacyPasswordUntil: true,
     emailOtp: true, requireEmailCode: true, authorizePasswordRecovery: true, trustedProxyHeader: true,
   })
-  if (input.providers !== undefined) checkKeys(input.providers, 'providers', { storage: true, translation: true, email: true, upload: true })
+  if (input.providers !== undefined) checkKeys(input.providers, 'providers', { cache: true, storage: true, translation: true, email: true, upload: true })
   if (input.dashboard !== undefined) checkKeys(input.dashboard, 'dashboard', { i18n: true, entry: true, styles: true, favicon: true, developerTools: true })
   if (input.dashboard?.developerTools !== undefined) checkKeys(input.dashboard.developerTools, 'dashboard.developerTools', {
     search: true, queryPlayground: true, editorialFeed: true,
@@ -167,4 +168,9 @@ export function migrationOptions(config: AppConfig, root: string) {
   catch { throw new ConfigurationError('database.url must be a PostgreSQL connection URL.') }
   if (protocol !== 'postgres:' && protocol !== 'postgresql:') throw new ConfigurationError('database.url must use postgres:// or postgresql://.')
   return { url: config.database.url, folder: resolve(root, config.database.migrations ?? 'migrations') }
+}
+
+/** Explicit maintenance operation. Stop writers and apply model migrations first. */
+export async function prepareContentCache(config: AppConfig): Promise<void> {
+  await provisionCache(config.database.url, compileAppSchema(config))
 }

@@ -1,3 +1,4 @@
+import { versionReader } from './content-cache.js'
 import { postgresWorkflows } from '../../../../modules/workflows/postgres/store.js'
 import { migrationOwnerSchema } from './owner-migrations.js'
 import { registeredStatus, routeOwnedModels } from './registered-owners.js'
@@ -158,6 +159,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
       },
     },
     content: {
+      version: versionReader(schema, orm, options.onQuery),
       read: (context, execute) => db.transaction(async transaction => {
         if (context.signal?.aborted || Date.now() >= context.deadline) {
           throw new ContentError(504, 'DATABASE_TIMEOUT', 'The content query timed out.')
