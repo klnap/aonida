@@ -23,6 +23,17 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
       const api = app.api
       try {
         const created = await api.create({ model, locale: 'en', data: { title: 'First', slug: 'first' } })
+        expect(created.version).toBe(1)
+        if (!drafts && !history) {
+          // Simulate an existing plain model before universal parent versions.
+          await sql`ALTER TABLE editorial DROP COLUMN version`
+          const upgrade = await diffSchema({ url, schema })
+          expect(upgrade).toHaveLength(1)
+          expect(upgrade[0]).toMatch(/add( column)? "version".*default 1/i)
+          await sql.unsafe(upgrade[0]!)
+          expect(await diffSchema({ url, schema })).toEqual([])
+          expect((await sql`SELECT version FROM editorial`)[0]!.version).toBe(1)
+        }
         const key = { model, locale: 'en', id: created.id }
         expect((await sql`SELECT slug FROM editorial`)[0]!.slug).toBe(drafts ? null : 'first')
         expect(Boolean((await sql`SELECT to_regclass('editorial_revisions') AS name`)[0]!.name)).toBe(history || drafts)

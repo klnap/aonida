@@ -62,7 +62,7 @@ test('conditional edits require draft read access and unsupported mutations reje
   })
 }, 30000)
 
-test('direct saves accept revision evidence only when history is enabled', async () => {
+test('direct saves require parent versions independently of history', async () => {
   const models = ['tracked', 'plain'].map((name) =>
     defineModel({
       name,
@@ -79,17 +79,22 @@ test('direct saves accept revision evidence only when history is enabled', async
       expect(response.status).toBe(200)
       const tag = response.headers.get('etag')
       const body = { data: { title: 'New' } }
-      if (model === 'tracked') {
-        expect(tag).toMatch(/^"document-/)
-        await request(path, 'PATCH', body, 200, { 'If-Match': tag })
-        await request(path, 'PATCH', body, 412, { 'If-Match': tag })
-      } else {
-        expect(tag).toBeNull()
-        await request(path, 'PATCH', body, 412, { 'If-Match': '*' })
-        await request(path, 'PATCH', { ...body, expectedVersion: 1 }, 400)
-        expect((await api.findById({ model, id: doc.id })).title).toBe('Initial')
-        await request(path, 'PATCH', body)
-      }
+      expect(doc.version).toBe(1)
+      expect(tag).toMatch(/^"document-/)
+      await request(path, 'PATCH', body, 412, { 'If-Match': '*' })
+      await request(path, 'PATCH', body, 409)
+      await request(path, 'PATCH', { ...body, atomic: true }, 400)
+      await expect(api.update({ model, id: doc.id, atomic: true, expectedVersion: 1, ...body }))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      await request(path, 'PATCH', body, 200, { 'If-Match': tag })
+      await request(path, 'PATCH', body, 412, { 'If-Match': tag })
+      await request(path, 'PATCH', { ...body, expectedVersion: 1 }, 409)
+      const next = await api.update({ model, id: doc.id, atomic: true, data: { title: 'Command' } })
+      expect(next.version).toBe(3)
+      const writes = await Promise.allSettled(['one', 'two'].map(title =>
+        api.update({ model, id: doc.id, expectedVersion: 3, data: { title } })))
+      expect(writes.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+      expect((await api.findById({ model, id: doc.id })).version).toBe(4)
     }
   })
 }, 30000)

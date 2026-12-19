@@ -477,7 +477,6 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async lockLifecycleDocument(input) {
       return safeOperation('lock lifecycle document', async () => {
         const model = getModel(models, input.model)
-        if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Publishing is not enabled for model "${input.model}".`)
         const row = firstRow(await executor.execute(sql`SELECT ${sql.identifier('version')} FROM ${sql.identifier(model.document.name)} WHERE ${sql.identifier('id')} = ${input.id} AND ${activeContent(input.model, sql`id`)} FOR UPDATE`))
         if (!row) throw new OperationError('OPERATION_NOT_FOUND', `Document "${input.id}" does not exist in model "${input.model}".`)
         return Number(row.version)
@@ -486,7 +485,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     async advanceLifecycleVersion(input) {
       return safeOperation('advance lifecycle version', async () => {
         const model = getModel(models, input.model)
-        const row = firstRow(await executor.execute(sql`UPDATE ${sql.identifier(model.document.name)} SET updated_at = clock_timestamp(), ${sql.identifier('version')} = ${sql.identifier('version')} + 1 WHERE ${sql.identifier('id')} = ${input.id} AND ${sql.identifier('version')} = ${input.expectedVersion} RETURNING ${sql.identifier('version')}`))
+        const row = firstRow(await executor.execute(sql`UPDATE ${sql.identifier(model.document.name)} SET updated_at = clock_timestamp(), ${sql.identifier('version')} = ${sql.identifier('version')} + 1 WHERE ${sql.identifier('id')} = ${input.id} AND ${sql.identifier('version')} = ${input.expectedVersion} AND ${activeContent(input.model, sql`id`)} RETURNING ${sql.identifier('version')}`))
         if (!row) throw new OperationError('CONCURRENCY_CONFLICT', `Document "${input.id}" has changed since version ${input.expectedVersion}.`)
         return Number(row.version)
       })

@@ -170,6 +170,8 @@ export interface CreateInput {
 
 export interface CreateLocaleInput {
   readonly explicitOnly?: boolean
+  /** Explicit server-side command against the locked current row, never a client read-modify-write. */
+  readonly atomic?: true
   readonly model: string
   readonly id: string
   readonly locale: string
@@ -181,6 +183,8 @@ export interface CreateLocaleInput {
 
 export interface FindByIdInput {
   readonly impactToken?: string
+  /** Explicit server-side command against the locked current row, never a client read-modify-write. */
+  readonly atomic?: true
   readonly model: string
   readonly id: string
   readonly locale?: string
@@ -200,6 +204,8 @@ export interface UpdateInput extends FindByIdInput {
 }
 
 export interface SingletonUpdateInput {
+  /** Explicit server-side command against the locked current row, never a client read-modify-write. */
+  readonly atomic?: true
   readonly model: string
   readonly locale?: string
   readonly metadata?: Readonly<Record<string, JsonValue>>
@@ -339,6 +345,8 @@ export interface RestoreRevisionInput extends LifecycleInput {
 }
 
 export interface DeleteLocaleInput {
+  /** Explicit server-side command against the locked current row, never a client read-modify-write. */
+  readonly atomic?: true
   readonly model: string
   readonly id: string
   readonly locale: string

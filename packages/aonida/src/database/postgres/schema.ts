@@ -78,7 +78,7 @@ export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
 
 function makeTable(model: CompiledModel, name: string, kind: 'document' | 'localized'): PhysicalTable {
   const columns: PhysicalColumn[] = [{ name: 'id', dataType: 'text', unique: false }]
-  if ((model.publishing || model.lifecycle.revisions) && kind === 'document') columns.push({ name: 'version', dataType: 'integer', unique: false, defaultValue: 1 })
+  if (kind === 'document') columns.push({ name: 'version', dataType: 'integer', unique: false, defaultValue: 1 })
   if (model.publishing) columns.push({ name: 'published_at', dataType: 'timestamp', unique: false })
   if (model.singleton && kind === 'document') columns.push({ name: 'singleton_key', dataType: 'smallint', unique: true, defaultValue: 1 })
   if (kind === 'localized') {

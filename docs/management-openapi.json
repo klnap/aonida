@@ -9634,7 +9634,7 @@
       "patch": {
         "operationId": "updateDocument",
         "summary": "Update shared or localized working data.",
-        "description": "Publishing models require expectedVersion or a matching If-Match. A stale body version alone returns 409. Never publishes. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
+        "description": "Updates require expectedVersion or a matching If-Match. A stale body version alone returns 409. Never publishes. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -9840,7 +9840,7 @@
       "put": {
         "operationId": "saveSingleton",
         "summary": "Create or update a singleton.",
-        "description": "Create without preconditions. Later writes to a publishing singleton require expectedVersion or a matching If-Match. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
+        "description": "Create without preconditions. Later writes to an existing singleton require expectedVersion or a matching If-Match. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
