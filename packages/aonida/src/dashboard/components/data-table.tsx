@@ -303,7 +303,20 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
     const controller = new AbortController()
     setLoading(true)
     setLoadError(false)
-    void client.getTablePerspectives(tableId, controller.signal).then(value => { setStored(value.preference.defaultId ? { ...value.preference, activeId: value.preference.defaultId } : value.preference); setRevision(value.revision) }).catch(() => { if (!controller.signal.aborted) setLoadError(true) }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    // Skip a mount discarded in this turn before it starts an authenticated request.
+    queueMicrotask(async () => {
+      if (controller.signal.aborted) return
+      try {
+        const value = await client.getTablePerspectives(tableId, controller.signal)
+        if (controller.signal.aborted) return
+        setStored(value.preference.defaultId ? { ...value.preference, activeId: value.preference.defaultId } : value.preference)
+        setRevision(value.revision)
+      } catch {
+        if (!controller.signal.aborted) setLoadError(true)
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
+    })
     return () => controller.abort()
   }, [client, tableId])
   useEffect(() => {

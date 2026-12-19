@@ -1608,7 +1608,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }, db, [])
   }
 
-  async function getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<TranslationDetails | null> {
+  async function getTranslations(input: { readonly model: string; readonly id: string; readonly includeLifecycle?: boolean; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<TranslationDetails | null> {
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
     assertTypeId(input.id, 'doc')
@@ -1618,7 +1618,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (readable && !readable.size) return null
     if (!readable && !await connection.getDocument({ model: model.id, id: input.id, stage })) return null
     const details = await connection.getTranslations({ model: model.id, id: input.id, stage })
-    const lifecycle = stage === 'draft' && model.publishing ? (await getLifecycleMetadata({ model: model.id, ids: [input.id] }, transaction))[0] : undefined
+    const lifecycle = input.includeLifecycle !== false && stage === 'draft' && model.publishing ? (await getLifecycleMetadata({ model: model.id, ids: [input.id] }, transaction))[0] : undefined
     return { id: details.id, translations: readable ? details.locales.filter(item => readable.has(item.locale)) : details.locales,
       ...(lifecycle ? { lifecycle: readable ? { ...lifecycle, locales: lifecycle.locales.filter(item => readable.has(item.locale)) } : lifecycle } : {}) }
   }

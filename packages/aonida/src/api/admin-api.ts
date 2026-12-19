@@ -3407,7 +3407,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       }
       const translations = model.localization === 'none'
         ? []
-        : (await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage, context: dashboardContext }))?.translations
+        : (await runtime.api.getTranslations({ includeLifecycle: false, model: model.id, id: context.req.param('id'), stage, context: dashboardContext }))?.translations
       if (model.localization !== 'none' && translations === undefined) return errorResponse(context, 404, 'DOCUMENT_NOT_FOUND', `Document does not exist in model "${model.id}".`)
       const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage, context: dashboardContext })
       const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}), context: dashboardContext }))[0] : undefined
@@ -3439,7 +3439,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (!baseLocale) return errorResponse(context, 500, 'INVALID_SCHEMA', 'The localized Singleton has no registered default locale.')
       const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage, context: dashboardContext })
       if (!identity) return context.json({ document: null, translations: [] })
-      const summary = await runtime.api.getTranslations({ model: model.id, id: identity.id, stage })
+      const summary = await runtime.api.getTranslations({ includeLifecycle: false, model: model.id, id: identity.id, stage })
       // Resolve identity independently so a singleton first created in a non-default
       // locale remains addressable, and always read content from the requested stage.
       const document = await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
@@ -4051,7 +4051,7 @@ async function readDocumentResult(runtime: AppServices, model: DashboardModel, i
   const document = model.singleton
     ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage, context })
     : await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage, context })
-  const translations = model.localization === 'none' ? [] : (await runtime.api.getTranslations({ model: model.id, id, stage, context }))?.translations ?? []
+  const translations = model.localization === 'none' ? [] : (await runtime.api.getTranslations({ includeLifecycle: false, model: model.id, id, stage, context }))?.translations ?? []
   const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [id], ...(locale ? { locale } : {}), context }))[0] : undefined
   const workspace = model.localization === 'none' ? null : await runtime.api.getLocalization({ model: model.id, id, stage, includeReviews: false, context })
   return { document, translations, ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) }

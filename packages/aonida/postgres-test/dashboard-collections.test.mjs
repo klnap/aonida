@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { customScenario } from './testing/management.mjs'
+import { customScenario, scenario } from './testing/management.mjs'
 import {
   defineModel,
   text,
@@ -144,3 +144,23 @@ test(
     }),
   60000,
 )
+
+test('localized detail keeps the selected lifecycle when translation lookup omits its default lifecycle', async () => {
+  await scenario(async ({ request, services: { api } }) => {
+    const draft = await api.create({
+      model: 'categories',
+      locale: 'en',
+      data: { identifier: 'hero', slug: 'hero', name: 'Initial' },
+    })
+    const identity = { model: 'categories', id: draft.id, stage: 'draft' }
+    const full = await api.getTranslations(identity)
+    expect(full.lifecycle).toBeDefined()
+    const lean = await api.getTranslations({ ...identity, includeLifecycle: false })
+    expect(lean).toEqual({ id: draft.id, translations: full.translations })
+    const detail = await request('/api/admin/models/categories/documents/' + draft.id + '?locale=en&stage=draft')
+    expect(detail.translations).toEqual(full.translations)
+    const [selected] = await api.getLifecycleMetadata({ model: identity.model, ids: [draft.id], locale: 'en' })
+    expect(detail.lifecycle).toEqual(selected)
+    expect(detail.lifecycle.status).toBe('draft')
+  })
+}, 30000)
