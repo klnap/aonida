@@ -46,7 +46,7 @@ function property(column: PhysicalColumn, table: string, target: string | undefi
   return { type: column.dataType === 'boolean' ? 'boolean' : column.dataType === 'jsonb' ? 'json' : column.dataType === 'timestamp' ? 'Date' : ['doublePrecision', 'smallint', 'integer'].includes(column.dataType) ? 'number' : 'string', ...common }
 }
 
-function modelTable(table: PhysicalTable, singleton: boolean, parentTable: string | undefined, ref: EntityReference, views: ReadonlyMap<string, ReadonlySet<string>>): EntitySchema {
+function modelTable(table: PhysicalTable, singleton: boolean, parentTable: string | undefined, ref: EntityReference, views: ReadonlyMap<string, ReadonlySet<string>>, pageOrder = false): EntitySchema {
   const projected = views.has(table.name)
   const properties: Record<string, PropertyOptions> = {}
   const indexes: Record<string, unknown>[] = []
@@ -63,6 +63,11 @@ function modelTable(table: PhysicalTable, singleton: boolean, parentTable: strin
     uniques.push({ name: constraintName('uq', table.name, 'parent_locale'), properties: ['parent_id', 'locale'] })
     if (!table.columns.some(column => column.unique && column.fieldPath)) indexes.push({ name: constraintName('ix', table.name, 'locale'), properties: ['locale'] })
   }
+  // Default editorial order uses mixed directions, including the stable ID tie-breaker.
+  if (pageOrder && !singleton) indexes.push({
+    name: constraintName('ix', table.name, 'page_order'), properties: ['created_at', 'id'],
+    columns: [{ name: 'created_at', sort: 'DESC' }, { name: 'id', sort: 'ASC' }],
+  })
   if (singleton && table.kind === 'document') {
     uniques.push({ name: constraintName('uq', table.name, 'singleton'), properties: ['singleton_key'] })
     checks.push({ name: constraintName('ck', table.name, 'singleton'), expression: 'singleton_key = 1' })
@@ -124,7 +129,7 @@ export function buildEntitySchemas(schema: PostgresSchema, views: ReadonlyMap<st
   const ref: EntityReference = name => () => registry.get(name)!
   for (const entry of schema.models) {
     const singleton = Boolean(entry.model.singleton)
-    entities.push(modelTable(entry.document, singleton, undefined, ref, views))
+    entities.push(modelTable(entry.document, singleton, undefined, ref, views, Boolean(entry.localized && entry.model.publishing)))
     if (entry.localized) entities.push(modelTable(entry.localized, singleton, entry.document.name, ref, views))
     if (entry.revisionTable) entities.push(revisionTable(entry.revisionTable, entry.document.name, ref, !entry.model.lifecycle.revisions))
     for (const relation of entry.relations) {

@@ -1,3 +1,8 @@
+import { createOrm, databaseOf, sql as fragment } from '../src/database/postgres/orm/index.js'
+import { PostgresQueryCompiler, createQueryId } from 'kysely'
+import { postgresDocuments } from '../../modules/content/postgres/documents.js'
+import { compileSort, compileWhere } from '../../modules/content/query.js'
+import type { Executor } from '../src/database/postgres/types.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { MikroORM } from '@mikro-orm/postgresql'
@@ -23,6 +28,11 @@ const emit = (event: string, data: unknown) => console.log(JSON.stringify({ even
 // The large fixture models physical payloads, not operation logs or API write throughput.
 const storageOnly = process.env.PROFILE === 'storage'
 const models = [
+  ...(process.env.PROFILE === 'links' ? [{
+    id: 'profile_orders', localization: 'none' as const,
+    fields: [{ name: 'title', type: 'text' as const },
+      { name: 'participants', type: 'relationship' as const, relationTo: 'profile_people', hasMany: true }],
+  }] : []),
   {
     id: 'profile_people',
     localization: 'none' as const,
@@ -205,6 +215,108 @@ await withDatabase(async (url, sql) => {
           await sql`SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),${start}::pg_lsn) bytes`
         )[0]!.bytes,
       })
+    }
+    if (process.env.PROFILE === 'pool') {
+      // Comparative controls. The app and the isolated ORM probe use different
+      // pools, so these distributions cannot be subtracted as exact stage costs.
+      const probe = await createOrm({ url, maxConnections: concurrency })
+      try {
+        const db = databaseOf(probe.em)
+        const compiler = new PostgresQueryCompiler()
+        const point = () => fragment`SELECT id FROM profile_posts_records WHERE id=${key.id}`
+        await db.execute(point())
+        await times('compile-point', 500, async () => compiler.compileQuery(point().toOperationNode(), createQueryId()))
+        await times('driver-point', 100, () => sql`SELECT id FROM profile_posts_records WHERE id=${key.id}`)
+        await times('orm-point', 100, () => db.execute(point()))
+        await times('transaction-point', 50, () => db.transaction(tx => tx.execute(point())))
+        await times('application-point', 50, () => app.api.findById(key))
+      } finally { await probe.close() }
+      const snapshots: Record<string, unknown>[] = []
+      const sample = async () => {
+        const [row] = await sql`SELECT count(*)::int AS connections,
+          count(*) FILTER (WHERE state='active')::int AS active,
+          count(*) FILTER (WHERE wait_event_type='Lock')::int AS blocked,
+          max(extract(epoch FROM clock_timestamp()-xact_start)*1000)::float AS oldest_ms
+          FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()`
+        snapshots.push(row!)
+      }
+      for (const clients of [1, concurrency, 3 * concurrency]) {
+        snapshots.length = 0
+        let running = true
+        const monitoring = (async () => {
+          while (running) { await sample(); await Bun.sleep(5) }
+        })()
+        try {
+          await times('readers-' + clients, 120, () => app.api.findById(key), clients)
+          const expectedVersion = await version()
+          const race = await Promise.allSettled(Array.from({ length: clients }, (_, i) =>
+            app.api.update({ ...key, expectedVersion, data: { title: 'Race ' + clients + '-' + i, credits: i % 2 ? people : [...people].reverse() } })))
+          const results = race.map(r => r.status === 'fulfilled' ? 'saved' : r.reason.code)
+          assert.equal(results.filter(result => result === 'saved').length, 1)
+          emit('writers-' + clients, results)
+        } finally { running = false; await monitoring }
+        emit('pool-' + clients, [...snapshots])
+      }
+      const published = await version()
+      await app.api.publish({ ...key, expectedVersion: published, includeShared: true })
+      const revisionId = (await app.api.findRevisions(key)).docs[0]!.id
+      await observe('restore-discard', 10, async i => {
+        await app.api.update({ ...key, expectedVersion: await version(), data: { title: 'Temp ' + i } })
+        await app.api.discardDraft({ ...key, expectedVersion: await version() })
+        await app.api.restoreRevision({ ...key, revisionId, expectedVersion: await version() })
+      })
+      const restricted = await createAppServices({
+        models: models.map(entry => entry.id === model
+          ? { ...entry, access: { read: { slug: { eq: 'control' } } } } : entry),
+        database: postgres({ url, maxConnections: concurrency }),
+      })
+      try {
+        assert.equal((await restricted.api.findById(key))?.id, key.id)
+        await times('record-policy-point', 50, () => restricted.api.findById(key))
+        const hidden = await app.api.create({ model, locale, data: { title: 'Denied', slug: 'private' } })
+        assert.equal(await restricted.api.findById({ ...key, id: hidden.id }), null)
+        assert.equal((await restricted.api.find({ model, locale })).totalDocs, 1)
+      } finally { await restricted.close() }
+      const owner = crypto.randomUUID()
+      await sql`INSERT INTO auth."user" (id,name,email,"emailVerified") VALUES (${owner},'Publisher',${owner + '@example.test'},false)`
+      await sql`INSERT INTO auth.cms_administrators (user_id,origin) VALUES (${owner},'first-administrator')`
+      await sql`INSERT INTO auth.cms_users (user_id,first_name,last_name,status) VALUES (${owner},'Profile','Publisher','active')`
+      const releaseDoc = await app.api.create({ model, locale, data: { title: 'Release', slug: 'release' } })
+      const release = await app.contentReleases.create({ name: 'Concurrent release', entries: [{
+        model, documentId: releaseDoc.id, operation: 'publish', locales: [locale], expectedVersion: releaseDoc.version!, includeShared: true,
+      }] }, owner)
+      const started = performance.now()
+      const publishers = await Promise.allSettled([1, 2].map(() => app.contentReleases.publish(release.id, release.version, owner)))
+      const outcomes = publishers.map(result => result.status === 'fulfilled' ? result.value.status : result.reason.code)
+      emit('release-race', { outcomes, elapsed: performance.now() - started })
+      assert.equal(outcomes.filter(value => value === 'completed').length, 1)
+      assert.equal((await app.contentReleases.get(release.id))?.history?.length, 1)
+      emit('pool-end', await sql`SELECT deadlocks,temp_bytes,numbackends FROM pg_stat_database WHERE datname=current_database()`)
+      return
+    }
+    if (process.env.PROFILE === 'links') {
+      assert(fanout >= 3)
+      const model = 'profile_orders'
+      const doc = await app.api.create({ model, data: { title: 'Order', participants: people } })
+      const links = async () => sql`SELECT target_id, xmin::text AS written FROM profile_orders_profile_people
+        WHERE field='participants' AND source_id=${doc.id} ORDER BY position`
+      for (const change of ['stable', 'swap', 'reverse']) {
+        const original = await links()
+        let participants = people
+        await observe(change, saves, async i => {
+          participants = change === 'stable' || i % 2 ? people : change === 'swap'
+            ? [people[1]!, people[0]!, ...people.slice(2)] : [...people].reverse()
+          const saved = await app.api.update({ model, id: doc.id, data: { title: change + i, participants } })
+          assert.deepEqual(saved.participants, participants)
+        })
+        const rows = await links()
+        assert.deepEqual(rows.map(row => row.target_id), participants)
+        emit(change + '-retained', rows.filter((row, i) => row.written === original[i]?.written).length)
+      }
+      emit('writes', await sql`SELECT left(query,140) statement,calls,rows,wal_bytes,total_exec_time FROM pg_stat_statements
+        WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) AND query ILIKE '%participants%'
+        ORDER BY total_exec_time DESC LIMIT 10`)
+      return
     }
     if (process.env.PROFILE === 'lifecycle') {
       // Use only public writes so both storage layouts receive the same operations.
@@ -401,6 +513,61 @@ await withDatabase(async (url, sql) => {
         sum(pg_column_size(snapshot)) AS payload_bytes FROM profile_posts_revisions GROUP BY status`)
       await measure('scale-' + upper)
       if (storageOnly) continue
+      if (process.env.PROFILE === 'queries') {
+        if (upper < size) continue
+        const entry = schema.models.find(item => item.model.id === model)!
+        const compiler = new PostgresQueryCompiler()
+        const plans: { sql: string; parameters: readonly unknown[] }[] = []
+        const executor: Executor = {
+          async execute(query) {
+            plans.push(compiler.compileQuery(query.toOperationNode(), createQueryId()))
+            return plans.at(-1)!.sql.includes('total_docs') ? [{ total_docs: upper }] : []
+          },
+        }
+        // Compile the actual adapter statements without timing a mock driver or
+        // requiring production instrumentation. Only the real API supplies samples.
+        const adapter = postgresDocuments(executor, new Map([[model, entry]]), work => work(executor),
+          { read: async () => ({ initialized: true, locales: [{ code: locale }], modelLocaleSelections: [] }) } as unknown as Parameters<typeof postgresDocuments>[3], {} as Parameters<typeof postgresDocuments>[4])
+        const requests = [
+          { name: 'first' }, { name: 'current', stage: 'published' as const }, { name: 'next', page: 2 },
+          { name: 'deep', page: Math.floor(upper * 0.8 / 25) + 1 },
+          { name: 'title', sort: ['title'] },
+          { name: 'filtered', where: { or: [{ title: { eq: 'Profile' } }, { id: { eq: idFor(5) } }] } },
+          { name: 'shared', where: { slug: { eq: 'control' } } },
+        ]
+        emit('page-index', await sql`SELECT pg_relation_size('ix_profile_posts_page_order') bytes`)
+        for (const { name, stage = 'draft', page = 1, sort, where } of requests) {
+          const label = 'existing-' + name
+          const read = () => app.api.find({ model, locale, stage, page, limit: 25,
+            ...(sort && { sort }), ...(where && { where }) })
+          const result = await read()
+          const ids = result.docs.map(doc => doc.id)
+          assert.equal(new Set(ids).size, ids.length)
+          const start = process.cpuUsage()
+          await observe(label, setting('SAMPLES', 20, 200), async () => {
+            const next = await read()
+            assert.deepEqual(next.docs.map(doc => doc.id), ids)
+            assert.equal(next.totalDocs, result.totalDocs)
+          })
+          emit(label + '-process', { cpu: process.cpuUsage(start), rss: process.memoryUsage().rss,
+            total: result.totalDocs, bytes: Buffer.byteLength(JSON.stringify(result)) })
+          await times(label + '-serialize', 50, async () => JSON.stringify(result))
+          plans.length = 0
+          const predicate = compileWhere(entry.model, where, stage)
+          await adapter.findDocuments({ model, locale, stage, limit: 25, offset: (page - 1) * 25,
+            sort: compileSort(entry.model, sort), ...(predicate && { where: predicate }) })
+          for (const plan of plans) {
+            const kind = plan.sql.includes('total_docs') ? 'count' : 'rows'
+            emit(label + '-' + kind, { query: plan.sql,
+              plan: await sql.unsafe('EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) ' + plan.sql, [...plan.parameters]) })
+          }
+        }
+        emit('connections', await sql`SELECT state,wait_event_type,count(*) FROM pg_stat_activity WHERE datname=current_database() GROUP BY 1,2`)
+        emit('locks', await sql`SELECT mode,granted,count(*) FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database()) GROUP BY 1,2`)
+        emit('maintenance', await sql`SELECT pg_class.relname,n_dead_tup,n_live_tup,last_autovacuum,pg_total_relation_size(reltoastrelid) toast FROM pg_stat_user_tables JOIN pg_class ON pg_class.oid=relid WHERE pg_class.relname LIKE 'profile_%'`)
+        return
+      }
+
       for (const [label, statement] of Object.entries({
         view: 'SELECT id,author FROM profile_posts WHERE id=$1',
         direct:
@@ -512,10 +679,12 @@ await withDatabase(async (url, sql) => {
         ON l.parent_id=p.id AND l.locale='en' WHERE NOT EXISTS (SELECT 1 FROM aonida_content.content_trash t
           WHERE t.model='profile_posts' AND t.document_id=p.id) ORDER BY p.created_at DESC,p.id ASC LIMIT 25`
       const original = await sql.unsafe(ordered)
+      // Reconstruct the no-index control only in this disposable database.
+      await sql`DROP INDEX ix_profile_posts_page_order`
       for (const phase of ['baseline', 'indexed']) {
         if (phase === 'indexed') {
-          await sql`CREATE INDEX profile_page ON profile_posts_records(created_at DESC,id ASC)`
-          emit('index-size', await sql`SELECT pg_relation_size('profile_page') bytes`)
+          await sql`CREATE INDEX ix_profile_posts_page_order ON profile_posts_records(created_at DESC,id ASC)`
+          emit('index-size', await sql`SELECT pg_relation_size('ix_profile_posts_page_order') bytes`)
         }
         assert.deepEqual(await sql.unsafe(ordered), original)
         emit(

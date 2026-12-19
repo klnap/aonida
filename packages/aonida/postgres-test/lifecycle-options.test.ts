@@ -44,6 +44,9 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
         } finally { await incompatible.close?.() }
         if (drafts || history) await expect(diffSchema({ url, schema: changed(drafts, !history) })).rejects.toThrow(/lifecycle transition/)
         expect((await api.findById(key))?.title).toBe('First')
+        const missing = await api.find({ model, locale: 'pl', sort: ['title'] })
+        expect(missing).toMatchObject({ docs: [], totalDocs: 0 })
+        expect(await api.count({ model, locale: 'en' })).toBe(1)
         let version = created.version
         if (drafts) {
           await api.publish({ ...key, expectedVersion: 1 })
@@ -68,6 +71,12 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           }
         }
         expect((await api.findById(key))?.title).toBe('Change 5')
+        const selection = { model, locale: 'en', sort: ['title'], limit: 1,
+          where: { or: [{ title: { eq: 'Change 5' } }, { id: { eq: 'missing' } }] } }
+        expect(await api.find(selection)).toMatchObject({ docs: [{ id: key.id, title: 'Change 5' }], totalDocs: 1 })
+        expect(await api.find({ ...selection, page: 2 })).toMatchObject({ docs: [], totalDocs: 1 })
+        expect(await api.find({ ...selection, where: { and: [{ slug: { eq: 'absent' } }, selection.where] } }))
+          .toMatchObject({ docs: [], totalDocs: 0 })
         expect((await api.findById({ ...key, locale: 'pl' }))?.title).toBe('Polska')
         if (version) await expect(api.update({ ...key, expectedVersion: version - 1, data: { title: 'Stale' } })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
         if (drafts) {
@@ -112,7 +121,58 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           expect(await api.findById(key)).toMatchObject({ slug: 'english', title: 'Edited' })
           expect(await sql`SELECT id FROM editorial_revisions WHERE status='historical'`).toHaveLength(0)
         }
+        const extra = await api.create({ model, locale: 'en', data: { title: 'AAA', slug: 'extra' } })
+        const broad = { ...selection, where: { or: [{ id: { eq: key.id } }, { title: { eq: 'AAA' } }] } }
+        expect(await api.find(broad)).toMatchObject({ docs: [{ id: extra.id }], totalDocs: 2, totalPages: 2 })
+        expect(await api.find({ ...broad, page: 2 })).toMatchObject({ docs: [{ id: key.id }], totalDocs: 2 })
+        expect(await api.count({ model, locale: 'pl' })).toBe(1)
+        // A localized sort tie straddles the page boundary. Neither a different
+        // translation nor an unpublished draft may inflate the published total.
+        const twin = await api.create({ model, locale: 'en', data: { title: 'AAA', slug: 'twin' } })
+        const tied = { ...selection, where: { title: { eq: 'AAA' } } }
+        const ordered = [extra.id, twin.id].sort()
+        expect(await api.find(tied)).toMatchObject({ docs: [{ id: ordered[0] }], totalDocs: 2 })
+        expect(await api.find({ ...tied, page: 2 })).toMatchObject({ docs: [{ id: ordered[1] }], totalDocs: 2 })
+        expect(await api.find({ ...tied, page: 3 })).toMatchObject({ docs: [], totalDocs: 2 })
+        expect(await api.count({ model, locale: 'en', where: tied.where })).toBe(2)
+        if (drafts) {
+          await api.publish({ model, locale: 'en', id: twin.id, expectedVersion: 1 })
+          expect(await api.find({ ...tied, stage: 'published' })).toMatchObject({ docs: [{ id: twin.id }], totalDocs: 1 })
+          expect(await api.count({ model, locale: 'en', where: tied.where, stage: 'published' })).toBe(1)
+        }
       } finally { await app.close() }
     })
   }, 60000)
 }
+
+test('unlocalized drafts retain their publication base without accumulating history', async () => {
+  await withDatabase(async (url, sql) => {
+    const model = 'brief'
+    const models = [{ id: model, localization: 'none' as const, lifecycle: { drafts: true, revisions: false },
+      fields: [{ name: 'title', type: 'text' as const }] }]
+    await migrate({ url, folder: playgroundMigrations })
+    const schema = compilePostgresSchema(compileAppSchema({ models }))
+    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+    try { await orm.schema.create() } finally { await orm.close() }
+    const app = await createAppServices({ models, database: postgres({ url }) })
+    try {
+      const { api } = app
+      const { id } = await api.create({ model, data: { title: 'Initial' } })
+      const key = { model, id }
+      const snapshots = async () => [...await sql`SELECT snapshot, base_snapshot FROM brief_revisions WHERE document_id = ${id}`]
+      await api.update({ ...key, expectedVersion: 1, data: { title: 'Ready' } })
+      expect(await snapshots()).toEqual([{ snapshot: { title: 'Ready' }, base_snapshot: null }])
+      await api.publish({ ...key, expectedVersion: 2 })
+      expect(await snapshots()).toEqual([])
+      await api.update({ ...key, expectedVersion: 3, data: { title: 'Pending' } })
+      expect(await snapshots()).toEqual([{ snapshot: { title: 'Pending' }, base_snapshot: { title: 'Ready' } }])
+      expect(await api.findById({ ...key, stage: 'published' })).toMatchObject({ title: 'Ready' })
+      await api.discardDraft({ ...key, expectedVersion: 4 })
+      expect(await api.findById(key)).toMatchObject({ title: 'Ready' })
+      expect(await api.unpublish({ ...key, expectedVersion: 5 })).toBe(true)
+      expect(await api.findById({ ...key, stage: 'published' })).toBeNull()
+      expect(await api.findById(key)).toMatchObject({ title: 'Ready' })
+      expect(await snapshots()).toEqual([{ snapshot: { title: 'Ready' }, base_snapshot: { title: 'Ready' } }])
+    } finally { await app.close() }
+  })
+}, 60000)

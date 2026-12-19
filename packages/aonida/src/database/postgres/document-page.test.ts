@@ -39,3 +39,14 @@ test('deep offset limits the input to JSON conversion and retains the outer orde
   expect(statements).toHaveLength(2)
   expect(statements[1]).toMatch(/to_jsonb.*FROM \(SELECT p\.\* .*ORDER BY .* DESC LIMIT .* OFFSET .*\) AS p ORDER BY .* DESC/)
 })
+
+test('a filtered empty first page needs no second scan, but later pages retain the total', async () => {
+  const { database, statements } = fixture()
+  const input = { model: 'products', limit: 1, offset: 0, sort: [],
+    where: { kind: 'condition' as const, path: ['title'], localized: false, operator: 'eq' as const, value: 'absent' } }
+  expect(await database.findDocuments(input)).toEqual({ records: [], totalDocs: 0 })
+  expect(statements).toHaveLength(1)
+  expect(statements[0]).not.toContain('absent')
+  expect(await database.findDocuments({ ...input, offset: 4 })).toEqual({ records: [], totalDocs: 100000 })
+  expect(statements).toHaveLength(3)
+})

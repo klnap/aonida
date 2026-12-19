@@ -820,11 +820,22 @@ async function writeRelations(domains: DocumentDomains, executor: Executor, mode
       await domains.lockAssignments(executor, relation.targetModel)
     }
     const table = sql.identifier(relation.name)
-    await executor.execute(sql`DELETE FROM ${table} WHERE ${sql.identifier('source_id')} = ${sourceId}`)
-    if (ids.length) {
+    // Keep identical positions. Delete moved targets before inserting their new
+    // positions so swaps satisfy both uniqueness constraints at every statement.
+    const targets = JSON.stringify(ids)
+    // The CTE and count see the same pre-delete snapshot. Count only survivors
+    // to avoid issuing an empty INSERT (including statement-level triggers).
+    const retained = firstRow(await executor.execute(sql`WITH removed AS (
+        DELETE FROM ${table} WHERE source_id = ${sourceId}
+          AND target_id IS DISTINCT FROM (${targets}::jsonb ->> position)
+      ) SELECT count(*)::int AS kept FROM ${table} WHERE source_id = ${sourceId}
+        AND target_id = (${targets}::jsonb ->> position)`))
+    if (ids.length && Number(retained?.kept) !== ids.length) {
       await executor.execute(sql`INSERT INTO ${table} (source_id, target_id, position)
         SELECT ${sourceId}, target.id, target.ordinal - 1
-        FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) WITH ORDINALITY AS target(id, ordinal)`)
+        FROM jsonb_array_elements_text(${targets}::jsonb) WITH ORDINALITY AS target(id, ordinal)
+        WHERE NOT EXISTS (SELECT 1 FROM ${table} retained
+          WHERE retained.source_id = ${sourceId} AND retained.position = target.ordinal - 1)`)
     }
     if (relation.field.assignment === 'non-overlapping') {
       const stage = model.model.publishing ? 'published' : 'draft'
@@ -992,16 +1003,39 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   }
   if (input.publication) predicates.push(statuses('$publication', input.publication))
   const whereClause = predicates.length ? sql` WHERE ${sql.join(predicates, sql` AND `)}` : sql``
-  // The identity and locale rows exist independently of a draft. Avoid looking up
-  // a revision for every matching identity when only metadata determines membership.
-  const identityOnly = model.model.publishing && input.stage !== 'published' && !input.where && !input.translation && !input.publication
-  const identities = identityOnly ? sql` FROM ${sql.identifier(model.document.name)} p
-    ${localized ? sql`${join} ${sql.identifier(model.localized!.name)} l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``}` : from
-  const countQuery = sql`SELECT count(*)::int AS total_docs${identities}${whereClause}`
-  const countRow = firstRow(await executor.execute(countQuery))
-  const totalDocs = Number(countRow?.total_docs ?? 0)
-  // Internal count requests have no page to hydrate.
-  if (input.limit === 0) return { records: [], totalDocs }
+  // Every locale has exactly one parent (FK) and at most one row per
+  // parent/locale. Draft membership needs neither the parent nor its snapshot.
+  // Never drop a join that carries a caller or record access predicate.
+  const unfiltered = !input.where && !input.translation && !input.publication
+  const working = model.model.publishing && input.stage !== 'published'
+  const metadata = (path: readonly string[]) => path.length === 1 && ['id', 'createdAt', 'updatedAt'].includes(path[0]!)
+  function needsShared(predicate: DatabasePredicate): boolean {
+    if ('predicates' in predicate) return predicate.predicates.some(needsShared)
+    return !predicate.localized && !metadata(predicate.path)
+  }
+  function singleId(predicate: DatabasePredicate): boolean {
+    if ('predicates' in predicate) return predicate.kind === 'and' && predicate.predicates.some(singleId)
+    return predicate.path.length === 1 && predicate.path[0] === 'id' && predicate.operator === 'eq'
+  }
+  const localFilter = working && !input.translation && !input.publication &&
+    (!input.where || !needsShared(input.where))
+  const localOrder = localFilter && input.sort.every(sort => sort.localized || metadata(sort.path))
+  const narrowSource = (overlay: boolean) => localized
+    ? sql` FROM ${sql.identifier(model.document.name)} p ${join} ${overlay ? localizedSource(model, input.stage) : sql.identifier(model.localized!.name)} l ON l.parent_id = p.id AND l.locale = ${locale}`
+    : sql` FROM ${sql.identifier(model.document.name)} p`
+  const narrow = localFilter ? narrowSource(Boolean(input.where)) : from
+  const countQuery = localized && unfiltered && (working || !model.model.publishing)
+    ? includeMissing
+      ? sql`SELECT count(*)::int AS total_docs FROM ${sql.identifier(model.document.name)} p${whereClause}`
+      : sql`SELECT count(*)::int AS total_docs FROM ${sql.identifier(model.localized!.name)} l WHERE l.locale = ${locale} AND ${activeContent(input.model, sql`l.parent_id`)}`
+    : sql`SELECT count(*)::int AS total_docs${narrow}${whereClause}`
+  const count = async () => Number(firstRow(await executor.execute(countQuery))?.total_docs ?? 0)
+  if (input.limit === 0) return { records: [], totalDocs: await count() }
+  // An incomplete first page already contains every match. Keep exact counts
+  // for full pages and for offsets beyond the last result.
+  const unique = model.model.singleton || (input.where && singleId(input.where))
+  const deferred = input.offset === 0 && (unique || input.where)
+  const total = deferred ? undefined : await count()
   const orderBy = input.sort.map(sort => {
     const column = sortColumn(model, sort)
     return sql`${column} ${sql.raw(sort.direction === 'desc' ? 'DESC' : 'ASC')}`
@@ -1010,16 +1044,21 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   const page = sql`${from}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}`
   // PostgreSQL evaluates target expressions on skipped rows below Limit. Bound the
   // page first and restate its ordering outside the subquery for deterministic ties.
-  const metadataOrder = identityOnly && input.sort.every(sort => sort.path.length === 1 && ['id', 'createdAt', 'updatedAt'].includes(sort.path[0]!))
-  const sourcePage = metadataOrder
-    ? sql`${from} JOIN (SELECT p.id${identities}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}) selected ON selected.id = p.id${orderClause}`
+  const candidates = localOrder && !input.where && input.sort.some(sort => sort.localized)
+    ? narrowSource(true) : narrow
+  // Count over narrow keys before LIMIT. For localized predicates this avoids
+  // a second draft scan and lets the planner join translations in bulk.
+  const windowTotal = deferred && !unique && localOrder && localized
+  const sourcePage = localOrder
+    ? sql`${from} JOIN (SELECT p.id${windowTotal ? sql`, count(*) OVER () AS matched` : sql``}${candidates}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}) selected ON selected.id = p.id${orderClause}`
     : !localized && input.offset > 0
     ? sql` FROM (SELECT p.*${page}) AS p${orderClause}`
     : page
   const query = localized
-    ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row${sourcePage}`
+    ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row${windowTotal ? sql`, selected.matched AS page_total` : sql``}${sourcePage}`
     : sql`SELECT ${rowJson(model.document, 'p')} AS parent_row${sourcePage}`
   const rows = rowsOf(await executor.execute(query))
+  const totalDocs = windowTotal ? Number(rows[0]?.page_total ?? 0) : total ?? (unique || rows.length < input.limit ? rows.length : await count())
   const parentRows = rows.map(row => asRow(row.parent_row))
   const localeRows = localized ? rows.flatMap(row => row.locale_row == null ? [] : [asRow(row.locale_row)]) : []
   const relationValues = await loadRelationValues(executor, model, parentRows, localeRows)
