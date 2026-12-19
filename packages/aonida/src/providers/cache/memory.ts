@@ -1,6 +1,6 @@
-import { limit, type ContentCacheOptions, type ContentCacheProvider } from '../../../../modules/content/public/cache.js'
+import { limit, type CacheOptions, type CacheProvider } from './coordinator.js'
 
-export function memoryCache(options: ContentCacheOptions & { maxEntries?: number; maxBytes?: number } = {}): ContentCacheProvider {
+export function memoryCache(options: CacheOptions & { maxEntries?: number; maxBytes?: number } = {}): CacheProvider {
   const capacity = limit(options.maxEntries, 1024, 100000)
   const budget = limit(options.maxBytes, 16 * 1024 * 1024, 1024 ** 3)
   return { ...options, open() {

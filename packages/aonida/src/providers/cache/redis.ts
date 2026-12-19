@@ -1,16 +1,16 @@
 import { OperationError } from '../../errors.js'
-import { cacheSettings, type ContentCacheOptions, type ContentCacheProvider } from '../../../../modules/content/public/cache.js'
+import { cacheSettings, type CacheOptions, type CacheProvider } from './coordinator.js'
 
 /** One lazy, disposable connection per application. The cache controller bounds retries. */
-export function redisCache(options: ContentCacheOptions & {
+export function redisCache(options: CacheOptions & {
   url: string; namespace: string; secret: string
-}): ContentCacheProvider {
+}): CacheProvider {
   const { url, namespace, secret, ...limits } = options
   const endpoint = typeof url === 'string' && URL.canParse(url) ? new URL(url) : undefined
   if (!endpoint || !['redis:', 'rediss:'].includes(endpoint.protocol) || !endpoint.hostname ||
     endpoint.search || endpoint.hash || !/^\/?\d*$/.test(endpoint.pathname))
     throw new OperationError('INVALID_CONFIG', 'Supply a Redis or TLS Redis cache URL with an optional database number.')
-  const provider: ContentCacheProvider = {
+  const provider: CacheProvider = {
     ...limits, identity: () => ({ namespace, secret }),
     open() {
       type Client = import('ioredis').Redis

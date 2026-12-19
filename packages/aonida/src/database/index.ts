@@ -107,3 +107,4 @@ export { filterGroups } from "../contracts/filter-expression.js"
 export { mediaFilterComparison } from "../../../modules/media/catalog.js"
 export { includesMissingLocale } from "../../../modules/content/query.js"
 export { cacheEpoch, compareCacheVersions } from './cache-version.js'
+export { createCacheCoordinator, cacheSettings, type CacheProvider, type CacheOptions, type CacheStore } from '../providers/cache/coordinator.js'

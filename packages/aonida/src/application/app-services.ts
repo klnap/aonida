@@ -24,7 +24,8 @@ import type { AccessManagementAPI } from "../../../modules/auth/access-managemen
 import { createMediaAPI } from "../../../modules/media/api.js"
 import { createContentSearch } from "../../../modules/content/search.js"
 import type { ContentSearchInput, ContentSearchResult } from "../../../modules/content/search.js"
-import { cacheSettings, createContentCache } from '../../../modules/content/public/cache.js'
+import { cacheSettings } from '../providers/cache/coordinator.js'
+import { createContentCache } from '../../../modules/content/public/cache.js'
 import { createContentAPI } from "../../../modules/content/public/index.js"
 import type { ContentAPI } from "../../../modules/content/public/index.js"
 import { effectiveModelLocales } from "../../../modules/localization/localization.js"

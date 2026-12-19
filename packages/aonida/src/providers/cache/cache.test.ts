@@ -213,3 +213,13 @@ test('old provider writes lose compare-and-swap and retired fills retain their o
     expect(cache.stats()).toMatchObject({ entries: 2, conflicts: 1, hits: 2 })
   } finally { await cache.close() }
 })
+
+test('reuse admission skips one-off fills and admits a repeated key', async () => {
+  const { cache, run } = fixture(memoryCache({ minUses: 2 }))
+  try {
+    expect(await run(async () => 1)).toBe(1)
+    expect(await run(async () => 2)).toBe(2)
+    expect(await run(async () => 3)).toBe(2)
+    expect(cache.stats()).toMatchObject({ rejected: 1, fills: 1, hits: 1 })
+  } finally { await cache.close() }
+})
