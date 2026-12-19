@@ -171,7 +171,18 @@ nativeMigrations.push({
   },
 })
 
+const avatarMigration = 'Native0002_auth'
+nativeMigrations.push({
+  name: avatarMigration,
+  class: class extends Migration {
+    override async up() {
+      this.addSql('ALTER TABLE auth.cms_users ADD COLUMN avatar jsonb')
+    }
+  },
+})
+
 function historyFor(id: string) {
+  if (id === 'auth') return ['Native0001_auth', avatarMigration]
   return ['Native0001_' + id, ...(id === 'content' ? [editMigration, leaseMigration] : [])]
 }
 
@@ -207,7 +218,9 @@ export async function nativeStatuses(db: Database, hierarchy: boolean) {
     const invalidEvidence = id === 'content' && (
       invalidTable('edit_evidence', 2, ['model', 'document_id', 'base_version', 'version', 'paths']) ||
       invalidTable('field_leases', 3, ['model', 'document_id', 'path', 'user_id', 'session_id', 'client_id', 'fence', 'expires_at']))
-    const conflict = invalidEvidence || id === 'workflows' && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
+    const invalidAvatar = id === 'auth' && installed.some(r => r.relname === 'cms_users' &&
+      r.columns.includes('avatar') !== ((status.applied ?? 0) >= 2))
+    const conflict = invalidAvatar || invalidEvidence || id === 'workflows' && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
         r.relkind === 'r' && (!status.applied || !r.foreign_edge)))

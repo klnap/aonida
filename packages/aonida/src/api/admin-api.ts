@@ -299,7 +299,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
       if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin mutation requests are not accepted.')
-      const uploadRequest = context.req.method === 'POST' && (/\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path) || /\/management\/v1\/media\/[^/]+\/[^/]+\/renditions$/.test(path) || /\/management\/v1\/models\/[^/]+\/content-transfer\/(inspect|validate|import|import-job)$/.test(path))
+      const uploadRequest = context.req.method === 'POST' && (path === '/api/admin/account/avatar' || /\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path) || /\/management\/v1\/media\/[^/]+\/[^/]+\/renditions$/.test(path) || /\/management\/v1\/models\/[^/]+\/content-transfer\/(inspect|validate|import|import-job)$/.test(path))
       const contentType = context.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
       if (!uploadRequest && contentType !== 'application/json') return errorResponse(context, 415, 'JSON_REQUIRED', 'Mutation requests must use application/json.')
       const contentLengthHeader = context.req.header('content-length')
@@ -338,6 +338,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         : { status: 'forbidden' as const }
       : await authentication.actor(context.req.raw)
     const requestUrl = new URL(context.req.raw.url)
+    const avatarRequest = requestUrl.pathname === '/api/admin/account/avatar' || /^\/api\/admin\/account\/avatar\/[^/]+$/.test(requestUrl.pathname)
     const ownNotifications = context.req.method === 'GET' && (/^\/api\/admin\/notifications(?:\/[a-z0-9-]+)?$/.test(requestUrl.pathname) || requestUrl.pathname === '/api/admin/notification-preferences') ||
       context.req.method === 'POST' && requestUrl.pathname === '/api/admin/notifications/read-state' ||
       context.req.method === 'PUT' && requestUrl.pathname === '/api/admin/notification-preferences'
@@ -345,7 +346,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const commentRequest = /^(GET|POST)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/comments$/.test(requestUrl.pathname)
     const presenceRequest = /^(GET|POST|DELETE)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/(?:presence|coordination)$/.test(requestUrl.pathname)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
-      (personalTablePreference || ownNotifications || commentRequest || presenceRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
+      (personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
         requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
       const roleResolution = authentication.roleActor
         ? authentication.roleActor(context.req.raw)
@@ -402,7 +403,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
-          const decision = personalTablePreference || ownNotifications || commentRequest || presenceRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
+          const decision = personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', actor: roleActor, setCookies: sessionActor.setCookies }
       }
@@ -465,6 +466,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return provisioningFailure(context, error) }
   })
 
+  const privateStorage = runtime.config.providers?.storage?.private
+  const avatars = privateStorage?.durable === true && privateStorage.capabilities.publiclyReadable === false ? privateStorage : undefined
+
   app.get('/api/admin/bootstrap', async context => {
     context.header('Cache-Control', 'private, no-store')
     const project = await runtime.project.get()
@@ -510,6 +514,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const schema = projectSchema(runtime.schema, project)
     return context.json({ ...schema, ...(administrator ? {} : { models: roleModels ?? [] }), project, projectInitialized: project.initialized,
       authentication: authenticationState, administrator, dashboardI18n,
+      ...(avatars && runtime.database?.accessControl?.replaceAvatar ? { avatars: true } : {}),
+      teamActivity: await runtime.database?.accessControl?.teamActivity?.(actor.id.replace(/^user:/, '')) ?? [],
       ...(sessionRow ? { sessionRow } : {}),
       accessScope: createHash('sha256').update(JSON.stringify([actor.id, administrator,
         [...actor.permissions].sort(), [...(actor.roles ?? [])].sort()])).digest('base64url'),
@@ -2627,6 +2633,51 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
 
   const editorUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  app.get('/api/admin/account/avatar/:id', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const id = context.req.param('id')
+      if (!editorUuid.test(id) || !avatars) return context.notFound()
+      const avatar = await runtime.database?.accessControl?.avatar?.(humanIssuer(), id)
+      if (!avatar || avatar.storage !== avatars.id || !['image/png', 'image/jpeg'].includes(avatar.type)) return context.notFound()
+      const object = await avatars.get({ key: avatar.key })
+      if (!object) return context.notFound()
+      return new Response(object.body, { headers: { 'Content-Type': avatar.type, 'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' } })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.on(['POST', 'DELETE'], '/api/admin/account/avatar', async context => {
+    try {
+      const userId = humanIssuer()
+      const store = runtime.database?.accessControl
+      if (!store?.replaceAvatar || !avatars) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Private avatar storage is unavailable.')
+      const params = requireSearch(context.req.url, ['expected', 'x', 'y'])
+      const expected = params.get('expected')
+      if (!expected || expected !== 'none' && !editorUuid.test(expected))
+        throw new OperationError('CONCURRENCY_CONFLICT', 'Reload the profile before changing the avatar.')
+      let next = null
+      if (context.req.method === 'POST') {
+        const stream = context.req.raw.body
+        const focalPoint = { x: Number(params.get('x') ?? 0.5), y: Number(params.get('y') ?? 0.5) }
+        if (!stream || !Object.values(focalPoint).every(n => Number.isFinite(n) && n >= 0 && n <= 1))
+          throw new OperationError('INVALID_OPERATION', 'Choose a valid avatar crop.')
+        const image = await createImageThumbnail(await readBlobWithinLimit(stream, 5 * 1024 * 1024), focalPoint)
+        const id = crypto.randomUUID()
+        const stored = await avatars.put({ key: 'avatar-' + id, filename: image.type === 'image/png' ? 'avatar.png' : 'avatar.jpg',
+          contentType: image.type, body: image.stream(), maxBytes: 65536, width: 64, height: 64 })
+        next = { id, key: stored.key, storage: avatars.id, type: image.type }
+      }
+      const result = await store.replaceAvatar(userId, expected === 'none' ? null : expected, next)
+      if (!result) {
+        if (next) await avatars.delete(next.key)
+        throw new OperationError('CONCURRENCY_CONFLICT', 'Your avatar changed. Reload the profile.')
+      }
+      const previous = result.previous
+      if (previous && previous.storage === avatars.id && previous.key !== next?.key) await avatars.delete(previous.key)
+      return context.json({ avatar: next?.id ?? null })
+    } catch (error) { return handleError(context, error) }
+  })
+
   function editorIdentity(value: unknown) {
     const actor = currentActor()
     const sessionId = actor?.type === 'user' && authentication.sessionId(actor)

@@ -116,7 +116,34 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     return true
   }
 
+  const visibleUser = (viewer: string) => sql`(u.id = ${viewer} OR
+    EXISTS (SELECT FROM auth.cms_administrators WHERE user_id = ${viewer}) OR
+    EXISTS (SELECT FROM auth.cms_team_members mine JOIN auth.cms_team_members peer USING (team_id)
+      WHERE mine.user_id = ${viewer} AND peer.user_id = u.id))`
   return {
+    async teamActivity(viewer) {
+      const rows = await db.execute(sql`SELECT u.id, u.name, c.avatar ->> 'id' AS avatar,
+        (SELECT max(s."updatedAt") FROM auth.session s WHERE s."userId" = u.id
+          AND s."updatedAt" <= clock_timestamp()) AS activity
+        FROM auth.cms_users c JOIN auth."user" u ON u.id = c.user_id
+        WHERE c.status = 'active' AND ${visibleUser(viewer)}
+        ORDER BY (u.id = ${viewer}) DESC, activity DESC NULLS LAST, u.id LIMIT 100`)
+      return rows.map(row => ({ id: 'user:' + row.id, name: String(row.name),
+        ...(row.avatar ? { avatar: String(row.avatar) } : {}), ...(row.activity ? { lastActive: asIso(row.activity) } : {}) }))
+    },
+    async avatar(viewer, id) {
+      const [row] = await db.execute(sql`SELECT c.avatar FROM auth.cms_users c JOIN auth."user" u ON u.id = c.user_id
+        WHERE c.status = 'active' AND c.avatar ->> 'id' = ${id} AND ${visibleUser(viewer)}`)
+      return row?.avatar ?? null
+    },
+    async replaceAvatar(userId, expected, avatar) {
+      const [row] = await db.execute(sql`WITH current AS (
+        SELECT user_id, avatar FROM auth.cms_users WHERE user_id = ${userId} AND status = 'active'
+          AND (avatar ->> 'id') IS NOT DISTINCT FROM ${expected}::text FOR UPDATE
+      ) UPDATE auth.cms_users c SET avatar = ${avatar ? JSON.stringify(avatar) : null}::jsonb
+        FROM current WHERE c.user_id = current.user_id RETURNING current.avatar`)
+      return row ? { previous: row.avatar } : null
+    },
     async isActiveUser(userId) {
       const rows = await db.execute(sql`SELECT 1 FROM auth.cms_users WHERE user_id = ${userId} AND status = 'active' FOR SHARE`)
       return rows.length > 0

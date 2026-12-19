@@ -29,7 +29,8 @@ import { useFormatForAria } from '@tanstack/react-hotkeys'
 import { Link, Outlet, RouterProvider, createRootRouteWithContext, createRoute, createRouter, redirect, retainSearchParams, useNavigate, useParams, useRouter, useRouterState } from '@tanstack/react-router'
 import { icons as dashboardIcons } from '../components/icons.js'
 import { Toaster } from '../components/ui/sonner.js'
-import { Avatar } from '../components/ui/avatar.js'
+import { TeamActivity } from './team-activity.js'
+import { Avatar, AvatarImage } from '../components/ui/avatar.js'
 import { ScrollArea } from '../components/ui/scroll-area.js'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog.js'
 import { DropdownMenu } from '../components/ui/dropdown-menu.js'
@@ -853,6 +854,7 @@ function RootRoute(): UI {
         {detail && <><BreadcrumbSeparator className="max-[479px]:hidden" /><BreadcrumbItem className="min-w-0 truncate"><BreadcrumbPage className="min-w-0 truncate">{detail}</BreadcrumbPage></BreadcrumbItem></>}
       </BreadcrumbList></Breadcrumb>}>
       <InjectionZone name="application.header" context={{ stage: scope.stage, model: scope.model?.id, locale: selection }} />
+      <TeamActivity />
       <DashboardView name="NotificationBell" />
       <InjectionZone name="application.utilities" context={{ stage: scope.stage, model: scope.model?.id, locale: selection }} />
       {!inSettings && <div hidden data-dashboard-perspective><PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
@@ -1093,7 +1095,9 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
   const { t, i18n } = useTranslation('dashboard')
   const languages = useContext(InterfaceLanguages)
   const client = useDashboardClient()
-  const accountName = useBootstrap().data?.authentication?.account?.name ?? t('preferences.localEditor')
+  const accountData = useBootstrap().data
+  const avatar = accountData?.teamActivity?.find(person => person.id === accountData.workspaceIdentity)?.avatar
+  const accountName = accountData?.authentication?.account?.name ?? t('preferences.localEditor')
   const trigger = useRef<HTMLButtonElement>(null)
   const pending = useRef<'shortcuts' | 'query' | 'layout' | undefined>(undefined)
   const accountMenuClass = 'p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 [&_[role^=menuitem]]:text-[13px]'
@@ -1102,7 +1106,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
       <SidebarMenuItem>
         <SidebarMenuButton className="h-11 gap-2.5 py-0 ps-1 rtl:has-[>svg:last-child]:pr-1"
           tooltip={accountName} render={<DropdownMenu.Trigger ref={trigger} />}>
-          <Avatar className="size-7" fallback={accountName.slice(0, 2)} />
+          <Avatar className="size-7" fallback={accountName.slice(0, 2)}>{avatar && <AvatarImage alt="" src={client.avatarURL(avatar)} />}</Avatar>
           <Text as="span" size="xsmall" leading="compact" className="min-w-0 flex-1 truncate text-start">{accountName}</Text>
           <Icon icon={dashboardIcons.control.selector} className="pointer-events-none ms-auto text-ui-fg-subtle group-data-[collapsible=icon]:hidden" />
         </SidebarMenuButton>
@@ -1122,7 +1126,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
         else open()
       }}>
       <div className="flex items-center gap-x-3 overflow-hidden px-2 py-1">
-        <Avatar size="small" fallback={accountName.slice(0, 2)} aria-hidden={true} />
+        <Avatar size="small" fallback={accountName.slice(0, 2)} aria-hidden={true}>{avatar && <AvatarImage alt="" src={client.avatarURL(avatar)} />}</Avatar>
         <div className="min-w-0">
           <Text size="small" leading="compact" className="truncate text-[13px]">{accountName}</Text>
         </div>

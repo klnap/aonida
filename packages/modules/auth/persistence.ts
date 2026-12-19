@@ -121,7 +121,11 @@ export interface AccessInvitationRecord {
 export interface AccessInvitationList { readonly invitations: readonly AccessInvitationRecord[]; readonly total: number }
 
 /** Database-neutral RBAC storage. These methods never resolve authentication credentials or sessions. */
+interface StoredAvatar { id: string; storage: string; key: string; type: string }
 export interface AccessControlDatabaseOperations {
+  teamActivity?(viewer: string): Promise<readonly { id: string; name: string; avatar?: string; lastActive?: string }[]>
+  avatar?(viewer: string, id: string): Promise<StoredAvatar | null>
+  replaceAvatar?(userId: string, expected: string | null, avatar: StoredAvatar | null): Promise<{ previous: StoredAvatar | null } | null>
   listRoles(): Promise<readonly AccessRoleRecord[]>
   getRole(id: string): Promise<AccessRoleRecord | null>
   createRole(input: { readonly id: string; readonly name: string; readonly description: string; readonly permissions: readonly string[]; readonly actorId: string }): Promise<AccessRoleRecord>

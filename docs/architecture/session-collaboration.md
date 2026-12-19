@@ -61,3 +61,20 @@ same-field requests, one renewal after 30 seconds, zero calls in a hidden minute
 one foreground renewal, one release and zero calls over two closed minutes.
 The PostgreSQL Dashboard client scenario exercised two authenticated sessions.
 These checks do not qualify browser rendering, production costs or network failure recovery.
+
+## 15.5.7 activity and avatars
+
+Authenticated bootstrap includes the viewer and up to 99 other active accounts,
+ordered by the latest available session activity. Supervisors with the protected
+administrator grant can see the workspace. Other users see shared team members.
+No independent requests refresh activity. Session removal can remove the last timestamp.
+The drawer distinguishes activity within five minutes from older activity.
+
+Native0002_auth stores an opaque avatar ID and provider reference. The server
+uses the existing normalized square crop and thumbnail encoder once per upload.
+Storage must explicitly attest private, durable operation. The Dashboard accepts
+JPEG or PNG up to 5 MiB. Delivery checks membership and sends no-store responses.
+Replacement compares the previous ID and deletes displaced objects. Failed storage
+cleanup or an uncertain database commit requires provider reconciliation.
+Tests cover upload, stale replacement, removal, invalid content, private delivery,
+anonymous denial and exclusion of users outside a shared team.
