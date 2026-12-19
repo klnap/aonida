@@ -1,0 +1,38 @@
+import { Client } from 'pg'
+import { writeFileSync } from 'node:fs'
+
+test('observe actual page boundaries under a concurrent insert', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const observations = []
+    for (const mode of ['local','content','memory']) {
+      await sql`DELETE FROM authors`
+      await sql`INSERT INTO authors(id,name) VALUES ('one','First')`
+      const app = await createAppServices({ models, database: postgres({ url }),
+        ...(mode === 'memory' ? {providers:{cache:memoryCache()}} : {}) })
+      let inserted = false
+      const original = Client.prototype.query
+      const spy = vi.spyOn(Client.prototype, 'query').mockImplementation(function(this: any, ...args: any[]) {
+        const text = (typeof args[0] === 'string' ? args[0] : args[0].text).trim()
+        if (!inserted && text.startsWith(mode === 'local' ? 'SELECT to_jsonb' : 'WITH page_rows')) {
+          inserted = true
+          return sql`INSERT INTO authors(id,name) VALUES ('two','Second')`.then(() => Reflect.apply(original,this,args))
+        }
+        return Reflect.apply(original,this,args)
+      })
+      try {
+        const read = () => mode === 'local' ? app.api.find({model:'authors'}) : app.content.query({model:'authors',select:{name:true}})
+        const first = await read()
+        expect(inserted).toBe(true)
+        const stats = (await app.diagnostics()).cache
+        const next = await read()
+        const shape = (r: any) => ({ total:r.totalDocs, rows:(r.docs ?? r.items).length })
+        observations.push({mode,first:shape(first),next:shape(next),fills:stats?.fills})
+      } finally { spy.mockRestore(); await app.close() }
+    }
+    writeFileSync(process.env.D+'/snapshot.json', JSON.stringify(observations))
+  })
+},30000)

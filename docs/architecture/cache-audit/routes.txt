@@ -1,0 +1,34 @@
+import { Client } from 'pg'
+import { writeFileSync } from 'node:fs'
+import { scenario } from './testing/management.mjs'
+import { createContentRequestHandler, CONTENT_QUERY_PATH } from '../src/api/content-http.js'
+
+test('trace in-process Dashboard and public handler SQL without arguments', async () => {
+  await scenario(async ({ dashboard, services, request }) => {
+    const client = await dashboard()
+    const original = Client.prototype.query
+    const paths = {}
+    async function trace(label, work) {
+      const events = []
+      const spy = vi.spyOn(Client.prototype, 'query').mockImplementation(function(...args) {
+        const text = (typeof args[0] === 'string' ? args[0] : args[0].text).trim()
+        events.push([this.processID, /^(start transaction|begin|commit|rollback)/i.test(text) ? text : text.split(/\s/)[0]])
+        return Reflect.apply(original, this, args)
+      })
+      try { await work() } finally { spy.mockRestore() }
+      expect(events.length).toBeGreaterThan(0)
+      paths[label] = events
+    }
+    await trace('dashboard', () => client.listDocuments('categories',{locale:'en',page:1,limit:10}))
+    await trace('management', () => request('diagnostics'))
+    await trace('public', async () => {
+      const response = await createContentRequestHandler(services.content)(new Request('http://localhost'+CONTENT_QUERY_PATH, {
+        method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({model:'categories',locale:'en',select:{name:true}})
+      }))
+      expect(response.status).toBe(200)
+      expect(response.headers.get('cache-control')).toBe('private, no-store')
+    })
+    writeFileSync(process.env.D+'/routes.json',JSON.stringify(paths))
+  })
+},30000)

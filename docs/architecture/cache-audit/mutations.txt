@@ -1,0 +1,50 @@
+fill.original
+      Tests  1 passed | 7 skipped (8)
+   Duration  5.53s (tests 42%, transform 32%, import 26%)
+fill.mutant
+AssertionError: expected 1 to be +0 // Object.is equality
+ ❯ packages/aonida/postgres-test/content-cache.test.ts:133:54
+    132|       expect(await first).toMatchObject({ items: [{ name: 'Before' }] …
+    133|       expect((await app.diagnostics()).cache!.fills).toBe(0)
+    134|       for (let i = 0; i < 2; i++) expect(await query()).toMatchObject(…
+    135|       expect((await app.diagnostics()).cache).toMatchObject({ hits: 1,…
+ ❯ packages/aonida/postgres-test/content-cache.test.ts:110:3
+      Tests  1 failed | 7 skipped (8)
+   Duration  2.70s (tests 56%, import 35%, transform 10%)
+fill.restored
+      Tests  1 passed | 7 skipped (8)
+   Duration  2.76s (tests 58%, import 34%, transform 8%)
+flight.original
+      Tests  1 passed | 7 skipped (8)
+   Duration  2.68s (tests 56%, import 35%, transform 8%)
+flight.mutant
+AssertionError: expected 1 to be +0 // Object.is equality
+ ❯ packages/aonida/postgres-test/content-cache.test.ts:288:58
+    286|       expect(await first).toMatchObject({ items: [{ name: 'Before' }] …
+    287|       expect(await second).toMatchObject({ items: [{ name: 'After' }] …
+    288|       expect((await app.diagnostics()).cache!.coalesced).toBe(0)
+    289|       expect(await query()).toMatchObject({ items: [{ name: 'After' }]…
+ ❯ packages/aonida/postgres-test/content-cache.test.ts:255:3
+      Tests  1 failed | 7 skipped (8)
+   Duration  2.91s (tests 58%, import 32%, transform 9%)
+flight.restored
+      Tests  1 passed | 7 skipped (8)
+   Duration  2.92s (tests 60%, import 32%, transform 8%)
+bump.original
+      Tests  1 passed | 7 skipped (8)
+   Duration  2.78s (tests 58%, import 34%, transform 8%)
+bump.mutant
+AssertionError: expected [ Array(1) ] to deeply equal [ Array(1) ]
+-     "token": "[first synthetic version UUID]"
++     "token": "[different synthetic version UUID]"
+ ❯ packages/aonida/postgres-test/content-cache.test.ts:318:31
+    316|         expect(first).toHaveLength(1)
+    318|         expect(await token()).toEqual(first)
+    319|         expect(await version()).toBe(before)
+ ❯ packages/aonida/postgres-test/content-cache.test.ts:312:7
+ ❯ packages/aonida/postgres-test/content-cache.test.ts:302:3
+      Tests  1 failed | 7 skipped (8)
+   Duration  2.83s (tests 58%, import 33%, transform 9%)
+bump.restored
+      Tests  1 passed | 7 skipped (8)
+   Duration  2.60s (tests 55%, import 37%, transform 9%)
