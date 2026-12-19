@@ -1,0 +1,44 @@
+import { spawnSync } from 'node:child_process'
+test('logical backup restores old evidence, maintenance retires it before traffic',async()=>{
+  await withDatabase(async(url,sql)=>{
+    await install(url)
+    const plan=await diffSchema({url,schema:physical})
+    await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+    await sql`CREATE SCHEMA IF NOT EXISTS aonida_cache`
+    await sql`CREATE TABLE aonida_cache.versions(model text NOT NULL, slot integer NOT NULL,
+      writer xid8 DEFAULT pg_current_xact_id(), token uuid NOT NULL DEFAULT gen_random_uuid(), PRIMARY KEY(model,slot))`
+    await sql`INSERT INTO aonida_cache.versions(model,slot) VALUES ('old',0)`
+    await provisionCache(url,schema)
+    const db=new URL(url)
+    if(!/^\/aonida_test_/.test(db.pathname))throw Error('Disposable database required')
+    const env={...process.env,PGHOST:db.hostname,PGPORT:db.port,PGDATABASE:db.pathname.slice(1),
+      PGUSER:decodeURIComponent(db.username),PGPASSWORD:decodeURIComponent(db.password)}
+    const app=await createAppServices({models,database:postgres({url}),providers:{cache:memoryCache()}})
+    const version=()=>app.database.content.version(['authors'])
+    const query=()=>app.content.query({model:'authors',select:{name:true}})
+    try{
+      await sql`INSERT INTO authors(id,name) VALUES ('a1','Backup')`
+      const original=await version()
+      const dump=spawnSync('pg_dump',['--data-only','-t','public.authors','-t','aonida_cache.history','-t','aonida_cache.versions'],{env})
+      expect(dump.status).toBe(0)
+      await sql`UPDATE authors SET name='Future'`
+      const future=await version()
+      expect(await query()).toMatchObject({items:[{name:'Future'}]})
+      await sql`TRUNCATE authors,aonida_cache.history,aonida_cache.versions CASCADE`
+      await sql`TRUNCATE aonida_cache.versions`
+      await sql`ALTER TABLE authors DISABLE TRIGGER aonida_cache_version`
+      try{
+        expect(spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{env,input:dump.stdout}).status).toBe(0)
+      }finally{await sql`ALTER TABLE authors ENABLE TRIGGER aonida_cache_version`}
+      expect(await version()).toBe(original)
+      await sql`UPDATE authors SET name='Different'`
+      expect(await version()).toBe(future)
+      // No request is admitted between restore and the maintenance barrier.
+      await provisionCache(url,schema)
+      expect(await version()).toBeTruthy()
+      expect(await version()).not.toBe(future)
+      expect(await query()).toMatchObject({items:[{name:'Different'}]})
+      expect((await app.diagnostics()).cache.hits).toBe(0)
+    }finally{await app.close()}
+  })
+},30000)
