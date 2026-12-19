@@ -1,8 +1,12 @@
 # Feature Completion Ledger
 
+## Stage 15.4.1.A.R1 · Snapshot consistency repair
+
+[Closed D1 and qualified C07 for standalone PostgreSQL Local API lists](architecture/cache-audit/README.md#r1-snapshot-consistency-repair). The original race returned one total with two rows. It now returns one with one, then two with two. The read-only snapshot includes count, page and dependent loads. Explicit and ambient transactions keep their isolation. Eight PostgreSQL cases passed, seven detected the targeted isolation mutation and all eight passed after restoration. See the report for the two additional driver calls and measured latency. Ready for separate Stage 15.4.1.B qualification. No broader C07 or production readiness claim.
+
 ## Stage 15.4.1.A · Source and architecture audit
 
-[Audit, contract matrix, traces, mutation evidence and contention samples](architecture/cache-audit/README.md) at PR #57. Audit complete. Implementation partially qualified. D1 reproduces a Local API list with two rows and total one under a concurrent insert. Public Content retained a consistent snapshot in the same experiment. Separate repair and differential verification are required before relying on Local list equivalence. No production changes, implementation of later stages or release approval.
+[Audit, contract matrix, traces, mutation evidence and contention samples](architecture/cache-audit/README.md) at PR #57. Audit complete. Implementation partially qualified. D1 reproduces a Local API list with two rows and total one under a concurrent insert. Public Content retained a consistent snapshot in the same experiment. This historical finding prompted R1 above. No production changes, implementation of later stages or release approval.
 
 ## Stage 15.4 · Cache and performance
 

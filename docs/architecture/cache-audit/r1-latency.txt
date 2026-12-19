@@ -1,0 +1,51 @@
+import { Client, Pool } from 'pg'
+import { writeFileSync } from 'node:fs'
+
+test('measure Local list driver calls and elapsed time', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await sql`INSERT INTO authors (id,name) SELECT i::text, 'Name'||i FROM generate_series(1,100) i`
+    const results = []
+    for (const clients of [1,4]) {
+      const app = await createAppServices({ models, database: postgres({ url, maxConnections: 2 }) })
+      const query = () => app.api.find({ model:'authors', page:2, limit:25, sort:['name'] })
+      const original = Client.prototype.query
+      const connect = Pool.prototype.connect
+      const pools = new Set()
+      const events = []
+      const checkout = vi.spyOn(Pool.prototype,'connect').mockImplementation(function(...args) {
+        pools.add(this)
+        return Reflect.apply(connect,this,args)
+      })
+      const trace = vi.spyOn(Client.prototype,'query').mockImplementation(function(...args) {
+        const text = (typeof args[0]==='string'?args[0]:args[0].text).trim()
+        events.push([this.processID, text.startsWith('SELECT')?'SELECT':text])
+        return Reflect.apply(original,this,args)
+      })
+      try {
+        const run = (n) => Promise.all(Array.from({length:clients},async () => {
+          const samples = []
+          for(let i=0;i<n;i++){
+            const start = performance.now()
+            const page = await query()
+            samples.push(performance.now()-start)
+            expect([page.totalDocs,page.docs.length,page.totalPages]).toEqual([100,25,4])
+          }
+          return samples
+        }))
+        await run(10)
+        const example = events.slice(0,6)
+        events.length = 0
+        const start = performance.now()
+        const ms = (await run(50)).flat()
+        const elapsed = performance.now()-start
+        const pool = [...pools].map(p=>[p.totalCount,p.idleCount,p.waitingCount])
+        expect(pool).toEqual([[Math.min(clients,2),Math.min(clients,2),0]])
+        results.push({clients,elapsed,ms,example,statements:events.length,pids:new Set(events.map(e=>e[0])).size,pool})
+      } finally { trace.mockRestore(); checkout.mockRestore(); await app.close() }
+    }
+    writeFileSync(process.env.D+'/latency.json',JSON.stringify(results))
+  })
+},60000)
