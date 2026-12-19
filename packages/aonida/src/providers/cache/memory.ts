@@ -26,19 +26,27 @@ export function memoryCache(options: ContentCacheOptions & { maxEntries?: number
         bytes += entry.size
         return entry.value
       },
-      async set(key, value, ttl) {
-        const size = Buffer.byteLength(value) + Buffer.byteLength(key)
-        if (size > budget) return
-        remove(key)
-        while (entries.size >= capacity || bytes + size > budget) {
-          remove(entries.keys().next().value!)
-          evictions++
-        }
-        entries.set(key, { value, expires: Date.now() + ttl, size })
-        bytes += size
+      async set(key, value, ttl) { put(key, value, ttl) },
+      async replace(key, expected, value, ttl) {
+        const previous = entries.get(key)
+        if (previous && previous.expires <= Date.now()) remove(key)
+        if (entries.get(key)?.value !== expected) return false
+        return put(key, value, ttl)
       },
       usage: () => ({ bytes, entries: entries.size, evictions }),
       close() { clearInterval(timer); entries.clear(); bytes = 0 },
+    }
+    function put(key: string, value: string, ttl: number) {
+      const size = Buffer.byteLength(value) + Buffer.byteLength(key)
+      if (size > budget) return false
+      remove(key)
+      while (entries.size >= capacity || bytes + size > budget) {
+        remove(entries.keys().next().value!)
+        evictions++
+      }
+      entries.set(key, { value, expires: Date.now() + ttl, size })
+      bytes += size
+      return true
     }
   } }
 }

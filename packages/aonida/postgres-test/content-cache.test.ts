@@ -166,7 +166,7 @@ test.skipIf(!process.env.AONIDA_CACHE_REDIS_URL)('shared stores survive applicat
           expect((await peer.diagnostics()).cache!.hits).toBe(1)
         } finally { await peer.close() }
       }
-      expect(key).toMatch(/^aonida:content:v1:[\w-]{43}$/)
+      expect(key).toMatch(/^aonida:content:v2:[0-9a-f-]{36}:[\w-]{43}$/)
       const signed = await control.get(key, 1024)
       expect(signed).toContain('Initial')
       await control.set(key, signed!.replace('Initial', 'Forged'), 30000)

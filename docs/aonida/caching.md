@@ -27,9 +27,13 @@ import config from './app.config.js'
 await prepareContentCache(config)
 ```
 
-3. Grant the runtime role usage on `aonida_cache`, SELECT on `sources` and SELECT, INSERT and UPDATE on `versions` there. The trigger runs with writer privileges. Test a write and two identical eligible reads, then inspect protected diagnostics. Resume traffic only with a matching layout.
+3. Grant the runtime role usage on `aonida_cache`, SELECT on `history` and `sources` and SELECT, INSERT and UPDATE on `versions` there. The trigger runs with writer privileges. Test a write and two identical eligible reads, then inspect protected diagnostics. Resume traffic only with a matching layout.
 
-Repeat preparation after physical, model or owner changes, restores, bulk imports that bypass triggers or any trigger repair. Preparation replaces the registered triggers and rotates the generation inside one transaction. Keep trigger execution enabled on all writers. Never edit version rows, switch to lagged replicas or use a restored database with old shared keys. Rotate the deployment namespace before a restore, fork or incompatible rollout. Replace obsolete cache registrations with the matching configuration before removing tables. Omitting the provider stops caching immediately. Installed triggers still run so other readers remain safe.
+Repeat preparation after physical, model or owner changes, restores, bulk imports that bypass triggers or any trigger repair. Preparation replaces the registered triggers and rotates the database epoch and resets the version counters inside one transaction. Keep trigger execution enabled on all writers. Never edit version rows, switch to lagged replicas or use a restored database with old shared keys. Rotate the deployment namespace before a restore, fork or incompatible rollout. Replace obsolete cache registrations with the matching configuration before removing tables. Omitting the provider stops caching immediately. Installed triggers still run so other readers remain safe.
+
+For point-in-time recovery, a reset, a clone or failover with possible data loss, fence the former primary and drain all clients before reopening traffic. Run preparation on the new writable primary and verify that `SELECT epoch FROM aonida_cache.history WHERE singleton` returns a fresh UUID. If preparation fails, keep caching disabled until recovery succeeds. For epoch rotation alone, the maintenance role can run `UPDATE aonida_cache.history SET epoch = gen_random_uuid() WHERE singleton RETURNING epoch` under the same barrier on an intact installation. Never reset counters independently. Standbys bypass cache validation.
+
+A delayed fill keeps its original epoch. Retired entries expire without a key scan, at most one configured TTL after the last write. Memory also enforces its entry and byte limits. Keep remote storage bounded with a server memory limit.
 
 ## Shared provider
 
@@ -43,9 +47,9 @@ redisCache({
 })
 ```
 
-Use a dedicated standalone Redis or Valkey endpoint with optional `ioredis` installed. Use `rediss://` across a network, restrict credentials and permissions, configure server memory limits and eviction, and monitor the service. Only an optional database number is supported after the host. Choose a unique namespace per deployment (1–100 ASCII letters, digits, dot, underscore or hyphen) and an independent random secret of at least 32 bytes. Keep both stable across its replicas. The cache uses GETRANGE and SET PX plus client connection setup. Entries contain public data in plaintext with a keyed integrity check. Treat the service and backups as sensitive. Invalidating content makes old entries unreachable through the application. Physical erasure may require separate operator action.
+Use a dedicated standalone Redis or Valkey endpoint with optional `ioredis` installed. Use `rediss://` across a network, restrict credentials and permissions, configure server memory limits and eviction, and monitor the service. Only an optional database number is supported after the host. Choose a unique namespace per deployment (1–100 ASCII letters, digits, dot, underscore or hyphen) and an independent random secret of at least 32 bytes. Keep both stable across its replicas. The cache uses GETRANGE and atomic EVAL with EXISTS, STRLEN, GET and SET PX plus client connection setup. Entries contain public data in plaintext with a keyed integrity check. Treat the service and backups as sensitive. Invalidating content makes old entries unreachable through the application. Physical erasure may require separate operator action.
 
-Custom `ContentCacheProvider` factories open a `ContentCacheStore` per App. Bound reads by the supplied size, implement millisecond expiry, release resources on close and avoid internal retries. Without a shared identity each App signs with a private random key.
+Custom `ContentCacheProvider` factories open a `ContentCacheStore` per App. Implement atomic `replace` against the exact prior value (undefined means absent) to enable fills. Bound reads by the supplied size, implement millisecond expiry, release resources on close and avoid internal retries. Without a shared identity each App signs with a private random key.
 
 ## Limits and consistency
 

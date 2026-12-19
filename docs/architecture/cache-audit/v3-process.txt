@@ -1,0 +1,22 @@
+      if(mode!=='disabled'){
+        const reached=Promise.withResolvers(),release=Promise.withResolvers()
+        await a('update',{...target,data:{name:'Retiring'}})
+        local.freeze(()=>{local.freeze(undefined);reached.resolve();return release.promise})
+        const old=a('read',authors)
+        await Promise.race([reached.promise,old.then(()=>{throw Error('missing retired fill')})])
+        let current
+        try{
+          await sql`UPDATE aonida_cache.history SET epoch=gen_random_uuid()`
+          log('epoch rotated',{})
+          await peer('update',{...target,data:{name:'Current'}})
+          current=await peer('read',authors)
+        }finally{release.resolve()}
+        const late=await old
+        expect(late.value).toMatchObject({items:[{name:'Retiring'}]})
+        expect(current.value).toMatchObject({items:[{name:'Current'}]})
+        expect(late.keys.at(-1)[1].split(':')[3]).not.toBe(current.keys.at(-1)[1].split(':')[3])
+        const resumed=await a('read',authors)
+        expect(resumed.value).toEqual(current.value)
+        expect(resumed.keys[0][1].split(':')[3]).toBe(current.keys.at(-1)[1].split(':')[3])
+        expect((await peer('read',authors)).hits).toBe(current.hits+1)
+      }

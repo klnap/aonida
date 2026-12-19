@@ -50,6 +50,18 @@ export function redisCache(options: ContentCacheOptions & {
           return await execute(c => c.getrange(key, 0, maxBytes)) || undefined
         },
         async set(key, value, ttl) { await execute(c => c.set(key, value, 'PX', ttl)) },
+        async replace(key, expected, value, ttl) {
+          // Compare exact bytes inside the server. Avoid fetching an oversized forged value.
+          const script = `
+            if ARGV[1] == 'missing' then
+              if redis.call('EXISTS', KEYS[1]) ~= 0 then return 0 end
+            elseif redis.call('STRLEN', KEYS[1]) ~= string.len(ARGV[2])
+                or redis.call('GET', KEYS[1]) ~= ARGV[2] then return 0 end
+            redis.call('SET', KEYS[1], ARGV[3], 'PX', ARGV[4])
+            return 1`
+          return await execute(c => c.eval(script, 1, key, expected === undefined ? 'missing' : 'present',
+            expected ?? '', value, ttl)) === 1
+        },
         close() { closed = true; client?.disconnect() },
       }
     },

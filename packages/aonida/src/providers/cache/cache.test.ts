@@ -11,11 +11,11 @@ const schema = compileAppSchema({ models: [{ id: 'notes', content: { public: tru
 const plan = createContentQueryPlan(schema, { model: 'notes', operation: 'count' }, {})
 function fixture(provider: ContentCacheProvider = memoryCache()) {
   const cache = createContentCache(provider, schema)
-  let token = 'first'
+  let token = '00000000-0000-4000-8000-000000000001:1,1'
   const db = { async read(): Promise<never> { throw Error('unexpected') }, async version() { return token } }
   const run = (load = async () => 1, signal?: AbortSignal) =>
     cache.read(plan, true, db, Date.now() + 1000, () => signal?.throwIfAborted(), load, signal)
-  return { cache, run, change: () => { token = 'second' } }
+  return { cache, run, change: () => { token = '00000000-0000-4000-8000-000000000001:1,2' } }
 }
 
 test('LRU isolates applications, respects bytes and entry limits, expires and stops timers', async () => {
@@ -109,7 +109,7 @@ test('unreachable Redis stays optional, with bounded fallbacks and no endpoint i
 
 test('canonical plans reuse defaults but separate projections, pages, grants and dynamic policies', async () => {
   const cache = createContentCache(memoryCache(), schema)
-  const db = { async read(): Promise<never> { throw Error('unexpected') }, async version() { return 'generation' } }
+  const db = { async read(): Promise<never> { throw Error('unexpected') }, async version() { return '00000000-0000-4000-8000-000000000001:1,1' } }
   let loads = 0
   const load = async () => ++loads
   const read = (input: object, anonymous = true) => cache.read(
@@ -135,7 +135,7 @@ test('lost version evidence bypasses a warm entry and does not cache a fallback'
   let available = true
   const db = { async read(): Promise<never> { throw Error('unexpected') }, async version() {
     if (!available) throw Error('unavailable')
-    return 'same'
+    return '00000000-0000-4000-8000-000000000001:1,1'
   } }
   const read = (value: number) => cache.read(plan, true, db, Date.now() + 1000, () => {}, async () => value)
   try {
@@ -145,5 +145,71 @@ test('lost version evidence bypasses a warm entry and does not cache a fallback'
     available = true
     expect(await read(3)).toBe(0)
     expect(cache.stats()).toMatchObject({ hits: 1, fills: 1, versionBypasses: 1 })
+  } finally { await cache.close() }
+})
+
+test('stable entries require exact evidence, reject incomparable or regressing vectors and never refresh hits', async () => {
+  const store = memoryCache().open()
+  const replace = vi.spyOn(store, 'replace')
+  const cache = createContentCache({ open: () => store }, schema)
+  const epoch = crypto.randomUUID()
+  let vector = '2,2'
+  const database = {
+    async read(): Promise<never> { throw Error('unexpected') },
+    async version() { return epoch + ':' + vector },
+  }
+  const run = (value: number) => cache.read(plan, true, database, Date.now() + 1000, () => {}, async () => value)
+  try {
+    expect(await run(1)).toBe(1)
+    expect(await run(2)).toBe(1)
+    expect(replace).toHaveBeenCalledTimes(1)
+    vector = '1,2'
+    expect(await run(3)).toBe(3)
+    vector = '3,1'
+    expect(await run(4)).toBe(4)
+    expect(replace).toHaveBeenCalledTimes(1)
+    vector = '2,9007199254740992'
+    expect(await run(5)).toBe(5)
+    vector = '2,9007199254740993'
+    expect(await run(6)).toBe(6)
+    expect(await run(7)).toBe(6)
+    expect(cache.stats()).toMatchObject({ entries: 1, fills: 3, newer: 1, incomparable: 1, suspectedRollback: 1 })
+    expect(new Set(replace.mock.calls.map(args => args[0])).size).toBe(1)
+  } finally { await cache.close() }
+})
+
+test('old provider writes lose compare-and-swap and retired fills retain their original namespace', async () => {
+  const provider = memoryCache({ timeoutMs: 500 })
+  const store = provider.open()
+  const replace = store.replace!.bind(store)
+  let epoch = crypto.randomUUID()
+  let revision = 1
+  const database = {
+    async read(): Promise<never> { throw Error('unexpected') },
+    async version() { return epoch + ':1,' + revision },
+  }
+  const cache = createContentCache({ ...provider, open: () => store }, schema)
+  const run = (value: number) => cache.read(plan, true, database, Date.now() + 1000, () => {}, async () => value)
+  try {
+    for (const rotate of [false, true]) {
+      const reached = Promise.withResolvers<void>()
+      const resume = Promise.withResolvers<void>()
+      revision++
+      vi.spyOn(store, 'replace').mockImplementationOnce(async (...args) => {
+        reached.resolve()
+        await resume.promise
+        return replace(...args)
+      })
+      const old = run(1)
+      try {
+        await Promise.race([reached.promise, old.then(() => { throw Error('storage was skipped') })])
+        if (rotate) epoch = crypto.randomUUID()
+        revision++
+        expect(await run(2)).toBe(2)
+      } finally { resume.resolve() }
+      expect(await old).toBe(1)
+      expect(await run(3)).toBe(2)
+    }
+    expect(cache.stats()).toMatchObject({ entries: 2, conflicts: 1, hits: 2 })
   } finally { await cache.close() }
 })

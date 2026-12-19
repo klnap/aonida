@@ -130,7 +130,7 @@ export function versionReader(schema: PostgresSchema, orm: Awaited<ReturnType<ty
              string_agg(total::text, ',' ORDER BY model COLLATE "C") AS version
       FROM (SELECT model, sum(token) AS total FROM aonida_cache.versions
             WHERE model = ANY(${keys}::text[]) GROUP BY model HAVING bool_or(slot = -1)) evidence
-      HAVING count(*) = ${keys.length}
+      HAVING NOT pg_catalog.pg_is_in_recovery() AND count(*) = ${keys.length}
         AND (SELECT count(DISTINCT s.model) = ${keys.length}
               AND bool_and(t.oid IS NOT NULL AND t.tgtype = 60 AND t.tgfoid = 'aonida_cache.advance()'::regprocedure AND t.tgenabled IN ('O','A') AND s.layout = ${layout})
              FROM aonida_cache.sources s LEFT JOIN pg_catalog.pg_trigger t
