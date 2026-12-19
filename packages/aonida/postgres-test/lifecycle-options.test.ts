@@ -126,6 +126,20 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
         expect(await api.find(broad)).toMatchObject({ docs: [{ id: extra.id }], totalDocs: 2, totalPages: 2 })
         expect(await api.find({ ...broad, page: 2 })).toMatchObject({ docs: [{ id: key.id }], totalDocs: 2 })
         expect(await api.count({ model, locale: 'pl' })).toBe(1)
+        // A localized sort tie straddles the page boundary. Neither a different
+        // translation nor an unpublished draft may inflate the published total.
+        const twin = await api.create({ model, locale: 'en', data: { title: 'AAA', slug: 'twin' } })
+        const tied = { ...selection, where: { title: { eq: 'AAA' } } }
+        const ordered = [extra.id, twin.id].sort()
+        expect(await api.find(tied)).toMatchObject({ docs: [{ id: ordered[0] }], totalDocs: 2 })
+        expect(await api.find({ ...tied, page: 2 })).toMatchObject({ docs: [{ id: ordered[1] }], totalDocs: 2 })
+        expect(await api.find({ ...tied, page: 3 })).toMatchObject({ docs: [], totalDocs: 2 })
+        expect(await api.count({ model, locale: 'en', where: tied.where })).toBe(2)
+        if (drafts) {
+          await api.publish({ model, locale: 'en', id: twin.id, expectedVersion: 1 })
+          expect(await api.find({ ...tied, stage: 'published' })).toMatchObject({ docs: [{ id: twin.id }], totalDocs: 1 })
+          expect(await api.count({ model, locale: 'en', where: tied.where, stage: 'published' })).toBe(1)
+        }
       } finally { await app.close() }
     })
   }, 60000)
