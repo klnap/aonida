@@ -1,4 +1,4 @@
-// Local qualification only. Use the reviewed, repaired Stage 15.3 document.
+// Local qualification only. Use integrated Stage 15.3 including the approved revision scope removal in a5632ba.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const path = 'docs/management-openapi.json'
-const baseline = 'a545389005272f5696a86346571927ed6f286e9e'
+const baseline = 'b989b195c44ba43b5c71f5fa4bc5919299316d51'
 const base = JSON.parse(
   execFileSync('git', ['show', baseline + ':' + path], { maxBuffer: 8 * 1024 * 1024 }),
 )
@@ -57,6 +57,11 @@ try {
           'integer'),
       required: (doc) => doc.components.schemas.RoleCreateInput.required.push('description'),
       enum: (doc) => doc.components.schemas.LocaleCreateInput.properties.direction.enum.pop(),
+      closedResponse: (doc) => {
+        doc.components.schemas.DiagnosticsResponse.properties.components.properties.cache = {
+          type: 'object',
+        }
+      },
       additive: (doc) =>
         (doc.components.schemas.RoleCreateInput.properties.label = { type: 'string' }),
     }
