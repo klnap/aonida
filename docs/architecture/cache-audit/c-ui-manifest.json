@@ -1,0 +1,20 @@
+{
+  "baseline": "c7e04bd8489b1b01e954f8224b2a3621875fc64e",
+  "scope": "Initial plan before supplementary SDK and browser probes in c-protocol.md",
+  "environment": {
+    "postgres": "18.7 loopback disposable cluster available",
+    "runtime": "Node v26.13.1",
+    "redis_valkey": "loopback listeners available, versions not measured",
+    "hardware": "8 reported CPUs; memory cgroup limit unavailable"
+  },
+  "http_test": "node_modules/.bin/vp test --maxWorkers=1 packages/aonida/src/api/content-http.test.ts packages/aonida/src/api/content-stream.test.mjs",
+  "result": "2 files, 10 tests passed; correctness only",
+  "protocol": {
+    "rounds": 5,
+    "statistics": "median and p95, retain errors/timeouts",
+    "http": "actual isolated fixture, status, headers, bytes, SQL, latency",
+    "dashboard": "cold/warm navigation, requests, payload bytes; separate browser/server/DB warmness",
+    "exclusions": "exclude setup only; retain timed failures"
+  },
+  "performance_gate_status": "See c-results.csv and C gate register"
+}

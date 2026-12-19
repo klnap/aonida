@@ -1,0 +1,109 @@
+import { Client,Pool } from 'pg'
+import { appendFileSync } from 'node:fs'
+import { deepStrictEqual } from 'node:assert'
+const log=x=>appendFileSync(process.env.D+'/core.jsonl',JSON.stringify(x)+'\n')
+test('C baseline',async()=>withDatabase(async(url,sql)=>{
+ await install(url)
+ const plan=await diffSchema({url,schema:physical})
+ await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+ await provisionCache(url,schema)
+ const ref=await createAppServices({models,database:postgres({url,maxConnections:2})})
+ const model='authors',doc=i=>'doc_'+String(i).padStart(26,'0'),id=i=>({model,operation:'findById',id:doc(i),select:{name:true}})
+ let prev=0
+ try{
+ for(const size of [1000,10000,100000]){
+ await sql`insert into authors(id,name) select 'doc_'||lpad(i::text,26,'0'),'Name'||i from generate_series(${prev+1}::int,${size}::int) i`
+ prev=size
+ if(size===1000){
+ const page=await ref.api.update({model:'landing',locale:'en',data:{title:'Home',brand:'Common',editors:[doc(2),doc(1)]}})
+ await ref.api.createLocale({model:'landing',id:page.id,locale:'pl',expectedVersion:1,data:{title:'Start'}})
+ for(let i=0;i<12;i++){
+ const row=await ref.api.create({model:'briefs',locale:'en',data:{title:'Public'+i,privateNote:'restricted',author:doc(i%2+1)}})
+ if(i<10)await ref.api.publish({model:'briefs',locale:'en',id:row.id,expectedVersion:1})
+ }}
+ await sql`analyze authors`
+ log({size,storage:await sql`select count(*)::int as n,pg_total_relation_size('authors')::int as bytes,pg_database_size(current_database())::int as db from authors`,indexes:await sql`select indexdef from pg_indexes where tablename='authors'`})
+ const list={model,sort:'name',select:{name:true},pagination:{mode:'page',page:1,limit:25,includeTotal:true}}
+ const rel={model:'briefs',locale:'en',select:{title:true,author:{name:true}}}
+ const queries={count:{model,operation:'count'},deep:{...list,pagination:{...list.pagination,page:Math.min(size/25,400)}},...size===1000?{
+ point:id(1),one:{model,operation:'findOne',where:{id:{equals:doc(1)}}},list,filtered:{model,operation:'count',where:{name:{equals:'Name1'}}},
+ rel,match:{...rel,where:{author:{name:{equals:'Name1'}}}},ordered:{model:'landing',operation:'single',locale:'pl',select:{title:true,brand:true,editors:{name:true}}},
+ grant:{model,select:{name:true}},local:null,draft:null,pair:null}:{}}
+ const execute=(app,k,q)=>k==='local'?app.api.find({model,page:2,limit:25,sort:['name']}):k==='draft'?app.api.find({model:'briefs',locale:'en',draft:true}):k==='pair'?app.content.query(id(1)).then(async a=>[a,await app.content.query(id(1))]):app.content.query(q,k==='grant'?{publishableGrants:[{model,locales:'*',operations:['find'],fields:[{path:'name',read:true,filter:false,sort:false,search:false}]}],keyScope:{models:[model],locales:'*'}}:undefined)
+ for(let round=0;round<3;round++)for(let j=0;j<4;j++){
+ const mode=['off','memory','redis','valkey'][(round+j)%4]
+ const provider=mode==='off'?null:mode==='memory'?memoryCache({maxEntries:64,ttlMs:60000,timeoutMs:500}):redisCache({url:mode==='redis'?process.env.AONIDA_CACHE_REDIS_URL:process.env.B_VALKEY,namespace:crypto.randomUUID(),secret:crypto.randomUUID(),ttlMs:60000,timeoutMs:500})
+ let gets=0,sets=0
+ if(provider){
+ const open=provider.open.bind(provider)
+ provider.open=(...args)=>{const s=open(...args);return {...s,get:(...a)=>{gets++;return s.get(...a)},set:(...a)=>{sets++;return s.set(...a)}}}
+ }
+ const app=await createAppServices({models,database:postgres({url,maxConnections:2}),...provider?{providers:{cache:provider}}:{}})
+ let calls=0,tx=0,waiting=0,peak=0,pids=new Set(),texts=new Set(),acq=[]
+ const query=Client.prototype.query,connect=Pool.prototype.connect
+ const spy=vi.spyOn(Client.prototype,'query').mockImplementation(function(...args){
+ const s=typeof args[0]==='string'?args[0]:args[0].text
+ calls++;pids.add(this.processID);texts.add(s);if(/^\s*(begin|start transaction)/i.test(s))tx++
+ return Reflect.apply(query,this,args)})
+ const pool=vi.spyOn(Pool.prototype,'connect').mockImplementation(function(...args){
+ const start=performance.now(),p=Reflect.apply(connect,this,args)
+ waiting=Math.max(waiting,this.waitingCount);peak=Math.max(peak,this.totalCount-this.idleCount)
+ p?.then(()=>acq.push(performance.now()-start),()=>{})
+ return p})
+ try{
+ const stats=async()=>({...((await app.diagnostics()).cache??{}),gets,sets})
+ async function run(key,fn,n,clients=1,expected=undefined){
+ const before=await stats(),cpu=process.cpuUsage(),mem=process.memoryUsage()
+ calls=tx=waiting=peak=0;pids.clear();texts.clear();acq=[]
+ const rejected=[],times=[],writes=[],start=performance.now()
+ let bytes=0
+ await Promise.all(Array.from({length:clients},async(_,c)=>{
+ for(let i=0;i<n;i++){
+ const t=performance.now();let v;try{v=await fn(i*clients+c)}catch(e){if(key!=='pool12'||e.code!=='QUERY_LIMIT')throw e;rejected.push(performance.now()-t);continue}
+ const ms=performance.now()-t
+ if(v==='write')writes.push(ms)
+ else{
+ times.push(ms)
+ if(expected!==undefined)deepStrictEqual(v,expected)
+ if(!bytes)bytes=Buffer.byteLength(JSON.stringify(v))
+ }
+ }}))
+ const elapsed=performance.now()-start
+ const row={size,round,mode,key,rejected,times,writes,elapsed,bytes,calls,tx,distinct:texts.size,peak,waiting,pids:pids.size,acq,cpu:process.cpuUsage(cpu),mem,end:process.memoryUsage()}
+ const after=await stats()
+ log({...row,delta:Object.fromEntries(Object.keys(after).map(k=>[k,after[k]-before[k]])),after})
+ }
+ for(const [key,q] of Object.entries(queries)){
+ const expected=await execute(ref,key,q),fn=()=>execute(app,key,q)
+ await run(key+'First',fn,1,1,expected)
+ for(let i=0;i<4;i++)await fn()
+ await run(key,fn,40,1,expected)
+ }
+ if(size!==1000)continue
+ let seed=17
+ const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296)
+ const zip=Array.from({length:128},(_,i)=>1/(i+1)),sum=zip.reduce((a,b)=>a+b)
+ for(const [k,pick] of Object.entries({uniform:()=>Math.floor(rand()*128),zipf:()=>{let x=rand()*sum;return zip.findIndex(v=>(x-=v)<=0)},hot:()=>Math.floor(rand()*4),cycle:i=>i%32,unique:i=>i})){
+ const offset={uniform:10,zipf:150,hot:290,cycle:300,unique:350}[k]
+ const f=async i=>{const x=offset+pick(i),v=await app.content.query(id(x));deepStrictEqual(v,{name:'Name'+x});return v}
+ for(let i=0;i<4;i++)await f(160+i)
+ await run(k,f,160)
+ }
+ for(const c of [1,2,4,12,1])await run('pool'+c,()=>app.content.query(id(1)),16,c,{name:'Name1'})
+ for(const w of [20,5,2])await run('mix'+w,async i=>{
+ if(i%w===0){await sql`update authors set name='Name1000' where id=${doc(1000)}`;return 'write'}
+ return app.content.query(id(1))
+ },40,4,{name:'Name1'})
+ if(mode==='memory'&&!round){spy.mockRestore();pool.mockRestore();
+ const start=performance.now()
+ let i=0
+ while(performance.now()-start<30000){
+ const t=performance.now()
+ let n=0
+ while(performance.now()-t<1000){const x=1+i++%999;deepStrictEqual(await app.content.query(id(x)),{name:'Name'+x});n++}
+ log({trend:i,n,ms:performance.now()-start,mem:process.memoryUsage(),stats:await stats()})
+ }}
+ }finally{spy.mockRestore();pool.mockRestore();await app.close()}
+ }}
+ }finally{await ref.close()}
+}),300000)

@@ -1,0 +1,37 @@
+import {createRequire} from 'node:module'
+import assert from 'node:assert/strict'
+const {chromium}=createRequire(process.argv[2]+'/package.json')('playwright')
+const origin='http://127.0.0.1:4547'
+const browser=await chromium.launch({executablePath:process.env.CHROME})
+try{
+for(let r=0;r<5;r++){
+ const p=await browser.newPage({serviceWorkers:'block'})
+ p.setDefaultTimeout(45000)
+ await p.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort())
+ let count=0,api=0,failed=0
+ p.on('request',req=>{count++;if(req.url().includes('/api/'))api++})
+ p.on('response',resp=>{if(resp.status()>=500)failed++})
+ const text=t=>p.getByText(t,{exact:true}).filter({visible:true}).first()
+ const list=p.getByText(/^Browser qualification/).first()
+ const step=async(key,fn)=>{
+ count=api=0
+ await p.evaluate(()=>performance.clearResourceTimings())
+ const t=performance.now()
+ await fn()
+ const elapsed=performance.now()-t
+ console.log(JSON.stringify({r,key,count,api,failed,elapsed,...await p.evaluate(()=>({heap:performance.memory?.usedJSHeapSize,bytes:performance.getEntriesByType('resource').reduce((n,x)=>n+x.encodedBodySize,0)}))}))
+ assert.equal(failed,0)
+ }
+ await step('login',async()=>{await p.goto(origin+'/dashboard/');await p.locator('input[type=email]').waitFor()})
+ await step('home',async()=>{
+ await p.locator('input[type=email]').fill('editor@example.test')
+ await p.locator('input[type=password]').fill(process.env.AONIDA_FIXTURE_PASSWORD)
+ await p.keyboard.press('Enter')
+ await text('Articles').waitFor()})
+ const open=async()=>{await text('Articles').click();await list.waitFor()}
+ await step('list',open)
+ await step('detail',async()=>{await list.click();await p.waitForFunction(()=>Array.from(document.querySelectorAll('input')).some(el=>el.value.startsWith('Browser qualification')))})
+ await step('repeat',open)
+ await p.close()
+}
+}finally{await browser.close()}

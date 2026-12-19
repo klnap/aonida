@@ -1,0 +1,82 @@
+import {createServer,connect} from 'node:net'
+import {once} from 'node:events'
+import {appendFileSync} from 'node:fs'
+import {Client} from 'pg'
+import {createClient} from '../../sdk/src/index.js'
+import {createContentRequestHandler} from '../src/api/content-http.js'
+test('C network and SDK',async()=>withDatabase(async(url,sql)=>{
+ await install(url)
+ const plan=await diffSchema({url,schema:physical})
+ await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+ await provisionCache(url,schema)
+ const id=i=>'doc_'+String(i).padStart(26,'0')
+ await sql`insert into authors(id,name) select 'doc_'||lpad(i::text,26,'0'),'Name'||i from generate_series(1,1000)i`
+ const model='authors',point={model,id:id(1),select:{name:true}},list=limit=>({model,sort:'name',select:{name:true},pagination:{mode:'page',page:1,limit,includeTotal:true}})
+ const log=x=>appendFileSync(process.env.D+'/paths.jsonl',JSON.stringify(x)+'\n')
+ let calls=0
+ const orig=Client.prototype.query
+ const spy=vi.spyOn(Client.prototype,'query').mockImplementation(function(...args){calls++;return Reflect.apply(orig,this,args)})
+ try{
+ const plain=await createAppServices({models,database:postgres({url,maxConnections:2})})
+ try{
+ const handler=createContentRequestHandler(plain.content)
+ let bytes,headers,server
+ const sdk=createClient({url:'http://localhost',fetch:async(u,opts)=>{
+ const t=performance.now(),resp=await handler(new Request(u,opts))
+ server=performance.now()-t
+ headers=Object.fromEntries(resp.headers)
+ const body=await resp.arrayBuffer()
+ bytes=body.byteLength
+ return new Response(body,{status:resp.status,headers})}})
+ for(let r=0;r<5;r++)for(const limit of [0,25,100]){
+ const expected=await plain.content.query(limit?list(limit):{...point,operation:'findById'})
+ const fn=()=>limit?sdk.find(list(limit)):sdk.findById(point)
+ for(let i=0;i<5;i++)await fn()
+ calls=0
+ const times=[],handlerMs=[]
+ for(let i=0;i<20;i++){
+ const t=performance.now(),v=await fn()
+ times.push(performance.now()-t);handlerMs.push(server)
+ expect(v).toStrictEqual(expected)
+ }
+ log({limit,r,times,handlerMs,calls,bytes,control:headers['cache-control'],etag:headers.etag})
+ }
+ }finally{await plain.close()}
+ for(const mode of ['off','memory','redis','valkey'])for(const target of mode==='redis'||mode==='valkey'?['db','store']:['db'])for(const delay of [0,5]){
+ const remote=mode==='valkey'?process.env.B_VALKEY:process.env.AONIDA_CACHE_REDIS_URL
+ const endpoint=new URL(target==='db'?url:remote),port=Number(endpoint.port)
+ expect(endpoint.hostname).toBe('127.0.0.1')
+ const sockets=new Set(),lags=[]
+ const proxy=createServer(socket=>{
+ const upstream=connect(port,'127.0.0.1')
+ for(const s of [socket,upstream]){sockets.add(s);s.on('error',()=>s.destroy());s.on('close',()=>sockets.delete(s))}
+ socket.pipe(upstream)
+ upstream.on('data',data=>{
+ const t=performance.now()
+ const deliver=()=>{lags.push(performance.now()-t);socket.write(data)}
+ if(delay)setTimeout(deliver,delay);else deliver()
+ })
+ })
+ proxy.listen(0,'127.0.0.1');await once(proxy,'listening')
+ endpoint.port=String(proxy.address().port)
+ const cache=mode==='off'?null:mode==='memory'?memoryCache():redisCache({url:target==='store'?endpoint.href:remote,namespace:crypto.randomUUID(),secret:crypto.randomUUID(),timeoutMs:500})
+ const app=await createAppServices({models,database:postgres({url:target==='db'?endpoint.href:url,maxConnections:2}),...cache?{providers:{cache}}:{}})
+ try{
+ let i=1
+ for(let r=0;r<3;r++)for(const key of target==='db'?['point','list','local','miss']:['point','miss']){
+ const fn=()=>key==='local'?app.api.find({model,limit:25,sort:['name']}):app.content.query(key==='list'?list(25):{...point,operation:'findById',id:id(key==='miss'?++i:1)})
+ const first=await fn();await fn()
+ const before=(await app.diagnostics()).cache
+ calls=lags.length=0
+ const times=[]
+ for(let j=0;j<10;j++){
+ const t=performance.now(),v=await fn()
+ times.push(performance.now()-t)
+ expect(v).toStrictEqual(key==='miss'?{name:'Name'+i}:first)
+ }
+ log({mode,target,delay,key,r,times,calls,lags:[...lags],before,after:(await app.diagnostics()).cache})
+ }
+ }finally{await app.close();proxy.close();for(const s of sockets)s.destroy()}
+ }
+ }finally{spy.mockRestore()}
+}),180000)
