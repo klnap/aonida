@@ -16,6 +16,15 @@ Use [focused checks](../.agents/skills/aonida-verify/SKILL.md) for local regress
 
 Reuse evidence only when relevant source, transitive inputs, generated artifacts, lockfile, tool versions, fixture and service state still match. Refresh stale output. For shared configuration, dynamic registration, tooling, generators, public types or unknown dependencies, run the full graph and relevant integrations. File filters cannot establish this closure. Avoid full coverage per edit, static label tests and repeating completed benchmarks without a changed input.
 
+## Future performance decisions
+
+Keep frozen workloads, thresholds, raw results and historical dispositions unchanged. Record the original screen outcome separately from the engineering decision. Correctness, security, transaction, recovery and hard resource limits remain mandatory.
+
+- Before comparing builds, define the affected workload, absolute budget in native units, relative change worth investigating and practical impact (interaction budget, pool saturation, capacity, memory headroom or cost at expected traffic). Use existing service budgets where available. Document missing budgets instead of inventing a passing threshold.
+- Report baseline and candidate, signed absolute and percentage changes, sample counts, paired round differences and spread. For a zero baseline report the raw delta. Match hardware, data, concurrency and warmup. Alternate order and repeat the affected comparison when a breach appears. Keep adverse rounds. Treat conflicting signs, unstable controls or effects within observed variation as inconclusive.
+- Investigate reproducible changes exceeding both materiality budgets or showing practical harm independently. Quantify impact using measured calls per interaction, request rate and utilization. A sub-millisecond deviation alone cannot block engineering progress. Escalate it when multiplied work demonstrably affects a real budget. A large percentage on a tiny baseline alone is insufficient.
+- Block on demonstrated material regressions or hard failures. Document remaining uncertainty, follow-up workload and deployment risk separately. A deferred screen remains failed or inconclusive until requalified. Use [Dashboard attribution](architecture/cache-audit/dashboard-attribution.md) for the distinction between UI windows and completed work.
+
 ## Gate matrix
 
 GitHub Actions runs the offline workflow on pushes to `main` and pull requests targeting `main`. All commands fail the job on a nonzero exit. GitHub reports the check result. Enforcement through required checks is controlled by repository settings.

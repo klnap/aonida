@@ -387,7 +387,7 @@ export interface LocalTransactionAPI {
   getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<readonly TranslationCounts[]>
   getLocalization(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly includeReviews?: boolean; readonly context?: OperationContext }): Promise<LocalizationWorkspace | null>
   reviewTranslation(input: TranslationReviewInput): Promise<void>
-  getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<TranslationDetails | null>
+  getTranslations(input: { readonly model: string; readonly id: string; readonly includeLifecycle?: boolean; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<TranslationDetails | null>
   getLifecycleMetadata(input: { readonly model: string; readonly ids: readonly string[]; readonly locale?: string; readonly publicationPreview?: 'selected' | 'all'; readonly includeShared?: boolean; readonly context?: OperationContext }): Promise<readonly LifecycleMetadata[]>
   publish(input: LifecycleInput): Promise<LocalDocument>
   publishAll(input: PublishAllInput): Promise<PublishAllResult>
