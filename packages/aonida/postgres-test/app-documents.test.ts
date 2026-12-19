@@ -86,6 +86,10 @@ test('App document calls share a verified session and roll back with their opera
       const model = 'productVariant'
       const data = { title: 'Blue' }
       const created = await host.app.api.create({ model, data }, options)
+      const { tags: [tag] } = await host.app.api.tags({ action: 'create', name: 'New', color: '#123abc' }, options)
+      await expect(host.app.api.tags({ action: 'list' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await host.app.api.tags({ action: 'assign', model, documentIds: [created.id], ids: [tag!.id] }, options)
+      expect((await host.app.api.find({ model, tags: { ids: [tag!.id] } }, options)).totalDocs).toBe(1)
       expect((await host.app.api.find({ model, where: {}, sort: [], select: { title: true } }, options)).docs).toEqual([data])
       await expect(host.app.api.find({ model, select: { missing: true } }, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       expect(created.id).toMatch(/^product_variant_/)

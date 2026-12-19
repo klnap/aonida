@@ -1,4 +1,3 @@
-import { tagPredicate } from '../../content/postgres/tags.js'
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { OperationError } from "aonida/errors"
 import { filterConditionSql } from 'aonida/database/postgres/filter-condition'
@@ -13,7 +12,8 @@ type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
 type UsageInput = Parameters<DatabaseMediaOperations['listUsage']>[0]
 type Row = Record<string, unknown>
 
-export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, fingerprint: string) {
+export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, fingerprint: string,
+  tagPredicate: (filter: NonNullable<CatalogInput['tags']>, model: string, document: SQL) => SQL) {
   return {
     async listCatalog(input: CatalogInput) {
       const { page, limit } = input

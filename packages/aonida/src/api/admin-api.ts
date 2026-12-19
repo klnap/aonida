@@ -1632,7 +1632,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const actor = currentActor()
       if (!actor) throw new OperationError('RECORD_ACCESS_DENIED', 'Authentication required.')
       const command = await managementBody(context.req.raw, 'tags')
-      return context.json({ contractVersion: 1, ...await runtime.tags(command, actor) })
+      return context.json({ contractVersion: 1, ...await runtime.tags(command, actor, 'studio') })
     } catch (error) { return handleError(context, error) }
   })
 

@@ -188,14 +188,13 @@ nativeMigrations.push({
     override async up() {
       this.addSql(`CREATE TABLE aonida_content.tags (
         id text PRIMARY KEY, parent_id text REFERENCES aonida_content.tags(id) ON DELETE CASCADE,
-        name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
+        name text COLLATE "C" NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
         color text NOT NULL CHECK (color ~ '^#[0-9a-f]{6}$'),
         description text CHECK (char_length(description) <= 1000),
         created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+        CONSTRAINT tag_siblings UNIQUE NULLS NOT DISTINCT (parent_id,name) DEFERRABLE INITIALLY IMMEDIATE,
         CHECK (id <> parent_id)
       )`)
-      this.addSql(`CREATE UNIQUE INDEX tag_siblings ON aonida_content.tags
-        (parent_id, name COLLATE "C") NULLS NOT DISTINCT`)
       this.addSql(`CREATE TABLE aonida_content.tag_assignments (
         model text NOT NULL, document_id text NOT NULL,
         tag_id text NOT NULL REFERENCES aonida_content.tags(id) ON DELETE CASCADE,
@@ -219,7 +218,8 @@ export async function nativeStatuses(db: Database, hierarchy: boolean) {
       AND source.relnamespace<>target.relnamespace) AS foreign_edge
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE (n.nspname IN (${sql.join(['public', ...namespaces])}) OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$')
-      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...names,'edit_evidence','field_leases','tags','tag_assignments','mikro_orm_migrations'])})
+      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...names,'edit_evidence','field_leases','mikro_orm_migrations'])})
+        OR n.nspname='aonida_content' AND c.relname IN ('tags','tag_assignments')
         OR n.nspname='auth' AND c.relname IN (${sql.join(authTables)}))`)
   const reads = namespaces.filter(schema => rows.some(r => r.nspname === schema && r.relname === 'mikro_orm_migrations' && r.relkind === 'r'))
     .map(schema => sql`SELECT ${schema}::text AS schema, ARRAY(SELECT name::text FROM ${sql.identifier(schema,'mikro_orm_migrations')} ORDER BY id) AS names`)

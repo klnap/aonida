@@ -104,6 +104,10 @@ const tools: readonly Tool[] = [
   { name: 'aonida_list_locales', title: 'List locales', kind: 'read', input: object({}),
     description: 'Registered locales and the global default. A model may allow only some of them (see effectiveLocales).', run: get(() => `${api}/locales`) },
 
+  { name: 'aonida_list_tags', title: 'List organizational tags', kind: 'read',
+    description: 'Browse or search organizational tags without resource counts.',
+    input: object({ search: str, page: int(1,100000), limit: int(1,500) }),
+    run: send('POST', () => `${api}/tags`, args => ({ ...args, action:'list' })) },
   { name: 'aonida_tags', title: 'Manage organizational tags', kind: 'destructive',
     description: 'List, create, edit, move, merge or delete tags, or inspect and change resource assignments. Confirm destructive changes first.',
     input: object({ command: managementInputSchemas.tags }, ['command']),

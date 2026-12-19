@@ -50,6 +50,8 @@ test('adopts populated native tables in place and rolls back a failed transition
       const result = await migrate({ url, folder })
       expect(result.native).toHaveLength(13)
       expect(await sql`SELECT name FROM aonida_workflows.mikro_orm_migrations`).toEqual([{ name: 'Native0001_workflows' }])
+      // Applications may already own a user-defined collection named tags.
+      await sql`CREATE TABLE public.tags (id text PRIMARY KEY)`
       // Upgrade an installation that already completed the original native owner transition.
       await sql`DROP TABLE aonida_content.tag_assignments, aonida_content.tags, aonida_content.edit_evidence, aonida_content.field_leases`
       await sql`DELETE FROM aonida_content.mikro_orm_migrations WHERE name IN ('Native0002_content', 'Native0003_content', 'Native0004_content')`

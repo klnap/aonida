@@ -3,11 +3,11 @@ import { z } from 'zod'
 import type { TagCommand, TagResult } from 'aonida/contracts/dashboard'
 import type { TrustedActor } from 'aonida/contracts/actor'
 import type { CompiledModel } from 'aonida/models/schema'
-import { isDocumentId } from 'aonida/models/identity'
+import { createOperationId, createOperationRecordId, isDocumentId } from 'aonida/models/identity'
 import { OperationError } from 'aonida/errors'
 import type { AccessManagementAPI } from '../auth/access-management.js'
 import { authorizeAccess } from '../auth/authorization.js'
-import { permissionSegment, roleFieldScope, roleReadableFields } from '../auth/field-access.js'
+import { actorFieldPermissions, permissionSegment, roleReadableFields } from '../auth/field-access.js'
 import { roleHasEveryFieldGrant } from '../auth/permissions.js'
 import { actorOperationContext } from '../auth/operation-context.js'
 import type { LocalAPI } from './types.js'
@@ -41,7 +41,7 @@ function denied(): never {
 }
 
 export function createTags(api: LocalAPI, models: readonly CompiledModel[], access: AccessManagementAPI) {
-  return async (input: TagCommand, identity: TrustedActor): Promise<TagResult> => {
+  return async (input: TagCommand, identity: TrustedActor, source: 'studio' | 'local-api' = 'local-api'): Promise<TagResult> => {
     const parsed = tagCommandSchema.safeParse(input)
     if (!parsed.success) throw new OperationError('INVALID_OPERATION', 'Invalid tag command, identifier or metadata.')
     const command = parsed.data as TagCommand
@@ -61,20 +61,33 @@ export function createTags(api: LocalAPI, models: readonly CompiledModel[], acce
       const requireGrant = (permission: `tags:${string}`, global = false) => {
         if (!authorizeAccess(actor, { permission, ...(global ? { allModels: true, allLocales: true } : {}) }, {}).allowed) denied()
       }
+      async function record(result: TagResult) {
+        if (!result.changed) return result
+        const operationId = createOperationId()
+        const resourceId = 'id' in command ? command.id : 'targetId' in command ? command.targetId : result.tags[0]?.id ?? operationId
+        await connection.insertOperationRecord({
+          id:createOperationRecordId(), operationId, source, action:'tags.' + command.action,
+          actorType: actor.type === 'user' ? 'user' : 'integration', actorId:actor.id,
+          resourceType:'model' in command ? 'tag-assignments' : 'tag', resourceId,
+          ...('model' in command ? { resourceModel:command.model } : {}),
+          changedFields:[], changes:[{ changed:result.changed }], revisionReferences:[], createdAt:new Date().toISOString(),
+        })
+        return result
+      }
       requireGrant('tags:read')
       if (!('model' in command)) {
         if (command.action !== 'list' && command.action !== 'read') requireGrant(`tags:${command.action}`, true)
-        return safeOperation('manage organizational tags', () => store.manage(command))
+        return record(await safeOperation('manage organizational tags', () => store.manage(command)))
       }
       requireGrant('tags:assignments-read')
       const model = models.find(item => item.id === command.model)
       if (!model || !authorizeAccess(actor, { permission: 'documents:read', model: true, draft: true, allLocales: true }, { model: model.id }).allowed ||
         actor.type === 'user' && !actor.superAdmin && !actor.permissions.includes(`model.${permissionSegment(model.id)}:read`) ||
         model.upload && !authorizeAccess(actor, { permission: 'media:read' }, {}).allowed) denied()
-      if (actor.type === 'user' && !actor.superAdmin) {
-        const scope = roleFieldScope(model, models, actor.permissions)
+      const scope = actorFieldPermissions(actor,model.id,model,models)
+      if (scope) {
         if (model.upload || model.singleton) {
-          if (scope !== actor.permissions || !roleHasEveryFieldGrant(model.id, model.fields, scope, 'read')) denied()
+          if (actor.type === 'user' && scope !== actor.permissions || !roleHasEveryFieldGrant(model.id, model.fields, scope, 'read')) denied()
         } else if (!roleReadableFields(model.id, model.fields, scope).length) denied()
       }
       const documents = command.action === 'replace' ? [command.documentId] : [...new Set(command.documentIds)].sort()
@@ -84,10 +97,11 @@ export function createTags(api: LocalAPI, models: readonly CompiledModel[], acce
         if (command.action !== 'assign') requireGrant('tags:remove')
       }
       await store.lock(model.id, documents, command.action !== 'assigned')
-      const count = await tx.count({ model: model.id, where: { id: { in: documents } }, ...(command.locale ? { locale: command.locale } : {}),
-        context: actorOperationContext(actor, 'local-api') })
+      const count = await tx.count({ model: model.id, where: { id: { in: documents } },
+        ...(model.localization !== 'none' && model.access?.read === undefined ? { allLocales:true } : {}), ...(command.locale ? { locale: command.locale } : {}),
+        context: actorOperationContext(actor, source) })
       if (count !== documents.length) denied()
-      return store.assignments(command, documents)
+      return record(await store.assignments(command, documents))
     })
   }
 }

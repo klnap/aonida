@@ -95,16 +95,22 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
       }
       if (!command.mode && (await db.execute(sql`SELECT 1 FROM aonida_content.tags WHERE parent_id=${command.id} LIMIT 1`)).length)
         invalid('Choose whether to promote child tags or delete the entire branch.')
-      if (command.mode === 'promote') await db.execute(sql`UPDATE aonida_content.tags
-        SET parent_id=(SELECT parent_id FROM aonida_content.tags WHERE id=${command.id}),updated_at=clock_timestamp()
-        WHERE parent_id=${command.id}`)
+      if (command.mode === 'promote') {
+        // A child can share the disappearing parent's name. Check final siblings after deletion.
+        await db.execute(sql`SET CONSTRAINTS aonida_content.tag_siblings DEFERRED`)
+        await db.execute(sql`UPDATE aonida_content.tags
+          SET parent_id=(SELECT parent_id FROM aonida_content.tags WHERE id=${command.id}),updated_at=clock_timestamp()
+          WHERE parent_id=${command.id}`)
+      }
       await db.execute(sql`DELETE FROM aonida_content.tags WHERE id=${command.id}`)
+      if (command.mode === 'promote') await db.execute(sql`SET CONSTRAINTS aonida_content.tag_siblings IMMEDIATE`)
       return result(1)
     },
     async lock(model: string, documents: string[], write: boolean) {
       const table = models.get(model)!.document.name
-      await db.execute(sql`SELECT id FROM ${sql.identifier(table)} WHERE id IN (${sql.join(documents)})
+      const locked = await db.execute(sql`SELECT id FROM ${sql.identifier(table)} WHERE id IN (${sql.join(documents)})
         ORDER BY id ${write ? sql`FOR UPDATE` : sql`FOR SHARE`}`)
+      if (locked.length !== documents.length) throw new OperationError('RECORD_ACCESS_DENIED', 'Tag operation or resource unavailable.')
     },
     async assignments(command: Assignment, documents: string[]): Promise<TagResult> {
       const model = command.model
@@ -129,7 +135,8 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
       }
       response.assignments = Object.fromEntries(documents.map(id => [id, []]))
       for (const row of await db.execute(sql`SELECT document_id,tag_id FROM aonida_content.tag_assignments WHERE ${scope} ORDER BY tag_id`)) {
-        response.assignments[row.document_id]!.push(row.tag_id)
+        if (response.assignments[row.document_id]!.push(row.tag_id) > 50)
+          invalid('A resource can have up to 50 tags.')
         response.total++
       }
       return response
