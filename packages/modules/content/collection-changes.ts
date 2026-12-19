@@ -1,3 +1,4 @@
+import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { isDocumentId } from 'aonida/models/identity'
 import { createHmac, randomBytes } from 'node:crypto'
 import { OperationError } from "aonida/errors"
@@ -62,6 +63,8 @@ export function collectionChanges(runtime: CollectionServices) {
     const project = await runtime.project.get()
     const localeCodes = effectiveModelLocales(compiled, project)
     const change = parseChange(model, localeCodes, body.change)
+    requireLifecycleAction(compiled, change.kind === 'trash' ? 'delete' : change.kind === 'publish-all' ? 'publish' :
+      change.kind === 'publish' || change.kind === 'unpublish' ? change.kind : 'update')
     if ((change.kind === 'trash' || change.kind === 'unpublish') && ids.length > 10) {
       throw new OperationError('INVALID_OPERATION', 'Review up to 10 Trash or unpublication targets at a time.', { errorReason: 'bulkDestructiveLimit', params: { limit: 10 } })
     }

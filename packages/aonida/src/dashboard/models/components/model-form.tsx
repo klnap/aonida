@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { FieldEditing, patchPaths } from './field-editing.js'
 import { autosaveInterval as intervalFor, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
@@ -1040,7 +1041,7 @@ export function DocumentEditor(props: {
   }, [form, props.client, props.document.id, recoveryModel, props.readOnly, props.recoveryIdentity, props.allLocales, props.locale, isMultilingual])
 
   const flush = useCallback(async (autosave = false): Promise<DashboardDocument> => {
-    if (propsRef.current.readOnly) return latestDocument.current
+    if (propsRef.current.readOnly || propsRef.current.model.lifecycle?.actions?.update === false) return latestDocument.current
     if (propsRef.current.canEdit === false) throw new DashboardMessageError('errors.methodUnavailable')
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = undefined
@@ -1218,7 +1219,7 @@ export function DocumentEditor(props: {
   }
 
   const submit = async (action: 'publish' | 'unpublish', scope?: string) => {
-    if (lifecycleInFlight.current || editingDisabled) return
+    if (lifecycleInFlight.current || props.readOnly || !dashboardActions(props.model)[action] || action === 'publish' && props.canPublish === false) return
     lifecycleInFlight.current = true
     setPublishing(true)
     setIssues([])
@@ -1318,7 +1319,7 @@ export function DocumentEditor(props: {
       : props.document.status !== 'published' || pendingEdits
     return hasPublication ? undefined : t('publishing.nothingToPublish')
   }
-  const primaryAction = editingDisabled ? undefined : !props.model.publishing
+  const primaryAction = (props.model.publishing ? props.readOnly || !mayPublish : editingDisabled) ? undefined : !props.model.publishing
     ? <Button type="button" size="sm" loading={state === 'saving'} onClick={() => void flush().catch(() => undefined)}><Icon icon={icons.action.save} />{t('common.actions.save')}</Button>
     : <PublicationAction scope={publishScope} locales={props.workspace && (!reviewOpen || props.allLocales) ? props.workspace.locales.map(variant => variant.locale) : undefined}
         localeMetadata={props.localeMetadata} publishing={publishing} mayPublish={mayPublish} blockReason={publicationBlockReason}
@@ -1400,7 +1401,7 @@ export function DocumentEditor(props: {
         revealField: openField,
         ...(props.workspace && props.allLocales && !editingDisabled && !publishing && props.workspace.locales.length > 1
           ? { copyMissing: () => setCopyMissingOpen(true) } : {}),
-        ...(!editingDisabled && props.model.publishing && !props.onCloseGuard && !props.singleton && !props.model.upload && props.onDuplicateDraft
+        ...(!props.readOnly && dashboardActions(props.model).duplicate && !props.onCloseGuard && !props.singleton && !props.model.upload && props.onDuplicateDraft
           ? { duplicateDraft: async () => {
             await flush()
             const values = form.getValues() as EditorData
@@ -1418,7 +1419,7 @@ export function DocumentEditor(props: {
       })}
     />
     {props.assetPreview}
-    <EditorialFields.Provider value={{ filter: editorialFilter, workspace: Boolean(props.workspace), readOnly: props.readOnly,
+    <EditorialFields.Provider value={{ filter: editorialFilter, workspace: Boolean(props.workspace), readOnly: editingDisabled,
       historyEpoch: () => historyEpoch.current,
       rowId: id => rowIdentities.current.get(id) ?? id,
       acknowledged: name => valueAt(acknowledged.current, name),
@@ -1448,7 +1449,7 @@ export function DocumentEditor(props: {
       <form ref={formElement} className={navigationOpen ? 'w-full max-w-[920px] pb-16' : 'mx-auto w-full max-w-[920px] pb-16'} data-read-only={editingDisabled || undefined} onSubmit={event => event.preventDefault()}>
         <InjectionZone name="document.main.before" context={zoneContext} />
         <fieldset disabled={publishing} className="min-w-0">
-          {props.workspace ? <LocalizationFields workspace={props.workspace} filters={filters} referenceLocale={props.locale} singleLocale={props.allLocales ? undefined : props.locale} onFieldHistory={props.onFieldHistory} model={props.model} client={props.client} metadata={props.localeMetadata} readOnly={props.readOnly} disabled={editingDisabled || publishing} renderValue={props.renderLocalizationValue} flush={flush} onReview={props.onLocalizationSaved} comments={fieldComments} activeTab={activeTab} onTabChange={setActiveTab} /> : <SchemaFieldTabs model={props.model} active={activeTab} onChange={setActiveTab} errors={form.formState.errors} renderField={field => <FieldRenderer key={field.path} field={field} disabled={editingDisabled || publishing} modelId={props.model.id} client={props.client} locale={props.locale} localeMetadata={props.localeMetadata} onFieldHistory={props.onFieldHistory} comments={fieldComments} />} />}
+          {props.workspace ? <LocalizationFields workspace={props.workspace} filters={filters} referenceLocale={props.locale} singleLocale={props.allLocales ? undefined : props.locale} onFieldHistory={props.onFieldHistory} model={props.model} client={props.client} metadata={props.localeMetadata} readOnly={editingDisabled} disabled={editingDisabled || publishing} renderValue={props.renderLocalizationValue} flush={flush} onReview={props.onLocalizationSaved} comments={fieldComments} activeTab={activeTab} onTabChange={setActiveTab} /> : <SchemaFieldTabs model={props.model} active={activeTab} onChange={setActiveTab} errors={form.formState.errors} renderField={field => <FieldRenderer key={field.path} field={field} disabled={editingDisabled || publishing} modelId={props.model.id} client={props.client} locale={props.locale} localeMetadata={props.localeMetadata} onFieldHistory={props.onFieldHistory} comments={fieldComments} />} />}
         </fieldset>
         <InjectionZone name="document.main.after" context={zoneContext} />
         <InjectionZone name="editor.panel" context={zoneContext} />
@@ -1491,7 +1492,7 @@ export function DocumentEditor(props: {
     <InjectionZone name="document.footer" context={zoneContext} />
     </EditorialFields.Provider>
     {duplicateInitialValues && <CreateDocumentForm key={`${props.model.id}:${duplicateInitialValues.locale ?? ''}`} model={props.model} client={props.client} locale={duplicateInitialValues.locale} localeMetadata={props.localeMetadata}
-      initialValues={duplicateInitialValues.data} modal={{ title: t('editor.document.duplicateDraft'), confirmUnsaved: true,
+      duplicate initialValues={duplicateInitialValues.data} modal={{ title: t('editor.document.duplicateDraft'), confirmUnsaved: true,
         discardDescription: t('editor.document.discardDuplicateValues'), dismiss: () => setDuplicateInitialValues(undefined), restoreFocus: () => undefined }}
       onCreated={document => props.onDuplicateDraft?.(document)} />}
     {copyMissingOpen && props.workspace && <FocusModal open onOpenChange={open => { if (!open && !copyMissingBusy) setCopyMissingOpen(false) }}>
@@ -2289,6 +2290,7 @@ export function CreateDocumentForm(props: {
   readonly parentId?: string | null | undefined
   readonly localeMetadata?: DashboardBootstrap['localeMetadata']
   readonly singleton?: boolean | undefined
+  readonly duplicate?: boolean
   readonly initialValues?: Readonly<Record<string, unknown>> | undefined
   readonly modal?: { title: string; dismiss(): void; restoreFocus(event: Event): void; contextual?: boolean; confirmUnsaved?: boolean; discardDescription?: string | undefined }
   onCreated(document: DashboardDocument): void | Promise<void>
@@ -2335,7 +2337,8 @@ export function CreateDocumentForm(props: {
   }
 
   const submit = form.handleSubmit(async values => {
-    if (inFlight.current || committed.current || (upload && !file)) return
+    const actions = dashboardActions(props.model)
+    if (!actions.create || props.duplicate && !actions.duplicate || inFlight.current || committed.current || (upload && !file)) return
     const title = props.model.fields.find(field => field.name === props.model.titleField && field.required && field.type === 'text')
     if (!upload && title && (typeof values[title.name] !== 'string' || !values[title.name].trim())) {
       form.setError(title.name, { type: 'required' }, { shouldFocus: true })
@@ -2348,7 +2351,7 @@ export function CreateDocumentForm(props: {
     try {
       const data = persistedStructureData(props.model.fields, values)
       for (const field of props.model.fields) if (field.type === 'identifier' && data[field.name] === '') delete data[field.name]
-      const input = { ...(props.locale ? { locale: props.locale } : {}), ...(props.model.hierarchy ? { parentId: props.parentId ?? null } : {}), data }
+      const input = { ...(props.duplicate && { duplicate: true as const }), ...(props.locale ? { locale: props.locale } : {}), ...(props.model.hierarchy ? { parentId: props.parentId ?? null } : {}), data }
       const result = upload && file ? await props.client.uploadAsset(props.model.id, file)
         : props.singleton ? await props.client.createSingleton(props.model.id, input) : await props.client.createDocument(props.model.id, input)
       document = result.document

@@ -66,7 +66,7 @@ export function publicQuerySchema(schema: CompiledSchema, cursor: boolean, local
         filterable: false, filter: [], sort: false, relationTo: model.id, hasMany: true, hierarchyOperation: 'descendants' as const },
       ] : []),
     ]
-    return { id: model.id, single: model.singleton, publishing: model.publishing, lifecycle: model.lifecycle, localization: model.localization,
+    return { id: model.id, single: model.singleton, publishing: model.publishing, lifecycle: { drafts: model.lifecycle.drafts, revisions: model.lifecycle.revisions }, localization: model.localization,
       ...(model.hierarchy ? { hierarchy: true as const } : {}), ...(model.orderable ? { orderable: true as const } : {}), ...(model.path ? { path: model.path } : {}),
       fields: [...fields(model.fields), ...(model.hierarchy ? schema.models.filter(source => source.contentPublic).flatMap(source => source.fields.filter(candidate =>
         candidate.type === 'relationship' && candidate.relationTo === model.id && candidate.inverse && candidate.content?.public

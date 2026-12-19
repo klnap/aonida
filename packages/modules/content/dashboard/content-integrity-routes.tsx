@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { Icon, StatusBadge, Button, IconButton, DropdownMenu, Select, Heading, Text, Drawer } from 'aonida/ui'
 import { dashboardRoutes } from 'aonida/dashboard/navigation/dashboard-routes.js'
 import { useDashboardPrompt } from 'aonida/dashboard/components/dashboard-prompt.js'
@@ -200,12 +201,14 @@ export function TrashRoute() {
   const data = working && eligibleScope && result.isSuccess ? result.data : undefined
   const scope = JSON.stringify([search.stage, search.model, search.q, page])
   const purging = selection?.operation === 'purge'
+  const canRestore = (entry: TrashEntry) => collections.some(model => model.id === entry.model && dashboardActions(model).restore)
   const canPurge = (entry: TrashEntry) => bootstrap?.permanentDeletionAllowed === true &&
-    collections.some(model => model.id === entry.model)
+    collections.some(model => model.id === entry.model && dashboardActions(model).delete)
   const selected = selection && selection.scope === scope && working && eligibleScope && !isUnavailableResource(result.error) &&
     collections.some(model => model.id === selection.entry.model) ? selection.entry : undefined
   const selectedModel = collections.find(model => model.id === selected?.model)
   const open = (entry: TrashEntry, operation: 'restore' | 'purge', opener: HTMLButtonElement | null) => {
+    if (operation === 'restore' ? !canRestore(entry) : !canPurge(entry)) return
     rowAction.current = opener
     setError(undefined)
     setSelection({ entry, operation, scope })
@@ -217,7 +220,7 @@ export function TrashRoute() {
   const canApply = !busy && !impact.isFetching && (preview?.status === 'ready' || preview?.status === 'warnings')
   const restoreAction = selectedModel?.publishing ? 'trash.restoreDraft' : 'common.actions.restore'
   const performRestore = async () => {
-    if (!selected || !bootstrap?.mutationsAllowed || !canApply || inFlight.current) return
+    if (!selected || !canRestore(selected) || !bootstrap?.mutationsAllowed || !canApply || inFlight.current) return
     inFlight.current = true
     setBusy(true)
     setError(undefined)
@@ -307,16 +310,16 @@ export function TrashRoute() {
       void navigate({ search: (previous: typeof search) => ({ ...previous, model: collections.find(model => model.id === next.model)?.id, page: 1 }), state: true }) },
     columns: [
       trashColumns.accessor('title', { header: t('collections.table.document'), enableHiding: false, cell: ({ row }) => <div className="grid min-w-0 justify-items-start gap-0.5">
-        <Button type="button" size="sm" variant="ghost" aria-haspopup="dialog"
+        {canRestore(row.original) ? <Button type="button" size="sm" variant="ghost" aria-haspopup="dialog"
           className="h-auto max-w-full justify-start whitespace-normal text-start wrap-anywhere"
-          onClick={event => open(row.original, 'restore', event.currentTarget)}>{row.original.title}</Button>
+          onClick={event => open(row.original, 'restore', event.currentTarget)}>{row.original.title}</Button> : row.original.title}
         {row.original.title !== row.original.id && <Text size="xsmall" className="px-2 text-ui-fg-subtle wrap-anywhere">{row.original.id}</Text>}
       </div> }),
       ...(search.model ? [] : [trashColumns.accessor('model', { header: t('common.content.collection'), cell: ({ getValue }) => modelLabel(getValue()) })]),
       trashColumns.accessor('trashedAt', { header: t('trash.movedAt'), cell: ({ getValue }) => <time dateTime={getValue()} className="whitespace-nowrap">{formatDate(getValue(), i18n.language)}</time> }),
       trashColumns.accessor('actorId', { header: t('trash.movedBy'), cell: ({ getValue }) => <span className="wrap-anywhere">{getValue() ?? t('common.actions.blank')}</span> }),
       trashColumns.accessor('locales', { header: t('trash.localesColumn'), cell: ({ getValue }) => localeList(getValue()) || t('common.actions.blank') }),
-      trashColumns.display({ id: 'actions', header: '', enableHiding: false, cell: ({ row }) => <TrashRowActions entry={row.original} purgeAllowed={canPurge(row.original)} onOpen={open} /> }),
+      trashColumns.display({ id: 'actions', header: '', enableHiding: false, cell: ({ row }) => <TrashRowActions entry={row.original} restoreAllowed={canRestore(row.original)} purgeAllowed={canPurge(row.original)} onOpen={open} /> }),
     ],
   })
   const emptyState = { heading: t(page > 1 || data?.total ? 'trash.noDocumentsOnPage' : search.model || search.q?.trim() ? 'trash.noMatches' : 'trash.empty') }
@@ -413,7 +416,8 @@ export function TrashRoute() {
   </Page>
 }
 
-function TrashRowActions({ entry, purgeAllowed, onOpen }: {
+function TrashRowActions({ entry, restoreAllowed, purgeAllowed, onOpen }: {
+  restoreAllowed: boolean
   entry: TrashEntry
   purgeAllowed: boolean
   onOpen(entry: TrashEntry, operation: 'restore' | 'purge', opener: HTMLButtonElement | null): void
@@ -421,6 +425,7 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
   const { t } = useTranslation('dashboard')
   const trigger = useRef<HTMLButtonElement>(null)
   const openingDrawer = useRef(false)
+  if (!restoreAllowed && !purgeAllowed) return null
   const inspect = (operation: 'restore' | 'purge') => {
     openingDrawer.current = true
     onOpen(entry, operation, trigger.current)
@@ -435,7 +440,7 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
         openingDrawer.current = false
         event.preventDefault()
       }}>
-      <DropdownMenu.Item disabled={entry.recordCapabilities?.restore === false} onSelect={() => inspect('restore')}><Icon icon={icons.action.preview} />{t('trash.inspect')}</DropdownMenu.Item>
+      {restoreAllowed && <DropdownMenu.Item disabled={entry.recordCapabilities?.restore === false} onSelect={() => inspect('restore')}><Icon icon={icons.action.preview} />{t('trash.inspect')}</DropdownMenu.Item>}
       {purgeAllowed && <>
         <DropdownMenu.Separator />
         <DropdownMenu.Item className="text-ui-fg-error" onSelect={() => inspect('purge')}><Icon icon={icons.action.delete} />{t('trash.deletePermanently')}</DropdownMenu.Item>

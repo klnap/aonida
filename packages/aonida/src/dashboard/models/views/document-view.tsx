@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { InjectionZone } from '../../extensions/injection-zone.js'
 import { Icon } from '../../components/ui/icon.js'
@@ -112,7 +113,9 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const queryClient = useQueryClient()
   const dashboardClient = useDashboardClient()
   const bootstrap = useBootstrap().data
-  const writable = stage === 'draft' && bootstrap?.mutationsAllowed === true && model.access?.update !== false && data?.document?.recordCapabilities?.update !== false
+  const actions = dashboardActions(model)
+  const mutable = stage === 'draft' && bootstrap?.mutationsAllowed === true && model.access?.update !== false && data?.document?.recordCapabilities?.update !== false
+  const writable = mutable && actions.update
   const treeSearch = useSearch({ strict: false })
   const activeTreeLocale = model.hierarchy && model.localization === 'none'
     ? resolveLocaleScope(bootstrap, model, treeSearch.locale).selection : allLocales ? allLocaleOption : locale
@@ -188,7 +191,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     if (id) void queryClient.invalidateQueries({ queryKey: ['dashboard', 'translations', model.id, id] })
   }
   const unpublishLocale = async (target: string, getVersion: () => number): Promise<number | undefined> => {
-    if (!workspace || !writable) return
+    if (!workspace || !mutable || !actions.unpublish) return
     const version = getVersion()
     const impact = await dashboardClient.previewImpact({ model: model.id, id: workspace.id, operation: 'unpublish', locale: target })
     if (impact.status === 'blocked' || impact.status === 'unavailable') { setUnpublishImpact(impact); return }
@@ -207,7 +210,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   }
   const publish = async (getVersion: () => number, scope?: string): Promise<boolean> => {
     const id = workspace?.id ?? document?.id
-    if (stage !== 'draft' || !id) return false
+    if (!mutable || !actions.publish || !id) return false
     const version = getVersion()
     const savedWorkspace = workspace && (workspace.version === version ? workspace
       : (await (singleton
@@ -327,14 +330,14 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     createdAt: document?.createdAt ?? '', updatedAt: document?.updatedAt ?? '',
   } : document
   const canWriteRelated = (id: string, action: 'create' | 'update') => stage === 'draft' && bootstrap?.mutationsAllowed === true &&
-    Boolean(bootstrap.models.some(candidate => candidate.id === id && !candidate.singleton && !candidate.upload && candidate.access?.[action] !== false))
+    Boolean(bootstrap.models.some(candidate => candidate.id === id && !candidate.singleton && !candidate.upload && dashboardActions(candidate)[action]))
   const canShowHistory = stage === 'draft' && model.access?.revisions !== false && Boolean(model.lifecycle?.revisions && (document || workspace))
   const editor = displayedDocument ? <>
     <DocumentEditor key={`${model.id}:${displayedDocument.id}:${allLocales ? 'all' : locale ?? ''}:${stage}`}
       model={model} client={dashboardClient} document={displayedDocument} locale={locale} allLocales={allLocales}
       workspace={workspace} resetKey={resetKey} localeMetadata={localeMetadata} coverage={selectedVariant}
       readOnly={stage === 'published'} canEdit={writable} recoveryIdentity={writable ? bootstrap?.recoveryIdentity : undefined}
-      preferenceIdentity={bootstrap?.recoveryIdentity} commentsEnabled={bootstrap?.comments} canPublish={writable && model.access?.publication !== false && document?.recordCapabilities?.publish !== false}
+      preferenceIdentity={bootstrap?.recoveryIdentity} commentsEnabled={bootstrap?.comments} canPublish={mutable && actions.publish && document?.recordCapabilities?.publish !== false}
       onDocument={onDocument} onPublish={publish} onCloseGuard={onCloseGuard}
       onDuplicateDraft={duplicate => {
         void refreshEditorialFeed(queryClient)
@@ -358,8 +361,8 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       renderHistory={busy => canShowHistory && <DocumentHistory disabled={busy} model={model} document={displayedDocument}
           locale={locale} workspace={workspace} metadata={localeMetadata} client={dashboardClient}
           fieldHistoryRequest={fieldHistoryRequest} canMutate={writable}
-          canRestoreRevision={model.access?.revisionRestore !== false}
-          canManageCheckpoints={bootstrap?.administrator !== false}
+          canRestoreRevision={actions.restore && model.access?.revisionRestore !== false}
+          canManageCheckpoints={writable && bootstrap?.administrator !== false}
           restore={async (revision, restoreLocale, includeShared) => {
             if (!restoreRef.current) throw new DashboardMessageError('editor.document.editorUnavailable')
             await restoreRef.current(async saved => {
@@ -379,7 +382,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       renderOverflow={({ busy, unpublish, review, revealField, copyMissing, duplicateDraft }) => <DocumentActions
           model={model} models={bootstrap?.models ?? []} locales={bootstrap?.locales ?? []} document={displayedDocument} locale={locale} client={dashboardClient} disabled={busy}
           savedDocument={document}
-          contextual={Boolean(onCloseGuard)} stage={stage} allLocales={allLocales} writable={writable}
+          contextual={Boolean(onCloseGuard)} stage={stage} allLocales={allLocales} writable={mutable}
           workspace={workspace} localeMetadata={localeMetadata} onRelated={onCloseGuard ? undefined : request => {
             if (request.kind === 'edit' && !canWriteRelated(request.model, 'update')) return
             setRelated(request)
@@ -399,7 +402,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       renderLocalizationValue={(field, value, valueLocale) => <FieldValue field={field} value={value} locale={valueLocale ?? locale} metadata={localeMetadata} />}
       onLocalizationSaved={refreshLocalization} onUnpublishLocale={unpublishLocale} onOpenLocale={openLocale}
       onOpenCreatedTranslation={targetLocale => openWorkingDocument(displayedDocument.id, targetLocale)} />
-  </> : missingLocale ? <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-ui-fg-subtle [&>span]:max-w-96 [&>strong]:text-ui-fg-base min-h-56 justify-center rounded-md border border-ui-border-base bg-ui-bg-base"><LocaleFlag flag={locale ? localeMetadata?.[locale]?.flag : null} size={18} /><strong className="font-normal">{t('editor.document.translationMissingTitle', { locale: localeName(locale ?? '', localeMetadata) })}</strong><span>{t('editor.document.noTranslation')}</span>{stage === 'published' && <Button type="button" variant="secondary" onClick={() => setStage('draft')}><Icon icon={icons.content.document} />{t('editor.document.switchToWorking')}</Button>}</div> : singleton && writable ? <CreateDocumentForm model={model} client={dashboardClient} locale={locale} localeMetadata={localeMetadata} singleton onCreated={created => {
+  </> : missingLocale ? <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-ui-fg-subtle [&>span]:max-w-96 [&>strong]:text-ui-fg-base min-h-56 justify-center rounded-md border border-ui-border-base bg-ui-bg-base"><LocaleFlag flag={locale ? localeMetadata?.[locale]?.flag : null} size={18} /><strong className="font-normal">{t('editor.document.translationMissingTitle', { locale: localeName(locale ?? '', localeMetadata) })}</strong><span>{t('editor.document.noTranslation')}</span>{stage === 'published' && <Button type="button" variant="secondary" onClick={() => setStage('draft')}><Icon icon={icons.content.document} />{t('editor.document.switchToWorking')}</Button>}</div> : singleton && stage === 'draft' && bootstrap?.mutationsAllowed && actions.create ? <CreateDocumentForm model={model} client={dashboardClient} locale={locale} localeMetadata={localeMetadata} singleton onCreated={created => {
     refreshMediaQueries(queryClient, !!model.upload)
     onDocument(created)
     void onRefresh()
@@ -433,8 +436,8 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
           {item.endsAt && <p className="mt-1 text-xs text-ui-fg-subtle">{t('publishing.scheduleEndsAt')}: {new Date(item.endsAt).toLocaleString(undefined, { timeZone: item.timeZone })}</p>}
           {item.failure && <p role="alert" className="mt-1 text-sm text-ui-tag-red-text">{item.failure.message}</p>}
         </div>
-        <div className="flex gap-2">{['scheduled', 'active'].includes(item.status) && <Button type="button" size="sm" variant="secondary" onClick={() => setScheduleRequest({ action: item.action, window: Boolean(item.endsAt), existing: item })}>{t('publishing.scheduleReschedule')}</Button>}
-          {item.status === 'failed' && <Button type="button" size="sm" variant="secondary" onClick={() => void retryPublicationSchedule(item)}>{t('publishing.scheduleRetry')}</Button>}
+        <div className="flex gap-2">{['scheduled', 'active'].includes(item.status) && actions[item.status === 'active' ? 'unpublish' : item.action] && (!item.endsAt || actions.unpublish) && <Button type="button" size="sm" variant="secondary" onClick={() => setScheduleRequest({ action: item.action, window: Boolean(item.endsAt), existing: item })}>{t('publishing.scheduleReschedule')}</Button>}
+          {item.status === 'failed' && actions[item.action] && (!item.endsAt || actions.unpublish) && <Button type="button" size="sm" variant="secondary" onClick={() => void retryPublicationSchedule(item)}>{t('publishing.scheduleRetry')}</Button>}
           {item.status === 'scheduled' && <Button type="button" size="sm" variant="secondary" onClick={() => void cancelPublicationSchedule(item)}>{t('publishing.scheduleCancel')}</Button>}</div>
       </li>)}</ul>
     </section>}
@@ -532,7 +535,7 @@ function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
     if (request.opener.isConnected) request.opener.focus({ preventScroll: true })
   }
   if (request.kind === 'create') {
-    if (stage !== 'draft' || bootstrap.mutationsAllowed !== true || model.upload || model.access?.create === false) return null
+    if (stage !== 'draft' || bootstrap.mutationsAllowed !== true || model.upload || !dashboardActions(model).create) return null
     if (needsLocale) return <FocusModal open onOpenChange={open => { if (!open) onClose() }}>
       <FocusModal.Content onCloseAutoFocus={restore}>
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2">{t('editor.creation.namedTitle', { model: model.labels?.singular ?? model.label })}</Heading></FocusModal.Title></FocusModal.Header>
@@ -558,7 +561,7 @@ function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
   const document = isUnavailableResource(query.error) ? undefined : query.data?.document
   const title = document ? getDocumentTitle(model, document) ?? model.label : model.label
   const canEdit = stage === 'draft' && bootstrap.mutationsAllowed === true && !model.upload &&
-    model.access?.update !== false && document?.recordCapabilities?.update !== false
+    dashboardActions(model).update && document?.recordCapabilities?.update !== false
   const dismiss = async () => {
     if (closing.current) return
     closing.current = true
@@ -706,8 +709,10 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
   const router = useRouter()
   const queryClient = useQueryClient()
   const prompt = useDashboardPrompt()
-  const editable = stage === 'draft' && writable && !disabled && model.access?.update !== false
-  const canCreateAnother = editable && model.access?.create !== false && !contextual && !reviewOnly && !model.singleton && !model.upload
+  const actions = dashboardActions(model)
+  const mutable = stage === 'draft' && writable && !disabled
+  const editable = mutable && actions.update
+  const canCreateAnother = mutable && actions.create && !contextual && !reviewOnly && !model.singleton && !model.upload
   const collectionContext = (): { search: CollectionNavigation['search']; state?: CollectionNavigation | undefined } => {
     const stored = router.state.location.state.collectionNavigation
     const selection = readLocaleSearch(router.state.location.search)
@@ -784,14 +789,14 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
     }
   }
   const runDuplicate = async () => {
-    if (!canCreateAnother || !duplicateDraft || busy) return
+    if (!actions.duplicate || !canCreateAnother || !duplicateDraft || busy) return
     setBusy(true)
     try { await duplicateDraft() }
     catch (error) { onError(error) }
     finally { if (mounted.current) setBusy(false) }
   }
   const run = async (action: 'unpublish' | 'discard'): Promise<void> => {
-    if (!editable || document.version === undefined || busy) return
+    if (!mutable || !(action === 'unpublish' ? actions.unpublish : actions.discardDraft) || document.version === undefined || busy) return
     setBusy(true)
     try {
       const latest = await flush.current?.()
@@ -815,7 +820,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
     finally { if (mounted.current) setBusy(false) }
   }
   const remove = async (translation: boolean): Promise<void> => {
-    if (!editable || busy) return
+    if (!mutable || !actions.delete || translation && !actions.update || busy) return
     setBusy(true)
     try {
       const latest = await flush.current?.()
@@ -883,16 +888,17 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
   const inspectionActions = inspections.filter(action => !reviewActions.includes(action))
   const canPreviewJson = !contextual && !reviewOnly && Boolean(savedDocument || (allLocales && workspace))
   const publishedLocales = workspace?.locales.filter(variant => variant.published) ?? []
-  const canManageDraft = editable && !reviewOnly && (model.access?.publication !== false || model.access?.trash !== false)
-  const canUnpublishLocales = model.access?.unpublish !== false && recordCapabilities?.unpublish !== false && allLocales && publishedLocales.length > 0
+  const canManageDraft = mutable && !reviewOnly
+  const canUnpublishLocales = mutable && actions.unpublish && recordCapabilities?.unpublish !== false && allLocales && publishedLocales.length > 0
   const session = useBootstrap().data
   const maySchedule = (permission: string) => session?.administrator !== false || session.permissions?.includes(permission) === true
-  const canSchedule = editable && !reviewOnly && model.publishing && (model.localization === 'none' || Boolean(workspace))
-  const schedulePublish = canSchedule && model.access?.publication !== false && maySchedule('publication:schedule')
-  const scheduleUnpublish = canSchedule && model.access?.unpublish !== false && maySchedule('publication:schedule-unpublish')
-  const canDiscard = model.access?.discard !== false && (recordCapabilities?.unpublish ?? true) && !allLocales && model.publishing
-  const canDeleteTranslation = model.access?.trash !== false && recordCapabilities?.delete !== false && canManageDraft && !allLocales && !contextual && Boolean(locale) && model.localization !== 'none'
-  const canMoveToTrash = model.access?.trash !== false && recordCapabilities?.delete !== false && canManageDraft && !contextual && !model.singleton && !model.upload
+  const canSchedule = mutable && !reviewOnly && model.publishing && (model.localization === 'none' || Boolean(workspace))
+  const schedulePublish = canSchedule && actions.publish && maySchedule('publication:schedule')
+  const scheduleUnpublish = canSchedule && actions.unpublish && maySchedule('publication:schedule-unpublish')
+  const canUnpublish = actions.unpublish && recordCapabilities?.unpublish !== false && !allLocales
+  const canDiscard = actions.discardDraft && (recordCapabilities?.unpublish ?? true) && !allLocales && model.publishing
+  const canDeleteTranslation = actions.delete && actions.update && recordCapabilities?.delete !== false && canManageDraft && !allLocales && !contextual && Boolean(locale) && model.localization !== 'none'
+  const canMoveToTrash = actions.delete && recordCapabilities?.delete !== false && canManageDraft && !contextual && !model.singleton && !model.upload
 
   return <>
     <DropdownMenu>
@@ -909,8 +915,8 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
             <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.document')}</DropdownMenu.Label>
             {editable && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndContinue()}><Icon icon={icons.action.save} />{t('editor.document.saveContinue')}</DropdownMenu.Item>}
             {!model.singleton && editable && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndReturn()}><Icon icon={icons.action.save} />{t('editor.document.saveReturn')}</DropdownMenu.Item>}
-            {canCreateAnother && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndCreateAnother()}><Icon icon={icons.action.save} />{t('editor.document.saveCreateAnother')}</DropdownMenu.Item>}
-            {duplicateDraft && canCreateAnother && savedDocument && <DropdownMenu.Item disabled={busy} onSelect={() => void runDuplicate()}><Icon icon={icons.action.duplicate} />{t('editor.document.duplicateDraft')}</DropdownMenu.Item>}
+            {canCreateAnother && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndCreateAnother()}><Icon icon={icons.action.save} />{editable ? t('editor.document.saveCreateAnother') : t('common.actions.create')}</DropdownMenu.Item>}
+            {duplicateDraft && actions.duplicate && canCreateAnother && savedDocument && <DropdownMenu.Item disabled={busy} onSelect={() => void runDuplicate()}><Icon icon={icons.action.duplicate} />{t('editor.document.duplicateDraft')}</DropdownMenu.Item>}
             {savedDocument && <>
               <DropdownMenu.Item onSelect={() => void copyIdentifier(savedDocument.id)}>{t('editor.document.copyId')}</DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => void copyDocumentLink()}><Icon icon={icons.action.copyLink} />{t('editor.document.copyDocumentLink')}</DropdownMenu.Item>
@@ -944,7 +950,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
           <WorkspaceMenuItems actions={inspectionActions} />
           {canPreviewJson && <DropdownMenu.Item onSelect={() => setJsonOpen(true)}><Icon icon={icons.content.json} />{t('editor.json.open')}</DropdownMenu.Item>}
         </DropdownMenu.Group>
-        {(canUnpublishLocales || canManageDraft && (canDiscard || canSchedule)) && <>
+        {(canUnpublishLocales || canManageDraft && (canUnpublish || canDiscard || schedulePublish || scheduleUnpublish)) && <>
           <DropdownMenu.Separator />
           <DropdownMenu.Group>
             <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.draftAndPublication')}</DropdownMenu.Label>
@@ -960,7 +966,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
                 </DropdownMenu.Item>)}
               </DropdownMenu.SubMenuContent>
             </DropdownMenu.SubMenu>}
-            {canDiscard && (document.status === 'published' || document.status === 'modified') && <DropdownMenu.Item onSelect={() => void run('unpublish')}><Icon icon={icons.action.unpublish} />{t('publishing.unpublish')}</DropdownMenu.Item>}
+            {canUnpublish && (document.status === 'published' || document.status === 'modified') && <DropdownMenu.Item onSelect={() => void run('unpublish')}><Icon icon={icons.action.unpublish} />{t('publishing.unpublish')}</DropdownMenu.Item>}
             {canDiscard && <DropdownMenu.Item className="text-ui-fg-error" disabled={document.status === 'draft'} onSelect={() => void run('discard')}><Icon icon={icons.action.discard} />{t('editor.document.discardDraft')}</DropdownMenu.Item>}
           </DropdownMenu.Group>
         </>}

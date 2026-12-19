@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { Icon } from '../../components/ui/icon.js'
 import { dashboardRoutes } from '../../navigation/dashboard-routes.js'
@@ -79,8 +80,15 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
   const { RevisionValue } = useModelContributions('content')
   const { t } = useTranslation('dashboard')
   const formId = useId()
-  const fields = model.fields.filter(field => field.name !== model.manualOrderField && (mode === 'replace' ? replaceableText(field) : collectionEditable(field)))
-  const [kind, setKind] = useState(initialKind ?? (fields.length ? 'set' : 'publish'))
+  const actions = dashboardActions(model)
+  const fields = model.fields.filter(field => actions.update && field.name !== model.manualOrderField && (mode === 'replace' ? replaceableText(field) : collectionEditable(field)))
+  const kinds = [
+    ...(fields.length ? ['set'] : []),
+    ...(actions.publish ? model.localization === 'none' ? ['publish'] : ['publish', 'publish-all'] : []),
+    ...(actions.unpublish ? ['unpublish'] : []),
+    ...(actions.delete && supportsTrash(model) ? ['trash'] : []),
+  ]
+  const [kind, setKind] = useState(initialKind ?? kinds[0] ?? '')
   const [fieldName, setField] = useState('')
   const [locale, setLocale] = useState(activeLocale ?? '')
   const [value, setValue] = useState('')
@@ -105,7 +113,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
   const onOpenChange = (open: boolean) => { if (!open && !pending.current) onClose() }
   const onCloseAutoFocus = (event: Event) => { event.preventDefault(); restoreFocus() }
   const run = async (execute: boolean) => {
-    if (pending.current || overLimit || execute && (!available || sharedImpact && !confirmShared)) return
+    if (!kinds.includes(kind) || pending.current || overLimit || execute && (!available || sharedImpact && !confirmShared)) return
     pending.current = true
     setBusy(true); setError(undefined)
     try {
@@ -226,9 +234,10 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
               <Select.Trigger id={`${formId}-operation`}><Select.Value /></Select.Trigger>
               <Select.Content>
                 {fields.length > 0 && <Select.Item value="set">{t('collections.bulk.editField')}</Select.Item>}
-                <Select.Item value="publish">{t('collections.bulk.publish')}</Select.Item><Select.Item value="unpublish">{t('collections.bulk.unpublish')}</Select.Item>
-                {model.localization !== 'none' && <Select.Item value="publish-all">{t('collections.bulk.publishAll')}</Select.Item>}
-                {supportsTrash(model) && <Select.Item value="trash">{t('collections.bulk.moveToTrash')}</Select.Item>}
+                {actions.publish && <Select.Item value="publish">{t('collections.bulk.publish')}</Select.Item>}
+                {actions.unpublish && <Select.Item value="unpublish">{t('collections.bulk.unpublish')}</Select.Item>}
+                {actions.publish && model.localization !== 'none' && <Select.Item value="publish-all">{t('collections.bulk.publishAll')}</Select.Item>}
+                {actions.delete && supportsTrash(model) && <Select.Item value="trash">{t('collections.bulk.moveToTrash')}</Select.Item>}
               </Select.Content>
             </Select>
           </div>}

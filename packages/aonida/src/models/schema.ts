@@ -403,7 +403,7 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
   return models.getAll().map(model => {
     const mode = model.localization ?? 'document'
     const inherited = mode === 'document'
-    const lifecycle = compileLifecycle(model.lifecycle)
+    const lifecycle = compileLifecycle(model.lifecycle, { singleton: Boolean(model.singleton), localization: mode, upload: 'upload' in model && model.upload })
     const policy = model.publicationCompleteness
     if (policy !== undefined && (!lifecycle.drafts || mode === 'none' || (policy !== 'all-locales' && policy !== 'started-locales'))) {
       fail('INVALID_LOCALIZATION', `Invalid publication completeness policy for "${model.id}".`)

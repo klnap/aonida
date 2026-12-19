@@ -14616,9 +14616,41 @@
         "type": "object",
         "required": [
           "drafts",
-          "revisions"
+          "revisions",
+          "actions"
         ],
         "properties": {
+          "actions": {
+            "type": "object",
+            "properties": {
+              "create": {
+                "type": "boolean"
+              },
+              "update": {
+                "type": "boolean"
+              },
+              "delete": {
+                "type": "boolean"
+              },
+              "duplicate": {
+                "type": "boolean"
+              },
+              "publish": {
+                "type": "boolean"
+              },
+              "unpublish": {
+                "type": "boolean"
+              },
+              "restore": {
+                "type": "boolean"
+              },
+              "discardDraft": {
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
           "drafts": {
             "oneOf": [
               {

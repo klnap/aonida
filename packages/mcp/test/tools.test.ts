@@ -9,6 +9,7 @@ test('advertises valid tool contracts and preserves translation field limits', a
     async call<T>(_method: string, path: string, body: unknown) {
       bodies.push(body)
       if (path.endsWith('/models')) throw new ManagementClientError('Denied', 'FORBIDDEN', 1, 'not_applicable', 403)
+      if (path.endsWith('/documents')) throw new ManagementClientError('Unavailable', 'LIFECYCLE_ACTION_DISABLED', 1, 'rejected', 400)
       return { contractVersion: 1 } as T
     },
   })
@@ -40,6 +41,8 @@ test('advertises valid tool contracts and preserves translation field limits', a
     const denied = await send<{ content: [{ text: string }]; structuredContent: unknown }>('tools/call', { name: 'aonida_list_models', arguments: {} })
     expect(denied).toMatchObject({ isError: true, structuredContent: { contractVersion: 1, error: { code: 'FORBIDDEN' } } })
     expect(JSON.parse(denied.content[0].text)).toEqual(denied.structuredContent)
+    const disabled = await send('tools/call', { name: 'aonida_create_document', arguments: { model: 'article', data: { title: 'Draft' } } })
+    expect(disabled).toMatchObject({ isError: true, structuredContent: { error: { code: 'LIFECYCLE_ACTION_DISABLED', outcome: 'rejected', retrySafe: false } } })
     for (const tool of tools) {
       const required = tool.inputSchema.required ?? []
       expect(required).toEqual([...new Set(required)])

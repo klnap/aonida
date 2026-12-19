@@ -58,6 +58,7 @@ const messages = {
   LOCALE_IN_USE: 'errors.relationship',
   DEFAULT_LOCALE_REQUIRED: 'errors.invalidLocale',
   PUBLICATION_VALIDATION_ERROR: 'errors.publishValidation',
+  LIFECYCLE_ACTION_DISABLED: 'errors.methodUnavailable',
   PUBLISHING_DISABLED: 'errors.publishingDisabled',
   DUPLICATE_DOCUMENT_LOCALE: 'errors.localeExists',
   INVALID_LOCALIZATION: 'errors.invalidLocale',

@@ -1,3 +1,4 @@
+import { dashboardActions } from 'aonida/contracts/dashboard'
 import { isDocumentId } from 'aonida/models/identity'
 import { useModelContributions, useOptionalModelContributions } from '../../extensions/model-contributions.js'
 import { InjectionZone } from '../../extensions/injection-zone.js'
@@ -170,7 +171,7 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
   if (model.singleton) return <NotFound title={t('collections.unavailable.singletonTitle')} detail={t('collections.unavailable.singletonDetail')} />
   if (!modelInPerspective(model, stage)) return <NotFound title={t('errors.publishingDisabled')} detail={t('errors.readOnly')} />
   const writable = stage === 'draft' && bootstrap.data?.mutationsAllowed === true &&
-    (model.access ? model.access.update : model.publishing)
+    dashboardActions(model).update && (model.access ? model.access.update : model.publishing)
   const setSearch = (patch: Partial<SearchState>) => {
     const next = { ...patch, page: patch.page ?? 1 }
     if (routeOutlet) void navigate({ search: { ...search, ...next } })
@@ -198,13 +199,13 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
     return page.docs.map(item => item.id)
   }
   const collectionLabel = model.labels?.plural ?? model.label
-  const createAction = stage === 'draft' && bootstrap.data?.mutationsAllowed === true && model.access?.create !== false && <Button id="collection-create-trigger" type="button" size="sm" onClick={() => {
+  const createAction = stage === 'draft' && bootstrap.data?.mutationsAllowed === true && dashboardActions(model).create && <Button id="collection-create-trigger" type="button" size="sm" onClick={() => {
     if (router.history.location.href !== router.state.location.publicHref || creating) return
     void navigate({ to: dashboardRoutes.create, params: { model: id }, search, resetScroll: false,
       state: { collectionCreateFrom: router.state.location.pathname, collectionNavigation } })
   }} disabled={model.localization !== 'none' && !locale}><Icon icon={icons.action.create} />{creationTitle(model, t)}</Button>
   const createChild = (parentId: string) => {
-    if (stage !== 'draft' || bootstrap.data?.mutationsAllowed !== true || model.access?.create === false || model.localization !== 'none' && !locale || creating) return
+    if (stage !== 'draft' || bootstrap.data?.mutationsAllowed !== true || !dashboardActions(model).create || model.localization !== 'none' && !locale || creating) return
     void navigate({ to: dashboardRoutes.create, params: { model: id }, search: { ...search, parent: parentId }, resetScroll: false,
       state: { collectionCreateFrom: router.state.location.pathname, collectionNavigation } })
   }
@@ -348,7 +349,11 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
   const hierarchy = hierarchyQuery.data
   const needsHierarchyLocale = treeLocale === allLocaleOption && hierarchy?.mode === 'per-locale'
   const adminSettings = bootstrap?.administrator === true
-  const canArrange = stage === 'draft' && mutationsAllowed && (model.access?.organize === true || model.access?.update !== false)
+  const actions = dashboardActions(model)
+  const selectable = writable || stage === 'draft' && mutationsAllowed && model.publishing && model.access?.update !== false &&
+    (actions.publish || actions.unpublish || actions.delete && supportsTrash(model))
+  const canImport = transferImport && mutationsAllowed && stage === 'draft' && (writable || actions.create && model.publishing)
+  const canArrange = stage === 'draft' && mutationsAllowed && model.lifecycle?.actions?.update !== false && (model.access?.organize === true || model.access?.update !== false)
   const canManageHierarchy = model.hierarchy && canArrange && adminSettings
   const canOrganize = (model.hierarchy || model.orderable) && canArrange && (adminSettings || model.access?.organize === true)
   const hierarchyScope = hierarchy && <HierarchyScope mode={hierarchy.mode} locale={treeLocale === allLocaleOption ? undefined : treeLocale} metadata={localeMetadata} />
@@ -367,7 +372,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
   const spreadsheetTitle = useRef<HTMLParagraphElement>(null)
   const actionsTrigger = useRef<HTMLButtonElement>(null)
   const restoreFocus = () => actionsTrigger.current?.focus()
-  const sheet = useSpreadsheet({ model, client, open: editing, onClose: () => setEditing(false), refresh })
+  const sheet = useSpreadsheet({ model, client, open: editing && writable, onClose: () => setEditing(false), refresh })
   const [operation, setOperation] = useState<{ mode: 'bulk' | 'replace'; initialKind?: 'trash'; scope: 'selection' | 'matching'; ids: readonly string[] }>()
   const [transfer, setTransfer] = useState<{ open: boolean; mode: 'import' | 'export' }>({ open: false, mode: 'export' })
   const [contextRowId, setContextRowId] = useState<string>()
@@ -470,7 +475,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
   const [columnOverride, setColumnOverride] = useState<typeof storedColumns>()
   const columnPreference = columnOverride ?? storedColumns
   const orderedColumnIds = [...new Set([...columnPreference.order.filter(id => columnIds.includes(id)), ...columnIds])]
-  const tableColumnOrder = [...(writable ? ['select'] : []), ...orderedColumnIds.filter(id => id !== 'updatedAt'),
+  const tableColumnOrder = [...(selectable ? ['select'] : []), ...orderedColumnIds.filter(id => id !== 'updatedAt'),
     ...(canOrder ? ['manual-order'] : []), ...(columnIds.includes('updatedAt') ? ['updatedAt'] : []), rowActionsColumnId]
   const updateColumnPreference = (next: typeof storedColumns) => {
     const visibility = { ...defaultColumnVisibility, ...next.visibility, [titleField]: true }
@@ -555,8 +560,8 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     const ordering = canOrder ? [helper.display({ id: 'manual-order', header: t('collections.table.order'), cell: context => <OrderCell document={context.row.original} /> })] : []
     const actions = helper.display({ id: rowActionsColumnId, header: '', size: 52,
       cell: ({ row }) => <RowActionsCell document={row.original} title={getDocumentTitle(model, row.original) ?? row.original.id} /> })
-    return [...(writable ? [helper.select()] : []), primary, ...configuredFieldColumns, ...translated, ...status, ...ordering, updated, actions]
-  }, [allLocales, configuredColumns, fields, model, titleField, writable, canOrder, t, i18n.language])
+    return [...(selectable ? [helper.select()] : []), primary, ...configuredFieldColumns, ...translated, ...status, ...ordering, updated, actions]
+  }, [allLocales, configuredColumns, fields, model, titleField, writable, selectable, canOrder, t, i18n.language])
   const sorting = { id: sort.replace(/^-/, ''), desc: sort.startsWith('-') }
   const publicationId = '$publication'
   const translationId = '$translation'
@@ -624,7 +629,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
       { label: t('collections.bulk.openDocument'), icon: icons.action.openExternal, run: () => openDocument(document.id) },
       ...(canReplace && document.recordCapabilities?.update !== false && !actionBlocked ? [{ label: t('collections.findReplace.title'), icon: icons.action.findReplace, run: () =>
         setOperation({ mode: 'replace', ids: [document.id], scope: 'selection' }) }] : []),
-      ...(writable && showTrash && document.recordCapabilities?.delete !== false && !actionBlocked ? [{ label: t('collections.bulk.moveToTrash'), icon: icons.action.delete, danger: true, run: () =>
+      ...(selectable && actions.delete && showTrash && document.recordCapabilities?.delete !== false && !actionBlocked ? [{ label: t('collections.bulk.moveToTrash'), icon: icons.action.delete, danger: true, run: () =>
         setOperation({ mode: 'bulk', initialKind: 'trash', ids: [document.id], scope: 'selection' }) }] : []),
     ]
   }
@@ -643,13 +648,13 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     { id: 'collection-replace-matching', label: 'collections.actions.findReplace', icon: icons.action.findReplace,
       enabled: canReplace && !actionBlocked && result.totalDocs > 0, requires: 'write', run: openMatchingReplace },
     { id: 'collection-bulk-edit', commandBarShortcut: 'B', label: 'collections.bulk.title', icon: icons.action.edit,
-      enabled: writable && !actionBlocked && selectedIds.length > 0, requires: 'write',
+      enabled: selectable && !actionBlocked && selectedIds.length > 0, requires: 'write',
       run: () => setOperation({ mode: 'bulk', ids: selectedIds, scope: 'selection' }) },
     { id: 'collection-replace-selection', commandBarShortcut: 'R', label: 'collections.findReplace.selectedAction', icon: icons.action.findReplace,
       enabled: canReplace && !actionBlocked && selectedIds.length > 0, requires: 'write',
       run: () => setOperation({ mode: 'replace', ids: selectedIds, scope: 'selection' }) },
     { id: 'collection-deselect', commandBarShortcut: 'D', label: 'collections.selection.deselect', icon: icons.action.remove,
-      enabled: writable && !actionBlocked && selectedIds.length > 0, run: () => changeSelection({}) },
+      enabled: selectable && !actionBlocked && selectedIds.length > 0, run: () => changeSelection({}) },
   ])
   const selectionCommands = [bulkAction, replaceSelection, deselect].flatMap(action => {
     if (!action || action.disabled || !action.commandBarShortcut) return []
@@ -660,7 +665,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     perspectives: { id: `content.collection.${model.id}` },
     commands: selectionCommands,
     autoResetPageIndex: false,
-    ...(writable ? { rowSelection: { state: selection, onRowSelectionChange: changeSelection,
+    ...(selectable ? { rowSelection: { state: selection, onRowSelectionChange: changeSelection,
       enableRowSelection: !actionBlocked } } : {}),
     data: rowData, columns, getRowId: row => row.id, rowCount: result.totalDocs,
     onRowClick: (_event, row) => openDocument(row.id),
@@ -765,8 +770,8 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
       {model.hierarchy && adminSettings && <DropdownMenu.Item disabled={!canManageHierarchy || !hierarchy} onSelect={() => setHierarchySettings(true)}>
         <Icon icon={icons.navigation.settings} />{t('hierarchy.settings.title')}
       </DropdownMenu.Item>}
-      {transferEnabled && (transferExport || writable && transferImport) && <><DropdownMenu.Separator />
-        {writable && transferImport && <DropdownMenu.Item disabled={actionBlocked} onSelect={() => setTransfer({ open: true, mode: 'import' })}>{t('collections.transfer.importTitle')}</DropdownMenu.Item>}
+      {transferEnabled && (transferExport || canImport) && <><DropdownMenu.Separator />
+        {canImport && <DropdownMenu.Item disabled={actionBlocked} onSelect={() => setTransfer({ open: true, mode: 'import' })}>{t('collections.transfer.importTitle')}</DropdownMenu.Item>}
         {transferExport && <DropdownMenu.Item disabled={actionBlocked} onSelect={() => setTransfer({ open: true, mode: 'export' })}>{t('collections.transfer.exportTitle')}</DropdownMenu.Item>}
       </>}
       {!hierarchyView && writable && model.manualOrderField && !model.orderable && <DropdownMenu.Item disabled={actionBlocked}
@@ -826,7 +831,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
             : needsHierarchyLocale
               ? <Text size="small" role="status" className="px-6 py-10 text-center text-ui-fg-subtle">{t('hierarchy.chooseLocale')}</Text>
               : hierarchy
-                ? <HierarchyTree nodes={hierarchy.nodes} label={model.labels?.plural ?? model.label} onOpen={openDocument} search={treeSearch} {...(canOrganize && model.access?.create !== false ? { onCreateChild: createChild } : {})} />
+                ? <HierarchyTree nodes={hierarchy.nodes} label={model.labels?.plural ?? model.label} onOpen={openDocument} search={treeSearch} {...(canOrganize && dashboardActions(model).create ? { onCreateChild: createChild } : {})} />
                 : <CollectionSkeleton label={t('hierarchy.tree')} />
           : staleRows ? !editing && listError : <CollectionCells.Provider value={cells}><ContextActions actions={contextRow ? actionsForRow(contextRow) : []}>
           {open => <div className="min-w-0" onContextMenuCapture={event => {
@@ -854,7 +859,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
         void queryClient.invalidateQueries({ queryKey: ['dashboard', 'document', model.id] })
         return snapshot
       })} />}
-    {editing && <FocusModal open onOpenChange={open => { if (!open) void sheet.leave() }}>
+    {editing && canEditCells && <FocusModal open onOpenChange={open => { if (!open) void sheet.leave() }}>
       <FocusModal.Content onCloseAutoFocus={event => { event.preventDefault(); restoreFocus() }} onOpenAutoFocus={event => {
         event.preventDefault()
         spreadsheetTitle.current?.focus()
