@@ -13,6 +13,7 @@ import { mediaCatalogOptions, mediaQueryKey, mediaUsageKey } from './media-state
 import type { DashboardBootstrap, DashboardModel, FilterExpression } from 'aonida/contracts/dashboard'
 
 export type SearchState = {
+  tags?: import('aonida/contracts/dashboard').TagFilter | undefined
   view?: 'tree' | undefined
   parent?: string | undefined
   publication?: 'draft' | 'published' | 'modified' | undefined
@@ -75,9 +76,9 @@ export function useBootstrap(enabled = true) {
 export function collectionOptions(client: DashboardClient, id: string, search: SearchState, locale: string | undefined, allLocales: boolean, translation: TranslationFilter | undefined) {
   const stage = search.stage ?? 'draft'
   return queryOptions({
-    queryKey: ['dashboard', 'collection', id, locale, stage, search.page ?? 1, search.q ?? '', search.sort ?? '-updatedAt', search.filters ?? {}, allLocales, translation, modelPublication(search), search.filterExpression ?? []] as const,
+    queryKey: ['dashboard', 'collection', id, locale, stage, search.page ?? 1, search.q ?? '', search.sort ?? '-updatedAt', search.filters ?? {}, allLocales, translation, modelPublication(search), search.filterExpression ?? [], ...(search.tags ? [search.tags] : [])] as const,
     queryFn: ({ signal }) => client.listDocuments(id, { locale, stage, page: search.page ?? 1, limit: 20,
-      search: search.q, publication: modelPublication(search), sort: search.sort ?? '-updatedAt', filters: search.filters, filterExpression: search.filterExpression, allLocales,
+      ...(search.tags ? { tags:search.tags } : {}), search: search.q, publication: modelPublication(search), sort: search.sort ?? '-updatedAt', filters: search.filters, filterExpression: search.filterExpression, allLocales,
       ...(translation ? { translation } : {}) }, signal),
     staleTime: 20_000,
   })

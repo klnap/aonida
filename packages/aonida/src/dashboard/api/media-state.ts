@@ -8,7 +8,17 @@ import type { MediaIdentity, MediaKind, MediaSort } from '@aonida/modules/browse
 export const mediaQueryKey = ['dashboard', 'media'] as const
 export const mediaUsageKey = ['dashboard', 'media-usage'] as const
 
+export function parseTagFilter(raw: unknown): import('aonida/contracts/dashboard').TagFilter | undefined {
+  if (!raw || typeof raw !== 'object') return
+  if ('untagged' in raw && raw.untagged === true) return { untagged:true }
+  if (!('ids' in raw) || !Array.isArray(raw.ids) || !raw.ids.length || raw.ids.length > 50 ||
+    !raw.ids.every(id => typeof id === 'string' && /^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(id))) return
+  return { ids:raw.ids, match:'match' in raw && raw.match === 'all' ? 'all' : 'any',
+    includeDescendants:'includeDescendants' in raw && raw.includeDescendants === true }
+}
+
 export interface MediaViewState {
+  readonly tags?: import('aonida/contracts/dashboard').TagFilter | undefined
   readonly filterExpression?: FilterExpression
   readonly collection?: string
   readonly kind?: MediaKind
@@ -45,6 +55,7 @@ export function mediaCatalogOptions(client: DashboardClient, state: MediaViewSta
   const { from, to, minBytes, maxBytes } = state
   const invalidRange = invalidMediaFilterRange(state)
   const input = {
+    ...(state.tags ? { tags:state.tags } : {}),
     models: collection ? [collection] : models,
     ...(state.filterExpression?.length ? { filterExpression: state.filterExpression } : {}),
     ...(kind ? { kinds: [kind] } : allowedKinds ? { kinds: allowedKinds } : {}),
@@ -67,7 +78,9 @@ export function normalizeMediaView(raw: Record<string, unknown>): MediaViewState
   const maxBytes = boundedInteger(raw.maxBytes, 0)
   const from = day(raw.from), to = day(raw.to)
   const filterExpression = parseMediaFilterExpression(raw.filterExpression)
+  const tags = parseTagFilter(raw.tags)
   return {
+    ...(tags ? { tags } : {}),
     ...(filterExpression?.length ? { filterExpression } : {}),
     ...(typeof raw.collection === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(raw.collection) ? { collection: raw.collection } : {}),
     ...(mediaKinds.includes(raw.kind as MediaKind) ? { kind: raw.kind as MediaKind } : {}),

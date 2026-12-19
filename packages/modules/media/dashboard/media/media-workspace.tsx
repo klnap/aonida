@@ -1,3 +1,4 @@
+import { ResourceTags, TagFilterButton } from 'aonida/dashboard/components/native-tags.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { Icon, AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, IconButton, Checkbox, DropdownMenu, Select, Text, Empty, EmptyHeader, EmptyTitle, Skeleton } from 'aonida/ui'
 import type { FilterCondition, FilterExpression } from 'aonida/contracts/dashboard'
@@ -317,6 +318,12 @@ export function MediaWorkspace(props: Props) {
     </div>}
   </>
   return <section className="grid min-w-0 content-start gap-3" aria-label={t('media.workspace')}>
+    {library && <div className="flex flex-wrap gap-2">
+      <TagFilterButton value={state.tags} onChange={tags => update('tags', tags)} />
+      {selection.size > 0 && (new Set([...selection.values()].map(item => item.model)).size === 1
+        ? <ResourceTags model={[...selection.values()][0]!.model} documentIds={[...selection.values()].map(item => item.id)} />
+        : <span>{t('nativeTags.limit')}</span>)}
+    </div>}
     <DataTable instance={instance} className="min-w-0">
       {library ? <CollectionLayout heading={<PageHeading title={t('media.title')} subtitle={t('media.description')} />}
         toolbar={toolbar} beforeTable={feedback} tableSurface={table}>{assetsContent}</CollectionLayout>
