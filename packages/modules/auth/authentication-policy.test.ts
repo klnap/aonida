@@ -159,7 +159,7 @@ test('identity coalesces per request while role refresh revokes stale authority'
     query.mockResolvedValue({ rowCount: 1 })
     const identity = await Promise.all([auth.sessionIdentity(request), auth.sessionIdentity(request)])
     expect(getSession).toHaveBeenCalledTimes(1)
-    expect(identity[0]).toEqual({ status: 'ok', user: { id: 'editor', name: 'Editor', email: administrator.email }, setCookies: ['renewed=yes'] })
+    expect(identity[0]).toEqual({ status: 'ok', sessionId: 'verified', user: { id: 'editor', name: 'Editor', email: administrator.email }, setCookies: ['renewed=yes'] })
     expect(identity[1]).toEqual(identity[0])
     query.mockResolvedValueOnce({ rowCount: 0 })
     expect(await auth.sessionIdentity(new Request(baseURL))).toEqual({ status: 'forbidden' })

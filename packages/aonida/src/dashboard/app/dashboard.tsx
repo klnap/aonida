@@ -20,7 +20,7 @@ import type { DashboardI18nResources } from '../i18n/types.js'
 import { allLocaleOption, isContentLocale, readLocaleSearch, resolveLocaleScope, saveLocalePreference } from '../workspace/locale-scope.js'
 import { creationTitle, isRecord } from '../components/dashboard-format.js'
 import { ErrorPanel, NotFound } from '../components/dashboard-states.js'
-import { DashboardClientContext, bootstrapKey, bootstrapOptions, createDashboardQueryClient, collectionTranslation, documentKey, documentOptions, prefetchCollection, prefetchDocument, prefetchMedia, useBootstrap, useDashboardClient } from '../api/dashboard-queries.js'
+import { DashboardClientContext, bootstrapKey, bootstrapOptions, createDashboardQueryClient, dashboardAccessScope, retireDashboardQueries, collectionTranslation, documentKey, documentOptions, prefetchCollection, prefetchDocument, prefetchMedia, useBootstrap, useDashboardClient } from '../api/dashboard-queries.js'
 import type { CollectionNavigation, DashboardRouteContext, SearchState } from '../api/dashboard-queries.js'
 import { createContext, Fragment, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, ReactNode, RefObject } from 'react'
@@ -256,12 +256,24 @@ export function Dashboard({ apiBaseUrl, richTextFeatures = [], richTextFeatureLo
   readonly navigation?: DashboardNavigation
   readonly branding?: DashboardBranding
 }): UI {
-  const [queryClient] = useState(createDashboardQueryClient)
+  const [generation, setGeneration] = useState(0)
+  const queryClient = useMemo(createDashboardQueryClient, [apiBaseUrl, generation])
+  useEffect(() => {
+    const retire = () => {
+      retireDashboardQueries(queryClient)
+      setGeneration(value => value + 1)
+    }
+    window.addEventListener('aonida-auth-required', retire)
+    return () => {
+      window.removeEventListener('aonida-auth-required', retire)
+      retireDashboardQueries(queryClient)
+    }
+  }, [queryClient])
   const [instance] = useState(createDashboardI18n)
   const configuration = useMemo(() => ({ home, navigation, pages }), [home, navigation, pages])
   return <DashboardBrandingProvider branding={branding}><I18nextProvider i18n={instance}>
     <DashboardErrorBoundary>
-      <QueryClientProvider client={queryClient}>
+      <QueryClientProvider key={JSON.stringify([apiBaseUrl, generation])} client={queryClient}>
         <DashboardProvider apiBaseUrl={apiBaseUrl} richTextFeatures={richTextFeatures} richTextFeatureLoader={richTextFeatureLoader} uiPlayground={uiPlayground} extensions={extensions}>
           <DashboardModelIconsContext.Provider value={modelIcons ?? noModelIcons}>
             <DashboardConfigurationContext.Provider value={configuration}>
@@ -280,31 +292,43 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   const uiPlayground = useContext(UIPlaygroundContext)
   const AuthenticationView = useDashboardView('AuthenticationFlow')
   const queryClient = useQueryClient()
-  // A session that ends while the Dashboard is open brings the sign-in screen back instead of failing request by request.
-  useEffect(() => {
-    const refresh = () => { void queryClient.invalidateQueries({ queryKey: bootstrapKey }) }
-    window.addEventListener('aonida-auth-required', refresh)
-    return () => window.removeEventListener('aonida-auth-required', refresh)
-  }, [queryClient])
   const bootstrap = useQuery({ ...bootstrapOptions(client), retry: (count, error) => !(error instanceof DashboardAuthRequiredError) && count < 3 })
-  const signedIn = Boolean(bootstrap.data && !bootstrap.error)
+  const scope = bootstrap.data && dashboardAccessScope(bootstrap.data)
+  const previous = useRef<string | undefined>(undefined)
+  const changed = previous.current !== undefined && (scope !== previous.current || bootstrap.error instanceof DashboardAuthRequiredError)
+  useEffect(() => {
+    if (changed) window.dispatchEvent(new Event('aonida-auth-required'))
+    else previous.current = scope
+  }, [scope, changed])
+  const signedIn = Boolean(bootstrap.data && !bootstrap.error && !changed)
   useEffect(() => {
     if (!signedIn) return
     const endpoint = client.recoveryEndpoint.replace(/\/admin$/, '/auth/get-session')
     const controller = new AbortController()
     let lastActivity = -Infinity
+    let sessionId = bootstrap.data?.sessionRow
+    let checking = false
+    const refresh = () => { void queryClient.invalidateQueries({ queryKey: bootstrapKey }) }
+    window.addEventListener('focus', refresh, { signal: controller.signal })
     const check = async (activity: boolean) => {
+      if (checking) return
+      checking = true
       try {
         const response = await fetch(endpoint, {
           cache: 'no-store', signal: controller.signal,
           headers: activity ? { 'x-aonida-activity': '1' } : {},
         })
-        if (response.ok && await response.json() === null && !controller.signal.aborted) {
+        if (!response.ok) return
+        const current = await response.json()
+        if (controller.signal.aborted) return
+        const id = current?.session?.id
+        if (current === null || (sessionId !== undefined && id !== sessionId) ||
+            (bootstrap.data?.workspaceIdentity && current?.user?.id && bootstrap.data.workspaceIdentity !== 'user:' + current.user.id)) {
           window.dispatchEvent(new Event('aonida-auth-required'))
-        }
+        } else if (typeof id === 'string') sessionId = id
       } catch {
         // Loss of connectivity is not evidence of logout. Never replay a mutation.
-      }
+      } finally { checking = false }
     }
     const activity = (event: Event) => {
       if (!event.isTrusted || document.visibilityState !== 'visible') return
@@ -319,7 +343,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     // Passive reads detect expiry in an open editor without extending it.
     const timer = window.setInterval(() => { void check(false) }, 60_000)
     return () => { controller.abort(); window.clearInterval(timer) }
-  }, [client, signedIn])
+  }, [client, signedIn, queryClient, bootstrap.data?.workspaceIdentity, bootstrap.data?.sessionRow])
   const unavailable = !bootstrap.data || isUnavailableResource(bootstrap.error)
   useDashboardTitle(undefined, documentLanguage && (unavailable || bootstrap.error instanceof DashboardAuthRequiredError))
   const configuration = useContext(DashboardConfigurationContext)
@@ -340,6 +364,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     uiPlayground: uiPlayground && Boolean(bootstrap.data?.workspaceIdentity),
     extensions: allowed.flatMap(item => item.inspector ? [item.inspector] : []),
   }), [allowed, bootstrap.data?.workspaceIdentity, uiPlayground])
+  if (changed) return null
   if (bootstrap.error instanceof DashboardAuthRequiredError) return AuthenticationView
     ? <AuthenticationView required={bootstrap.error} />
     : <BootstrapState error={bootstrap.error} />
@@ -1068,7 +1093,6 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
   const { t, i18n } = useTranslation('dashboard')
   const languages = useContext(InterfaceLanguages)
   const client = useDashboardClient()
-  const queryClient = useQueryClient()
   const accountName = useBootstrap().data?.authentication?.account?.name ?? t('preferences.localEditor')
   const trigger = useRef<HTMLButtonElement>(null)
   const pending = useRef<'shortcuts' | 'query' | 'layout' | undefined>(undefined)
@@ -1105,7 +1129,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
       </div>
       <DropdownMenu.Separator />
       <DropdownMenu.Item asChild><Link to={dashboardRoutes.model} params={{ model: 'account' }}><Icon icon={dashboardIcons.navigation.account} />{t('account.title')}</Link></DropdownMenu.Item>
-      <DropdownMenu.Item onSelect={() => { void client.signOut().catch(() => undefined).then(() => queryClient.invalidateQueries({ queryKey: bootstrapKey })) }}><Icon icon={dashboardIcons.action.logout} />{t('auth.signOut')}</DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={() => { void client.signOut().catch(() => undefined).then(() => window.dispatchEvent(new Event('aonida-auth-required'))) }}><Icon icon={dashboardIcons.action.logout} />{t('auth.signOut')}</DropdownMenu.Item>
       <DropdownMenu.Separator />
       {openLayout && <DropdownMenu.Item onSelect={() => { pending.current = 'layout' }}>
         <Icon icon={dashboardIcons.control.sidebar} />

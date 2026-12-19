@@ -1,44 +1,10 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createCacheCoordinator, type CacheProvider } from 'aonida/database'
 import type { CompiledSchema } from 'aonida/models/schema'
-import type { JsonValue } from 'aonida/models'
-import { OperationError } from 'aonida/errors'
-import { contentFieldUsage, type ContentDatabase } from './database.js'
+import { contentFieldUsage } from './database.js'
 import type { ContentPlannedQuery, ContentQueryPlan } from './types.js'
 import { cursorContext } from './cursor.js'
 
-export interface ContentCacheStore {
-  get(key: string, maxBytes: number): Promise<string | undefined>
-  set(key: string, value: string, ttlMs: number): Promise<void>
-  close(): void | Promise<void>
-  usage?(): { entries: number; bytes: number; evictions: number }
-}
-export interface ContentCacheOptions {
-  readonly ttlMs?: number
-  readonly maxEntryBytes?: number
-  readonly timeoutMs?: number
-}
-export interface ContentCacheProvider extends ContentCacheOptions {
-  readonly open: () => ContentCacheStore
-  /** Shared only by replicas in the same deployment. Otherwise each App gets a private key. */
-  readonly identity?: () => { namespace: string; secret: string }
-}
-
-export function limit(value: number | undefined, fallback: number, max: number) {
-  if (value === undefined) return fallback
-  if (!Number.isSafeInteger(value) || value < 1 || value > max)
-    throw new OperationError('INVALID_CONFIG', 'Cache limits must be positive integers within the documented bounds.')
-  return value
-}
-export function cacheSettings(provider: ContentCacheProvider) {
-  if (typeof provider?.open !== 'function' || (provider.identity !== undefined && typeof provider.identity !== 'function'))
-    throw new OperationError('INVALID_CONFIG', 'Configure providers.cache with a Content cache provider.')
-  const identity = provider.identity?.()
-  if (identity && (typeof identity.namespace !== 'string' || !/^[\w.-]{1,100}$/.test(identity.namespace) ||
-      typeof identity.secret !== 'string' || Buffer.byteLength(identity.secret) < 32))
-    throw new OperationError('INVALID_CONFIG', 'Shared cache requires a deployment namespace and an independent secret of at least 32 bytes.')
-  return { ttl: limit(provider.ttlMs, 900000, 86400000), bytes: limit(provider.maxEntryBytes, 262144, 1048576),
-    timeout: limit(provider.timeoutMs, 50, 500), identity }
-}
+export type { CacheProvider as ContentCacheProvider, CacheOptions as ContentCacheOptions, CacheStore as ContentCacheStore } from 'aonida/database'
 
 const scalar = new Set(['text','textarea','number','boolean','date','datetime','select','slug','email','relationship'])
 export function readDependencies(query: ContentPlannedQuery, schema: CompiledSchema) {
@@ -62,145 +28,11 @@ export function readDependencies(query: ContentPlannedQuery, schema: CompiledSch
 
 export type ContentCacheStats = ReturnType<ReturnType<typeof createContentCache>['stats']>
 
-export function createContentCache(provider: ContentCacheProvider, schema: CompiledSchema) {
-  const { ttl, bytes, timeout, identity } = cacheSettings(provider)
-  const secret = identity?.secret ?? randomBytes(32)
-  const sign = (key: string, value: string) => createHmac('sha256', secret).update(key).update(':').update(value).digest('base64url')
-  const counters = { hits: 0, misses: 0, bypasses: 0, coalesced: 0, invalidations: 0, providerErrors: 0,
-    corrupt: 0, oversized: 0, versionBypasses: 0, validations: 0, validationMs: 0, lookupMs: 0, populationMs: 0, fills: 0 }
-  const flights = new Map<string, Promise<string | undefined>>()
-  const observed = new Map<string, string>()
-  let store: ContentCacheStore | undefined
-  let pending = 0
-  let closed = false
-  let retryAfter = 0
-  // Bound unresolved work even for a provider that ignores its own timeouts.
-  async function attempt<T>(work: () => Promise<T>, budget: number): Promise<T | undefined> {
-    if (pending >= 8 || budget <= 0) return
-    pending++
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      return await Promise.race([Promise.resolve().then(work).finally(() => { pending-- }),
-        new Promise<never>((_, reject) => { timer = setTimeout(reject, budget) })])
-    } catch { return }
-    finally { clearTimeout(timer) }
-  }
-  async function access<T>(work: (s: ContentCacheStore) => Promise<T>, deadline: number) {
-    if (closed || retryAfter > Date.now()) return
-    const result = await attempt(async () => ({ value: await work(store ??= provider.open()) }),
-      Math.min(timeout, deadline - Date.now()))
-    if (!result) {
-      counters.providerErrors++
-      retryAfter = Date.now() + 1000
-    }
-    return result
-  }
-  async function version(database: ContentDatabase, ids: string[], deadline: number) {
-    const start = performance.now()
-    const value = await attempt(() => database.version!(ids), Math.min(250, deadline - Date.now()))
-    counters.validations++
-    counters.validationMs += performance.now() - start
-    if (!value) counters.versionBypasses++
-    else {
-      const group = JSON.stringify(ids)
-      const fingerprint = cursorContext(value)
-      const previous = observed.get(group)
-      if (previous && previous !== fingerprint) counters.invalidations++
-      if (observed.size >= 128 && !previous) observed.delete(observed.keys().next().value!)
-      observed.set(group, fingerprint)
-    }
-    return value
-  }
-  return {
-    stats() {
-      const stats = { ...counters, pending }
-      try {
-        const usage = store?.usage?.()
-        if (usage && [usage.entries, usage.bytes, usage.evictions].every(n => Number.isSafeInteger(n) && n >= 0)) {
-          return { ...stats, entries: usage.entries, bytes: usage.bytes, evictions: usage.evictions }
-        }
-      } catch { counters.providerErrors++ }
-      return stats
-    },
-    async close() {
-      closed = true
-      flights.clear()
-      observed.clear()
-      if (store) {
-        let timer: ReturnType<typeof setTimeout> | undefined
-        try {
-          await Promise.race([store.close(), new Promise<never>((_, reject) => { timer = setTimeout(reject, timeout) })])
-        } catch { counters.providerErrors++ }
-        finally { clearTimeout(timer) }
-      }
-    },
-    async read(plan: ContentQueryPlan, anonymous: boolean, database: ContentDatabase, deadline: number,
-      check: () => void, load: () => Promise<JsonValue>, signal?: AbortSignal): Promise<JsonValue> {
-      const bypass = () => { counters.bypasses++; check(); return load() }
-      if (!anonymous || !database.version || closed || retryAfter > Date.now()) return bypass()
-      const ids = plan.composite ? undefined : readDependencies(plan.queries[0]!, schema)
-      if (!ids || ids.length > 32) return bypass()
-      const before = await version(database, ids, deadline)
-      check()
-      if (!before) return bypass()
-      const key = 'aonida:content:v1:' + sign(identity?.namespace ?? '', cursorContext([ids, before, plan]))
-      const flight = flights.get(key)
-      if (flight) {
-        counters.coalesced++
-        let wake!: () => void
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const interrupted = new Promise<undefined>(resolve => {
-          wake = () => resolve(undefined)
-          timer = setTimeout(wake, Math.max(0, deadline - Date.now()))
-          signal?.addEventListener('abort', wake, { once: true })
-        })
-        const shared = await Promise.race([flight, interrupted]).finally(() => {
-          clearTimeout(timer)
-          signal?.removeEventListener('abort', wake)
-        })
-        check()
-        return shared === undefined ? bypass() : JSON.parse(shared)
-      }
-      let finish!: (value?: string) => void
-      flights.set(key, new Promise(resolve => { finish = resolve }))
-      try {
-        const start = performance.now()
-        const entry = await access(s => s.get(key, bytes), deadline)
-        counters.lookupMs += performance.now() - start
-        check()
-        if (!entry) return bypass()
-        if (entry.value !== undefined) {
-          const raw = entry.value
-          if (typeof raw === 'string' && Buffer.byteLength(raw) <= bytes && /^[A-Za-z0-9_-]{43}/.test(raw) &&
-              timingSafeEqual(Buffer.from(raw.slice(0,43)), Buffer.from(sign(key, raw.slice(43))))) {
-            try {
-              const [expires, data] = JSON.parse(raw.slice(43))
-              if (expires > Date.now()) {
-                counters.hits++
-                finish(JSON.stringify(data))
-                return data
-              }
-            } catch { counters.corrupt++ }
-          } else counters.corrupt++
-        }
-        counters.misses++
-        const data = await load()
-        if (data === null || closed) return data
-        const begin = performance.now()
-        try {
-          const duration = Math.max(1, Math.floor(ttl * (1 - Math.random() * 0.1)))
-          const raw = JSON.stringify([Date.now() + duration, data])
-          if (Buffer.byteLength(raw) + 43 > bytes) counters.oversized++
-          else if (await version(database, ids, deadline) === before) {
-            check()
-            finish(JSON.stringify(data))
-            if (await access(s => s.set(key, sign(key, raw) + raw, duration), deadline)) counters.fills++
-          }
-        } catch { counters.providerErrors++ }
-        finally { counters.populationMs += performance.now() - begin }
-        check()
-        return data
-      } finally { finish(); flights.delete(key) }
-    },
-  }
+export function createContentCache(provider: CacheProvider, schema: CompiledSchema): ReturnType<typeof createCacheCoordinator<ContentQueryPlan>> {
+  return createCacheCoordinator<ContentQueryPlan>(provider, {
+    namespace: 'content',
+    representation: 'content-json-3',
+    dependencies: plan => plan.composite ? undefined : readDependencies(plan.queries[0]!, schema),
+    identity: cursorContext,
+  })
 }

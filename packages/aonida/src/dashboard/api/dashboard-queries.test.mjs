@@ -2,6 +2,8 @@ import { expect, test, vi } from 'vite-plus/test'
 import {
   bootstrapKey,
   createDashboardQueryClient,
+  dashboardAccessScope,
+  retireDashboardQueries,
   documentOptions,
   editorialFeedKey,
   prefetchDocument,
@@ -158,4 +160,27 @@ test('media usage, asset changes and workspace search invalidate only dependent 
   refreshMediaQueries(queryClient, true)
   expect(stale()).toEqual([true, true, true, true, false])
   queryClient.clear()
+})
+
+test('identity and permission changes retire pending reads and isolate a new workspace', async () => {
+  const identity = { workspaceIdentity: 'a', permissions: ['write', 'read'] }
+  const scope = dashboardAccessScope(identity)
+  expect(dashboardAccessScope({ ...identity, permissions: ['read', 'write'] })).toBe(scope)
+  expect(dashboardAccessScope({ ...identity, permissions: ['read'] })).not.toBe(scope)
+  expect(dashboardAccessScope({ ...identity, workspaceIdentity: 'b' })).not.toBe(scope)
+  expect(dashboardAccessScope({ ...identity, sessionRow: 'next' })).not.toBe(scope)
+  const old = createDashboardQueryClient()
+  const fresh = createDashboardQueryClient()
+  const deferred = Promise.withResolvers()
+  let signal
+  const getDocument = vi.fn((_model, _id, _locale, abort) => { signal = abort; return deferred.promise })
+  const options = documentOptions({ getDocument }, 'article', '1', 'pl', 'draft', false)
+  const pending = Promise.allSettled([old.fetchQuery(options), old.fetchQuery(options)])
+  expect(getDocument).toHaveBeenCalledTimes(1)
+  retireDashboardQueries(old)
+  expect(signal.aborted).toBe(true)
+  deferred.resolve({ title: 'private' })
+  await pending
+  expect(old.getQueryData(options.queryKey)).toBeUndefined()
+  expect(fresh.getQueryData(options.queryKey)).toBeUndefined()
 })

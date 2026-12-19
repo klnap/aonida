@@ -1,16 +1,16 @@
 import { OperationError } from '../../errors.js'
-import { cacheSettings, type ContentCacheOptions, type ContentCacheProvider } from '../../../../modules/content/public/cache.js'
+import { cacheSettings, type CacheOptions, type CacheProvider } from './coordinator.js'
 
 /** One lazy, disposable connection per application. The cache controller bounds retries. */
-export function redisCache(options: ContentCacheOptions & {
+export function redisCache(options: CacheOptions & {
   url: string; namespace: string; secret: string
-}): ContentCacheProvider {
+}): CacheProvider {
   const { url, namespace, secret, ...limits } = options
   const endpoint = typeof url === 'string' && URL.canParse(url) ? new URL(url) : undefined
   if (!endpoint || !['redis:', 'rediss:'].includes(endpoint.protocol) || !endpoint.hostname ||
     endpoint.search || endpoint.hash || !/^\/?\d*$/.test(endpoint.pathname))
     throw new OperationError('INVALID_CONFIG', 'Supply a Redis or TLS Redis cache URL with an optional database number.')
-  const provider: ContentCacheProvider = {
+  const provider: CacheProvider = {
     ...limits, identity: () => ({ namespace, secret }),
     open() {
       type Client = import('ioredis').Redis
@@ -50,6 +50,18 @@ export function redisCache(options: ContentCacheOptions & {
           return await execute(c => c.getrange(key, 0, maxBytes)) || undefined
         },
         async set(key, value, ttl) { await execute(c => c.set(key, value, 'PX', ttl)) },
+        async replace(key, expected, value, ttl) {
+          // Compare exact bytes inside the server. Avoid fetching an oversized forged value.
+          const script = `
+            if ARGV[1] == 'missing' then
+              if redis.call('EXISTS', KEYS[1]) ~= 0 then return 0 end
+            elseif redis.call('STRLEN', KEYS[1]) ~= string.len(ARGV[2])
+                or redis.call('GET', KEYS[1]) ~= ARGV[2] then return 0 end
+            redis.call('SET', KEYS[1], ARGV[3], 'PX', ARGV[4])
+            return 1`
+          return await execute(c => c.eval(script, 1, key, expected === undefined ? 'missing' : 'present',
+            expected ?? '', value, ttl)) === 1
+        },
         close() { closed = true; client?.disconnect() },
       }
     },

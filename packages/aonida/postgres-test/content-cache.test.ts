@@ -1,3 +1,5 @@
+import { bindContentCredential } from '../../modules/content/public/credential-access.js'
+import { postgresCache, preparePostgresCache } from '../src/providers/cache/postgres.js'
 import { expect, test, vi } from 'vite-plus/test'
 import { redisCache } from '../src/providers/cache/redis.js'
 import { memoryCache } from '../src/providers/cache/memory.js'
@@ -166,7 +168,7 @@ test.skipIf(!process.env.AONIDA_CACHE_REDIS_URL)('shared stores survive applicat
           expect((await peer.diagnostics()).cache!.hits).toBe(1)
         } finally { await peer.close() }
       }
-      expect(key).toMatch(/^aonida:content:v1:[\w-]{43}$/)
+      expect(key).toMatch(/^aonida:content:v2:[0-9a-f-]{36}:[\w-]{43}$/)
       const signed = await control.get(key, 1024)
       expect(signed).toContain('Initial')
       await control.set(key, signed!.replace('Initial', 'Forged'), 30000)
@@ -415,6 +417,55 @@ test('ID batches separate locales, publication, nested selections and preview gr
       expect(await read()).toMatchObject({ a: { author: { name: 'Bob' } }, b: { title: 'Working', author: { name: 'Bob' } } })
       await app.api.unpublish({ ...key, id: a.id, expectedVersion: 2 })
       expect(await read()).toMatchObject({ a: null })
+    } finally { await app.close() }
+  })
+}, 30000)
+
+test('PostgreSQL payload storage has bounded slots, expiry and atomic cross-pool replacement', async () => {
+  await withDatabase(async (url, sql) => {
+    await preparePostgresCache(url)
+    const provider = postgresCache({ url, namespace: 'test', secret: crypto.randomUUID(), maxEntries: 1, timeoutMs: 500 })
+    const a = provider.open()
+    const b = provider.open()
+    try {
+      expect(await a.replace!('one', undefined, 'initial', 60000)).toBe(true)
+      expect(await b.get('one', 2)).toBeUndefined()
+      expect(await b.get('two', 100)).toBeUndefined()
+      expect(await b.replace!('two', undefined, 'other', 60000)).toBe(false)
+      const outcomes = await Promise.all([a.replace!('one', 'initial', 'a', 60000), b.replace!('one', 'initial', 'b', 60000)])
+      expect(outcomes.filter(Boolean)).toHaveLength(1)
+      expect(await b.get('one', 100)).toBe(outcomes[0] ? 'a' : 'b')
+      await sql`UPDATE aonida_cache.results SET expires = now()`
+      expect(await a.get('one', 100)).toBeUndefined()
+      expect(await b.replace!('two', undefined, 'other', 60000)).toBe(true)
+      expect(await sql`SELECT slot FROM aonida_cache.results`).toHaveLength(1)
+    } finally { await Promise.all([a.close(), b.close()]) }
+  })
+})
+
+test('fresh publishable grants isolate principals, field changes and revocation before reuse', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const app = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache({ timeoutMs: 500 }) } })
+    try {
+      await app.api.create({ model: 'authors', data: { name: 'Author' } })
+      const query = { model: 'authors', select: { name: true } }
+      const read = (id: string, read = true, sort = false) => bindContentCredential(app.content, schema, {
+        type: 'machine', id, name: 'reader', kind: 'publishable',
+        access: { permissions: ['content:read'], models: ['authors'], locales: '*', content: [
+          { model: 'authors', operations: ['find'], locales: '*', fields: [{ path: 'name', read, sort, filter: false, search: false }] },
+        ] },
+      }, false, false).query(query)
+      const initial = await read('key:a')
+      expect(await read('key:a')).toEqual(initial)
+      expect(await read('key:b')).toEqual(initial)
+      expect(await read('key:a', true, true)).toEqual(initial)
+      await expect(read('key:a', false)).rejects.toBeDefined()
+      expect(await app.content.query(query)).toEqual(initial)
+      expect((await app.diagnostics()).cache).toMatchObject({ fills: 4, hits: 1, entries: 4 })
     } finally { await app.close() }
   })
 }, 30000)

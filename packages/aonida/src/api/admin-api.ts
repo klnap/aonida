@@ -1,3 +1,4 @@
+import { documentValidator, matchesRevision } from './document-validator.js'
 import {
   createManagementPolicy,
   isRoleQueryablePath, permissionSegment, actorFieldPermissions, projectRoleWorkspace, projectRoleDocument,
@@ -470,6 +471,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const status = await authentication.status()
     let actor: HumanActor | undefined = resolved.status === 'ok' ? resolved.actor : undefined
     let setCookies: readonly string[] = resolved.status === 'ok' ? resolved.setCookies : []
+    let sessionRow = actor && authentication.sessionId?.(actor)
     let roleModels: readonly DashboardModel[] | undefined
     if (!actor && authentication.sessionIdentity) {
       const identity = await authentication.sessionIdentity(context.req.raw)
@@ -482,6 +484,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           // A valid active account remains signed in even when its current grants expose no supported content model.
           // The authenticated shell still provides account and allowed module workflows; model navigation stays empty.
           actor = roleActor
+          sessionRow = identity.sessionId
           setCookies = identity.setCookies
         }
       }
@@ -506,6 +509,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const schema = projectSchema(runtime.schema, project)
     return context.json({ ...schema, ...(administrator ? {} : { models: roleModels ?? [] }), project, projectInitialized: project.initialized,
       authentication: authenticationState, administrator, dashboardI18n,
+      ...(sessionRow ? { sessionRow } : {}),
+      accessScope: createHash('sha256').update(JSON.stringify([actor.id, administrator,
+        [...actor.permissions].sort(), [...(actor.roles ?? [])].sort()])).digest('base64url'),
       permissions: administrator ? runtime.permissions.all().map(permission => permission.id) : actor.permissions,
       ...(administrator ? { dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed),
         serverMediaProcessing: Boolean(runtime.config.media?.serverProcessor),
@@ -1794,6 +1800,24 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
+  async function managementDocument(model: DashboardModel, id: string, locale: string | undefined, stage: 'draft' | 'published') {
+    const document = await runtime.api.findById({ model: model.id, id: id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
+    if (!document) return
+    const readActor = currentActor()
+    const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
+    const fieldPermissions = actorFieldPermissions(readActor, model.id, compiledModel, runtime.schema.models)
+    const roleReadFields = fieldPermissions
+      ? roleReadableFields(model.id, compiledModel.fields, fieldPermissions)
+      : undefined
+    const capabilities = await recordCapabilities(model.id, document.id, locale, stage)
+    const projected = roleReadFields
+      ? projectRoleDocument(model.id, document, compiledModel.fields.filter(field => roleReadFields.includes(field.name)), fieldPermissions!) as typeof document
+      : document
+    const response: ManagementDocumentResponse = { contractVersion: 1, document: { ...projected, recordCapabilities: capabilities } as typeof document }
+    const tag = stage === 'draft' ? documentValidator(model.id, id, locale, document.version, response) : undefined
+    return { response, tag, version: document.version }
+  }
+
   app.get('/api/admin/management/v1/models/:model/documents/:id', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
@@ -1801,20 +1825,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const params = requireSearch(context.req.url, ['locale', 'stage'])
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
-      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage, context: dashboardContext })
-      if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
-      const readActor = currentActor()
-      const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
-      const fieldPermissions = actorFieldPermissions(readActor, model.id, compiledModel, runtime.schema.models)
-      const roleReadFields = fieldPermissions
-        ? roleReadableFields(model.id, compiledModel.fields, fieldPermissions)
-        : undefined
-      const capabilities = await recordCapabilities(model.id, document.id, locale, stage)
-      const projected = roleReadFields
-        ? projectRoleDocument(model.id, document, compiledModel.fields.filter(field => roleReadFields.includes(field.name)), fieldPermissions!) as typeof document
-        : document
-      const response: ManagementDocumentResponse = { contractVersion: 1, document: { ...projected, recordCapabilities: capabilities } as typeof document }
-      return context.json(response)
+      const current = await managementDocument(model, context.req.param('id'), locale, stage)
+      if (!current) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
+      if (current.tag) context.header('ETag', current.tag)
+      return context.json(current.response)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2063,6 +2077,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
 
   app.patch('/api/admin/management/v1/models/:model/documents/:id', async context => {
     context.header('Cache-Control', 'no-store')
+    const condition = context.req.raw.headers.get('if-match')
     try {
       const model = requireModel(models, context.req.param('model'))
       if (model.upload) throw new OperationError('INVALID_OPERATION', 'Use the media metadata operation with an expected timestamp.')
@@ -2071,13 +2086,25 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (scope !== undefined && scope !== 'shared' && scope !== 'localized') throw new OperationError('INVALID_OPERATION', 'scope must be "shared" or "localized".')
       if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
       const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
-      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      let revision = body.expectedVersion
+      if (condition !== null) {
+        const current = await managementDocument(model, context.req.param('id'), locale, 'draft')
+        if (!current || !matchesRevision(condition, current.tag) || (revision !== undefined && revision !== current.version))
+          return errorResponse(context, 412, 'CONCURRENCY_CONFLICT', 'Reload the document before editing.')
+        // The Local API compares again under the transaction's document lock.
+        revision = current.version
+      }
+      const expectedVersion = requiredVersion(revision, model.publishing)
       const input: ManagementDocumentUpdateInput = { ...(locale ? { locale } : {}), ...(scope ? { scope } : {}),
         data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion === undefined ? {} : { expectedVersion }) }
       const document = await runtime.api.update({ model: model.id, id: context.req.param('id'), ...input, context: dashboardContext })
       const response: ManagementDocumentMutationResponse = { contractVersion: 1, result: managementMutationResult(model.id, document) }
       return context.json(response)
-    } catch (error) { return handleError(context, error) }
+    } catch (error) {
+      if (condition !== null && error instanceof OperationError && error.code === 'CONCURRENCY_CONFLICT')
+        return errorResponse(context, 412, error.code, 'Reload the document before editing.')
+      return handleError(context, error)
+    }
   })
 
   app.post('/api/admin/management/v1/models/:model/documents/:id/publish-all', async context => {

@@ -91,9 +91,13 @@ export interface ContentDraftGrant {
   }[]
 }
 export interface ContentExecutionContext {
+  /** Server transport only. Emitted for validated anonymous published representations. */
+  readonly onRepresentation?: (identity: string) => void
   readonly signal?: AbortSignal
   /** Supplied only by trusted server integration after authenticating the preview grant. */
   readonly draftGrant?: ContentDraftGrant
+  /** Only supplied by the server after resolving a publishable credential for this request. */
+  readonly publishableIdentity?: string
   /** Verified publishable-key grants. They can narrow explicitly public content only. */
   readonly publishableGrants?: readonly import("../../auth/authorization.js").PublishableModelGrant[]
   /** Credential-wide model and locale ceilings, intersected with each model grant. */

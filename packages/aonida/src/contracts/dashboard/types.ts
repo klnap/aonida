@@ -286,6 +286,9 @@ export interface DashboardBootstrap {
   readonly uploadTransport?: { readonly id: string }
   readonly queryPlayground?: boolean
   readonly queryPlaygroundScope?: string
+  /** Non-secret session row identity, never the authentication token. */
+  readonly sessionRow?: string
+  readonly accessScope?: string
   readonly workspaceIdentity?: string
   readonly dashboardModules?: readonly string[]
   readonly jobs?: readonly { readonly name: string; readonly adminInput: boolean }[]

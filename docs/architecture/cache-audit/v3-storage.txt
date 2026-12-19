@@ -1,0 +1,36 @@
+import {appendFileSync} from 'node:fs'
+import {Redis} from 'ioredis'
+test('bounded repeated invalidation and expiry',async()=>{
+  await withDatabase(async(url,sql)=>{
+    await install(url)
+    const plan=await diffSchema({url,schema:physical})
+    await sql.begin(async tx=>{for(const s of plan)await tx.unsafe(s)})
+    await provisionCache(url,schema)
+    await sql`INSERT INTO authors(id,name) VALUES ('a1','Origin')`
+    for(const mode of ['memory','redis','valkey']){
+      const remote=mode==='valkey'?process.env.B_VALKEY:process.env.AONIDA_CACHE_REDIS_URL
+      const monitor=mode==='memory'?undefined:new Redis(remote!)
+      const options={ttlMs:10000,timeoutMs:500}
+      const provider=mode==='memory'?memoryCache(options):redisCache({...options,url:remote!,namespace:crypto.randomUUID(),secret:crypto.randomUUID()})
+      const seen=new Set<string>()
+      const app=await createAppServices({models,database:postgres({url}),providers:{cache:{...provider,open(){
+        const store=provider.open()
+        return {...store,async get(key,n){seen.add(key);return store.get(key,n)}}
+      }}}})
+      try{
+        const read=()=>app.content.query({model:'authors',select:{name:true}})
+        const start=performance.now()
+        for(let i=0;i<32;i++){
+          await sql`UPDATE authors SET name=${'N'+i}`
+          expect(await read()).toMatchObject({items:[{name:'N'+i}]})
+          expect(await read()).toMatchObject({items:[{name:'N'+i}]})
+        }
+        const stats=(await app.diagnostics()).cache!
+        expect(stats).toMatchObject({hits:32,fills:32})
+        const bytes=monitor?(await Promise.all([...seen].map(k=>monitor.memory('USAGE',k)))).reduce((a,b)=>a+Number(b),0):stats.bytes
+        appendFileSync(process.env.D+'/storage.jsonl',JSON.stringify({mode,keys:seen.size,bytes,stats,ms:performance.now()-start})+'\n')
+        expect(seen.size).toBe(Number(process.env.V3_KEYS))
+      }finally{monitor?.disconnect();await app.close()}
+    }
+  })
+},60000)

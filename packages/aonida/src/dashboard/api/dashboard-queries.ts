@@ -34,8 +34,18 @@ export function useDashboardClient() { return useContext(DashboardClientContext)
 
 export function createDashboardQueryClient() {
   return new QueryClient({ defaultOptions: { queries: {
-    retry: (count, error) => count < 1 && (!(error instanceof Error) || !('status' in error) || ![400, 404].includes(Number(error.status))),
+    retry: (count, error) => count < 1 && (!(error instanceof Error) || !('status' in error) || ![400, 401, 403, 404, 409, 412, 422].includes(Number(error.status))),
   } } })
+}
+
+export function dashboardAccessScope(data: DashboardBootstrap) {
+  return JSON.stringify([data.sessionRow, data.accessScope, data.workspaceIdentity, data.administrator,
+    [...(data.permissions ?? [])].sort(), data.dashboardModules])
+}
+
+export function retireDashboardQueries(client: QueryClient) {
+  // Clear synchronously. A late mutation callback can only reach the retired client.
+  client.clear()
 }
 
 export const bootstrapKey = ['dashboard', 'bootstrap'] as const

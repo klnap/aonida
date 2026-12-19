@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Stages 15.4.3–15.4.7 · Cache implementation
+
+[Current configuration and recovery](aonida/caching.md). PostgreSQL epoch and transactional counters, contention avoidance, conditional Content reads and Management edits, core admission and atomic Memory, Redis, Valkey and PostgreSQL storage. Verified publishable credentials partition eligible public results. Dashboard session and permission changes retire the query client. Existing list/detail prefetch, cancellation, targeted invalidation and request-scoped batching remain in place.
+
+Focused checks cover the original L1 collision, restore, late fills, replacement, credential partitions, validators and Dashboard cancellation. Comprehensive performance, recovery, mutation and security qualification remains in 15.4.8, including outstanding M2T and G1–G4 measurements. Framework-wide coverage remains in 15.8.
+
 ## Stage 15.4.2 · Request memoization and batch loading
 
 [Scoped PostgreSQL reads and compatible composite batches](architecture/cache-audit/m2.md). Implemented within existing read snapshots. C17 and C18 remain partial overall. Frozen performance exceptions and L1 remain open.
