@@ -230,9 +230,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (definition.publishing && !definition.lifecycle.revisions) {
       if (operation === 'unpublish') base = snapshot
       else if (status === 'draft' && operation !== 'create' && operation !== 'createLocale') {
-        const current = locale
-          ? await connection.getDocumentWithLocale({ model, id: documentId, locale, stage: 'published' })
-          : await connection.getDocument({ model, id: documentId, stage: 'published' }).then(document => document && { document })
+        const current = await (locale
+          ? connection.getDocumentWithLocale({ model, id: documentId, locale, stage: 'published' })
+          : connection.getDocument({ model, id: documentId, stage: 'published' }).then(document => document && { document }))
         if (current) base = contentData(definition, composeDocument(definition, current))
       }
     }

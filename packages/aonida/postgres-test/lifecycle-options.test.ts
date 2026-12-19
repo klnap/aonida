@@ -144,3 +144,35 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
     })
   }, 60000)
 }
+
+test('unlocalized drafts retain their publication base without accumulating history', async () => {
+  await withDatabase(async (url, sql) => {
+    const model = 'brief'
+    const models = [{ id: model, localization: 'none' as const, lifecycle: { drafts: true, revisions: false },
+      fields: [{ name: 'title', type: 'text' as const }] }]
+    await migrate({ url, folder: playgroundMigrations })
+    const schema = compilePostgresSchema(compileAppSchema({ models }))
+    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+    try { await orm.schema.create() } finally { await orm.close() }
+    const app = await createAppServices({ models, database: postgres({ url }) })
+    try {
+      const { api } = app
+      const { id } = await api.create({ model, data: { title: 'Initial' } })
+      const key = { model, id }
+      const snapshots = async () => [...await sql`SELECT snapshot, base_snapshot FROM brief_revisions WHERE document_id = ${id}`]
+      await api.update({ ...key, expectedVersion: 1, data: { title: 'Ready' } })
+      expect(await snapshots()).toEqual([{ snapshot: { title: 'Ready' }, base_snapshot: null }])
+      await api.publish({ ...key, expectedVersion: 2 })
+      expect(await snapshots()).toEqual([])
+      await api.update({ ...key, expectedVersion: 3, data: { title: 'Pending' } })
+      expect(await snapshots()).toEqual([{ snapshot: { title: 'Pending' }, base_snapshot: { title: 'Ready' } }])
+      expect(await api.findById({ ...key, stage: 'published' })).toMatchObject({ title: 'Ready' })
+      await api.discardDraft({ ...key, expectedVersion: 4 })
+      expect(await api.findById(key)).toMatchObject({ title: 'Ready' })
+      expect(await api.unpublish({ ...key, expectedVersion: 5 })).toBe(true)
+      expect(await api.findById({ ...key, stage: 'published' })).toBeNull()
+      expect(await api.findById(key)).toMatchObject({ title: 'Ready' })
+      expect(await snapshots()).toEqual([{ snapshot: { title: 'Ready' }, base_snapshot: { title: 'Ready' } }])
+    } finally { await app.close() }
+  })
+}, 60000)
