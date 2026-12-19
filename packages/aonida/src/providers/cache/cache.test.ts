@@ -106,3 +106,44 @@ test('unreachable Redis stays optional, with bounded fallbacks and no endpoint i
     expect(JSON.stringify(cache.stats())).not.toContain('127.0.0.1')
   } finally { await cache.close() }
 })
+
+test('canonical plans reuse defaults but separate projections, pages, grants and dynamic policies', async () => {
+  const cache = createContentCache(memoryCache(), schema)
+  const db = { async read(): Promise<never> { throw Error('unexpected') }, async version() { return 'generation' } }
+  let loads = 0
+  const load = async () => ++loads
+  const read = (input: object, anonymous = true) => cache.read(
+    createContentQueryPlan(schema, { model: 'notes', ...input }), anonymous, db, Date.now() + 1000, () => {}, load)
+  try {
+    expect(await read({})).toBe(1)
+    expect(await read({ pagination: { mode: 'page', limit: 20, page: 1, includeTotal: false } })).toBe(1)
+    expect(await read({ pagination: { mode: 'page', page: 2, limit: 20 } })).toBe(2)
+    expect(await read({ select: { title: true } })).toBe(3)
+    expect(await read({}, false)).toBe(4)
+    expect(await read({})).toBe(1)
+    const restricted = { ...schema, models: schema.models.map(model => ({ ...model, access: { read: () => false } })) }
+    const privateCache = createContentCache({ open() { throw Error('unexpected provider access') } }, restricted)
+    try {
+      expect(await privateCache.read(plan, true, db, Date.now() + 1000, () => {}, load)).toBe(5)
+      expect(privateCache.stats()).toMatchObject({ validations: 0, bypasses: 1, providerErrors: 0 })
+    } finally { await privateCache.close() }
+  } finally { await cache.close() }
+})
+
+test('lost version evidence bypasses a warm entry and does not cache a fallback', async () => {
+  const cache = createContentCache(memoryCache(), schema)
+  let available = true
+  const db = { async read(): Promise<never> { throw Error('unexpected') }, async version() {
+    if (!available) throw Error('unavailable')
+    return 'same'
+  } }
+  const read = (value: number) => cache.read(plan, true, db, Date.now() + 1000, () => {}, async () => value)
+  try {
+    expect(await read(0)).toBe(0)
+    available = false
+    expect(await read(2)).toBe(2)
+    available = true
+    expect(await read(3)).toBe(0)
+    expect(cache.stats()).toMatchObject({ hits: 1, fills: 1, versionBypasses: 1 })
+  } finally { await cache.close() }
+})
