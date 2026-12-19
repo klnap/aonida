@@ -251,3 +251,24 @@ test(
     }),
   60000,
 )
+
+test('Dashboard editors share fenced leases across sessions and release after a save', async () => {
+  const { FieldEditing } = await import('../src/dashboard/models/components/field-editing.js')
+  await scenario(async ({ dashboard }) => {
+    const a = await dashboard(), b = await dashboard()
+    const { id, version } = await create(a)
+    const first = new FieldEditing(a, model, id, locale)
+    const second = new FieldEditing(b, model, id, locale)
+    try {
+      const edit = await first.proof([['name']])
+      await expect(second.proof([['name']])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      const saved = await a.updateDocument(model, id, { locale, expectedVersion: version,
+        scope: 'localized', data: { name: 'Updated' }, edit })
+      expect(saved.document.name).toBe('Updated')
+      await first.close()
+      const next = new FieldEditing(b, model, id, locale)
+      try { expect((await next.proof([['name']])).fences).not.toEqual(edit.fences) }
+      finally { await next.close() }
+    } finally { await first.close(); await second.close() }
+  })
+}, 30000)

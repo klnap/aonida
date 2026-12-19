@@ -1,3 +1,4 @@
+import { FieldEditing, patchPaths } from './field-editing.js'
 import { autosaveInterval as intervalFor, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
 import { useModelContributions } from '../../extensions/model-contributions.js'
@@ -557,6 +558,34 @@ export function DocumentEditor(props: {
   const timer = useRef<number | undefined>(undefined)
   const mounted = useRef(true)
 
+  const editing = useRef(new Map<string, FieldEditing>())
+  const [participants, setParticipants] = useState<readonly { id: string; name: string }[]>([])
+  const releaseEditing = useCallback(async () => {
+    const active = [...editing.current.values()]
+    editing.current.clear()
+    if (active.length && mounted.current) setParticipants([])
+    await Promise.all(active.map(item => item.close()))
+  }, [])
+  useEffect(() => () => { void releaseEditing() }, [releaseEditing, props.document.id, props.resetKey])
+  const leaseFailure = useCallback((error: unknown) => {
+    if (!mounted.current || activeSave.current) return
+    conflictDetected.current = true
+    setState('conflict')
+    setMessage({ kind: 'error', error })
+  }, [])
+  const editProof = useCallback((patch: EditorData, locale?: string) => {
+    const current = propsRef.current
+    if (current.model.upload) return undefined
+    const paths = patchPaths(current.model.fields, patch)
+    if (!paths.length) return undefined
+    let editor = editing.current.get(locale ?? '')
+    if (!editor) {
+      editor = new FieldEditing(current.client, current.model.id, current.document.id, locale, setParticipants, leaseFailure)
+      editing.current.set(locale ?? '', editor)
+    }
+    return editor.proof(paths)
+  }, [leaseFailure])
+
   const loadRevisionSource = (stage: 'draft' | 'published', signal?: AbortSignal) => {
     const { client, model, document, locale, workspace } = propsRef.current
     const request = model.singleton
@@ -651,6 +680,7 @@ export function DocumentEditor(props: {
   const save = useCallback(async (data: EditorData, autosave = false): Promise<DashboardDocument> => {
     if (propsRef.current.readOnly || propsRef.current.canEdit === false) throw new DashboardMessageError('errors.methodUnavailable')
     if (conflictDetected.current) throw new DashboardMessageError('editor.document.conflictBeforeSave')
+    if (!Number.isSafeInteger(latestDocument.current.version)) throw new DashboardMessageError('editor.document.scopeReloadFailed')
     if (hasUnparsedField(form.formState.errors)) {
       const error = new DashboardMessageError('editor.document.fixFieldsBeforeSave')
       setState('failed')
@@ -706,16 +736,18 @@ export function DocumentEditor(props: {
               continue
             }
             const data = persistedStructureData(currentProps.model.fields, patch)
-            const expected = latestDocument.current.version !== undefined ? { expectedVersion: version.current } : {}
+            const expected = { expectedVersion: version.current }
             submitted = next
             failedScope = scope
+            if (creating) await releaseEditing()
+            const edit = creating ? undefined : await editProof(patch, scope.locale)
             const response = creating && scope.locale ? await currentProps.client.createLocale(currentProps.model.id, workspace.id, {
               locale: scope.locale, data, explicitOnly: true, ...expected,
             }) : await currentProps.client.updateDocument(currentProps.model.id, workspace.id, {
-              ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected,
+              ...(scope.locale ? { locale: scope.locale } : {}), scope: scope.localized ? 'localized' : 'shared', data, ...expected, ...(edit && { edit }),
               ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
             })
-            if (!response.document) throw new DashboardMessageError('editor.document.scopeReloadFailed')
+            if (!response.document?.version) throw new DashboardMessageError('editor.document.scopeReloadFailed')
             if (creating && scope.locale) createdTranslationLocale = scope.locale
             if (scope.locale) existingLocales.current.add(scope.locale)
             const document = response.document
@@ -763,18 +795,19 @@ export function DocumentEditor(props: {
           snapshot = localizedDocumentValues(fields, snapshot, acknowledged.current)
         }
         submitted = snapshot
+        const edit = await editProof(patch, saveShared ? undefined : currentProps.locale)
         const response = await currentProps.client.updateDocument(currentProps.model.id, currentProps.document.id, {
           ...(saveShared ? { scope: 'shared' as const }
             : currentProps.locale ? { scope: 'localized' as const, locale: currentProps.locale } : {}),
-          data: persistedStructureData(fields, patch),
-          ...(latestDocument.current.version !== undefined ? { expectedVersion: version.current } : {}),
+          data: persistedStructureData(fields, patch), ...(edit && { edit }),
+          expectedVersion: version.current,
           ...(autosave && currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
         })
         // Shared responses omit translations. Keep the active locale in the document cache.
         const document = saveShared && currentProps.locale && response.document
           ? (await currentProps.client.getDocument(currentProps.model.id, currentProps.document.id, currentProps.locale)).document
           : response.document
-        if (!document || document.version !== response.document?.version) throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
+        if (!document?.version || document.version !== response.document?.version) throw new DashboardMessageError('editor.document.reloadAfterSaveFailed')
         const assigned = new Map<string, string>()
         visitStructureRows(currentProps.model.fields, snapshot, (item, path) => {
           if (!isTemporaryRowId(item.id)) return
@@ -833,6 +866,7 @@ export function DocumentEditor(props: {
           return next
         })
       }
+      await releaseEditing()
       if (activeSave.current === operation) activeSave.current = null
       if (createdTranslationLocale && currentProps.onOpenCreatedTranslation) {
         const openLocale = currentProps.onOpenCreatedTranslation
@@ -878,7 +912,7 @@ export function DocumentEditor(props: {
       recoveryRefresh.current()
       if (workspaceChanged && mounted.current) currentProps.onLocalizationSaved?.()
     }
-  }, [form])
+  }, [form, editProof, releaseEditing])
 
   useEffect(() => {
     if (editingDisabled) return
@@ -889,9 +923,27 @@ export function DocumentEditor(props: {
         if (timer.current) window.clearTimeout(timer.current)
         timer.current = undefined
         pending.current = undefined
+        void releaseEditing()
         setState('saved')
         setMessage(undefined)
         return
+      }
+      if (!activeSave.current && !props.model.upload) {
+        const demand = (before: EditorData, after: EditorData, localized?: boolean, locale?: string) => {
+          const patch = scopePatch(props.model.fields, before, after, localized)
+          void editProof(patch, locale)?.catch(leaseFailure)
+        }
+        if (props.workspace) {
+          demand(dataAt(acknowledged.current, 'shared'), dataAt(current, 'shared'), false)
+          props.workspace.locales.forEach((item, index) => {
+            if (!existingLocales.current.has(item.locale)) return
+            const key = `translations.l${index}`
+            demand(dataAt(acknowledged.current, key), dataAt(current, key), true, item.locale)
+          })
+        } else if (props.locale) {
+          demand(acknowledged.current, current, false)
+          demand(acknowledged.current, current, true, props.locale)
+        } else demand(acknowledged.current, current)
       }
       setState(previous => previous === 'saving' || previous === 'failed' || previous === 'conflict' ? previous : 'dirty')
       if (!props.model.publishing || autosaveInterval === undefined) return
@@ -908,7 +960,7 @@ export function DocumentEditor(props: {
       if (timer.current !== undefined) window.clearTimeout(timer.current)
       timer.current = undefined
     }
-  }, [autosaveInterval, editingDisabled, form, props.model.publishing, save])
+  }, [autosaveInterval, editingDisabled, form, props.model, props.workspace, props.locale, save, editProof, leaseFailure, releaseEditing])
 
   useEffect(() => {
     if (!invalidJsonPending) return
@@ -1019,6 +1071,7 @@ export function DocumentEditor(props: {
     try {
       acknowledged.current = structuredClone(remote)
       saved.current = stable(remote)
+      await releaseEditing()
       version.current = expectedVersion
       latestDocument.current = { ...(remoteDocument ?? latestDocument.current), version: expectedVersion }
       existingLocales.current = new Set(locales)
@@ -1275,6 +1328,9 @@ export function DocumentEditor(props: {
       <Heading level="h1" className="min-w-0 max-w-full wrap-anywhere">{title}</Heading>
       {props.titleNavigation}
     </div>
+    {participants.length > 0 && <div role="status" aria-live="polite">
+      {participants.map(person => t('editor.document.presence.editing', { name: person.name, locale: props.locale ?? '' })).join(' · ')}
+    </div>}
     <InjectionZone name="document.header" context={zoneContext} />
     <InjectionZone name="editor.toolbar" context={zoneContext} />
     <DocumentToolbar status={publicationStatus} fullWidthDivider={!props.onCloseGuard}

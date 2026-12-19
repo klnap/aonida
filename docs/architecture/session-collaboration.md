@@ -47,3 +47,17 @@ Structural mutations conservatively require the whole document to be free.
 PostgreSQL tests cover competing tabs, hidden foreign fences, expired renewal,
 stale release, takeover, atomic exclusion and a valid fenced save.
 Dashboard demand handling, role-specific browser qualification and cost measurements remain open.
+
+## 15.5.5–6 editing demand
+
+Forms and Batch Editing acquire on changes and use the same field fences at save.
+One queue per active scope serializes requests. A timer uses half the remaining
+server lease duration. Hidden tabs defer renewal until visible. Closing or clearing
+the edit releases the lease. A failed renewal requires review before another save.
+The document view has no background collaboration interval.
+
+Simulated timing recorded zero calls over two idle minutes, one acquire for 20
+same-field requests, one renewal after 30 seconds, zero calls in a hidden minute,
+one foreground renewal, one release and zero calls over two closed minutes.
+The PostgreSQL Dashboard client scenario exercised two authenticated sessions.
+These checks do not qualify browser rendering, production costs or network failure recovery.
