@@ -1345,9 +1345,16 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   })
 
   async function find(input: FindInput, transaction?: DatabaseTransaction): Promise<FindResult> {
-    const connection = transaction ?? requireDatabase().documents
+    const adapter = requireDatabase()
     const model = resolveModel(input.model)
     validateFindInput(model, input)
+    if (!transaction && adapter.readDocumentSnapshot) {
+      return adapter.readDocumentSnapshot(connection => findInSnapshot(model, input, connection))
+    }
+    return findInSnapshot(model, input, transaction ?? adapter.documents)
+  }
+
+  async function findInSnapshot(model: CompiledModel, input: FindInput, connection: DatabaseOperations): Promise<FindResult> {
     const locale = await resolveLocale(model, input.locale, connection)
     const { page, limit, offset } = validatePage(input.page, input.limit)
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
@@ -1361,10 +1368,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     let docs = await Promise.all(result.records.map(record => {
       if (model.localization !== 'none' && !record.localeDocument && !input.allLocales && input.translation !== 'missing' && input.translation !== 'unpublished' && !includesMissingLocale(where)) throw new OperationError('DATABASE_OPERATION_ERROR', `Adapter returned a document without locale "${locale}".`)
       const document = composeDocument(model, record)
-      return decorateComputed(model, document, transaction ?? requireDatabase().documents, stage, input.context).then(computed => stage === 'published' ? publicDocument(model, computed) : computed)
+      return decorateComputed(model, document, connection, stage, input.context).then(computed => stage === 'published' ? publicDocument(model, computed) : computed)
     }))
     if (stage === 'draft' && model.publishing && docs.length) {
-      const metadata = await getLifecycleMetadata({ model: model.id, ids: docs.map(document => document.id), ...(locale ? { locale } : {}) }, transaction, result.records)
+      const metadata = await getLifecycleMetadata({ model: model.id, ids: docs.map(document => document.id), ...(locale ? { locale } : {}) }, connection, result.records)
       const byId = new Map(metadata.map(item => [item.id, item]))
       docs = docs.map(document => applyLifecycleMetadata(document, byId.get(document.id)))
     }
@@ -1719,7 +1726,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     })
   }
 
-  async function getLifecycleMetadata(input: { readonly model: string; readonly ids: readonly string[]; readonly locale?: string; readonly publicationPreview?: 'selected' | 'all'; readonly includeShared?: boolean }, transaction?: DatabaseTransaction, selectedWorking?: readonly StoredDocumentResult[]): Promise<readonly LifecycleMetadata[]> {
+  async function getLifecycleMetadata(input: { readonly model: string; readonly ids: readonly string[]; readonly locale?: string; readonly publicationPreview?: 'selected' | 'all'; readonly includeShared?: boolean }, transaction?: DatabaseOperations, selectedWorking?: readonly StoredDocumentResult[]): Promise<readonly LifecycleMetadata[]> {
     const connection = transaction ?? requireDatabase().documents
     const model = requirePublishing(input.model)
     const requestedLocale = selectedWorking || input.locale === undefined ? input.locale : await resolveLocale(model, input.locale, connection)

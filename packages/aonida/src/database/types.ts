@@ -96,6 +96,8 @@ export interface DatabaseAdapter {
   readonly id: string
   readonly capabilities: DatabaseCapabilities
   transaction<T>(callback: (transaction: DatabaseTransaction) => Promise<T>): Promise<T>
+  /** Keep standalone document list reads and their dependent loads on one snapshot. */
+  readDocumentSnapshot?<T>(read: (documents: DatabaseConnectionContext) => Promise<T>): Promise<T>
   readonly documents: DatabaseConnectionContext
   readonly localization?: LocalizationDatabaseOperations
   close(): Promise<void>
