@@ -51,9 +51,9 @@ test('adopts populated native tables in place and rolls back a failed transition
       expect(result.native).toHaveLength(13)
       expect(await sql`SELECT name FROM aonida_workflows.mikro_orm_migrations`).toEqual([{ name: 'Native0001_workflows' }])
       // Upgrade an installation that already completed the original native owner transition.
-      await sql`DROP TABLE aonida_content.edit_evidence`
-      await sql`DELETE FROM aonida_content.mikro_orm_migrations WHERE name = 'Native0002_content'`
-      expect((await migrate({ url, folder })).native).toMatchObject([{ owner: 'native:content', applied: ['Native0002_content'] }])
+      await sql`DROP TABLE aonida_content.edit_evidence, aonida_content.field_leases`
+      await sql`DELETE FROM aonida_content.mikro_orm_migrations WHERE name IN ('Native0002_content', 'Native0003_content')`
+      expect((await migrate({ url, folder })).native).toMatchObject([{ owner: 'native:content', applied: ['Native0002_content', 'Native0003_content'] }])
       expect(await migrate({ url, folder })).toEqual({ adopted: [], applied: [] })
       expect((await sql`SELECT id,name,executed_at FROM mikro_orm_migrations ORDER BY id`).slice(0, original.length)).toEqual(original)
       expect(await sql`SELECT 'aonida_jobs.cms_job_execution'::regclass::oid AS oid`).toEqual([job])

@@ -52,6 +52,17 @@ export interface OAuthConsentDecision {
 
 export interface CommentCounts { total: number; fields: Record<string, number>; writable: boolean; actorId: string }
 export interface DashboardIdentityOption { id: string; name: string }
+export interface DocumentCoordination {
+  version: number
+  leases: readonly { key: string; path: readonly string[]; mine: boolean; fence?: string; expiresAt: string }[]
+  participants: readonly { id: string; name: string }[]
+  now: string
+}
+export interface DocumentEditProof {
+  clientId: string
+  paths: readonly (readonly string[])[]
+  fences: Readonly<Record<string, string>>
+}
 export interface CommentThreadResult {
   thread: CommentThreadView
   access: { actorId: string; writable: boolean }
@@ -174,6 +185,15 @@ export class DashboardClient {
   leaveEditorPresence(model: string, id: string, clientId: string, locale: string | null): Promise<void> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/presence`, 'DELETE', { clientId, locale },
       (value): value is { readonly ok: true } => isRecord(value) && value.ok === true).then(() => undefined)
+  }
+
+  coordinateDocument(model: string, id: string, input: { clientId: string; locale?: string; action: 'sync' | 'acquire' | 'release' | 'leave'; paths?: readonly (readonly string[])[]; fences?: Readonly<Record<string, string>> }, signal?: AbortSignal): Promise<DocumentCoordination> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/coordination`, 'POST', input,
+      (value): value is DocumentCoordination => isRecord(value) && isNumber(value.version) &&
+        Array.isArray(value.leases) && value.leases.every(item => isRecord(item) && isString(item.key) && Array.isArray(item.path) &&
+          item.path.every(isString) && typeof item.mine === 'boolean' &&
+          (item.fence === undefined || isString(item.fence)) && isString(item.expiresAt)) &&
+        Array.isArray(value.participants) && value.participants.every(item => isRecord(item) && isString(item.id) && isString(item.name)) && isString(value.now), {}, signal)
   }
 
   notifications(options: { category?: string; type?: string; unread?: boolean; cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<NotificationPage> {
@@ -1079,7 +1099,7 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/singleton`, 'POST', input, documentFor(undefined, input.locale))
   }
 
-  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized' }): Promise<DashboardDocumentResult> {
+  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized'; edit?: DocumentEditProof }): Promise<DashboardDocumentResult> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'PATCH', input, documentFor(id, input.locale))
   }
 

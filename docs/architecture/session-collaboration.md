@@ -35,3 +35,15 @@ A strict write creates a gap. The next tracked edit starts a new continuous rang
 Stale merges check both requested and generated paths. No field values are stored.
 PostgreSQL regressions cover fresh and incremental owner migration, gap rejection,
 overlap, independent fields, locale separation and shared collisions.
+
+## 15.5.4 server fencing
+
+Native0003_content keys a leased field by model, document and scoped schema path.
+Acquisition and writes share the document integrity lock. A random fence binds a grant
+to the authenticated session and tab for 60 seconds. Renewal requires a live fence.
+Dashboard coordination checks current grants and locks session and access rows.
+A save derives touched paths from the patch and validates fences inside its transaction.
+Structural mutations conservatively require the whole document to be free.
+PostgreSQL tests cover competing tabs, hidden foreign fences, expired renewal,
+stale release, takeover, atomic exclusion and a valid fenced save.
+Dashboard demand handling, role-specific browser qualification and cost measurements remain open.

@@ -343,7 +343,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       context.req.method === 'PUT' && requestUrl.pathname === '/api/admin/notification-preferences'
     const personalTablePreference = /^(GET|PUT)$/.test(context.req.method) && /^\/api\/admin\/perspectives\/[^/]+$/.test(requestUrl.pathname)
     const commentRequest = /^(GET|POST)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/comments$/.test(requestUrl.pathname)
-    const presenceRequest = /^(GET|POST|DELETE)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/presence$/.test(requestUrl.pathname)
+    const presenceRequest = /^(GET|POST|DELETE)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/(?:presence|coordination)$/.test(requestUrl.pathname)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
       (personalTablePreference || ownNotifications || commentRequest || presenceRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
         requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
@@ -2626,6 +2626,99 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
+  const editorUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  function editorIdentity(value: unknown) {
+    const actor = currentActor()
+    const sessionId = actor?.type === 'user' && authentication.sessionId(actor)
+    if (!sessionId || !actor || actor.type !== 'user') throw new OperationError('RECORD_ACCESS_DENIED', 'Sign in to edit.')
+    if (!isRecord(value) || typeof value.clientId !== 'string' || !editorUuid.test(value.clientId))
+      throw new OperationError('INVALID_OPERATION', 'Invalid editor identity.')
+    const fences = value.fences ?? {}
+    if (!isRecord(fences) || Object.entries(fences).some(([key, token]) => key.length > 4096 || typeof token !== 'string' || !editorUuid.test(token)))
+      throw new OperationError('INVALID_OPERATION', 'Invalid field proof.')
+    return { clientId: value.clientId, sessionId, userId: actor.id.replace(/^user:/, ''), fences: fences as Record<string, string> }
+  }
+
+  async function lockEditorAccess(db: import('aonida/database').DatabaseTransaction, editor: ReturnType<typeof editorIdentity>) {
+    const actor = currentActor()
+    const access = db.accessControl
+    if (!access || !db.leases || actor?.type !== 'user') throw new OperationError('RECORD_ACCESS_DENIED', 'Editing is unavailable.')
+    const live = await runtime.accessManagement.resolveUser(editor.userId, {
+      getUserAuthorization: id => access.getUserAuthorization(id, 'share'),
+    })
+    if (!live || live.status !== 'active' || live.superAdmin !== actor.superAdmin ||
+        !actor.superAdmin && (actor.permissions.some(id => !live.permissions.includes(id)) ||
+          (actor.roles ?? []).some(id => !live.roles.some(role => role.id === id))))
+      throw new OperationError('RECORD_ACCESS_DENIED', 'Editing permissions changed.')
+    return db.leases
+  }
+
+  app.post('/api/admin/models/:model/documents/:id/coordination', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const compiled = runtime.schema.models.find(item => item.id === model.id)
+      const ref = { model: model.id, id: readHierarchyId(context.req.param('id'), 'id') }
+      const actor = currentActor()
+      if (!compiled || compiled.upload || actor?.type !== 'user' || !canReadEditorialDocument(actor, compiled, 'draft') ||
+          !authorizeHumanPermissions(actor, ['documents:write', `model.${permissionSegment(model.id)}:update`]).allowed)
+        throw new OperationError('RECORD_ACCESS_DENIED', 'Editing is unavailable.')
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['clientId', 'action', 'paths', 'fences', 'locale'])
+      const editor = editorIdentity(body)
+      const action = body.action
+      if (action !== 'acquire' && action !== 'sync' && action !== 'release' && action !== 'leave')
+        throw new OperationError('INVALID_OPERATION', 'Unknown editor action.')
+      const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
+      const grants = actor.superAdmin ? undefined : roleFieldScope(compiled, runtime.schema.models, actor.permissions)
+      const allowed = new Map<string, string[]>()
+      function visit(fields: readonly CompiledField[], parent: string[] = []) {
+        for (const field of fields) {
+          const path = [...parent, field.name]
+          if (field.readOnly || field.identifierFrom || grants && (!roleReadPermission(model.id, field.path, grants) ||
+              !grants.includes(fieldPermissionId(model.id, field.path, 'write')))) continue
+          if (field.type === 'group') visit(field.fields ?? [], path)
+          else if ((!field.localized || locale) && (!grants ||
+            roleHasEveryFieldGrant(model.id, [field], grants, 'write', parent.join('.')) &&
+            roleHasEveryFieldGrant(model.id, [field], grants, 'read', parent.join('.'))))
+            allowed.set(JSON.stringify([field.localized ? locale : null, field.path]), path)
+        }
+      }
+      visit(compiled.fields)
+      const requested = body.paths ?? []
+      if (!Array.isArray(requested) || requested.length > allowed.size || action === 'acquire' && !requested.length)
+        throw new OperationError('INVALID_OPERATION', 'Choose editable fields.')
+      const keys = new Map([...allowed].map(([key, path]) => [JSON.stringify(path), key]))
+      const paths = requested.map(path => {
+        const key = keys.get(JSON.stringify(path))
+        if (!key) throw new OperationError('RECORD_ACCESS_DENIED', 'This field is unavailable.')
+        return key
+      })
+      if (new Set(paths).size !== paths.length || Object.keys(editor.fences).some(key => !allowed.has(key)))
+        throw new OperationError('INVALID_OPERATION', 'Invalid editor fields.')
+      const result = await runtime.api.transaction(async (api, db) => {
+        const store = await lockEditorAccess(db, editor)
+        await store.verify(editor)
+        if (!db.integrity) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Editing is unavailable.')
+        await db.integrity.lock(ref, true)
+        const record = { ...ref, ...(locale ? { locale } : {}), stage: 'draft' as const, context: dashboardContext }
+        await api.assertRecordAccess({ ...record, operation: 'read' })
+        await api.assertRecordAccess({ ...record, operation: 'update' })
+        const version = await db.lockLifecycleDocument(ref)
+        const rows = await store.coordinate(ref, editor, action, paths)
+        const participants = new Map<string, { id: string; name: string }>()
+        const leases = rows.flatMap(({ participant, ...row }) => {
+          const path = allowed.get(row.key)
+          if (!path) return []
+          if (!row.fence) participants.set(participant.id, participant)
+          return [{ ...row, path, mine: Boolean(row.fence) }]
+        })
+        return { version, leases, participants: [...participants.values()], now: new Date().toISOString() }
+      })
+      return context.json(result)
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.on(['GET', 'POST', 'DELETE'], '/api/admin/models/:model/documents/:id/presence', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
@@ -3515,14 +3608,19 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope'])
-      const scope = body.scope
+      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope', 'edit'])
+      const scope = body.scope as 'shared' | 'localized' | undefined
       if (scope !== undefined && scope !== 'shared' && scope !== 'localized') throw new OperationError('INVALID_OPERATION', 'Unknown edit scope.')
       if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
       const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
       const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
       const expectedUpdatedAt = optionalString(body.expectedUpdatedAt, 'expectedUpdatedAt')
-      const document = await runtime.api.update({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}) })
+      const update = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}) } as const
+      const editor = body.edit === undefined ? undefined : editorIdentity(body.edit)
+      const document = editor ? await runtime.api.transaction(async (api, db) => {
+        await lockEditorAccess(db, editor)
+        return api.update({ ...update, editor, mergeDisjoint: true })
+      }) : await runtime.api.update(update)
       const reader = partialReader(model.id)
       if (reader) return context.json({ document: reader.project(document), translations: [] })
       return context.json(scope ? { document, translations: [] } : await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'))

@@ -156,8 +156,23 @@ nativeMigrations.push({
   },
 })
 
+const leaseMigration = 'Native0003_content'
+nativeMigrations.push({
+  name: leaseMigration,
+  class: class extends Migration {
+    override async up() {
+      this.addSql(`CREATE TABLE aonida_content.field_leases (
+        model text NOT NULL, document_id text NOT NULL, path text NOT NULL,
+        user_id text NOT NULL, session_id text NOT NULL, client_id uuid NOT NULL,
+        fence uuid NOT NULL DEFAULT gen_random_uuid(), expires_at timestamptz NOT NULL,
+        PRIMARY KEY (model, document_id, path)
+      )`)
+    }
+  },
+})
+
 function historyFor(id: string) {
-  return ['Native0001_' + id, ...(id === 'content' ? [editMigration] : [])]
+  return ['Native0001_' + id, ...(id === 'content' ? [editMigration, leaseMigration] : [])]
 }
 
 export async function nativeStatuses(db: Database, hierarchy: boolean) {
@@ -168,7 +183,7 @@ export async function nativeStatuses(db: Database, hierarchy: boolean) {
       AND source.relnamespace<>target.relnamespace) AS foreign_edge
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE (n.nspname IN (${sql.join(['public', ...namespaces])}) OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$')
-      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...names,'edit_evidence','mikro_orm_migrations'])})
+      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...names,'edit_evidence','field_leases','mikro_orm_migrations'])})
         OR n.nspname='auth' AND c.relname IN (${sql.join(authTables)}))`)
   const reads = namespaces.filter(schema => rows.some(r => r.nspname === schema && r.relname === 'mikro_orm_migrations' && r.relkind === 'r'))
     .map(schema => sql`SELECT ${schema}::text AS schema, ARRAY(SELECT name::text FROM ${sql.identifier(schema,'mikro_orm_migrations')} ORDER BY id) AS names`)
@@ -182,11 +197,16 @@ export async function nativeStatuses(db: Database, hierarchy: boolean) {
     const expected = status.applied ? schema : 'public'
     const missing = installed.length !== Object.keys(tables).length
     const canCreate = !status.applied && !installed.length && (id === 'hierarchy' || id === 'ordering' || id === 'workflows')
-    const evidence = rows.filter(r => r.relname === 'edit_evidence')
-    const invalidEvidence = id === 'content' && (status.applied === 2
-      ? evidence.length !== 1 || evidence.some(r => r.nspname !== schema || r.relkind !== 'r' || r.foreign_edge ||
-        ['model', 'document_id', 'base_version', 'version', 'paths'].some(column => !r.columns.includes(column)))
-      : evidence.length !== 0)
+    const invalidTable = (table: string, migration: number, columns: string[]) => {
+      const matches = rows.filter(r => r.relname === table)
+      return (status.applied ?? 0) >= migration
+        ? matches.length !== 1 || matches.some(r => r.nspname !== schema || r.relkind !== 'r' || r.foreign_edge ||
+          columns.some(column => !r.columns.includes(column)))
+        : matches.length !== 0
+    }
+    const invalidEvidence = id === 'content' && (
+      invalidTable('edit_evidence', 2, ['model', 'document_id', 'base_version', 'version', 'paths']) ||
+      invalidTable('field_leases', 3, ['model', 'document_id', 'path', 'user_id', 'session_id', 'client_id', 'fence', 'expires_at']))
     const conflict = invalidEvidence || id === 'workflows' && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&

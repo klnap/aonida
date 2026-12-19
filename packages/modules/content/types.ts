@@ -197,6 +197,8 @@ export interface FindByIdInput {
 export interface UpdateInput extends FindByIdInput {
   /** Permit a stale patch only when all intervening changes are proven disjoint. */
   readonly mergeDisjoint?: true
+  /** Server-bound session and editor proof, never copied from a request body. */
+  readonly editor?: import('./persistence.js').EditorIdentity
   readonly scope?: 'shared' | 'localized'
   /** Optional media editing precondition for non-publishing upload records. */
   readonly expectedUpdatedAt?: string

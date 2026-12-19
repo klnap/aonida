@@ -115,3 +115,35 @@ test('granular edits require continuous evidence and preserve unrelated changes'
     expect(await edit(4, { caption: 'Fresh' })).toMatchObject({ title: 'Restart', version: 6 })
   })
 }, 30000)
+
+test('leases guard every writer and fence expired editors, including same-account tabs', async () => {
+  const model = 'leaseproof'
+  await customScenario([defineModel({ name: model, localization: 'none',
+    fields: { title: text(), caption: text() } })], async ({ services: { api }, sql, request }) => {
+    const { id } = await api.create({ model, data: { title: 'Initial' } })
+    const path = '/api/admin/models/' + model + '/documents/' + id
+    const a = crypto.randomUUID(), b = crypto.randomUUID()
+    const coordinate = (clientId, action, fences = {}, status = 200) =>
+      request(path + '/coordination', 'POST', { clientId, action, fences, paths: [['title']] }, status)
+    const first = (await coordinate(a, 'acquire')).leases[0]
+    expect(first.mine).toBe(true)
+    const fences = { [first.key]: first.fence }
+    await coordinate(b, 'acquire', {}, 409)
+    expect((await coordinate(b, 'sync')).leases[0].fence).toBeUndefined()
+    await expect(api.update({ model, id, atomic: true, data: { title: 'Bypass' } }))
+      .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    const save = (clientId, proof, expectedVersion, status) => request(path, 'PATCH', {
+      expectedVersion, data: { title: clientId }, edit: { clientId, fences: proof },
+    }, status)
+    await save(b, fences, 1, 409)
+    await save(a, fences, 1, 200)
+    await sql`UPDATE aonida_content.field_leases SET expires_at = now() - interval '1 second'`
+    await coordinate(a, 'sync', fences, 409)
+    const second = (await coordinate(b, 'acquire')).leases[0]
+    expect(second.fence).not.toBe(first.fence)
+    await coordinate(a, 'release', fences)
+    await save(a, fences, 2, 409)
+    await save(b, { [second.key]: second.fence }, 2, 200)
+    expect((await api.findById({ model, id })).title).toBe(b)
+  })
+}, 30000)

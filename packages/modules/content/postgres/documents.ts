@@ -1,3 +1,4 @@
+import { fieldLeases } from './leases.js'
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { includesMissingLocale } from '../query.js'
 import { effectiveModelLocales } from '../../localization/localization.js'
@@ -79,6 +80,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
   const media = hasUploads ? domains.media(executor, extractData) : undefined
   return {
     ...(media ? { media: media.operations } : {}),
+    leases: fieldLeases(executor),
     integrity: {
       async lockModelReferences(model, exclusive) {
         const key = `tbd-content-reference-index/${model}`
@@ -454,7 +456,9 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       return safeOperation('delete document', () => atomic(async transaction => {
         assertTypeId(input.id, 'doc')
         const model = getModel(models, input.model)
-        const result = await transaction.execute(sql`WITH removed AS (
+        const result = await transaction.execute(sql`WITH released AS (
+          DELETE FROM aonida_content.field_leases WHERE model = ${input.model} AND document_id = ${input.id}
+        ), removed AS (
           DELETE FROM aonida_content.edit_evidence WHERE model = ${input.model} AND document_id = ${input.id}
         ) DELETE FROM ${sql.identifier(model.document.name)} WHERE ${sql.identifier('id')} = ${input.id} RETURNING ${sql.identifier('id')}`)
         const deleted = rowsOf(result).length > 0

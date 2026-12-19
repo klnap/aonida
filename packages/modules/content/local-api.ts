@@ -548,6 +548,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       // Serialize the source read, write and reference diff, including models without versioned drafts.
       if (db.integrity || reducingAvailability) await requireIntegrity(db).lock({ model: model.id, id: identity }, true)
     }
+    if (identity && action !== 'content.update' && action !== 'content.autosave')
+      await db.leases?.guard({ model: model.id, id: identity })
     const before = await read(identity)
     const beforePublished = action === 'content.publish' || action === 'content.unpublish' ? await read(identity, 'published') : null
     const trackPublic = emitOutbox && db.outbox && model.contentPublic && (model.publishing
@@ -767,11 +769,19 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     validateRules(model.rules, mergeFieldInput(model.fields, currentData, materialized), 'document', true)
     assertExistingStructureIds(model.fields, materialized, current, model)
     requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, materialized), locale)
-    const paths = merge ? editPaths(model.fields, materialized, locale) : undefined
+    const paths = merge || connection.leases ? editPaths(model.fields, materialized, locale) : undefined
+    if (input.editor && (!merge || !connection.leases || input.context?.actor?.id !== 'user:' + input.editor.userId))
+      throw new OperationError('RECORD_ACCESS_DENIED', 'The editor session is unavailable.')
+    if (input.editor) await connection.leases!.verify(input.editor)
+    if (input.editor) {
+      await connection.leases!.guard({ model: model.id, id: input.id }, requested, input.editor)
+      const derived = paths?.filter(path => !requested.includes(path))
+      if (derived?.length) await connection.leases!.guard({ model: model.id, id: input.id }, derived)
+    } else if (!model.upload) await connection.leases?.guard({ model: model.id, id: input.id }, paths)
     if (stale && paths?.some(path => !requested.includes(path))) await checkPaths(paths)
     if (isPatchNoop(currentData, materialized)) return composeDocument(model, current, version)
     if (Object.keys(split.locale).length && (!locale || !current.localeDocument)) throw new OperationError('OPERATION_NOT_FOUND', 'Create the translation before editing it.')
-    const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version, ...(paths && { paths }) })
+    const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version, ...(merge && paths && { paths }) })
     if ((model.publishing || model.lifecycle.revisions) && nextVersion !== undefined) {
       const save = async (code: string | undefined, source: StoredDocumentResult) => {
         const before = contentData(model, composeDocument(model, source))
