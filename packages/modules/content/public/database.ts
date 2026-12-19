@@ -41,6 +41,7 @@ export interface ContentReadSession {
 }
 
 export interface ContentDatabase {
+  version?(models: readonly string[]): Promise<string | undefined>
   read<T>(context: ContentReadContext, execute: (session: ContentReadSession) => Promise<T>): Promise<T>
 }
 
