@@ -8,6 +8,7 @@ import type { AppDefinition, RichTextFeatureDefinition } from 'aonida/models/typ
 import type { JsonValue } from 'aonida/models'
 import { cursorContext, decodeCursor, encodeCursor } from './cursor.js'
 import type { CursorKey } from './cursor.js'
+import { readDependencies } from './cache.js'
 import { contentFieldUsage } from './database.js'
 import type { ContentDatabase, ContentQuery, ContentQueryResult } from './database.js'
 import type { LocalizationDatabaseOperations } from "aonida/database"
@@ -172,7 +173,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               throw errorAt(query, new ContentError(403, 'CONTENT_KEY_FORBIDDEN', 'This API key does not grant the requested locale.'))
             }
           }
-          const prepared = plan.queries.map(query => {
+          const prepared = plan.queries.map((query): { query: ContentQuery; binding?: string; after?: readonly CursorKey[] | undefined } => {
             if (query.draft && query.search !== undefined) throw errorAt(query, new ContentError(400, 'INVALID_REQUEST', 'Search with draft content is currently unavailable.', { path: 'search' }))
             if (query.draft && draftGrant) {
               const fields = contentFieldUsage(query)
@@ -197,18 +198,39 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
             return { query, binding, after }
           })
           const projection = createPublicProjection(schema, session, options, features)
-          const memo = new Map<string, ContentQueryResult>()
+          // A single plan has one effective grant, session and snapshot. Group
+          // only validated branches, never across calls to content.query.
+          const groups = new Map<string, { ids: Set<string>; results: Map<string, ContentQueryResult> }>()
+          const reads = prepared.map(({ query, binding, after }) => {
+            if (!plan.composite || !readDependencies(query, schema)) return { query, binding, after }
+            const { key: _key, id, ...shape } = query
+            const signature = cursorContext([shape, after])
+            let group = groups.get(signature)
+            if (!group) {
+              group = { ids: new Set(), results: new Map() }
+              groups.set(signature, group)
+            }
+            if (id) group.ids.add(id)
+            return { query, binding, after, group }
+          })
           const acquired: { query: ContentQuery; result: ContentQueryResult; binding?: string }[] = []
           let acquiredBytes = 0
-          for (const { query, binding, after } of prepared as readonly { query: ContentQuery; binding?: string; after?: readonly CursorKey[] }[]) {
+          for (const { query, binding, after, group } of reads) {
             check()
             try {
-              const { key: _key, ...equivalent } = query
-              const signature = cursorContext([equivalent, after])
-              let result = memo.get(signature)
+              if (group && group.ids.size > 1 && session.queryByIds) {
+                const values = await session.queryByIds(query, [...group.ids])
+                if (values) for (const id of group.ids) {
+                  const value = values.get(id)
+                  group.results.set(id, { rows: value === undefined ? [] : [{ value, keys: [] }] })
+                }
+                group.ids.clear()
+              }
+              const id = query.id ?? ''
+              let result = group?.results.get(id)
               if (!result) {
                 result = await session.query(query, after)
-                memo.set(signature, result)
+                group?.results.set(id, result)
               }
               if (query.operation === 'findOne' && result.rows.length > 1) {
                 throw new ContentError(409, 'FIND_ONE_MULTIPLE', 'More than one document matches findOne.')

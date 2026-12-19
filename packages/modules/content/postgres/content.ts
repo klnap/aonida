@@ -457,6 +457,24 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
   return {
     localization: () => localization,
     query,
+    async queryByIds(input, ids) {
+      if (input.operation !== 'findById' || input.order || input.draft ||
+        !ids.length || ids.length > CONTENT_QUERY_LIMITS.compositeQueries) return
+      alias = 0
+      required = contentFieldUsage(input)
+      const root = scope(input.model)
+      const from = source(root, input.locale, input.draft)
+      const id = qualified(root.name, 'logical_id')
+      // Keep the lookup identity outside the user's projection. If the combined
+      // SQL representation is too large, preserve individual error attribution.
+      const rows = await execute(sql`WITH projected AS MATERIALIZED (
+        SELECT ${id} AS lookup_id, ${project(root, input.projection, input)} AS value
+        FROM ${from} WHERE ${id} = ANY(${array(ids)})
+      ) SELECT lookup_id, CASE WHEN sum(octet_length(value::text)) OVER () > ${CONTENT_QUERY_LIMITS.responseBytes}
+        THEN NULL ELSE value END AS value FROM projected`)
+      if (rows.some(row => row.value === null)) return
+      return new Map(rows.map(row => [String(row.lookup_id), row.value as JsonValue]))
+    },
     async visible(model, ids, locale, draft) {
       if (!ids.length || !model.contentPublic) return new Set()
       required = new Map()
