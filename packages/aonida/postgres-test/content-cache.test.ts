@@ -9,6 +9,11 @@ import { provisionCache } from '../src/database/postgres/content-cache.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const models = [
+  { id: 'landing', singleton: true as const, localization: 'field' as const, content: { public: true },
+    fields: [{ name: 'title', type: 'text' as const, localized: true, content: { public: true } },
+      { name: 'brand', type: 'text' as const, localized: false, content: { public: true } },
+      { name: 'editors', type: 'relationship' as const, localized: false, hasMany: true,
+        relationTo: 'authors', content: { public: true } }] },
   { id: 'authors', localization: 'none' as const, content: { public: true }, fields: [{ name: 'name', type: 'text' as const, content: { public: true } }] },
   { id: 'briefs', localization: 'field' as const, content: { public: true }, lifecycle: { drafts: true, revisions: true },
     fields: [{ name: 'title', type: 'text' as const, localized: true, content: { public: true } },
@@ -174,5 +179,39 @@ test.skipIf(!process.env.AONIDA_CACHE_REDIS_URL)('shared stores survive applicat
         expect((await peer.diagnostics()).cache!.misses).toBe(1)
       } finally { await peer.close() }
     } finally { await control.close(); await writer.close() }
+  })
+}, 30000)
+
+test('singleton shared changes invalidate both locales and preserve reference order', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const app = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache() } })
+    try {
+      const model = 'landing'
+      const read = (locale: string) => app.content.query({ operation: 'single', model, locale,
+        select: { title: true, brand: true, editors: { name: true } } })
+      expect(await read('en')).toBeNull()
+      const a = await app.api.create({ model: 'authors', data: { name: 'A' } })
+      const b = await app.api.create({ model: 'authors', data: { name: 'B' } })
+      const page = await app.api.update({ model, locale: 'en', data: { title: 'Home', brand: 'Old', editors: [a.id, b.id] } })
+      await app.api.createLocale({ model, id: page.id, locale: 'pl', expectedVersion: 1, data: { title: 'Start' } })
+      for (const locale of ['pl', 'en', 'pl', 'en']) expect(await read(locale)).toMatchObject({
+        title: locale === 'pl' ? 'Start' : 'Home', brand: 'Old', editors: [{ name: 'A' }, { name: 'B' }],
+      })
+      expect((await app.diagnostics()).cache).toMatchObject({ hits: 2, fills: 2 })
+      await app.api.update({ model, id: page.id, scope: 'shared', expectedVersion: 2, data: { brand: 'New', editors: [b.id, a.id] } })
+      for (const locale of ['pl', 'en']) expect(await read(locale)).toMatchObject({
+        title: locale === 'pl' ? 'Start' : 'Home', brand: 'New', editors: [{ name: 'B' }, { name: 'A' }],
+      })
+      await app.database!.transaction(async () => {
+        expect(await app.database!.content!.version!([model])).toBeUndefined()
+      })
+      await Promise.all([a, b].map(({ id }, i) => app.api.update({ model: 'authors', id, data: { name: 'new' + i } })))
+      expect(await read('en')).toMatchObject({ editors: [{ name: 'new1' }, { name: 'new0' }] })
+      await expect(read('zz')).rejects.toMatchObject({ code: 'INVALID_LOCALE' })
+    } finally { await app.close() }
   })
 }, 30000)
