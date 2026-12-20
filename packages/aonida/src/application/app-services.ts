@@ -26,7 +26,9 @@ import { createContentReleases } from "../../../modules/content/publication/cont
 import type { ContentReleaseAPI } from "../../../modules/content/publication/content-releases.js"
 import type { AccessManagementAPI } from "../../../modules/auth/access-management.js"
 import { createMediaAPI } from "../../../modules/media/api.js"
-import { createContentSearch } from "../../../modules/content/search.js"
+import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
+import type { ApplicationSearchInput } from '../../../modules/content/search.js'
+import { administrativeFields, createContentSearch } from "../../../modules/content/search.js"
 import type { ContentSearchInput, ContentSearchResult } from "../../../modules/content/search.js"
 import { cacheSettings } from '../providers/cache/coordinator.js'
 import { createContentCache } from '../../../modules/content/public/cache.js'
@@ -147,6 +149,7 @@ export interface AppServices {
   readonly execution: ReturnType<typeof createExecutionScope<AppExecution>>
   readonly content: ContentAPI
   search(input: ContentSearchInput): Promise<ContentSearchResult>
+  authorizedSearch(input: ApplicationSearchInput, options?: Pick<ContentSearchInput, 'scope' | 'allLocales'>): Promise<ContentSearchResult>
   readonly config: AppDefinition
   readonly fields: FieldRegistry
   readonly models: ModelRegistry
@@ -340,6 +343,38 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const { api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
   }, fields, config.contentAPI, email, getApp ? moduleLifecycle.view : undefined)
+  const search = createContentSearch(schema, database?.search, database?.localization)
+  const authorizedSearch: AppServices['authorizedSearch'] = async (input, options) => {
+    const current = execution.current()
+    const actor = current?.actor
+    if (!actor || current.transaction) throw new OperationError('RECORD_ACCESS_DENIED', 'Search requires an authenticated actor outside a document transaction.')
+    if (actor.type === 'user' && !actor.superAdmin && !actor.permissions.includes('documents:read'))
+      throw new OperationError('RECORD_ACCESS_DENIED', 'Document search requires read access.')
+    if (input.models !== undefined && (!Array.isArray(input.models) || !input.models.length || input.models.length > 512 ||
+      input.models.some(name => typeof name !== 'string' || !schema.models.some(model => model.id === name))))
+      throw new OperationError('QUERY_VALIDATION_ERROR', 'Select registered models for search.')
+    const stage = input.stage ?? 'draft'
+    const grants = schema.models.flatMap(model => {
+      if (!model.adminSearch || (input.models && !input.models.includes(model.id))) return []
+      const privileged = actor.type === 'user' && actor.superAdmin
+      // Per-document predicates require the native candidate relation supplied by find.
+      if (!privileged && (model.access?.read !== undefined || model.upload || model.singleton)) return []
+      if (!privileged) {
+        try {
+          authorizeApplicationDocument('find', { model: model.id, stage, allLocales: options?.allLocales,
+            ...(model.localization !== 'none' && input.locale ? { locale: input.locale } : {}) }, actor, schema.models)
+        } catch (error) {
+          if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return []
+          throw error
+        }
+      }
+      const fields = administrativeFields(model, schema.models, current.context)
+      return [{ model: model.id, fields, ids: 'all' as const, matchIdentity: true }]
+    })
+    return search({ query: input.query, stage, ...options, visibility: { grants },
+      ...(input.locale !== undefined ? { locale: input.locale } : {}), ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      ...(input.signal ? { signal: input.signal } : {}) })
+  }
   const normalized: AppDefinition = {
     models: config.models.map(copyModel),
     ...(config.dashboard ? { dashboard: structuredClone(config.dashboard) } : {}),
@@ -462,7 +497,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     ...(importExport ? { importExport: importExport.api } : {}),
     ...(importExportBackground ? { importExportBackground: importExportBackground.api } : {}),
     content,
-    search: createContentSearch(schema, database?.search, database?.localization),
+    search, authorizedSearch,
     get media() { return domain.mediaRuntime.media },
     ...(redirects ? { redirects } : {}),
     notifications: notificationAPI,

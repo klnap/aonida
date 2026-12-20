@@ -166,3 +166,26 @@ test('model rebuild resumes bounded batches and preserves a newer title', () =>
     expect((await query('krakow')).items).toEqual([{ id: second.id }])
     expect((await query('Bakery')).items).toEqual([])
   }), 30000)
+
+test('ranked lists apply authorized fields, filters and stable pages before counts', () =>
+  indexed(async ({ api, first, second, prepare, backfill, locale, query }) => {
+    await prepare()
+    await backfill()
+    const find = (search, options = {}) => api.find({ model, locale, search, ...options })
+    expect((await find('quasar')).totalDocs).toBe(3)
+    const context = { actor: { type: 'user', id: 'editor' }, authorization: {
+      superAdmin: false, permissions: ['field.guides.title:read'], roles: [],
+    } }
+    expect(await find('quasar', { context })).toMatchObject({ docs: [], totalDocs: 0 })
+    expect((await find('cafe', { context })).docs.map(doc => doc.id)).toEqual([first.id])
+    expect((await find('coffee', { where: { id: { eq: second.id } } })).totalDocs).toBe(1)
+    expect(await find('coffee', { page: 10, limit: 1 })).toMatchObject({ docs: [], totalDocs: 3 })
+    expect((await find('coffee', { stage: 'published' })).totalDocs).toBe(2)
+    expect((await find('coffee', { sort: ['title'], limit: 1 })).docs[0].id).toBe(second.id)
+    expect((await find('   ')).totalDocs).toBe(0)
+    expect((await query('quasar')).items).toEqual([])
+    for (const [title, term] of [['Łódź', 'lodz'], ['żółć', 'zolc'], ['München', 'munchen'], ['Modern architecture', '"modern architecture"'], ['Article', 'articel'], ['INV-2026-001', 'INV-2026-001'], ['john@example.com', 'john@example.com']]) {
+      const row = await api.create({ model, locale, data: { title } })
+      expect((await find(term)).docs[0]?.id, term).toBe(row.id)
+    }
+  }), 30000)

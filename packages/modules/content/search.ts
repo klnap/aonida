@@ -1,3 +1,5 @@
+import { roleFieldScope, roleReadPermission } from '../auth/field-access.js'
+import type { OperationContext } from './types.js'
 import { fail, OperationError } from "aonida/errors"
 import { isDocumentId } from 'aonida/models/identity'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization/localization.js'
@@ -119,6 +121,30 @@ export function compileModelSearch(model: Model, fields: readonly CompiledField[
 }
 
 /** Enforced in PostgreSQL before matching, ranking and limiting. Missing grants deny access. */
+export function administrativeFields(model: CompiledSchema['models'][number], models: CompiledSchema['models'], context?: OperationContext) {
+  const search = model.adminSearch
+  if (!search) return []
+  const authorization = context?.authorization
+  const restricted = authorization && !authorization.superAdmin
+  const grants = restricted && context?.actor?.type === 'user'
+    ? roleFieldScope(model, models, authorization.permissions) : restricted ? authorization.permissions : undefined
+  const paths = search.fields.filter(field => {
+    if (!grants) return true
+    let path = ''
+    let block: string | undefined
+    for (const step of field.steps) {
+      if ('block' in step) block = step.block
+      if ('field' in step) {
+        path = path ? path + '.' + step.field : step.field
+        if (!roleReadPermission(model.id, path, grants, block)) return false
+      }
+    }
+    return true
+  }).map(field => field.path)
+  if (search.filename && !restricted) paths.push(searchFilename)
+  return paths
+}
+
 export interface SearchGrant {
   readonly model: string
   readonly fields: readonly string[]
@@ -126,6 +152,19 @@ export interface SearchGrant {
   /** Explicit whole-model access or an allowlist of logical IDs. An empty list denies the model. */
   readonly ids: 'all' | readonly string[]
 }
+export interface ApplicationSearchInput<Name extends string = string> {
+  readonly query: string
+  readonly models?: readonly Name[]
+  readonly stage?: 'draft' | 'published'
+  readonly locale?: string
+  readonly limit?: number
+  readonly signal?: AbortSignal
+}
+export interface ApplicationSearchResult<Name extends string = string> {
+  readonly results: readonly (Omit<ContentSearchHit, 'tier' | 'relevance' | 'model'> & { readonly model: Name })[]
+  readonly truncated: boolean
+}
+
 export interface ContentSearchInput {
   readonly query: string
   readonly stage: 'draft' | 'published'

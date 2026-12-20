@@ -22,23 +22,44 @@ export interface PublicSearchMatchesInput {
   readonly candidates: SQL
 }
 
+export interface AdministrativeSearchMatchesInput {
+  readonly model: string
+  readonly fields: readonly string[]
+  readonly locale?: string
+  readonly allLocales?: boolean
+  readonly locales?: readonly string[]
+  readonly query: string
+  readonly stage: 'draft' | 'published'
+  readonly candidates: SQL
+  readonly matchIdentity: boolean
+}
+
 /** Returns a bounded-query-compatible relation with one row per matching logical ID. */
 export async function postgresPublicSearchMatches(db: Executor, schema: PostgresSchema, input: PublicSearchMatchesInput): Promise<SQL> {
+  return collectionMatches(db, schema, input)
+}
+
+export function postgresAdministrativeMatches(db: Executor, schema: PostgresSchema, input: AdministrativeSearchMatchesInput) {
+  return collectionMatches(db, schema, input, input)
+}
+
+async function collectionMatches(db: Executor, schema: PostgresSchema, input: PublicSearchMatchesInput, admin?: AdministrativeSearchMatchesInput): Promise<SQL> {
   const entry = schema.models.find(candidate => candidate.model.id === input.model)
-  const search = entry?.model.search
+  const search = admin ? entry?.model.adminSearch : entry?.model.search
   if (!entry || !search) throw new OperationError('SEARCH_UNAVAILABLE', 'Search is not configured for this collection.')
   if (typeof input.query !== 'string' || input.query.length > 120 || input.query.includes('\0') ||
       (input.query.match(/[\p{L}\p{M}\p{N}]+/gu)?.length ?? 0) > 16) {
     throw new OperationError('QUERY_VALIDATION_ERROR', 'Enter at most 120 characters and 16 search terms.')
   }
-  if ((entry.model.publishing && input.stage !== 'published') || (!entry.model.publishing && input.stage !== 'draft')) {
+  if (!admin && ((entry.model.publishing && input.stage !== 'published') || (!entry.model.publishing && input.stage !== 'draft'))) {
     throw new OperationError('QUERY_VALIDATION_ERROR', 'The requested search representation is not public for this collection.')
   }
 
   let state: { ready: boolean; fingerprint: string; trigram_schema: string; query: string; extensions_ready: boolean } | undefined
   try {
     const rows = await db.execute(sql`
-      SELECT ready, fingerprint, trigram_schema::text, tbd_search."normalize"(${input.query}) AS query,
+      SELECT ready, fingerprint, trigram_schema::text,
+        set_config('pg_trgm.word_similarity_threshold', '0.42', true), tbd_search."normalize"(${input.query}) AS query,
         environment = tbd_search.environment() AS extensions_ready
       FROM tbd_search.state WHERE source_schema = current_schema()
     `) as readonly typeof state[]
@@ -58,20 +79,21 @@ export async function postgresPublicSearchMatches(db: Executor, schema: Postgres
   if (!/[\p{L}\p{N}]/u.test(normalized)) return sql`SELECT NULL::text AS document_id, NULL::double precision AS score WHERE false`
   const fields = search.fields.map(field => field.path).filter(path => input.fields.includes(path))
   if (search.filename && input.fields.includes(searchFilename)) fields.push(searchFilename)
-  if (!fields.length) return sql`SELECT NULL::text AS document_id, NULL::double precision AS score WHERE false`
+  if (!fields.length && !admin?.matchIdentity) return sql`SELECT NULL::text AS document_id, NULL::double precision AS score WHERE false`
 
   const locale = input.locale ?? ''
+  const locales = admin?.allLocales ? admin.locales ?? [] : locale ? [locale] : []
   const eligible = sql`FROM tbd_search.entries e
     WHERE e.model = ${input.model} AND e.stage = ${input.stage}
-      AND EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id)
+      AND EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id COLLATE "default")
       AND e.weight > 0 AND e.field = ANY(ARRAY[${sql.join(fields.map(field => sql`${field}`), sql`, `)}]::text[])
-      AND e.normalized IS NOT NULL AND (e.locale = '' OR e.locale = ${locale})
+      AND (e.locale = '' OR e.locale = ANY(ARRAY[${sql.join(locales.map(code => sql`${code}`), sql`, `)}]::text[]))
       AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash trash WHERE trash.model = e.model AND trash.document_id = e.document_id)
       AND EXISTS (
         SELECT 1 FROM tbd_search.entries root
         WHERE (root.model, root.stage, root.document_id, root.locale, root.field) =
           (e.model, e.stage, e.document_id, '', '')
-          AND (NOT root.localized OR EXISTS (
+          AND (NOT root.localized OR ${!!admin?.allLocales} OR EXISTS (
             SELECT 1 FROM tbd_search.entries translation
             WHERE (translation.model, translation.stage, translation.document_id, translation.locale, translation.field) =
               (e.model, e.stage, e.document_id, ${locale}, '')
@@ -83,14 +105,14 @@ export async function postgresPublicSearchMatches(db: Executor, schema: Postgres
           (e.model, e.stage, e.document_id, '', '@asset')
       ))`
   const branches: SQL[] = []
-  if (isDocumentId(input.query)) {
+  if ((!admin || admin.matchIdentity) && isDocumentId(input.query)) {
     branches.push(sql`SELECT e.document_id, 1::integer AS tier, 1::real AS relevance
       FROM tbd_search.entries e WHERE e.model = ${input.model} AND e.stage = ${input.stage}
         AND e.field = '' AND e.document_id = ${input.query}
-        AND EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id)
+        AND EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id COLLATE "default")
         AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash trash
           WHERE trash.model = e.model AND trash.document_id = e.document_id)
-        AND (NOT e.localized OR EXISTS (
+        AND (NOT e.localized OR ${!!admin?.allLocales} OR EXISTS (
           SELECT 1 FROM tbd_search.entries translation
           WHERE (translation.model, translation.stage, translation.document_id, translation.locale, translation.field) =
             (e.model, e.stage, e.document_id, ${locale}, '')
@@ -101,17 +123,17 @@ export async function postgresPublicSearchMatches(db: Executor, schema: Postgres
             (e.model, e.stage, e.document_id, '', '@asset')
         ))`)
   }
-  branches.push(...textMatches(normalized, sql`e.document_id`, eligible, locale ? [locale] : [], state.trigram_schema))
+  const matches = textMatches(normalized, sql`e.document_id`, eligible, locales, state.trigram_schema, branches)
   return sql`SELECT document_id,
     ((9 - tier)::double precision + LEAST(GREATEST(relevance::double precision, 0), 0.999999)) AS score
     FROM (SELECT DISTINCT ON (document_id) document_id, tier, relevance
-      FROM (${sql.join(branches, sql` UNION ALL `)}) matches
+      FROM (${matches}) matches
       ORDER BY document_id, tier, relevance DESC) best`
 }
 
 export function postgresSearch(schema: PostgresSchema, transaction: Transaction): SearchDatabase {
   const fingerprint = searchFingerprint(schema)
-  const titles = Object.fromEntries(schema.models.flatMap(({ model }) => model.search?.titleField ? [[model.id, model.search.titleField]] : []))
+  const titles = Object.fromEntries(schema.models.flatMap(({ model }) => model.adminSearch?.titleField ? [[model.id, model.adminSearch.titleField]] : []))
   return async input => {
     input.signal?.throwIfAborted()
     try {
@@ -157,7 +179,7 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
         if (technicalId) branches.push(sql`
           SELECT e.*, 1 AS tier, 1::real AS relevance ${eligible}
           AND e.field = '' AND g.match_identity AND e.document_id = ${technicalId}`)
-        if (hasText) branches.push(...textMatches(normalized, sql`e.*`, fields, input.locales, state.trigram_schema))
+        const matches = textMatches(normalized, sql`e.*`, fields, input.locales, state.trigram_schema, branches)
         const rows = await db.execute(sql`
           WITH grants AS MATERIALIZED (
             SELECT v->>'model' AS model, v->'fields' AS fields, v->'ids' AS ids, (v->>'matchIdentity')::boolean AS match_identity,
@@ -165,7 +187,7 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
               (${JSON.stringify(input.modelLocales)}::jsonb)->(v->>'model') AS locales
             FROM jsonb_array_elements(${JSON.stringify(input.grants)}::jsonb) v
           ), matches AS (
-            ${sql.join(branches, sql` UNION ALL `)}
+            ${matches}
           ), visible AS (
             SELECT m.model, m.document_id, m.kind, m.tier, m.relevance, m.locale AS match_locale,
               COALESCE(selected.locale, '') AS locale,
@@ -214,31 +236,39 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
   }
 }
 
-function textMatches(normalized: string, columns: SQL, fields: SQL, locales: readonly string[], trigramSchema: string): SQL[] {
-  const escaped = normalized.replace(/[!%_]/g, character => '!' + character)
-  const trigram = sql.identifier(trigramSchema)
-  const matches = [
-    sql`SELECT ${columns}, CASE WHEN e.primary_match THEN 2 WHEN e.weight = 3 THEN 5 ELSE 7 END AS tier,
-      (e.weight / 4.0 + 0.2)::real AS relevance ${fields} AND e.normalized IS NOT NULL
-      AND left(e.normalized, 256) = ${normalized} AND e.normalized = ${normalized}`,
-    sql`SELECT ${columns}, CASE WHEN e.primary_match THEN 3 WHEN e.weight = 3 THEN 5 ELSE 7 END AS tier,
-      (e.weight / 4.0 + 0.1)::real AS relevance ${fields} AND e.normalized IS NOT NULL
-      AND left(e.normalized, 256) LIKE ${escaped + '%'} ESCAPE '!' AND e.normalized <> ${normalized}`,
-  ]
-  if (/[\p{L}\p{N}]{3}/u.test(normalized)) {
-    matches.push(sql`SELECT ${columns}, CASE WHEN e.primary_match THEN 4 WHEN e.weight = 3 THEN 5 ELSE 7 END AS tier,
-      (e.weight / 4.0)::real AS relevance ${fields}
-      AND e.normalized IS NOT NULL AND e.normalized LIKE ${'%' + escaped + '%'} ESCAPE '!'`)
+// Widen only an empty authorized result set. The one-time filter is independent of page size.
+function textMatches(raw: string, columns: SQL, fields: SQL, locales: readonly string[], trigramSchema: string, branches: SQL[]): SQL {
+  const quoted = /^".+"$/u.test(raw)
+  const term = quoted ? raw.slice(1, -1).trim() : raw
+  const escaped = term.replace(/[!%_]/g, character => '!' + character)
+  const text = sql`${fields} AND (e.tokens IS NOT NULL OR e.field = '@filename')`
+  branches.push(sql`SELECT ${columns}, CASE WHEN e.tokens IS NULL AND e.field <> '@filename' THEN 1
+      WHEN e.primary_match THEN 2 ELSE 3 END AS tier, (e.weight / 4.0 + 0.2)::real AS relevance
+    ${fields} AND e.normalized IS NOT NULL AND left(e.normalized, 256) = ${term} AND e.normalized = ${term}`)
+  if (!quoted) branches.push(sql`SELECT ${columns}, 4 AS tier,
+    (e.weight / 4.0 + CASE WHEN e.primary_match THEN 0.1 ELSE 0 END)::real AS relevance
+    ${text} AND e.normalized IS NOT NULL AND left(e.normalized, 256) LIKE ${escaped + '%'} ESCAPE '!'`)
+  if (quoted || /[\p{L}\p{N}]{3}/u.test(term)) {
     for (const language of searchLanguages(locales)) {
       const config = sql`${'pg_catalog.' + language}::regconfig`
-      const query = sql`plainto_tsquery(${config}, ${normalized})`
-      matches.push(sql`SELECT ${columns}, 6 AS tier, ts_rank_cd(e.tokens, ${query}, 32) AS relevance
+      const queries = [
+        ...(!quoted ? [{ tier: 5, query: sql`plainto_tsquery(${config}, ${term})` }] : []),
+        ...(quoted || term.includes(' ') ? [{ tier: 3, query: sql`phraseto_tsquery(${config}, ${term})` }] : []),
+      ]
+      for (const { tier, query } of queries) branches.push(sql`SELECT ${columns}, ${sql.raw(String(tier))} AS tier,
+        ts_rank_cd(e.tokens, ${query}, 33) AS relevance
         ${fields} AND tbd_search.language(e.locale) = ${config} AND e.tokens IS NOT NULL AND e.tokens @@ ${query}`)
     }
+    if (!quoted) branches.push(sql`SELECT ${columns}, 6 AS tier, (e.weight / 4.0)::real AS relevance
+      ${text} AND e.normalized IS NOT NULL AND e.normalized LIKE ${'%' + escaped + '%'} ESCAPE '!'`)
   }
-  if (/^[\p{L}\p{N}]{4,64}$/u.test(normalized)) matches.push(sql`SELECT ${columns}, 8 AS tier,
-    (${trigram}.word_similarity(${normalized}, e.normalized) * (0.7 + e.weight * 0.1))::real AS relevance
-    ${fields} AND e.weight >= 2 AND e.normalized IS NOT NULL AND char_length(e.normalized) <= 256
-    AND e.normalized OPERATOR(${trigram}.%>) ${normalized}`)
-  return matches
+  const strong = sql.join(branches, sql` UNION ALL `)
+  if (quoted || !/^[\p{L}]{4,64}$/u.test(term)) return strong
+  const trigram = sql.identifier(trigramSchema)
+  return sql`WITH strong AS MATERIALIZED (${strong})
+    SELECT * FROM strong UNION ALL SELECT ${columns}, 7 AS tier,
+      (${trigram}.word_similarity(${term}, e.normalized) * (0.7 + e.weight * 0.1))::real AS relevance
+    ${text} AND NOT EXISTS (SELECT FROM strong)
+      AND e.weight >= 2 AND e.normalized IS NOT NULL AND char_length(e.normalized) <= 256
+      AND e.normalized OPERATOR(${trigram}.%>) ${term}`
 }

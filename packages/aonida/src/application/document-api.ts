@@ -64,6 +64,8 @@ type Options = { readonly actor?: unknown }
 
 /** Narrow the instance API only when the configuration retains literal model names. */
 export type ConfiguredDocuments<C> = {
+  search<const N extends Names<C> = Names<C>>(input: import('../../../modules/content/search.js').ApplicationSearchInput<N>,
+    options?: Options): Promise<import('../../../modules/content/search.js').ApplicationSearchResult<N>>
   find<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}>(
     input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort'> & {
       readonly model: N

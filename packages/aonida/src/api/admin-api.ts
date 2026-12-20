@@ -1761,7 +1761,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
-      const params = requireSearch(context.req.url, ['page', 'limit', 'locale', 'stage', 'fields', 'where', 'sort', 'tags'])
+      const params = requireSearch(context.req.url, ['page', 'limit', 'locale', 'stage', 'fields', 'where', 'sort', 'tags', 'search'])
       const page = parseInteger(params.get('page'), 1, 'page')
       const limit = parseInteger(params.get('limit'), 20, 'limit')
       if (page > 1_000_000 || limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000 and limit must be at most 100.')
@@ -1796,7 +1796,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const result = await runtime.api.find({ model: model.id, ...tagQuery(params), ...(locale ? { locale } : {}), ...(where ? { where } : {}),
-        stage, sort: sort ?? ['-updatedAt'], page, limit, context: dashboardContext })
+        stage, ...(params.has('search') ? { search: params.get('search')! } : {}),
+        ...(sort || !params.has('search') ? { sort: sort ?? ['-updatedAt'] } : {}), page, limit, context: dashboardContext })
       const projectionFields = selectedFields ?? roleReadFields
       const items: readonly ManagementDocumentListItem[] = roleReadFields ? result.docs.map(document =>
         projectRoleDocument(model.id, document, compiledModel.fields.filter(field => projectionFields!.includes(field.name)), fieldPermissions!) as ManagementDocumentListItem

@@ -8663,6 +8663,16 @@
             "description": "Model ID from GET /models."
           },
           {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "description": "Rank by matching authorized editorial fields unless sorted."
+          },
+          {
             "name": "tags",
             "in": "query",
             "required": false,

@@ -1,3 +1,4 @@
+import { administrativeFields } from './search.js'
 import { validateTagFilter } from './tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { runTransaction, settleTransactionWork } from 'aonida/execution/transaction'
@@ -1413,6 +1414,14 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return findInSnapshot(model, input, transaction ?? adapter.documents)
   }
 
+  function searchOptions(model: CompiledModel, input: FindInput) {
+    if (input.search === undefined) return {}
+    if (!model.adminSearch) throw new OperationError('SEARCH_UNAVAILABLE', 'Administrative search is disabled for this model.')
+    if (input.allLocales && model.access?.read !== undefined)
+      throw new OperationError('QUERY_VALIDATION_ERROR', 'Select a single locale for record-restricted search.')
+    return { search: { query: input.search, fields: administrativeFields(model, schema.models, input.context), relevance: !input.sort?.length } }
+  }
+
   async function findInSnapshot(model: CompiledModel, input: FindInput, connection: DatabaseOperations): Promise<FindResult> {
     const locale = await resolveLocale(model, input.locale, connection)
     const { page, limit, offset } = validatePage(input.page, input.limit)
@@ -1423,7 +1432,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const where = combinePredicates(callerWhere, accessWhere)
     const sort = compileSort(model, input.sort)
     const stage = resolveStage(model, input.stage)
-    const result = await connection.findDocuments({ model: model.id, ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
+    const result = await connection.findDocuments({ model: model.id, ...searchOptions(model, input), ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
     let docs = await Promise.all(result.records.map(record => {
       if (model.localization !== 'none' && !record.localeDocument && !input.allLocales && input.translation !== 'missing' && input.translation !== 'unpublished' && !includesMissingLocale(where)) throw new OperationError('DATABASE_OPERATION_ERROR', `Adapter returned a document without locale "${locale}".`)
       const document = composeDocument(model, record)
@@ -1476,7 +1485,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const stage = resolveStage(model, input.stage)
-    return (await connection.findDocuments({ model: model.id, ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })).totalDocs
+    return (await connection.findDocuments({ model: model.id, ...searchOptions(model, input), ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })).totalDocs
   }
 
   async function getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {
