@@ -176,7 +176,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               throw errorAt(query, new ContentError(403, 'CONTENT_KEY_FORBIDDEN', 'This API key does not grant the requested locale.'))
             }
           }
-          const prepared = plan.queries.map((query): { query: ContentQuery; binding?: string; boundary?: { keys: readonly CursorKey[]; reverse: boolean } } => {
+          const prepared = plan.queries.map((query): { query: ContentQuery; binding?: string; boundary?: { keys: readonly CursorKey[]; reverse: boolean; inclusive: boolean } } => {
             if (query.draft && query.search !== undefined) throw errorAt(query, new ContentError(400, 'INVALID_REQUEST', 'Search with draft content is currently unavailable.', { path: 'search' }))
             if (query.draft && draftGrant) {
               const fields = contentFieldUsage(query)
@@ -197,9 +197,10 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               key: publishableGrants ? [publishableGrants, keyScope] : undefined, visibility })
             const token = query.pagination.after ?? query.pagination.before
             const keys = token === undefined ? undefined : decodeCursor(secret, binding, token,
-              query.sort.length + Number(query.search !== undefined && !query.sort.length) + Number(Boolean(query.order)) + Number(!query.sort.some(sort => sort.path.join('.') === 'id')))
+              1 + query.sort.length + Number(query.search !== undefined && !query.sort.length) + Number(Boolean(query.order)) + Number(!query.sort.some(sort => sort.path.join('.') === 'id')))
             if (token !== undefined && !keys) throw errorAt(query, new ContentError(400, 'INVALID_CURSOR', 'The cursor is invalid for this query.', { path: 'pagination.after' }))
-            return { query, binding, ...(keys ? { boundary: { keys, reverse: query.pagination.before !== undefined } } : {}) }
+            const reverse = query.pagination.before !== undefined
+            return { query, binding, ...(keys ? { boundary: { keys: keys.slice(1), reverse, inclusive: keys[0] === (reverse ? 'before' : 'after') } } : {}) }
           })
           const projection = createPublicProjection(schema, session, options, features)
           if (plan.search && !plan.search.groupByModel && prepared.length > 1) {
@@ -252,7 +253,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
             if (id) group.ids.add(id)
             return { query, binding, boundary, group }
           })
-          const acquired: { query: ContentQuery; result: ContentQueryResult; binding?: string }[] = []
+          const acquired: { query: ContentQuery; result: ContentQueryResult; binding?: string; anchor?: readonly CursorKey[] }[] = []
           let acquiredBytes = 0
           for (const { query, binding, boundary, group } of reads) {
             check()
@@ -280,11 +281,11 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
                 if (acquiredBytes > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
                 await projection.collect(query, value)
               }
-              acquired.push({ query, result, ...(binding ? { binding } : {}) })
+              acquired.push({ query, result, ...(boundary ? { anchor: boundary.keys } : {}), ...(binding ? { binding } : {}) })
             } catch (error) { throw errorAt(query, error) }
           }
           await projection.load(check)
-          const payload = await Promise.all(acquired.map(async ({ query, result, binding }) => {
+          const payload = await Promise.all(acquired.map(async ({ query, result, binding, anchor }) => {
             try {
               check()
               if (query.operation === 'count') {
@@ -297,10 +298,14 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               const selected = result.rows.slice(0, limit)
               const results = await Promise.all(selected.map(row => projection.render(query, row.value)))
               if (page.mode === 'cursor') {
-                const hasPrev = selected.length > 0 && (result.hasPrev ?? false)
-                const hasNext = selected.length > 0 && (result.hasNext ?? false)
-                const prevCursor = hasPrev ? encodeCursor(secret!, binding!, selected[0]!.keys) : null
-                const nextCursor = hasNext ? encodeCursor(secret!, binding!, selected.at(-1)!.keys) : null
+                const hasPrev = result.hasPrev ?? false
+                const hasNext = result.hasNext ?? false
+                const continuation = (direction: 'before' | 'after') => {
+                  const edge = direction === 'before' ? selected[0] : selected.at(-1)
+                  return encodeCursor(secret!, binding!, edge ? [null, ...edge.keys] : [direction, ...anchor!])
+                }
+                const prevCursor = hasPrev ? continuation('before') : null
+                const nextCursor = hasNext ? continuation('after') : null
                 if ([prevCursor, nextCursor].some(cursor => cursor && Buffer.byteLength(cursor) > CONTENT_QUERY_LIMITS.cursorBytes)) {
                   throw new ContentError(422, 'QUERY_LIMIT', 'The public sort values exceed the cursor size limit.', { limit: CONTENT_QUERY_LIMITS.cursorBytes })
                 }

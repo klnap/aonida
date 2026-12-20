@@ -69,6 +69,7 @@ const setup = (exercise) =>
         d: d.id,
         e: e.id,
         query,
+        remove: id => api.delete({ model, id, expectedVersion: 1 }),
         count: (where) => content.query({ operation: 'count', model, where }),
       })
     },
@@ -151,7 +152,7 @@ test(
 )
 
 test('public cursors navigate backward to the nearest preceding page', () =>
-  setup(async ({ a, b, d, e, query }) => {
+  setup(async ({ a, b, c, d, e, query, remove }) => {
     const first = await query({ sort: 'label', pagination: { mode: 'cursor', limit: 2 } })
     const second = await query({ sort: 'label', pagination: { mode: 'cursor', limit: 2, after: first.pagination.nav.cursors.next } })
     expect(second.results.map((item) => item.id)).toEqual([d, e])
@@ -159,6 +160,12 @@ test('public cursors navigate backward to the nearest preceding page', () =>
     const previous = await query({ sort: 'label', pagination: { mode: 'cursor', limit: 2, before: second.pagination.nav.cursors.prev } })
     expect(previous.results.map((item) => item.id)).toEqual([a, b])
     expect(previous.pagination.nav.has.next).toBe(true)
+    await remove(c)
+    const empty = await query({ sort: 'label', pagination: { mode: 'cursor', after: second.pagination.nav.cursors.next } })
+    expect(empty.results).toEqual([])
+    expect(empty.pagination.nav.has).toEqual({ prev: true, next: false })
+    const back = await query({ sort: 'label', pagination: { mode: 'cursor', before: empty.pagination.nav.cursors.prev, limit: 3 } })
+    expect(back.results.map(row => row.id)).toEqual([b, d, e])
   }),
   60000,
 )

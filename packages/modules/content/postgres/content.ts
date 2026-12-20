@@ -420,7 +420,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     const limit = input.operation === 'find' ? visibleLimit + (page?.mode === 'page' && page.total ? 0 : 1) : input.operation === 'findOne' ? 2 : 1
     const offset = page?.mode === 'page' ? page.offset : 0
     const cursorOrder = values.map(({ value, direction, nulls }) => ({ expression: value, direction, nulls, nullable: value !== id }))
-    const keyed = page?.mode === 'cursor' ? buildKeyset(cursorOrder, after, boundary?.reverse ?? false) : undefined
+    const keyed = page?.mode === 'cursor' ? buildKeyset(cursorOrder, after, boundary?.reverse ?? false, boundary?.inclusive) : undefined
     const before = keyed ? [keyed.order] : values.map(({ value, direction, nulls }) => orderBy(value, direction, nulls))
     const position = keyed && after ? [keyed.predicate] : []
     const selected = project(root, input.projection, input)
@@ -450,10 +450,8 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     if (page?.mode === 'cursor') {
       const selectedRows = rows.slice(0, page.limit)
       rows = boundary?.reverse ? selectedRows.reverse() : selectedRows
-      if (selectedRows.length && boundary) {
-        const oppositeReverse = !boundary?.reverse
-        const edge = (boundary?.reverse ? selectedRows.at(-1)!.keys : selectedRows[0]!.keys) as readonly CursorKey[]
-        const opposite = buildKeyset(cursorOrder, edge, oppositeReverse)
+      if (boundary) {
+        const opposite = buildKeyset(cursorOrder, boundary.keys, !boundary.reverse, !boundary.inclusive)
         const [exists] = await execute(sql`${prefix}SELECT EXISTS (
           SELECT 1 FROM ${joined} WHERE ${and([...eligibility, opposite.predicate])}
           ORDER BY ${opposite.order} LIMIT 1) AS found`)

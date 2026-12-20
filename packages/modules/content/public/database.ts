@@ -22,6 +22,7 @@ export interface ContentQueryResult {
 export interface ContentCursorBoundary {
   readonly keys: readonly CursorKey[]
   readonly reverse: boolean
+  readonly inclusive: boolean
 }
 
 export interface ContentAssetRecord {
