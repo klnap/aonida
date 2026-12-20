@@ -394,6 +394,24 @@ describe('PostgreSQL jobs', () => {
     })
   })
 
+  test('inactive module jobs and schedules stay queued without consuming attempts or advancing recurrence', async () => {
+    await withJobs(async jobs => {
+      const id = randomUUID()
+      await jobs.enqueue({ id, name: 'module.inventory.rebuild', input: {}, scheduledAt: new Date().toISOString(), maxAttempts: 2 })
+      const schedule = await jobs.createSchedule({ id: randomUUID(), name: 'module.inventory.rebuild', input: {},
+        recurrence: { kind: 'interval', everyMs: 60_000 }, nextRunAt: new Date(Date.now() - 1000).toISOString(), timeZone: 'UTC', overlap: 'allow', maxAttempts: 2 })
+      const tickBefore = (await jobs.listSchedules()).find(item => item.id === schedule.id)?.nextRunAt
+      const advance = (item: { recurrence: JobRecurrence }, now: string) => new Date(Date.parse(now) + (item.recurrence.kind === 'interval' ? item.recurrence.everyMs : 60_000)).toISOString()
+      expect(await jobs.processSchedules({ now: new Date().toISOString(), limit: 1, activeNames: [], nextRun: advance })).toBe(0)
+      expect(await jobs.claim({ owner: randomUUID(), limit: 1, leaseMs: 30_000, activeNames: [] })).toEqual([])
+      expect((await jobs.get(id))?.status).toBe('queued')
+      expect((await jobs.attempts(id))).toHaveLength(0)
+      expect((await jobs.listSchedules()).find(item => item.id === schedule.id)?.nextRunAt).toBe(tickBefore)
+      expect(await jobs.processSchedules({ now: new Date().toISOString(), limit: 1, activeNames: ['module.inventory.rebuild'], nextRun: advance })).toBe(1)
+      expect(await jobs.claim({ owner: randomUUID(), limit: 1, leaseMs: 30_000, activeNames: ['module.inventory.rebuild'] })).toHaveLength(1)
+    })
+  })
+
   test('recovers interrupted ticks and reports only inserts across competing and repeated scans', async () => {
     await withJobs(async (jobs, sql) => {
       const now = '2026-02-01T10:00:00.000Z'

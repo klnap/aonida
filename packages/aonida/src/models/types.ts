@@ -579,6 +579,21 @@ export interface Module {
   /** Reviewed migration directory relative to the App migration root. */
   readonly migrations?: string
   readonly name: string
+  readonly title?: string
+  readonly description?: string
+  readonly version?: string
+  readonly author?: string
+  readonly license?: string
+  /** @internal Callable module definitions only. */
+  readonly enabled?: boolean
+  /** @internal Type-only marker for a missing configuration call. */
+  readonly __requiresConfiguration?: never
+  /** Parsed, immutable app-local options on normalized definitions. */
+  readonly options?: Readonly<Record<string, unknown>>
+  /** Private service factories. Keys are local to the owning module. */
+  readonly services?: Readonly<Record<string, (context: ModuleServiceContext) => unknown>>
+  /** Factory for the explicit public module API. */
+  readonly api?: (context: ModuleServiceContext & { readonly services: Readonly<Record<string, unknown>> }) => object
   readonly modules?: { readonly required?: readonly string[]; readonly optional?: readonly string[] }
   /**
    * Per-application initialization for module-owned resources. The returned disposer runs once during shutdown,
@@ -616,14 +631,28 @@ export interface Module {
   readonly initializeImportExport?: import("../../../modules/content-transfer/contracts.js").InitializeImportExport
 }
 
-/** Declare a native or custom module without widening its contribution types. */
-export function defineModule<const Definition extends Module>(definition: Definition & Record<Exclude<keyof Definition, keyof Module>, never>): Definition {
-  if (typeof definition.name !== 'string' || !/^[a-z][a-zA-Z0-9]*$/.test(definition.name) || ['id', 'requires', 'optionalRequires', 'dependencies'].some(key => key in definition))
-    throw new TypeError('Use a camelCase module name and modules.required or modules.optional.')
-  return definition
+export interface ModuleResolver<Peers extends object = object> {
+  get<K extends Extract<keyof Peers, string>>(id: K): Peers[K]
+  has<K extends Extract<keyof Peers, string>>(id: K): boolean
+  optional<K extends Extract<keyof Peers, string>>(id: K): Peers[K] | undefined
+  optional<K extends Extract<keyof Peers, string>, Result>(id: K, callback: (api: Peers[K]) => Result): Result | undefined
 }
 
-export interface ModuleSetupContext {
+export { defineModule } from './module-definition.js'
+
+export interface ModuleServiceContext<Options = unknown, Peers extends object = Record<string, unknown>> {
+  readonly options: Options
+  readonly modules: ModuleResolver<Peers>
+  readonly app: Omit<import('../application/instance.js').App, 'modules' | 'close' | 'processJobs' | 'processOutbox' | 'jobs'> & {
+    readonly modules: ModuleResolver<Peers>
+    readonly jobs: Omit<import('../application/instance.js').App['jobs'], 'processBatch'>
+  }
+  readonly signal: AbortSignal
+  onDispose(dispose: () => void | Promise<void>): void
+}
+
+export interface ModuleSetupContext extends ModuleServiceContext {
+  readonly services: Readonly<Record<string, unknown>>
   readonly app: import('../application/instance.js').App
   /** Aborted as shutdown begins so module-owned background work can stop before its disposer runs. */
   readonly signal: AbortSignal
@@ -707,6 +736,7 @@ export interface LocaleMetadata {
 }
 
 export interface AppDefinition {
+  readonly inactiveModules?: readonly Module[]
   readonly providers?: {
     readonly cache?: import("../providers/cache/coordinator.js").CacheProvider
     readonly email?: import("../providers/email/index.js").EmailConfig | import("../providers/email/index.js").EmailAdapter

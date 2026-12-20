@@ -66,7 +66,7 @@ export interface DatabaseAdapter {
   readonly accessControl?: AccessControlDatabaseOperations
   readonly editorialFeed?: (query: import("../../../modules/content/editorial-feed.js").EditorialFeedQuery) => Promise<readonly import("../../../modules/content/editorial-feed.js").EditorialFeedEntry[]>
   readonly outbox?: {
-    process(options?: { limit?: number; signal?: AbortSignal }): Promise<{
+    process(options?: { limit?: number; signal?: AbortSignal; activeHandlers?: readonly string[] }): Promise<{
       accepted: number; skipped: number; rejected: number; retrying: number; exhausted: number; leaseLost: number
     }>
     prune(): Promise<number>

@@ -1,0 +1,238 @@
+import { expect, test } from 'vite-plus/test'
+import { z } from 'zod'
+import { defineModule, type Module } from '../models/types.js'
+import { resolveModules } from '../models/registry.js'
+import { createModuleLifecycle } from './module-lifecycle.js'
+import type { App } from './instance.js'
+
+const host = {} as App
+const signal = new AbortController().signal
+
+test('configuration is pure, immutable, strict and redacts Zod input', () => {
+  let constructions = 0
+  const inventory = defineModule({
+    name: 'inventory',
+    title: ' Inventory ',
+    author: 'Owner',
+    license: 'Proprietary',
+    options: z.strictObject({ items: z.array(z.string()).default([]) }),
+    services: { repository: () => ++constructions },
+  })
+  const items = ['one']
+  const custom = inventory({ items })
+  items.push('two')
+  const [direct] = resolveModules([inventory])
+  expect(direct).toEqual(inventory())
+  expect(direct).toEqual(inventory({ enabled: true }))
+  expect(direct).toMatchObject({
+    title: 'Inventory',
+    license: 'Proprietary',
+    options: { items: [] },
+  })
+  expect(custom).toMatchObject({ options: { items: ['one'] } })
+  expect(
+    [inventory, inventory.descriptor, custom, (custom as Module).options].every(Object.isFrozen),
+  ).toBe(true)
+  expect(constructions).toBe(0)
+  expect(() => inventory({ other: 1 } as never)).toThrow(/Unknown option/)
+  expect(() =>
+    defineModule({ name: 'invalid', options: z.object({ enabled: z.boolean() }) }),
+  ).toThrow(/reserved/)
+  const payments = defineModule({
+    name: 'payments',
+    options: z.object({ key: z.literal('expected') }),
+  })
+  expect(() => payments({ key: 'secret' } as never)).toThrow(
+    /modules.payments.options.key\. Check required options and types\.$/,
+  )
+  expect(resolveModules([payments({ enabled: false })])).toEqual([])
+  expect(() => resolveModules([inventory, inventory({ enabled: false })])).toThrow(/inventory/)
+  for (const name of ['constructor', 'prototype', 'then', 'toString', 'bad-name'])
+    expect(() => defineModule({ name })).toThrow()
+  let invoked = false
+  expect(() =>
+    resolveModules([
+      (() => {
+        invoked = true
+      }) as never,
+    ]),
+  ).toThrow()
+  expect(invoked).toBe(false)
+})
+
+test('runtime-only edges, private lazy services and direct boundaries survive multiple hosts', async () => {
+  let created = 0
+  const disposed: string[] = []
+  const base = defineModule({
+    name: 'base',
+    modules: { optional: ['feature', 'absent'] },
+    services: {
+      repository: ({ onDispose }) => {
+        onDispose(() => {
+          disposed.push('base')
+        })
+        return ++created
+      },
+    },
+    api: ({ services, modules }) => ({
+      value: () => services.repository,
+      feature: () => modules.optional('feature'),
+      absent: () =>
+        modules.optional('absent', () => {
+          throw Error('unexpected')
+        }),
+    }),
+    setup: ({ modules }) => {
+      expect(() => modules.optional('feature')).toThrow(/starting/)
+    },
+  })
+  const feature = defineModule({
+    name: 'feature',
+    modules: { required: ['base'] },
+    services: { repository: () => 'feature' },
+    api: ({ services, modules }) => ({
+      value: () => services.repository,
+      base: () => modules.get('base'),
+    }),
+  })
+  const list = resolveModules([
+    feature,
+    base,
+    { name: 'consumer', modules: { required: ['feature'] } },
+  ])
+  const first = createModuleLifecycle(undefined, ['offline'])
+  const second = createModuleLifecycle()
+  for (const runtime of [first, second]) await runtime.initialize(list, host, signal)
+  expect(created).toBe(0)
+  const resolver = first.resolver
+  expect(resolver.has('offline')).toBe(false)
+  expect(resolver.optional('offline')).toBeUndefined()
+  expect(() => resolver.get('offline')).toThrow(/disabled/)
+  expect(() => resolver.get('missing')).toThrow(/not registered/)
+  const api = resolver.get('base') as { value(): number; feature(): unknown; absent(): unknown }
+  expect(api).not.toHaveProperty('repository')
+  expect(api.feature()).toBe(resolver.get('feature'))
+  expect(api.absent()).toBeUndefined()
+  expect(api.value()).toBe(api.value())
+  expect((second.resolver.get('base') as typeof api).value()).not.toBe(api.value())
+  expect((resolver.get('feature') as typeof api).value()).toBe('feature')
+  const scoped = first.view('consumer').modules
+  for (const method of ['has', 'optional', 'get'] as const)
+    expect(() => scoped[method]('base')).toThrow(/must declare/)
+  let calls = 0
+  expect(
+    await resolver.optional('base', async (value) => {
+      calls++
+      return value
+    }),
+  ).toBe(api)
+  expect(resolver.optional('base', () => ++calls)).toBe(2)
+  expect(resolver.optional('missing', () => ++calls)).toBeUndefined()
+  expect(calls).toBe(2)
+  expect(() =>
+    resolver.optional('base', () => {
+      throw Error('broken')
+    }),
+  ).toThrow(/broken/)
+  await expect(
+    resolver.optional('base', async () => {
+      throw Error('denied')
+    }),
+  ).rejects.toThrow(/denied/)
+  await Promise.all([first.close(), second.close(), first.close()])
+  expect(disposed).toEqual(['base', 'base'])
+  expect(() => api.value()).toThrow(/closed/)
+  expect(() => resolver.optional('missing')).toThrow(/closed/)
+})
+
+test('failed startup releases partial acquisitions and never reports optional absence', async () => {
+  const events: string[] = []
+  const broken = defineModule({
+    name: 'broken',
+    setup({ onDispose }) {
+      onDispose(() => {
+        events.push('closed')
+      })
+      throw Error('broken')
+    },
+  })
+  const lifecycle = createModuleLifecycle()
+  await expect(lifecycle.initialize(resolveModules([broken]), host, signal)).rejects.toThrow(
+    /broken/,
+  )
+  expect(() => lifecycle.resolver.optional('broken')).toThrow(/failed/)
+  await lifecycle.close()
+  expect(events).toEqual(['closed'])
+  expect(() =>
+    resolveModules([{ name: 'a', modules: { required: ['broken'] } }, broken({ enabled: false })]),
+  ).toThrow(/a -> broken/)
+})
+
+test('in-process subscriptions retain their own resolver and cannot start host workers', async () => {
+  const lifecycle = createModuleLifecycle()
+  let listener!: (context: { app: App }) => void
+  const application = {
+    modules: lifecycle.resolver,
+    events: {
+      on: (_: unknown, handler: typeof listener) => {
+        listener = handler
+      },
+      emit: async () => listener({ app: application }),
+    },
+  } as unknown as App
+  const event = { name: 'notice.sent', schema: z.string() }
+  let calls = 0
+  await lifecycle.initialize(
+    [
+      { name: 'secret' },
+      {
+        name: 'listener',
+        subscriptions: [
+          (app) =>
+            app.events.on(event, ({ app: scoped }) => {
+              expect(scoped).toBe(app)
+              expect(() => scoped.modules.has('secret')).toThrow(/must declare/)
+              calls++
+            }),
+        ],
+      },
+    ],
+    application,
+    signal,
+  )
+  expect(application.modules.has('secret')).toBe(true)
+  const scoped = lifecycle.view('listener')
+  await scoped.events.emit(event, 'hello')
+  expect(calls).toBe(1)
+  await expect(scoped.close()).rejects.toThrow(/application host/)
+  await expect(scoped.jobs.processBatch()).rejects.toThrow(/application host/)
+  await lifecycle.close()
+})
+
+test('lazy resources acquired after dependent setup are released in reverse dependency order', async () => {
+  const releases: string[] = []
+  const source = defineModule({
+    name: 'source',
+    services: {
+      repository: ({ onDispose }) => {
+        onDispose(() => {
+          releases.push('source')
+        })
+        return 1
+      },
+    },
+    api: ({ services }) => ({ read: () => services.repository }),
+  })
+  const consumer = defineModule({
+    name: 'consumer',
+    modules: { required: ['source'] },
+    setup: () => () => {
+      releases.push('consumer')
+    },
+  })
+  const lifecycle = createModuleLifecycle()
+  await lifecycle.initialize(resolveModules([consumer, source]), host, signal)
+  expect((lifecycle.resolver.get('source') as { read(): number }).read()).toBe(1)
+  await lifecycle.close()
+  expect(releases).toEqual(['consumer', 'source'])
+})

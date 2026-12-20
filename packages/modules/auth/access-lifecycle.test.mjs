@@ -129,7 +129,7 @@ test('only an active owner may issue, revoke, change roles or deactivate users',
 })
 
 test('access changes report deleted identities, lockout and stale versions without retry', async () => {
-  const store = {}
+  const store = { getRole: async (id) => ({ id, permissions: ['documents:read'] }) }
   for (const [method, input, results] of [
     [
       'setUserStatus',

@@ -127,7 +127,8 @@ test('App document calls share a verified session and roll back with their opera
       await host.app.api.execute(commit, {}, options)
       unsubscribe()
       expect(delivered).toEqual([])
-      expect(await host.app.processOutbox()).toMatchObject({ retrying: 2, accepted: 0 })
+      expect(await host.app.processOutbox()).toMatchObject({ retrying: 1, accepted: 0 })
+      expect(await sql`SELECT status, attempts FROM aonida_outbox.content_outbox_delivery WHERE target='@catalog.removed'`).toMatchObject([{ status: 'pending', attempts: 0 }])
       await sql`UPDATE aonida_outbox.content_outbox_delivery SET available_at=now() WHERE target='@catalog.audit'`
       expect(await host.app.processOutbox()).toMatchObject({ accepted: 1 })
       expect(attempts).toEqual([attempts[0], attempts[0]])

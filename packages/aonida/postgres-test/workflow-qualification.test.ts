@@ -374,3 +374,18 @@ test('shutdown during compensation resumes only the unfinished release after res
     expect(attempts).toEqual(['second', 'first', 'first'])
   })
 }, 60_000)
+
+test('partial workflow deactivation refuses a shared resume worker until runs are reconciled', async () => {
+  const flow = (name: string) => defineWorkflow({ name, version: 1, input: z.string(), access,
+    async run({ input }) { return input } })
+  const pending = flow('migration.pending'), other = flow('migration.other')
+  const feature = { name: 'migration', workflows: [pending, other] }
+  await fixture(feature, async ({ app, actor, reopen, sql }) => {
+    const id = await app.workflows.start(pending, 'payload', { actor })
+    await expect(reopen({ ...feature, workflows: [other] })).rejects.toThrow(/migration.pending.*reconcile/)
+    expect((await persisted(sql, id)).body.status).toBe('queued')
+    const restored = await reopen(feature)
+    await processReady(restored.app)
+    expect(await restored.app.workflows.get(id, { actor: restored.actor })).toMatchObject({ status: 'succeeded', output: 'payload' })
+  })
+}, 30000)

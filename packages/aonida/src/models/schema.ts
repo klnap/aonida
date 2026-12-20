@@ -5,11 +5,10 @@ import { normalizeDashboardText } from "./i18n.js"
 import type { LocalizedDashboardText } from "./i18n.js"
 import * as flagSvgs from 'country-flag-icons/string/3x2'
 import { fail } from '../errors.js'
-import { BlockRegistry, isJsonValue } from './registry.js'
+import { BlockRegistry, FieldRegistry, ModelRegistry, isJsonValue, registerBuiltinFields } from './registry.js'
 import { compileModelSearch } from "../../../modules/content/search.js"
 import type { CompiledModelSearch } from "../../../modules/content/search.js"
 import type { ArrayField, Block, BlocksField, AppDefinition, Field, GroupField, LocalizationMode, LogicalDataType, Model, RelationshipField, SelectField } from './types.js'
-import type { FieldRegistry, ModelRegistry } from './registry.js'
 import { canonicalLocaleCode, prepareContentLocale } from "../../../modules/localization/localization.js"
 import { validateComputationGraph } from "../../../modules/content/computation.js"
 import type { StorageAdapter } from '../providers/storage/types.js'
@@ -126,6 +125,10 @@ export interface CompiledModel {
 
 export interface CompiledSchema {
   readonly owners?: readonly { readonly owner: string; readonly directory: string; readonly models?: readonly string[] }[]
+  /** Migration owners retained for disabled modules; never scheduled for runtime migration. */
+  readonly retainedOwners?: readonly { readonly owner: string; readonly directory: string; readonly models?: readonly string[] }[]
+  /** Persistence-only models for inactive modules, excluded from AppServices runtime registration. */
+  readonly retainedModels?: readonly CompiledModel[]
   readonly version: 1
   /** Optional package-owned persistence capabilities requested by registered native modules. */
   readonly redirects?: true
@@ -217,6 +220,27 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     if (model.rules) Object.defineProperty(compiled, 'rules', { value: model.rules, enumerable: false })
     return compiled
   })
+  const inactiveModules = config.inactiveModules ?? []
+  const retainedModels: CompiledModel[] = []
+  if (inactiveModules.length) {
+    // Compile inactive model definitions and extensions in an isolated registry. These definitions are
+    // used only for database diff planning, so they cannot become visible through the runtime ModelRegistry.
+    const persistenceFields = new FieldRegistry()
+    registerBuiltinFields(persistenceFields)
+    const allModules = [...(config.modules ?? []), ...inactiveModules]
+    for (const module of allModules) for (const field of module.fields ?? []) {
+      persistenceFields.register(field, `module "${module.name}"`, module.name)
+    }
+    const persistenceBlocks = new BlockRegistry()
+    for (const module of allModules) for (const block of module.blocks ?? []) persistenceBlocks.register(block, module.name, persistenceFields)
+    const persistenceModels = new ModelRegistry(config.models, allModules, persistenceFields)
+    const retainedIds = new Set<string>([
+      ...inactiveModules.flatMap(module => module.models?.map(model => model.id) ?? []),
+      ...inactiveModules.flatMap(module => module.extensions?.map(extension => extension.model) ?? []),
+    ])
+    retainedModels.push(...localizedModelsAndNone(persistenceModels, persistenceFields, persistenceBlocks)
+      .filter(model => retainedIds.has(model.id)))
+  }
   const prefixes = new Map<string, string>()
   for (const model of compiledModels) {
     const owner = prefixes.get(model.idPrefix)
@@ -291,6 +315,8 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     }
     for (const target of field.targets ?? (field.relationTo ? [field.relationTo] : [])) {
       if (!compiledModels.some(candidate => candidate.id === target)) {
+        if (retainedModels.some(candidate => candidate.id === target))
+          fail('INVALID_CONFIG', `Field "${model.id}.${field.path}" needs disabled model "${target}". Enable its module or reconcile the relationship before deactivation.`)
         unknownDeclaration('MODEL_NOT_FOUND', `Field "${model.id}.${field.path}" references missing model "${target}".`,
           `${model.id}.${field.path}`, target, compiledModels.map(candidate => candidate.id))
       }
@@ -328,8 +354,17 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     for (const model of module.models ?? []) register('model:' + model.id, model.migrations)
     register('module:' + module.name, module.migrations, module.models?.filter(model => !model.migrations).map(model => model.id))
   }
+  const activeOwners = owners.length
+  for (const module of inactiveModules) {
+    for (const model of module.models ?? []) register('model:' + model.id, model.migrations)
+    // Keep ownership for safe physical routing, but do not expose disabled owner migrations as runnable.
+    register('module:' + module.name, module.migrations, module.models?.filter(model => !model.migrations).map(model => model.id))
+  }
+  const retainedOwners = owners.splice(activeOwners)
   return {
     ...(owners.length ? { owners } : {}),
+    ...(retainedOwners.length ? { retainedOwners } : {}),
+    ...(retainedModels.length ? { retainedModels } : {}),
     version: 1,
     ...(config.modules?.some(module => module.name === 'redirects' && module.redirects !== undefined) ? { redirects: true as const } : {}),
     ...(translationDrift ? { translationDrift: { sourceLocale: canonicalLocaleCode(translationDrift.sourceLocale) } } : {}),

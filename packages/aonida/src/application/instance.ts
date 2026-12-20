@@ -21,7 +21,7 @@ import type { OperationAccess } from '../../../modules/auth/authorization.js'
 import { authorizeAccess } from '../../../modules/auth/authorization.js'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
 import type { ImportExportAPI } from '../../../modules/content-transfer/contracts.js'
-import { createModuleLifecycle } from './module-lifecycle.js'
+import type { ModuleResolver } from '../models/types.js'
 import { authorizeMediaAccess } from '../../../modules/auth/management-policy.js'
 import { allSecretFieldPermissions } from '../../../modules/auth/field-access.js'
 import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
@@ -139,6 +139,7 @@ export type Media = {
 }
 
 export interface App {
+  readonly modules: ModuleResolver<Record<string, unknown>>
   readonly api: AppAPI
   readonly auth: AppAuth
   readonly notifications: NotificationAPI
@@ -161,7 +162,7 @@ export interface App {
   /** Process a bounded native job batch for a trusted worker or wakeup provider. */
   readonly processJobs: JobsAPI['processBatch']
   /** Process a bounded Outbox delivery batch for a trusted worker or wakeup provider. */
-  readonly processOutbox: NonNullable<import('../database/types.js').DatabaseAdapter['outbox']>['process']
+  processOutbox(input?: { limit?: number; signal?: AbortSignal }): ReturnType<NonNullable<import('../database/types.js').DatabaseAdapter['outbox']>['process']>
   readonly logger: Logger
   close(): Promise<void>
 }
@@ -209,7 +210,12 @@ type ConfiguredExecution<C, Call extends { name: string; input: unknown; output:
   }
 type ModuleWorkflow<M> = M extends { readonly workflows: readonly (infer W extends AnyWorkflow)[] } ? W : never
 type RegisteredWorkflow<C> = C extends { readonly modules: readonly (infer M)[] } ? ModuleWorkflow<M> : never
-type ConfiguredApp<C> = Omit<App, 'storage' | 'api' | 'jobs' | 'workflows'> & {
+type ModuleAPIs<C> = C extends { readonly modules: readonly (infer M)[] }
+  ? { [D in M as D extends { readonly name: infer N extends string } ? N : never]:
+      import('../models/module-definition.js').ModuleAPIOf<D> }
+  : 'modules' extends keyof C ? Record<string, unknown> : Record<never, never>
+type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' | 'workflows'> & {
+  readonly modules: ModuleResolver<ModuleAPIs<C>>
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
@@ -225,7 +231,7 @@ export async function createApp(config: AppConfig, options: { readonly root?: st
 export async function createAppHost(config: AppConfig, options: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean } = {}, testHooks?: TestApplicationHooks): Promise<AppHost> {
   let application!: App
   const durable = new Map<string, { name: string; run: (event: import('../../../modules/content/public/outbox.js').CustomDelivery, signal: AbortSignal) => Promise<void> }>()
-  const resources = await createAppResources(config, { ...options, getApp: () => application,
+  const resources = await createAppResources(config, { ...options, activeHandlers: () => [...durable.keys()], getApp: () => application,
     async deliverEvent(id, event, signal) {
       const listener = durable.get(id)
       if (!listener || listener.name !== event.name) throw new OperationError('INVALID_CONFIG', 'The durable event handler is unavailable.')
@@ -238,7 +244,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   const jobShutdown = new AbortController()
   const moduleShutdown = new AbortController()
   let closing: Promise<void> | undefined
-  const modules = createModuleLifecycle()
+  const modules = services.moduleLifecycle
   const track = <T>(work: () => T | Promise<T>): Promise<T> => {
     if (lifecycle !== 'active') return Promise.reject(new OperationError('INVALID_OPERATION', 'The application is closing or closed.'))
     const pending = Promise.resolve().then(work)
@@ -284,9 +290,11 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       }))
     }
     return runAuthorized(execution, ctx => {
-      const decision = authorizeAccess(ctx.actor, operation.access, operationAccessContext(input, execution.locale))
+      const decision = authorizeAccess(ctx.actor, operation.access, operationAccessContext(input, execution.locale ?? active?.locale))
       if (!decision.allowed) throw new OperationError('RECORD_ACCESS_DENIED', decision.reason)
-      return invokeOperation(operation, { input, app: application, ctx })
+      const owner = modules.operationOwner(operation.name)
+      const app = owner ? modules.view(owner) : application
+      return invokeOperation(operation, { input, app, ctx: owner ? Object.freeze({ ...ctx, app }) : ctx })
     })
   }
 
@@ -297,7 +305,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     if (active && execution.actor !== undefined && execution.actor !== active.actor)
       return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'Nested operations cannot switch actors.'))
     if (active?.transaction && active.actor) {
-      const ctx = makeContext(active.transaction, active.context, active.actor, execution.locale, active.isActive ?? (() => false))
+      const ctx = makeContext(active.transaction, active.context, active.actor, execution.locale ?? active.locale, active.isActive ?? (() => false))
       return active.transaction.participate(() => work(ctx))
     }
     const source = active?.context.source === 'studio' ? 'studio' : 'local-api'
@@ -306,7 +314,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       try {
         return await services.api.transaction(async (transaction, database) => {
           const ctx = makeContext(transaction, context, actor, execution.locale, () => contextActive)
-          return services.execution.run({ actor, context, transaction, ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
+          return services.execution.run({ actor, context, ...(execution.locale && { locale: execution.locale }), transaction, ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
             transaction.participate(() => work(ctx)))
         })
       } finally { contextActive = false }
@@ -382,7 +390,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       const outbox = services.database?.outbox
       if (!outbox) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The Transactional Outbox is not configured for this application.')
       return services.execution.run({ context: { source: 'system', actor: { type: 'system' } } }, () => outbox.process({
-        ...input, signal: input?.signal ? AbortSignal.any([jobShutdown.signal, input.signal]) : jobShutdown.signal,
+        ...input, activeHandlers: [...durable.keys()], signal: input?.signal ? AbortSignal.any([jobShutdown.signal, input.signal]) : jobShutdown.signal,
       }))
   })
   const declarations = new Set(services.modules.ordered.flatMap(module => module.events ?? []))
@@ -419,6 +427,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   const notifications = testHooks?.notify?.(services.notifications) ?? services.notifications
   const { project, translation } = services
   const publicApp = Object.freeze<App>({
+    modules: modules.resolver,
     api: Object.freeze<AppAPI>({
       execute,
       tags: (command, options = {}) => {
@@ -559,7 +568,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   application = publicApp
   try {
     services.workflowRuntime.subscribe(publicApp)
-    await modules.initialize(services.modules.ordered, publicApp, moduleShutdown.signal)
+    await modules.initialize(services.modules.ordered, publicApp, moduleShutdown.signal, pending => {
+      executions.add(pending)
+      void pending.finally(() => executions.delete(pending)).catch(() => undefined)
+    })
     resources.startDelivery()
   } catch (error) {
     try { await publicApp.close() }

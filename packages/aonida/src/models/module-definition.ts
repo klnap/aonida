@@ -1,0 +1,206 @@
+import type { ZodObject, input, output } from 'zod'
+import type { Module, ModuleServiceContext } from './types.js'
+import { ConfigurationError } from '../errors.js'
+
+const brand = Symbol.for('aonida.module.v1')
+type Schema = ZodObject | undefined
+type Options<S extends Schema> = S extends ZodObject ? output<S> : object
+type Input<S extends Schema> = S extends ZodObject ? input<S> : object
+type Base = Omit<
+  Module,
+  'options' | 'enabled' | 'services' | 'setup' | 'api' | '__requiresConfiguration'
+>
+type Edges = NonNullable<Module['modules']>
+type Context<S extends Schema, P extends object, M extends Edges> = ModuleServiceContext<
+  Readonly<Options<S>>,
+  {
+    [K in NonNullable<M['required'] | M['optional']>[number]]: K extends keyof P ? P[K] : unknown
+  }
+>
+type Tools<C, F> = C & { readonly services: Readonly<F> }
+// Keep the declaration structural so an independently published definition
+// can be emitted without referencing a package-private unique symbol.
+type Registered<D, A> = D & {
+  readonly api?: (context: Parameters<NonNullable<Module['api']>>[0]) => A
+}
+export type ModuleAPIOf<D> = D extends { readonly enabled: false }
+  ? never
+  : D extends { readonly api?: (...args: never[]) => infer API }
+    ? API
+    : object
+type Callable<D, S extends Schema, A> = {
+  readonly descriptor: Readonly<D>
+  (options: { enabled: false }): Registered<D, A> & { readonly enabled: false }
+  (options: Input<S> & { enabled?: boolean }): Registered<D, A>
+} & ({} extends Input<S>
+  ? Registered<D, A> & (() => Registered<D, A>)
+  : { readonly __requiresConfiguration: true })
+
+type Author<P extends object> = <
+  const N extends string,
+  const D extends Base,
+  const M extends Edges = {},
+  S extends Schema = undefined,
+  F extends object = {},
+  A extends object = object,
+>(
+  definition: D &
+    Record<Exclude<keyof D, keyof Base | 'options' | 'services' | 'api' | 'setup'>, never> & {
+      name: N
+      modules?: M
+      options?: S
+      services?: { [K in keyof F]: (context: Context<S, P, M>) => F[K] }
+      api?: (context: Tools<Context<S, P, M>, F>) => A
+      setup?: (context: Tools<Context<S, P, M>, F>) => ReturnType<NonNullable<Module['setup']>>
+    },
+) => Callable<Pick<D, Extract<keyof D, keyof Base>> & { readonly name: N }, S, A>
+
+export function validModuleName(name: unknown): name is string {
+  return (
+    typeof name === 'string' &&
+    (name === 'content-transfer' || /^[a-z][a-zA-Z0-9]*$/.test(name)) &&
+    !(name in Object.prototype) &&
+    name !== 'prototype' &&
+    name !== 'then'
+  )
+}
+
+function immutable(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') {
+    if (typeof value === 'function' || typeof value === 'symbol')
+      throw new ConfigurationError('Module options must contain data only.')
+    return value
+  }
+  if (Array.isArray(value)) return Object.freeze(value.map(immutable))
+  if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
+    throw new ConfigurationError('Module options must be plain data.')
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(value).map(([key, item]) => {
+        if (['__proto__', 'prototype', 'constructor'].includes(key))
+          throw new ConfigurationError('Reserved module option key.')
+        return [key, immutable(item)]
+      }),
+    ),
+  )
+}
+
+export function moduleMetadata(module: Module) {
+  const values: Record<string, unknown> = {}
+  for (const key of ['title', 'description', 'version', 'license', 'author'] as const) {
+    const value = module[key]
+    if (value === undefined) continue
+    if (typeof value !== 'string' || !value.trim() || /[\u0000-\u001f]/.test(value))
+      throw new ConfigurationError(`Invalid module metadata at ${module.name}.${key}.`)
+    values[key] = value.trim()
+  }
+  return values
+}
+
+function declareModule(source: Base & { options?: ZodObject }) {
+  if (
+    !source ||
+    !validModuleName(source.name) ||
+    source.name === 'content-transfer' ||
+    source.name === 'redirects' ||
+    ['id', 'dependencies', 'requires', 'optionalRequires', 'enabled'].some((key) => key in source)
+  )
+    throw new TypeError(
+      'Use a non-reserved camelCase module name and modules.required or modules.optional.',
+    )
+  const { options: schema, ...rest } = source
+  if (
+    'services' in rest &&
+    (!rest.services ||
+      typeof rest.services !== 'object' ||
+      Object.getPrototypeOf(rest.services) !== Object.prototype)
+  )
+    throw new ConfigurationError('Module services must be a plain record of factories.')
+  if (
+    schema !== undefined &&
+    (!schema?.shape || typeof schema.safeParse !== 'function' || 'enabled' in schema.shape)
+  )
+    throw new ConfigurationError(
+      `Module "${source.name}" needs a Zod object without the reserved enabled property.`,
+    )
+  const descriptor = Object.freeze({
+    ...rest,
+    ...moduleMetadata(rest),
+    ...(rest.modules && { modules: immutable(rest.modules) }),
+    ...Object.fromEntries(
+      Object.entries(rest)
+        .filter(([, v]) => Array.isArray(v))
+        .map(([k, v]) => [k, Object.freeze([...(v as unknown[])])]),
+    ),
+    ...('services' in rest && { services: Object.freeze({ ...(rest.services as object) }) }),
+  })
+  const name = source.name
+  const configure = (raw: Record<string, unknown> = {}) => {
+    if (
+      !raw ||
+      typeof raw !== 'object' ||
+      Array.isArray(raw) ||
+      Object.getPrototypeOf(raw) !== Object.prototype ||
+      ('enabled' in raw && typeof raw.enabled !== 'boolean')
+    )
+      throw new ConfigurationError(
+        `Invalid configuration for module "${name}". Use a boolean enabled flag.`,
+      )
+    const { enabled = true, ...values } = raw
+    if (Object.keys(values).some((key) => !schema || !Object.hasOwn(schema.shape, key)))
+      throw new ConfigurationError(
+        `Unknown option for module "${name}". Check the declared options.`,
+      )
+    let options: unknown = {}
+    if (enabled && schema) {
+      let result
+      try {
+        result = schema.safeParse(immutable(values))
+      } catch {
+        throw new ConfigurationError(`Module "${name}" needs synchronous option validation.`)
+      }
+      if (!result.success) {
+        const key = result.error.issues[0]?.path[0]
+        const path = typeof key === 'string' && Object.hasOwn(schema.shape, key) ? '.' + key : ''
+        throw new ConfigurationError(
+          `Invalid configuration at modules.${name}.options${path}. Check required options and types.`,
+        )
+      }
+      options = result.data
+    }
+    return Object.freeze({ ...descriptor, enabled, options: immutable(options) })
+  }
+  // Keep the declarative contributions readable without invoking the configuration factory.
+  // Define name explicitly because JavaScript function names are non-writable.
+  for (const [key, value] of Object.entries(descriptor)) {
+    if (
+      [
+        'prototype',
+        'length',
+        'caller',
+        'arguments',
+        'descriptor',
+        '__proto__',
+        'constructor',
+      ].includes(key)
+    )
+      throw new ConfigurationError('Invalid module descriptor property.')
+    Object.defineProperty(configure, key, { value, enumerable: true })
+  }
+  Object.defineProperties(configure, {
+    descriptor: { value: descriptor },
+    [brand]: { value: configure },
+  })
+  return Object.freeze(configure)
+}
+
+export const defineModule = ((source?: Base) =>
+  source === undefined ? declareModule : declareModule(source)) as unknown as Author<object> &
+  (<Peers extends object>() => Author<Peers>)
+
+export function normalizeModule(module: Module): Module {
+  if (typeof module !== 'function') return module
+  if (!Object.hasOwn(module, brand) || Reflect.get(module, brand) !== module)
+    throw new ConfigurationError('Register a module created by defineModule().')
+  return (module as () => Module)()
+}

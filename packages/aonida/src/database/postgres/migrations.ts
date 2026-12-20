@@ -316,11 +316,28 @@ async function crossOwnerReferenceDrops(db: Database, schema: PostgresSchema): P
     JOIN pg_attribute target_column ON target_column.attrelid = target.oid AND target_column.attnum = constraint_row.confkey[1]
     WHERE constraint_row.contype = 'f' AND source_schema.nspname = 'public'
   `)
-  const statements = crossOwnerReferenceDropStatements(schema, rows.map(row => ({
+  const constraints = rows.map(row => ({
     sourceTable: String(row.source_table), sourceColumn: String(row.source_column), columnCount: Number(row.column_count),
     targetSchema: String(row.target_schema), targetTable: String(row.target_table), targetColumn: String(row.target_column), name: String(row.name),
-  })))
-  return statements
+  }))
+  const statements = crossOwnerReferenceDropStatements(schema, constraints)
+  if (!statements.length) return statements
+  // Owning a table does not establish ownership of an omitted extension column.
+  const references = new Set<string>()
+  for (const entry of schema.models) {
+    for (const table of [entry.document, entry.localized]) {
+      if (!table) continue
+      for (const column of table.columns) {
+        if (column.fieldPath && column.relationTo) references.add(table.name + '.' + column.name)
+      }
+    }
+    for (const relation of entry.relations) references.add(relation.name + '.target_id')
+  }
+  const verified = crossOwnerReferenceDropStatements(schema, constraints.filter(key =>
+    key.columnCount === 1 && key.targetColumn === 'id' && references.has(key.sourceTable + '.' + key.sourceColumn)))
+  if (verified.length !== statements.length)
+    throw new MigrationHistoryError('Cannot establish ownership for a foreign key outside declared references. Restore missing module declarations or review the migration.')
+  return verified
 }
 
 /**
@@ -385,9 +402,18 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
   try {
     const diff = await orm.schema.getUpdateSchemaMigrationSQL({ wrap: false, safe: true, dropTables: false })
     const split = (text: string) => text.split(/;\s*\n/).map(statement => statement.trim().replace(/;$/, '')).filter(Boolean)
+    // MikroORM safe mode still proposes DROP CONSTRAINT for an omitted unique
+    // extension field. A missing declaration is not proof of permission to
+    // remove storage. Only the catalog-verified legacy FK cutover below may drop.
+    const automatic = split(diff.up)
+    const guard = (statements: readonly string[]) => {
+      if (statements.some(statement => /\bdrop\s+(?:constraint|index|table|column|schema|type)\b|\brename\s+(?:column|constraint|to)\b/i.test(statement)))
+        throw new MigrationHistoryError(`Cannot establish ownership for destructive changes in "${namespace}". Restore missing module declarations or reconcile the affected structures with a reviewed migration.`)
+    }
     if (namespace !== 'public') {
+      guard(automatic)
       // The guarded owner migrator creates its namespace and sets the search path.
-      const modelDdl = split(diff.up).filter(statement => !/^create schema /i.test(statement))
+      const modelDdl = automatic.filter(statement => !/^create schema /i.test(statement))
       return [...native, ...modelDdl, ...pairs.statements]
     }
     // The application seeds model registrations after the native installations.
@@ -419,7 +445,6 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
       } else throw new MigrationHistoryError('Redirect scope storage exists without its rule table. Review the migration history before continuing.')
     }
     const db = databaseOf(orm.em)
-    const statements = split(diff.up)
     // Lifecycle foreign keys point at the backing records, never at the SQL projection.
     const stored = <T extends { name: string }>(entry: T) => pairs.views.has(entry.name) ? { ...entry, name: recordTable(entry.name) } : entry
     const referenceDrops = await crossOwnerReferenceDrops(db, {
@@ -431,7 +456,9 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
         })),
       })),
     })
-    const uniqueReferenceDrops = referenceDrops.filter(drop => !statements.some(statement => statement.includes(drop.split(' DROP CONSTRAINT ')[1]!.split(' ')[0]!)))
+    const legacy = new Set(referenceDrops.map(statement => statement.replace('"public".', '').toLowerCase()))
+    const statements = automatic.filter(statement => !legacy.has(statement.replace('"public".', '').toLowerCase()))
+    guard(statements)
     const configured = hierarchical.length
       ? new Set((await db.execute(sql`SELECT model FROM aonida_hierarchy.cms_hierarchy_settings`)).map(row => String(row.model)))
       : new Set<string>()
@@ -442,7 +469,7 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
       ...hierarchical.filter(entry => !configured.has(entry.model.id)).flatMap(entry => hierarchyRootStatements(entry, namespaces?.get(entry.document.name))),
       ...orderable.filter(entry => !orderingConfigured.has(entry.model.id)).flatMap(entry => orderableRootStatements(entry, namespaces?.get(entry.document.name))),
     ]
-    return [...uniqueReferenceDrops, ...statements, ...roots, ...redirectStatements, ...pairs.statements]
+    return [...referenceDrops, ...statements, ...roots, ...redirectStatements, ...pairs.statements]
   } finally { await orm.close() }
 }
 

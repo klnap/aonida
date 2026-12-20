@@ -1,3 +1,4 @@
+import { normalizeModule, validModuleName, moduleMetadata } from './module-definition.js'
 import { validDate, validDateTime } from './validation.js'
 import { defineWorkflow, type AnyWorkflow } from '../../../modules/workflows/contracts.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
@@ -98,7 +99,9 @@ export class ModuleRegistry {
   getWorkflow(name: string) { return this.#workflows.get(name) }
   readonly #operations = new Map<string, { declaration: Operation<any, any>; snapshot: Operation<any, any> }>()
   readonly ordered: readonly Module[]
-  constructor(ordered: readonly Module[]) {
+  readonly #disabledOperations: Set<string>
+  constructor(ordered: readonly Module[], inactive: readonly Module[] = []) {
+    this.#disabledOperations = new Set(inactive.flatMap(module => module.operations?.map(op => op.name) ?? []))
     const events = new Set<string>()
     this.ordered = ordered.map(cloneModule)
     for (const module of this.ordered) {
@@ -156,7 +159,7 @@ export class ModuleRegistry {
     if (typeof request === 'string') return this.#operations.get(request)?.snapshot
     const registered = this.#operations.get(request.name)
     // Standalone operations remain valid, but cannot shadow a module contract.
-    if (!registered) return request
+    if (!registered) return this.#disabledOperations.has(request.name) ? undefined : request
     return request === registered.declaration || request === registered.snapshot ? registered.snapshot : undefined
   }
 }
@@ -228,8 +231,9 @@ export class ModelRegistry {
 export function resolveModules(input: readonly Module[] = []): readonly Module[] {
   if (!Array.isArray(input)) fail('INVALID_CONFIG', 'AppConfig.modules must be an array.')
   const modules = new Map<string, Module>()
-  for (const module of input) {
-    if (!module || typeof module !== 'object' || Array.isArray(module) || typeof module.name !== 'string' || (module.name !== 'content-transfer' && !/^[a-z][a-zA-Z0-9]*$/.test(module.name))) {
+  for (const raw of input) {
+    const module = normalizeModule(raw)
+    if (!module || typeof module !== 'object' || Array.isArray(module) || !validModuleName(module.name)) {
       fail('INVALID_CONFIG', 'Each module must have a camelCase name.')
     }
     if (['id', 'dependencies', 'requires', 'optionalRequires'].some(key => key in module) ||
@@ -237,12 +241,19 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
           Object.keys(module.modules).some(key => key !== 'required' && key !== 'optional'))) {
       fail('INVALID_CONFIG', `Module "${module.name}" must use modules.required and modules.optional.`)
     }
-    checkKeys<Module>(module, 'module.' + module.name, { migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
+    if (module.enabled !== undefined && typeof module.enabled !== 'boolean') fail('INVALID_CONFIG', 'Module enabled must be boolean.')
+    if (module.api !== undefined && typeof module.api !== 'function' ||
+        module.services !== undefined && (!isObject(module.services) || Object.entries(module.services).some(([key, factory]) =>
+          !validModuleName(key) || typeof factory !== 'function'))) fail('INVALID_CONFIG', 'Declare module services and public API as factories.')
+    moduleMetadata(module)
+    checkKeys<Omit<Module, '__requiresConfiguration'>>(module, 'module.' + module.name, { enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
     for (const [label, dependencies] of [['modules.required', module.modules?.required], ['modules.optional', module.modules?.optional]] as const) {
-      if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((dependency: unknown) => typeof dependency !== 'string' || (dependency !== 'content-transfer' && !/^[a-z][a-zA-Z0-9]*$/.test(dependency))))) {
+      if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((dependency: unknown) => !validModuleName(dependency)))) {
         fail('INVALID_CONFIG', `Module "${module.name}" ${label} must contain camelCase module names.`)
       }
     }
+    if (module.modules?.required?.includes(module.name) || module.modules?.optional?.includes(module.name))
+      fail('MODULE_CYCLE', `Circular module dependency: ${module.name} -> ${module.name}.`)
     if (new Set([...(module.modules?.required ?? []), ...(module.modules?.optional ?? [])]).size !== (module.modules?.required?.length ?? 0) + (module.modules?.optional?.length ?? 0)) {
       fail('INVALID_CONFIG', `Module "${module.name}" requirements must be unique and cannot be both required and optional.`)
     }
@@ -264,12 +275,13 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
     }
     const module = modules.get(id)
     if (!module) unknownDeclaration('MISSING_DEPENDENCY', `Missing module dependency: ${[...stack, id].join(' -> ')}.`, 'modules.required', id, modules.keys())
+    if (module.enabled === false) fail('MISSING_DEPENDENCY', `Disabled module dependency: ${[...stack,id].join(' -> ')}. Enable "${id}" or disable its requester.`)
     state.set(id, 'visiting'); stack.push(id)
     for (const dependency of module.modules?.required ?? []) visit(dependency)
-    for (const dependency of module.modules?.optional ?? []) if (modules.has(dependency)) visit(dependency)
+    // Optional dependencies are available only after every required setup completes.
     stack.pop(); state.set(id, 'done'); result.push(module)
   }
-  for (const module of input) visit(module.name)
+  for (const module of modules.values()) if (module.enabled !== false) visit(module.name)
   return result
 }
 

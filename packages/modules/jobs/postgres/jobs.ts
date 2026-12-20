@@ -143,7 +143,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         return mapExecution(rows[0])
       })
     },
-    async claim({ owner, limit, leaseMs }) {
+    async claim({ owner, limit, leaseMs, activeNames }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(leaseMs) || leaseMs < 5_000 || leaseMs > 300_000) throw new RangeError('Job claim bounds are invalid.')
       return transaction(async tx => {
         // Reap at most one batch of terminal leases. Lock executions before their attempts,
@@ -151,6 +151,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         // A statement-wide eligibility cutoff lets the due and expired-lease indexes bound each scan.
         const terminal = await tx(sql`WITH expired AS (
             SELECT id FROM aonida_jobs.cms_job_execution WHERE status = 'running' AND lease_until < statement_timestamp()
+              AND (${activeNames === undefined} OR job_name IN (SELECT jsonb_array_elements_text(${JSON.stringify(activeNames ?? [])}::jsonb)))
               AND (cancel_requested OR attempts_in_budget >= max_attempts OR attempts >= 100)
             ORDER BY lease_until, id FOR UPDATE SKIP LOCKED LIMIT ${limit}
           ), finished AS (
@@ -170,7 +171,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
               AND j.group_step > f.group_step AND j.status = 'queued'
           ) SELECT DISTINCT group_id FROM finished WHERE group_id IS NOT NULL`)
         const rows = await tx(sql`WITH picked AS (
-            SELECT id FROM aonida_jobs.cms_job_execution WHERE NOT cancel_requested AND scheduled_at <= statement_timestamp() AND attempts_in_budget < max_attempts AND attempts < 100 AND
+          SELECT id FROM aonida_jobs.cms_job_execution WHERE NOT cancel_requested AND (${activeNames === undefined} OR job_name IN (SELECT jsonb_array_elements_text(${JSON.stringify(activeNames ?? [])}::jsonb))) AND scheduled_at <= statement_timestamp() AND attempts_in_budget < max_attempts AND attempts < 100 AND
               (COALESCE(group_kind, '') <> 'chain' OR group_step = (SELECT current_step FROM aonida_jobs.cms_job_group g WHERE g.id = cms_job_execution.group_id)) AND
               (status = 'queued' OR (status = 'running' AND lease_until < statement_timestamp()))
             ORDER BY scheduled_at, id FOR UPDATE SKIP LOCKED LIMIT ${limit}
@@ -278,9 +279,9 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         overlap: row.overlap as 'allow' | 'skip', active: Boolean(row.active), nextRunAt: new Date(String(row.next_run_at)).toISOString(),
         ...(row.last_run_at ? { lastRunAt: new Date(String(row.last_run_at)).toISOString() } : {}) }))
     },
-    async processSchedules({ now, limit, nextRun }) {
+    async processSchedules({ now, limit, activeNames, nextRun }) {
       return transaction(async tx => {
-        const schedules = await tx(sql`SELECT * FROM aonida_jobs.cms_job_schedule WHERE active AND next_run_at <= ${now}::timestamptz
+        const schedules = await tx(sql`SELECT * FROM aonida_jobs.cms_job_schedule WHERE active AND (${activeNames === undefined} OR job_name IN (SELECT jsonb_array_elements_text(${JSON.stringify(activeNames ?? [])}::jsonb))) AND next_run_at <= ${now}::timestamptz
           ORDER BY next_run_at, id FOR UPDATE SKIP LOCKED LIMIT ${limit}`)
         let created = 0
         for (const schedule of schedules) {

@@ -73,7 +73,11 @@ test('only serialization and deadlock failures invite a concurrency retry', asyn
 
 test('name collisions are safe input errors while unexpected database failures retain their identity', async () => {
   const write = vi.fn()
-  const api = service({ createRole: write, updateRole: write })
+  const api = service({
+    getRole: async (id) => ({ id, permissions: ['documents:read'] }),
+    createRole: write,
+    updateRole: write,
+  })
   const input = {
     actorId: 'owner',
     name: 'Editors',
@@ -121,4 +125,25 @@ test('direct and inherited grants drop obsolete and protected entries before del
   expect((await api.resolveUser('inactive')).permissions).toEqual([])
   await expect(api.listAssignableTeamRoles('inactive')).rejects.toMatchObject(denied)
   expect(mixed.permissions).toHaveLength(3)
+})
+
+test('editing a role cannot erase grants hidden by an inactive module', async () => {
+  const updateRole = vi.fn()
+  const api = service({
+    getRole: async (id) => ({ id, permissions: ['documents:read', 'archive:write'] }),
+    updateRole,
+  })
+  await expect(
+    api.updateRole({
+      actorId: 'owner',
+      id: 'r',
+      expectedVersion: 1,
+      name: 'Editors',
+      permissions: ['documents:read'],
+    }),
+  ).rejects.toMatchObject({
+    ...denied,
+    message: expect.stringMatching(/unavailable role permissions/i),
+  })
+  expect(updateRole).not.toHaveBeenCalled()
 })

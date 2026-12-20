@@ -44,13 +44,16 @@ export interface PostgresSchema {
   readonly models: readonly PostgresModelSchema[]
 }
 
-export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
+export function compilePostgresSchema(schema: CompiledSchema, options: { readonly includeRetainedModels?: boolean } = {}): PostgresSchema {
+  const logicalModels = options.includeRetainedModels && schema.retainedModels?.length
+    ? [...schema.models.filter(model => !schema.retainedModels!.some(retained => retained.id === model.id)), ...schema.retainedModels]
+    : schema.models
   const tableNames = new Set<string>(['editorial_comment_threads', 'editorial_comments', 'cms_editor_presence', 'content_trash', 'tbd_search', 'cms_hierarchy_settings', 'cms_hierarchy_nodes', 'cms_ordering_rankings', 'cms_ordering_positions', 'cms_ordering_scope_versions', 'cms_ordering_sources', 'cms_notifications', 'cms_notification_preferences'])
   if (schema.redirects) { tableNames.add('cms_redirect_scope'); tableNames.add('cms_redirect_rule') }
-  if (schema.models.some(model => model.upload)) {
+  if (logicalModels.some(model => model.upload)) {
     for (const table of ['media', 'media_reference', 'media_references', 'media_objects', 'media_renditions', 'media_index_state']) tableNames.add(table)
   }
-  const base = schema.models.map(model => {
+  const base = logicalModels.map(model => {
     const tableName = physicalIdentifier(model.id)
     const localeName = model.localization === 'none' ? undefined : physicalIdentifier(`${tableName}_locales`)
     reserveTable(tableNames, tableName, model.id)

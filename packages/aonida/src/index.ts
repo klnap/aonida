@@ -22,3 +22,5 @@ export { defineModule } from './models/types.js'
 
 export { defineWorkflow, defineStep, WorkflowRetry } from '../../modules/workflows/contracts.js'
 export type { Workflow, Step, Steps, RunId, WorkflowSnapshot, Workflows } from '../../modules/workflows/contracts.js'
+
+export type { ModuleResolver, ModuleServiceContext } from './models/types.js'

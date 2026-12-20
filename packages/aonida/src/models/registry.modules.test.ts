@@ -54,10 +54,10 @@ describe('module composition', () => {
   })
 })
 
-test('orders present optional dependencies and ignores absent ones', () => {
+test('resolves optional edges only at runtime, including mixed cycles', () => {
   const feature = { name: 'feature', modules: { optional: ['missing', 'base'] } }
-  expect(resolveModules([feature, { name: 'base' }]).map(module => module.name)).toEqual(['base', 'feature'])
-  expect(() => resolveModules([feature, { name: 'base', modules: { required: ['feature'] } }])).toThrowError(expect.objectContaining({ code: 'MODULE_CYCLE' }))
+  expect(resolveModules([feature, { name: 'base' }]).map(module => module.name)).toEqual(['feature', 'base'])
+  expect(resolveModules([feature, { name: 'base', modules: { required: ['feature'] } }]).map(m => m.name)).toEqual(['feature', 'base'])
   expect(() => resolveModules([{ ...feature, modules: { ...feature.modules, required: ['base'] } }])).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG' }))
 })
 

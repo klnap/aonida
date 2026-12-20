@@ -4,6 +4,9 @@ import { compilePostgresSchema } from './schema.js'
 import { crossOwnerReferenceDropStatements } from './migrations.js'
 import type { CompiledSchema } from '../../models/schema.js'
 import type { PostgresSchema } from './schema.js'
+import { compileAppSchema } from '../../application/app-services.js'
+import { defineModel, text } from '../../models/declarations.js'
+import { defineModule } from '../../models/types.js'
 
 describe('model persistence ownership', () => {
   test('keeps content references scalar while preserving same-owner locale and revision foreign keys', () => {
@@ -40,6 +43,33 @@ describe('model persistence ownership', () => {
     expect(relation.meta.properties.source_id.kind).toBe('m:1')
     expect(relation.meta.properties.target_id).toMatchObject({ type: 'string', fieldName: 'target_id' })
     expect(relation.meta.properties.target_id.entity).toBeUndefined()
+  })
+
+  test('retains disabled module models and extensions only in the persistence schema', () => {
+    const articles = defineModel({ name: 'articles', localization: 'none', fields: { title: text() } })
+    const archive = defineModel({ name: 'archive', localization: 'none', migrations: 'owners/archive', fields: { title: text() } })
+    const inactive = defineModule({
+      name: 'archive',
+      migrations: 'owners/archive-module',
+      models: [archive],
+      extensions: [{ model: 'articles', fields: [{ name: 'legacyReference', type: 'text' }] }],
+    })({ enabled: false })
+    const schema = compileAppSchema({ models: [articles], modules: [inactive] })
+
+    expect(schema.models.map(model => model.id)).toEqual(['articles'])
+    expect(schema.models[0]!.fields.map(field => field.name)).toEqual(['title'])
+    expect(schema.retainedModels?.map(model => model.id).sort()).toEqual(['archive', 'articles'])
+    expect(schema.retainedModels?.find(model => model.id === 'articles')?.fields.map(field => field.name))
+      .toEqual(['title', 'legacyReference'])
+    expect(schema.owners).toBeUndefined()
+    expect(schema.retainedOwners?.map(owner => owner.owner).sort()).toEqual(['model:archive', 'module:archive'])
+
+    const runtime = compilePostgresSchema(schema)
+    const persistence = compilePostgresSchema(schema, { includeRetainedModels: true })
+    expect(runtime.models.map(model => model.model.id)).toEqual(['articles'])
+    expect(persistence.models.find(model => model.model.id === 'articles')?.document.columns.map(column => column.name))
+      .toContain('legacy_reference')
+    expect(persistence.models.map(model => model.model.id)).toContain('archive')
   })
 
   test('plans only data-preserving cross-owner foreign-key removal', () => {

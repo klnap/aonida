@@ -1,4 +1,5 @@
 import { asFunction, asValue } from 'awilix'
+import { createModuleLifecycle } from './module-lifecycle.js'
 import { createServiceContainer } from './service-container.js'
 import { createTags } from '../../../modules/content/tags.js'
 import { createWorkflows } from '../../../modules/workflows/runtime.js'
@@ -131,6 +132,7 @@ export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from "../../.
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from "../../../modules/media/framing.js"
 
 interface AppExecution {
+  readonly locale?: string
   readonly workflow?: true
   readonly signal?: AbortSignal
   readonly context: OperationContext
@@ -141,6 +143,7 @@ interface AppExecution {
 }
 
 export interface AppServices {
+  readonly moduleLifecycle: ReturnType<typeof createModuleLifecycle>
   /** @internal Execution shared by managed operations, HTTP adapters and the background runner. */
   readonly execution: ReturnType<typeof createExecutionScope<AppExecution>>
   readonly content: ContentAPI
@@ -210,7 +213,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   validateTranslationConfig(config.providers?.translation, config.translation)
   const orderedModules = resolveModules(config.modules)
   // Validate named operation contributions before opening database connections.
-  const moduleRegistry = new ModuleRegistry(orderedModules)
+  const moduleRegistry = new ModuleRegistry(orderedModules, config.modules?.filter(module => module.enabled === false))
   const jobNames = new Set<string>()
   for (const job of orderedModules.flatMap(module => module.jobs ?? [])) {
     checkKeys(job, job?.name ?? 'job', { name: true, input: true, result: true, maxAttempts: true, manualRetry: true,
@@ -248,7 +251,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
     }
   }
   validateModuleContributions(orderedModules, models)
-  const schema = compileLogicalSchema({ ...config, modules: orderedModules }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
+  const schema = compileLogicalSchema({ ...config, modules: orderedModules, inactiveModules: config.modules?.filter(module => module.enabled === false) ?? [] }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
   for (const module of orderedModules) if (module.redirects !== undefined) {
     if (module.name !== 'redirects') throw new OperationError('INVALID_CONFIG', 'Redirects configuration must belong to the "redirects" module.')
     validateRedirectConfiguration(module.redirects, new Map(schema.models.map(model => [model.id, model])))
@@ -319,6 +322,7 @@ async function closeConfiguredProviders(config: AppDefinition, logger?: Logger):
 
 async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], getApp?: () => import('./instance.js').App): Promise<AppServices> {
   const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications } = compiled
+  const moduleLifecycle = createModuleLifecycle(root, config.modules?.filter(module => module.enabled === false).map(module => module.name))
   const project = await initializeProject(database, schema, config)
   const redirectsModule = orderedModules.find(module => module.name === 'redirects')
   const redirectsEnabled = redirectsModule?.redirects !== undefined
@@ -336,7 +340,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
 
   const { api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
-  }, fields, config.contentAPI, email, getApp)
+  }, fields, config.contentAPI, email, getApp ? moduleLifecycle.view : undefined)
   const normalized: AppDefinition = {
     models: config.models.map(copyModel),
     ...(config.dashboard ? { dashboard: structuredClone(config.dashboard) } : {}),
@@ -387,11 +391,17 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   })
   const importExportBackground = importExport?.background
   const publicationScheduling = createPublicationScheduling({ api, database, accessManagement, models: schema.models, getJobs })
-  const registeredJobs = orderedModules.flatMap(module => module.jobs ?? [])
+  const registeredJobs = orderedModules.flatMap(module => (module.jobs ?? []).map(job => ({
+    ...job,
+    run: (args: Parameters<typeof job.run>[0]) => job.run({
+      input: args.input, ctx: args.ctx, get app() { return moduleLifecycle.view(module.name) },
+    }),
+  })))
   const contentReleases = createContentReleases({ api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs })
   const workflowRuntime = createWorkflows({ api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
   },logger)
+  if (database) await workflowRuntime.checkActivation()
   const reservedJobs = [...workflowRuntime.jobs,publicationScheduling.job, contentReleases.job, ...(notificationEmailJob ? [notificationEmailJob] : [])]
   const importExportJobs = importExportBackground?.jobs ?? []
   for (const reserved of [...reservedJobs, ...importExportJobs]) if (registeredJobs.some(job => job.name === reserved.name)) throw new OperationError('INVALID_CONFIG', `Job name "${reserved.name}" is reserved by a native feature.`)
@@ -432,6 +442,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   // Register and validate all native job definitions before admitting work.
   const jobs = domain.jobs
   return {
+    moduleLifecycle,
     config: normalized,
     execution,
     fields,

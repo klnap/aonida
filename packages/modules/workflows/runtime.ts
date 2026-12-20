@@ -256,5 +256,14 @@ export function createWorkflows(services: Services, logger: Logger) {
       }
     })
   }
-  return { jobs, api, subscribe, maintain }
+  // All workflow definitions share one resume job. A partially upgraded worker
+  // cannot safely claim that job when another definition is still in use.
+  async function checkActivation() {
+    if (!installed) return
+    const missing = await transaction(services, db =>
+      db.workflows.unavailablePendingDefinition(definitions.map(definition => definition.name)))
+    if (missing) throw new OperationError('INVALID_CONFIG',
+      `Pending workflow "${missing}" is unavailable. Restore its module and reconcile outstanding runs before deactivation.`)
+  }
+  return { jobs, api, subscribe, maintain, checkActivation }
 }
