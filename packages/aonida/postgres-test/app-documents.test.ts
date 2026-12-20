@@ -168,6 +168,14 @@ test('App document calls share a verified session and roll back with their opera
       const reader = await host.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: session } }))
       if (reader.status !== 'ok') throw new Error(reader.status)
       const access = { actor: reader.actor }
+      const sequence = host.app.api.paginate({ model, pagination: { mode: 'cursor', limit: 1 } }, access)
+      const seen = []
+      for await (const row of sequence) seen.push(row.id)
+      expect(seen).toEqual([created.id])
+      const cancelled = new AbortController()
+      cancelled.abort()
+      const batches = host.app.api.paginate({ model }, { ...access, signal: cancelled.signal }).pages()
+      expect((await batches[Symbol.asyncIterator]().next()).done).toBe(true)
       const hits = await host.app.api.search({ query: 'blue', model }, access)
       for (const selected of [[model], [model, model], [model, 'notice']] as const)
         expect(await host.app.api.search({ query: 'blue', model: selected }, access)).toEqual(hits)
@@ -304,6 +312,7 @@ test('App document calls share a verified session and roll back with their opera
       await host.services.accessManagement.assignRoles({ userId, roleIds: [], actorId: owner!.id })
       await expect(host.app.media.stat(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.execute(checkCatalog, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(sequence[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.search({ query: 'Blue' }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.find({ pagination: { total: true }, model }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     } finally { await host.close() }

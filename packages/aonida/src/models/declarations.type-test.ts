@@ -212,6 +212,12 @@ async function registeredExtensions() {
 }
 
 async function consumerResultContracts(app: Awaited<ReturnType<typeof createApp<typeof config>>>) {
+  for await (const item of app.api.paginate({ model: 'article', select: { title: true } })) {
+    const text: string | null | undefined = item.title
+    // @ts-expect-error iteration preserves the field projection
+    item.rank
+    void text
+  }
   const result = await app.api.find({ model: 'article', select: { title: true } })
   const title: string | null | undefined = result.results[0]?.title
   // @ts-expect-error a collection can be empty, and a field may be absent from an existing document
@@ -245,6 +251,21 @@ async function sdkConsumer() {
     { ...shape, id: 'homepage', single: true },
   ] } as const
   const client = createClient<typeof schema>({ url: 'https://example.test' })
+  const groups = await client.search({ query: 'blue', groupBy: 'model', model: {
+    article: { pagination: { mode: 'cursor', total: true } }, author: { pagination: false },
+  } })
+  const next: string | null = groups.pagination.article.nav.cursors.next
+  const disabled: false = groups.pagination.author
+  const count: number = groups.pagination.article.total.items
+  // @ts-expect-error cursor totals have no page count
+  groups.pagination.article.total.pages
+  for await (const batch of client.paginate({ model: 'article', pagination: { mode: 'cursor' } }).pages()) {
+    const continuation: string | null = batch.pagination.nav.cursors.next
+    // @ts-expect-error only numbered windows report ranges
+    batch.pagination.range
+    void continuation
+  }
+  void [next, disabled, count]
   const page = pagination.pages({ limit: 5 })
   const limit: 5 = page.limit
   const result = await client.query({ queries: {
