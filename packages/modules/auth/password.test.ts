@@ -63,3 +63,27 @@ test('context terms are normalized for screening but exact exclusions are not fo
   for (const value of [password, 'ＥｄＩｔｏＲ', 'ＡＯＮＩＤＡ']) expect(await screen(value)).toBe(true)
   expect(isPasswordCompromised).not.toHaveBeenCalled()
 })
+
+test('Argon2id salts are independent and only reviewed parameter sets reach verification', async () => {
+  const codec = createPasswordCodec()
+  const password = 'Ａ' + crypto.randomUUID()
+  const hash = await codec.hash(password)
+  expect(hash.startsWith('$argon2id$v=19$m=19456,t=2,p=1$')).toBe(true)
+  expect(hash === await codec.hash(password)).toBe(false)
+  expect(await codec.verify({ hash, password })).toBe(true)
+  expect(await codec.verify({ hash, password: password.normalize('NFKC') })).toBe(false)
+  for (const invalid of ['', hash.replace('m=19456', 'm=19457'), hash.slice(0, -1), hash.slice(0, -1) + '/', 'exact-v1:bad']) {
+    expect(await codec.verify({ hash: invalid, password })).toBe(false)
+  }
+  const old = 'exact-v1:' + await hashPassword(Buffer.from(password, 'utf16le').toString('base64'))
+  const transition = createPasswordCodec(new Date(Date.now() + 60_000).toISOString())
+  expect(await codec.verify({ hash: old, password })).toBe(false)
+  expect(await transition.verify({ hash: old, password })).toBe(true)
+  expect(await transition.verify({ hash: old, password: password.normalize('NFKC') })).toBe(false)
+})
+
+test('multiple codec instances share bounded admission and recover after saturation', async () => {
+  const attempts = await Promise.allSettled(Array.from({ length: 19 }, () => createPasswordCodec().hash(crypto.randomUUID())))
+  expect(attempts.filter(result => result.status === 'rejected')).toHaveLength(1)
+  expect(typeof await createPasswordCodec().hash(crypto.randomUUID())).toBe('string')
+})

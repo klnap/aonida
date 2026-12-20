@@ -294,6 +294,7 @@
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
+    "@node-rs/argon2": "2.2.2",
     "@clack/prompts": "1.9.0",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",

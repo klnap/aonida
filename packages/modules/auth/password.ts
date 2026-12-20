@@ -1,22 +1,65 @@
 import { legacyDeadline, validateExclusions } from './password-policy.js'
 import { isPasswordCompromised } from 'better-auth/plugins/haveibeenpwned'
 import { createHash } from 'node:crypto'
-import { hashPassword, verifyPassword } from 'better-auth/crypto'
+import { verifyPassword } from 'better-auth/crypto'
+import { type Options, hash as derive, verify as matches } from '@node-rs/argon2'
 
-// Better Auth 1.7 applies NFKC before scrypt. Encode every JS code unit losslessly
-// as ASCII first. Unmarked credentials keep their original verifier only during a configured transition.
-const exact = 'exact-v1:'
+// One shared budget per loaded runtime, including provisioning, resets and legacy checks.
+// Transfer the slot directly to the oldest waiter to avoid oversubscription.
+const waiting: Array<() => void> = []
+let active = 0
+async function limited<T>(work: () => Promise<T>): Promise<T> {
+  if (active < 2) active++
+  else {
+    if (waiting.length >= 16) throw new Error('Password processing capacity exceeded.')
+    await new Promise<void>(resolve => waiting.push(resolve))
+  }
+  try { return await work() }
+  finally {
+    const next = waiting.shift()
+    if (next) next()
+    else active--
+  }
+}
+
+const policy = Object.freeze({
+  // Native binding enum values for Argon2id and v19 (ambient const enums).
+  algorithm: 2, version: 1,
+  memoryCost: 19_456, timeCost: 2, parallelism: 1, outputLen: 32,
+} satisfies Options)
+// Allow only reviewed PHC profiles before the native verifier allocates memory.
+// Retain old profiles explicitly when introducing a new writer.
+// Restrict trailing Base64 bits to canonical 16-byte salt and 32-byte output encodings.
+const accepted = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]{21}[AQgw]\$[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]$/
+// The native binding expects UTF-8. Preserve every JS code unit without normalization.
 const encode = (password: string) => Buffer.from(password, 'utf16le').toString('base64')
+const exact = 'exact-v1:'
+const legacy = /^[0-9a-f]{32}:[0-9a-f]{128}$/
 
 export function createPasswordCodec(until?: string) {
   const cutoff = legacyDeadline(until)
   return {
-    async hash(password: string) {
-      return exact + await hashPassword(encode(password))
+    hash(password: string) {
+      return limited(() => derive(encode(password), policy))
     },
-    async verify({ hash, password }: { hash: string; password: string }) {
-      if (hash.startsWith(exact)) return verifyPassword({ hash: hash.slice(exact.length), password: encode(password) })
-      return Date.now() < cutoff && await verifyPassword({ hash, password })
+    verify({ hash, password }: { hash: string; password: string }) {
+      return limited(async () => {
+        if (typeof hash === 'string' && hash.length <= 180) {
+          if (accepted.test(hash)) {
+            try { return await matches(hash, encode(password)) }
+            catch { return false }
+          }
+          const encoded = hash.startsWith(exact)
+          const prior = encoded ? hash.slice(exact.length) : hash
+          if (Date.now() < cutoff && legacy.test(prior)) {
+            const valid = await verifyPassword({ hash: prior, password: encoded ? encode(password) : password })
+            return valid && Date.now() < cutoff
+          }
+        }
+        // Rejected records still pay the current password cost.
+        await derive(encode(password), policy)
+        return false
+      })
     },
   }
 }

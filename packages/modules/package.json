@@ -131,6 +131,7 @@
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
+    "@node-rs/argon2": "2.2.2",
     "aonida": "workspace:*",
     "better-auth": "1.7.29",
     "openjsxl": "1.1.0",
