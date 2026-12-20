@@ -25,8 +25,8 @@ export async function profile({ call, sql, log, slug }) {
     await Promise.all(
       Array.from({ length: 25 }, async () => {
         for (let i = 0; i < 8; i++) {
-          const result = await call('find', 'product', { limit: 10, sort: ['slug'] })
-          assert.equal(result.docs[0].slug, slug(1))
+          const result = await call('find', 'product', { pagination: { limit: 10, total: true }, sort: ['slug'] })
+          assert.equal(result.results[0].slug, slug(1))
         }
       }),
     )

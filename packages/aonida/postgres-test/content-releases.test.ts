@@ -72,7 +72,7 @@ describe('PostgreSQL content releases', () => {
         expect(rows[0]).toMatchObject({ status: 'completed', history_count: 1 })
 
         const revisionBound = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Selected historical title', identifier: 'revision-bound' } })
-        const historical = (await runtime.api.findRevisions({ model: 'categories', id: revisionBound.id, locale: 'en', includeSummaries: true })).docs.find(item => item.operation === 'create')!
+        const historical = (await runtime.api.findRevisions({ model: 'categories', id: revisionBound.id, locale: 'en', includeSummaries: true })).results.find(item => item.operation === 'create')!
         const changed = await runtime.api.update({ model: 'categories', id: revisionBound.id, locale: 'en', expectedVersion: revisionBound.version!, data: { name: 'Newer working title' } })
         const selectedRevisionRelease = await runtime.contentReleases.create({ name: 'Explicit revision release', entries: [{
           model: 'categories', documentId: revisionBound.id, operation: 'publish', locales: ['en'], expectedVersion: changed.version!, includeShared: true, revisionIds: [historical.id],

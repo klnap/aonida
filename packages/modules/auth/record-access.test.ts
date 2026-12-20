@@ -95,8 +95,8 @@ describe('native record access', () => {
     const documents = { findDocuments: async (query: Parameters<DatabaseOperations['findDocuments']>[0]) => { queries.push(query); return result } }
     const database = { documents } as unknown as DatabaseAdapter
     const api = createLocalAPI(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
-    const list = await api.find({ model: 'articles', context, where: { status: { eq: 'draft' } }, page: 2, limit: 1 })
-    expect(list.totalDocs).toBe(0)
+    const list = await api.find({ model: 'articles', context, where: { status: { eq: 'draft' } }, pagination: { page: 2, limit: 1, total: true } })
+    expect(list.pagination && list.pagination.total?.items).toBe(0)
     expect(queries[0]).toMatchObject({ offset: 1, limit: 1, where: { kind: 'and' } })
     expect(queries[0]!.where).toEqual({ kind: 'and', predicates: [
       { kind: 'condition', path: ['status'], localized: false, operator: 'eq', value: 'draft' },

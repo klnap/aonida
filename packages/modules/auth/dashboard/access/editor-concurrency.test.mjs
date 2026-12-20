@@ -45,8 +45,8 @@ afterEach(async () => {
 async function mount(Component, methods) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const client = {
-    listAccessUsers: async () => ({ users: [user], total: 1 }),
-    listAccessTeams: async () => ({ teams: [], total: 0 }),
+    listAccessUsers: async () => ({ results: [user], pagination: { total: { items: 1 }, nav: { has: { next: false } } } }),
+    listAccessTeams: async () => ({ results: [], pagination: { total: { items: 0 }, nav: { has: { next: false } } } }),
     listAccessRoles: async () => [role],
     listAccessPermissions: async () => [],
     getOwnProfile: async () => user,
@@ -119,7 +119,7 @@ test('an administrator submits the version shown when editing a member profile',
   await mount(AccessManagement, { updateAccessUser })
   const field = document.querySelector('details form input')
   await edit(field, 'Edited')
-  await refresh(usersKey, { users: [{ ...user, version: 5, lastName: 'New' }], total: 1 })
+  await refresh(usersKey, { results: [{ ...user, version: 5, lastName: 'New' }], pagination: { total: { items: 1 }, nav: { has: { next: false } } } })
   await click('common.actions.save')
   expect(updateAccessUser).toHaveBeenCalledWith(
     user.userId,
@@ -145,7 +145,7 @@ test('invitation retry preserves explicit grants until acknowledged', async () =
     .fn()
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValue({})
-  const listAccessInvitations = vi.fn().mockResolvedValue({ invitations: [] })
+  const listAccessInvitations = vi.fn().mockResolvedValue({ results: [], pagination: { nav: { has: { next: false } } } })
   await mount(AccessManagement, { createAccessInvitation, listAccessInvitations })
   await click('access.invitations')
   const address = document.querySelector('input[type=email]')
@@ -195,7 +195,7 @@ test('invalid structured edits cannot save the previous value, and cancellation 
   const profileFields = [{ name: 'settings', path: 'settings', type: 'json' }]
   await mount(AccessManagement, {
     updateAccessUser,
-    listAccessUsers: async () => ({ users: [member], total: 1, profileFields }),
+    listAccessUsers: async () => ({ results: [member], pagination: { total: { items: 1 }, nav: { has: { next: false } } }, profileFields }),
   })
   const field = () => document.querySelector('details form textarea')
   await edit(field(), '{"limit":2}')
@@ -239,7 +239,7 @@ test('member status changes use the current row version without submitting pendi
   await mount(AccessManagement, { setUserStatus, updateAccessUser })
   const family = () => document.querySelectorAll('details form input')[1]
   await edit(family(), 'Pending')
-  await refresh(usersKey, { users: [{ ...user, version: 5 }], total: 1 })
+  await refresh(usersKey, { results: [{ ...user, version: 5 }], pagination: { total: { items: 1 }, nav: { has: { next: false } } } })
   await click('access.deactivate')
   expect(setUserStatus).toHaveBeenCalledWith(user.userId, 5, 'inactive')
   expect(updateAccessUser).not.toHaveBeenCalled()

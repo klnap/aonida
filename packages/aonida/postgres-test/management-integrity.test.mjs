@@ -21,9 +21,9 @@ test(
       expect((await get('/quality?stage=draft&locale=en')).issues).toEqual(
         (await client.inspectQuality(model, id, { locale, stage })).issues,
       )
-      expect(await client.contentHealth({ model, locale, stage, page: 1 })).toMatchObject({
+      expect(await client.contentHealth({ model, locale, stage, pagination: { page: 1, total: true } })).toMatchObject({
         evaluated: 1,
-        totalDocs: 1,
+        pagination: { total: { items: 1 } },
       })
       for (const direction of ['incoming', 'outgoing']) {
         const report = await get(
@@ -56,7 +56,7 @@ test(
         409,
       )
       const history = (await get('/revisions?locale=en')).result
-      const original = history.docs.find(
+      const original = history.results.find(
         (item) => item.version === version && item.locale === locale,
       )
       const revision = '/revisions/' + original.id
@@ -72,8 +72,8 @@ test(
           impactToken: await impact('trash'),
         }),
       ).toMatchObject({ id, trashed: true })
-      const list = () => request('trash?model=categories&page=1')
-      const { entries } = await list()
+      const list = () => request('trash?model=categories&pagination={"total":true}')
+      const { results: entries } = await list()
       expect(entries).toMatchObject([{ id, model }])
       const receipt = {
         expectedVersion: entries[0].version,
@@ -82,12 +82,12 @@ test(
       }
       await request(trash + '/restore', 'POST', { ...receipt, trashedAt: 'bad' }, 400)
       await request(trash + '/restore', 'POST', { ...receipt, impactToken: originalToken }, 409)
-      expect((await list()).total).toBe(1)
+      expect((await list()).pagination.total.items).toBe(1)
       expect(await request(trash + '/restore', 'POST', receipt)).toMatchObject({
         restored: true,
         id,
       })
-      expect((await list()).total).toBe(0)
+      expect((await list()).pagination.total.items).toBe(0)
       expect((await client.getDocument(model, id, locale)).document.name).toBe('Station')
     }),
   60000,

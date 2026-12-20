@@ -140,7 +140,7 @@ const visibility = {
 const input = { query: '  Żółć  ', stage: 'draft', visibility }
 
 test('search intersects registered locales, model policies, field grants and publication scope before executing', async () => {
-  const execute = vi.fn(async () => ({ results: [], truncated: false }))
+  const execute = vi.fn(async () => ({ results: [], pagination: { mode: 'page', nav: { has: { prev: false, next: false } } } }))
   const search = createContentSearch(schema, execute, registry)
   await search(input)
   expect(execute).toHaveBeenLastCalledWith(
@@ -190,7 +190,7 @@ test('search rejects excessive scopes and invalid queries without running a part
     { visibility: { grants: [] } },
     { visibility: { grants: [{ model: 'assets', ids: [], fields: ['@filename'] }] } },
   ])
-    expect(await search({ ...input, ...change })).toEqual({ results: [], truncated: false })
+    expect(await search({ ...input, ...change })).toMatchObject({ results: [], pagination: { mode: 'page', nav: { has: { prev: false, next: false } } } })
   const ids = Array.from({ length: 2049 }, (_, i) => 'item-' + i)
   await expect(
     search({ ...input, visibility: { grants: [{ model: 'assets', ids, fields: ['@filename'] }] } }),

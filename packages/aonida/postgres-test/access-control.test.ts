@@ -1,3 +1,4 @@
+import { normalizePagination } from 'aonida/internal'
 import { createAppServices } from 'aonida/internal'
 import { describe, expect, test } from 'vite-plus/test'
 import { migrate, postgres } from 'aonida/database/postgres'
@@ -152,12 +153,21 @@ describe('native access-control persistence', () => {
           const userTwo = await access.getUserAuthorization('team-user-two')
           expect(userTwo?.roles).toEqual([])
           expect(userTwo?.effectiveRoleAssignments).toEqual([{ role: readRole, direct: false, teams: [{ id: design.id, name: design.name }] }])
-          expect((await access.listUsers({ page: 1, limit: 10, roleId: readRole.id, roleAssignment: 'direct' })).users.map(item => item.userId)).toEqual(['team-user-one'])
-          expect((await access.listUsers({ page: 1, limit: 10, roleId: readRole.id, roleAssignment: 'effective' })).users.map(item => item.userId).sort()).toEqual(['team-user-one', 'team-user-two'])
-          expect((await access.listUsers({ page: 1, limit: 10, teamId: design.id })).users.map(item => item.userId).sort()).toEqual(['team-user-one', 'team-user-two'])
-          expect((await access.listUsers({ page: 1, limit: 10, withoutTeams: true })).users.map(item => item.userId).sort()).toEqual(['team-manager', 'team-owner', 'team-user-three'])
+          const secret = crypto.randomUUID()
+          const readUsers = (after?: string) => access.listUsers({ window: {
+            plan: normalizePagination({ mode: 'cursor', limit: 2, after }), secret, binding: { operation: 'users' },
+          } })
+          const firstUsers = await readUsers()
+          if (!firstUsers.pagination || firstUsers.pagination.mode !== 'cursor') throw new Error('Expected user cursors')
+          expect(firstUsers.pagination.total).toBeUndefined()
+          const moreUsers = await readUsers(firstUsers.pagination.nav.cursors.next!)
+          expect(new Set([...firstUsers.results, ...moreUsers.results].map(row => row.userId)).size).toBe(4)
+          expect((await access.listUsers({ window: { plan: normalizePagination({ limit: 10, total: true }), binding: {}, secret: undefined }, roleId: readRole.id, roleAssignment: 'direct' })).results.map(item => item.userId)).toEqual(['team-user-one'])
+          expect((await access.listUsers({ window: { plan: normalizePagination({ limit: 10, total: true }), binding: {}, secret: undefined }, roleId: readRole.id, roleAssignment: 'effective' })).results.map(item => item.userId).sort()).toEqual(['team-user-one', 'team-user-two'])
+          expect((await access.listUsers({ window: { plan: normalizePagination({ limit: 10, total: true }), binding: {}, secret: undefined }, teamId: design.id })).results.map(item => item.userId).sort()).toEqual(['team-user-one', 'team-user-two'])
+          expect((await access.listUsers({ window: { plan: normalizePagination({ limit: 10, total: true }), binding: {}, secret: undefined }, withoutTeams: true })).results.map(item => item.userId).sort()).toEqual(['team-manager', 'team-owner', 'team-user-three'])
           expect(await access.listTeamRoles(marketing.id)).toMatchObject([{ id: readRole.id }])
-          expect(await access.listRoleTeams({ roleId: readRole.id, query: 'ign', page: 1, limit: 10 })).toMatchObject({ total: 1, teams: [{ id: design.id }] })
+          expect(await access.listRoleTeams({ roleId: readRole.id, query: 'ign', window: { plan: normalizePagination({ limit: 10, total: true }), binding: {}, secret: undefined } })).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ id: design.id }] })
           expect(await access.deleteRole(readRole.id)).toBe('assigned')
 
           expect(await access.changeUserRoleAssignments({ userIds: ['team-user-two'], addRoleIds: [writeRole.id], removeRoleIds: [], actorId: 'team-owner' })).toBe('updated')
@@ -348,7 +358,7 @@ describe('native access-control persistence', () => {
           expect(await access.getUserProfile('owner-user')).toMatchObject({ firstName: 'Super Admin', superAdmin: true, version: 1 })
           expect(await access.updateOwnUserProfile({ userId: 'owner-user', expectedVersion: 1, firstName: 'Super Admin', lastName: 'One', profile: { title: 'Founder' } })).toMatchObject({ name: 'Super Admin One', profile: { title: 'Founder' }, superAdmin: true, version: 2 })
           expect(await access.updateUser({ userId: 'owner-user', expectedVersion: 2, firstName: 'Changed', lastName: 'Super Admin', profile: {}, actorId: 'owner-user' })).toBe('protected-super-admin')
-          expect((await access.listUsers({ page: 1, limit: 10, query: 'editor@example.test' })).users).toMatchObject([
+          expect((await access.listUsers({ window: { plan: normalizePagination({ limit: 10, total: true }), binding: {}, secret: undefined }, query: 'editor@example.test' })).results).toMatchObject([
             { userId: 'editor-user', firstName: 'Editor', status: 'active', superAdmin: false, roles: [{ id: 'publisher-role' }, { id: 'editor-role' }] },
           ])
           expect(await access.listEligibleUsers({ query: 'editor@example.test', limit: 10 })).toEqual([{ id: 'editor-user', name: 'Editor', email: 'editor@example.test' }])
@@ -396,7 +406,7 @@ describe('native access-control persistence', () => {
             await auth.revokeUserSessions(userId)
             expect(Number((await sql`SELECT count(*)::int AS count FROM auth."session" WHERE "userId" = ${userId}`)[0]?.count)).toBe(0)
           } finally { await auth.close() }
-          expect((await access.listInvitations({ page: 1, limit: 10, status: 'revoked' })).invitations.map(invite => invite.id)).toEqual(['invite-old'])
+          expect((await access.listInvitations({ window: { plan: normalizePagination({ limit: 10, total: true }), binding: {}, secret: undefined }, status: 'revoked' })).results.map(invite => invite.id)).toEqual(['invite-old'])
           const temporary = await access.createRole({ id: 'temporary-role', name: 'Temporary', description: '', permissions: [], actorId: 'owner-user' })
           const pendingDigest = new Uint8Array(32).fill(33)
           const pendingTeam = await access.createTeam({ id: 'pending-team', name: 'Pending team', description: '' })

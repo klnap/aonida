@@ -243,8 +243,8 @@ test('CMS draft import and conditional product publication use real managed docu
     await processReady(app)
     expect(await app.workflows.get(news,{ actor })).toMatchObject({ status: 'succeeded' })
     expect(await app.workflows.get(sync,{ actor })).toMatchObject({ status: 'succeeded' })
-    expect(await app.api.find({ model: 'article' },{ actor })).toMatchObject({ totalDocs: 1,docs: [{ title: 'News' }] })
-    expect(await app.api.find({ model: 'product',stage: 'published' },{ actor })).toMatchObject({ totalDocs: 1,docs: [{ title: 'HAT' }] })
+    expect(await app.api.find({ pagination: { total: true }, model: 'article' },{ actor })).toMatchObject({ pagination: { total: { items: 1 } },results: [{ title: 'News' }] })
+    expect(await app.api.find({ pagination: { total: true }, model: 'product',stage: 'published' },{ actor })).toMatchObject({ pagination: { total: { items: 1 } },results: [{ title: 'HAT' }] })
   })
 },60000)
 

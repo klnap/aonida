@@ -166,6 +166,25 @@ test.runIf(tools)(
             await page.getByText('No matching results', { exact: true }).waitFor()
             await input.fill('Read only')
             await hit.waitFor()
+            for (let i = 0; i < 21; i++)
+              await services.api.create({ model: 'managed', data: { title: 'Traversal ' + String(i).padStart(2, '0') } })
+            const start = requests()
+            await input.fill('Traversal')
+            const options = page.getByRole('option').filter({ hasText: 'Traversal ' })
+            await expect.poll(() => options.count()).toBe(20)
+            const titles = await options.allTextContents()
+            const dialog = page.getByRole('dialog')
+            const started = performance.now()
+            await dialog.getByRole('button', { name: 'Next', exact: true }).click()
+            await expect.poll(() => options.count()).toBe(1)
+            expect(titles).not.toContain(await options.first().textContent())
+            const returned = performance.now()
+            await dialog.getByRole('button', { name: 'Previous', exact: true }).click()
+            await expect.poll(() => options.allTextContents()).toEqual(titles)
+            expect(requests() - start).toBe(3)
+            if (process.env.AONIDA_SHOTS) process.stderr.write(JSON.stringify({
+              searchRequests: requests() - start, nextMs: returned - started, previousMs: performance.now() - returned,
+            }) + '\n')
             expect(errors).toEqual([])
           } catch (error) {
             console.error(calls, errors, (await page.locator('body').innerText()).slice(-800))
@@ -179,7 +198,7 @@ test.runIf(tools)(
       undefined,
       undefined,
       undefined,
-      { models, discovery: true, productionAPI: true },
+      { models, discovery: true, productionAPI: true, contentAPI: { cursorSecret: crypto.randomUUID() } },
     ),
   60000,
 )

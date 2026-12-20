@@ -7,7 +7,7 @@ import { fixture } from './fixture.js'
 
 test('nested Operations, receipt, compensation and wakeup commit together across worker death', async () => {
   await fixture(async ({ host, actor, sql, config, email, password }) => {
-    const count = async () => (await host.app.api.find({ model: 'reservation' }, { actor })).totalDocs
+    const count = async () => (await host.app.api.find({ pagination: { total: true }, model: 'reservation' }, { actor })).pagination.total.items
     const history = () => sql`SELECT r.key, output, compensation, j.input, r.xmin = j.xmin AND r.xid = d.xid AS same_write
       FROM probe_receipt r JOIN aonida_jobs.cms_job_execution j ON j.id=r.wake
       JOIN probe_write d ON d.id = r.output->>'id' ORDER BY r.key`
@@ -80,9 +80,9 @@ test('a replaced native Job lease fences the local write and its checkpoint', as
       fence: { job, owner, attempt },
     })
     await expect(write('first', 1)).rejects.toThrow()
-    expect((await host.app.api.find({ model: 'reservation' }, { actor })).totalDocs).toBe(0)
+    expect((await host.app.api.find({ pagination: { total: true }, model: 'reservation' }, { actor })).pagination.total.items).toBe(0)
     await write('second', 2)
-    expect((await host.app.api.find({ model: 'reservation' }, { actor })).totalDocs).toBe(1)
+    expect((await host.app.api.find({ pagination: { total: true }, model: 'reservation' }, { actor })).pagination.total.items).toBe(1)
     expect(await sql`SELECT key FROM probe_receipt`).toEqual([{ key: 'fenced' }])
   })
 }, 30000)

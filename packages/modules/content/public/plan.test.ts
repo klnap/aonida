@@ -54,6 +54,27 @@ const article: CompiledModel = {
 const schema: CompiledSchema = { version: 1, models: [author, article] }
 
 describe('Content query relationship planning', () => {
+  test('normalizes canonical page, cursor, and disabled pagination requests', () => {
+    expect(createContentQueryPlan(schema, { model: 'articles' }).queries[0]?.pagination).toMatchObject({
+      mode: 'page', page: 1, limit: 20, offset: 0, total: false,
+    })
+    expect(createContentQueryPlan(schema, { model: 'articles', pagination: { page: 2, limit: 5, total: true } }).queries[0]?.pagination)
+      .toMatchObject({ mode: 'page', page: 2, limit: 5, offset: 5, total: true })
+    expect(createContentQueryPlan(schema, { model: 'articles', pagination: { mode: 'cursor', before: 'opaque' } }).queries[0]?.pagination)
+      .toMatchObject({ mode: 'cursor', before: 'opaque', limit: 20 })
+    expect(createContentQueryPlan(schema, { model: 'authors', pagination: false }).queries[0]?.pagination).toMatchObject({ mode: 'off' })
+    expect(createContentQueryPlan(schema, { model: 'articles', sort: 'title:nulls-first' }).queries[0]?.sort[0]).toMatchObject({ nulls: 'first' })
+  })
+
+  test('rejects pagination bounds and unknown options', () => {
+    for (const pagination of [
+      { page: 0 }, { limit: 0 }, { limit: 101 }, { page: Number.MAX_SAFE_INTEGER },
+      { mode: 'cursor', after: 'a', before: 'b' }, { includeTotal: true },
+    ]) {
+      expect(() => createContentQueryPlan(schema, { model: 'articles', pagination })).toThrow(ContentError)
+    }
+  })
+
   test('plans nested single-reference filters against the target model', () => {
     const planned = createContentQueryPlan(schema, {
       operation: 'find',

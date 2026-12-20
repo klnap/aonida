@@ -1,3 +1,4 @@
+import type { PaginationInput, Paginated } from '@aonida/sdk/contracts'
 import type { CreateInput, FieldCondition, FindInput, FindResult, LocalDocument } from '../../../modules/content/types.js'
 import type { JsonValue } from '../models/types.js'
 import type { CompiledModel } from '../models/schema.js'
@@ -60,20 +61,43 @@ type QueryPath<C, F, Prefix extends string = '', Depth extends 0[] = []> = Depth
 type PathMap<Paths extends { path: string; value: unknown }> = { [P in Paths as P['path']]: P['value'] }
 type Queryable<C, M> = Pick<Metadata, 'id' | 'createdAt' | 'updatedAt'> & PathMap<QueryPath<C, Fields<M>>>
 type SortKey<C, M> = keyof Queryable<C, M> & string
+type Ordering<C, M> = `${'' | '-'}${SortKey<C, M>}${'' | ':nulls-first' | ':nulls-last'}`
 type Options = { readonly actor?: unknown }
 
 /** Narrow the instance API only when the configuration retains literal model names. */
+type GroupOptions = import('../../../modules/content/search.js').GroupOptions
+type GroupPage<Q, P> = Q extends { pagination: infer Override } ? Override : P
+type GroupFields<Q> = Q extends { select: infer Selection } ? Selection : {}
 export type ConfiguredDocuments<C> = {
-  search<const N extends Names<C> = Names<C>>(input: import('../../../modules/content/search.js').ApplicationSearchInput<N>,
-    options?: Options): Promise<import('../../../modules/content/search.js').ApplicationSearchResult<N>>
-  find<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}>(
-    input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort'> & {
+  search<const Groups extends Partial<Record<Names<C>, GroupOptions>>, const P extends PaginationInput | undefined = undefined>(
+    input: Omit<import('../../../modules/content/search.js').GroupSearchInput, 'model' | 'pagination'> & {
+      readonly model: Groups & Record<Exclude<keyof Groups, Names<C>>, never>
+      readonly pagination?: P
+    }, options?: Options): Promise<{
+      readonly results: { readonly [K in keyof Groups & Names<C>]: readonly Selected<DocumentOf<C, K>, GroupFields<Groups[K]>>[] }
+      readonly pagination: { readonly [K in keyof Groups]: import('@aonida/sdk/contracts').PaginationResult<GroupPage<Groups[K], P>> }
+    }>
+  search<const N extends Names<C> = Names<C>, const P extends PaginationInput | undefined = undefined>(
+    input: Omit<import('../../../modules/content/search.js').ApplicationSearchInput<N>, 'pagination'> & { readonly pagination?: P },
+    options?: Options): Promise<import('../../../modules/content/search.js').ApplicationSearchResult<N, P>>
+  find<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}, const P extends PaginationInput | undefined = undefined>(
+    input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination'> & {
+      readonly pagination?: P
       readonly model: N
       readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
-      readonly sort?: readonly (SortKey<C, ModelOf<C, NoInfer<N>>> | `-${SortKey<C, ModelOf<C, NoInfer<N>>>}`)[]
+      readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
       readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
     }, options?: Options,
-  ): Promise<Omit<FindResult, 'docs'> & { readonly docs: readonly Selected<DocumentOf<C, N>, S>[] }>
+  ): Promise<Paginated<Selected<DocumentOf<C, N>, S>, P>>
+  paginate<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}, const P extends PaginationInput | undefined = undefined>(
+    input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination'> & {
+      readonly pagination?: P
+      readonly model: N
+      readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+      readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
+      readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
+    }, options?: Options & import('@aonida/sdk').PaginationIterationOptions,
+  ): import('@aonida/sdk').PaginationIterator<Selected<DocumentOf<C, N>, S>, import('@aonida/sdk').IterationMode<P>>
   create<const N extends Names<C>>(input: Omit<CreateInput, 'context' | 'model' | 'data' | 'id'> & {
     readonly model: N
     readonly data: Data<C, ModelOf<C, NoInfer<N>>>
@@ -93,5 +117,5 @@ export function selectDocuments(result: FindResult, select: Readonly<Record<stri
     throw new OperationError('INVALID_OPERATION', 'Select declared document fields with true.')
   const keys = Object.keys(select)
   if (!keys.length) return result
-  return { ...result, docs: result.docs.map(doc => Object.fromEntries(keys.filter(key => Object.hasOwn(doc, key)).map(key => [key, doc[key]])) as LocalDocument) }
+  return { ...result, results: result.results.map(doc => Object.fromEntries(keys.filter(key => Object.hasOwn(doc, key)).map(key => [key, doc[key]])) as LocalDocument) }
 }

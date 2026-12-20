@@ -1,4 +1,5 @@
 import type { JobsAPI, JobExecution } from '../../../modules/jobs/jobs.js'
+import type { Pagination, PaginationResult, Paginated } from '@aonida/sdk/contracts'
 import type { NotificationAPI } from '../../../modules/notifications/registry.js'
 import type { EmailAdapter, EmailMessage, EmailAdapterResult } from '../providers/email/index.js'
 import type { StorageAdapter, StorageGetInput, StorageObjectMetadata, StoragePutInput } from '../providers/storage/types.js'
@@ -132,7 +133,12 @@ export function fakeQueue(): FakeQueue {
     async getChain(id: string) { captured.capture({ method: 'getChain', input: { id } }); return null },
     schedule: async (name: string, input: unknown, runAt: Date, options?: Parameters<JobsAPI['schedule']>[3]) => dispatch('schedule', name, input, { ...options, runAt }),
     async get(id: string) { captured.capture({ method: 'get', input: { id } }); return executions.get(id) ?? null },
-    async list(options?: Parameters<JobsAPI['list']>[0]) { captured.capture({ method: 'list', ...(options ? { input: options } : {}) }); return [...executions.values()] },
+    async list<const P extends Pagination | undefined = undefined>(options?: { readonly pagination?: P; readonly status?: import('../../../modules/jobs/jobs.js').JobStatus }): Promise<Paginated<JobExecution, P>> {
+      captured.capture({ method: 'list', ...(options ? { input: options } : {}) })
+      const pagination = options?.pagination === false ? false : { mode: 'page' as const, page: 1, limit: 20,
+        range: { from: executions.size ? 1 : 0, to: executions.size }, nav: { has: { prev: false, next: false }, pages: { prev: null, next: null } } }
+      return { results: [...executions.values()], pagination: pagination as PaginationResult<P> }
+    },
     async cancel(id: string) { captured.capture({ method: 'cancel', input: { id } }); return executions.delete(id) },
     async retry(id: string) { const found = executions.get(id); if (!found) throw new Error('Fake execution "' + id + '" was not captured.'); return dispatch('retry', found.name, {}, { executionId: id }) },
     async createSchedule(input: Parameters<JobsAPI['createSchedule']>[0]) { captured.capture({ method: 'createSchedule', name: input.name, input }); return { id: 'fake-schedule-' + (++nextId), nextRunAt: new Date().toISOString(), active: true as const } },

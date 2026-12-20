@@ -113,7 +113,7 @@ test(
         data: { info: { lead: former }, tasks: [{ label: 'Original' }] },
       })
       const key = { model, id: draft.id }
-      const original = (await api.findRevisions(key)).docs[0]
+      const original = (await api.findRevisions(key)).results[0]
       const edited = await api.update({
         ...key,
         expectedVersion: draft.version,

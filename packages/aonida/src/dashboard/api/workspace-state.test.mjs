@@ -46,8 +46,7 @@ test('media picker clamps navigation to permitted collections and kinds and incl
       kinds: ['image'],
       search: 'birds',
       sort: 'filename',
-      limit: 24,
-      page: 2,
+      pagination: { mode: 'page', limit: 24, page: 2, total: true },
       minBytes: 0,
       maxBytes: 100,
       from: '2024-02-28T00:00:00.000Z',
@@ -67,6 +66,11 @@ test('media picker clamps navigation to permitted collections and kinds and incl
       sort: 'bad',
     }),
   ).toEqual({})
+  const picker = mediaCatalogOptions(client, { ...state, collection: 'photos' }, ['photos'], ['image'], { after: 'next' })
+  await picker.options.queryFn({ signal })
+  expect(client.mediaCatalog).toHaveBeenLastCalledWith(expect.objectContaining({
+    pagination: { mode: 'cursor', limit: 24, after: 'next' },
+  }), signal)
   expect(mediaCatalogOptions(client, state, []).options.enabled).toBe(false)
   for (const change of [{ minBytes: 101 }, { to: '2024-02-01' }])
     expect(mediaCatalogOptions(client, { ...state, collection: 'photos', ...change }, ['photos']).options.enabled).toBe(
@@ -154,7 +158,7 @@ test('cache isolation follows document identity, locale, stage and workspace, in
         publication: undefined,
         translation: 'exists',
         search: 'policy',
-        page: 3,
+        pagination: { mode: 'page', page: 3, limit: 20, total: true },
         sort: 'title',
         locale: 'en',
         stage: 'published',

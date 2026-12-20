@@ -165,7 +165,7 @@ test(
           return Reflect.apply(query, this, args)
         })
         try {
-          expect((await list()).docs[0]).toMatchObject({ byline: 'Alice', contributors: 2 })
+          expect((await list()).results[0]).toMatchObject({ byline: 'Alice', contributors: 2 })
           expect(loads).toHaveLength(3)
           expect(metadata).toBe(1)
           await Promise.all([list(), list()])
@@ -182,7 +182,7 @@ test(
           })
         } finally { spy.mockRestore() }
         await api.update({ atomic: true, model: 'writers', id: lead.id, locale: 'en', data: { listed: false } })
-        expect((await list()).docs[0]).toMatchObject({ byline: null, contributors: 1 })
+        expect((await list()).results[0]).toMatchObject({ byline: null, contributors: 1 })
         expect(await read('editor', 'en')).toMatchObject({
           leadCount: 0,
           byline: null,

@@ -31,7 +31,7 @@ export type ContentCacheStats = ReturnType<ReturnType<typeof createContentCache>
 export function createContentCache(provider: CacheProvider, schema: CompiledSchema): ReturnType<typeof createCacheCoordinator<ContentQueryPlan>> {
   return createCacheCoordinator<ContentQueryPlan>(provider, {
     namespace: 'content',
-    representation: 'content-json-3',
+    representation: 'content-json-4',
     dependencies: plan => plan.composite ? undefined : readDependencies(plan.queries[0]!, schema),
     identity: cursorContext,
   })

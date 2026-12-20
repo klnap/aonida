@@ -4,16 +4,21 @@ import { performance } from 'node:perf_hooks'
 export async function extra({ a, host, ids, call, log, sql, slug, size, mode, article, product }) {
   const cases = {}
   const eq = (value) => ({ [a ? 'eq' : 'equals']: value })
-  const find = (where) => call('find', 'product', { where, limit: 10, sort: a ? ['slug'] : 'slug' })
+  const find = async (where) => {
+    const result = await call('find', 'product', {
+      where, ...(a ? { pagination: { limit: 10, total: true }, sort: ['slug'] } : { limit: 10, sort: 'slug' }),
+    })
+    return a ? { rows: result.results, count: result.pagination.total.items } : { rows: result.docs, count: result.totalDocs }
+  }
   cases.compound = async () => {
     const result = await find({ and: [{ slug: eq(slug(17)) }, { segment: eq('rare') }] })
-    assert.equal(result.totalDocs, 1)
-    assert.equal(result.docs[0].title, 'Product 17')
+    assert.equal(result.count, 1)
+    assert.equal(result.rows[0].title, 'Product 17')
   }
   cases.common = async () => {
     const result = await find({ segment: eq('common') })
-    assert.equal(result.totalDocs, size - Math.floor(size / 17))
-    assert.equal(result.docs[9].slug, slug(10))
+    assert.equal(result.count, size - Math.floor(size / 17))
+    assert.equal(result.rows[9].slug, slug(10))
   }
   const route = (q) => host.path + '?query=' + encodeURIComponent(JSON.stringify(q))
   async function get(query) {
@@ -37,7 +42,7 @@ export async function extra({ a, host, ids, call, log, sql, slug, size, mode, ar
   assert(hidden)
   if (mode === 'extended') {
     cases.lastSlug = async () =>
-      assert.equal((await find({ slug: eq(slug(size)) })).docs[0].title, product(size).title)
+      assert.equal((await find({ slug: eq(slug(size)) })).rows[0].title, product(size).title)
     cases.sqlDeep = async () =>
       assert.equal(
         (await sql.query('select slug from product order by slug offset $1 limit 10', [size - 10]))
@@ -86,18 +91,18 @@ export async function extra({ a, host, ids, call, log, sql, slug, size, mode, ar
           pagination: { mode: 'cursor', limit: 10, ...(after && { after }) },
         })
       const first = await page()
-      assert(first.pageInfo.nextCursor)
+      assert(first.pagination.nav.cursors.next)
       cases.cursor = async () =>
-        assert.equal((await page(first.pageInfo.nextCursor)).items[0].slug, slug(11))
+        assert.equal((await page(first.pagination.nav.cursors.next)).results[0].slug, slug(11))
       const readers = await host.readers()
       cases.sharedRole = async () =>
         Promise.all(
           readers.map(async (actor) => {
-            const { docs } = await host.app.api.find(
+            const { results } = await host.app.api.find(
               { model: 'product', where: { slug: { eq: slug(1) } }, select: { title: true } },
               { actor },
             )
-            assert.deepEqual(docs, [{ title: 'Product 1' }])
+            assert.deepEqual(results, [{ title: 'Product 1' }])
           }),
         )
       await host.prepareSearch()
@@ -108,7 +113,7 @@ export async function extra({ a, host, ids, call, log, sql, slug, size, mode, ar
           search: 'Books',
           select: { title: true },
         })
-        assert.equal(result.items[0].title, 'Books')
+        assert.equal(result.results[0].title, 'Books')
       }
     }
   }

@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto'
 import type { JsonValue, JobsDatabaseOperations, StoredJobExecution } from 'aonida/database'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
+import { databaseWindow } from 'aonida/database/postgres/pagination'
+import type { KeyColumn } from 'aonida/database/postgres/pagination'
+import type { Executor } from 'aonida/database/postgres/types'
 
 type Execute = (query: SQL) => PromiseLike<Record<string, unknown>[]>
 
@@ -105,13 +108,17 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         status: row.status as import('aonida/database').StoredJobAttempt['status'],
         ...(row.error_code ? { error: { code: String(row.error_code), message: String(row.error_message ?? '') } } : {}) }))
     },
-    async list({ limit, before, status }) {
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Job history page limit must be between 1 and 100.')
-      const rows = await execute(sql`SELECT * FROM aonida_jobs.cms_job_execution
-        WHERE (${status ?? null}::text IS NULL OR status = ${status ?? null})
-          AND (${before ?? null}::timestamptz IS NULL OR created_at < ${before ?? null}::timestamptz)
-        ORDER BY created_at DESC, id DESC LIMIT ${limit}`)
-      return rows.map(mapExecution)
+    async list({ pagination, cursorSecret, status }) {
+      const from = sql`FROM aonida_jobs.cms_job_execution WHERE (${status ?? null}::text IS NULL OR status = ${status ?? null})`
+      const order: readonly KeyColumn[] = [
+        { expression: sql`created_at`, direction: 'desc' },
+        { expression: sql`id`, direction: 'desc' },
+      ]
+      const window = await operational(tx => databaseWindow({ execute: tx } satisfies Executor, {
+        plan: pagination, secret: cursorSecret, binding: { operation: 'jobs.list', status: status ?? null },
+        select: sql`*`, from, order, count: sql`SELECT count(*) AS total_docs ${from}`,
+      }))
+      return { rows: window.rows.map(mapExecution), pagination: window.pagination }
     },
     async requestCancel(id) {
       return transaction(async tx => {

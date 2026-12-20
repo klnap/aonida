@@ -17,7 +17,7 @@ test(
       const create = async (title) => {
         const doc = await api.create({ model, data: { title } })
         const id = doc.id
-        const revisionId = (await api.findRevisions({ model, id })).docs[0].id
+        const revisionId = (await api.findRevisions({ model, id })).results[0].id
         await api.setRevisionCheckpoint({ model, id, revisionId, name: title + ' label' })
         return { model, id, revisionId, version: doc.version }
       }
@@ -65,7 +65,7 @@ test(
         await sql`ALTER TABLE aonida_content.operation_logs DROP CONSTRAINT reject_purge`
       }
       expect(await history()).toEqual(original)
-      expect((await api.listTrash({ model })).entries).toMatchObject([
+      expect((await api.listTrash({ pagination: { total: true }, model })).results).toMatchObject([
         { id, trashedAt, version: expectedVersion },
       ])
       expect((await api.findRevision(target)).snapshot.title).toBe('Retired memo')
@@ -73,7 +73,7 @@ test(
       expect(deleted).toMatchObject({ model, id, deleted: true })
       await request(path, 'DELETE', body, 409)
       expect(await api.findRevision(target)).toBeNull()
-      expect(await api.listTrash({ model })).toEqual({ entries: [], total: 0 })
+      expect(await api.listTrash({ pagination: { total: true }, model })).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
       const log = await history()
       expect(log).toHaveLength(original.length + 1)
       expect(log.filter((entry) => entry.action === 'content.purge')).toHaveLength(1)
@@ -111,7 +111,7 @@ test(
       const audit =
         await sql`SELECT operation_id FROM aonida_content.operation_logs WHERE action='content.purge' AND resource_id=${id}`
       expect(audit).toEqual([{ operation_id: accepted[0].value.operationId }])
-      expect(await api.listTrash({ model })).toEqual({ entries: [], total: 0 })
+      expect(await api.listTrash({ pagination: { total: true }, model })).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
     }),
   60000,
 )

@@ -78,19 +78,19 @@ test('invalid origins and unserializable requests fail before transport', async 
     ).rejects.toMatchObject({ category: 'invalid_response' })
 })
 
-test('page totals, cursor continuation and composite member shapes are checked independently', async () => {
+test('canonical page and cursor envelopes and composite member shapes are checked independently', async () => {
   const read = (value: unknown) =>
     createContentTransport({ url, fetch: async () => Response.json(value) })
   const cursor = { pagination: pagination.infinite({ limit: 1 }) }
-  const page = { pagination: pagination.pages({ includeTotal: true }) }
-  const result = (pageInfo: unknown) => ({ items: [{ id: 'a' }], pageInfo })
-  for (const [hasNextPage, nextCursor] of [
+  const page = { pagination: pagination.pages({ total: true }) }
+  const result = (pagination: unknown) => ({ results: [{ id: 'a' }], pagination })
+  for (const [next, cursorValue] of [
     [true, 'next'],
     [false, null],
   ] as const) {
-    const info = { mode: 'cursor', limit: 1, hasNextPage, nextCursor }
+    const info = { mode: 'cursor', limit: 1, nav: { has: { prev: false, next }, cursors: { prev: null, next: cursorValue } } }
     expect(await read(result(info))(cursor)).toEqual(result(info))
-    await expect(read(result({ ...info, nextCursor: '' }))(cursor)).rejects.toMatchObject({
+    await expect(read(result({ ...info, nav: { ...info.nav, cursors: { ...info.nav.cursors, next: '' } } }))(cursor)).rejects.toMatchObject({
       category: 'invalid_response',
     })
   }
@@ -98,18 +98,17 @@ test('page totals, cursor continuation and composite member shapes are checked i
     mode: 'page',
     page: 1,
     limit: 1,
-    hasPreviousPage: false,
-    hasNextPage: false,
-    total: 1,
-    totalPages: 1,
+    range: { from: 1, to: 1 },
+    nav: { has: { prev: false, next: false }, pages: { prev: null, next: null } },
+    total: { items: 1, pages: 1 },
   }
   expect(await read(result(info))(page)).toEqual(result(info))
   for (const invalid of [
     { page: 0 },
     { limit: 0 },
-    { total: -1 },
-    { totalPages: 1.5 },
-    { hasPreviousPage: null },
+    { total: { items: -1, pages: 1 } },
+    { total: { items: 1, pages: 1.5 } },
+    { nav: { has: { prev: null, next: false }, pages: { prev: null, next: null } } },
   ])
     await expect(read(result({ ...info, ...invalid }))(page)).rejects.toMatchObject({
       category: 'invalid_response',
@@ -140,27 +139,17 @@ test('server errors omit internal fields and invalid correlation identifiers', a
   expect(error.message).not.toContain('private')
 })
 
-test('pagination rejects mixed modes, fractional page numbers and non-string continuation tokens', async () => {
+test('pagination rejects mixed modes, fractional page numbers and invalid cursor navigation', async () => {
   for (const [mode, overrides] of [
     ['cursor', { mode: 'page' }],
-    ['cursor', { nextCursor: ['token'] }],
+    ['cursor', { nav: { has: { prev: false, next: true }, cursors: { prev: null, next: ['token'] } } }],
     ['page', { mode: 'cursor' }],
     ['page', { page: 1.5 }],
   ] as const) {
-    const pageInfo = Object.assign(
-      {
-        mode,
-        limit: 1,
-        page: 1,
-        hasPreviousPage: false,
-        hasNextPage: true,
-        nextCursor: 'token',
-      },
-      overrides,
-    )
+    const info = Object.assign({ mode, limit: 1, page: 1, range: { from: 0, to: 0 }, nav: { has: { prev: false, next: false }, pages: { prev: null, next: null } } }, overrides)
     const read = createContentTransport({
       url,
-      fetch: async () => Response.json({ items: [], pageInfo }),
+      fetch: async () => Response.json({ results: [], pagination: info }),
     })
     await expect(read({ pagination: { mode } })).rejects.toMatchObject({
       category: 'invalid_response',

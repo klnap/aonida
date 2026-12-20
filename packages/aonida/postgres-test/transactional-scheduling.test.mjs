@@ -60,11 +60,11 @@ test('after-create enqueue shares document rollback and commits one normalized j
         ['Unknown', /not registered/],
       ]) {
         await expect(create(name)).rejects.toThrow(error)
-        expect(await runtime.jobs.list()).toEqual([])
-        expect((await runtime.api.find({ model: 'categories', locale: 'en' })).totalDocs).toBe(0)
+        expect((await runtime.jobs.list()).results).toEqual([])
+        expect((await runtime.api.find({ pagination: { total: true }, model: 'categories', locale: 'en' })).pagination.total.items).toBe(0)
       }
       await create('Business')
-      expect(await runtime.jobs.list()).toMatchObject([{ name: job.name, status: 'queued' }])
+      expect((await runtime.jobs.list()).results).toMatchObject([{ name: job.name, status: 'queued' }])
       expect(await runtime.jobs.processBatch()).toMatchObject({ claimed: 1, completed: 1 })
       expect(received).toEqual([{ label: 'Business' }])
     } finally {

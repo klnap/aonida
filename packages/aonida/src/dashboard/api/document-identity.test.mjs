@@ -77,12 +77,13 @@ test('revision pages and details reject unrelated document histories', async () 
   for (const change of [{ id: 'unrelated' }, { model: 'other' }, { documentId: 'other' }])
     await expect.soft(get(change)).rejects.toMatchObject(invalid)
   const page = (docs) =>
-    client({ docs, totalDocs: docs.length, page: 1, limit: 20, totalPages: 1 }).getRevisions(
+    client({ results: docs, pagination: { mode: 'page', page: 1, limit: 20, total: { items: docs.length, pages: 1 },
+      range: { from: 1, to: docs.length }, nav: { has: { prev: false, next: false }, pages: { prev: null, next: null } } } }).getRevisions(
       model,
       id,
       locale,
     )
-  expect((await page([revision])).docs).toEqual([revision])
+  expect((await page([revision])).results).toEqual([revision])
   await expect(page([{ ...revision, locale: undefined }])).rejects.toMatchObject(invalid)
   for (const change of [{ model: 'other' }, { documentId: 'other' }, { locale: 'en' }])
     await expect

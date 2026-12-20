@@ -57,7 +57,7 @@ export function ContentHealthRoute() {
   const page = search.page ?? 1
   const allLocales = scope.selection === allLocaleOption && model?.localization !== 'none'
   const input: Parameters<typeof client.contentHealth>[0] = {
-    model: model?.id ?? '', stage, page, locale: allLocales ? defaultModelLocale(bootstrap, model) : scope.activeLocale, workspace: allLocales ? allLocaleOption : undefined,
+    model: model?.id ?? '', stage, pagination: { mode: 'page', page, limit: 10, total: true }, locale: allLocales ? defaultModelLocale(bootstrap, model) : scope.activeLocale, workspace: allLocales ? allLocaleOption : undefined,
     q: model?.titleField ? search.q?.trim() || undefined : undefined, severity: search.severity,
   }
   const context = JSON.stringify(input)
@@ -65,13 +65,14 @@ export function ContentHealthRoute() {
   const health = useQuery({ queryKey: ['dashboard', 'content-health', model?.id, input], enabled: Boolean(model && !needsLocaleContext),
     queryFn: ({ signal }) => client.contentHealth(input, signal) })
   const data = model && health.isSuccess ? health.data : undefined
-  const shown = detail && detail.key === context ? data?.rows.find(row => row.id === detail.id) : undefined
+  const healthPage = data?.pagination !== false && data?.pagination.mode === 'page' ? data.pagination : undefined
+  const shown = detail && detail.key === context ? data?.results.find(row => row.id === detail.id) : undefined
   const table = useDataTable<HealthRow>({
     perspectives: { id: 'content.health' },
-    data: data?.rows ?? [], getRowId: row => row.id,
-    rowCount: data?.totalDocs ?? 0,
+    data: data?.results ?? [], getRowId: row => row.id,
+    rowCount: healthPage?.total?.items ?? 0,
     search: { state: model?.titleField ? search.q ?? '' : '', debounce: 300, onSearchChange: q => void navigate({ search: { ...search, q, page: 1 }, replace: true }) },
-    pagination: { state: { pageIndex: page - 1, pageSize: 10 }, onPaginationChange: next => void navigate({ search: { ...search, page: next.pageIndex + 1 } }) },
+    pagination: { state: { pageIndex: (healthPage?.page ?? page) - 1, pageSize: healthPage?.limit ?? 10 }, onPaginationChange: next => void navigate({ search: { ...search, page: next.pageIndex + 1 } }) },
     autoResetPageIndex: false,
     filters: model ? [{ id: 'severity', label: t('integrity.severity'), type: 'select', options: [
       { value: 'blocking', label: t('integrity.blocking') },
@@ -123,15 +124,15 @@ export function ContentHealthRoute() {
           </div>} />}
         beforeTable={data && <Text size="small" className="text-ui-fg-subtle" role="status">{t('integrity.health.pageCounts', {
           evaluated: data.evaluated,
-          matching: data.rows.filter(row => row.issues.length > 0 && !row.unavailable).length,
-          unavailable: data.rows.filter(row => row.unavailable).length,
+          matching: data.results.filter(row => row.issues.length > 0 && !row.unavailable).length,
+          unavailable: data.results.filter(row => row.unavailable).length,
         })}</Text>}>
         {!model ? <Text size="small" className="p-4">{t(search.model ? 'integrity.health.modelUnavailable' : 'integrity.health.none')}</Text>
           : needsLocaleContext ? <Text role="status" size="small" className="p-4 text-center text-ui-fg-subtle">{t('localization.chooseModelLocale')}</Text>
           : health.isPending ? <CollectionSkeleton label={t('integrity.health.loading')} />
           : health.isError ? <ErrorPanel title={t('integrity.health.loadFailed')} error={health.error} retrying={health.isFetching} retry={() => void health.refetch()} />
           : <DataTable.Table emptyState={{ empty: emptyState, filtered: emptyState }} />}
-        {data && (data.totalDocs > 0 || page > 1) && <DataTable.Pagination translations={paginationLabels(t, t('integrity.health.documentsInScope'))} />}
+        {data && ((healthPage?.total?.items ?? 0) > 0 || page > 1) && <DataTable.Pagination translations={paginationLabels(t, t('integrity.health.documentsInScope'))} />}
       </CollectionLayout>
     </DataTable>
     {shown && model && <Drawer open onOpenChange={open => { if (!open) setDetail(undefined) }}>
@@ -197,7 +198,7 @@ export function TrashRoute() {
     ? collections.some(model => model.id === search.model)
     : bootstrap?.administrator !== false)
   const result = useQuery({ queryKey: ['dashboard', 'trash', search.model, search.q, page], enabled: working && eligibleScope,
-    queryFn: ({ signal }) => client.listTrash({ model: search.model, q: search.q, page }, signal) })
+    queryFn: ({ signal }) => client.listTrash({ model: search.model, q: search.q, pagination: { mode: 'page', page, limit: 25, total: true } }, signal) })
   const data = working && eligibleScope && result.isSuccess ? result.data : undefined
   const scope = JSON.stringify([search.stage, search.model, search.q, page])
   const purging = selection?.operation === 'purge'
@@ -295,11 +296,12 @@ export function TrashRoute() {
   }
   const modelLabel = (name: string) => bootstrap?.models.find(model => model.id === name)?.label ?? name
   const localeList = (codes: readonly string[]) => new Intl.ListFormat(i18n.language).format(codes.map(code => localeName(code, bootstrap?.localeMetadata)))
-  const rows = data?.entries.filter(entry => collections.some(model => model.id === entry.model)) ?? []
+  const trashPage = data && data.pagination !== false && data.pagination.mode === 'page' ? data.pagination : undefined
+  const rows = data?.results.filter(entry => collections.some(model => model.id === entry.model)) ?? []
   const table = useDataTable<TrashEntry>({
     perspectives: { id: 'content.trash' },
-    data: rows, getRowId: row => `${row.model}/${row.id}`, rowCount: data?.total ?? 0,
-    pagination: { state: { pageIndex: page - 1, pageSize: 25 }, onPaginationChange: next => void navigate({ search: { ...search, page: next.pageIndex + 1 }, state: true }) },
+    data: rows, getRowId: row => `${row.model}/${row.id}`, rowCount: trashPage?.total?.items ?? rows.length,
+    pagination: { state: { pageIndex: (trashPage?.page ?? page) - 1, pageSize: trashPage?.limit ?? 25 }, onPaginationChange: next => void navigate({ search: { ...search, page: next.pageIndex + 1 }, state: true }) },
     search: { state: search.q ?? '', debounce: 300, onSearchChange: q => void navigate({ search: { ...search, q, page: 1 }, state: true, replace: true }) },
     autoResetPageIndex: false,
     filters: [{ id: 'model', label: t('trash.filterCollection'), type: 'select', options: [
@@ -322,7 +324,7 @@ export function TrashRoute() {
       trashColumns.display({ id: 'actions', header: '', enableHiding: false, cell: ({ row }) => <TrashRowActions entry={row.original} restoreAllowed={canRestore(row.original)} purgeAllowed={canPurge(row.original)} onOpen={open} /> }),
     ],
   })
-  const emptyState = { heading: t(page > 1 || data?.total ? 'trash.noDocumentsOnPage' : search.model || search.q?.trim() ? 'trash.noMatches' : 'trash.empty') }
+  const emptyState = { heading: t(page > 1 || (trashPage?.total?.items ?? 0) > 0 ? 'trash.noDocumentsOnPage' : search.model || search.q?.trim() ? 'trash.noMatches' : 'trash.empty') }
   return <Page>
     <DataTable instance={table} className="min-w-0">
       <CollectionLayout heading={<PageHeading title={t('trash.title')} subtitle={t('trash.description')} />}
@@ -335,7 +337,7 @@ export function TrashRoute() {
           : result.isPending ? <CollectionSkeleton label={t('trash.loading')} />
           : result.isError ? <ErrorPanel title={t('trash.loadFailed')} error={result.error} retrying={result.isFetching} retry={() => void result.refetch()} />
           : <DataTable.Table emptyState={{ empty: emptyState, filtered: emptyState }} />}
-        {data && (data.total > 0 || page > 1) && <DataTable.Pagination translations={paginationLabels(t, t('collections.table.pagination.results'))} />}
+        {data && ((trashPage?.total?.items ?? 0) > 0 || page > 1) && <DataTable.Pagination translations={paginationLabels(t, t('collections.table.pagination.results'))} />}
       </CollectionLayout>
     </DataTable>
     {selected && <Drawer open onOpenChange={open => { if (!open && !busy) setSelection(undefined) }}>

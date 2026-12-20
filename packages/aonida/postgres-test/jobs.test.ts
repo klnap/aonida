@@ -1,4 +1,4 @@
-import { createAppServices, Job, JobError } from 'aonida/internal'
+import { createAppServices, normalizePagination, Job, JobError } from 'aonida/internal'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
@@ -101,7 +101,7 @@ describe('PostgreSQL jobs', () => {
         expect(await runtime.jobs.processBatch({ limit: 1 })).toMatchObject({ claimed: 1, completed: 1 })
         expect(await runtime.jobs.get(queued.id)).toMatchObject({ status: 'succeeded', retryAvailable: false, result: { total: 42 }, progress: { percent: 50, phase: 'processing' } })
         const history = await runtime.jobs.list({ status: 'succeeded' })
-        expect(history.map(item => item.id)).toContain(queued.id)
+        expect(history.results.map(item => item.id)).toContain(queued.id)
       } finally { await runtime.close() }
     })
   })
@@ -165,7 +165,7 @@ describe('PostgreSQL jobs', () => {
           attemptHistory: [{ status: 'retrying', error: { code: 'BUSY' } }, { status: 'succeeded' }],
         })
         expect(done).not.toHaveProperty('error')
-        const listed = (await runtime.jobs.list({ status: 'succeeded' })).find(item => item.id === id)
+        const listed = (await runtime.jobs.list({ status: 'succeeded' })).results.find(item => item.id === id)
         expect(listed).toMatchObject({ result: { accepted: true } })
         expect(listed).not.toHaveProperty('error')
         expect(await runtime.jobs.processBatch()).toMatchObject({ claimed: 0 })
@@ -423,11 +423,11 @@ describe('PostgreSQL jobs', () => {
       expect(await scan()).toBe(0)
       await jobs.setScheduleActive(id, true)
       await expect(jobs.processSchedules({ now, limit: 1, nextRun() { throw new Error('interrupted') } })).rejects.toThrow('interrupted')
-      expect(await jobs.list({ limit: 10 })).toHaveLength(0)
+      expect((await jobs.list({ pagination: normalizePagination({ limit: 10 }) })).rows).toHaveLength(0)
       expect((await Promise.all([scan(), scan()])).sort()).toEqual([0, 1])
       await sql`UPDATE cms_job_schedule SET next_run_at = ${now} WHERE id = ${id}`
       expect(await scan()).toBe(0)
-      expect(await jobs.list({ limit: 10 })).toHaveLength(1)
+      expect((await jobs.list({ pagination: normalizePagination({ limit: 10 }) })).rows).toHaveLength(1)
       expect(await jobs.listSchedules()).toMatchObject([{ nextRunAt: next }])
       await jobs.updateSchedule(id, { overlap: 'skip', nextRunAt: next })
       expect(await jobs.processSchedules({ now: next, limit: 1, nextRun: () => '2026-02-01T10:02:00.000Z' })).toBe(0)
@@ -464,7 +464,7 @@ describe('PostgreSQL jobs', () => {
         expect(await jobs.updateSchedule(id, { everyMs: 2000 })).toBe(false)
         expect(await jobs.cancelSchedule(id)).toBe(false)
         expect(await jobs.listSchedules()).toEqual([])
-        expect(await jobs.list({ status: 'succeeded' })).toMatchObject([{ name: job.name, attempts: 1 }])
+        expect((await jobs.list({ status: 'succeeded' })).results).toMatchObject([{ name: job.name, attempts: 1 }])
       } finally { await runtime.close() }
     })
   })

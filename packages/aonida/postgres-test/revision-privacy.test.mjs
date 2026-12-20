@@ -33,7 +33,7 @@ test(
         data: { owner: 'bob', title: 'Restricted' },
       })
       const list = async (locale) =>
-        (await api.findRevisions({ ...key, locale, context })).docs[0].id
+        (await api.findRevisions({ ...key, locale, context })).results[0].id
       const pl = { ...key, revisionId: await list('pl') },
         en = { ...key, revisionId: await list('en') }
       await api.setRevisionCheckpoint({ ...en, context, name: 'Restricted label' })
@@ -50,9 +50,9 @@ test(
         .toMatchObject({ name: 'Restricted label' })
       expect
         .soft(
-          await api.findRevisions({ ...key, limit: 1, includeSummaries: true }),
+          await api.findRevisions({ ...key, pagination: { limit: 1, total: true }, includeSummaries: true }),
         )
-        .toMatchObject({ totalDocs: 1, totalPages: 1, docs: [{ id: pl.revisionId }] })
+        .toMatchObject({ pagination: { total: { items: 1, pages: 1 } }, results: [{ id: pl.revisionId }] })
       const translator = {
         actor: { type: 'user', id: 'translator' },
         authorization: { superAdmin: false, roles: [], permissions: [] },
@@ -86,12 +86,13 @@ test(
       ).rejects.toMatchObject(denied)
       expect(
         await api.findRevisions({
+          pagination: { total: true },
           ...key,
           locale: 'en',
           includeSummaries: true,
           context: translator,
         }),
-      ).toMatchObject({ totalDocs: 1, docs: [{ id: en.revisionId }] })
+      ).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ id: en.revisionId }] })
     }),
   60000,
 )
@@ -115,7 +116,7 @@ test('history omits removed and untracked nested values while reporting obsolete
         rows: [{ title: 'Title', privateNote: 'Secret' }],
       },
     })
-    const [revision] = (await api.findRevisions({ model, id })).docs
+    const [revision] = (await api.findRevisions({ model, id })).results
     const key = { model, id, revisionId: revision.id }
     const expected = { info: { label: 'Public' }, rows: [{ id: rows[0].id, title: 'Title' }] }
     expect((await api.findRevision(key)).snapshot).toEqual(expected)

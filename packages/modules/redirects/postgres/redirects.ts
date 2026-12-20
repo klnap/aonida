@@ -1,11 +1,12 @@
-import type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from 'aonida/database'
+import type { RedirectDatabaseOperations, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from 'aonida/database'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
-import type { SQL } from 'aonida/database/postgres/orm/sql'
+import { databaseWindow } from 'aonida/database/postgres/pagination'
 
 const graphLock = 'aonida:redirect-rule-graph'
 
-export function postgresRedirects(executor: Executor, namespace = 'public'): RedirectDatabaseOperations {
+export function postgresRedirects(executor: Executor, namespace = 'public',
+  read: <T>(run: (tx: Executor) => Promise<T>) => Promise<T> = run => run(executor)): RedirectDatabaseOperations {
   const scopes = sql.identifier(namespace, 'cms_redirect_scope')
   const rules = sql.identifier(namespace, 'cms_redirect_rule')
   return {
@@ -68,26 +69,24 @@ export function postgresRedirects(executor: Executor, namespace = 'public'): Red
       return { scopeFound: Boolean(row), redirect: row && row.destination_path !== null
         ? { destinationPath: String(row.destination_path), statusCode: Number(row.status_code) as 301 | 302 } : null }
     },
-    async list(input: RedirectListQuery) {
-      const page = Math.max(1, Math.min(1_000_000, Math.floor(input.page)))
-      const limit = Math.max(1, Math.min(100, Math.floor(input.limit)))
+    async list(input) {
       const query = input.query?.trim()
       const pattern = query ? `%${query}%` : undefined
-      const rows = await executor.execute(sql`SELECT r.*, s.key AS scope_key, s.name AS scope_name FROM ${rules} r
-        JOIN ${scopes} s ON s.id = r.scope_id
+      const from = sql`FROM ${rules} r JOIN ${scopes} s ON s.id = r.scope_id
         WHERE (${input.scopeId ?? null}::uuid IS NULL OR r.scope_id = ${input.scopeId ?? '00000000-0000-4000-8000-000000000001'}::uuid)
           AND (${pattern ?? null}::text IS NULL OR r.source_path ILIKE ${pattern ?? ''} OR r.destination_path ILIKE ${pattern ?? ''} OR COALESCE(r.notes, '') ILIKE ${pattern ?? ''})
           AND (${input.statusCode ?? null}::smallint IS NULL OR r.status_code = ${input.statusCode ?? 301})
           AND (${input.origin ?? null}::text IS NULL OR r.origin = ${input.origin ?? 'manual'})
-          AND (${input.enabled ?? null}::boolean IS NULL OR r.enabled = ${input.enabled ?? false})
-        ORDER BY ${sortExpression(input.sort)} LIMIT ${limit} OFFSET ${(page - 1) * limit}`)
-      const [count] = await executor.execute(sql`SELECT count(*)::int AS total FROM ${rules} r
-        WHERE (${input.scopeId ?? null}::uuid IS NULL OR r.scope_id = ${input.scopeId ?? '00000000-0000-4000-8000-000000000001'}::uuid)
-          AND (${pattern ?? null}::text IS NULL OR r.source_path ILIKE ${pattern ?? ''} OR r.destination_path ILIKE ${pattern ?? ''} OR COALESCE(r.notes, '') ILIKE ${pattern ?? ''})
-          AND (${input.statusCode ?? null}::smallint IS NULL OR r.status_code = ${input.statusCode ?? 301})
-          AND (${input.origin ?? null}::text IS NULL OR r.origin = ${input.origin ?? 'manual'})
-          AND (${input.enabled ?? null}::boolean IS NULL OR r.enabled = ${input.enabled ?? false})`)
-      return { items: rows.map(redirectRecord), total: Number(count?.total ?? 0) }
+          AND (${input.enabled ?? null}::boolean IS NULL OR r.enabled = ${input.enabled ?? false})`
+      const { rows, pagination } = await read(tx => databaseWindow(tx, {
+        ...input.window, from, select: sql`r.*, s.key AS scope_key, s.name AS scope_name`,
+        order: [
+          { expression: input.sort?.startsWith('source') ? sql`r.source_path` : sql`r.updated_at`,
+            direction: input.sort?.endsWith('asc') ? 'asc' : 'desc', nullable: false },
+          { expression: sql`r.id`, direction: 'asc', nullable: false },
+        ],
+      }))
+      return { results: rows.map(redirectRecord), pagination }
     },
     async create(input: RedirectRecordInput) {
       const [row] = await executor.execute(sql`INSERT INTO ${rules}
@@ -108,16 +107,6 @@ export function postgresRedirects(executor: Executor, namespace = 'public'): Red
       const rows = await executor.execute(sql`DELETE FROM ${rules} WHERE id = ${id}::uuid RETURNING id`)
       return rows.length > 0
     },
-  }
-}
-
-function sortExpression(sort: RedirectListQuery['sort']): SQL {
-  switch (sort) {
-    case 'source-asc': return sql`r.source_path ASC, r.id ASC`
-    case 'source-desc': return sql`r.source_path DESC, r.id ASC`
-    case 'updated-asc': return sql`r.updated_at ASC, r.id ASC`
-    case 'updated-desc': return sql`r.updated_at DESC, r.id ASC`
-    default: return sql`r.updated_at DESC, r.id ASC`
   }
 }
 

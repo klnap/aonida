@@ -15,6 +15,14 @@ export interface ContentReadContext {
 export interface ContentQueryResult {
   readonly rows: readonly { readonly value: JsonValue; readonly keys: readonly CursorKey[] }[]
   readonly total?: number
+  readonly hasPrev?: boolean
+  readonly hasNext?: boolean
+}
+
+export interface ContentCursorBoundary {
+  readonly keys: readonly CursorKey[]
+  readonly reverse: boolean
+  readonly inclusive: boolean
 }
 
 export interface ContentAssetRecord {
@@ -35,7 +43,9 @@ export interface ContentAssetDeliveryRecord extends ContentAssetRecord {
 
 export interface ContentReadSession {
   localization(): ProjectLocalizationState
-  query(input: ContentQuery, after?: readonly CursorKey[]): Promise<ContentQueryResult>
+  rankedSearch?(queries: readonly ContentQuery[], window: import('aonida/database/postgres/pagination').WindowRequest):
+    Promise<import('@aonida/sdk/contracts').Paginated<{ model: string; id: string }, import('@aonida/sdk/contracts').PaginationInput>>
+  query(input: ContentQuery, boundary?: ContentCursorBoundary): Promise<ContentQueryResult>
   /** Same authorized findById plan except for IDs. Undefined requests individual execution. */
   queryByIds?(input: ContentQuery, ids: readonly string[]): Promise<ReadonlyMap<string, JsonValue> | undefined>
   visible(model: CompiledModel, ids: readonly string[], locale: string | undefined, draft: boolean): Promise<ReadonlySet<string>>

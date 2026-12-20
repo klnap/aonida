@@ -64,11 +64,11 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
   const scopedLocale = field?.localized ? field.locale ?? historyLocale : historyLocale
   const revisionsKey = ['dashboard', 'revisions', model.id, document.id] as const
   const revisions = useQuery({ queryKey: [...revisionsKey, scopedLocale, page],
-    queryFn: ({ signal }) => client.getRevisions(model.id, document.id, scopedLocale, page, signal),
+    queryFn: ({ signal }) => client.getRevisions(model.id, document.id, scopedLocale, { page, limit: 20, total: true }, signal),
     enabled: Boolean(view && revisionsEnabled && !field) })
   useEffect(() => {
     if (!revisions.data) return
-    const entries = revisions.data.docs
+    const entries = revisions.data.results
     setKnown(previous => [...previous.filter(item => !entries.some(entry => entry.id === item.id)), ...entries])
   }, [revisions.data])
   const activity = useQuery({
@@ -81,7 +81,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
         ...(activityFilter.scope === 'all' ? {} : { shared: activityFilter.scope === 'shared' }),
         ...(activityFilter.from ? { from: new Date(activityFilter.from).toISOString() } : {}),
         ...(activityFilter.to ? { to: new Date(activityFilter.to).toISOString() } : {}),
-      }), page, limit: 20,
+      }), pagination: { page, limit: 20, total: true },
     }, signal),
     enabled: view === 'history' && (field ? Boolean(field.identity?.length) : tab === 'activity'),
   })
@@ -136,17 +136,18 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
   const chooseLocale = (locale: string) => {
     setHistoryLocale(locale); setSelected(undefined); setCheckpointName(undefined); setPage(1)
   }
-  const selectedActivity = field?.identity ? activity.data?.docs.flatMap(record => {
+  const selectedActivity = field?.identity ? activity.data?.results.flatMap(record => {
     const changes = record.changes.filter(change => matchesHistoryPath(change, field.identity!))
     return changes.length ? [{ ...record, changes }] : []
-  }) : activity.data?.docs
+  }) : activity.data?.results
   const matchingSnapshot = detail.data?.snapshot && field?.identity && (!field.localized || detail.data.locale === scopedLocale) ? detail.data.snapshot : undefined
   const workingScope = workspace ? field?.localized ? workspace.locales.find(item => item.locale === scopedLocale)?.values : workspace.shared : document
   const historyField = field?.identity && (findHistoryField(model.fields, field.identity, workingScope) ?? findHistoryField(model.fields, field.identity, matchingSnapshot))
   const historicalValue = matchingSnapshot && field?.identity ? revisionValue(matchingSnapshot, field.identity) : undefined
   const currentValue = field?.identity ? revisionValue(workingScope, field.identity) : undefined
   const availableRevisions = known.filter(revision => !scopedLocale || revision.locale === scopedLocale)
-  const resultPage = tab === 'revisions' && !field ? revisions.data : activity.data
+  const resultPage = (tab === 'revisions' && !field ? revisions.data : activity.data)?.pagination
+  const totalPages = resultPage && resultPage.mode === 'page' ? resultPage.total?.pages ?? 0 : 0
   const comparisonResult = comparison.data
   const activityLabels: Readonly<Record<string, string>> = {
     'content.create': t('editor.document.revisionOperations.create'),
@@ -235,8 +236,8 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
             {field && !field.identity?.length ? <Text size="small" className="text-ui-fg-subtle">{t('editor.document.noFieldIdentity')}</Text>
               : tab === 'revisions' && !field ? <>
                 {revisions.isError ? <InlineError error={revisions.error} retrying={revisions.isFetching} retry={() => void revisions.refetch()} /> : revisions.isPending ? <Text size="small" role="status">{t('editor.document.loadingRevisions')}</Text>
-                  : !revisions.data.docs.length ? <Text size="small" className="text-ui-fg-subtle">{t('editor.document.noRevisions')}</Text>
-                  : revisions.data.docs.map(revision => <div key={revision.id} className="grid gap-2 border-b border-ui-border-base pb-3">
+                  : !revisions.data.results.length ? <Text size="small" className="text-ui-fg-subtle">{t('editor.document.noRevisions')}</Text>
+                  : revisions.data.results.map(revision => <div key={revision.id} className="grid gap-2 border-b border-ui-border-base pb-3">
                     <div className="flex flex-wrap items-center justify-between gap-2"><Text size="small">{t(`editor.document.revisionOperations.${revision.operation}`, { defaultValue: humanize(revision.operation) })}</Text><Text size="xsmall" className="text-ui-fg-subtle">{formatDate(revision.createdAt, i18n.language)}</Text></div>
                     <Text size="xsmall" className="text-ui-fg-subtle">{t('editor.document.revisionVersion', { version: revision.version, scope: revision.locale ? localeName(revision.locale, metadata) : t('settings.contentReleases.document') })}{revision.actorId ? ` · ${revision.actorId}` : ''}</Text>
                     {revision.checkpoint && <Text size="small">{revision.checkpoint.name}</Text>}
@@ -295,8 +296,8 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
               </>}
           </div>
         </Drawer.Body>
-        {resultPage && resultPage.totalPages > 1 && <Drawer.Footer><Button type="button" size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(current => current - 1)}><Icon icon={icons.control.left} />{t('common.actions.previous')}</Button>
-          <Text size="small">{page} / {resultPage.totalPages}</Text><Button type="button" size="sm" variant="secondary" disabled={page >= resultPage.totalPages} onClick={() => setPage(current => current + 1)}><Icon icon={icons.control.right} />{t('common.actions.next')}</Button></Drawer.Footer>}
+        {resultPage && totalPages > 1 && <Drawer.Footer><Button type="button" size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(current => current - 1)}><Icon icon={icons.control.left} />{t('common.actions.previous')}</Button>
+          <Text size="small">{page} / {totalPages}</Text><Button type="button" size="sm" variant="secondary" disabled={page >= totalPages} onClick={() => setPage(current => current + 1)}><Icon icon={icons.control.right} />{t('common.actions.next')}</Button></Drawer.Footer>}
       </Drawer.Content>
     </Drawer>}
     {view === 'comparison' && <FocusModal open onOpenChange={open => { if (!open) setView('history') }}>

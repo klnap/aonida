@@ -25,7 +25,7 @@ function swap(a, b) {
   return { first: a.id, second: b.id, firstVersion: a.version, secondVersion: b.version }
 }
 async function state(api) {
-  return (await api.find({ model, sort: ['position'] })).docs.map(
+  return (await api.find({ model, sort: ['position'] })).results.map(
     ({ id, position, version, title }) => ({ id, position, version, title }),
   )
 }

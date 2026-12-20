@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 
 export type CursorKey = string | number | boolean | null
 
@@ -13,27 +13,29 @@ export function cursorContext(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(canonical(value))).digest('base64url')
 }
 
+function key(secret: string) {
+  return createHash('sha256').update('aonida/pagination/v2:').update(secret).digest()
+}
+
 export function encodeCursor(secret: string, context: string, keys: readonly CursorKey[]): string {
-  const payload = Buffer.from(JSON.stringify({ v: 1, context, keys })).toString('base64url')
-  return `${payload}.${signature(secret, payload).toString('base64url')}`
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key(secret), iv)
+  cipher.setAAD(Buffer.from(context))
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(keys)), cipher.final()])
+  return 'v2.' + Buffer.concat([iv, encrypted, cipher.getAuthTag()]).toString('base64url')
 }
 
 export function decodeCursor(secret: string, context: string, token: string, size: number): readonly CursorKey[] | undefined {
-  if (token.length > 4096 || !/^[\w-]+\.[\w-]{43}$/.test(token)) return undefined
-  const [payload, mac] = token.split('.') as [string, string]
-  const expected = signature(secret, payload).toString('base64url')
-  if (!timingSafeEqual(Buffer.from(mac), Buffer.from(expected))) return undefined
+  if (typeof token !== 'string' || token.length > 4096 || !/^v2\.[\w-]+$/.test(token)) return undefined
+  const bytes = Buffer.from(token.slice(3), 'base64url')
+  if (bytes.length < 30 || bytes.toString('base64url') !== token.slice(3)) return undefined
   try {
-    const parsed: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
-    if (!parsed || typeof parsed !== 'object' || !('v' in parsed) || parsed.v !== 1 ||
-      !('context' in parsed) || parsed.context !== context || !('keys' in parsed) ||
-      !Array.isArray(parsed.keys) || parsed.keys.length !== size) return undefined
-    const keys: unknown[] = parsed.keys
-    return keys.every((key): key is CursorKey => key === null || typeof key === 'string' || typeof key === 'boolean' ||
-      (typeof key === 'number' && Number.isFinite(key))) ? keys : undefined
+    const decipher = createDecipheriv('aes-256-gcm', key(secret), bytes.subarray(0, 12), { authTagLength: 16 })
+    decipher.setAAD(Buffer.from(context))
+    decipher.setAuthTag(bytes.subarray(-16))
+    const parsed: unknown = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(12, -16)), decipher.final()]).toString())
+    if (!Array.isArray(parsed) || parsed.length !== size) return undefined
+    return parsed.every(key => key === null || typeof key === 'string' || typeof key === 'boolean' ||
+      (typeof key === 'number' && Number.isFinite(key))) ? parsed : undefined
   } catch { return undefined }
-}
-
-function signature(secret: string, payload: string): Buffer {
-  return createHmac('sha256', secret).update(`tbd-content-cursor/v1:${payload}`).digest()
 }

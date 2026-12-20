@@ -4,7 +4,7 @@ import { isDocumentId } from 'aonida/models/identity'
 import type { ContentAssetRecord } from './database.js'
 import { OperationError } from "aonida/errors"
 import type { CompiledField, CompiledSchema } from "aonida/models/schema"
-import type { AppDefinition, RichTextFeatureDefinition } from 'aonida/models/types'
+import type { RichTextFeatureDefinition } from 'aonida/models/types'
 import type { JsonValue } from 'aonida/models'
 import { cursorContext, decodeCursor, encodeCursor } from './cursor.js'
 import type { CursorKey } from './cursor.js'
@@ -16,10 +16,11 @@ import { createContentQueryPlan, resolveContentPlanLocales } from './plan.js'
 import { createPublicProjection } from './projection.js'
 import { effectiveModelLocales } from '../../localization/localization.js'
 import { ContentError, CONTENT_QUERY_LIMITS } from './types.js'
-import type { ContentExecutionContext, ContentQueryRequest } from './types.js'
+import type { ContentAPIOptions, ContentExecutionContext, ContentQueryRequest } from './types.js'
 import type { RedirectDatabaseOperations } from "aonida/database"
 import type { ContentRedirectRequest, ContentRedirectResult } from '@aonida/sdk/contracts'
 import { redirectRequestKey } from '../../redirects/redirects.js'
+import { pageMetadata } from '../pagination.js'
 
 export interface ContentAPI {
   readonly cursorAvailable?: boolean
@@ -31,7 +32,7 @@ export interface ContentAPI {
   resolveRedirect?(request: string | ContentRedirectRequest, signal?: AbortSignal): Promise<ContentRedirectResult | null>
 }
 
-export function createContentAPI(schema: CompiledSchema, database: ContentDatabase | undefined, options: AppDefinition['contentAPI'],
+export function createContentAPI(schema: CompiledSchema, database: ContentDatabase | undefined, options: ContentAPIOptions | undefined,
   features: readonly RichTextFeatureDefinition[], localization?: LocalizationDatabaseOperations, redirects?: RedirectDatabaseOperations,
   redirectsEnabled = false, cache?: ReturnType<typeof import('./cache.js').createContentCache>): ContentAPI {
   for (const id of options?.publicMediaCollections ?? []) {
@@ -142,12 +143,14 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
       const publishableGrants = context.publishableGrants === undefined ? undefined : structuredClone(context.publishableGrants)
       const keyScope = context.keyScope === undefined ? undefined : structuredClone(context.keyScope)
       const planningSchema = publishableGrants ? contentSchemaForKey(schema, publishableGrants, keyScope) : schema
-      const internal = { ...(draftGrant ? { draftGrant } : {}), ...(context.signal ? { signal: context.signal } : {}) }
+      const internal = { ...(draftGrant ? { draftGrant } : {}), ...(context.signal ? { signal: context.signal } : {}),
+        ...(options?.pagination ? { paginationConfig: options.pagination } : {}) }
       const requestPlan = createContentQueryPlan(planningSchema, input, internal)
       if (publishableGrants) for (const query of requestPlan.queries) {
         const grant = publishableGrants.find(entry => entry.model === query.model.id)
         const modelAllowed = keyScope?.models === undefined || keyScope.models === '*' || keyScope.models.includes(query.model.id)
-        if (!modelAllowed || !grant?.operations.includes(query.operation === 'single' ? 'singleton' : query.operation)) {
+        const grantOperation = query.operation === 'single' ? 'singleton' : query.operation === 'search' ? 'find' : query.operation
+        if (!modelAllowed || !grant?.operations.includes(grantOperation)) {
           throw errorAt(query, new ContentError(403, 'CONTENT_KEY_FORBIDDEN', 'This API key does not grant the requested model or operation.'))
         }
       }
@@ -173,7 +176,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               throw errorAt(query, new ContentError(403, 'CONTENT_KEY_FORBIDDEN', 'This API key does not grant the requested locale.'))
             }
           }
-          const prepared = plan.queries.map((query): { query: ContentQuery; binding?: string; after?: readonly CursorKey[] | undefined } => {
+          const prepared = plan.queries.map((query): { query: ContentQuery; binding?: string; boundary?: { keys: readonly CursorKey[]; reverse: boolean; inclusive: boolean } } => {
             if (query.draft && query.search !== undefined) throw errorAt(query, new ContentError(400, 'INVALID_REQUEST', 'Search with draft content is currently unavailable.', { path: 'search' }))
             if (query.draft && draftGrant) {
               const fields = contentFieldUsage(query)
@@ -186,36 +189,73 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
                 }
               }
             }
+            if (plan.search && !plan.search.groupByModel && plan.queries.length > 1) return { query }
             if (query.pagination?.mode !== 'cursor') return { query }
-            if (query.search !== undefined) throw errorAt(query, new ContentError(400, 'INVALID_PAGINATION', 'Use page pagination for search.', { path: 'pagination' }))
             if (!secret) throw errorAt(query, new ContentError(503, 'INVALID_CURSOR', 'Cursor pagination is unavailable.'))
-            const binding = cursorContext({ model: query.model.id, locale: query.locale, where: query.where,
-              sort: query.sort.map(sort => [sort.path, sort.direction]), order: query.order, draft: query.draft, grant: query.draft ? draftGrant : undefined,
+            const binding = cursorContext({ model: query.model.id, locale: query.locale, where: query.where, search: query.search,
+              identity: context.publishableIdentity, sort: query.sort.map(sort => [sort.path, sort.direction, sort.nulls]), order: query.order, draft: query.draft, grant: query.draft ? draftGrant : undefined,
               key: publishableGrants ? [publishableGrants, keyScope] : undefined, visibility })
-            const after = query.pagination.after === undefined ? undefined : decodeCursor(secret, binding, query.pagination.after,
-              query.sort.length + Number(Boolean(query.order)) + Number(!query.sort.some(sort => sort.path.join('.') === 'id')))
-            if (query.pagination.after !== undefined && !after) throw errorAt(query, new ContentError(400, 'INVALID_CURSOR', 'The cursor is invalid for this query.', { path: 'pagination.after' }))
-            return { query, binding, after }
+            const token = query.pagination.after ?? query.pagination.before
+            const keys = token === undefined ? undefined : decodeCursor(secret, binding, token,
+              1 + query.sort.length + Number(query.search !== undefined && !query.sort.length) + Number(Boolean(query.order)) + Number(!query.sort.some(sort => sort.path.join('.') === 'id')))
+            if (token !== undefined && !keys) throw errorAt(query, new ContentError(400, 'INVALID_CURSOR', 'The cursor is invalid for this query.', { path: 'pagination.after' }))
+            const reverse = query.pagination.before !== undefined
+            return { query, binding, ...(keys ? { boundary: { keys: keys.slice(1), reverse, inclusive: keys[0] === (reverse ? 'before' : 'after') } } : {}) }
           })
           const projection = createPublicProjection(schema, session, options, features)
+          if (plan.search && !plan.search.groupByModel && prepared.length > 1) {
+            if (!session.rankedSearch || !session.queryByIds) throw new ContentError(503, 'SEARCH_UNAVAILABLE', 'Global search is unavailable.')
+            const binding = { operation: 'public-search', visibility, publishableGrants, keyScope, identity: context.publishableIdentity,
+              models: prepared.map(({ query }) => [query.model.id, query.locale, query.where, query.search, query.searchFields?.map(field => field.path)]) }
+            const window = await session.rankedSearch(plan.queries, { binding, secret, plan: plan.search.pagination })
+            const values = new Map<string, Map<string, JsonValue>>()
+            let bytes = 0
+            for (const { query } of prepared) {
+              const ids = window.results.filter(hit => hit.model === query.model.id).map(hit => hit.id)
+              const documents = new Map<string, JsonValue>()
+              values.set(query.model.id, documents)
+              for (let i = 0; i < ids.length; i += CONTENT_QUERY_LIMITS.compositeQueries) {
+                check()
+                const batch = await session.queryByIds({ ...query, operation: 'findById' }, ids.slice(i, i + CONTENT_QUERY_LIMITS.compositeQueries))
+                if (!batch) throw responseLimit()
+                for (const [id, value] of batch) {
+                  bytes += Buffer.byteLength(JSON.stringify(value))
+                  if (bytes > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
+                  await projection.collect(query, value)
+                  documents.set(id, value)
+                }
+              }
+            }
+            await projection.load(check)
+            const results = await Promise.all(window.results.map(async ({ model, id }) => {
+              const query = plan.queries.find(item => item.model.id === model)!
+              const value = values.get(model)?.get(id)
+              if (value === undefined) throw new Error('Missing ranked document in snapshot.')
+              return { model, data: await projection.render(query, value) }
+            }))
+            const response = { results, pagination: window.pagination } as JsonValue
+            if (Buffer.byteLength(JSON.stringify(response)) > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
+            check()
+            return response
+          }
           // A single plan has one effective grant, session and snapshot. Group
           // only validated branches, never across calls to content.query.
           const groups = new Map<string, { ids: Set<string>; results: Map<string, ContentQueryResult> }>()
-          const reads = prepared.map(({ query, binding, after }) => {
-            if (!plan.composite || !readDependencies(query, schema)) return { query, binding, after }
+          const reads = prepared.map(({ query, binding, boundary }) => {
+            if (!plan.composite || !readDependencies(query, schema)) return { query, binding, boundary }
             const { key: _key, id, ...shape } = query
-            const signature = cursorContext([shape, after])
+            const signature = cursorContext([shape, boundary])
             let group = groups.get(signature)
             if (!group) {
               group = { ids: new Set(), results: new Map() }
               groups.set(signature, group)
             }
             if (id) group.ids.add(id)
-            return { query, binding, after, group }
+            return { query, binding, boundary, group }
           })
-          const acquired: { query: ContentQuery; result: ContentQueryResult; binding?: string }[] = []
+          const acquired: { query: ContentQuery; result: ContentQueryResult; binding?: string; anchor?: readonly CursorKey[] }[] = []
           let acquiredBytes = 0
-          for (const { query, binding, after, group } of reads) {
+          for (const { query, binding, boundary, group } of reads) {
             check()
             try {
               if (group && group.ids.size > 1 && session.queryByIds) {
@@ -229,7 +269,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               const id = query.id ?? ''
               let result = group?.results.get(id)
               if (!result) {
-                result = await session.query(query, after)
+                result = await session.query(query, boundary)
                 group?.results.set(id, result)
               }
               if (query.operation === 'findOne' && result.rows.length > 1) {
@@ -241,11 +281,11 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
                 if (acquiredBytes > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
                 await projection.collect(query, value)
               }
-              acquired.push({ query, result, ...(binding ? { binding } : {}) })
+              acquired.push({ query, result, ...(boundary ? { anchor: boundary.keys } : {}), ...(binding ? { binding } : {}) })
             } catch (error) { throw errorAt(query, error) }
           }
           await projection.load(check)
-          const payload = await Promise.all(acquired.map(async ({ query, result, binding }) => {
+          const payload = await Promise.all(acquired.map(async ({ query, result, binding, anchor }) => {
             try {
               check()
               if (query.operation === 'count') {
@@ -253,23 +293,37 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
                 return result.total
               }
               if (query.operation !== 'find') return result.rows[0] ? await projection.render(query, result.rows[0].value) : null
-              const limit = query.pagination?.limit ?? 20
+              const page = query.pagination!
+              const limit = page.limit
               const selected = result.rows.slice(0, limit)
-              const items = await Promise.all(selected.map(row => projection.render(query, row.value)))
-              const hasNextPage = result.rows.length > limit
-              if (query.pagination?.mode === 'cursor') {
-                const nextCursor = hasNextPage && selected.length ? encodeCursor(secret!, binding!, selected.at(-1)!.keys) : null
-                if (nextCursor && Buffer.byteLength(nextCursor) > CONTENT_QUERY_LIMITS.cursorBytes) {
+              const results = await Promise.all(selected.map(row => projection.render(query, row.value)))
+              if (page.mode === 'cursor') {
+                const hasPrev = result.hasPrev ?? false
+                const hasNext = result.hasNext ?? false
+                const continuation = (direction: 'before' | 'after') => {
+                  const edge = direction === 'before' ? selected[0] : selected.at(-1)
+                  return encodeCursor(secret!, binding!, edge ? [null, ...edge.keys] : [direction, ...anchor!])
+                }
+                const prevCursor = hasPrev ? continuation('before') : null
+                const nextCursor = hasNext ? continuation('after') : null
+                if ([prevCursor, nextCursor].some(cursor => cursor && Buffer.byteLength(cursor) > CONTENT_QUERY_LIMITS.cursorBytes)) {
                   throw new ContentError(422, 'QUERY_LIMIT', 'The public sort values exceed the cursor size limit.', { limit: CONTENT_QUERY_LIMITS.cursorBytes })
                 }
-                return { items, pageInfo: { mode: 'cursor', limit, hasNextPage, nextCursor } }
+                const pagination = pageMetadata(page, selected.length, { ...(result.total === undefined ? {} : { total: result.total }), prev: hasPrev, next: hasNext,
+                  prevCursor, nextCursor })
+                return { results, pagination }
               }
-              const page = query.pagination?.page ?? 1
-              return { items, pageInfo: { mode: 'page', page, limit, hasNextPage, hasPreviousPage: page > 1,
-                ...(result.total === undefined ? {} : { total: result.total, totalPages: Math.ceil(result.total / limit) }) } }
+              const pagination = pageMetadata(page, selected.length, { ...(result.total === undefined ? {} : { total: result.total }), prev: result.hasPrev ?? false,
+                next: result.hasNext ?? result.rows.length > limit })
+              return { results, pagination }
             } catch (error) { throw errorAt(query, error) }
           }))
-          const response = (plan.composite ? Object.fromEntries(acquired.map(({ query }, index) => [query.key!, payload[index]])) : payload[0]) as JsonValue
+          const listings = payload as { results: JsonValue[]; pagination: JsonValue }[]
+          const response = (plan.search ? plan.search.groupByModel ? {
+            results: Object.fromEntries(acquired.map(({ query }, index) => [query.model.id, listings[index]!.results])),
+            pagination: Object.fromEntries(acquired.map(({ query }, index) => [query.model.id, listings[index]!.pagination])),
+          } : { results: listings[0]!.results.map(data => ({ model: acquired[0]!.query.model.id, data })), pagination: listings[0]!.pagination }
+            : plan.composite ? Object.fromEntries(acquired.map(({ query }, index) => [query.key!, payload[index]])) : payload[0]) as JsonValue
           if (Buffer.byteLength(JSON.stringify(response)) > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
           check()
           return response
@@ -334,6 +388,8 @@ function asContentError(error: unknown): ContentError {
   const cause = error instanceof Error ? error.cause ?? error : error
   const code = error instanceof OperationError ? error.code : cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined
   if (code === '57014' || code === '55P03' || code === 'SEARCH_TIMEOUT') return new ContentError(504, 'DATABASE_TIMEOUT', 'The content query timed out.')
+  if (code === 'UNPAGINATED_RESULT_LIMIT_EXCEEDED') return new ContentError(422, code, 'Too many matching resources. Use pagination.')
+  if (code === 'INVALID_CURSOR') return new ContentError(400, code, 'Invalid or incompatible pagination cursor.')
   if (code === 'SEARCH_INDEX_INCOMPLETE' || code === 'SEARCH_INCOMPLETE') return new ContentError(503, 'SEARCH_INCOMPLETE', 'The search index is incomplete.')
   if (code === 'SEARCH_UNAVAILABLE') return new ContentError(503, 'SEARCH_UNAVAILABLE', 'Content search is unavailable.')
   if (code === 'QUERY_VALIDATION_ERROR') return new ContentError(400, 'INVALID_REQUEST', 'The search input is invalid.', { path: 'search' })

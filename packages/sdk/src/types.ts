@@ -2,7 +2,7 @@ import type { DynamicTableValue, PublicQueryField, PublicQuerySchema, PublicTabl
 import type { ContentMediaField, JsonValue } from './contracts.js'
 import type { MediaCrop, MediaFocalPoint, MediaFraming } from './contracts.js'
 import type { TableOfContentsItem } from './contracts.js'
-import type { CursorPaginationOptions, PagePaginationOptions } from './pagination.js'
+import type { Pagination, PaginationInput, PaginationResult as PageResult } from './contracts.js'
 
 export type ContentSchemaDefinition = PublicQuerySchema
 
@@ -142,27 +142,6 @@ type DocumentResult<S extends ContentSchemaDefinition, Q, F extends Fields> =
   Selected<Q, 'select', true> extends infer P ? P extends true | undefined
     ? { id: LogicalId } & RecordResult<S, F, true> : RecordResult<S, F, P> : never
 
-type Page = PagePaginationOptions & { readonly mode: 'page' }
-type Cursor = CursorPaginationOptions & { readonly mode: 'cursor' }
-export interface PageInfo {
-  readonly mode: 'page'
-  readonly page: number
-  readonly limit: number
-  readonly hasNextPage: boolean
-  readonly hasPreviousPage: boolean
-}
-export interface CursorPageInfo {
-  readonly mode: 'cursor'
-  readonly limit: number
-  readonly hasNextPage: boolean
-  readonly nextCursor: string | null
-}
-type Totals = { readonly total: number; readonly totalPages: number }
-type PaginationResult<P> = P extends Cursor ? CursorPageInfo
-  : P extends { includeTotal: true } ? PageInfo & Totals
-  : P extends Page ? PageInfo & (true extends P['includeTotal'] ? Partial<Totals> : {})
-  : PageInfo
-
 // Registered locales are runtime data and may change without regenerating the schema contract.
 type Context<S extends ContentSchemaDefinition> = { readonly locale?: string; readonly draft?: boolean }
 type Reader<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> = { readonly select?: Select<S, N> }
@@ -182,8 +161,7 @@ type SortOrRanking<S extends ContentSchemaDefinition, N extends S['models'][numb
   | { readonly sort: Sort<Model<S, N>['fields']>; readonly order?: never }
   | { readonly order: Ranking<S, N>; readonly sort?: never }
   | { readonly sort?: never; readonly order?: never }
-type Listing<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> = SortOrRanking<S, N> & ({ readonly pagination?: Page; readonly search?: string } |
-  (S['cursor'] extends true ? { readonly pagination: Cursor; readonly search?: never } : never))
+type Listing<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> = SortOrRanking<S, N> & { readonly pagination?: Pagination; readonly search?: string }
 
 type ManyOperation = 'find' | 'findOne' | 'findById' | 'count'
 type Method = ManyOperation | 'single'
@@ -210,9 +188,29 @@ type Subquery<S extends ContentSchemaDefinition> = { readonly locale?: string } 
 )
 export type CompositeInput<S extends ContentSchemaDefinition> = Context<S> & { readonly queries: Readonly<Record<string, Subquery<S>>> }
 
+type SearchInputFor<S extends ContentSchemaDefinition, N extends Models<S, false>> = { readonly select?: Select<S, N>; readonly where?: Where<S, N>; readonly sort?: Sort<Model<S, N>['fields']>; readonly pagination?: Pagination }
+type SearchModels<S extends ContentSchemaDefinition> = Models<S, false>
+type SearchMap<S extends ContentSchemaDefinition> = { readonly [N in SearchModels<S>]?: SearchInputFor<S, N> }
+type SearchOptions<S extends ContentSchemaDefinition> = Context<S> & { readonly query: string; readonly pagination?: Pagination } & (
+  | { readonly groupBy?: never; readonly model?: SearchModels<S> | readonly SearchModels<S>[] | { readonly [N in SearchModels<S>]?: Omit<SearchInputFor<S, N>, 'pagination'> } }
+  | { readonly groupBy: 'model'; readonly model: SearchMap<S> })
+type SearchResult<S extends ContentSchemaDefinition, M> = M extends readonly (infer N)[] ? SearchResult<S, N>
+  : M extends SearchModels<S> ? { readonly model: M; readonly data: DocumentResult<S, {}, Model<S, M>['fields']> }
+  : M extends object ? { [N in keyof M & SearchModels<S>]: { readonly model: N; readonly data: DocumentResult<S, M[N], Model<S, N>['fields']> } }[keyof M & SearchModels<S>] : never
+export type SearchInput<S extends ContentSchemaDefinition> = SearchOptions<S>
+export type SearchResultItem<S extends ContentSchemaDefinition, M = SearchModels<S>> = SearchResult<S, M>
+export type SearchResponse<S extends ContentSchemaDefinition, Q extends SearchOptions<S>> = Q extends { readonly groupBy: 'model'; readonly model: infer G }
+  ? { readonly results: { readonly [N in keyof G & SearchModels<S>]: readonly DocumentResult<S, G[N], Model<S, N>['fields']>[] }
+      readonly pagination: { readonly [N in keyof G]: PageResult<Selected<G[N], 'pagination', Selected<Q, 'pagination', undefined>>> } }
+  : import('./contracts.js').Paginated<SearchResult<S, Q extends { model: infer N } ? N : SearchModels<S>>, Selected<Q, 'pagination', undefined>>
+export interface PaginationPage<T, P = undefined> { readonly results: readonly T[]; readonly pagination: PageResult<P> }
+export interface PageIterator<T, P = undefined> extends AsyncIterable<PaginationPage<T, P>> { pages(): AsyncIterable<PaginationPage<T, P>> }
+export interface PaginationIterator<T, P = undefined> extends AsyncIterable<T> { pages(): AsyncIterable<PaginationPage<T, P>> }
+export interface PaginationIterationOptions { readonly maxItems?: number; readonly maxPages?: number; readonly signal?: AbortSignal }
+
 export type QueryResult<S extends ContentSchemaDefinition, O extends Method, Q> =
   O extends 'count' ? number : Q extends { model: infer N }
-    ? O extends 'find' ? { items: DocumentResult<S, Q, Model<S, N>['fields']>[]; pageInfo: PaginationResult<Selected<Q, 'pagination', undefined>> }
+    ? O extends 'find' ? import('./contracts.js').Paginated<DocumentResult<S, Q, Model<S, N>['fields']>, Selected<Q, 'pagination', undefined>>
       : DocumentResult<S, Q, Model<S, N>['fields']> | null
     : never
 type SubqueryResult<S extends ContentSchemaDefinition, Q> = Q extends { operation: infer O extends Method }

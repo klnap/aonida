@@ -310,7 +310,7 @@ export function trashWithReceipt(api: Pick<import('./types.js').LocalAPI, 'trans
   return api.transaction(async tx => {
     const deleted = await tx.delete(input)
     if (!deleted) return { deleted }
-    const { entries } = await tx.listTrash({ model: input.model, query: input.id, page: 1,
+    const { results: entries } = await tx.listTrash({ model: input.model, query: input.id,
       ...(input.context ? { context: input.context } : {}) })
     const entry = entries.find(candidate => candidate.id === input.id)
     return entry

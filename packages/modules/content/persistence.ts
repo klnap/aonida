@@ -48,6 +48,7 @@ export interface DatabaseSort {
   readonly path: readonly string[]
   readonly localized: boolean
   readonly direction: 'asc' | 'desc'
+  readonly nulls?: 'first' | 'last'
 }
 
 export interface StoredDocumentResult {
@@ -56,6 +57,7 @@ export interface StoredDocumentResult {
 }
 
 export interface DatabaseFindResult {
+  readonly pagination?: import('./types.js').FindResult['pagination']
   readonly records: readonly StoredDocumentResult[]
   readonly totalDocs: number
 }
@@ -114,7 +116,7 @@ export interface DatabaseContentIntegrity {
   markReferenceIndexReady(model: string, fingerprint: string): Promise<void>
   incomingReferences(input: { readonly sourceModel?: string; readonly targetModel: string; readonly targetId: string; readonly stage?: 'draft' | 'published'; readonly locale?: string; readonly includeTrash?: boolean; readonly limit: number }): Promise<readonly ContentReferenceIndexRecord[]>
   pageIds(input: { readonly model: string; readonly after?: string; readonly limit: number; readonly includeTrash?: boolean }): Promise<readonly string[]>
-  listTrash(input: { readonly model?: string; readonly id?: string; readonly query?: string; readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<{ readonly entries: readonly StoredTrashEntry[]; readonly total: number }>
+  listTrash(input: { readonly window?: import('aonida/database/postgres/pagination').WindowRequest; readonly model?: string; readonly id?: string; readonly query?: string; readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<{ readonly pagination?: import('./types.js').FindResult['pagination']; readonly entries: readonly StoredTrashEntry[]; readonly total: number }>
   markTrash(input: StoredTrashEntry): Promise<void>
   clearTrash(input: DocumentReference): Promise<void>
   readTrashed(input: DocumentReference): Promise<LifecycleDocumentSnapshot | null>
@@ -156,6 +158,7 @@ export interface DocumentDatabaseOperations {
   getDocumentWithLocale(input: LocalizedDocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
   getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
   findDocuments(input: {
+    readonly window?: import('aonida/database/postgres/pagination').WindowRequest
     readonly search?: { readonly query: string; readonly fields: readonly string[]; readonly relevance: boolean }
     readonly tags?: import('aonida/contracts/dashboard').TagFilter
     readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly allLocales?: boolean; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: TranslationFilter; readonly where?: DatabasePredicate; readonly sort: readonly DatabaseSort[]; readonly limit: number; readonly offset: number }): Promise<DatabaseFindResult>
@@ -172,11 +175,11 @@ export interface DocumentDatabaseOperations {
   deletePublishedLocale(input: { readonly model: string; readonly id: string; readonly locale?: string }): Promise<boolean>
   listPublishedLocales(input: DocumentReference): Promise<readonly string[]>
   insertRevision(input: { readonly base?: DocumentData; readonly status: 'draft' | 'historical'; readonly id: string; readonly model: string; readonly documentId: string; readonly locale?: string; readonly operation: string; readonly version: number; readonly snapshot: DocumentData; readonly createdAt: string; readonly operationId?: string }): Promise<void>
-  listRevisions(input: DocumentReference & { readonly allowedLocales?: readonly string[]; readonly locale?: string; readonly operationId?: string; readonly includeSnapshot?: boolean; readonly limit: number; readonly offset: number }): Promise<{ readonly docs: readonly (Omit<RevisionRecord, 'snapshot'> & { readonly snapshot?: DocumentData })[]; readonly totalDocs: number }>
+  listRevisions(input: DocumentReference & { readonly window?: import('aonida/database/postgres/pagination').WindowRequest; readonly allowedLocales?: readonly string[]; readonly locale?: string; readonly operationId?: string; readonly includeSnapshot?: boolean; readonly limit: number; readonly offset: number }): Promise<{ readonly pagination?: import('./types.js').FindResult['pagination']; readonly docs: readonly (Omit<RevisionRecord, 'snapshot'> & { readonly snapshot?: DocumentData })[]; readonly totalDocs: number }>
   getRevision(input: DocumentReference & { readonly revisionId: string }): Promise<RevisionRecord | null>
   deleteRevisions(input: DocumentReference): Promise<void>
   insertOperationRecord(record: StoredOperationRecord): Promise<void>
-  listOperationRecords(input: OperationRecordQuery): Promise<{ readonly docs: readonly StoredOperationRecord[]; readonly totalDocs: number }>
+  listOperationRecords(input: OperationRecordQuery): Promise<{ readonly pagination?: import('./types.js').FindResult['pagination']; readonly docs: readonly StoredOperationRecord[]; readonly totalDocs: number }>
   getOperationRecord(input: { readonly id: string; readonly resourceType: string; readonly resourceModel?: string; readonly resourceId: string }): Promise<StoredOperationRecord | null>
 }
 
@@ -214,6 +217,7 @@ export interface StoredOperationRecord {
 }
 
 export interface OperationRecordQuery {
+  readonly window?: import('aonida/database/postgres/pagination').WindowRequest;
   readonly operationIds?: readonly string[]
   readonly latestForResourceIds?: readonly string[]
   readonly operationId?: string

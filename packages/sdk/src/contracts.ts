@@ -1,11 +1,55 @@
 export type ContentErrorCode = 'INVALID_REQUEST' | 'UNKNOWN_MODEL' | 'UNKNOWN_SCOPE' | 'NOT_PUBLIC' | 'INVALID_SELECTION' |
   'INVALID_FILTER' | 'INVALID_SORT' | 'INVALID_ORDER' | 'INVALID_LOCALE' | 'MODEL_LOCALE_UNAVAILABLE' | 'MODEL_LOCALE_REQUIRED' | 'INVALID_PAGINATION' | 'INVALID_CURSOR' |
   'DRAFT_UNAUTHORIZED' | 'CONTENT_KEY_FORBIDDEN' | 'FIND_ONE_MULTIPLE' | 'QUERY_LIMIT' | 'REQUEST_TOO_LARGE' | 'SEARCH_UNAVAILABLE' | 'SEARCH_INCOMPLETE' |
-  'DATABASE_TIMEOUT' | 'INTERNAL_ERROR'
+  'DATABASE_TIMEOUT' | 'UNPAGINATED_RESULT_LIMIT_EXCEEDED' | 'INTERNAL_ERROR'
 
 export const CONTENT_QUERY_PATH = '/api/content/v1/query'
 export const CONTENT_REDIRECT_PATH = '/api/content/v1/redirects'
 export const CONTENT_LOCALIZATION_PATH = '/api/content/v1/localization'
+
+export interface PagePaginationInput {
+  readonly mode?: 'page'
+  readonly page?: number
+  readonly limit?: number
+  readonly total?: boolean
+}
+export interface CursorPaginationInput {
+  readonly mode: 'cursor'
+  readonly after?: string
+  readonly before?: string
+  readonly limit?: number
+  readonly total?: boolean
+}
+export type PaginationInput = boolean | PagePaginationInput | CursorPaginationInput
+export type Pagination = PaginationInput
+export interface PaginationConfig {
+  readonly defaultLimit?: number
+  readonly maxLimit?: number
+  readonly maxUnpaginatedItems?: number
+}
+export interface PagePaginationResult {
+  readonly mode: 'page'
+  readonly page: number
+  readonly limit: number
+  readonly range: { readonly from: number; readonly to: number }
+  readonly total?: { readonly items: number; readonly pages: number }
+  readonly nav: { readonly has: { readonly prev: boolean; readonly next: boolean }; readonly pages: { readonly prev: number | null; readonly next: number | null } }
+}
+export interface CursorPaginationResult {
+  readonly mode: 'cursor'
+  readonly limit: number
+  readonly total?: { readonly items: number }
+  readonly nav: { readonly has: { readonly prev: boolean; readonly next: boolean }; readonly cursors: { readonly prev: string | null; readonly next: string | null } }
+}
+type TotalResult<P, T> = P extends { readonly total: true } ? { readonly total: T }
+  : P extends { readonly total: false } ? { readonly total?: never }
+  : P extends { readonly total?: boolean } ? { readonly total?: T }
+  : { readonly total?: never }
+export type PaginationResult<P = undefined> = P extends false ? false
+  : P extends { readonly mode: 'cursor' } ? Omit<CursorPaginationResult, 'total'> & TotalResult<P, { readonly items: number }>
+  : P extends PagePaginationInput ? Omit<PagePaginationResult, 'total'> & TotalResult<P, { readonly items: number; readonly pages: number }>
+  : Omit<PagePaginationResult, 'total'> & { readonly total?: never }
+export interface Paginated<T, P = undefined> { readonly results: readonly T[]; readonly pagination: PaginationResult<P> }
 
 export interface ContentRedirectResult {
   readonly destinationPath: string

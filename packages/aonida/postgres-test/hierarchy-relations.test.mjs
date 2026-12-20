@@ -86,10 +86,10 @@ tree(
         stage,
         scope,
         relation,
-        page: 1,
+        pagination: { page: 1, total: true },
       })
-      expect(result.totalDocs).toBe(result.docs.length)
-      return result.docs.map((d) => d.id)
+      expect(result.pagination.total.items).toBe(result.results.length)
+      return result.results.map((d) => d.id)
     }
     expect(await related('tagged', root)).toEqual([])
     expect(await related('tagged', root, 'subtree')).toEqual([story.id])
@@ -183,7 +183,7 @@ tree(
     })
     expect(saved.nodes.map((n) => n.id)).not.toContain(extra.id)
     const {
-      entries: [receipt],
+      results: [receipt],
     } = await api.listTrash({ model, query: extra.id })
     const impact = await api.previewImpact({ ...key, operation: 'restore' })
     await api.restoreTrash({
@@ -300,7 +300,7 @@ for (const mode of ['global', 'per-locale']) {
       expect(result).toEqual(await read())
       expect(result.version).toBe(initial.version + Number(mode !== initial.mode))
       const {
-        entries: [receipt],
+        results: [receipt],
       } = await api.listTrash({ model, query: hidden.id })
       const impact = await api.previewImpact({ ...key, operation: 'restore' })
       await api.restoreTrash({

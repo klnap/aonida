@@ -292,6 +292,7 @@ export interface DashboardBootstrap {
   readonly dashboardModules?: readonly string[]
   readonly jobs?: readonly { readonly name: string; readonly adminInput: boolean }[]
   readonly recoveryIdentity?: string
+  readonly cursorAvailable?: boolean
   readonly mutationsAllowed?: boolean
   readonly permanentDeletionAllowed?: boolean
   /** A translation adapter is configured and local mutations are allowed. Reveals nothing else about the adapter. */
@@ -332,11 +333,8 @@ export interface DashboardRecordCapabilities {
 }
 
 export interface DashboardFindResult {
-  readonly docs: readonly DashboardDocument[]
-  readonly totalDocs: number
-  readonly page: number
-  readonly limit: number
-  readonly totalPages: number
+  readonly results: readonly DashboardDocument[]
+  readonly pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>
   readonly translations: Readonly<Record<string, number>>
   readonly lifecycle?: Readonly<Record<string, import("../../../../modules/content/types.js").LifecycleMetadata>>
 }
@@ -357,11 +355,8 @@ export interface DashboardRevision {
 }
 
 export interface DashboardRevisionResult {
-  readonly docs: readonly DashboardRevision[]
-  readonly totalDocs: number
-  readonly page: number
-  readonly limit: number
-  readonly totalPages: number
+  readonly results: readonly DashboardRevision[]
+  readonly pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>
 }
 
 export interface DashboardComparisonResult {
@@ -389,11 +384,8 @@ export interface DashboardActivityRecord {
   readonly createdAt: string
 }
 export interface DashboardActivityResult {
-  readonly docs: readonly DashboardActivityRecord[]
-  readonly totalDocs: number
-  readonly page: number
-  readonly limit: number
-  readonly totalPages: number
+  readonly results: readonly DashboardActivityRecord[]
+  readonly pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>
 }
 
 export interface DashboardTranslationDetails {

@@ -1,3 +1,5 @@
+import type { Paginated, PaginationInput } from '@aonida/sdk/contracts'
+import type { WindowRequest } from 'aonida/database/postgres/pagination'
 import type { JsonValue } from 'aonida/models'
 
 export interface AccessRoleRecord {
@@ -43,16 +45,15 @@ export interface AccessUserRoleAssignment {
 
 export interface AccessTeamListQuery {
   readonly query?: string
-  readonly page: number
-  readonly limit: number
+  readonly window: WindowRequest
 }
 
 export interface AccessTeamMemberListQuery extends AccessTeamListQuery { readonly teamId: string }
 export interface AccessUserTeamListQuery extends AccessTeamListQuery { readonly userId: string }
 export interface AccessRoleTeamListQuery extends AccessTeamListQuery { readonly roleId: string }
 
-export interface AccessTeamListResult { readonly teams: readonly AccessTeamRecord[]; readonly total: number }
-export interface AccessTeamMemberListResult { readonly members: readonly AccessTeamMember[]; readonly total: number }
+export type AccessTeamListResult = Paginated<AccessTeamRecord, PaginationInput>
+export type AccessTeamMemberListResult = Paginated<AccessTeamMember, PaginationInput>
 export interface AccessTeamRoleChangeInput {
   readonly teamId: string
   readonly addRoleIds: readonly string[]
@@ -94,14 +95,10 @@ export interface AccessUserListQuery {
   readonly roleAssignment?: 'direct' | 'effective'
   readonly teamId?: string
   readonly withoutTeams?: boolean
-  readonly page: number
-  readonly limit: number
+  readonly window: WindowRequest
 }
 
-export interface AccessUserListResult {
-  readonly users: readonly AccessUserRecord[]
-  readonly total: number
-}
+export type AccessUserListResult = Paginated<AccessUserRecord, PaginationInput>
 
 /** Least-privilege identity data for server-side mentions and notification delivery. */
 export interface ActiveAccessUser { readonly id: string; readonly name: string; readonly email: string }
@@ -118,7 +115,7 @@ export interface AccessInvitationRecord {
   readonly createdBy: string | null
   readonly acceptedAt: string | null
 }
-export interface AccessInvitationList { readonly invitations: readonly AccessInvitationRecord[]; readonly total: number }
+export type AccessInvitationList = Paginated<AccessInvitationRecord, PaginationInput>
 
 /** Database-neutral RBAC storage. These methods never resolve authentication credentials or sessions. */
 interface StoredAvatar { id: string; storage: string; key: string; type: string }
@@ -138,7 +135,7 @@ export interface AccessControlDatabaseOperations {
   getUserProfile(userId: string): Promise<AccessUserRecord | null>
   listUsers(query: AccessUserListQuery): Promise<AccessUserListResult>
   listEligibleUsers(query: { readonly query?: string; readonly limit: number }): Promise<readonly ActiveAccessUser[]>
-  listInvitations(query: { readonly page: number; readonly limit: number; readonly status?: AccessInvitationStatus }): Promise<AccessInvitationList>
+  listInvitations(query: { readonly window: WindowRequest; readonly status?: AccessInvitationStatus }): Promise<AccessInvitationList>
   createInvitation(input: { readonly id: string; readonly email: string; readonly roleIds: readonly string[]; readonly teamIds: readonly string[]; readonly tokenDigest: Uint8Array; readonly expiresAt: string; readonly actorId: string }): Promise<AccessInvitationRecord | 'user-exists' | 'role-not-found' | 'team-not-found'>
   inspectInvitation(tokenDigest: Uint8Array): Promise<AccessInvitationRecord | null>
   revokeInvitation(id: string): Promise<'revoked' | 'not-found' | 'not-pending'>

@@ -154,7 +154,7 @@ test.runIf(tools)(
             }
             await menu('Review', 'Change color')
             await hex.fill('#112233')
-            const child = (await client.tags({ action: 'list' })).tags.find((tag) => tag.name === 'Review')
+            const child = (await client.tags({ action: 'list' })).results.find((tag) => tag.name === 'Review')
             await client.tags({
               action: 'update',
               id: child.id,

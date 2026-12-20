@@ -30,7 +30,9 @@ function runtime({
   const store = {
     requestCancel: vi.fn(async () => false),
     get: async () => (missing ? null : record),
-    list: vi.fn(async () => [record]),
+    list: vi.fn(async ({ pagination }) => ({ rows: [record], pagination: pagination.mode === 'off' ? false : pagination.mode === 'cursor'
+      ? { mode: 'cursor', limit: pagination.limit, ...(pagination.total ? { total: { items: 1 } } : {}), nav: { has: { prev: false, next: false }, cursors: { prev: null, next: null } } }
+      : { mode: 'page', page: pagination.page, limit: pagination.limit, range: { from: 1, to: 1 }, ...(pagination.total ? { total: { items: 1, pages: 1 } } : {}), nav: { has: { prev: false, next: false }, pages: { prev: null, next: null } } } })),
     attempts: async () => [{ attempt: 1, status: 'failed' }],
     retry: vi.fn(async () => (lost ? null : { ...record, status: 'queued' })),
     createSchedule: vi.fn(async (input) => ({ id: input.id, nextRunAt: input.nextRunAt })),
@@ -59,7 +61,7 @@ test.each([
   ...['queued', 'running', 'cancelled', 'succeeded'].map((status) => [status, { status }, false]),
 ])('history, detail and execution agree on manual retry for %s', async (_, options, allowed) => {
   const { api, store } = runtime(options)
-  const [summary] = await api.list()
+  const { results: [summary] } = await api.list()
   const detail = await api.get('execution')
   expect(summary.retryAvailable).toBe(allowed)
   expect(detail).toEqual({ ...summary, attemptHistory: [{ attempt: 1, status: 'failed' }] })
@@ -85,18 +87,29 @@ test('missing history and a lost atomic retry are both refused without fabricati
   }
 })
 
-test('history rejects invalid page sizes before querying and forwards the exact cursor and status', async () => {
+test('history rejects invalid pagination before querying and forwards the normalized plan and status', async () => {
   const { api, store } = runtime()
   for (const limit of [0, -1, 1.5, NaN, 101])
-    await expect(api.list({ limit })).rejects.toThrow(RangeError)
+    await expect(api.list({ pagination: { limit } })).rejects.toMatchObject({ code: 'INVALID_PAGINATION' })
   expect(store.list).not.toHaveBeenCalled()
   for (const limit of [1, 100]) {
-    const query = { limit, before: '2026-01-02T03:04:05.000Z', status: 'failed' }
+    const query = { pagination: { mode: 'page', limit, page: 2, total: true }, status: 'failed' }
     await api.list(query)
-    expect(store.list).toHaveBeenLastCalledWith(query)
+    expect(store.list).toHaveBeenLastCalledWith({ pagination: { mode: 'page', limit, page: 2, offset: limit, total: true }, status: 'failed' })
   }
   await api.list()
-  expect(store.list).toHaveBeenLastCalledWith({ limit: 50 })
+  expect(store.list).toHaveBeenLastCalledWith({ pagination: { mode: 'page', page: 1, offset: 0, limit: 20, total: false } })
+})
+
+test('history returns canonical page, cursor, and disabled pagination envelopes', async () => {
+  const { api, store } = runtime()
+  const page = await api.list({ pagination: { page: 1, limit: 1, total: true } })
+  expect(page).toMatchObject({ results: [{ id: 'execution' }], pagination: { mode: 'page', total: { items: 1, pages: 1 } } })
+  const cursor = await api.list({ pagination: { mode: 'cursor', limit: 5 } })
+  expect(cursor).toMatchObject({ results: [{ id: 'execution' }], pagination: { mode: 'cursor', nav: { has: { next: false } } } })
+  const unpaginated = await api.list({ pagination: false })
+  expect(unpaginated).toEqual({ results: [expect.objectContaining({ id: 'execution' })], pagination: false })
+  expect(store.list).toHaveBeenLastCalledWith({ pagination: { mode: 'off', page: 1, offset: 0, limit: 1000, total: false } })
 })
 
 test('invalid schedule changes fail before storage and cannot replace a known recurrence', async () => {
@@ -168,5 +181,5 @@ test('retry refusal distinguishes policy restrictions from a lost transition', a
     /cannot be retried/,
   )
   await expect(runtime({ lost: true }).api.retry('execution')).rejects.toThrow(/Only failed jobs/)
-  await expect(runtime().api.list({ limit: 0 })).rejects.toThrow(/between 1 and 100/)
+  await expect(runtime().api.list({ pagination: { limit: 0 } })).rejects.toMatchObject({ code: 'INVALID_PAGINATION' })
 })

@@ -46,7 +46,7 @@ test('document, nested operation, outbox and checkpoint share cancellation and c
   const feature = { name: 'reserve',models: [model],operations: [reserve,insert,undo,edit],events: [created],workflows: [flow],
     subscriptions: [(app: import('../src/index.js').App) => app.events.on(created,async () => {},{ id: 'reserve.record' })] }
   await fixture(feature,async ({ app,actor,sql,host,reopen }) => {
-    const rows = () => app.api.find({ model: 'reservation' },{ actor })
+    const rows = () => app.api.find({ pagination: { total: true }, model: 'reservation' },{ actor })
     const events = () => sql`SELECT id FROM aonida_outbox.content_outbox_event`
     const invalid = await app.workflows.start(flow,'invalid',{ actor })
     await processReady(app)
@@ -55,7 +55,7 @@ test('document, nested operation, outbox and checkpoint share cancellation and c
     const worker = app.processJobs({ limit: 1 })
     try {
       await started.ready
-      expect((await rows()).totalDocs).toBe(0)
+      expect((await rows()).pagination.total.items).toBe(0)
       expect(await app.workflows.cancel(cancelled,{ actor })).toMatchObject({ status: 'cancelled' })
     } finally { release.open(); await worker }
     for (const id of [invalid,cancelled]) {
@@ -65,7 +65,7 @@ test('document, nested operation, outbox and checkpoint share cancellation and c
       expect(row.body.commands[0]).not.toHaveProperty('result')
     }
     expect(await events()).toHaveLength(0)
-    expect((await rows()).totalDocs).toBe(0)
+    expect((await rows()).pagination.total.items).toBe(0)
     const ids = await Promise.all(Array.from({ length: 5 },() =>
       app.workflows.start(flow,'commit',{ actor,idempotencyKey: 'order-1' })))
     expect(new Set(ids).size).toBe(1)
@@ -87,7 +87,7 @@ test('document, nested operation, outbox and checkpoint share cancellation and c
     const saved = receipt.parse(row.body.commands[0]!.result)
     expect(row.body.commands[0]!.undo?.input).toEqual(saved)
     expect(await events()).toHaveLength(1)
-    expect(await rows()).toMatchObject({ totalDocs: 1,docs: [{ id: saved.id,title: 'commit' }] })
+    expect(await rows()).toMatchObject({ pagination: { total: { items: 1 } },results: [{ id: saved.id,title: 'commit' }] })
     await app.api.execute(edit,saved,{ actor })
     expect(await app.workflows.cancel(id,{ actor })).toMatchObject({ status: 'compensating' })
     const fresh = await reopen(feature)
@@ -98,7 +98,7 @@ test('document, nested operation, outbox and checkpoint share cancellation and c
       })
       if (!i) { await fresh.app.workflows.retry(id,fresh); await processReady(fresh.app) }
     }
-    expect(await fresh.app.api.find({ model: 'reservation' },fresh)).toMatchObject({ totalDocs: 1,docs: [{ title: 'newer' }] })
+    expect(await fresh.app.api.find({ pagination: { total: true }, model: 'reservation' },fresh)).toMatchObject({ pagination: { total: { items: 1 } },results: [{ title: 'newer' }] })
     expect(await events()).toHaveLength(1)
   })
 },45000)

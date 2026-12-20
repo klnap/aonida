@@ -137,11 +137,11 @@ class FixtureDashboardClient extends DashboardClient {
 
   override async getBootstrap() { return this.bootstrap }
 
-  override async listDocuments(model: string, { search = '', page, limit, stage }: Parameters<DashboardClient['listDocuments']>[1]): Promise<DashboardFindResult> {
+  override async listDocuments(model: string, { search = '', pagination, stage }: Parameters<DashboardClient['listDocuments']>[1]): Promise<DashboardFindResult> {
     const matches = model === articleModel ? this.articles.filter(record =>
       (stage !== 'published' || record.status === 'published') &&
       String(record.title).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) : []
-    return { docs: matches.slice((page - 1) * limit, page * limit), totalDocs: matches.length, page, limit, totalPages: Math.ceil(matches.length / limit), translations: {} }
+    return { ...fixturePage(matches, pagination), translations: {} }
   }
 
   override async getDocument(model: string, id: string) {
@@ -150,7 +150,7 @@ class FixtureDashboardClient extends DashboardClient {
     return { document, translations: [] }
   }
 
-  override async mediaCatalog({ model, kinds, search = '', sort, page = 1, limit = 24, from, to, minBytes, maxBytes, filterExpression }: MediaCatalogQuery): Promise<MediaCatalogPage> {
+  override async mediaCatalog({ model, kinds, search = '', sort, pagination, from, to, minBytes, maxBytes, filterExpression }: MediaCatalogQuery): Promise<MediaCatalogPage> {
     const models = typeof model === 'string' ? [model] : model
     const groups = filterGroups(filterExpression ?? [])
     const matchesExpression = (asset: MediaCatalogEntry) => !groups.length || groups.some(group => group.every(condition => {
@@ -175,7 +175,7 @@ class FixtureDashboardClient extends DashboardClient {
       (maxBytes === undefined || (asset.file?.size ?? 0) <= maxBytes))
     if (sort === 'filename' || sort === '-filename') docs.sort((a, b) => a.filename.localeCompare(b.filename) * (sort === 'filename' ? 1 : -1))
     if (sort === 'size' || sort === '-size') docs.sort((a, b) => ((a.file?.size ?? 0) - (b.file?.size ?? 0)) * (sort === 'size' ? 1 : -1))
-    return { docs: docs.slice((page - 1) * limit, page * limit), total: docs.length, page, limit }
+    return fixturePage(docs, pagination)
   }
 
   override async getAssetMetadata(model: string, id: string): Promise<DashboardMediaMetadata> {
@@ -401,4 +401,16 @@ function EditorialFixtureContent({ client }: { client: FixtureDashboardClient })
         form.setFocus('body')
       }} />
   </>
+}
+
+function fixturePage<T>(records: readonly T[], request?: import('@aonida/sdk/contracts').PaginationInput) {
+  const page = typeof request === 'object' && request.mode !== 'cursor' ? request.page ?? 1 : 1
+  const limit = typeof request === 'object' ? request.limit ?? 20 : 20
+  const offset = (page - 1) * limit
+  const results = records.slice(offset, offset + limit)
+  const prev = page > 1
+  const next = offset + limit < records.length
+  return { results, pagination: { mode: 'page' as const, page, limit, total: { items: records.length, pages: Math.ceil(records.length / limit) },
+    range: { from: results.length ? offset + 1 : 0, to: results.length ? offset + results.length : 0 },
+    nav: { has: { prev, next }, pages: { prev: prev ? page - 1 : null, next: next ? page + 1 : null } } } }
 }

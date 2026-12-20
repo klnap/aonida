@@ -67,7 +67,7 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
         expect(() => ctx.app.modules.has('notifications')).toThrow(/must declare/)
         const api = app.modules.get('inventory') as { reserve(title: string): Promise<string> }
         const id = await api.reserve('Book')
-        expect((await app.api.find({ model })).docs.map((doc) => doc.id)).toEqual([id])
+        expect((await app.api.find({ pagination: { total: true }, model })).results.map((doc) => doc.id)).toEqual([id])
         if (!input) throw Error('rollback probe')
         return id
       },
@@ -151,7 +151,7 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       await expect(
         host.app.api.execute(issue, false, { actor, locale: 'en' }),
       ).rejects.toMatchObject({ cause: expect.objectContaining({ message: 'rollback probe' }) })
-      expect((await host.app.api.find({ model, locale: 'en' }, { actor })).totalDocs).toBe(0)
+      expect((await host.app.api.find({ pagination: { total: true }, model, locale: 'en' }, { actor })).pagination.total.items).toBe(0)
       const id = await host.app.api.execute(issue, true, { actor, locale: 'en' })
       await host.app.close()
       host = await open(false)

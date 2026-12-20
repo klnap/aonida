@@ -80,7 +80,7 @@ for (const configuration of configurations) {
       const control = await app.api.create({ model, locale, data: { title: 'Control', slug: 'control', body: 'x'.repeat(512) } })
       const key = { model, locale, id: control.id }
       let version = control.version
-      const pinned = history ? (await app.api.findRevisions(key)).docs[0]!.id : undefined
+      const pinned = history ? (await app.api.findRevisions(key)).results[0]!.id : undefined
       if (pinned) await app.api.setRevisionCheckpoint({ ...key, revisionId: pinned, name: 'Baseline' })
       const stats = async () => (await sql`SELECT pg_current_wal_insert_lsn() lsn,sum(calls) calls
         FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())`)[0]!

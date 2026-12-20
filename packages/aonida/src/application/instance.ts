@@ -1,3 +1,7 @@
+import { iteratePages, type PaginationIterationOptions, type PaginationIterator, type IterationMode } from '@aonida/sdk'
+import type { PaginationInput } from '@aonida/sdk/contracts'
+import { normalizePagination } from '../../../modules/content/pagination.js'
+import type { ApplicationSearchInput, ApplicationSearchResult, GroupSearchInput, GroupSearchResult } from '../../../modules/content/search.js'
 import type { AnyWorkflow, Workflows } from '../../../modules/workflows/contracts.js'
 import { searchModels } from '../models/identity.js'
 import { selectDocuments, type DocumentMethods } from './document-api.js'
@@ -101,10 +105,18 @@ export async function invokeOperation<Input, Output>(operation: Operation<Input,
 }
 
 type DocumentOptions = { readonly actor?: unknown }
-type DocumentInput<K extends 'find' | 'create'> = Omit<Parameters<AppContext['documents'][K]>[0], 'id'>
+type DocumentInput<K extends 'find' | 'create' | 'count' | 'findOne' | 'findById'> = Omit<Parameters<AppContext['documents'][K]>[0], K extends 'create' ? 'id' : never>
 export interface AppAPI {
-  search(input: import('../../../modules/content/search.js').ApplicationSearchInput, options?: DocumentOptions): Promise<import('../../../modules/content/search.js').ApplicationSearchResult>
-  tags(command: import('../contracts/dashboard/tags.js').TagCommand, options?: DocumentOptions): Promise<import('../contracts/dashboard/tags.js').TagResult>
+  paginate<const P extends PaginationInput | undefined = undefined>(
+    input: Omit<DocumentInput<'find'>, 'pagination'> & { readonly select?: Readonly<Record<string, true>>; readonly pagination?: P },
+    options?: DocumentOptions & PaginationIterationOptions,
+  ): PaginationIterator<import('../../../modules/content/types.js').LocalDocument, IterationMode<P>>
+  count(input: DocumentInput<'count'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['count']>
+  findById(input: DocumentInput<'findById'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['findById']>
+  findOne(input: DocumentInput<'findOne'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['findOne']>
+  search(input: GroupSearchInput, options?: DocumentOptions): Promise<GroupSearchResult>
+  search(input: ApplicationSearchInput, options?: DocumentOptions): Promise<ApplicationSearchResult>
+  tags<const C extends import('../contracts/dashboard/tags.js').TagCommand>(command: C, options?: DocumentOptions): Promise<import('../contracts/dashboard/tags.js').TagResponse<C>>
   find(input: DocumentInput<'find'> & { readonly select?: Readonly<Record<string, true>> }, options?: DocumentOptions): ReturnType<LocalTransactionAPI['find']>
   create(input: DocumentInput<'create'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['create']>
   execute<Input, Output>(operation: Operation<Input, Output>, input: NoInfer<Input>, options?: { readonly actor?: unknown; readonly locale?: string }): Promise<Output>
@@ -222,7 +234,7 @@ type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' | 'work
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
-  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'tags'> & DocumentMethods<C, Pick<AppAPI, 'find' | 'create' | 'search'>>
+  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'tags' | 'count' | 'findById' | 'findOne'> & DocumentMethods<C, Pick<AppAPI, 'paginate' | 'find' | 'create' | 'search'>>
 }
 /** Compose a non-HTTP App. Authorized operations receive a transaction-bound context. */
 export function createApp<const C extends AppConfig>(config: C, options?: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean }): Promise<ConfiguredApp<C>>
@@ -301,7 +313,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     })
   }
 
-  function runAuthorized<T>(execution: DocumentOptions & { readonly locale?: string }, work: (ctx: AppContext) => Promise<T>): Promise<T> {
+  function runAuthorized<T>(execution: DocumentOptions & { readonly locale?: string }, work: (ctx: AppContext) => Promise<T>, readOnly = false): Promise<T> {
     const active = services.execution.current()
     const actorInput = execution.actor ?? active?.actor
     if (!actorInput || (active && !active.actor)) return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required.'))
@@ -315,7 +327,8 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     return track(() => inActorScope(actorInput, source, async (actor, context) => {
       let contextActive = true
       try {
-        return await services.api.transaction(async (transaction, database) => {
+        const run = readOnly ? services.readDocuments : services.api.transaction
+        return await run(async (transaction, database) => {
           const ctx = makeContext(transaction, context, actor, execution.locale, () => contextActive)
           return services.execution.run({ actor, context, ...(execution.locale && { locale: execution.locale }), transaction, ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
             transaction.participate(() => work(ctx)))
@@ -429,19 +442,66 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     (...args: Args) => track(() => method(...args))
   const notifications = testHooks?.notify?.(services.notifications) ?? services.notifications
   const { project, translation } = services
-  const publicApp = Object.freeze<App>({
+  function applicationSearch(input: GroupSearchInput, options?: DocumentOptions): Promise<GroupSearchResult>
+  function applicationSearch(input: ApplicationSearchInput, options?: DocumentOptions): Promise<ApplicationSearchResult>
+  function applicationSearch(input: ApplicationSearchInput | GroupSearchInput, options: DocumentOptions = {}): Promise<ApplicationSearchResult | GroupSearchResult> {
+    const active = services.execution.current()
+    if (active?.transaction || active && options.actor !== undefined && options.actor !== active.actor)
+      throw new OperationError('RECORD_ACCESS_DENIED', 'Search cannot change actors or leave an active transaction.')
+    if ('groupBy' in input) return runAuthorized(options, async ctx => {
+      if (input.groupBy !== 'model' || !input.model || typeof input.model !== 'object' || Array.isArray(input.model) || 'models' in input)
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'Select a model map for grouped search.')
+      const groups = Object.entries(input.model)
+      if (!groups.length || groups.length > 10) throw new OperationError('QUERY_VALIDATION_ERROR', 'Select one to ten search groups.')
+      const results: Record<string, readonly import('../../../modules/content/types.js').LocalDocument[]> = Object.create(null)
+      const pagination: Record<string, import('../../../modules/content/types.js').FindResult['pagination']> = Object.create(null)
+      let budget = 200
+      for (const [model, group] of groups) {
+        input.signal?.throwIfAborted()
+        const definition = services.schema.models.find(item => item.id === model)
+        if (!definition || !group || typeof group !== 'object' || Array.isArray(group) ||
+            Object.keys(group).some(key => !['pagination', 'where', 'select', 'sort'].includes(key)))
+          throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid model search options.')
+        if (!definition.adminSearch || (input.stage === 'published' && !definition.publishing)) continue
+        const request = group.pagination ?? input.pagination
+        const normalized = normalizePagination(request, services.config.pagination)
+        budget -= normalized.mode === 'off' ? 0 : normalized.limit
+        if (budget < 0) throw new OperationError('QUERY_VALIDATION_ERROR', 'Grouped search exceeds the aggregate result budget.')
+        const query = { model, search: input.query, stage: input.stage ?? 'draft',
+          ...(definition.localization !== 'none' && input.locale ? { locale: input.locale } : {}),
+          ...(group.where !== undefined ? { where: group.where } : {}), ...(group.sort !== undefined ? { sort: group.sort } : {}),
+          ...(request !== undefined ? { pagination: request } : {}) }
+        try { authorizeApplicationDocument('find', query, ctx.actor, services.schema.models) }
+        catch (error) {
+          if (isOperationError(error) && error.code === 'RECORD_ACCESS_DENIED') continue
+          throw error
+        }
+        const page = selectDocuments(await ctx.documents.find(query), group.select, definition)
+        if (normalized.mode === 'off') budget -= page.results.length
+        if (budget < 0) throw new OperationError('QUERY_VALIDATION_ERROR', 'Grouped search exceeds the aggregate result budget.')
+        results[model] = page.results
+        pagination[model] = page.pagination
+      }
+      return { results, pagination }
+    }, true)
+    return track(() => inActorScope(options.actor ?? active?.actor, 'local-api', async () => {
+      const { results, pagination } = await services.authorizedSearch(input)
+      return { pagination, results: results.map(({ tier, relevance, model, ...data }) => ({ model, data })) }
+    }))
+  }
+  const publicApp: App = Object.freeze<App>({
     modules: modules.resolver,
     api: Object.freeze<AppAPI>({
       execute,
-      search: (input, options = {}) => {
-        const active = services.execution.current()
-        if (active?.transaction || active && options.actor !== undefined && options.actor !== active.actor)
-          throw new OperationError('RECORD_ACCESS_DENIED', 'Search cannot change actors or leave an active transaction.')
-        return track(() => inActorScope(options.actor ?? active?.actor, 'local-api', async () => {
-          const { results, truncated } = await services.authorizedSearch(input)
-          return { truncated, results: results.map(({ tier, relevance, ...hit }) => hit) }
-        }))
-      },
+      search: applicationSearch,
+      paginate: <const P extends PaginationInput | undefined = undefined>(
+        input: Omit<DocumentInput<'find'>, 'pagination'> & { readonly select?: Readonly<Record<string, true>>; readonly pagination?: P },
+        options: DocumentOptions & PaginationIterationOptions = {},
+      ) => iteratePages<import('../../../modules/content/types.js').LocalDocument, P>(
+        pagination => publicApp.api.find({ ...input, pagination }, options), input.pagination as P, options),
+      count: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.count(input), true),
+      findById: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findById(input), true),
+      findOne: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findOne(input), true),
       tags: (command, options = {}) => {
         const active = services.execution.current()
         if (active?.transaction || active && options.actor && options.actor !== active.actor)
@@ -449,7 +509,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         return track(() => inActorScope(options.actor ?? active?.actor, 'local-api', actor => services.tags(command, actor)))
       },
       find: ({ select, ...input }, options = {}) => runAuthorized(options, async ctx =>
-        selectDocuments(await ctx.documents.find(input), select, services.schema.models.find(model => model.id === input.model))),
+        selectDocuments(await ctx.documents.find(input), select, services.schema.models.find(model => model.id === input.model)), true),
       create: (input, options = {}) => runAuthorized(options, ctx => {
         if (Object.hasOwn(input, 'id')) throw new OperationError('INVALID_DOCUMENT_ID', 'Document IDs are assigned by the model.')
         return ctx.documents.create(input)

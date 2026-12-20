@@ -17,7 +17,7 @@ function scenario(name, exercise) {
         const client = await dashboard()
         const { id, version } = await api.create({ model, data: { title: 'Original' } })
         const identity = { model, id }
-        const revisionId = (await api.findRevisions(identity)).docs[0].id
+        const revisionId = (await api.findRevisions(identity)).results[0].id
         const { trashReceipt } = await client.moveToTrash(model, id, version)
         const receipt = {
           ...identity,
@@ -32,7 +32,7 @@ function scenario(name, exercise) {
           sql`SELECT action,version_before,version_after FROM aonida_content.operation_logs WHERE resource_id=${id} AND action IN ('content.restoreTrash','content.purge')`
         const unchanged = async () => {
           expect(await audit()).toEqual([])
-          expect((await api.listTrash({ model })).entries).toMatchObject([
+          expect((await api.listTrash({ pagination: { total: true }, model })).results).toMatchObject([
             { id, trashedAt: receipt.trashedAt, version: receipt.expectedVersion },
           ])
           expect((await api.findRevision({ ...identity, revisionId })).snapshot.title).toBe(
@@ -47,7 +47,7 @@ function scenario(name, exercise) {
               version_after: receipt.expectedVersion + 1,
             },
           ])
-          expect((await api.listTrash({ model })).total).toBe(0)
+          expect((await api.listTrash({ pagination: { total: true }, model })).pagination.total.items).toBe(0)
           expect(await api.findById({ ...identity, stage: 'draft' })).toMatchObject({
             title: 'Original',
             version: receipt.expectedVersion + 1,

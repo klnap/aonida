@@ -2,7 +2,7 @@ import { CONTENT_QUERY_LIMITS, ContentError } from './types.js'
 import type {
   ContentDraftGrant, ContentExecutionContext, ContentFieldAccess, ContentFilterOperator, ContentMediaField,
   ContentNestedSelect, ContentOperation,
-  ContentPagination, ContentPlannedQuery, ContentPredicate, ContentProjection, ContentProjectionField,
+  ContentPlannedQuery, ContentPredicate, ContentProjection, ContentProjectionField,
   ContentQueryPlan, ContentSelect, ContentSort, ContentWhere,
 } from './types.js'
 import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
@@ -11,6 +11,8 @@ import { isDocumentId } from 'aonida/models/identity'
 import { canonicalLocaleCode, effectiveModelLocales } from '../../localization/localization.js'
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from 'aonida/models/exact-number'
 import type { ProjectLocalizationState } from "aonida/database"
+import { normalizePagination } from '../pagination.js'
+import { OperationError } from 'aonida/errors'
 
 const forbiddenKeys = new Set(['__proto__', 'prototype', 'constructor'])
 const filterOperators = new Set<ContentFilterOperator>(['equals', 'notEquals', 'in', 'contains', 'startsWith', 'endsWith', 'gt', 'gte', 'lt', 'lte', 'exists'])
@@ -25,6 +27,7 @@ export function createContentQueryPlan(
   if (measureInput(input) > CONTENT_QUERY_LIMITS.aggregateRequestNodes) limited('request', CONTENT_QUERY_LIMITS.aggregateRequestNodes)
   if (measureSelectionFields(input) > CONTENT_QUERY_LIMITS.aggregateFields) limited('select', CONTENT_QUERY_LIMITS.aggregateFields)
   validateDraftRequest(input, context.draftGrant)
+  if (input.operation === 'search') return planPublicSearch(schema, input, context)
   const composite = Object.hasOwn(input, 'queries')
   if (Object.hasOwn(input, 'draft') && typeof input.draft !== 'boolean') invalid('draft must be a boolean.', undefined, 'draft')
   if (Object.hasOwn(input, 'locale') && input.locale !== undefined && typeof input.locale !== 'string') invalid('locale must be a string.', undefined, 'locale')
@@ -42,7 +45,7 @@ export function createContentQueryPlan(
       if (Object.hasOwn(query, 'draft')) invalid('Composite draft context is declared once at the top level.', key, 'draft')
       const locale = Object.hasOwn(query, 'locale') ? query.locale : input.locale
       const draft = input.draft === true
-      return normalizeQuery(schema, query, { locale, draft, key }, context.draftGrant)
+      return normalizeQuery(schema, query, { locale, draft, key, ...(context.paginationConfig ? { paginationConfig: context.paginationConfig } : {}) }, context.draftGrant)
     })
     enforceProjectionBudget(planned)
     return { composite: true, queries: planned }
@@ -51,10 +54,55 @@ export function createContentQueryPlan(
     // The operation object is intentionally the entire ordinary request.
   }
   const query = normalizeQuery(schema, input, {
-    locale: input.locale, draft: input.draft === true,
+    locale: input.locale, draft: input.draft === true, ...(context.paginationConfig ? { paginationConfig: context.paginationConfig } : {}),
   }, context.draftGrant)
   enforceProjectionBudget([query])
   return { composite: false, queries: [query] }
+}
+
+function planPublicSearch(schema: CompiledSchema, input: Record<string, unknown>, context: ContentExecutionContext): ContentQueryPlan {
+  const allowed = new Set(['operation', 'query', 'model', 'groupBy', 'where', 'select', 'sort', 'pagination', 'locale', 'draft'])
+  for (const name of Object.keys(input)) if (!allowed.has(name) || forbiddenKeys.has(name)) invalid('Unknown search option.', undefined, name)
+  if (typeof input.query !== 'string') invalid('Search requires query text.', undefined, 'query')
+  if (input.groupBy !== undefined && input.groupBy !== 'model') invalid('Search groupBy must be model.', undefined, 'groupBy')
+  const requested = input.model
+  let entries: [string, Record<string, unknown>][]
+  if (requested === undefined) {
+    entries = schema.models.filter(model => model.contentPublic && model.search && publicSearchFields(model).length > 0)
+      .map(model => [model.id, {}])
+  } else if (typeof requested === 'string') {
+    entries = [[requested, {}]]
+  } else if (Array.isArray(requested)) {
+    if (!requested.length || requested.some(model => typeof model !== 'string' || !model)) invalid('Search model must be a non-empty model list.', undefined, 'model')
+    entries = [...new Set(requested as string[])].map(model => [model, {}])
+  } else if (isRecord(requested) && isPlainRecord(requested)) {
+    entries = Object.entries(requested).map(([model, options]) => {
+      if (!isRecord(options) || !isPlainRecord(options)) invalid('Search model options must be objects.', undefined, `model.${model}`)
+      if (Object.keys(options).some(name => !['where', 'select', 'sort', 'pagination'].includes(name))) invalid('Unknown model search option.', undefined, `model.${model}`)
+      return [model, options]
+    })
+    if (!entries.length) invalid('Search model map cannot be empty.', undefined, 'model')
+  } else invalid('Invalid search model selector.', undefined, 'model')
+  if (!entries.length || entries.length > CONTENT_QUERY_LIMITS.compositeQueries) limited('model', CONTENT_QUERY_LIMITS.compositeQueries)
+  if (input.groupBy && !isRecord(requested)) invalid('Grouped search requires a model map.', undefined, 'model')
+  const seen = new Set<string>()
+  const planned = entries.map(([model, overrides]) => {
+    if (seen.has(model)) invalid('Search model identifiers must be unique.', undefined, 'model')
+    seen.add(model)
+    const request: Record<string, unknown> = { ...input, ...overrides, operation: 'search', query: input.query, model }
+    delete request.groupBy
+    if (!input.groupBy && overrides.pagination !== undefined) invalid('Per-model pagination requires grouped search.', model, 'pagination')
+    if (!input.groupBy && entries.length > 1 && request.sort !== undefined) invalid('Use grouped search for model-specific sorting.', model, 'sort')
+    const locale = request.locale
+    const draft = request.draft === true
+    if (request.draft !== undefined && typeof request.draft !== 'boolean') invalid('draft must be a boolean.', undefined, 'draft')
+    const query = normalizeQuery(schema, request, { locale, draft, key: model,
+      ...(context.paginationConfig ? { paginationConfig: context.paginationConfig } : {}) }, context.draftGrant)
+    return query
+  })
+  enforceProjectionBudget(planned)
+  if (input.groupBy && planned.reduce((count, item) => count + item.pagination!.limit, 0) > 200) limited('pagination', 200)
+  return { composite: false, queries: planned, search: { groupByModel: input.groupBy === 'model', pagination: planned[0]!.pagination! } }
 }
 
 
@@ -95,22 +143,23 @@ function projectionBudget(projection: ContentProjection | undefined, parents: nu
 function normalizeQuery(
   schema: CompiledSchema,
   request: Record<string, unknown>,
-  inherited: { locale?: unknown; draft: boolean; key?: string },
+  inherited: { locale?: unknown; draft: boolean; key?: string; paginationConfig?: import('@aonida/sdk/contracts').PaginationConfig },
   grant?: ContentDraftGrant,
 ): ContentPlannedQuery {
   const input = request
   const declaration = input.operation
-  if (declaration !== undefined && (typeof declaration !== 'string' || !['find', 'findOne', 'findById', 'single', 'count'].includes(declaration))) {
+  if (declaration !== undefined && (typeof declaration !== 'string' || !['find', 'findOne', 'findById', 'single', 'count', 'search'].includes(declaration))) {
     invalid('Unsupported operation.', inherited.key, 'operation')
   }
   const modelId = input.model
   if (typeof modelId !== 'string' || !modelId) invalid('Specify the model name.', inherited.key, 'model')
-  const operation = (declaration ?? 'find') as ContentOperation
+  const isSearch = declaration === 'search'
+  const operation = (isSearch ? 'find' : declaration ?? 'find') as ContentOperation
   if (operation !== 'findById' && input.id !== undefined) invalid('Only findById accepts an id.', inherited.key)
   const model = schema.models.find(candidate => candidate.id === modelId && candidate.contentPublic)
   if (!model) throw new ContentError(404, 'UNKNOWN_MODEL', 'Content model is unavailable.', { queryKey: inherited.key })
   if (model.singleton !== (operation === 'single')) invalid('Target does not match the model type.', inherited.key)
-  validateOperationOptions(input, operation, inherited.key)
+  validateOperationOptions(input, isSearch ? 'search' : operation, inherited.key)
   const localeInput = Object.hasOwn(input, 'locale') ? input.locale : inherited.locale
   const locale = normalizeLocale(schema, localeInput, inherited.key)
   const draft = input.draft === undefined ? inherited.draft : input.draft
@@ -121,11 +170,12 @@ function normalizeQuery(
   }
 
   const where = input.where === undefined ? undefined : parseWhere(schema, model, input.where, inherited.key)
-  const search = input.search === undefined ? undefined : parseSearch(model, input.search, inherited.key)
+  const rawSearch = isSearch ? input.query : input.search
+  const search = rawSearch === undefined ? undefined : parseSearch(model, rawSearch, inherited.key)
   const sort = parseSort(model, input.sort, inherited.key)
   const order = parseOrder(schema, model, input.order, inherited.key)
   if (order && sort.length) invalid('Choose ranking order or field sort, not both.', inherited.key, 'order')
-  const pagination = parsePagination(input.pagination, operation, inherited.key)
+  const pagination = parsePagination(input.pagination, operation, inherited.paginationConfig, inherited.key)
   const projection = operation === 'count' ? undefined : parseProjection(schema, model, input.select, inherited.key)
   return {
     ...(inherited.key ? { key: inherited.key } : {}), operation, model,
@@ -136,13 +186,15 @@ function normalizeQuery(
 }
 
 function validateOperationOptions(input: Record<string, unknown>, operation: ContentOperation, key?: string): void {
-  const common = new Set(['operation', 'model', 'id', 'locale', 'draft', 'where', 'search', 'select', 'sort', 'order', 'pagination'])
+  const common = new Set(['operation', 'model', 'id', 'locale', 'draft', 'where', 'search', 'query', 'groupBy', 'select', 'sort', 'order', 'pagination'])
   for (const name of Object.keys(input)) if (!common.has(name) || forbiddenKeys.has(name)) invalid('Unknown query option.', key, name)
   if (operation === 'findById' && ['where', 'search', 'sort', 'pagination'].some(name => input[name] !== undefined)) invalid('findById does not accept filters, search, sort or pagination.', key)
   if (operation !== 'find' && input.order !== undefined) invalid('Ranking order is available only for find operations.', key, 'order')
   if (operation === 'findOne' && ['sort', 'pagination'].some(name => input[name] !== undefined)) invalid('findOne does not accept sort or pagination.', key)
   if (operation === 'single' && ['where', 'search', 'sort', 'pagination'].some(name => input[name] !== undefined)) invalid('single does not accept filters, search, sort or pagination.', key)
   if (operation === 'count' && ['select', 'sort', 'pagination'].some(name => input[name] !== undefined)) invalid('count does not accept selection, sort or pagination.', key)
+  if (operation === 'search' && (typeof input.query !== 'string' || input.search !== undefined || input.groupBy !== undefined)) invalid('Search requires query text and currently supports one ungrouped model.', key, 'query')
+  if (operation !== 'search' && ['query', 'groupBy'].some(name => input[name] !== undefined)) invalid('Search options are available only for search operations.', key)
 }
 
 function parseOrder(schema: CompiledSchema, model: CompiledModel, value: unknown, key?: string): ContentPlannedQuery['order'] {
@@ -240,47 +292,40 @@ function parseSort(model: CompiledModel, value: unknown, key?: string): ContentS
   return entries.map((entry, index) => {
     if (typeof entry !== 'string' || !entry || entry.length > 200) invalid('Invalid sort field.', key, `sort.${index}`)
     const descending = entry.startsWith('-')
-    const path = (descending ? entry.slice(1) : entry).split('.')
+    const raw = descending ? entry.slice(1) : entry
+    const nulls = raw.endsWith(':nulls-first') ? 'first' as const : raw.endsWith(':nulls-last') ? 'last' as const : undefined
+    const name = nulls ? raw.slice(0, raw.lastIndexOf(':')) : raw
+    const path = name.split('.')
     if (model.path && path.length === 1 && path[0] === 'path') {
       if (seen.has('path')) throw new ContentError(400, 'INVALID_SORT', 'Sort field is unavailable.', { path: `sort.${index}`, queryKey: key })
       seen.add('path')
       return { field: { name: 'path', path: 'path', type: 'text', dataType: 'string', localized: true,
-        required: true, unique: false, trackChanges: false }, path, direction: descending ? 'desc' : 'asc' }
+        required: true, unique: false, trackChanges: false }, path, direction: descending ? 'desc' : 'asc', ...(nulls ? { nulls } : {}) }
     }
     const field = fieldAt(model.fields, path)
     if (!field || !isPublicContentSortField(field) || seen.has(path.join('.'))) {
       throw new ContentError(400, 'INVALID_SORT', 'Sort field is unavailable.', { path: `sort.${index}`, queryKey: key })
     }
     seen.add(path.join('.'))
-    return { field, path, direction: descending ? 'desc' : 'asc' }
+    return { field, path, direction: descending ? 'desc' : 'asc', ...(nulls ? { nulls } : {}) }
   })
 }
 
-function parsePagination(value: unknown, operation: ContentOperation, key?: string): ContentPagination | undefined {
-  if (value === undefined) return operation === 'find' ? { mode: 'page', page: 1, limit: 20, includeTotal: false } : undefined
-  if (!isRecord(value) || !isPlainRecord(value)) invalid('pagination must be an object.', key, 'pagination')
-  const mode = value.mode
-  if (mode === 'page') {
-    if (Object.keys(value).some(name => !['mode', 'page', 'limit', 'includeTotal'].includes(name))) invalid('Unknown page pagination option.', key, 'pagination')
-    const page = value.page === undefined ? 1 : value.page
-    const limit = value.limit === undefined ? 20 : value.limit
-    if (!Number.isSafeInteger(page) || (page as number) < 1 || !Number.isSafeInteger(limit) || (limit as number) < 1 ||
-        (page as number - 1) * (limit as number) > 100_000 || (limit as number) > CONTENT_QUERY_LIMITS.pageSize ||
-        value.includeTotal !== undefined && typeof value.includeTotal !== 'boolean') {
-      throw new ContentError(400, 'INVALID_PAGINATION', 'Invalid page pagination.', { path: 'pagination', limit: CONTENT_QUERY_LIMITS.pageSize, queryKey: key })
+function parsePagination(value: unknown, operation: ContentOperation, config: import('@aonida/sdk/contracts').PaginationConfig | undefined, key?: string): import('../pagination.js').NormalizedPagination | undefined {
+  if (operation !== 'find' && operation !== 'search') return undefined
+  try {
+    const plan = normalizePagination(value, config, CONTENT_QUERY_LIMITS.pageSize)
+    if (plan.offset > 100_000 || (typeof plan.after === 'string' && new TextEncoder().encode(plan.after).byteLength > CONTENT_QUERY_LIMITS.cursorBytes) ||
+        (typeof plan.before === 'string' && new TextEncoder().encode(plan.before).byteLength > CONTENT_QUERY_LIMITS.cursorBytes)) {
+      throw new OperationError('INVALID_PAGINATION', 'Pagination exceeds the public Content API safety limits.')
     }
-    return { mode, page: page as number, limit: limit as number, includeTotal: value.includeTotal === true }
-  }
-  if (mode === 'cursor') {
-    if (Object.keys(value).some(name => !['mode', 'after', 'limit'].includes(name))) invalid('Unknown cursor pagination option.', key, 'pagination')
-    const limit = value.limit === undefined ? 20 : value.limit
-    if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > CONTENT_QUERY_LIMITS.pageSize ||
-        value.after !== undefined && (typeof value.after !== 'string' || byteLength(value.after) > CONTENT_QUERY_LIMITS.cursorBytes)) {
-      throw new ContentError(400, 'INVALID_PAGINATION', 'Invalid cursor pagination.', { path: 'pagination', limit: CONTENT_QUERY_LIMITS.pageSize, queryKey: key })
+    return plan
+  } catch (error) {
+    if (error instanceof OperationError && error.code === 'INVALID_PAGINATION') {
+      throw new ContentError(400, 'INVALID_PAGINATION', error.message, { path: 'pagination', limit: CONTENT_QUERY_LIMITS.pageSize, queryKey: key }, { cause: error })
     }
-    return { mode, limit: limit as number, ...(value.after === undefined ? {} : { after: value.after as string }) }
+    throw error
   }
-  throw new ContentError(400, 'INVALID_PAGINATION', 'Pagination mode must be page or cursor.', { path: 'pagination.mode', queryKey: key })
 }
 
 function parseProjection(schema: CompiledSchema, model: CompiledModel, value: unknown, key?: string): ContentProjection {
@@ -763,7 +808,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null
 }
 function scalarValue(value: unknown): value is string | number | boolean | null { return value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value) }
-function byteLength(value: string): number { return new TextEncoder().encode(value).byteLength }
 function measureInput(value: unknown): number {
   const active = new WeakSet<object>()
   let count = 0

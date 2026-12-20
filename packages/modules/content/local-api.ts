@@ -21,7 +21,8 @@ import { createJobTransactionAPI } from '../jobs/jobs-runtime.js'
 import { configuredRedirectTransition, modelPathEntries, persistAutomaticRedirectBatch } from '../redirects/redirects.js'
 import type { FieldRegistry } from 'aonida/models/registry'
 import type { RichTextFeatureRegistry } from './rich-text/features.js'
-import { compileSort, compileWhere, includesMissingLocale, validateFindInput, validatePage } from './query.js'
+import { normalizePagination, pageMetadata } from './pagination.js'
+import { compileSort, compileWhere, includesMissingLocale, validateFindInput } from './query.js'
 import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../auth/record-access.js"
 import { mergePublication } from './snapshot.js'
 import { diffContent, equalContent } from './diff.js'
@@ -41,7 +42,7 @@ type RedirectPathTransition = { readonly locale?: string; readonly before?: Reco
 
 export type RunLocalTransaction = <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => Promise<T>
 
-export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import("./public/types.js").ContentAPIOptions, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App): { api: LocalAPI; withTransaction: RunLocalTransaction } {
+export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import("./public/types.js").ContentAPIOptions, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
   if (!email) throw new OperationError('INVALID_CONFIG', 'The runtime Email Service is unavailable to module hooks.')
   const publicSnapshot = (db: DatabaseTransaction, model: CompiledModel, id?: string) =>
     snapshotPublicContent(db, schema, model, id, contentOptions, richText?.definitions ?? [])
@@ -1323,7 +1324,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     create: input => runTrackedMutation('content.create', input, (db, queue, tracked) => createInternal(db, queue, tracked), connection, after).then(document => decorateComputed(resolveModel(input.model), document, connection ?? requireDatabase().documents, 'draft', input.context)),
     createLocale: input => runTrackedMutation('content.createLocale', input, (db, queue, tracked) => createLocaleInternal(db, queue, tracked), connection, after).then(document => decorateComputed(resolveModel(input.model), document, connection ?? requireDatabase().documents, 'draft', input.context)),
     find: input => find(input, connection),
-    findOne: input => find({ ...input, limit: 1, page: 1 }, connection).then(result => result.docs[0] ?? null),
+    findOne: input => find({ ...input, pagination: { limit: 1 } }, connection).then(result => result.results[0] ?? null),
     findById: input => findById(input, connection),
     update: input => runTrackedMutation(input.mode === 'autosave' ? 'content.autosave' : 'content.update', input, (db, queue, tracked) => updateInternal(db, queue, tracked), connection, after).then(document => decorateComputed(resolveModel(input.model), document, connection ?? requireDatabase().documents, 'draft', input.context)),
     delete: input => runTrackedMutation('content.delete', input, (db, queue, tracked) => deleteInternal(db, queue, tracked), connection, after),
@@ -1424,15 +1425,21 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   async function findInSnapshot(model: CompiledModel, input: FindInput, connection: DatabaseOperations): Promise<FindResult> {
     const locale = await resolveLocale(model, input.locale, connection)
-    const { page, limit, offset } = validatePage(input.page, input.limit)
+    const plan = normalizePagination(input.pagination, contentOptions?.pagination)
+    const { limit, offset } = plan
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
-    if (access === false) return { docs: [], totalDocs: 0, page, limit, totalPages: 0 }
+    if (access === false) return { results: [], pagination: pageMetadata(plan, 0, { total: 0, prev: false, next: false }) }
     const callerWhere = compileWhere(model, input.where, input.stage)
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const sort = compileSort(model, input.sort)
     const stage = resolveStage(model, input.stage)
-    const result = await connection.findDocuments({ model: model.id, ...searchOptions(model, input), ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
+    const search = searchOptions(model, input)
+    const binding = { operation: 'find', model: model.id, schema: model.fields, locale, stage, sort, where, search,
+      tags: input.tags, allLocales: input.allLocales, translation: input.translation, publication: input.publication,
+      actor: input.context?.actor, authorization: input.context?.authorization }
+    const result = await connection.findDocuments({ model: model.id, ...search,
+      window: { plan, secret: contentOptions?.cursorSecret, binding }, ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
     let docs = await Promise.all(result.records.map(record => {
       if (model.localization !== 'none' && !record.localeDocument && !input.allLocales && input.translation !== 'missing' && input.translation !== 'unpublished' && !includesMissingLocale(where)) throw new OperationError('DATABASE_OPERATION_ERROR', `Adapter returned a document without locale "${locale}".`)
       const document = composeDocument(model, record)
@@ -1443,7 +1450,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const byId = new Map(metadata.map(item => [item.id, item]))
       docs = docs.map(document => applyLifecycleMetadata(document, byId.get(document.id)))
     }
-    return { docs, totalDocs: result.totalDocs, page, limit, totalPages: result.totalDocs === 0 ? 0 : Math.ceil(result.totalDocs / limit) }
+    if (result.pagination === undefined && plan.mode === 'cursor') throw new OperationError('INVALID_CURSOR', 'This adapter does not support cursor navigation.')
+    return { results: docs, pagination: result.pagination ?? pageMetadata(plan, docs.length, {
+      total: result.totalDocs, prev: result.totalDocs > offset - limit, next: offset + docs.length < result.totalDocs,
+    }) }
   }
 
   async function findById(input: FindByIdInput, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {
@@ -1473,7 +1483,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return applyLifecycleMetadata(document, metadata[0])
   }
 
-  async function count(input: Omit<FindInput, 'sort' | 'page' | 'limit'>, transaction?: DatabaseTransaction): Promise<number> {
+  async function count(input: Omit<FindInput, 'sort' | 'pagination'>, transaction?: DatabaseTransaction): Promise<number> {
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
     validateFindInput(model, input)
@@ -2193,9 +2203,13 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return { token, status, issues: distinct, locales, sharedImpact, dependencies, ...(permanentDeletion ? { permanentDeletion } : {}), ...(snapshot.working.version === undefined ? {} : { version: snapshot.working.version }) }
   }
 
-  async function listTrash(input: Parameters<LocalTransactionAPI['listTrash']>[0], tx?: DatabaseTransaction): Promise<{ entries: TrashEntry[]; total: number }> {
+  async function listTrash(input: Parameters<LocalTransactionAPI['listTrash']>[0], tx?: DatabaseTransaction): ReturnType<LocalTransactionAPI['listTrash']> {
+    const adapter = requireDatabase()
+    if (!tx && adapter.readDocumentSnapshot) return adapter.readDocumentSnapshot(db => listTrash(input, db))
+    const { pagination: request, context, ...filters } = input
+    const plan = normalizePagination(request, contentOptions?.pagination, 25)
+    const window = { plan, secret: contentOptions?.cursorSecret, binding: { operation: 'listTrash', filters, actor: context?.actor, authorization: context?.authorization } }
     if (input.model) resolveModel(input.model)
-    const page = integrityPage(input.page)
     const db = tx ?? requireDatabase().documents
     const integrity = requireIntegrity(db)
     const projectState = await projectLocalization(db)
@@ -2212,7 +2226,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         if (where) recordWhereByModel.push({ model: model.id, where })
       } else recordWhereByModel.push({ model: model.id })
     }
-    const result = await integrity.listTrash({ ...(input.model ? { model: input.model } : {}), ...(input.query ? { query: input.query.slice(0, 120) } : {}), recordWhereByModel, limit: 25, offset: (page - 1) * 25 })
+    const result = await integrity.listTrash({ ...(input.model ? { model: input.model } : {}), ...(input.query ? { query: input.query.slice(0, 120) } : {}), recordWhereByModel, window, limit: plan.limit, offset: plan.offset })
     const entries: TrashEntry[] = []
     for (const entry of result.entries) {
       const model = modelMap.get(entry.model)
@@ -2224,7 +2238,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       entries.push({ ...entry, title, locales: (snapshot?.locales ?? []).filter(variant => Boolean(variant.working)).map(variant => variant.locale),
         ...(active?.version === undefined ? {} : { version: active.version }) })
     }
-    return { entries, total: result.total }
+    return { results: entries, pagination: result.pagination ?? pageMetadata(plan, entries.length, { total: result.total, prev: result.total > plan.offset - plan.limit, next: plan.offset + entries.length < result.total }) }
   }
 
   async function restorationIssues(db: DatabaseOperations, model: CompiledModel, snapshot: LifecycleDocumentSnapshot, lock: boolean): Promise<IntegrityIssue[]> {
@@ -2357,12 +2371,17 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   async function findRevisions(input: RevisionQueryInput, transaction?: DatabaseTransaction): Promise<RevisionFindResult> {
+    const adapter = requireDatabase()
+    if (!transaction && adapter.readDocumentSnapshot) return adapter.readDocumentSnapshot(db => findRevisions(input, db))
+    const { pagination: request, context, ...filters } = input
+    const plan = normalizePagination(request, contentOptions?.pagination, 100)
+    const window = { plan, secret: contentOptions?.cursorSecret, binding: { operation: 'findRevisions', filters, actor: context?.actor, authorization: context?.authorization } }
     const connection = transaction ?? requireDatabase().documents
     const model = requireHistory(input.model)
     assertTypeId(input.id, 'doc')
     if (input.locale !== undefined) await resolveLocale(resolveModel(input.model), input.locale, connection)
     await requireRevisionRecordAccess(connection, model, input.id, input.context, input.locale)
-    const { page, limit, offset } = validatePage(input.page, input.limit)
+    const { limit, offset } = plan
     // Restrict both the page and its total before loading activity or checkpoint metadata.
     let allowedLocales: string[] | undefined
     if (model.access?.revision !== undefined && model.localization !== 'none' && !input.locale) {
@@ -2371,11 +2390,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         if (await canReadRevisions(connection, model, input.id, input.context, code)) allowedLocales.push(code)
       }
     }
-    const result = await connection.listRevisions({ model: input.model, id: input.id, ...(allowedLocales ? { allowedLocales } : {}),
+    const result = await connection.listRevisions({ window, model: input.model, id: input.id, ...(allowedLocales ? { allowedLocales } : {}),
       ...(input.locale ? { locale: input.locale } : {}), limit, offset })
+    const pagination = result.pagination ?? pageMetadata(plan, result.docs.length, { total: result.totalDocs, prev: result.totalDocs > offset - limit, next: offset + result.docs.length < result.totalDocs })
     const summaries = result.docs.map(revisionSummary)
     if (!input.includeSummaries || !summaries.length) return {
-      docs: summaries, totalDocs: result.totalDocs, page, limit, totalPages: Math.ceil(result.totalDocs / limit),
+      results: summaries, pagination,
     }
     const operationIds = [...new Set(result.docs.flatMap(revision => revision.operationId ? [revision.operationId] : []))]
     const [activity, checkpoints] = await Promise.all([
@@ -2401,7 +2421,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       return { ...summary, ...(record?.actorId ? { actorId: record.actorId } : {}),
         ...(changedFields ? { changedFields: [...new Set(changedFields.filter(Boolean))] } : {}), ...(checkpoint ? { checkpoint } : {}) }
     })
-    return { docs, totalDocs: result.totalDocs, page, limit, totalPages: Math.ceil(result.totalDocs / limit) }
+    return { results: docs, pagination }
   }
 
   async function findRevision(input: RevisionReference, transaction?: DatabaseTransaction): Promise<RevisionDocument | null> {
@@ -2463,6 +2483,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   async function findActivity(input: import('./types.js').ActivityQueryInput, transaction?: DatabaseTransaction): Promise<import('./types.js').ActivityFindResult> {
+    const adapter = requireDatabase()
+    if (!transaction && adapter.readDocumentSnapshot) return adapter.readDocumentSnapshot(db => findActivity(input, db))
+    const { pagination: request, context, ...filters } = input
+    const plan = normalizePagination(request, contentOptions?.pagination, 100)
+    const window = { plan, secret: contentOptions?.cursorSecret, binding: { operation: 'findActivity', filters, actor: context?.actor, authorization: context?.authorization } }
     const connection = transaction ?? requireDatabase().documents
     if (input.resourceType !== undefined && !input.resourceType.trim()) throw new OperationError('INVALID_OPERATION', 'Activity resourceType cannot be empty.')
     if (input.resourceModel !== undefined && !input.resourceModel.trim()) throw new OperationError('INVALID_OPERATION', 'Activity resourceModel cannot be empty.')
@@ -2483,17 +2508,22 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const from = parseActivityDate(input.from, 'from')
     const to = parseActivityDate(input.to, 'to')
     if (from && to && from >= to) throw new OperationError('INVALID_OPERATION', 'Activity date range must have from earlier than to.')
-    const { page, limit, offset } = validatePage(input.page, input.limit)
+    const { limit, offset } = plan
     const result = await connection.listOperationRecords({
-      ...(input.resourceType ? { resourceType: input.resourceType } : {}), ...(input.resourceModel ? { resourceModel: input.resourceModel } : {}),
+      window, ...(input.resourceType ? { resourceType: input.resourceType } : {}), ...(input.resourceModel ? { resourceModel: input.resourceModel } : {}),
       ...(input.resourceId ? { resourceId: input.resourceId } : {}), ...(input.locale ? { locale: input.locale } : {}),
       ...(input.shared !== undefined ? { shared: input.shared } : {}), ...(input.action ? { action: input.action } : {}),
       ...(input.changedField ? { changedField: input.changedField } : {}), ...(input.fieldIdentity ? { fieldIdentity: input.fieldIdentity } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), limit, offset,
     })
-    return { docs: result.docs.map(activitySummary), totalDocs: result.totalDocs, page, limit, totalPages: result.totalDocs ? Math.ceil(result.totalDocs / limit) : 0 }
+    return { results: result.docs.map(activitySummary), pagination: result.pagination ?? pageMetadata(plan, result.docs.length, { total: result.totalDocs, prev: result.totalDocs > offset - limit, next: offset + result.docs.length < result.totalDocs }) }
   }
 
-  return { api: publicAPI, withTransaction }
+  const readDocuments: RunLocalTransaction = callback => {
+    const adapter = requireDatabase()
+    if (!adapter.readDocumentSnapshot) return withTransaction(callback)
+    return adapter.readDocumentSnapshot(connection => settleTransactionWork(makeAPI(connection), tx => callback(tx, connection)))
+  }
+  return { api: publicAPI, withTransaction, readDocuments }
 }
 
 function composeDocument(model: CompiledModel, result: StoredDocumentResult, version?: number): LocalDocument {

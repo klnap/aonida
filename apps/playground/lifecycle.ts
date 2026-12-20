@@ -36,10 +36,10 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     const richPublic = await cms.api.findById({ model: 'articles', id: richDraft.id, locale: 'pl', stage: 'published' })
     assert(nestedNodeId(richChanged.richContent as unknown as { content: readonly unknown[] }, 'heading') === originalHeadingId, 'updating text preserves the stable ProseMirror node identity')
     assert(JSON.stringify(richPublic?.richContent) === JSON.stringify(publishedRich.richContent), 'working Rich Text updates do not alter the published JSONB projection')
-    const richActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: richDraft.id, locale: 'pl', changedField: 'richContent', limit: 10 })
-    assert(richActivity.totalDocs > 0 && richActivity.docs.some(item => item.changedFields.includes('richContent')), 'Rich Text changes are linked to structured operation activity')
-    const richRevisions = await cms.api.findRevisions({ model: 'articles', id: richDraft.id, locale: 'pl', limit: 20 })
-    const firstRichRevision = richRevisions.docs.find(item => item.operation === 'create')
+    const richActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: richDraft.id, locale: 'pl', changedField: 'richContent', pagination: { limit: 10, total: true } })
+    assert(exactItems(richActivity) > 0 && richActivity.results.some(item => item.changedFields.includes('richContent')), 'Rich Text changes are linked to structured operation activity')
+    const richRevisions = await cms.api.findRevisions({ model: 'articles', id: richDraft.id, locale: 'pl', pagination: { limit: 20, total: true } })
+    const firstRichRevision = richRevisions.results.find(item => item.operation === 'create')
     assert(firstRichRevision !== undefined, 'Rich Text create records an immutable revision')
     const firstRichSnapshot = await cms.api.findRevision({ model: 'articles', id: richDraft.id, revisionId: firstRichRevision.id })
     assert(firstRichSnapshot?.snapshot?.richContent !== undefined, 'Rich Text revisions preserve the original ProseMirror snapshot')
@@ -52,13 +52,13 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     assert(JSON.stringify((await cms.api.findById({ model: 'articles', id: richDraft.id, locale: 'pl', stage: 'published' }))?.richContent) === JSON.stringify(publishedRich.richContent), 'Rich Text restore remains draft-only')
     await cms.api.delete({ model: 'articles', id: richDraft.id, expectedVersion: requiredVersion(richRestored) })
     const privacyDraft = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: `Privacy ${suffix}`, slug: `privacy-${suffix}`, seo: { metaTitle: `Meta ${suffix}`, canonicalUrl: `PRIVATE-URL-${suffix}` } } })
-    const privacyRevisions = await cms.api.findRevisions({ model: 'articles', id: privacyDraft.id, locale: 'pl', limit: 20 })
-    const localizedSnapshot = privacyRevisions.docs.find(item => item.locale === 'pl')
+    const privacyRevisions = await cms.api.findRevisions({ model: 'articles', id: privacyDraft.id, locale: 'pl', pagination: { limit: 20, total: true } })
+    const localizedSnapshot = privacyRevisions.results.find(item => item.locale === 'pl')
     if (!localizedSnapshot) throw new Error('Missing complete Polish revision.')
     const localizedHistory = await cms.api.findRevision({ model: 'articles', id: privacyDraft.id, revisionId: localizedSnapshot.id })
     assert(!Object.hasOwn(localizedHistory?.snapshot ?? {}, 'subtitle') && !Object.hasOwn((localizedHistory?.snapshot?.seo as Record<string, unknown> | undefined) ?? {}, 'canonicalUrl'), 'trackChanges false is redacted in revision details, including nested fields')
-    const privacyActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: privacyDraft.id, limit: 10 })
-    assert(!JSON.stringify(privacyActivity.docs).includes(`PRIVATE-URL-${suffix}`) && !JSON.stringify(privacyActivity.docs).includes(`Privacy ${suffix} — example module`), 'trackChanges false values do not appear in persisted operation history responses')
+    const privacyActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: privacyDraft.id, pagination: { limit: 10, total: true } })
+    assert(!JSON.stringify(privacyActivity.results).includes(`PRIVATE-URL-${suffix}`) && !JSON.stringify(privacyActivity.results).includes(`Privacy ${suffix} — example module`), 'trackChanges false values do not appear in persisted operation history responses')
     const privacyChanged = await cms.api.update({ model: 'articles', id: privacyDraft.id, locale: 'pl', expectedVersion: requiredVersion(privacyDraft), data: { title: `Changed ${suffix}`, seo: { canonicalUrl: `CHANGED-PRIVATE-${suffix}` } } })
     const privacyLocaleRestored = await cms.api.restoreRevision({ model: 'articles', id: privacyDraft.id, locale: 'pl', revisionId: localizedSnapshot.id, expectedVersion: requiredVersion(privacyChanged), includeShared: true })
     const restoredPrivacy = await cms.api.findById({ model: 'articles', id: privacyDraft.id, locale: 'pl' })
@@ -66,8 +66,8 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     await cms.api.delete({ model: 'articles', id: privacyDraft.id, expectedVersion: requiredVersion(privacyLocaleRestored) })
     const exampleRecord = await cms.api.create({ model: 'example-records', data: { name: `Before ${suffix}` } })
     await renameExampleRecord(cms.api, exampleRecord.id, `After ${suffix}`)
-    const exampleHistory = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'example-records', resourceId: exampleRecord.id, action: 'example.record.rename', limit: 10 })
-    assert(exampleHistory.totalDocs === 1 && exampleHistory.docs[0]?.changes.length === 1, 'trusted module operation writes one namespaced activity record for its real resource')
+    const exampleHistory = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'example-records', resourceId: exampleRecord.id, action: 'example.record.rename', pagination: { limit: 10, total: true } })
+    assert(exactItems(exampleHistory) === 1 && exampleHistory.results[0]?.changes.length === 1, 'trusted module operation writes one namespaced activity record for its real resource')
     const moduleOperationContext = { source: 'system' as const, operationId: createOperationId() }
     const moduleOperation = await cms.api.transaction(async tx => {
       const input = { action: 'example.backup.created', resource: { type: 'backup', id: `backup-${suffix}` }, context: moduleOperationContext, changedFields: ['token'], changes: [{ path: [{ type: 'field', name: 'token' }], before: { kind: 'value', value: 'secret' }, after: { kind: 'value', value: 'new-secret' } }], redactFields: ['token'] }
@@ -76,8 +76,8 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
       assert(first.id === repeated.id, 'repeating an activity identity inside one transaction does not duplicate its record')
       return first
     })
-    const genericHistory = await cms.api.findActivity({ resourceType: 'backup', resourceId: `backup-${suffix}`, action: 'example.backup.created', limit: 10 })
-    assert(genericHistory.totalDocs === 1 && genericHistory.docs[0]?.id === moduleOperation.id && JSON.stringify(genericHistory.docs[0]?.changes).includes('redacted'), 'trusted activity API supports arbitrary resources, transaction participation and redaction')
+    const genericHistory = await cms.api.findActivity({ resourceType: 'backup', resourceId: `backup-${suffix}`, action: 'example.backup.created', pagination: { limit: 10, total: true } })
+    assert(exactItems(genericHistory) === 1 && genericHistory.results[0]?.id === moduleOperation.id && JSON.stringify(genericHistory.results[0]?.changes).includes('redacted'), 'trusted activity API supports arbitrary resources, transaction participation and redaction')
     await cms.api.delete({ model: 'example-records', id: exampleRecord.id })
     const lifecycleEventsBefore = events.length
     const draft = await cms.api.create({ model: 'articles', locale: 'pl', data: { externalId: `LIFECYCLE-${suffix}` } })
@@ -111,12 +111,12 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
 
     const changedAgain = await cms.api.update({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: requiredVersion(withShared), data: { title: `Restore target ${suffix}` } })
     const changedOnceMore = await cms.api.update({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: requiredVersion(changedAgain), data: { title: `Latest draft ${suffix}` } })
-    const history = await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', limit: 100 })
-    const restoreTarget = history.docs.find(revision => revision.operation === 'autosave' && revision.version === requiredVersion(changedEn))
+    const history = await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', pagination: { limit: 100, total: true } })
+    const restoreTarget = history.results.find(revision => revision.operation === 'autosave' && revision.version === requiredVersion(changedEn))
     assert(restoreTarget !== undefined, 'revision metadata is pageable and retains autosave operation/version')
     const detail = await cms.api.findRevision({ model: 'articles', id: draft.id, revisionId: restoreTarget!.id })
     assert(detail?.snapshot?.title === `English draft ${suffix}`, 'revision snapshot stores complete locale state')
-    assert(history.docs.every(revision => revision.locale === 'en'), 'locale history contains only the requested translation')
+    assert(history.results.every(revision => revision.locale === 'en'), 'locale history contains only the requested translation')
     const restored = await cms.api.restoreRevision({ model: 'articles', id: draft.id, locale: 'en', revisionId: restoreTarget!.id, expectedVersion: requiredVersion(changedOnceMore) })
     assert(restored.title === `English draft ${suffix}`, 'restore updates working state from the selected revision')
     assert((await cms.api.findById({ model: 'articles', id: draft.id, locale: 'en', stage: 'published' }))?.title === `English ${suffix}`, 'restore does not publish the restored revision')
@@ -126,7 +126,7 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     const beforeConcurrent = requiredVersion(discarded)
     const raceDraft = await cms.api.update({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: beforeConcurrent, data: { title: `Publish race ${suffix}` } })
     const raceVersion = requiredVersion(raceDraft)
-    const revisionsBeforeRace = (await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', limit: 100 })).totalDocs
+    const revisionsBeforeRace = exactItems((await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', pagination: { limit: 100, total: true } })))
     const concurrent = await Promise.allSettled([
       cms.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: raceVersion }),
       cms.api.update({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: raceVersion, data: { title: `Concurrent writer ${suffix}` } }),
@@ -134,24 +134,24 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     assert(concurrent.filter(result => result.status === 'fulfilled').length === 1, 'one concurrent writer succeeds')
     const rejected = concurrent.find(result => result.status === 'rejected')
     assert(rejected?.status === 'rejected' && isCode(rejected.reason, 'CONCURRENCY_CONFLICT'), 'stale concurrent writer receives a typed conflict')
-    assert((await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', limit: 100 })).totalDocs === revisionsBeforeRace + 1, 'stale concurrent operation creates no phantom revision')
+    assert(exactItems((await cms.api.findRevisions({ model: 'articles', id: draft.id, locale: 'en', pagination: { limit: 100, total: true } }))) === revisionsBeforeRace + 1, 'stale concurrent operation creates no phantom revision')
 
     const beforeRollback = await cms.api.findById({ model: 'articles', id: draft.id, locale: 'en', stage: 'published' })
     assert(beforeRollback !== null, 'published EN exists before rollback scenario')
-    const beforeRollbackRevisions = (await cms.api.findRevisions({ model: 'articles', id: draft.id, limit: 100 })).totalDocs
-    const activityBeforeRollback = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, limit: 100 })
-    assert(activityBeforeRollback.docs.some(record => record.action === 'content.create' && record.actor.type === 'unknown'), 'activity records include real create operations without inventing an actor')
-    assert((await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, changedField: 'title', limit: 100 })).totalDocs > 0, 'activity history can filter by changed schema field')
-    assert((await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, action: 'content.autosave', limit: 100 })).totalDocs > 0, 'autosave writes a persisted operation record')
-    assert(activityBeforeRollback.docs.some(record => record.action === 'content.publish' && record.revisionReferences.length > 0), 'operation records link to revisions created by the same operation')
+    const beforeRollbackRevisions = exactItems((await cms.api.findRevisions({ model: 'articles', id: draft.id, pagination: { limit: 100, total: true } })))
+    const activityBeforeRollback = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, pagination: { limit: 100, total: true } })
+    assert(activityBeforeRollback.results.some(record => record.action === 'content.create' && record.actor.type === 'unknown'), 'activity records include real create operations without inventing an actor')
+    assert(exactItems((await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, changedField: 'title', pagination: { limit: 100, total: true } }))) > 0, 'activity history can filter by changed schema field')
+    assert(exactItems((await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, action: 'content.autosave', pagination: { limit: 100, total: true } }))) > 0, 'autosave writes a persisted operation record')
+    assert(activityBeforeRollback.results.some(record => record.action === 'content.publish' && record.revisionReferences.length > 0), 'operation records link to revisions created by the same operation')
     queryCount = 0
-    await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, page: 1, limit: 10 })
+    await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, pagination: { limit: 10, total: true } })
     console.info(`History query count · paginated activity list: ${queryCount}`)
     queryCount = 0
-    await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, changedField: 'title', page: 1, limit: 10 })
+    await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, changedField: 'title', pagination: { limit: 10, total: true } })
     console.info(`History query count · changedFields filter: ${queryCount}`)
     queryCount = 0
-    const measuredRevision = history.docs[0]
+    const measuredRevision = history.results[0]
     if (measuredRevision) await cms.api.findRevision({ model: 'articles', id: draft.id, revisionId: measuredRevision.id })
     console.info(`History query count · single revision snapshot: ${queryCount}`)
     queryCount = 0
@@ -161,7 +161,7 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     }
     console.info(`History query count · revision/current comparison inputs: ${queryCount}`)
     queryCount = 0
-    await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, page: 1, limit: 100 })
+    await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, pagination: { limit: 100, total: true } })
     console.info(`History query count · long activity page (100 rows max): ${queryCount}`)
     const beforeRollbackEvents = events.length
     const current = await cms.api.findById({ model: 'articles', id: draft.id, locale: 'en' })
@@ -179,8 +179,8 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     const afterRollback = await cms.api.findById({ model: 'articles', id: draft.id, locale: 'en' })
     assert(afterRollback !== null, 'working document remains after outer rollback')
     assert(afterRollback.externalId === beforeRollback.externalId && requiredVersion(afterRollback) === beforeRollbackVersion, 'outer rollback preserves shared publication and concurrency version')
-    assert((await cms.api.findRevisions({ model: 'articles', id: draft.id, limit: 100 })).totalDocs === beforeRollbackRevisions, 'outer rollback removes lifecycle revisions')
-    assert((await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, limit: 100 })).totalDocs === activityBeforeRollback.totalDocs, 'outer rollback removes operation success records')
+    assert(exactItems((await cms.api.findRevisions({ model: 'articles', id: draft.id, pagination: { limit: 100, total: true } }))) === beforeRollbackRevisions, 'outer rollback removes lifecycle revisions')
+    assert(exactItems((await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, pagination: { limit: 100, total: true } }))) === exactItems(activityBeforeRollback), 'outer rollback removes operation success records')
     assert(events.length === beforeRollbackEvents, 'outer rollback does not emit public content events')
 
     const latest = await cms.api.findById({ model: 'articles', id: draft.id, locale: 'en' })
@@ -194,8 +194,8 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     assert(finalDraft !== null, 'working document exists before cleanup')
     await cms.api.delete({ model: 'articles', id: draft.id, expectedVersion: requiredVersion(finalDraft) })
     assert(await cms.api.findById({ model: 'articles', id: draft.id, locale: 'en', stage: 'published' }) === null, 'hard delete removes working and published state')
-    const afterDeleteActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, action: 'content.delete', limit: 10 })
-    assert(afterDeleteActivity.totalDocs === 1, 'operation history survives deletion of its document')
+    const afterDeleteActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: draft.id, action: 'content.delete', pagination: { limit: 10, total: true } })
+    assert(exactItems(afterDeleteActivity) === 1, 'operation history survives deletion of its document')
 
     const category = await cms.api.create({ model: 'categories', data: { identifier: `lifecycle-${suffix}` } })
     const categoryPl = await cms.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: requiredVersion(category), data: { name: `Kategoria ${suffix}` } })
@@ -209,10 +209,10 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
 
     const asset = await cms.api.create({ model: 'example-records', data: { name: `Activity ${suffix}` } })
     const renamedAsset = await cms.api.update({ model: 'example-records', id: asset.id, data: { name: `Activity updated ${suffix}` } })
-    const assetActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'example-records', resourceId: asset.id, limit: 10 })
-    assert(assetActivity.docs.some(record => record.action === 'content.create') && assetActivity.docs.some(record => record.action === 'content.update'), 'non-publishing models persist create and update activity without revisions')
+    const assetActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'example-records', resourceId: asset.id, pagination: { limit: 10, total: true } })
+    assert(assetActivity.results.some(record => record.action === 'content.create') && assetActivity.results.some(record => record.action === 'content.update'), 'non-publishing models persist create and update activity without revisions')
     await cms.api.delete({ model: 'example-records', id: renamedAsset.id })
-    assert((await cms.api.findActivity({ resourceType: 'document', resourceModel: 'example-records', resourceId: asset.id, action: 'content.delete', limit: 10 })).totalDocs === 1, 'non-publishing deletion preserves its activity record')
+    assert(exactItems((await cms.api.findActivity({ resourceType: 'document', resourceModel: 'example-records', resourceId: asset.id, action: 'content.delete', pagination: { limit: 10, total: true } }))) === 1, 'non-publishing deletion preserves its activity record')
 
     await cms.api.update({ model: 'site-settings', data: { siteName: 'Lifecycle fixture' } })
     const settings = await cms.api.get({ model: 'site-settings' })
@@ -220,7 +220,7 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     const originalSiteName = settings.siteName
     const settingsPublished = await cms.api.publish({ model: 'site-settings', id: settings.id, expectedVersion: requiredVersion(settings) })
     const editedSettings = await cms.api.update({ model: 'site-settings', data: { siteName: `Lifecycle ${suffix}` }, expectedVersion: requiredVersion(settingsPublished), mode: 'autosave' })
-    assert((await cms.api.findActivity({ resourceType: 'document', resourceModel: 'site-settings', resourceId: settings.id, action: 'content.autosave', limit: 10 })).totalDocs > 0, 'non-localized publishing singleton autosave uses expectedVersion and is persisted in activity history')
+    assert(exactItems((await cms.api.findActivity({ resourceType: 'document', resourceModel: 'site-settings', resourceId: settings.id, action: 'content.autosave', pagination: { limit: 10, total: true } }))) > 0, 'non-localized publishing singleton autosave uses expectedVersion and is persisted in activity history')
     assert((await cms.api.get({ model: 'site-settings', stage: 'published' }))?.siteName === originalSiteName, 'non-localized autosave does not modify published state')
     assert((await cms.api.get({ model: 'site-settings', stage: 'published' }))?.siteName === originalSiteName, 'singleton draft updates do not alter published state')
     const settingsDiscarded = await cms.api.discardDraft({ model: 'site-settings', id: settings.id, expectedVersion: requiredVersion(editedSettings) })
@@ -263,3 +263,8 @@ function nestedNodeId(value: { readonly content: readonly unknown[] }, type: str
   return undefined
 }
 
+
+function exactItems(page: { pagination: false | { total?: { items: number } } }): number {
+  if (!page.pagination || !page.pagination.total) throw new Error('Expected an exact total.')
+  return page.pagination.total.items
+}

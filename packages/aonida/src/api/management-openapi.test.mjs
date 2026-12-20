@@ -66,7 +66,7 @@ test('Management OpenAPI is complete, deterministic and matches the tracked docu
 test('broken nested references, external references, duplicate IDs and invalid structures fail locally', () => {
   for (const ref of ['#/components/schemas/Missing', 'https://example.invalid/schema']) {
     const copy = structuredClone(spec)
-    copy.components.schemas.AccessTeamListResponse.properties.teams.items.$ref = ref
+    copy.components.schemas.AccessTeamListResponse.properties.results.items.$ref = ref
     expect(() => check(copy)).toThrow(/Unresolved|Unsupported/)
   }
   const copy = structuredClone(spec)
@@ -95,13 +95,15 @@ const role = {
 }
 const { permissions, ...common } = role
 const team = { ...common, id: 't', memberCount: 2 }
+const teamPage = { results: [team], pagination: { mode: 'page', page: 1, limit: 20,
+  range: { from: 1, to: 1 }, nav: { has: { prev: false, next: false }, pages: { prev: null, next: null } } } }
 
 function fixture(type = 'user') {
   const user = { ...profile, superAdmin: true, permissions, roles: [role] }
   const accessManagement = {
     getOwnProfile: vi.fn(async () => user),
     updateOwnProfile: vi.fn(async () => ({ ...user, version: 2 })),
-    listRoleTeams: vi.fn(async () => ({ teams: [team], total: 1 })),
+    listRoleTeams: vi.fn(async () => structuredClone(teamPage)),
     listTeamRoles: vi.fn(async () => [role]),
     listAssignableTeamRoles: vi.fn(async () => [role]),
     changeTeamRoles: vi.fn(),
@@ -154,7 +156,7 @@ const cases = [
     '/access/roles/r/teams?q=Ed',
     undefined,
     'AccessRoleTeamsResponse',
-    { teams: [team], total: 1, page: 1, limit: 20 },
+    teamPage,
   ],
   ['/access/teams/t/roles', undefined, 'AccessTeamRolesResponse', { teamId: 't', roles: [role] }],
   [

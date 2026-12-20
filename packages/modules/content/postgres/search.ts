@@ -1,3 +1,5 @@
+import { databaseWindow } from 'aonida/database/postgres/pagination'
+import { pageMetadata } from '../pagination.js'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
@@ -165,7 +167,7 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
         const hasText = /[\p{L}\p{N}]/u.test(normalized)
         const technicalId = input.exactId
         if ([...normalized].length > 256) throw new OperationError('QUERY_VALIDATION_ERROR', 'The normalized search term is too long.')
-        if (!hasText && !technicalId) return { results: [], truncated: false }
+        if (!hasText && !technicalId) return { results: [], pagination: pageMetadata(input.window.plan, 0, { total: 0, prev: false, next: false }) }
         const eligible = sql`FROM tbd_search.entries e JOIN grants g USING (model)
           WHERE e.stage = ${input.stage}
             AND (g.ids = '"all"'::jsonb OR g.ids ? e.document_id)
@@ -191,7 +193,7 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
           SELECT e.*, 1 AS tier, 1::real AS relevance ${eligible}
           AND e.field = '' AND g.match_identity AND e.document_id = ${technicalId}`)
         const matches = textMatches(normalized, sql`e.*`, fields, input.locales, state.trigram_schema, branches)
-        const rows = await db.execute(sql`
+        const prefix = sql`
           WITH grants AS MATERIALIZED (
             SELECT v->>'model' AS model, v->'fields' AS fields, v->'ids' AS ids, (v->>'matchIdentity')::boolean AS match_identity,
               (${JSON.stringify(titles)}::jsonb)->>(v->>'model') AS title_field,
@@ -226,13 +228,18 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
             FROM visible
             ORDER BY model, document_id, tier, relevance DESC, (match_locale <> '') DESC, locale_position, locale COLLATE "C"
           )
-          SELECT * FROM best ORDER BY tier, relevance DESC, model COLLATE "C", document_id COLLATE "C"
-          LIMIT ${input.limit + 1}
-        `) as readonly { model: string; document_id: string; kind: 'document' | 'singleton' | 'media'; tier: number; relevance: number; locale: string; title: string }[]
+        `
+        const { rows, pagination } = await databaseWindow(db, {
+          ...input.window, binding: [fingerprint, input.window.binding], prefix,
+          select: sql`*`, from: sql`FROM best WHERE true`,
+          count: sql`SELECT count(*) AS total_docs FROM (SELECT DISTINCT model, document_id FROM matches) ids`,
+          order: [{ expression: sql`tier`, direction: 'asc' }, { expression: sql`relevance`, direction: 'desc' },
+            { expression: sql`model COLLATE "C"`, direction: 'asc' }, { expression: sql`document_id COLLATE "C"`, direction: 'asc' }],
+        })
         input.signal?.throwIfAborted()
-        return { truncated: rows.length > input.limit, results: rows.slice(0, input.limit).map(row => ({
-          model: row.model, id: row.document_id, kind: row.kind, tier: row.tier, relevance: row.relevance,
-          title: row.title, ...(row.locale ? { locale: row.locale } : {}),
+        return { pagination, results: rows.map(row => ({
+          model: String(row.model), id: String(row.document_id), kind: row.kind as 'document' | 'singleton' | 'media', tier: Number(row.tier), relevance: Number(row.relevance),
+          title: String(row.title), ...(row.locale ? { locale: String(row.locale) } : {}),
         })) }
       })
     } catch (error) {

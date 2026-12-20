@@ -80,8 +80,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     assert(stored !== null && stored.version === version + 1, 'the document version advanced exactly once')
 
     const published = await cms.api.publish({ model: 'articles', id: created.id, locale: 'pl', expectedVersion: stored!.version as number })
-    const revisions = await cms.api.findRevisions({ model: 'articles', id: created.id, locale: 'pl', limit: 10 })
-    assert(revisions.totalDocs >= 1 && published !== null, 'publication wrote a revision')
+    const revisions = await cms.api.findRevisions({ model: 'articles', id: created.id, locale: 'pl', pagination: { limit: 10, total: true } })
+    assert(exactItems(revisions) >= 1 && published !== null, 'publication wrote a revision')
     const rows = await sql.unsafe(`SELECT count(*)::int AS n FROM articles WHERE published_at IS NOT NULL AND id = $1`, [created.id]) as { n: number }[]
     assert(rows[0]!.n === 1, 'publication wrote the published snapshot')
 
@@ -187,12 +187,12 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
         locale: 'pl', select: { specifications: { columns: true } } } as never), 'Content API rejects unsupported nested table projection')
     } finally { await publicRuntime.close() }
     const publishedDraft = await cms.api.findById({ model: 'products', id: tableDocument.id, locale: 'pl' })
-    const tableHistory = await cms.api.findRevisions({ model: 'products', id: tableDocument.id, locale: 'pl', limit: 10 })
-    const publishedRevision = tableHistory.docs[0]
+    const tableHistory = await cms.api.findRevisions({ model: 'products', id: tableDocument.id, locale: 'pl', pagination: { limit: 10, total: true } })
+    const publishedRevision = tableHistory.results[0]
     const nextVersion = await cms.api.update({ model: 'products', id: tableDocument.id, locale: 'pl', expectedVersion: publishedDraft!.version as number,
       data: { specifications: { ...specifications, columns: [...specifications.columns, { id: createTableColumnId(), label: 'Origin', type: 'text' }] } as unknown as JsonValue } })
-    const tableActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'products', resourceId: tableDocument.id, limit: 10 })
-    assert(JSON.stringify(tableActivity.docs).includes('tableColumn'), 'schema-aware activity diff identifies dynamic column changes')
+    const tableActivity = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'products', resourceId: tableDocument.id, pagination: { limit: 10, total: true } })
+    assert(JSON.stringify(tableActivity.results).includes('tableColumn'), 'schema-aware activity diff identifies dynamic column changes')
     const publishedTable = await sql.unsafe(`SELECT specifications FROM products WHERE published_at IS NOT NULL AND id = $1`, [tableDocument.id]) as { specifications: unknown }[]
     assert((publishedTable[0]?.specifications as { columns: unknown[] }).columns.length === 8,
       'publishing preserves the published dynamic table representation')
@@ -250,8 +250,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     assert((nestedPublishedRows[0]?.table_group_contents as { rows: unknown[] }).rows.length === 1 &&
       (nestedPublishedRows[0]?.table_rows as unknown[]).length === 1 && (nestedPublishedRows[0]?.table_blocks as unknown[]).length === 1,
       'publication stores nested table containers in their shared and localized JSONB scopes')
-    const nestedLocaleHistory = await cms.api.findRevisions({ model: 'products', id: nestedDocument.id, locale: 'pl', limit: 10 })
-    const nestedLocaleRevision = nestedLocaleHistory.docs[0]
+    const nestedLocaleHistory = await cms.api.findRevisions({ model: 'products', id: nestedDocument.id, locale: 'pl', pagination: { limit: 10, total: true } })
+    const nestedLocaleRevision = nestedLocaleHistory.results[0]
     if (!nestedLocaleRevision) throw new Error('Nested table publication did not create a complete revision.')
     const nestedPublicRuntime = await createAppServices({ ...config, database: postgres({ url, maxConnections: 2 }) })
     try {
@@ -302,8 +302,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     assert(persistedCellCount === 1_200, 'a representative 100 × 12 table persists all 1,200 typed cells')
     console.log(`Table fixture measurement: ${persistedCellCount} cells, ${payloadBytes} serialized bytes, ${elapsed.toFixed(1)} ms create-and-read.`)
 
-    const operations = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: created.id, limit: 20 })
-    assert(operations.totalDocs >= 3, 'the operation ledger recorded create, update and publish')
+    const operations = await cms.api.findActivity({ resourceType: 'document', resourceModel: 'articles', resourceId: created.id, pagination: { limit: 20, total: true } })
+    assert(exactItems(operations) >= 3, 'the operation ledger recorded create, update and publish')
     await cms.close()
     cmsClosed = true
     const restartedCMS = await createAppServices({ ...config, database: postgres({ url }), providers: { ...config.providers, storage: { ...config.providers?.storage, media: localStorage({ directory: storageDirectory }) } } })
@@ -345,4 +345,9 @@ async function rejectTableCell(
   if (!column || !row) throw new Error('Invalid table acceptance fixture.')
   await expectRejected(() => cms.api.update({ model: 'products', id, locale: 'pl', expectedVersion: version,
     data: { specifications: { ...table, rows: table.rows.map((item, index) => index === 0 ? { ...item, cells: { ...item.cells, [column.id]: value } } : item) } as unknown as JsonValue } }), message)
+}
+
+function exactItems(page: { pagination: false | { total?: { items: number } } }): number {
+  if (!page.pagination || !page.pagination.total) throw new Error('Expected an exact total.')
+  return page.pagination.total.items
 }

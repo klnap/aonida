@@ -26,28 +26,35 @@ function useTagAccess() {
   return { read: can('read'), assignments: can('read') && can('assignments-read'), write: (action: string) => data?.mutationsAllowed && can(action) }
 }
 
+function tagPaths(tags: readonly Tag[]) {
+  const byId = new Map(tags.map(tag => [tag.id, tag]))
+  const path = (tag: Tag) => {
+    let name = tag.name
+    let parent = tag.parentId
+    for (let depth = 1; parent && depth < 16; depth++) {
+      const item = byId.get(parent)
+      if (!item) break
+      name = item.name + ' / ' + name
+      parent = item.parentId
+    }
+    return name
+  }
+  return [...byId.values()].map(tag => ({ ...tag, path: path(tag) })).sort((a,b) => a.path.localeCompare(b.path))
+}
+
 function useCatalog(enabled: boolean) {
   const client = useDashboardClient()
   return useQuery({
     queryKey: [...tagKey, 'catalog'], enabled, staleTime: 0,
     queryFn: async () => {
-      const first = await client.tags({ action:'list', limit:500 })
-      const tags = [...first.tags]
-      for (let page = 2; page <= Math.ceil(first.total/500); page++)
-        tags.push(...(await client.tags({ action:'list', limit:500, page })).tags)
-      const byId = new Map(tags.map(tag => [tag.id, tag]))
-      const path = (tag: Tag) => {
-        let name = tag.name
-        let parent = tag.parentId
-        for (let depth = 1; parent && depth < 16; depth++) {
-          const item = byId.get(parent)
-          if (!item) break
-          name = item.name + ' / ' + name
-          parent = item.parentId
-        }
-        return name
+      const tags: Tag[] = []
+      let page: number | null = 1
+      while (page !== null) {
+        const batch: import('@aonida/sdk/contracts').Paginated<Tag, { page: number }> = await client.tags({ action: 'list', pagination: { page } })
+        tags.push(...batch.results)
+        page = batch.pagination.nav.pages.next
       }
-      return [...byId.values()].map(tag => ({ ...tag, path: path(tag) })).sort((a,b) => a.path.localeCompare(b.path))
+      return tagPaths(tags)
     },
   })
 }
@@ -163,21 +170,20 @@ export function ResourceTags({ model, documentIds, locale, initialOpen, onClose 
 
 export function useTagColumn({ model,documentIds,locale }: Scope, visible: boolean) {
   const client = useDashboardClient()
-  const catalog = useCatalog(visible)
   const query = useQuery({ queryKey:[...tagKey,'assigned',model,locale,documentIds], enabled:visible && !!documentIds.length,
     queryFn:() => client.tags({ action:'assigned',model,documentIds,...(locale ? { locale } : {}) }) })
   const { t } = useTranslation('dashboard')
   return useMemo(() => {
-    const labels = new Map(catalog.data?.map(tag => [tag.id,tag]))
+    const labels = new Map(tagPaths(query.data?.tags ?? []).map(tag => [tag.id,tag]))
     return (id: string) => {
-      if (catalog.error || query.error) return t('nativeTags.failed')
-      if (!query.data || !catalog.data) return t('nativeTags.loading')
+      if (query.error) return t('nativeTags.failed')
+      if (!query.data) return t('nativeTags.loading')
       const tags = (query.data.assignments[id] ?? []).flatMap(key => labels.get(key) ?? [])
       return <span className="block max-w-48 truncate" title={tags.map(tag => tag.path).join(', ')}>
         {tags.map(tag => <span className="me-2" key={tag.id}><Swatch tag={tag}/> {tag.name}</span>)}
       </span>
     }
-  },[catalog.data,catalog.error,query.data,query.error,t])
+  },[query.data,query.error,t])
 }
 
 function Assignments({ model, documentIds, locale }: Scope) {

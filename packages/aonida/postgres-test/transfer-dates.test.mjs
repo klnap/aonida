@@ -51,7 +51,7 @@ test(
             }),
           ).rejects.toMatchObject({ status: 400, code: 'INVALID_OPERATION' })
         }
-        expect((await api.find({ model })).docs).toEqual([])
+        expect((await api.find({ model })).results).toEqual([])
         const file = csv(day, instant)
         expect(await client.validateContentTransfer(model, file, config)).toMatchObject({
           valid: 1,
@@ -61,7 +61,7 @@ test(
           created: 1,
           failed: 0,
         })
-        const { docs } = await api.find({ model })
+        const { results: docs } = await api.find({ model })
         expect(docs).toMatchObject([{ day }])
         expect(Date.parse(docs[0].starts)).toBe(Date.parse(instant))
       },

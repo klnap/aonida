@@ -73,21 +73,21 @@ test('team directories preserve search boundaries and reject incomplete role and
   const page = { query: 'Desk & News + PL', limit: 4, page: 2 }
   const client = new DashboardClient('/api/admin', async (url) => {
     urls.push(new URL(url, 'http://localhost'))
-    return Response.json({ contractVersion: 1, teams: [team], total: 5, page: 2, limit: 4 })
+    return Response.json({ contractVersion: 1, results: [team], pagination: { mode: 'page', page: 2, limit: 4, range: { from: 5, to: 5 }, total: { items: 5, pages: 2 }, nav: { has: { prev: true, next: false }, pages: { prev: 1, next: null } } } })
   })
   for (const read of [
     () => client.listAccessTeams(page),
     () => client.listAccessUserTeams('writer', page),
     () => client.listAccessRoleTeams('review', page),
   ])
-    expect(await read()).toMatchObject({ teams: [team], total: 5 })
+    expect(await read()).toMatchObject({ results: [team], pagination: { total: { items: 5 } } })
   expect(urls.map((url) => url.pathname.split('/access/')[1])).toEqual([
     'teams',
     'users/writer/teams',
     'roles/review/teams',
   ])
   for (const url of urls)
-    expect(Object.fromEntries(url.searchParams)).toEqual({ q: page.query, limit: '4', page: '2' })
+    expect(Object.fromEntries(url.searchParams)).toEqual({ q: page.query, pagination: JSON.stringify({ page: 2, limit: 4, total: true }) })
   const invalid = { code: 'INVALID_RESPONSE' }
   await expect(
     clientFor({ users: [{ ...user, status: 'unknown' }] }).listAccessTeamCandidates(),

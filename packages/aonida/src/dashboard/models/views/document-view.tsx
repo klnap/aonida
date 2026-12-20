@@ -156,7 +156,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const scheduleDocumentId = workspace?.id ?? (model.localization === 'none' ? document?.id : undefined)
   const publicationScheduleQuery = useQuery({
     queryKey: ['dashboard', 'publication-schedules', model.id, scheduleDocumentId],
-    queryFn: ({ signal }) => dashboardClient.listPublicationSchedules({ model: model.id, documentId: scheduleDocumentId!, limit: 100 }, signal),
+    queryFn: ({ signal }) => dashboardClient.listPublicationSchedules({ model: model.id, documentId: scheduleDocumentId!, pagination: { limit: 100 } }, signal).then(page => page.results),
     enabled: stage === 'draft' && Boolean(model.publishing && scheduleDocumentId) && (bootstrap?.administrator !== false || bootstrap.permissions?.includes('publication:schedule-manage') === true), refetchInterval: 10000,
   })
   const visiblePublicationSchedules = publicationScheduleQuery.data?.filter(item => !['cancelled', 'completed', 'expired'].includes(item.status)) ?? []
@@ -1015,14 +1015,14 @@ async function isFirstPublication(client: DashboardClient, model: string, id: st
   let foundCreation = false
   for (const locale of scopes) {
     for (let page = 1; ; page++) {
-      const revisions = await client.getRevisions(model, id, locale, page)
-      for (const revision of revisions.docs) {
+      const revisions = await client.getRevisions(model, id, locale, { mode: 'page', page, limit: 20, total: true })
+      for (const revision of revisions.results) {
         if (revision.version > version) continue
         if (revision.operation === 'publish' || revision.operation === 'unpublish') return false
         seenVersions.add(revision.version)
         if (revision.operation === 'create' && revision.version === 1) foundCreation = true
       }
-      if (page >= revisions.totalPages) break
+      if (revisions.pagination === false || revisions.pagination.mode !== 'page' || page >= (revisions.pagination.total?.pages ?? page)) break
     }
   }
   // Missing history cannot prove that the document has never been published.

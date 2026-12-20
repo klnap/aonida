@@ -23,7 +23,7 @@ test('disabled mutations roll back the enclosing transaction and leave an indepe
       await tx.create(input)
       await tx.delete({ ...key, context: { actor: { type: 'system', id: 'maintenance' } } })
     })).rejects.toMatchObject(disabled('delete'))
-    expect((await api.find({ model: input.model, stage: 'draft' })).totalDocs).toBe(1)
+    expect((await api.find({ pagination: { total: true }, model: input.model, stage: 'draft' })).pagination.total.items).toBe(1)
     await expect(api.update({ ...key, mode: 'autosave', data })).rejects.toMatchObject(disabled('update'))
     await expect(api.update({ model: input.model, id, atomic: true, data })).rejects.toMatchObject(disabled('update'))
     await expect(api.create({ ...input, duplicate: true })).rejects.toMatchObject(disabled('duplicate'))

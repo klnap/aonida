@@ -31,7 +31,11 @@ export function PublicationSchedulesSettings() {
   }, [client])
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState<string>()
-  const query = useQuery({ queryKey: publicationSchedulesQueryKey, queryFn: ({ signal }) => client.listPublicationSchedules({ limit: 100 }, signal), refetchInterval: 10000 })
+  const [page, setPage] = useState(1)
+  const query = useQuery({ queryKey: [...publicationSchedulesQueryKey, 'page', page],
+    queryFn: ({ signal }) => client.listPublicationSchedules({ pagination: { page, limit: 50 } }, signal) })
+  const info = query.data?.pagination
+
   async function act(schedule: DashboardPublicationSchedule, action: 'cancel' | 'retry') {
     setError(undefined)
     if (action === 'retry' && !retryAllowed(schedule)) return
@@ -52,9 +56,9 @@ export function PublicationSchedulesSettings() {
     <Page.Header title={t('publishing.scheduleOverview')} subtitle={t('publishing.scheduleOverviewDescription')} />
     <Page.Body><Section><Section.Body>
       {error && <p role="alert" className="mb-3 text-sm text-ui-tag-red-text">{error}</p>}
-      {query.isLoading ? <p role="status">{t('common.status.loading')}</p> : query.isError ? <p role="alert">{query.error.message}</p> : !query.data?.length ? <p>{t('publishing.scheduleOverviewEmpty')}</p> :
+      {query.isLoading ? <p role="status">{t('common.status.loading')}</p> : query.isError ? <p role="alert">{query.error.message}</p> : !query.data?.results.length ? <p>{t('publishing.scheduleOverviewEmpty')}</p> :
         <Table><TableHeader><TableRow><TableHead>{t('publishing.scheduleTarget')}</TableHead><TableHead>{t('publishing.scheduleIntent')}</TableHead><TableHead>{t('publishing.scheduleStartsAt')}</TableHead><TableHead>{t('publishing.scheduleStatusLabel')}</TableHead><TableHead>{t('settings.jobs.actions')}</TableHead></TableRow></TableHeader>
-          <TableBody>{query.data.map(schedule => <TableRow key={schedule.id}>
+          <TableBody>{query.data.results.map(schedule => <TableRow key={schedule.id}>
             <TableCell><Link to={dashboardRoutes.document} params={{ model: schedule.model, id: schedule.documentId }} search={{ stage: 'draft', locale: schedule.locales[0] }} className="underline-offset-4 hover:underline">
               {schedule.model} · {schedule.documentId}</Link><p className="text-xs text-ui-fg-subtle">{schedule.locales.length ? schedule.locales.join(', ') : t('publishing.allContent')} · {t('publishing.scheduleReviewedVersion', { version: schedule.expectedVersion })}</p></TableCell>
             <TableCell>{t(schedule.action === 'publish' ? 'publishing.schedulePublish' : 'publishing.scheduleUnpublish')}{schedule.endsAt && <p className="text-xs text-ui-fg-subtle">{t('publishing.scheduleEndsAt')}: {formatScheduleTime(schedule.endsAt, schedule.timeZone)}</p>}</TableCell>
@@ -64,6 +68,10 @@ export function PublicationSchedulesSettings() {
             <TableCell className="space-x-2">{schedule.status === 'failed' && retryAllowed(schedule) && <Button type="button" size="sm" variant="secondary" loading={busy === schedule.id} onClick={() => void act(schedule, 'retry')}>{t('publishing.scheduleRetry')}</Button>}
               {schedule.status === 'scheduled' && <Button type="button" size="sm" variant="secondary" loading={busy === schedule.id} onClick={() => void act(schedule, 'cancel')}>{t('publishing.scheduleCancel')}</Button>}</TableCell>
           </TableRow>)}</TableBody></Table>}
+      {info && info.mode === 'page' && (info.nav.has.prev || info.nav.has.next) && <div className="flex gap-2">
+        <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.prev} onClick={() => setPage(page - 1)}>{t('common.actions.previous')}</Button>
+        <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.next} onClick={() => setPage(page + 1)}>{t('common.actions.next')}</Button>
+      </div>}
     </Section.Body></Section></Page.Body>
     <Drawer.Root open={Boolean(selected)} onOpenChange={open => { if (!open) setSelected(undefined) }}>
       <Drawer.Content><Drawer.Header><div><Drawer.Title>{t('publishing.scheduleDetails')}</Drawer.Title><Drawer.Description>{selected?.id}</Drawer.Description></div></Drawer.Header><Drawer.Body>

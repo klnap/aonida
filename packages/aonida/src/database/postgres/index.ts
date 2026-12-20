@@ -89,6 +89,8 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
   const schema = routeOwnedModels(logical, physical)
   const db = databaseOf(orm.em)
   const outbox = options.outbox && postgresOutbox(query => db.execute(query), options.outbox, options.deliverEvent)
+  const readWindow: RunAtomic = callback => db.transaction(tx => callback(observeQueries(tx, options.onQuery)),
+    { isolationLevel: 'repeatable read', readOnly: true })
   const jobs = postgresJobs(query => db.execute(query), callback => db.transaction(transaction => callback(query => transaction.execute(query))))
   const models = new Map(schema.models.map(entry => [entry.model.id, entry]))
   const capabilities: DatabaseCapabilities = {
@@ -98,7 +100,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     singletonConstraints: true,
   }
   const localization = postgresLocalization(observeQueries(db, options.onQuery), models)
-  const documents = makeOperations(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
+  const documents = makeOperations(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))), undefined, readWindow)
   const hierarchy = postgresHierarchy(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
   const ordering = postgresOrderable(observeQueries(db, options.onQuery), models,
     callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery), events => outbox
@@ -106,7 +108,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
       : Promise.resolve())), outbox?.source)
   const redirectNamespace = logical.redirects && logical.owners?.some(entry => entry.owner === 'module:redirects')
     ? migrationOwnerSchema('module:redirects') : 'public'
-  const redirects = postgresRedirects(observeQueries(db, options.onQuery), redirectNamespace)
+  const redirects = postgresRedirects(observeQueries(db, options.onQuery), redirectNamespace, readWindow)
   return {
     id: 'postgres',
     capabilities,
@@ -132,8 +134,8 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     localization,
     ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
     jobs,
-    publicationSchedules: postgresPublicationSchedules(query => db.execute(query)),
-    contentReleases: postgresContentReleases(query => db.execute(query)),
+    publicationSchedules: postgresPublicationSchedules(query => db.execute(query), readWindow),
+    contentReleases: postgresContentReleases(query => db.execute(query), readWindow),
     operations: {
       async ping() {
         await safeOperation('check database availability', () => db.transaction(async tx => {
@@ -262,12 +264,13 @@ function observeQueries(executor: Executor, onQuery?: () => void): Executor {
 }
 
 function makeOperations(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, atomic: RunAtomic,
-  appendOutbox: (events: readonly OutboxEvent[]) => Promise<void> = () => Promise.resolve()): DatabaseConnectionContext {
+  appendOutbox: (events: readonly OutboxEvent[]) => Promise<void> = () => Promise.resolve(),
+  readWindow: RunAtomic = operation => operation(executor)): DatabaseConnectionContext {
   const localization = postgresLocalization(executor, models)
   return {
     ...postgresDocuments(executor, models, atomic, localization, {
       localization: tx => postgresLocalization(tx, models),
-      media: (tx, readData) => postgresMedia(tx, models, readData, tagPredicate),
+      media: (tx, readData) => postgresMedia(tx, models, readData, tagPredicate, tx === executor ? readWindow : operation => operation(tx)),
       lockAssignments, removeRankings, removeLocaleRanking, commentCounts, purgeComments, releaseUsesRevision,
       validateAssignments: validateAssignmentsAfterMove,
       validatePaths: validatePostgresPaths,

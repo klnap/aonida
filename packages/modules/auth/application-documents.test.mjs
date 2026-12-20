@@ -39,7 +39,7 @@ test('role projection preserves pagination, null results and write receipts with
   }
   const visible = { id: 'abc', title: 'News', version: 3 }
   const page = authorize('find', { where: { title: { eq: 'News' } }, sort: ['-title'] })
-  expect(page({ docs: [full], totalDocs: 1 })).toEqual({ docs: [visible], totalDocs: 1 })
+  expect(page({ results: [full], pagination: false })).toEqual({ results: [visible], pagination: false })
   for (const method of ['findOne', 'findById', 'create', 'update']) {
     const project = authorize(method, { data: { title: 'News' }, scope: 'localized' })
     expect(project(full)).toEqual(visible)
@@ -102,7 +102,7 @@ test('publication requires complete visibility, write authority and publishing s
 })
 
 test('ID lookup stays available and filter and sort denials identify the rejected operation', () => {
-  expect(authorize('find', { where: { id: { eq: 'abc' } } })({ docs: [] })).toEqual({ docs: [] })
+  expect(authorize('find', { where: { id: { eq: 'abc' } } })({ results: [] })).toEqual({ results: [] })
   expect(() => authorize('find', { where: { notes: { eq: 'x' } } })).toThrow(/cannot filter/)
   expect(() => authorize('find', { sort: [null] })).toThrow(/cannot sort/)
 })
@@ -133,7 +133,7 @@ test.each(['find', 'findById', 'get'])(
     access.fields.push({ model: 'author', fields: [{ path: 'name', read: true, write: false }] })
     const value = { id: 'abc', author: 'person' }
     const project = read()
-    expect(method === 'find' ? project({ docs: [value] }).docs[0] : project(value)).toEqual(value)
+    expect(method === 'find' ? project({ results: [value] }).results[0] : project(value)).toEqual(value)
     access.fields.pop()
     denied(read)
   },

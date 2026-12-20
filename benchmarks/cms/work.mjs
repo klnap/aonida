@@ -136,26 +136,25 @@ export async function run({
             sort: 'slug',
             ...(rare && { where }),
             ...fields,
-            pagination: { mode: 'page', page, limit: 10, includeTotal: true },
+            pagination: { mode: 'page', page, limit: 10, total: true },
           })
         : '/api/product?sort=slug&depth=0&limit=10&page=' +
           page +
           (rare ? '&where[segment][equals]=rare' : '') +
           (select ? '&select[slug]=true&select[title]=true' : '')
       const result = await get(path)
-      rows = a ? result.data.items : result.data.docs
-      total = a ? result.data.pageInfo.total : result.data.totalDocs
+      rows = a ? result.data.results : result.data.docs
+      total = a ? result.data.pagination.total.items : result.data.totalDocs
       bytes = result.bytes
     } else {
       const result = await call('find', 'product', {
         where,
         ...fields,
         sort: a ? ['slug'] : 'slug',
-        page,
-        limit: 10,
+        ...(a ? { pagination: { page, limit: 10, total: true } } : { page, limit: 10 }),
       })
-      rows = result.docs
-      total = result.totalDocs
+      rows = a ? result.results : result.docs
+      total = a ? result.pagination.total.items : result.totalDocs
     }
     assert.equal(total, rare ? Math.floor(size / 17) : size)
     assert.equal(rows.length, 10)
@@ -188,8 +187,12 @@ export async function run({
       assert.equal(+r.rows[0].total, Math.floor(size / 17))
     },
     id: async () => check(await at(ids.first), 1),
-    unique: async () =>
-      check((await call('find', 'product', { where: filter, limit: 1 })).docs[0], size - 1),
+    unique: async () => {
+      const result = await call('find', 'product', {
+        where: filter, ...(a ? { pagination: { limit: 1, total: true } } : { limit: 1 }),
+      })
+      check((a ? result.results : result.docs)[0], size - 1)
+    },
     findOne: async () =>
       check(
         a
@@ -271,13 +274,13 @@ export async function run({
               model: 'product',
               sort: 'slug',
               select: { slug: true, title: true },
-              pagination: { mode: 'page', page: 1, limit: 10, includeTotal: true },
+              pagination: { mode: 'page', page: 1, limit: 10, total: true },
             },
           },
         }),
       )
       assert.equal(r.data.story.title, 'en story 2')
-      assert.equal(r.data.products.items[9].slug, slug(10))
+      assert.equal(r.data.products.results[9].slug, slug(10))
       return r.bytes
     }
   }

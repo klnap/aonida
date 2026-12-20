@@ -157,17 +157,20 @@ export function validateQuery(input: unknown, schema: PublicQuerySchema): void {
       value.search.length > CONTENT_QUERY_LIMITS.searchLength)) fail('invalidQuery')
     if (value.pagination !== undefined) {
       const page = value.pagination
-      if (operation !== 'find' || !record(page) || (page.mode !== 'page' && page.mode !== 'cursor') ||
+      if (operation === 'find' && typeof page === 'boolean') return
+      if (operation !== 'find' || !record(page) || (page.mode !== undefined && page.mode !== 'page' && page.mode !== 'cursor') ||
         page.limit !== undefined && !integer(page.limit, 1, CONTENT_QUERY_LIMITS.pageSize)) return fail('badPagination')
       if (page.mode === 'cursor') {
-        if (Object.keys(page).some(key => !['mode', 'limit', 'after'].includes(key)) ||
-          !schema.cursor || value.search !== undefined || page.after !== undefined &&
-          (typeof page.after !== 'string' || new TextEncoder().encode(page.after).byteLength > CONTENT_QUERY_LIMITS.cursorBytes)) fail('badPagination')
+        if (Object.keys(page).some(key => !['mode', 'limit', 'after', 'before', 'total'].includes(key)) ||
+          !schema.cursor || page.before !== undefined && page.after !== undefined ||
+          page.total !== undefined && typeof page.total !== 'boolean' ||
+          [page.before, page.after].some(token => token !== undefined && (typeof token !== 'string' || !token ||
+            new TextEncoder().encode(token).byteLength > CONTENT_QUERY_LIMITS.cursorBytes))) fail('badPagination')
       } else {
         const limit = typeof page.limit === 'number' ? page.limit : 20
-        if (Object.keys(page).some(key => !['mode', 'limit', 'page', 'includeTotal'].includes(key)) ||
+        if (Object.keys(page).some(key => !['mode', 'limit', 'page', 'total'].includes(key)) ||
           page.page !== undefined && !integer(page.page, 1, Math.floor(100_000 / limit) + 1) ||
-          page.includeTotal !== undefined && typeof page.includeTotal !== 'boolean') fail('badPagination')
+          page.total !== undefined && typeof page.total !== 'boolean') fail('badPagination')
       }
     }
   }
@@ -198,7 +201,7 @@ export function examples(schema: PublicQuerySchema) {
   if (!collection) return choices
   const listing = { model: collection.id, select: { id: true } }
   add('basic', 'listing', listing)
-  add('pagination', 'page', { ...listing, pagination: { mode: 'page', page: 1, limit: 20, includeTotal: true } })
+  add('pagination', 'page', { ...listing, pagination: { mode: 'page', page: 1, limit: 20, total: true } })
   if (schema.cursor) add('pagination', 'cursor', { ...listing, pagination: { mode: 'cursor', limit: 20 } })
   const lookup = collection.fields.find(field => field.name === 'slug' && field.filter.includes('equals'))
   if (lookup) {

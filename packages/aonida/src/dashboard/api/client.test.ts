@@ -82,9 +82,8 @@ it('serializes one bounded model parameter for Dashboard and Media searches', as
   const client = new DashboardClient('https://example.test/api/admin', async url => {
     const target = new URL(url)
     requests.push(target)
-    return Response.json(target.pathname.endsWith('/media')
-      ? { docs: [], total: 0, page: 1, limit: 10 }
-      : { results: [], truncated: false })
+    return Response.json({ results: [], pagination: { mode: 'page', page: 1, limit: 20,
+      range: { from: 0, to: 0 }, nav: { has: { prev: false, next: false }, pages: { prev: null, next: null } } } })
   })
   for (const search of [
     (input: { model?: string | readonly string[] }) => client.searchDashboard({ q: 'blue', stage: 'draft', ...input }),

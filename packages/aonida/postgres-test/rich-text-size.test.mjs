@@ -28,7 +28,7 @@ test(
         const before = await api.findById(target)
         const history = () => api.findRevisions(target)
         const revisions = await history()
-        expect(revisions.docs).toHaveLength(1)
+        expect(revisions.results).toHaveLength(1)
         const capacity = defaultRichTextLimits.maxBytes - bytes(draft.body) + 'Original'.length
         const exact = 'ł'.repeat(Math.floor(capacity / 2)) + 'x'.repeat(capacity % 2)
         const save = (text) =>
@@ -40,7 +40,7 @@ test(
         const saved = await save(exact)
         expect(bytes(saved.body)).toBe(defaultRichTextLimits.maxBytes)
         expect((await api.findById(target)).body).toEqual(saved.body)
-        expect((await history()).docs).toHaveLength(revisions.docs.length + 1)
+        expect((await history()).results).toHaveLength(revisions.results.length + 1)
       },
       [],
       undefined,

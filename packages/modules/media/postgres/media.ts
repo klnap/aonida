@@ -1,3 +1,4 @@
+import { databaseWindow } from 'aonida/database/postgres/pagination'
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { metadataSearch, postgresMediaCatalog } from './media-catalog.js'
 import { sql } from 'aonida/database/postgres/orm/sql'
@@ -13,7 +14,7 @@ type Row = Record<string, unknown>
 type ReadData = (executor: Executor, model: PostgresModelSchema, table: PhysicalTable, row: Row) => Promise<DocumentData>
 
 export function postgresMedia(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, readData: ReadData,
-  tagPredicate: Parameters<typeof postgresMediaCatalog>[3]) {
+  tagPredicate: Parameters<typeof postgresMediaCatalog>[3], readWindow: <T>(run: (tx: Executor) => Promise<T>) => Promise<T>) {
   const uploads = new Set([...models.values()].filter(entry => entry.model.upload).map(entry => entry.model.id))
   const fingerprint = JSON.stringify([2, ...[...models.values()].map(entry => entry.model)])
   const canReference = (model: PostgresModelSchema) => {
@@ -62,6 +63,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
 
   const operations: DatabaseMediaOperations = {
     ...postgresMediaCatalog(db, models, fingerprint, tagPredicate),
+    listCatalog: input => readWindow(tx => postgresMediaCatalog(tx, models, fingerprint, tagPredicate).listCatalog(input)),
     async invalidateIndex() {
       await operations.lockIndex()
       await db.execute(sql`DELETE FROM aonida_media.media_index_state WHERE id = 'references'`)
@@ -181,16 +183,20 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     },
     async findVisualAssetIds(input) {
       const table = models.get(input.model)?.document
-      if (!table || !uploads.has(input.model)) return []
+      if (!table || !uploads.has(input.model)) throw new OperationError('INVALID_OPERATION', 'Unknown asset model.')
       const search = metadataSearch(table, input.searchFields, input.search)
       const where = input.where ? sql`AND ${mediaRecordPredicate(input.where, models.get(input.model)!)}` : sql``
       const kind = input.kind ? sql`object.kind = ${input.kind}` : sql`object.kind IN ('image', 'video')`
-      return rows(await db.execute(sql`
-        SELECT object.id FROM aonida_media.media object
+      const { rows, pagination } = await readWindow(tx => databaseWindow(tx, {
+        ...input.window, select: sql`object.id`, from: sql`FROM aonida_media.media object
         JOIN ${sql.identifier(table.name)} asset ON asset.id = object.id
-        WHERE object.model = ${input.model} AND object.state = 'ready' AND ${kind} ${search} ${where}
-        ORDER BY asset.created_at DESC, object.id DESC LIMIT ${input.limit} OFFSET ${input.offset}
-      `)).map(row => String(row.id))
+        WHERE object.model = ${input.model} AND object.state = 'ready' AND ${kind} ${search} ${where}`,
+        order: [
+          { expression: sql`asset.created_at`, direction: 'desc', nullable: false },
+          { expression: sql`object.id`, direction: 'desc', nullable: false },
+        ],
+      }))
+      return { results: rows.map(row => String(row.id)), pagination }
     },
     async listAssets() {
       const result: DocumentReference[] = []

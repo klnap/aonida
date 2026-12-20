@@ -1,3 +1,6 @@
+import { normalizePagination } from '../pagination.js'
+import type { Paginated, PaginationConfig, PaginationInput } from '@aonida/sdk/contracts'
+import type { PublicationScheduleFilters } from './persistence.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { canManagePublication } from '../../auth/field-access.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -38,7 +41,7 @@ export interface PublicationSchedule extends Omit<StoredPublicationSchedule, 'co
 export interface PublicationScheduleAPI {
   create(input: PublicationScheduleInput, actorId: string): Promise<PublicationSchedule>
   get(id: string): Promise<PublicationSchedule | null>
-  list(input?: { readonly limit?: number; readonly before?: string; readonly status?: PublicationScheduleStatus; readonly model?: string; readonly documentId?: string; readonly locale?: string; readonly createdBy?: string }): Promise<readonly PublicationSchedule[]>
+  list(input?: PublicationScheduleFilters & { readonly pagination?: PaginationInput; readonly actorId?: string }): Promise<Paginated<PublicationSchedule, PaginationInput>>
   update(id: string, input: { readonly expectedVersion: number; readonly startsAt?: string; readonly endsAt?: string | null }, actorId: string): Promise<PublicationSchedule>
   cancel(id: string, expectedVersion: number, actorId: string): Promise<PublicationSchedule>
   retry(id: string, expectedVersion: number, actorId: string): Promise<PublicationSchedule>
@@ -48,6 +51,7 @@ type JobInput = { readonly scheduleId: string; readonly phase: 'publish' | 'unpu
 const inputSchema = z.object({ scheduleId: z.string().regex(/^[0-9a-f-]{36}$/i), phase: z.enum(['publish', 'unpublish']), generation: z.number().int().positive() })
 
 export function createPublicationScheduling(options: {
+  readonly contentOptions?: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string }
   readonly api: LocalAPI
   readonly database: DatabaseAdapter | undefined
   readonly accessManagement: AccessManagementAPI
@@ -123,8 +127,8 @@ export function createPublicationScheduling(options: {
     const scopes = record.locales.length ? record.locales : [undefined]
     for (const locale of scopes) for (const action of actions) {
       const result = await options.api.findActivity({ resourceType: 'document', resourceModel: record.model, resourceId: record.documentId,
-        action, from, ...(locale ? { locale } : {}), limit: 100 })
-      if (result.totalDocs > 100 || result.docs.some(item => item.correlationId !== `publication-schedule:${record.id}`)) return true
+        action, from, ...(locale ? { locale } : {}), pagination: { limit: 100 } })
+      if (result.pagination && result.pagination.nav.has.next || result.results.some(item => item.correlationId !== `publication-schedule:${record.id}`)) return true
     }
     return false
   }
@@ -329,9 +333,11 @@ export function createPublicationScheduling(options: {
       return withExecutions(record)
     },
     async get(id) { const result = await store().get(id); return result ? withExecutions(result) : null },
-    async list(input) {
-      const records = await store().list({ limit: input?.limit ?? 50, ...(input?.before ? { before: input.before } : {}), ...(input?.status ? { status: input.status } : {}), ...(input?.model ? { model: input.model } : {}), ...(input?.documentId ? { documentId: input.documentId } : {}), ...(input?.locale ? { locale: input.locale } : {}), ...(input?.createdBy ? { createdBy: input.createdBy } : {}) })
-      return Promise.all(records.map(withExecutions))
+    async list({ pagination, actorId, ...filters } = {}) {
+      const window = { plan: normalizePagination(pagination, options.contentOptions?.pagination, 100),
+        secret: options.contentOptions?.cursorSecret, binding: { operation: 'publication-schedules', actorId, filters } }
+      const page = await store().list({ ...filters, window })
+      return { results: await Promise.all(page.results.map(withExecutions)), pagination: page.pagination }
     },
     async update(id, input, actorId) {
       const record = await store().get(id)

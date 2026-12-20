@@ -44,11 +44,10 @@ export async function writes({
     await time('multi', () => prod(item.id, { title: 'Updated', description: 'Replaced' }))
     assert.equal((await byID('product', item.id)).description, 'Replaced')
     await time('delete', () => call('delete', 'product', { id: item.id }))
-    assert.equal(
-      (await call('find', 'product', { where: { slug: { [a ? 'eq' : 'equals']: item.slug } } }))
-        .totalDocs,
-      0,
-    )
+    const remaining = await call('find', 'product', {
+      where: { slug: { [a ? 'eq' : 'equals']: item.slug } }, ...(a && { pagination: { total: true } }),
+    })
+    assert.equal(a ? remaining.pagination.total.items : remaining.totalDocs, 0)
     const { id } = await time('draft', () =>
       create('article', graph(i), { locale: 'en', ...(!a && { draft: true }) }),
     )
@@ -90,7 +89,7 @@ export async function writes({
         locale: 'en',
         scope: 'locale',
       })
-      const original = revisions.docs.find((r) => r.operation === 'publish')
+      const original = revisions.results.find((r) => r.operation === 'publish')
       assert(original)
       await time('unpublish', () =>
         call('unpublish', 'article', { id, locale: 'en', expectedVersion: published }),

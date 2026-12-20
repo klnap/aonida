@@ -1,5 +1,6 @@
 import type { JsonValue } from 'aonida/models'
 import type { JobRecurrence } from './jobs.js'
+import type { NormalizedPagination } from '../content/pagination.js'
 
 export interface StoredJobExecution {
   readonly id: string
@@ -37,7 +38,7 @@ export interface JobsDatabaseOperations {
   enqueue(input: { id: string; name: string; input: JsonValue; scheduledAt: string; maxAttempts: number; idempotencyKey?: string; actorType?: 'user' | 'system'; actorId?: string }): Promise<StoredJobExecution>
   get(id: string): Promise<StoredJobExecution | null>
   attempts(id: string): Promise<readonly StoredJobAttempt[]>
-  list(input: { limit: number; before?: string; status?: StoredJobExecution['status'] }): Promise<readonly StoredJobExecution[]>
+  list(input: { pagination: NormalizedPagination; cursorSecret?: string; status?: StoredJobExecution['status'] }): Promise<{ readonly rows: readonly StoredJobExecution[]; readonly pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput> }>
   requestCancel(id: string): Promise<boolean>
   retry(id: string): Promise<StoredJobExecution | null>
   claim(input: { activeNames?: readonly string[]; owner: string; limit: number; leaseMs: number }): Promise<readonly (StoredJobExecution & { readonly leaseOwner: string })[]>

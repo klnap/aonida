@@ -120,7 +120,7 @@ function complete(context: CompletionContext, schema: PublicQuerySchema, variabl
       ...(filter ? ['and', 'or', 'not'] : []), ...(filter && (field?.hasMany || field?.type === 'array') ? ['some', 'none', 'every'] : []),
       ...(!filter && field?.hasMany ? ['$where', '$sort', '$limit'] : []), ...(!filter && field?.blocks ? ['$on', ...field.blocks.map(block => block.id)] : []),
       ...(!filter ? field?.media ?? [] : [])]
-  } else if (properties.includes('pagination')) names = ['mode', 'page', 'limit', 'includeTotal', 'after']
+  } else if (properties.includes('pagination')) names = ['mode', 'page', 'limit', 'total', 'after', 'before']
   else names = ['operation', 'model', 'id', 'locale', 'draft', 'select', 'where', 'sort', 'pagination', 'queries', ...(model?.search ? ['search'] : [])]
   if (part.text.startsWith('$') && /:\s*\$[\w]*$/.test(context.state.doc.sliceString(0, context.pos))) {
     names = variableNames(variables).map(name => '$' + name)

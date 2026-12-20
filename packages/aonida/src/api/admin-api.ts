@@ -9,6 +9,8 @@ import {
   canReadEditorialDocument,
 } from 'aonida/internal'
 import type { CommentAccess } from 'aonida/internal'
+import { normalizePagination, pageMetadata } from 'aonida/internal'
+import type { Pagination } from '@aonida/sdk/contracts'
 export { isRoleQueryablePath, projectRoleDocument, secretFieldPermissions } from 'aonida/internal'
 import { parseMediaFilterExpression } from '@aonida/modules/browser'
 import { collectionFilterWhere, filterExpressionLimit, filterGroups, parseFilterExpression, statusFilterWhere } from 'aonida/contracts/dashboard'
@@ -535,6 +537,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           module.permissions?.some(permission => actor.permissions.includes(permission.id))).map(module => module.name),
     } : {}),
       ...(runtime.importExportBackground ? { backgroundContentTransfer: true } : {}),
+      ...(runtime.config.contentAPI?.cursorSecret ? { cursorAvailable: true } : {}),
       mutationsAllowed: options.allowLocalMutations === true,
       ...(options.allowLocalMutations === true && runtime.translation.status().available &&
         authorizeHumanPermissions(actor, ['translation:generate', 'documents:read', 'documents:write']).allowed ? { translationAvailable: true } : {}),
@@ -602,19 +605,25 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try { return context.json({ contractVersion: 1, members: await runtime.accessManagement.roleMembers(context.req.param('id')) }) }
     catch (error) { return handleError(context, error) }
   })
+  function accessWindow(url: string, filters: readonly string[] = ['q']) {
+    const { pathname } = new URL(url)
+    const searchParams = requireSearch(url, ['pagination', ...filters])
+    const pagination = readPaginationParameter(searchParams, runtime.config.pagination, 100)
+    searchParams.delete('pagination')
+    return { plan: normalizePagination(pagination, runtime.config.pagination, 100),
+      secret: runtime.config.contentAPI?.cursorSecret, binding: { pathname, actor: currentActor(), filters: Object.fromEntries(searchParams) } }
+  }
   app.get('/api/admin/management/v1/access/roles/:id/teams', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url)
       const query = context.req.query('q')
-      const result = await runtime.accessManagement.listRoleTeams({ roleId: context.req.param('id'), ...(query ? { query } : {}), page, limit })
-      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessRoleTeamsResponse)
+      const result = await runtime.accessManagement.listRoleTeams({ roleId: context.req.param('id'), ...(query ? { query } : {}), window })
+      return context.json({ contractVersion: 1, ...result } satisfies ManagementAccessRoleTeamsResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/access/users', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url, ['q', 'roleId', 'roleAssignment', 'teamId', 'withoutTeams', 'status'])
       const query = context.req.query('q')
       const roleId = context.req.query('roleId')
       const roleAssignment = context.req.query('roleAssignment')
@@ -627,10 +636,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const result = await runtime.accessManagement.listUsers({
         ...(query ? { query } : {}),
         ...(status ? { status } : {}),
-        ...(roleId ? { roleId } : {}), page, limit,
+        ...(roleId ? { roleId } : {}), window,
         ...(roleAssignment ? { roleAssignment } : {}), ...(teamId ? { teamId } : {}), ...(withoutTeams === 'true' ? { withoutTeams: true } : {}),
       })
-      return context.json({ contractVersion: 1, users: result.users, profileFields: runtime.accessManagement.userFields.map(projectField), total: result.total, page, limit })
+      return context.json({ contractVersion: 1, ...result, profileFields: runtime.accessManagement.userFields.map(projectField) })
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/identity-directory/users', async context => {
@@ -648,11 +657,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
   app.get('/api/admin/management/v1/access/teams', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url)
       const query = context.req.query('q')
-      const result = await runtime.accessManagement.listTeams({ ...(query ? { query } : {}), page, limit })
-      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamListResponse)
+      const result = await runtime.accessManagement.listTeams({ ...(query ? { query } : {}), window })
+      return context.json({ contractVersion: 1, ...result } satisfies ManagementAccessTeamListResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.post('/api/admin/management/v1/access/teams', async context => {
@@ -678,11 +686,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
   app.get('/api/admin/management/v1/access/teams/:id/members', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url)
       const query = context.req.query('q')
-      const result = await runtime.accessManagement.listTeamMembers({ teamId: context.req.param('id'), ...(query ? { query } : {}), page, limit })
-      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamMembersResponse)
+      const result = await runtime.accessManagement.listTeamMembers({ teamId: context.req.param('id'), ...(query ? { query } : {}), window })
+      return context.json({ contractVersion: 1, ...result } satisfies ManagementAccessTeamMembersResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.put('/api/admin/management/v1/access/teams/:id/members', async context => {
@@ -724,11 +731,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
   app.get('/api/admin/management/v1/access/users/:userId/teams', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url)
       const query = context.req.query('q')
-      const result = await runtime.accessManagement.listUserTeams({ userId: context.req.param('userId'), ...(query ? { query } : {}), page, limit })
-      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamListResponse)
+      const result = await runtime.accessManagement.listUserTeams({ userId: context.req.param('userId'), ...(query ? { query } : {}), window })
+      return context.json({ contractVersion: 1, ...result } satisfies ManagementAccessTeamListResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.put('/api/admin/management/v1/access/users/:userId/teams', async context => {
@@ -741,12 +747,11 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
   app.get('/api/admin/management/v1/access/invitations', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url, ['status'])
       const status = context.req.query('status')
       if (status !== undefined && !['pending', 'accepted', 'expired', 'revoked'].includes(status)) throw new OperationError('INVALID_OPERATION', 'Invitation status filter is invalid.')
-      const result = await runtime.accessManagement.listInvitations({ page, limit, ...(status ? { status: status as 'pending' | 'accepted' | 'expired' | 'revoked' } : {}) })
-      return context.json({ contractVersion: 1, ...result, page, limit })
+      const result = await runtime.accessManagement.listInvitations({ window, ...(status ? { status: status as 'pending' | 'accepted' | 'expired' | 'revoked' } : {}) })
+      return context.json({ contractVersion: 1, ...result })
     } catch (error) { return handleError(context, error) }
   })
   app.post('/api/admin/management/v1/access/invitations', async context => {
@@ -1108,14 +1113,11 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
 
   app.get('/api/admin/management/v1/jobs', async context => {
     try {
-      const params = requireSearch(context.req.url, ['limit', 'before', 'status'])
-      const limit = parseInteger(params.get('limit'), 50, 'limit')
-      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be at most 100.')
-      const before = params.get('before') ?? undefined
-      if (before && !Number.isFinite(Date.parse(before))) throw new OperationError('QUERY_VALIDATION_ERROR', 'before must be a valid timestamp.')
+      const params = requireSearch(context.req.url, ['pagination', 'status'])
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100)
       const status = params.get('status') ?? undefined
       if (status && !['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown job status.')
-      return context.json({ contractVersion: 1, jobs: await runtime.jobs.list({ limit, ...(before ? { before } : {}), ...(status ? { status: status as import('aonida/internal').JobStatus } : {}) }) })
+      return context.json({ contractVersion: 1, ...await runtime.jobs.list({ ...(pagination !== undefined ? { pagination } : {}), ...(status ? { status: status as import('aonida/internal').JobStatus } : {}) }) })
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/jobs/:id', async context => {
@@ -1210,14 +1212,13 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.get('/api/admin/management/v1/publication-schedules', async context => {
     try {
       const actorId = humanIssuer()
-      const params = requireSearch(context.req.url, ['limit', 'before', 'status', 'model', 'documentId', 'locale'])
-      const limit = parseInteger(params.get('limit'), 50, 'limit')
-      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be at most 100.')
+      const params = requireSearch(context.req.url, ['pagination', 'status', 'model', 'documentId', 'locale'])
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100) ?? true
       const status = params.get('status') ?? undefined
       if (status && !['modifying', 'scheduled', 'publishing', 'active', 'unpublishing', 'completed', 'failed', 'conflict', 'expired', 'cancelled'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown publication schedule status.')
       const all = await runtime.accessManagement.canUser(actorId, 'publication:schedule-manage-any')
-      const schedules = await runtime.publicationSchedules.list({ limit, ...(params.get('before') ? { before: params.get('before')! } : {}), ...(status ? { status: status as import('aonida/internal').PublicationScheduleStatus } : {}), ...(params.get('model') ? { model: params.get('model')! } : {}), ...(params.get('documentId') ? { documentId: params.get('documentId')! } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(!all ? { createdBy: actorId } : {}) })
-      return context.json({ contractVersion: 1, schedules } satisfies ManagementPublicationSchedulesResponse)
+      const schedules = await runtime.publicationSchedules.list({ pagination, actorId, ...(status ? { status: status as import('aonida/internal').PublicationScheduleStatus } : {}), ...(params.get('model') ? { model: params.get('model')! } : {}), ...(params.get('documentId') ? { documentId: params.get('documentId')! } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(!all ? { createdBy: actorId } : {}) })
+      return context.json({ contractVersion: 1, ...schedules } satisfies ManagementPublicationSchedulesResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/publication-schedules/:id', async context => {
@@ -1280,13 +1281,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.get('/api/admin/management/v1/content-releases', async context => {
     try {
       const actorId = humanIssuer()
-      const params = requireSearch(context.req.url, ['limit', 'before', 'status'])
-      const limit = parseInteger(params.get('limit'), 50, 'limit')
-      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be at most 100.')
+      const params = requireSearch(context.req.url, ['pagination', 'status'])
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100) ?? true
       const status = params.get('status') as import('aonida/internal').ContentReleaseStatus | null
       if (status && !['draft','scheduled','executing','completed','failed','conflict','cancelled','archived'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown content release status.')
-      const releases = await runtime.contentReleases.list({ limit, ...releaseFilter(), ...(params.get('before') ? { before: params.get('before')! } : {}), ...(status ? { status } : {}), createdBy: actorId })
-      return context.json({ contractVersion: 1, releases } satisfies ManagementContentReleasesResponse)
+      const releases = await runtime.contentReleases.list({ pagination, actorId, ...releaseFilter(), ...(status ? { status } : {}), createdBy: actorId })
+      return context.json({ contractVersion: 1, ...releases } satisfies ManagementContentReleasesResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/content-releases/:id', async context => {
@@ -1527,7 +1527,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'private, no-store')
     try {
       if (!runtime.redirects) return errorResponse(context, 404, 'NOT_FOUND', 'The Redirects module is not enabled.')
-      const params = requireSearch(context.req.url, ['scopeKey', 'query', 'statusCode', 'origin', 'enabled', 'sort', 'page', 'limit'])
+      const params = requireSearch(context.req.url, ['scopeKey', 'query', 'statusCode', 'origin', 'enabled', 'sort', 'pagination'])
       const scopeKey = params.get('scopeKey')
       if (scopeKey !== null && !/^[a-z][a-z0-9-]{0,62}$/.test(scopeKey)) throw new OperationError('INVALID_OPERATION', 'scopeKey must be a stable redirect scope key.')
       const scopes = scopeKey ? await runtime.redirects.scopes.list() : undefined
@@ -1541,16 +1541,15 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           enabled !== null && enabled !== 'true' && enabled !== 'false' || sort !== null && !['source-asc', 'source-desc', 'updated-asc', 'updated-desc'].includes(sort)) {
         throw new OperationError('INVALID_OPERATION', 'Invalid redirect filter.')
       }
-      const page = optionalQueryInt(params, 'page') ?? 1
-      const limit = optionalQueryInt(params, 'limit') ?? 20
-      const result = await runtime.redirects.list({ page, limit,
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100) ?? true
+      const result = await runtime.redirects.list({ pagination,
         ...(selectedScope ? { scopeId: selectedScope.id } : {}),
         ...(params.get('query') ? { query: params.get('query')! } : {}),
         ...(status ? { statusCode: Number(status) as 301 | 302 } : {}),
         ...(origin ? { origin: origin as 'manual' | 'automatic' } : {}),
         ...(enabled ? { enabled: enabled === 'true' } : {}), ...(sort ? { sort: sort as 'source-asc' | 'source-desc' | 'updated-asc' | 'updated-desc' } : {}),
-      })
-      return context.json({ contractVersion: 1, ...result, page, limit })
+      }, currentActor()?.id)
+      return context.json({ contractVersion: 1, ...result })
     } catch (error) { return handleError(context, error) }
   })
 
@@ -1760,10 +1759,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
-      const params = requireSearch(context.req.url, ['page', 'limit', 'locale', 'stage', 'fields', 'where', 'sort', 'tags', 'search'])
-      const page = parseInteger(params.get('page'), 1, 'page')
-      const limit = parseInteger(params.get('limit'), 20, 'limit')
-      if (page > 1_000_000 || limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000 and limit must be at most 100.')
+      const params = requireSearch(context.req.url, ['pagination', 'locale', 'stage', 'fields', 'where', 'sort', 'tags', 'search'])
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100)
       const selectedFields = params.has('fields') ? params.get('fields')!.split(',') : undefined
       if (selectedFields && (selectedFields.length === 0 || selectedFields.length > 50 || selectedFields.some(field => !field) || new Set(selectedFields).size !== selectedFields.length)) {
         throw new OperationError('QUERY_VALIDATION_ERROR', 'fields must contain at most 50 unique top-level field names.')
@@ -1796,11 +1793,11 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const result = await runtime.api.find({ model: model.id, ...tagQuery(params), ...(locale ? { locale } : {}), ...(where ? { where } : {}),
         stage, ...(params.has('search') ? { search: params.get('search')! } : {}),
-        ...(sort || !params.has('search') ? { sort: sort ?? ['-updatedAt'] } : {}), page, limit, context: dashboardContext })
+        ...(sort || !params.has('search') ? { sort: sort ?? ['-updatedAt'] } : {}), pagination: pagination ?? true, context: dashboardContext })
       const projectionFields = selectedFields ?? roleReadFields
-      const items: readonly ManagementDocumentListItem[] = roleReadFields ? result.docs.map(document =>
+      const items: readonly ManagementDocumentListItem[] = roleReadFields ? result.results.map(document =>
         projectRoleDocument(model.id, document, compiledModel.fields.filter(field => projectionFields!.includes(field.name)), fieldPermissions!) as ManagementDocumentListItem
-      ) : selectedFields ? result.docs.map(document => {
+      ) : selectedFields ? result.results.map(document => {
         const projection = Object.create(null) as Record<string, JsonValue>
         projection.id = document.id
         projection.createdAt = document.createdAt
@@ -1814,11 +1811,11 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           if (value !== undefined) projection[field] = value
         }
         return projection as ManagementDocumentListItem
-      }) : result.docs
+      }) : result.results
       const withCapabilities = await Promise.all(items.map(async item => ({ ...item,
         recordCapabilities: await recordCapabilities(model.id, item.id, locale, stage),
       })))
-      const response: ManagementDocumentListResponse = { contractVersion: 1, items: withCapabilities, total: result.totalDocs, page, limit }
+      const response: ManagementDocumentListResponse = { contractVersion: 1, results: withCapabilities, pagination: result.pagination }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -2003,12 +2000,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.lifecycle?.revisions) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
-      const params = requireSearch(context.req.url, ['locale', 'page', 'limit'])
+      const params = requireSearch(context.req.url, ['locale', 'pagination'])
       const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
-      const page = parseInteger(params.get('page'), 1, 'page')
-      const limit = parseInteger(params.get('limit'), 20, 'limit')
-      if (page > 1_000_000 || limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000 and limit must be at most 100.')
-      const result = await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true, context: dashboardContext })
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100) ?? true
+      const result = await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), pagination, includeSummaries: true, context: dashboardContext })
       return context.json({ contractVersion: 1, result })
     } catch (error) { return handleError(context, error) }
   })
@@ -2043,18 +2038,17 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.get('/api/admin/management/v1/trash', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const params = requireSearch(context.req.url, ['model', 'q', 'page'])
+      const params = requireSearch(context.req.url, ['model', 'q', 'pagination'])
       const model = params.get('model')
       if (model) requireModel(models, model)
       const query = params.get('q')
       if (query && query.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'q must be at most 120 characters.')
-      const page = parseInteger(params.get('page'), 1, 'page')
-      if (page > 1_000_000) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000.')
-      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page, context: dashboardContext })
-      const entries = await Promise.all(result.entries.map(async entry => ({ ...entry,
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 25) ?? true
+      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), pagination, context: dashboardContext })
+      const entries = await Promise.all(result.results.map(async entry => ({ ...entry,
         recordCapabilities: await recordCapabilities(entry.model, entry.id, undefined, 'draft', true),
       })))
-      const response: ManagementTrashResponse = { contractVersion: 1, ...result, entries, page }
+      const response: ManagementTrashResponse = { contractVersion: 1, ...result, results: entries }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -2544,7 +2538,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'private, no-store')
     if (!canSearchDashboard()) return errorResponse(context, 403, 'SEARCH_DISABLED', 'Dashboard search is unavailable for this server.')
     try {
-      const params = requireSearch(context.req.url, ['q', 'locale', 'stage', 'workspace', 'scope', 'model'])
+      const params = requireSearch(context.req.url, ['q', 'locale', 'stage', 'workspace', 'scope', 'model', 'pagination'])
       const stage = params.get('stage')
       if (stage !== 'draft' && stage !== 'published') throw new OperationError('QUERY_VALIDATION_ERROR', 'stage must be draft or published.')
       const locale = params.get('locale') ?? undefined
@@ -2552,6 +2546,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (scope !== 'all' && scope !== 'media') throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid search scope.')
       const selected = params.get('model')?.split(',')
       const result = await runtime.authorizedSearch({
+        pagination: readPaginationParameter(params, runtime.config.pagination, 50) ?? (runtime.config.contentAPI?.cursorSecret ? { mode: 'cursor' } : true),
         query: params.get('q') ?? '', stage, ...(selected ? { model: selected } : {}),
         ...(locale !== undefined ? { locale } : {}),
         signal: context.req.raw.signal,
@@ -2559,7 +2554,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const actor = currentActor()
       const term = params.get('q')?.trim()
       const tags = !selected && scope === 'all' && term && /[\p{L}\p{N}]/u.test(term) && actor?.type === 'user' && (actor.superAdmin || actor.permissions.includes('tags:read'))
-        ? (await runtime.tags({ action: 'list', search: term, limit: 5 }, actor, 'studio')).tags.map(({ id, name }) => ({ id, name })) : undefined
+        ? (await runtime.tags({ action: 'list', search: term, pagination: { limit: Math.min(5, runtime.config.pagination?.maxLimit ?? 5) } }, actor, 'studio')).results.map(({ id, name }) => ({ id, name })) : undefined
       return context.json({ ...result, ...(tags?.length ? { tags } : {}), results: result.results.map(hit => ({
         kind: hit.kind, model: hit.model, id: hit.id, title: hit.title, collection: models.get(hit.model)!.label,
         singleton: hit.kind === 'singleton', stage, ...(hit.locale ? { locale: hit.locale } : {}),
@@ -2616,7 +2611,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           }
           const locale = model.localization === 'none' ? undefined : await resolveLocale(model, requestedForReference, runtime)
           const document = allLocales && model.localization !== 'none'
-            ? (await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), allLocales: true, stage, where: { id: { eq: ref.id } }, page: 1, limit: 1, context: dashboardContext })).docs[0] ?? null
+            ? (await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), allLocales: true, stage, where: { id: { eq: ref.id } }, pagination: { limit: 1 }, context: dashboardContext })).results[0] ?? null
             : model.singleton
               ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
               : await runtime.api.findById({ model: model.id, id: ref.id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
@@ -2981,21 +2976,22 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.get('/api/admin/content-health', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const params = requireSearch(context.req.url, ['model', 'locale', 'workspace', 'stage', 'page', 'q', 'severity'])
+      const params = requireSearch(context.req.url, ['model', 'locale', 'workspace', 'stage', 'pagination', 'q', 'severity'])
       const model = requireModel(models, params.get('model') ?? '')
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const allLocales = workspaceRequested(params.get('workspace') ?? undefined)
       const locale = model.localization === 'none' ? undefined : await resolveLocale(model, params.get('locale') ?? undefined, runtime)
-      const page = parseInteger(params.get('page'), 1, 'page')
-      if (page > 1000) throw new OperationError('QUERY_VALIDATION_ERROR', 'Health page must be at most 1000.')
+      const requestedPagination = readPaginationParameter(params, runtime.config.pagination, 10)
+      const plan = normalizePagination(requestedPagination ?? { mode: 'page', limit: 10, total: true }, runtime.config.pagination, 10)
+      if (plan.mode !== 'page' || !plan.total || plan.page > 1000) throw new OperationError('INVALID_PAGINATION', 'Health listings require numbered pagination with exact totals and a page no greater than 1000.')
       const search = params.get('q')?.trim() ?? ''
       if (search.length > 200 || search && !model.titleField) throw new OperationError('QUERY_VALIDATION_ERROR', 'Search requires a configured title field and at most 200 characters.')
       const severity = params.get('severity')
       if (severity !== null && severity !== 'blocking' && severity !== 'warning') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown issue severity.')
-      const result = await runtime.api.find({ model: model.id, stage, page, limit: 10, ...(locale ? { locale } : {}), ...(allLocales ? { allLocales } : {}),
+      const result = await runtime.api.find({ model: model.id, stage, pagination: { mode: 'page', page: plan.page, limit: plan.limit, total: true }, ...(locale ? { locale } : {}), ...(allLocales ? { allLocales } : {}),
         ...(search && model.titleField ? { where: { [model.titleField]: { contains: search } } } : {}), context: dashboardContext })
       const rows: { id: string; title: string; issues: readonly IntegrityIssue[]; unavailable?: true }[] = []
-      for (const document of result.docs) {
+      for (const document of result.results) {
         const title = model.titleField && typeof document[model.titleField] === 'string' ? String(document[model.titleField]) : document.id
         const base = { id: document.id, title }
         try {
@@ -3006,24 +3002,25 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           rows.push({ ...base, issues: [], unavailable: true })
         }
       }
-      return context.json({ rows, evaluated: result.docs.length, totalDocs: result.totalDocs, totalPages: result.totalPages })
+      return context.json({ results: rows, pagination: result.pagination, evaluated: result.results.length })
     } catch (error) { return handleError(context, error) }
   })
 
   app.get('/api/admin/trash', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const params = requireSearch(context.req.url, ['model', 'page', 'q', 'stage'])
+      const params = requireSearch(context.req.url, ['model', 'pagination', 'q', 'stage'])
       if (params.get('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Trash requires the working perspective.')
       const model = params.get('model')
       if (model) requireModel(models, model)
       const query = params.get('q')
       if (query && query.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'Search must be at most 120 characters.')
-      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page: parseInteger(params.get('page'), 1, 'page'), context: dashboardContext })
-      const entries = await Promise.all(result.entries.map(async entry => ({ ...entry,
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100)
+      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), ...(pagination !== undefined ? { pagination } : {}), context: dashboardContext })
+      const results = await Promise.all(result.results.map(async entry => ({ ...entry,
         recordCapabilities: await recordCapabilities(entry.model, entry.id, undefined, 'draft', true),
       })))
-      return context.json({ ...result, entries })
+      return context.json({ ...result, results })
     } catch (error) { return handleError(context, error) }
   })
 
@@ -3148,16 +3145,16 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.upload) return errorResponse(context, 400, 'UPLOAD_DISABLED', 'This model does not accept uploads.')
-      const query = new URL(context.req.url).searchParams
-      const page = Number(query.get('page') ?? '1')
+      const query = requireSearch(context.req.url, ['q', 'kind', 'pagination'])
+      const pagination = readPaginationParameter(query, runtime.config.pagination, 12) ?? true
       const q = (query.get('q') ?? '').trim()
       const kind = query.get('kind')
-      if (!Number.isSafeInteger(page) || page < 1 || page > 10000 || q.length > 200 ||
+      if (q.length > 200 ||
         (kind !== null && kind !== 'image' && kind !== 'video')) {
         return errorResponse(context, 400, 'INVALID_QUERY', 'Invalid asset search.')
       }
-      const result = await runtime.media.listVisual({ model: model.id, page, search: q, ...(kind ? { kind } : {}), context: dashboardContext })
-      return context.json({ ...result, docs: result.docs.map(item => ({ ...item, metadata: dashboardMediaMetadata(item.metadata) })) })
+      const result = await runtime.media.listVisual({ model: model.id, pagination, search: q, ...(kind ? { kind } : {}), context: dashboardContext })
+      return context.json({ ...result, results: result.results.map(item => ({ ...item, metadata: dashboardMediaMetadata(item.metadata) })) })
     } catch (error) { return handleError(context, error) }
   })
 
@@ -3406,28 +3403,28 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
 
   app.get('/api/admin/models/:model/hierarchy/:id/related', async context => {
     try {
+      const params = requireSearch(context.req.url, ['relation', 'scope', 'pagination', 'locale', 'stage'])
       const model = requireHierarchyModel(models, context.req.param('model'))
       const id = readHierarchyId(context.req.param('id'), 'id')
-      const relation = model.inverseRelations?.find(item => item.name === context.req.query('relation'))
+      const relation = model.inverseRelations?.find(item => item.name === params.get('relation'))
       if (!relation) throw new OperationError('OPERATION_NOT_FOUND', 'The inverse relation does not exist.')
       const source = requireModel(models, relation.model)
-      const scope = context.req.query('scope') ?? 'direct'
+      const scope = params.get('scope') ?? 'direct'
       if (scope !== 'direct' && scope !== 'subtree') throw new OperationError('QUERY_VALIDATION_ERROR', 'scope must be direct or subtree.')
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
-      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be no greater than 100.')
-      const requested = context.req.query('locale')
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100)
+      const requested = params.get('locale') ?? undefined
       const locale = await hierarchyLocale(runtime, model, requested)
       const sourceLocale = source.localization === 'none' ? undefined : await resolveLocale(source, requested === 'all' ? undefined : requested, runtime)
-      const stage = resolveStage(model, context.req.query('stage'))
+      const stage = resolveStage(model, params.get('stage') ?? undefined)
       const ids = await runtime.hierarchy.relatedIds({
         model: model.id, id, ...(locale ? { locale } : {}), stage, scope, sourceModel: source.id, field: relation.field,
         ...(sourceLocale ? { sourceLocale } : {}),
       })
-      if (ids.length === 0) return context.json({ docs: [], totalDocs: 0, page, limit, totalPages: 0, translations: {} })
+      if (!ids.length) return context.json({ results: [], translations: {},
+        pagination: pageMetadata(normalizePagination(pagination, runtime.config.pagination, 100), 0, { total: 0, prev: false, next: false }) })
       const result = await runtime.api.find({
         model: source.id, ...(sourceLocale ? { locale: sourceLocale } : {}), stage: source.publishing ? stage : 'draft',
-        where: { id: { in: ids } }, sort: ['-updatedAt'], page, limit, context: dashboardContext,
+        where: { id: { in: ids } }, sort: ['-updatedAt'], ...(pagination !== undefined ? { pagination } : {}), context: dashboardContext,
       })
       return context.json({ ...result, translations: {} })
     } catch (error) { return handleError(context, error) }
@@ -3437,7 +3434,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
-      const query = getStrictQuery(context.req.url, model)
+      const query = getStrictQuery(context.req.url, model, runtime.config.pagination)
       const locale = model.localization !== 'none' ? await resolveLocale(model, query.locale, runtime) : undefined
       const stage = resolveStage(model, query.stage)
       const reader = partialReader(model.id)
@@ -3480,20 +3477,21 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         ...(whereParts.length === 1 ? { where: whereParts[0] } : whereParts.length > 1 ? { where: { and: whereParts } } : {}),
         ...(searchTerm ? { search: searchTerm } : {}),
         ...(query.sort || !searchTerm ? { sort: [query.sort ?? '-updatedAt'] } : {}),
-        page: query.page,
-        limit: query.limit,
+        pagination: query.pagination ?? (query.relationship
+          ? runtime.content.cursorAvailable ? { mode: 'cursor' } : { mode: 'page', total: true }
+          : true),
         context: dashboardContext,
       })
       if (query.selection) {
-        const docs = result.docs.map(({ id, createdAt, updatedAt }) => ({ id, createdAt, updatedAt }))
-        return context.json({ ...result, docs, translations: {} })
+        const results = result.results.map(({ id, createdAt, updatedAt }) => ({ id, createdAt, updatedAt }))
+        return context.json({ ...result, results, translations: {} })
       }
       if (query.relationship) {
-        const docs = (reader ? result.docs.map(reader.project) : result.docs).map(({ id, createdAt, updatedAt, title, name, label }) => ({ id, createdAt, updatedAt, title, name, label }))
-        return context.json({ ...result, docs, translations: {} })
+        const results = (reader ? result.results.map(reader.project) : result.results).map(({ id, createdAt, updatedAt, title, name, label }) => ({ id, createdAt, updatedAt, title, name, label }))
+        return context.json({ ...result, results, translations: {} })
       }
-      if (reader) return context.json({ ...result, docs: result.docs.map(reader.project), translations: {} })
-      const ids = result.docs.map(document => document.id)
+      if (reader) return context.json({ ...result, results: result.results.map(reader.project), translations: {} })
+      const ids = result.results.map(document => document.id)
       const [counts, lifecycle] = await Promise.all([
         model.localization === 'none' ? [] : runtime.api.getTranslationCounts({ model: model.id, ids, stage, context: dashboardContext }),
         stage === 'draft' && model.publishing ? runtime.api.getLifecycleMetadata({ model: model.id, ids, ...(locale ? { locale } : {}), context: dashboardContext }) : [],
@@ -3527,14 +3525,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
       const model = requireModel(models, context.req.param('model'))
       const params = new URL(context.req.url).searchParams
-      for (const key of params.keys()) if (!['locale', 'shared', 'action', 'field', 'fieldIdentity', 'from', 'to', 'page', 'limit'].includes(key)) return errorResponse(context, 400, 'INVALID_QUERY', `Unknown activity query parameter "${key}".`)
+      for (const key of params.keys()) if (!['locale', 'shared', 'action', 'field', 'fieldIdentity', 'from', 'to', 'pagination'].includes(key)) return errorResponse(context, 400, 'INVALID_QUERY', `Unknown activity query parameter "${key}".`)
       const requestedLocale = optionalString(params.get('locale') ?? undefined, 'locale')
       const sharedValue = params.get('shared')
       const locale = !requestedLocale && sharedValue === 'true' ? undefined : await resolveLocale(model, requestedLocale, runtime)
       if (sharedValue !== null && sharedValue !== 'true' && sharedValue !== 'false') return errorResponse(context, 400, 'INVALID_QUERY', 'shared must be true or false.')
-      const page = parseInteger(params.get('page'), 1, 'page')
-      const limit = parseInteger(params.get('limit'), 20, 'limit')
-      if (limit > 100) return errorResponse(context, 400, 'INVALID_QUERY', 'limit cannot exceed 100.')
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100) ?? true
       const rawIdentity = params.get('fieldIdentity')
       let fieldIdentity: string[] | undefined
       if (rawIdentity !== null) {
@@ -3544,7 +3540,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           fieldIdentity = decoded
         } catch { return errorResponse(context, 400, 'INVALID_QUERY', 'fieldIdentity must be an array of stable path segments.') }
       }
-      const result = await runtime.api.findActivity({ resourceType: 'document', resourceModel: model.id, resourceId: context.req.param('id'), ...(locale ? { locale } : {}), ...(sharedValue !== null ? { shared: sharedValue === 'true' } : {}), ...(params.has('action') ? { action: params.get('action')! } : {}), ...(fieldIdentity ? { fieldIdentity } : {}), ...(params.has('field') ? { changedField: params.get('field')! } : {}), ...(params.has('from') ? { from: params.get('from')! } : {}), ...(params.has('to') ? { to: params.get('to')! } : {}), page, limit, context: dashboardContext })
+      const result = await runtime.api.findActivity({ resourceType: 'document', resourceModel: model.id, resourceId: context.req.param('id'), ...(locale ? { locale } : {}), ...(sharedValue !== null ? { shared: sharedValue === 'true' } : {}), ...(params.has('action') ? { action: params.get('action')! } : {}), ...(fieldIdentity ? { fieldIdentity } : {}), ...(params.has('field') ? { changedField: params.get('field')! } : {}), ...(params.has('from') ? { from: params.get('from')! } : {}), ...(params.has('to') ? { to: params.get('to')! } : {}), pagination, context: dashboardContext })
       return context.json(result)
     } catch (error) { return handleError(context, error) }
   })
@@ -3760,11 +3756,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
       const model = requireModel(models, context.req.param('model'))
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
-      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be no greater than 100.')
+      const pagination = readPaginationParameter(requireSearch(context.req.url, ['locale', 'pagination', 'stage']), runtime.config.pagination, 100) ?? true
       const locale = await resolveLocale(model, context.req.query('locale'), runtime)
-      return context.json(await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true, context: dashboardContext }))
+      return context.json(await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), pagination, includeSummaries: true, context: dashboardContext }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -4136,11 +4130,11 @@ function projectField(field: CompiledField): DashboardField {
   }
 }
 
-function getStrictQuery(url: string, model: DashboardModel): { page: number; limit: number; locale?: string; stage?: 'draft' | 'published'; allLocales?: boolean; relationship: boolean; selection: boolean; translation?: TranslationFilter; publication?: 'draft' | 'published' | 'modified'; q: string; sort?: string; filters: Record<string, string>; filterExpression?: FilterExpression } {
+function getStrictQuery(url: string, model: DashboardModel, config?: import('@aonida/sdk/contracts').PaginationConfig): { pagination?: Pagination; locale?: string; stage?: 'draft' | 'published'; allLocales?: boolean; relationship: boolean; selection: boolean; translation?: TranslationFilter; publication?: 'draft' | 'published' | 'modified'; q: string; sort?: string; filters: Record<string, string>; filterExpression?: FilterExpression } {
   const params = new URL(url).searchParams
   for (const key of params.keys()) if (params.getAll(key).length > 1) throw new OperationError('QUERY_VALIDATION_ERROR', `Query parameter "${key}" must not be repeated.`)
   const filters: Record<string, string> = {}
-  const allowed = new Set(['page', 'limit', 'locale', 'stage', 'q', 'sort', 'workspace', 'translation', 'publication', 'view', 'filterExpression', 'tags'])
+  const allowed = new Set(['pagination', 'locale', 'stage', 'q', 'sort', 'workspace', 'translation', 'publication', 'view', 'filterExpression', 'tags'])
   for (const [key, value] of params) {
     if (key.startsWith('filter.')) {
       const name = key.slice('filter.'.length)
@@ -4150,10 +4144,7 @@ function getStrictQuery(url: string, model: DashboardModel): { page: number; lim
     }
     if (!allowed.has(key)) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown query parameter "${key}".`)
   }
-  const page = parseInteger(params.get('page'), 1, 'page')
-  const limit = parseInteger(params.get('limit'), 20, 'limit')
-  if (page > 1_000_000) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be no greater than 1000000.')
-  if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be no greater than 100.')
+  const pagination = readPaginationParameter(params, config, 100)
   const search = params.get('q') ?? ''
   if (search.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'q must be no longer than 120 characters.')
   const stage = params.get('stage')
@@ -4171,7 +4162,7 @@ function getStrictQuery(url: string, model: DashboardModel): { page: number; lim
   const filterExpression = readFilterExpression(params.get('filterExpression'), parseFilterExpression)
   const view = params.get('view')
   if (view !== null && view !== 'relationship' && view !== 'selection') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown document list view.')
-  return { page, limit, ...(filterExpression ? { filterExpression } : {}), ...(publication ? { publication } : {}), relationship: view === 'relationship', selection: view === 'selection', ...(allLocales ? { allLocales } : {}), ...(translation ? { translation } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(stage ? { stage } : {}), q: search, ...(params.get('sort') ? { sort: params.get('sort')! } : {}), filters }
+  return { ...(pagination !== undefined ? { pagination } : {}), ...(filterExpression ? { filterExpression } : {}), ...(publication ? { publication } : {}), relationship: view === 'relationship', selection: view === 'selection', ...(allLocales ? { allLocales } : {}), ...(translation ? { translation } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(stage ? { stage } : {}), q: search, ...(params.get('sort') ? { sort: params.get('sort')! } : {}), filters }
 }
 
 function workspaceRequested(value: string | undefined): boolean {
@@ -4632,6 +4623,17 @@ function requireSearch(url: string, allowed: readonly string[]): URLSearchParams
   }
   return params
 }
+function readPaginationParameter(params: URLSearchParams, config: import('@aonida/sdk/contracts').PaginationConfig | undefined, maxLimit: number): Pagination | undefined {
+  const raw = params.get('pagination')
+  if (raw === null) return undefined
+  if (raw.length > 4096) throw new OperationError('INVALID_PAGINATION', 'Invalid pagination options or limit.')
+  let value: unknown
+  try { value = raw === 'true' ? true : raw === 'false' ? false : JSON.parse(raw) }
+  catch { throw new OperationError('INVALID_PAGINATION', 'Invalid pagination options or limit.') }
+  const plan = normalizePagination(value, config, maxLimit)
+  if (plan.page > 1_000_000) throw new OperationError('INVALID_PAGINATION', 'Page must not exceed 1000000.')
+  return value as Pagination
+}
 function optionalQueryInt(params: URLSearchParams, key: string): number | undefined {
   const value = params.get(key)
   if (value === null) return undefined
@@ -4667,7 +4669,7 @@ function tagQuery(params: URLSearchParams): { tags?: import('../contracts/dashbo
 }
 
 function mediaCatalogQuery(url: string): MediaCatalogQuery {
-  const params = requireSearch(url, ['model', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'minBytes', 'maxBytes', 'filterExpression', 'tags'])
+  const params = requireSearch(url, ['model', 'kinds', 'search', 'sort', 'pagination', 'from', 'to', 'minBytes', 'maxBytes', 'filterExpression', 'tags'])
   const models = params.get('model')?.split(',')
   if (models && (models.length > 100 || models.some(model => !model || model.length > 100))) {
     throw new OperationError('INVALID_OPERATION', 'Invalid media collections.', { errorReason: 'mediaCollectionUnavailable' })
@@ -4675,7 +4677,8 @@ function mediaCatalogQuery(url: string): MediaCatalogQuery {
   const kinds = mediaKindList(params.get('kinds'))
   const sort = params.get('sort') as MediaSort | null
   if (sort !== null && !mediaSorts.includes(sort)) throw new OperationError('INVALID_OPERATION', 'Invalid media sort.', { errorReason: 'mediaSearchInvalid' })
-  const numbers = Object.fromEntries(['page', 'limit', 'minBytes', 'maxBytes'].flatMap(key => {
+  const pagination = readPaginationParameter(params, undefined, 100)
+  const numbers = Object.fromEntries(['minBytes', 'maxBytes'].flatMap(key => {
     const value = optionalQueryInt(params, key)
     return value !== undefined ? [[key, value]] : []
   }))
@@ -4684,7 +4687,7 @@ function mediaCatalogQuery(url: string): MediaCatalogQuery {
     return value !== null ? [[key, value]] : []
   }))
   const filterExpression = readFilterExpression(params.get('filterExpression'), parseMediaFilterExpression)
-  return { ...numbers, ...strings, ...tagQuery(params), ...(filterExpression?.length ? { filterExpression } : {}), ...(models ? { model: models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
+  return { ...numbers, ...strings, ...tagQuery(params), ...(pagination !== undefined ? { pagination } : {}), ...(filterExpression?.length ? { filterExpression } : {}), ...(models ? { model: models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
 }
 
 function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('aonida/internal').MediaAPI['stat']>>>) {

@@ -30,7 +30,7 @@ test('operators can retry a failed job but cannot supply input to private schedu
       const item = await jobs.enqueue(job.name, { label: 'Weekly' })
       await jobs.processBatch()
       expect(await client.getJob(item.id)).toMatchObject({ status: 'failed', retryAvailable: true })
-      expect(await client.listJobs({ status: 'failed' })).toMatchObject([{ id: item.id }])
+      expect((await client.listJobs({ status: 'failed' })).results).toMatchObject([{ id: item.id }])
       expect((await client.retryJob(item.id)).changed).toBe(true)
       await jobs.processBatch()
       expect(await client.getJob(item.id)).toMatchObject({
@@ -187,7 +187,7 @@ test(
       expect(await client.getPublicationSchedule(schedule.id)).toMatchObject({
         startsAt: change.startsAt,
       })
-      expect(await client.listPublicationSchedules({ model, documentId: id })).toMatchObject([
+      expect((await client.listPublicationSchedules({ model, documentId: id })).results).toMatchObject([
         { id: schedule.id },
       ])
       expect((await client.cancelPublicationSchedule(schedule.id, updated.version)).status).toBe(
@@ -235,7 +235,7 @@ test(
       const scheduled = await client.scheduleContentRelease(draft.id, updated.version, at, 'UTC')
       expect(scheduled.status).toBe('scheduled')
       expect(await read()).toBeNull()
-      expect(await client.listContentReleases({ status: 'scheduled' })).toMatchObject([
+      expect((await client.listContentReleases({ status: 'scheduled' })).results).toMatchObject([
         { id: draft.id },
       ])
       const later = new Date(Date.now() + 172800000).toISOString()

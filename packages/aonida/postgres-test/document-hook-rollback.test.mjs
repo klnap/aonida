@@ -34,7 +34,7 @@ test('hook replacements compose before validation and rejected updates preserve 
       const update = (name, metadata) =>
         api.update({ ...key, data: { name }, expectedVersion: live.version, metadata })
       const revisions = async () =>
-        (await api.findRevisions(key)).docs.map((r) => r.id)
+        (await api.findRevisions(key)).results.map((r) => r.id)
       const original = await revisions()
       await expect(update('Invalid', { invalid: true })).rejects.toMatchObject({
         code: 'INVALID_OPERATION',
@@ -78,9 +78,9 @@ test('a failed after-delete hook rolls back trash, version and both transaction-
       const key = { model, id: item.id }
       const remove = (reject) =>
         api.delete({ ...key, expectedVersion: item.version, metadata: { reject } })
-      const trash = async () => (await api.listTrash({ model, query: item.id })).entries
+      const trash = async () => (await api.listTrash({ pagination: { total: true }, model, query: item.id })).results
       await expect(remove(true)).rejects.toThrow('Removal rejected')
-      expect(await jobs.list()).toEqual([])
+      expect((await jobs.list()).results).toEqual([])
       expect(await trash()).toEqual([])
       expect(await api.findById({ ...key, locale: 'en' })).toMatchObject({
         ...initial,

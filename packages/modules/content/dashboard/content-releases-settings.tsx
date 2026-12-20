@@ -24,7 +24,11 @@ export function ContentReleasesSettings() {
   const client = useDashboardClient()
   const queryClient = useQueryClient()
   const bootstrap = useBootstrap()
-  const releases = useQuery({ queryKey: releaseKey, queryFn: ({ signal }) => client.listContentReleases({ limit: 50 }, signal), refetchInterval: 5000 })
+  const [page, setPage] = useState(1)
+  const releases = useQuery({ queryKey: [...releaseKey, 'page', page],
+    queryFn: ({ signal }) => client.listContentReleases({ pagination: { page, limit: 50 } }, signal) })
+  const info = releases.data?.pagination
+
   const models = (bootstrap.data?.models ?? []).filter(model => model.publishing && !model.upload && (dashboardActions(model).publish || dashboardActions(model).unpublish))
   const initialOperation = (id?: string): Selection['operation'] => models.some(model => model.id === id && dashboardActions(model).publish) ? 'publish' : 'unpublish'
   const available = (release: DashboardContentRelease) => release.entries.every(entry => models.some(model =>
@@ -64,11 +68,11 @@ export function ContentReleasesSettings() {
   }), [selections, models, selectedLocales, bootstrap.data?.locales])
   const revisionQueries = useQueries({ queries: revisionScopes.map(scope => ({
     queryKey: ['dashboard', 'document-revisions', scope.model, scope.documentId, scope.locale ?? null],
-    queryFn: ({ signal }: { signal: AbortSignal }) => client.getRevisions(scope.model, scope.documentId, scope.locale, 1, signal),
+    queryFn: ({ signal }: { signal: AbortSignal }) => client.getRevisions(scope.model, scope.documentId, scope.locale, { page: 1 }, signal),
     enabled: Boolean(scope.model && scope.documentId), staleTime: 15_000,
   })) })
   const releaseTable = useDataTable({
-    data: [...(releases.data ?? [])], getRowId: release => release.id,
+    data: [...(releases.data?.results ?? [])], getRowId: release => release.id,
     columns: [
       releaseColumn.accessor('name', { header: t('settings.contentReleases.name'), cell: ({ row }) => <Button type="button" size="sm" variant="ghost" className="h-auto max-w-full justify-start whitespace-normal text-start" onClick={() => { setSelected(row.original); if (row.original.timeZone) setTimeZone(row.original.timeZone); setIssues([]) }}>{row.original.name}</Button> }),
       releaseColumn.accessor('status', { header: t('settings.contentReleases.status'), cell: ({ row }) => <StatusBadge>{t(`settings.contentReleases.statuses.${row.original.status}`)}</StatusBadge> }),
@@ -181,7 +185,7 @@ export function ContentReleasesSettings() {
               const result = scopeIndex < 0 ? undefined : revisionQueries[scopeIndex]?.data
               const key = revisionKey(model.id, documentId, locale)
               const currentRevision = revisionSelections.get(key) ?? reviewedEntries.get(entryKey(model.id, documentId))?.revisionIds?.[locale ? reviewedEntries.get(entryKey(model.id, documentId))?.locales.indexOf(locale) ?? -1 : 0] ?? ''
-              return <label key={key} className="grid gap-1 text-sm sm:col-span-3">{t('settings.contentReleases.revisionFor', { documentId, locale: locale ?? t('settings.contentReleases.document') })}<Select value={currentRevision || '__working__'} onValueChange={value => setRevisionSelections(current => { const next = new Map(current); if (!value || value === '__working__') next.delete(key); else next.set(key, value); return next })}><Select.Trigger><Select.Value /></Select.Trigger><Select.Content><Select.Item value="__working__">{t('settings.contentReleases.workingVersion')}</Select.Item>{(result?.docs ?? []).filter(revision => revision.operation !== 'delete' && revision.locale === locale).map(revision => <Select.Item key={revision.id} value={revision.id}>{t('settings.contentReleases.revisionOption', { version: revision.version, date: new Date(revision.createdAt).toLocaleString() })}</Select.Item>)}</Select.Content></Select></label>
+              return <label key={key} className="grid gap-1 text-sm sm:col-span-3">{t('settings.contentReleases.revisionFor', { documentId, locale: locale ?? t('settings.contentReleases.document') })}<Select value={currentRevision || '__working__'} onValueChange={value => setRevisionSelections(current => { const next = new Map(current); if (!value || value === '__working__') next.delete(key); else next.set(key, value); return next })}><Select.Trigger><Select.Value /></Select.Trigger><Select.Content><Select.Item value="__working__">{t('settings.contentReleases.workingVersion')}</Select.Item>{(result?.results ?? []).filter(revision => revision.operation !== 'delete' && revision.locale === locale).map(revision => <Select.Item key={revision.id} value={revision.id}>{t('settings.contentReleases.revisionOption', { version: revision.version, date: new Date(revision.createdAt).toLocaleString() })}</Select.Item>)}</Select.Content></Select></label>
             }))}
             <label className="grid gap-1 text-sm">{t('settings.contentReleases.operation')}<Select value={selection.operation} onValueChange={value => setSelections(current => current.map((item, row) => row === index ? { ...item, operation: (value ?? 'publish') as 'publish' | 'unpublish' } : item))}><Select.Trigger><Select.Value /></Select.Trigger><Select.Content>{model && dashboardActions(model).publish && <Select.Item value="publish">{t('settings.contentReleases.publish')}</Select.Item>}{model && dashboardActions(model).unpublish && <Select.Item value="unpublish">{t('settings.contentReleases.unpublish')}</Select.Item>}</Select.Content></Select></label>
             <Button className="sm:col-span-3 sm:justify-self-start" type="button" variant="ghost" onClick={() => setSelections(current => current.filter((_, row) => row !== index))} disabled={selections.length === 1}>{t('settings.contentReleases.removeSelection')}</Button>
@@ -196,6 +200,10 @@ export function ContentReleasesSettings() {
     </Section.Body></Section>
     <Section><Section.Header><h2 className="font-medium text-ui-fg-base">{t('settings.contentReleases.workspace')}</h2></Section.Header><Section.Body>
       {releases.isLoading ? <p role="status">{t('common.status.loading')}</p> : releases.isError ? <p role="alert">{releases.error.message}</p> : <DataTable instance={releaseTable} className="min-w-0"><DataTable.Table emptyState={{ empty: { heading: t('settings.contentReleases.empty') }, filtered: { heading: t('settings.contentReleases.empty') } }} /></DataTable>}
+      {info && info.mode === 'page' && (info.nav.has.prev || info.nav.has.next) && <div className="flex gap-2">
+        <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.prev} onClick={() => setPage(page - 1)}>{t('common.actions.previous')}</Button>
+        <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.next} onClick={() => setPage(page + 1)}>{t('common.actions.next')}</Button>
+      </div>}
     </Section.Body></Section>
     <Drawer.Root open={!!selected} onOpenChange={open => { if (!open) setSelected(undefined) }}><Drawer.Content><Drawer.Header><div><Drawer.Title>{selected?.name ?? t('settings.contentReleases.details')}</Drawer.Title><Drawer.Description>{selected?.id}</Drawer.Description></div></Drawer.Header><Drawer.Body>
       {selected && <div className="grid gap-5"><dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.status')}</dt><dd>{t(`settings.contentReleases.statuses.${selected.status}`)}</dd></div><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.items')}</dt><dd>{selected.entries.length}</dd></div>{selected.scheduledAt && <div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.scheduledAt')}</dt><dd>{new Date(selected.scheduledAt).toLocaleString()} ({selected.timeZone})</dd></div>}</dl>

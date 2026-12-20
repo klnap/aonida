@@ -1,3 +1,6 @@
+import { normalizePagination } from '../pagination.js'
+import type { Paginated, PaginationConfig, PaginationInput } from '@aonida/sdk/contracts'
+import type { ContentReleaseFilters } from './persistence.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { canManagePublication } from '../../auth/field-access.js'
 import { randomUUID } from 'node:crypto'
@@ -25,7 +28,7 @@ export interface ContentRelease extends StoredContentRelease { readonly executio
 export interface ContentReleaseAPI {
   create(input: ContentReleaseInput, actorId: string): Promise<ContentRelease>
   get(id: string): Promise<ContentRelease | null>
-  list(input?: Partial<Parameters<ContentReleaseDatabaseOperations['list']>[0]>): Promise<readonly ContentRelease[]>
+  list(input?: ContentReleaseFilters & { readonly pagination?: PaginationInput; readonly actorId?: string }): Promise<Paginated<ContentRelease, PaginationInput>>
   update(id: string, input: ContentReleaseInput & { readonly expectedVersion: number }, actorId: string): Promise<ContentRelease>
   review(id: string, expectedVersion: number, actorId: string): Promise<{ readonly release: ContentRelease; readonly issues: readonly string[]; readonly ready: boolean }>
   publish(id: string, expectedVersion: number, actorId: string): Promise<ContentRelease>
@@ -37,6 +40,7 @@ export interface ContentReleaseAPI {
 }
 
 export function createContentReleases(options: {
+  readonly contentOptions?: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string }
   readonly api: LocalAPI
   readonly database: ContentReleaseDatabaseOperations | undefined
   readonly accessManagement: AccessManagementAPI
@@ -273,7 +277,12 @@ export function createContentReleases(options: {
       return executions(await store().create({ id: randomUUID(), name: inputData.name.trim(), ...(inputData.description ? { description: inputData.description.trim() } : {}), status: 'draft', entries: inputData.entries, createdBy: actorId }))
     },
     async get(id) { const result = await store().get(id); return result ? executions(result) : null },
-    async list(inputData = {}) { return Promise.all((await store().list({ ...inputData, limit: inputData.limit ?? 50 })).map(executions)) },
+    async list({ pagination, actorId, ...filters } = {}) {
+      const window = { plan: normalizePagination(pagination, options.contentOptions?.pagination, 100),
+        secret: options.contentOptions?.cursorSecret, binding: { operation: 'content-releases', actorId, filters } }
+      const page = await store().list({ ...filters, window })
+      return { results: await Promise.all(page.results.map(executions)), pagination: page.pagination }
+    },
     async update(id, inputData, actorId) {
       validateEntries(inputData.entries)
       for (const entry of inputData.entries) await authorize(actorId, entry)

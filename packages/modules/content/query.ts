@@ -67,15 +67,16 @@ export function includesMissingLocale(condition: DatabasePredicate | undefined):
   return condition.path[0] === '$translation' && (condition.value === 'missing' || condition.value === 'unpublished')
 }
 
-export function compileSort(model: CompiledModel, sort?: readonly string[]): readonly DatabaseSort[] {
-  const entries = sort?.length ? sort : ['-createdAt']
+export function compileSort(model: CompiledModel, sort?: string | readonly string[]): readonly DatabaseSort[] {
+  const entries = typeof sort === 'string' ? [sort] : sort?.length ? sort : ['-createdAt']
   const result: DatabaseSort[] = []
   for (const value of entries) {
     if (typeof value !== 'string' || value.length < 1) throw queryError('sort fields must be non-empty strings')
     const direction = value.startsWith('-') ? 'desc' : 'asc'
-    const name = value.startsWith('-') ? value.slice(1) : value
+    const nulls = value.endsWith(':nulls-first') ? 'first' : value.endsWith(':nulls-last') ? 'last' : undefined
+    const name = value.replace(/^-/, '').replace(/:nulls-(first|last)$/, '')
     const field = resolveQueryableField(model, name)
-    result.push({ path: field.path ? field.path.split('.') : [name], localized: field.localized ?? false, direction })
+    result.push({ path: field.path ? field.path.split('.') : [name], localized: field.localized ?? false, direction, ...(nulls ? { nulls } : {}) })
   }
   if (!result.some(entry => entry.path.length === 1 && entry.path[0] === 'id')) result.push({ path: ['id'], localized: false, direction: 'asc' })
   return result
@@ -92,6 +93,7 @@ export function validatePage(page: number | undefined, limit: number | undefined
 }
 
 export function validateFindInput(model: CompiledModel, input: FindInput): void {
+  if ('page' in input || 'limit' in input) throw queryError('Use pagination to provide page and limit')
   if (input.publication !== undefined && (!model.publishing || input.stage === 'published' || !['draft', 'published', 'modified'].includes(input.publication))) {
     throw queryError('Publication filtering requires a valid working status on a publishing model')
   }

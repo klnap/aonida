@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { customScenario } from './testing/management.mjs'
+import { customScenario, scenario } from './testing/management.mjs'
 import { Model, text, integer, richText } from '../src/models/declarations.js'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { preparePostgresSearch, backfillPostgresSearch } from '../src/database/postgres/index.js'
@@ -96,17 +96,17 @@ test(
       await prepare()
       await expect(query('Coffee')).rejects.toMatchObject({ code: 'SEARCH_INCOMPLETE' })
       await backfill()
-      expect(await query('cafe')).toMatchObject({ items: [{ id: first.id }] })
+      expect(await query('cafe')).toMatchObject({ results: [{ id: first.id }] })
       for (const term of ['quasar', '!!!', 'Unreleased'])
-        expect((await query(term)).items, term).toEqual([])
-      expect((await query(first.id)).items).toEqual([{ id: first.id }])
+        expect((await query(term)).results, term).toEqual([])
+      expect((await query(first.id)).results).toEqual([{ id: first.id }])
       expect(
         await query('Coffee', {
           sort: 'title',
-          pagination: { mode: 'page', page: 1, limit: 1, includeTotal: true },
+          pagination: { mode: 'page', page: 1, limit: 1, total: true },
         }),
-      ).toMatchObject({ items: [{ id: second.id }], pageInfo: { total: 2, hasNextPage: true } })
-      expect((await query('Coffee', { where: { title: { equals: 'Café' } } })).items).toEqual([
+      ).toMatchObject({ results: [{ id: second.id }], pagination: { total: { items: 2 }, nav: { has: { next: true } } } })
+      expect((await query('Coffee', { where: { title: { equals: 'Café' } } })).results).toEqual([
         { id: first.id },
       ])
       const key = { model, id: first.id, locale }
@@ -115,11 +115,11 @@ test(
         expectedVersion: first.version,
         data: { title: 'Alpine', description: 'Mountain' },
       })
-      expect((await query('cafe')).items).toEqual([{ id: first.id }])
-      expect((await query('Alpine')).items).toEqual([])
+      expect((await query('cafe')).results).toEqual([{ id: first.id }])
+      expect((await query('Alpine')).results).toEqual([])
       await api.publish({ ...key, expectedVersion: changed.version })
-      expect((await query('Alpine')).items).toEqual([{ id: first.id }])
-      expect((await query('cafe')).items).toEqual([])
+      expect((await query('Alpine')).results).toEqual([{ id: first.id }])
+      expect((await query('cafe')).results).toEqual([])
       await sql`UPDATE tbd_search.state SET fingerprint='outdated'`
       await expect(query('Alpine')).rejects.toMatchObject({ code: 'SEARCH_UNAVAILABLE' })
     }),
@@ -132,13 +132,13 @@ test(
     indexed(async ({ api, editor, prepare, backfill, first, second, draft, locale }) => {
       await prepare()
       await backfill()
-      expect(await editor('Coffee', {}, { limit: 1 })).toMatchObject({
-        truncated: true,
+      expect(await editor('Coffee', {}, { pagination: { limit: 1 } })).toMatchObject({
+        pagination: { nav: { has: { next: true } } },
         results: [{ id: draft.id, title: 'Coffee draft' }],
       })
       expect(
-        await editor('Coffee', { ids: [second.id], fields: ['description'] }, { limit: 1 }),
-      ).toMatchObject({ truncated: false, results: [{ id: second.id, title: second.id }] })
+        await editor('Coffee', { ids: [second.id], fields: ['description'] }, { pagination: { limit: 1 } }),
+      ).toMatchObject({ pagination: { nav: { has: { next: false } } }, results: [{ id: second.id, title: second.id }] })
       expect(
         (await editor('Coffee', { fields: ['title'] }, { stage: 'published' })).results,
       ).toEqual([])
@@ -192,8 +192,8 @@ test(
       await preparePostgresSearch({ url, schema }, { model })
       for (let i = 0; i < 10; i++)
         if ((await backfillPostgresSearch({ url, schema }, 2)).ready) break
-      expect((await query('krakow')).items).toEqual([{ id: second.id }])
-      expect((await query('Bakery')).items).toEqual([])
+      expect((await query('krakow')).results).toEqual([{ id: second.id }])
+      expect((await query('Bakery')).results).toEqual([])
     }),
   30000,
 )
@@ -204,8 +204,8 @@ test(
     indexed(async ({ api, first, second, prepare, backfill, locale, query }) => {
       await prepare()
       await backfill()
-      const find = (search, options = {}) => api.find({ model, locale, search, ...options })
-      expect((await find('quasar')).totalDocs).toBe(3)
+      const find = (search, options = {}) => api.find({ model, locale, search, pagination: { total: true }, ...options })
+      expect((await find('quasar')).pagination.total.items).toBe(3)
       const context = {
         actor: { type: 'user', id: 'editor' },
         authorization: {
@@ -214,14 +214,14 @@ test(
           roles: [],
         },
       }
-      expect(await find('quasar', { context })).toMatchObject({ docs: [], totalDocs: 0 })
-      expect((await find('cafe', { context })).docs.map((doc) => doc.id)).toEqual([first.id])
-      expect((await find('coffee', { where: { id: { eq: second.id } } })).totalDocs).toBe(1)
-      expect(await find('coffee', { page: 10, limit: 1 })).toMatchObject({ docs: [], totalDocs: 3 })
-      expect((await find('coffee', { stage: 'published' })).totalDocs).toBe(2)
-      expect((await find('coffee', { sort: ['title'], limit: 1 })).docs[0].id).toBe(second.id)
-      expect((await find('   ')).totalDocs).toBe(0)
-      expect((await query('quasar')).items).toEqual([])
+      expect(await find('quasar', { context })).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
+      expect((await find('cafe', { context })).results.map((doc) => doc.id)).toEqual([first.id])
+      expect((await find('coffee', { where: { id: { eq: second.id } } })).pagination.total.items).toBe(1)
+      expect(await find('coffee', { pagination: { page: 10, limit: 1, total: true } })).toMatchObject({ results: [], pagination: { total: { items: 3 } } })
+      expect((await find('coffee', { stage: 'published' })).pagination.total.items).toBe(2)
+      expect((await find('coffee', { sort: ['title'], pagination: { limit: 1 } })).results[0].id).toBe(second.id)
+      expect((await find('   ')).pagination.total.items).toBe(0)
+      expect((await query('quasar')).results).toEqual([])
       for (const [title, term] of [
         ['Łódź', 'lodz'],
         ['żółć', 'zolc'],
@@ -232,7 +232,7 @@ test(
         ['john@example.com', 'john@example.com'],
       ]) {
         const row = await api.create({ model, locale, data: { title } })
-        expect((await find(term)).docs[0]?.id, term).toBe(row.id)
+        expect((await find(term)).results[0]?.id, term).toBe(row.id)
       }
     }),
   30000,
@@ -275,11 +275,11 @@ test('rich text, typed matches and visibility survive direct writes, rollback an
       model,
       data: { title: 'Starter', value: 12345, body, notes: 'restricted', apiToken: 'secretvalue' },
     })
-    const find = (search) => api.find({ model, search })
+    const find = (search) => api.find({ model, search, pagination: { total: true } })
     for (const term of ['12345', '"modern architecture"', 'restricted'])
-      expect((await find(term)).totalDocs, term).toBe(1)
+      expect((await find(term)).pagination.total.items, term).toBe(1)
     for (const term of ['1234', 'paragraph', 'secretvalue'])
-      expect((await find(term)).totalDocs, term).toBe(0)
+      expect((await find(term)).pagination.total.items, term).toBe(0)
     expect(await sql`SELECT field FROM tbd_search.entries WHERE field='apiToken'`).toEqual([])
     await expect(
       sql.begin(async (tx) => {
@@ -290,17 +290,52 @@ test('rich text, typed matches and visibility survive direct writes, rollback an
         expect(await tx`SELECT normalized FROM tbd_search.entries WHERE field='title'`).toEqual([
           { normalized: 'pending' },
         ])
-        expect((await find('Pending')).totalDocs).toBe(0)
+        expect((await find('Pending')).pagination.total.items).toBe(0)
         throw new Error('rollback edit')
       }),
     ).rejects.toThrow('rollback edit')
-    expect((await find('Starter')).totalDocs).toBe(1)
+    expect((await find('Starter')).pagination.total.items).toBe(1)
     await index([define(['notes'])])
     expect(await sql`SELECT field FROM tbd_search.entries WHERE field='notes'`).toEqual([])
     await expect(find('restricted')).rejects.toMatchObject({ code: 'SEARCH_UNAVAILABLE' })
     await index(models)
-    expect((await find('restricted')).totalDocs).toBe(1)
+    expect((await find('restricted')).pagination.total.items).toBe(1)
     await sql`DELETE FROM manual WHERE id=${id}`
     expect(await sql`SELECT field FROM tbd_search.entries WHERE document_id=${id}`).toEqual([])
   })
 }, 30000)
+
+test('public global ranking precedes cursor pagination and groups continue independently', async () => {
+  const models = ['searchProducts', 'searchArticles'].map(name => Model.collection({
+    name, localization: 'none', content: { public: true }, search: { fields: { title: 'high' } },
+    fields: { title: text({ content }), privateNote: text() },
+  }))
+  await scenario(async ({ services: { api, content }, sql, url }) => {
+    const schema = compileAppSchema({ models })
+    await sql`CREATE EXTENSION IF NOT EXISTS pg_trgm`
+    await sql`CREATE EXTENSION IF NOT EXISTS unaccent`
+    for (const model of ['searchProducts', 'searchArticles']) for (const title of ['Coffee', 'Coffee and cakes'])
+      await api.create({ model, data: { title, privateNote: 'invisible' } })
+    await preparePostgresSearch({ url, schema })
+    let progress = await backfillPostgresSearch({ url, schema }, 100)
+    for (let i = 0; i < 8 && !progress.ready; i++) progress = await backfillPostgresSearch({ url, schema }, 100)
+    expect(progress.ready).toBe(true)
+    const search = options => content.query({ operation: 'search', query: 'Coffee', ...options })
+    const model = ['searchProducts', 'searchArticles']
+    const first = await search({ model, pagination: { mode: 'cursor', limit: 2, total: true } })
+    expect(first.pagination.total).toEqual({ items: 4 })
+    expect(first.results.map(row => row.data.title)).toEqual(['Coffee', 'Coffee'])
+    const second = await search({ model, pagination: { mode: 'cursor', after: first.pagination.nav.cursors.next } })
+    expect(second.results.map(row => row.data.title)).toEqual(['Coffee and cakes', 'Coffee and cakes'])
+    expect(JSON.stringify([...first.results, ...second.results])).not.toContain('invisible')
+    const groups = await search({ groupBy: 'model', model: {
+      searchProducts: { pagination: { mode: 'cursor', limit: 1 } }, searchArticles: { pagination: false, select: { title: true } },
+    } })
+    expect(groups.results.searchArticles).toEqual([{ title: 'Coffee' }, { title: 'Coffee and cakes' }])
+    expect(groups.pagination.searchArticles).toBe(false)
+    const next = await search({ groupBy: 'model', model: { searchProducts: {
+      pagination: { mode: 'cursor', after: groups.pagination.searchProducts.nav.cursors.next }, select: { title: true },
+    } } })
+    expect(next.results).toEqual({ searchProducts: [{ title: 'Coffee and cakes' }] })
+  }, [], undefined, undefined, undefined, { models, contentAPI: { cursorSecret: crypto.randomUUID() } })
+})

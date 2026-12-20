@@ -16,7 +16,7 @@ test(
         })
         expect(invalid.error.code).toBe('ORIGIN_REJECTED')
         await request(teams, 'POST', { name: 'Injected', actorId: 'other' }, 400)
-        expect((await request(teams)).total).toBe(0)
+        expect((await request(teams + '?pagination={"total":true}')).pagination.total.items).toBe(0)
         const { role } = await request(roles, 'POST', { name: 'Reader', permissions }, 201)
         const { team } = await request(teams, 'POST', { name: 'Desk' }, 201)
         const t = teams + '/' + team.id,
@@ -28,13 +28,13 @@ test(
         }
         expect((await request(t, 'PUT', change)).team.version).toBe(team.version + 1)
         await request(t, 'PUT', { ...change, name: 'Stale' }, 409)
-        expect(await request(teams + '?q=News&limit=1')).toMatchObject({
-          total: 1,
-          teams: [{ id: team.id, name: 'News Desk' }],
+        expect(await request(teams + '?q=News&pagination={"limit":1,"total":true}')).toMatchObject({
+          pagination: { total: { items: 1 } },
+          results: [{ id: team.id, name: 'News Desk' }],
         })
         await request(t + '/roles', 'PUT', { addRoleIds: [role.id], removeRoleIds: [] })
         expect((await request(t + '/roles')).roles).toMatchObject([{ id: role.id }])
-        expect((await request(r + '/teams')).teams).toMatchObject([{ id: team.id }])
+        expect((await request(r + '/teams')).results).toMatchObject([{ id: team.id }])
         const email = 'member@example.test'
         const { invitation } = await request(
           'access/invitations',
@@ -56,14 +56,14 @@ test(
         })
         const member = await login(email)
         await member(roles, 'GET', undefined, 403)
-        expect(await request(t + '/members?q=member')).toMatchObject({
-          total: 1,
-          members: [{ userId, email }],
+        expect(await request(t + '/members?q=member&pagination={"total":true}')).toMatchObject({
+          pagination: { total: { items: 1 } },
+          results: [{ userId, email }],
         })
         const matching = (assignment) =>
-          request(users + '?roleId=' + role.id + '&roleAssignment=' + assignment)
-        expect((await matching('direct')).total).toBe(0)
-        expect((await matching('effective')).users).toMatchObject([
+          request(users + '?roleId=' + role.id + '&roleAssignment=' + assignment + '&pagination={"total":true}')
+        expect((await matching('direct')).pagination.total.items).toBe(0)
+        expect((await matching('effective')).results).toMatchObject([
           { userId, permissions: expect.arrayContaining(permissions) },
         ])
         const doc = await services.api.create({
@@ -85,7 +85,7 @@ test(
         await request(r, 'PUT', upgrade, 409)
         expect((await member(path)).document).toMatchObject({ name: 'Markets', id: doc.id })
         await request(t + '/members', 'PUT', { addUserIds: [], removeUserIds: [userId] })
-        expect((await matching('effective')).total).toBe(0)
+        expect((await matching('effective')).pagination.total.items).toBe(0)
         await member(path, 'GET', undefined, 403)
         await request(users + '/' + userId + '/teams', 'PUT', {
           addTeamIds: [team.id],
@@ -97,7 +97,7 @@ test(
         await request(t + '/members', 'PUT', { addUserIds: [], removeUserIds: [userId] })
         expect((await request(t, 'DELETE')).deleted).toBe(true)
         expect((await request(r, 'DELETE')).deleted).toBe(true)
-        expect((await request(teams)).total).toBe(0)
+        expect((await request(teams + '?pagination={"total":true}')).pagination.total.items).toBe(0)
         expect((await request(roles)).roles.map((item) => item.id)).not.toContain(role.id)
       },
     ),
@@ -120,10 +120,10 @@ test(
       expect(deliveries).toHaveLength(1)
       expect(JSON.stringify(failed)).not.toContain('private mail provider')
       expect(JSON.stringify(failed)).not.toContain(deliveries[0].token)
-      expect((await request(path + '?status=pending')).total).toBe(0)
-      expect(await request(path + '?status=revoked')).toMatchObject({
-        total: 1,
-        invitations: [{ email: input.email }],
+      expect((await request(path + '?status=pending&pagination={"total":true}')).pagination.total.items).toBe(0)
+      expect(await request(path + '?status=revoked&pagination={"total":true}')).toMatchObject({
+        pagination: { total: { items: 1 } },
+        results: [{ email: input.email }],
       })
       const { invitation } = await request(
         path,
@@ -132,9 +132,9 @@ test(
         201,
       )
       expect((await request(path + '/' + invitation.id, 'DELETE')).revoked).toBe(true)
-      const list = await request(path + '?status=revoked&limit=1&page=2')
-      expect(list).toMatchObject({ total: 2, page: 2, limit: 1 })
-      expect(list.invitations).toHaveLength(1)
+      const list = await request(path + '?status=revoked&pagination={"total":true,"limit":1,"page":2}')
+      expect(list).toMatchObject({ pagination: { total: { items: 2 }, page: 2, limit: 1 } })
+      expect(list.results).toHaveLength(1)
       for (const mail of deliveries) expect(JSON.stringify(list)).not.toContain(mail.token)
       for (const bad of [
         'invitations?status=unknown',
@@ -189,8 +189,8 @@ test(
       expect((await request(admin + '?locale=en&stage=draft')).document.name).toBe('Shares')
       expect((await request(admin + '?locale=en&stage=published')).document.name).toBe('Markets')
       await request(path + '/revisions?limit=101', 'GET', undefined, 400)
-      const history = await request(path + '/revisions?locale=en&limit=1')
-      expect(history.result.totalDocs).toBeGreaterThan(1)
+      const history = await request(path + '/revisions?locale=en&pagination={"limit":1,"total":true}')
+      expect(history.result.pagination.total.items).toBeGreaterThan(1)
       const { result: restored } = await request(path + '/discard-draft', 'POST', {
         locale,
         expectedVersion: draft.version,
@@ -282,7 +282,7 @@ test(
       ).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       await apply({ kind: 'trash' })
       expect(await read(first.id)).toBeNull()
-      expect((await client.listTrash({ model, page: 1 })).total).toBe(2)
+      expect((await client.listTrash({ model, pagination: { total: true } })).pagination.total.items).toBe(2)
     }),
   120000,
 )
@@ -308,13 +308,12 @@ test(
       })
       const results = await client.listDocuments(model, {
         locale,
-        page: 1,
-        limit: 10,
+        pagination: { page: 1, limit: 10 },
         search: 'Changed',
       })
-      expect(results.docs).toMatchObject([{ id, name: 'Changed' }])
+      expect(results.results).toMatchObject([{ id, name: 'Changed' }])
       const history = await client.getRevisions(model, id, locale)
-      const original = history.docs.find(
+      const original = history.results.find(
         (item) => item.locale === locale && item.version === document.version,
       )
       expect(original).toBeDefined()
@@ -329,12 +328,12 @@ test(
         expectedVersion: edited.version,
       })
       expect(restored.name).toBe('Initial')
-      const find = (search) => client.listDocuments(model, { locale, page: 1, limit: 10, search })
-      expect((await find('Changed')).totalDocs).toBe(0)
-      expect((await find('Initial')).totalDocs).toBe(1)
+      const find = (search) => client.listDocuments(model, { locale, pagination: { page: 1, limit: 10, total: true }, search })
+      expect((await find('Changed')).pagination.total.items).toBe(0)
+      expect((await find('Initial')).pagination.total.items).toBe(1)
       const { trashReceipt } = await client.moveToTrash(model, id, restored.version)
-      expect((await find('Initial')).totalDocs).toBe(0)
-      expect((await client.listTrash({ model, page: 1 })).entries).toMatchObject([
+      expect((await find('Initial')).pagination.total.items).toBe(0)
+      expect((await client.listTrash({ model, pagination: true })).results).toMatchObject([
         { id, trashedAt: trashReceipt.trashedAt },
       ])
       const receipt = {
@@ -347,8 +346,8 @@ test(
         client.restoreTrash({ ...receipt, expectedVersion: restored.version }),
       ).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
       expect(await client.restoreTrash(receipt)).toBe(true)
-      expect((await find('Initial')).totalDocs).toBe(1)
-      expect((await client.listTrash({ model, page: 1 })).total).toBe(0)
+      expect((await find('Initial')).pagination.total.items).toBe(1)
+      expect((await client.listTrash({ model, pagination: { total: true } })).pagination.total.items).toBe(0)
       expect((await client.getDocument(model, id, locale)).document.name).toBe('Initial')
     }),
   120000,
@@ -432,7 +431,7 @@ test(
             { column: 'Path', field: 'slug' },
           ],
         }
-        const all = () => services.api.find({ model, locale })
+        const all = () => services.api.find({ model, locale, pagination: { total: true } })
         expect(await client.inspectContentTransfer(model, file, locale)).toMatchObject({
           items: 2,
           headers: ['Title', 'Code', 'Path'],
@@ -442,13 +441,13 @@ test(
           invalid: 0,
           creates: 2,
         })
-        expect((await all()).totalDocs).toBe(0)
+        expect((await all()).pagination.total.items).toBe(0)
         await expect(client.queueContentImport(model, file, config, locale)).rejects.toMatchObject({
           code: 'CAPABILITY_NOT_CONFIGURED',
         })
         const result = await client.importContentTransfer(model, file, config, locale)
         expect(result).toMatchObject({ created: 2, failed: 0, unknown: 0 })
-        const rows = (await all()).docs
+        const rows = (await all()).results
         expect(rows).toHaveLength(2)
         const news = rows.find((row) => row.identifier === 'news')
         expect(news).toMatchObject({ name: 'News, local', slug: 'local' })
@@ -480,7 +479,7 @@ test(
           slug: 'local',
           identifier: 'news',
         })
-        expect((await all()).totalDocs).toBe(2)
+        expect((await all()).pagination.total.items).toBe(2)
       },
       [importExportModule],
     ),
@@ -522,9 +521,9 @@ test(
       })
       const member = await login(email, true)
       const page = { page: 1, limit: 10 }
-      const read = async () => (await client.listAccessUsers({ ...page, query: email })).users[0]
+      const read = async () => (await client.listAccessUsers({ ...page, query: email })).results[0]
       await client.changeUserMemberships({ add: [{ userId, teamId: team.id }], remove: [] })
-      expect((await client.listAccessTeamMembers(team.id, page)).members).toMatchObject([
+      expect((await client.listAccessTeamMembers(team.id, page)).results).toMatchObject([
         { userId, email },
       ])
       await client.changeUsersDirectRoles({

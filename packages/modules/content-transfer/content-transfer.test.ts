@@ -179,7 +179,7 @@ describe('content transfer formats', () => {
     const api = { find: async (input: { where?: { id?: { in?: readonly string[] } } }) => {
       queries++
       const requested = new Set(input.where?.id?.in ?? [])
-      return { docs: [first, second, other].filter(id => requested.has(id)).map(id => ({ id, title: id })), totalDocs: requested.size, page: 1, limit: 100, totalPages: 1 }
+      return { results: [first, second, other].filter(id => requested.has(id)).map(id => ({ id, title: id })), pagination: false }
     } }
     const model = { lifecycle: compileLifecycle(), id: 'article', singleton: false, localization: 'none', fields: [{ name: 'title', path: 'title', type: 'text', dataType: 'string', localized: false }] }
     const authorization = { assertModel() {}, assertDocument() {}, assertFields() {} }

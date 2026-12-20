@@ -69,6 +69,7 @@ const setup = (exercise) =>
         d: d.id,
         e: e.id,
         query,
+        remove: id => api.delete({ model, id, expectedVersion: 1 }),
         count: (where) => content.query({ operation: 'count', model, where }),
       })
     },
@@ -91,9 +92,9 @@ test(
         for (const [index, id] of expected.entries()) {
           const pagination = { mode: 'cursor', limit: 1, ...(after ? { after } : {}) }
           const result = await query({ sort, pagination })
-          expect(result.items).toEqual([{ id }])
-          expect(result.pageInfo.hasNextPage).toBe(index < 4)
-          after = result.pageInfo.nextCursor
+          expect(result.results).toEqual([{ id }])
+          expect(result.pagination.nav.has.next).toBe(index < 4)
+          after = result.pagination.nav.cursors.next
           if (index === 0) {
             const next = { mode: 'cursor', after, limit: 2 }
             for (const invalid of [
@@ -131,13 +132,13 @@ test(
         [{ label: { startsWith: 'a', endsWith: '%' } }, [a]],
       ]) {
         const result = await query({ where })
-        expect(result.items.map((item) => item.id).sort(), JSON.stringify(where)).toEqual(
+        expect(result.results.map((item) => item.id).sort(), JSON.stringify(where)).toEqual(
           ids.sort(),
         )
         expect(await count(where)).toBe(ids.length)
       }
       const select = { items: { $limit: 1, quantity: true, destination: { city: true } } }
-      expect((await query({ where: { id: { equals: a } }, select })).items).toEqual([
+      expect((await query({ where: { id: { equals: a } }, select })).results).toEqual([
         { items: [{ quantity: 12, destination: { city: 'Paris' } }] },
       ])
       await expect(
@@ -147,6 +148,25 @@ test(
         count({ items: { some: { destination: { contact: { equals: 'private' } } } } }),
       ).rejects.toThrow()
     }),
+  60000,
+)
+
+test('public cursors navigate backward to the nearest preceding page', () =>
+  setup(async ({ a, b, c, d, e, query, remove }) => {
+    const first = await query({ sort: 'label', pagination: { mode: 'cursor', limit: 2 } })
+    const second = await query({ sort: 'label', pagination: { mode: 'cursor', limit: 2, after: first.pagination.nav.cursors.next } })
+    expect(second.results.map((item) => item.id)).toEqual([d, e])
+    expect(second.pagination.nav.has.prev).toBe(true)
+    const previous = await query({ sort: 'label', pagination: { mode: 'cursor', limit: 2, before: second.pagination.nav.cursors.prev } })
+    expect(previous.results.map((item) => item.id)).toEqual([a, b])
+    expect(previous.pagination.nav.has.next).toBe(true)
+    await remove(c)
+    const empty = await query({ sort: 'label', pagination: { mode: 'cursor', after: second.pagination.nav.cursors.next } })
+    expect(empty.results).toEqual([])
+    expect(empty.pagination.nav.has).toEqual({ prev: true, next: false })
+    const back = await query({ sort: 'label', pagination: { mode: 'cursor', before: empty.pagination.nav.cursors.prev, limit: 3 } })
+    expect(back.results.map(row => row.id)).toEqual([b, d, e])
+  }),
   60000,
 )
 
@@ -181,16 +201,16 @@ test('exact numeric cursors neither repeat nor skip adjacent values beyond doubl
           select: { id: true, serial: true, value: true },
         }
         const order = sort.startsWith('-') ? [...expected].reverse() : expected
-        expect((await content.query(base)).items).toEqual(order)
+        expect((await content.query(base)).results).toEqual(order)
         let after
         for (const [index, row] of order.entries()) {
           const page = await content.query({
             ...base,
             pagination: { mode: 'cursor', limit: 1, ...(after ? { after } : {}) },
           })
-          expect(page.items, sort + ' page ' + (index + 1)).toEqual([row])
-          expect(page.pageInfo.hasNextPage).toBe(index < 2)
-          after = page.pageInfo.nextCursor
+          expect(page.results, sort + ' page ' + (index + 1)).toEqual([row])
+          expect(page.pagination.nav.has.next).toBe(index < 2)
+          after = page.pagination.nav.cursors.next
         }
       }
     },

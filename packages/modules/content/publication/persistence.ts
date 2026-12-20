@@ -1,3 +1,4 @@
+import type { Paginated, PaginationInput } from '@aonida/sdk/contracts'
 import type { JsonValue } from 'aonida/models'
 
 export type PublicationScheduleStatus = 'scheduled' | 'publishing' | 'active' | 'unpublishing' | 'completed' | 'failed' | 'conflict' | 'expired' | 'cancelled' | 'modifying'
@@ -34,7 +35,7 @@ export interface StoredPublicationSchedule {
 export interface PublicationScheduleDatabaseOperations {
   create(input: Omit<StoredPublicationSchedule, 'createdAt' | 'updatedAt' | 'version' | 'lastPhase'>): Promise<StoredPublicationSchedule>
   get(id: string): Promise<StoredPublicationSchedule | null>
-  list(input: { readonly limit: number; readonly before?: string; readonly status?: PublicationScheduleStatus; readonly model?: string; readonly documentId?: string; readonly locale?: string; readonly createdBy?: string }): Promise<readonly StoredPublicationSchedule[]>
+  list(input: PublicationScheduleFilters & { readonly window: import('aonida/database/postgres/pagination').WindowRequest }): Promise<Paginated<StoredPublicationSchedule, PaginationInput>>
   listRange(input: { readonly from: string; readonly to: string; readonly limit: number }): Promise<readonly StoredPublicationSchedule[]>
   claim(input: { readonly id: string; readonly phase: 'publish' | 'unpublish'; readonly executionId: string; readonly now: string }): Promise<StoredPublicationSchedule | null>
   update(input: { readonly id: string; readonly expectedVersion: number; readonly status: PublicationScheduleStatus; readonly startsAt?: string; readonly endsAt?: string | null; readonly startExecutionId?: string | null; readonly endExecutionId?: string | null; readonly generation?: number; readonly publishedHash?: string | null; readonly endImpactTokens?: readonly { readonly locale?: string; readonly token: string }[] | null; readonly failure?: { readonly code: string; readonly message: string } | null; readonly result?: JsonValue | null }): Promise<StoredPublicationSchedule | null>
@@ -82,8 +83,12 @@ export interface ContentReleaseExecutionRecord {
 export interface ContentReleaseDatabaseOperations {
   create(input: Omit<StoredContentRelease, 'createdAt' | 'updatedAt' | 'version'>): Promise<StoredContentRelease>
   get(id: string): Promise<StoredContentRelease | null>
-  list(input: { readonly limit: number; readonly before?: string; readonly status?: ContentReleaseStatus; readonly createdBy?: string; readonly scope?: readonly { model: string; operation: string; revisions: boolean }[] }): Promise<readonly StoredContentRelease[]>
+  list(input: ContentReleaseFilters & { readonly window: import('aonida/database/postgres/pagination').WindowRequest }): Promise<Paginated<StoredContentRelease, PaginationInput>>
   listScheduledRange(input: { readonly from: string; readonly to: string; readonly limit: number }): Promise<readonly StoredContentRelease[]>
   update(input: { readonly id: string; readonly expectedVersion: number; readonly name?: string; readonly description?: string | null; readonly entries?: readonly StoredContentReleaseEntry[]; readonly status?: ContentReleaseStatus; readonly scheduledAt?: string | null; readonly timeZone?: string | null; readonly executionId?: string | null; readonly history?: readonly ContentReleaseExecutionRecord[]; readonly failure?: { readonly code: string; readonly message: string } | null; readonly result?: JsonValue | null }): Promise<StoredContentRelease | null>
   claim(input: { readonly id: string; readonly expectedVersion: number; readonly executionId: string }): Promise<StoredContentRelease | null>
 }
+
+export interface ContentReleaseFilters { readonly status?: ContentReleaseStatus; readonly createdBy?: string; readonly scope?: readonly { model: string; operation: string; revisions: boolean }[] }
+
+export interface PublicationScheduleFilters { readonly status?: PublicationScheduleStatus; readonly model?: string; readonly documentId?: string; readonly locale?: string; readonly createdBy?: string }

@@ -146,7 +146,7 @@ describe('PostgreSQL Content lifecycle', () => {
         expect((await runtime.api.findById({ model: 'articles', id: article.id, locale: 'en', stage: 'published' }))?.title).toBe('Hand tools')
 
         const revisions = await runtime.api.findRevisions({ model: 'articles', id: article.id, locale: 'en', includeSummaries: true })
-        const original = revisions.docs.find(revision => revision.operation === 'create')
+        const original = revisions.results.find(revision => revision.operation === 'create')
         const originalDetail = original && await runtime.api.findRevision({ model: 'articles', id: article.id, revisionId: original.id })
         expect(originalDetail?.snapshot).toMatchObject({ title: 'Hand tools', slug: 'hand-tools', category: category.id })
         const restored = await runtime.api.restoreRevision({ model: 'articles', id: article.id, locale: 'en', revisionId: original!.id, expectedVersion: requiredVersion(edited) })
@@ -187,7 +187,7 @@ describe('PostgreSQL Content lifecycle', () => {
         const target = { model: 'articles', locale: 'en', id: draft.id }
         const first = await runtime.api.publish({ ...target, expectedVersion: requiredVersion(draft) })
         const revisions = await runtime.api.findRevisions({ ...target, includeSummaries: true })
-        const revisionId = revisions.docs.find(item => item.operation === 'publish')!.id
+        const revisionId = revisions.results.find(item => item.operation === 'publish')!.id
         const revision = await runtime.api.findRevision({ ...target, revisionId })
         expect(revision?.snapshot?.richContent).toEqual(draft.richContent)
         const edited = structuredClone(draft.richContent) as typeof richContent
@@ -219,15 +219,17 @@ describe('PostgreSQL Content lifecycle', () => {
           const row = await runtime.api.create({ model, data: { title } })
           if (title === 'a') ids.push(row.id)
         }
-        await runtime.api.delete({ model, id: ids.pop()! })
+        const removed = ids.pop()!
+        const version = (await runtime.api.findById({ model, id: removed }))!.version!
+        await runtime.api.delete({ model, id: removed, expectedVersion: version })
         const where = { title: { eq: 'a' } }
         queries = 0
         expect(await runtime.api.count({ model, where })).toBe(3)
         expect(queries).toBe(1)
         queries = 0
-        const result = await runtime.api.find({ model, where, sort: ['-title'], limit: 2, page: 2 })
-        expect(result.totalDocs).toBe(3)
-        expect(result.docs.map(row => row.id)).toEqual(ids.sort().slice(2))
+        const result = await runtime.api.find({ model, where, sort: ['-title'], pagination: { limit: 2, page: 2, total: true } })
+        expect(result.pagination && result.pagination.total?.items).toBe(3)
+        expect(result.results.map(row => row.id)).toEqual(ids.sort().slice(2))
         expect(queries).toBe(2)
       } finally { await runtime.close() }
     })
@@ -278,14 +280,14 @@ describe('PostgreSQL Content lifecycle', () => {
         const retire = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Retire', identifier: 'retire' } })
         const article = await runtime.api.create({ model: 'articles', locale: 'en', data: { title: 'Restore check', slug: 'restore-check', category: retire.id } })
         const history = await runtime.api.findRevisions({ model: 'articles', id: article.id, locale: 'en' })
-        const creation = history.docs.find(revision => revision.operation === 'create')!
+        const creation = history.results.find(revision => revision.operation === 'create')!
         const articleVersion = (await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }))[0]!.version
         await runtime.api.update({ model: 'articles', id: article.id, locale: 'en', expectedVersion: articleVersion, data: { category: keep.id } })
 
         const retireVersion = (await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [retire.id] }))[0]!.version
         expect(await runtime.api.delete({ model: 'categories', id: retire.id, expectedVersion: retireVersion })).toBe(true)
         const trash = await runtime.api.listTrash({ model: 'categories', query: retire.id })
-        const entry = trash.entries.find(item => item.id === retire.id)!
+        const entry = trash.results.find(item => item.id === retire.id)!
         const impact = await runtime.api.previewImpact({ model: 'categories', id: retire.id, operation: 'purge' })
         expect(impact.status).toBe('warnings')
         await runtime.api.purgeTrash({ model: 'categories', id: retire.id, trashedAt: entry.trashedAt,
@@ -337,7 +339,7 @@ test('unpublish records the complete withdrawn publication and preserves the new
       expect(await api.findById({ ...key, stage: 'published' })).toBeNull()
       expect(await api.findById({ ...key, stage: 'draft' })).toMatchObject({ name: 'Next' })
       const history = await api.findRevisions(key)
-      const revisionId = history.docs.find(item => item.operation === 'unpublish')!.id
+      const revisionId = history.results.find(item => item.operation === 'unpublish')!.id
       const [state] = await api.getLifecycleMetadata({ model, ids: [key.id] })
       await api.restoreRevision({ ...key, revisionId, expectedVersion: state!.version })
       expect(await active()).toEqual([{ version: state!.version + 1, base_version: requiredVersion(published), snapshot: data }])
@@ -363,7 +365,7 @@ test('locale restore preserves newer shared content unless explicitly selected',
       const data = { identifier: 'earlier', name: 'First' }
       const created = await api.create({ model, locale: 'en', data })
       const key = { model, locale: 'en', id: created.id }
-      const original = (await api.findRevisions(key)).docs[0]!
+      const original = (await api.findRevisions(key)).results[0]!
       expect(original).not.toHaveProperty('scope')
       expect(await sql`SELECT snapshot FROM categories_revisions WHERE document_id = ${key.id}`).toEqual([{ snapshot: data }])
       const saved = await api.update({ ...key, data: { identifier: 'later', name: 'Second' }, expectedVersion: requiredVersion(created) })

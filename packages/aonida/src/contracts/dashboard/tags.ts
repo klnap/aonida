@@ -16,7 +16,7 @@ export interface TagFilter {
 type Metadata = Pick<Tag, 'name' | 'color'> & { description?: string | null }
 type Resources = { model: string; documentIds: readonly string[]; locale?: string }
 export type TagCommand =
-  | { action: 'list'; search?: string; page?: number; limit?: number }
+  | { action: 'list'; search?: string; pagination?: import('@aonida/sdk/contracts').PaginationInput }
   | { action: 'read'; id: string }
   | ({ action: 'create'; parentId?: string | null } & Metadata)
   | ({ action: 'update'; id: string } & Metadata)
@@ -32,3 +32,7 @@ export interface TagResult {
   assignments: Record<string, string[]>
   changed: number
 }
+
+export type TagResponse<C extends TagCommand> = C extends { action: 'list' }
+  ? import('@aonida/sdk/contracts').Paginated<Tag, C extends { pagination: infer P } ? P : undefined>
+  : TagResult

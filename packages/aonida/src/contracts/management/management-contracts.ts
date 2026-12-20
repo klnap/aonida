@@ -33,7 +33,11 @@ const tagAction = (action: string, properties: Record<string, unknown>, ...requi
 })
 export const managementInputSchemas = {
   tags: { oneOf: [
-    tagAction('list', { search: { type: 'string', maxLength: 100 }, page: { type: 'integer', minimum: 1, maximum: 100000 }, limit: { type: 'integer', minimum: 1, maximum: 500 } }),
+    tagAction('list', { search: { type: 'string', maxLength: 100 }, pagination: { oneOf: [
+      { type: 'boolean' },
+      { type: 'object', additionalProperties: false, properties: { mode: { const: 'page' }, page: { type: 'integer', minimum: 1, maximum: 100000 }, limit: { type: 'integer', minimum: 1, maximum: 500 }, total: { type: 'boolean' } } },
+      { type: 'object', required: ['mode'], additionalProperties: false, properties: { mode: { const: 'cursor' }, before: { type: 'string' }, after: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 500 }, total: { type: 'boolean' } } },
+    ] } }),
     tagAction('read', { id: tagId }, 'id'),
     tagAction('create', { ...tagMetadata, parentId: tagParent }, 'name', 'color'),
     tagAction('update', { ...tagMetadata, id: tagId }, 'id', 'name', 'color'),

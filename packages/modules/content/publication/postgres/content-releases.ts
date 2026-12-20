@@ -1,10 +1,14 @@
+import { databaseWindow } from 'aonida/database/postgres/pagination'
+import type { Executor } from 'aonida/database/postgres/types'
 import type { ContentReleaseDatabaseOperations, ContentReleaseStatus, StoredContentRelease, StoredContentReleaseEntry, JsonValue } from 'aonida/database'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
 
 type Execute = (query: SQL) => PromiseLike<Record<string, unknown>[]>
 
-export function postgresContentReleases(execute: Execute): ContentReleaseDatabaseOperations {
+export function postgresContentReleases(execute: Execute,
+  read: <T>(run: (executor: Executor) => Promise<T>) => Promise<T> = run => run({ execute }),
+): ContentReleaseDatabaseOperations {
   return {
     async create(input) {
       const rows = await execute(sql`INSERT INTO aonida_publication.cms_content_release
@@ -19,11 +23,9 @@ export function postgresContentReleases(execute: Execute): ContentReleaseDatabas
       const rows = await execute(sql`SELECT * FROM aonida_publication.cms_content_release WHERE id = ${id}::uuid`)
       return rows[0] ? map(rows[0]) : null
     },
-    async list({ limit, before, status, createdBy, scope }) {
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Content release page limit must be between 1 and 100.')
-      const rows = await execute(sql`SELECT * FROM aonida_publication.cms_content_release
-        WHERE (${before ?? null}::timestamptz IS NULL OR created_at < ${before ?? null}::timestamptz)
-          AND (${status ?? null}::text IS NULL OR status = ${status ?? null})
+    async list({ window, status, createdBy, scope }) {
+      const from = sql`FROM aonida_publication.cms_content_release
+        WHERE (${status ?? null}::text IS NULL OR status = ${status ?? null})
           AND (${createdBy ?? null}::text IS NULL OR created_by = ${createdBy ?? null})
           AND ${scope === undefined ? sql`TRUE` : sql`NOT EXISTS (
             SELECT FROM jsonb_array_elements(entries) AS item
@@ -32,9 +34,14 @@ export function postgresContentReleases(execute: Execute): ContentReleaseDatabas
               WHERE grant_scope.model = item->>'model' AND grant_scope.operation = item->>'operation'
                 AND (grant_scope.revisions OR COALESCE(jsonb_array_length(item->'revisionIds'), 0) = 0)
             )
-          )`}
-        ORDER BY updated_at DESC, id LIMIT ${limit}`)
-      return rows.map(map)
+          )`}`
+      const { rows, pagination } = await read(executor => databaseWindow(executor, {
+        ...window, from, select: sql`*`, order: [
+          { expression: sql`updated_at`, direction: 'desc', nullable: false },
+          { expression: sql`id`, direction: 'asc', nullable: false },
+        ],
+      }))
+      return { results: rows.map(map), pagination }
     },
     async listScheduledRange({ from, to, limit }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('Content release calendar range limit must be between 1 and 1000.')

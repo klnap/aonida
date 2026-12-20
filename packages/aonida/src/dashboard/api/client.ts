@@ -34,6 +34,7 @@ import { fieldValidationReasons, operationErrorReasons } from 'aonida/errors'
 
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView, EditorPresence } from '@aonida/modules/browser'
 import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/modules/browser'
+import type { Pagination } from '@aonida/sdk/contracts'
 
 /** The facts of a Remote MCP connection request, verified by the server from the signed authorization query. */
 export interface OAuthAuthorizationView {
@@ -250,17 +251,17 @@ export class DashboardClient {
       (value): value is { issues: IntegrityIssue[] } => isRecord(value) && Array.isArray(value.issues) && value.issues.every(isIntegrityIssue))
   }
 
-  contentHealth(input: { model: string; stage: string; locale?: string | undefined; workspace?: 'all' | undefined; page: number; q?: string | undefined; severity?: string | undefined }, signal?: AbortSignal) {
+  contentHealth(input: { model: string; stage: string; locale?: string | undefined; workspace?: 'all' | undefined; pagination: Pagination; q?: string | undefined; severity?: string | undefined }, signal?: AbortSignal) {
     return this.#request(`/content-health?${integrityQuery(input)}`, signal,
-      (value): value is { rows: { id: string; title: string; issues: IntegrityIssue[]; unavailable?: true }[]; evaluated: number; totalDocs: number; totalPages: number } =>
-        isRecord(value) && isNumber(value.evaluated) && isNumber(value.totalDocs) && isNumber(value.totalPages) && Array.isArray(value.rows) &&
-        value.rows.every(row => isRecord(row) && isString(row.id) && isString(row.title) && Array.isArray(row.issues) && row.issues.every(isIntegrityIssue)))
+      (value): value is { results: { id: string; title: string; issues: IntegrityIssue[]; unavailable?: true }[]; pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>; evaluated: number } =>
+        isRecord(value) && isNumber(value.evaluated) && isPaginationResult(value.pagination) && Array.isArray(value.results) &&
+        value.results.every(row => isRecord(row) && isString(row.id) && isString(row.title) && Array.isArray(row.issues) && row.issues.every(isIntegrityIssue)))
   }
 
-  listTrash(input: { model?: string | undefined; q?: string | undefined; page: number }, signal?: AbortSignal) {
+  listTrash(input: { model?: string | undefined; q?: string | undefined; pagination: Pagination }, signal?: AbortSignal) {
     return this.#request(`/trash?${integrityQuery(input)}`, signal,
-      (value): value is { entries: TrashEntry[]; total: number } => isRecord(value) && isNumber(value.total) && Array.isArray(value.entries) &&
-        value.entries.every(entry => isRecord(entry) && isString(entry.model) && isString(entry.id) && isString(entry.title) && isString(entry.trashedAt) &&
+      (value): value is import('@aonida/sdk/contracts').Paginated<TrashEntry, import('@aonida/sdk/contracts').PaginationInput> => isRecord(value) && isPaginationResult(value.pagination) && Array.isArray(value.results) &&
+        value.results.every(entry => isRecord(entry) && isString(entry.model) && isString(entry.id) && isString(entry.title) && isString(entry.trashedAt) &&
           Array.isArray(entry.locales) && entry.locales.every(isString) && (entry.version === undefined || isNumber(entry.version))))
   }
 
@@ -348,7 +349,7 @@ export class DashboardClient {
   }
 
   listAccessUsers(input: { query?: string; status?: 'active' | 'inactive'; roleId?: string; roleAssignment?: 'direct' | 'effective'; teamId?: string; withoutTeams?: boolean; page: number; limit: number }, signal?: AbortSignal): Promise<AccessUserList> {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     if (input.query) params.set('q', input.query)
     if (input.status) params.set('status', input.status)
     if (input.roleId) params.set('roleId', input.roleId)
@@ -368,7 +369,7 @@ export class DashboardClient {
       isRecord(value) && value.contractVersion === 1 && Array.isArray(value.roles) && value.roles.every(isAccessRole)).then(result => result.roles)
   }
   listAccessTeams(input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     if (input.query) params.set('q', input.query)
     return this.#request(`/management/v1/access/teams?${params}`, signal, isAccessTeamList)
   }
@@ -385,7 +386,7 @@ export class DashboardClient {
       (value): value is { contractVersion: 1; deleted: true; id: string } => isRecord(value) && value.contractVersion === 1 && value.deleted === true && value.id === id).then(() => {})
   }
   listAccessTeamMembers(id: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamMemberList> {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     if (input.query) params.set('q', input.query)
     return this.#request(`/management/v1/access/teams/${encodeURIComponent(id)}/members?${params}`, signal, isAccessTeamMemberList)
   }
@@ -412,12 +413,12 @@ export class DashboardClient {
       (value): value is { contractVersion: 1; teamId: string; updated: true } => isRecord(value) && value.contractVersion === 1 && value.teamId === id && value.updated === true).then(() => {})
   }
   listAccessRoleTeams(id: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     if (input.query) params.set('q', input.query)
     return this.#request(`/management/v1/access/roles/${encodeURIComponent(id)}/teams?${params}`, signal, isAccessTeamList)
   }
   listAccessUserTeams(userId: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     if (input.query) params.set('q', input.query)
     return this.#request(`/management/v1/access/users/${encodeURIComponent(userId)}/teams?${params}`, signal, isAccessTeamList)
   }
@@ -461,8 +462,8 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}`, 'PUT', input,
       (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user) && value.user.userId === userId).then(result => result.user)
   }
-  listAccessInvitations(status: AccessInvitation['status'] = 'pending', signal?: AbortSignal): Promise<AccessInvitationList> {
-    const params = new URLSearchParams({ status, page: '1', limit: '100' })
+  listAccessInvitations(status: AccessInvitation['status'] = 'pending', signal?: AbortSignal, page = 1): Promise<AccessInvitationList> {
+    const params = new URLSearchParams({ status, pagination: JSON.stringify({ page, limit: 50, total: true }) })
     return this.#request(`/management/v1/access/invitations?${params}`, signal, isAccessInvitationList)
   }
   createAccessInvitation(input: { email: string; roleIds?: readonly string[]; teamIds?: readonly string[]; expiresInDays: number }): Promise<AccessInvitation> {
@@ -507,14 +508,11 @@ export class DashboardClient {
   removeApplication(id: string): Promise<unknown> {
     return this.#mutation(`/management/v1/applications/${encodeURIComponent(id)}`, 'DELETE', {}, (value): value is { removed: true } => isRecord(value) && value.removed === true)
   }
-  listJobs(input: { limit?: number; before?: string; status?: JobStatus } = {}, signal?: AbortSignal): Promise<readonly JobExecution[]> {
-    const query = new URLSearchParams()
-    if (input.limit !== undefined) query.set('limit', String(input.limit))
-    if (input.before) query.set('before', input.before)
-    if (input.status) query.set('status', input.status)
+  listJobs(input: { pagination?: Pagination; status?: JobStatus } = {}, signal?: AbortSignal): Promise<{ readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<JobExecution, import('@aonida/sdk/contracts').PaginationInput>> {
+    const query = integrityQuery(input)
     return this.#request(`/management/v1/jobs${query.size ? `?${query}` : ''}`, signal,
-      (value): value is { jobs: readonly JobExecution[] } => isRecord(value) && Array.isArray(value.jobs) && value.jobs.every(isJobExecution))
-      .then(result => result.jobs)
+      (value): value is { readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<JobExecution, import('@aonida/sdk/contracts').PaginationInput> => isRecord(value) && value.contractVersion === 1 &&
+        Array.isArray(value.results) && value.results.every(isJobExecution) && isPaginationResult(value.pagination))
   }
   getJob(id: string, signal?: AbortSignal): Promise<JobExecution> {
     return this.#request(`/management/v1/jobs/${encodeURIComponent(id)}`, signal,
@@ -528,14 +526,13 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/jobs/${encodeURIComponent(id)}/retry`, 'POST', {},
       (value): value is { changed: boolean; job: JobExecution } => isRecord(value) && typeof value.changed === 'boolean' && isJobExecution(value.job) && value.job.id === id)
   }
-  listPublicationSchedules(input: { model?: string; documentId?: string; limit?: number } = {}, signal?: AbortSignal): Promise<readonly DashboardPublicationSchedule[]> {
+  listPublicationSchedules(input: { model?: string; documentId?: string; pagination?: Pagination } = {}, signal?: AbortSignal): Promise<import('@aonida/sdk/contracts').Paginated<DashboardPublicationSchedule, Pagination>> {
     const query = new URLSearchParams()
     if (input.model) query.set('model', input.model)
-    if (input.limit) query.set('limit', String(input.limit))
+    if (input.pagination !== undefined) query.set('pagination', JSON.stringify(input.pagination))
     if (input.documentId) query.set('documentId', input.documentId)
     return this.#request(`/management/v1/publication-schedules${query.size ? `?${query}` : ''}`, signal,
-      (value): value is { schedules: readonly DashboardPublicationSchedule[] } => isRecord(value) && Array.isArray(value.schedules) && value.schedules.every(isPublicationSchedule))
-      .then(result => result.schedules)
+      (value): value is import('@aonida/sdk/contracts').Paginated<DashboardPublicationSchedule, Pagination> => isRecord(value) && isPaginationResult(value.pagination) && Array.isArray(value.results) && value.results.every(isPublicationSchedule))
   }
   getPublicationSchedule(id: string, signal?: AbortSignal): Promise<DashboardPublicationSchedule> {
     return this.#request(`/management/v1/publication-schedules/${encodeURIComponent(id)}`, signal,
@@ -557,12 +554,12 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/publication-schedules/${encodeURIComponent(id)}/retry`, 'POST', { expectedVersion },
       (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule) && value.schedule.id === id).then(value => value.schedule)
   }
-  listContentReleases(input: { limit?: number; status?: string } = {}, signal?: AbortSignal): Promise<readonly DashboardContentRelease[]> {
+  listContentReleases(input: { pagination?: Pagination; status?: string } = {}, signal?: AbortSignal): Promise<import('@aonida/sdk/contracts').Paginated<DashboardContentRelease, Pagination>> {
     const query = new URLSearchParams()
-    if (input.limit) query.set('limit', String(input.limit))
+    if (input.pagination !== undefined) query.set('pagination', JSON.stringify(input.pagination))
     if (input.status) query.set('status', input.status)
     return this.#request(`/management/v1/content-releases${query.size ? `?${query}` : ''}`, signal,
-      (value): value is { releases: readonly DashboardContentRelease[] } => isRecord(value) && Array.isArray(value.releases) && value.releases.every(isContentRelease)).then(value => value.releases)
+      (value): value is import('@aonida/sdk/contracts').Paginated<DashboardContentRelease, Pagination> => isRecord(value) && isPaginationResult(value.pagination) && Array.isArray(value.results) && value.results.every(isContentRelease))
   }
   getContentRelease(id: string, signal?: AbortSignal): Promise<DashboardContentRelease> {
     return this.#request(`/management/v1/content-releases/${encodeURIComponent(id)}`, signal,
@@ -781,8 +778,9 @@ export class DashboardClient {
     return { blob, filename, count: Number(response.headers.get('x-aonida-exported-count') ?? 0) }
   }
 
-  listDocuments(model: string, params: { tags?: import("aonida/contracts/dashboard").TagFilter; locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/modules/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
-    const query = new URLSearchParams({ page: String(params.page), limit: String(params.limit) })
+  listDocuments(model: string, params: { tags?: import("aonida/contracts/dashboard").TagFilter; locale?: string | undefined; stage?: 'draft' | 'published'; pagination?: Pagination; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/modules/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
+    const query = new URLSearchParams()
+    if (params.pagination !== undefined) query.set('pagination', typeof params.pagination === 'boolean' ? String(params.pagination) : JSON.stringify(params.pagination))
     if (params.locale) query.set('locale', params.locale)
     if (params.stage) query.set('stage', params.stage)
     if (params.publication) query.set('publication', params.publication)
@@ -847,8 +845,9 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/ordering/mode`, 'PUT', input, isOrderingSnapshot)
   }
 
-  relatedHierarchyDocuments(model: string, id: string, params: { locale?: string | undefined; stage: 'draft' | 'published'; scope: 'direct' | 'subtree'; relation: string; page: number }, signal?: AbortSignal): Promise<DashboardFindResult> {
-    const query = new URLSearchParams({ stage: params.stage, scope: params.scope, relation: params.relation, page: String(params.page) })
+  relatedHierarchyDocuments(model: string, id: string, params: { locale?: string | undefined; stage: 'draft' | 'published'; scope: 'direct' | 'subtree'; relation: string; pagination: Pagination }, signal?: AbortSignal): Promise<DashboardFindResult> {
+    const query = new URLSearchParams({ stage: params.stage, scope: params.scope, relation: params.relation,
+      pagination: typeof params.pagination === 'boolean' ? String(params.pagination) : JSON.stringify(params.pagination) })
     if (params.locale) query.set('locale', params.locale)
     return this.#request(`/models/${encodeURIComponent(model)}/hierarchy/${encodeURIComponent(id)}/related?${query}`, signal, isFindResult)
   }
@@ -862,6 +861,7 @@ export class DashboardClient {
 
   async searchDashboard(input: DashboardSearchInput, signal?: AbortSignal): Promise<DashboardSearchResponse> {
     const query = new URLSearchParams({ q: input.q, stage: input.stage })
+    if (input.pagination !== undefined) query.set('pagination', JSON.stringify(input.pagination))
     if (input.locale) query.set('locale', input.locale)
     if (input.allLocales) query.set('workspace', 'all')
     const models = searchModels(input, 512)
@@ -1051,17 +1051,18 @@ export class DashboardClient {
     throw lastError
   }
 
-  listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('aonida/contracts/dashboard').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
-    const query = new URLSearchParams({ page: String(params.page), q: params.search })
+  listAssets(model: string, params: { pagination?: Pagination; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<import('@aonida/sdk/contracts').Paginated<{ document: import('aonida/contracts/dashboard').DashboardDocument; metadata: DashboardMediaMetadata }, Pagination>> {
+    const query = new URLSearchParams({ pagination: JSON.stringify(params.pagination ?? true), q: params.search })
     if (params.kind) query.set('kind', params.kind)
     return this.#request(`/models/${encodeURIComponent(model)}/assets?${query}`, signal, isAssetPage)
   }
 
-  tags(command: import('aonida/contracts/dashboard').TagCommand): Promise<import('aonida/contracts/dashboard').TagResult> {
+  tags<const C extends import('aonida/contracts/dashboard').TagCommand>(command: C): Promise<import('aonida/contracts/dashboard').TagResponse<C>> {
+    const validTag = (tag: unknown) => isRecord(tag) && typeof tag.id === 'string' && typeof tag.name === 'string' && typeof tag.color === 'string'
     return this.#mutation('/management/v1/tags', 'POST', command,
-      (value): value is import('aonida/contracts/dashboard').TagResult => isRecord(value) && value.contractVersion === 1 &&
-        Array.isArray(value.tags) && value.tags.every(tag => isRecord(tag) && typeof tag.id === 'string' && typeof tag.name === 'string' && typeof tag.color === 'string') &&
-        isRecord(value.assignments) && typeof value.total === 'number' && typeof value.changed === 'number')
+      (value): value is import('aonida/contracts/dashboard').TagResponse<C> => isRecord(value) && value.contractVersion === 1 &&
+        (command.action === 'list' ? Array.isArray(value.results) && value.results.every(validTag) && isPaginationResult(value.pagination)
+          : Array.isArray(value.tags) && value.tags.every(validTag) && isRecord(value.assignments) && typeof value.total === 'number' && typeof value.changed === 'number'))
   }
 
   async mediaCatalog(input: MediaCatalogQuery, signal?: AbortSignal): Promise<MediaCatalogPage> {
@@ -1069,7 +1070,8 @@ export class DashboardClient {
     const models = searchModels(input, 100)
     if (models === null) throw new DashboardRequestError(400, 'INVALID_OPERATION', 'Invalid media collections.')
     if (models) params.set('model', models.join(','))
-    for (const [key, value] of Object.entries(input)) if (key !== 'model' && value !== undefined) params.set(key, key === 'filterExpression' || key === 'tags' ? JSON.stringify(value) : String(value))
+    for (const [key, value] of Object.entries(input)) if (key !== 'model' && value !== undefined) params.set(key,
+      key === 'filterExpression' || key === 'tags' || key === 'pagination' && typeof value !== 'boolean' ? JSON.stringify(value) : String(value))
     return this.#request(`/media?${params}`, signal, isMediaCatalog)
   }
 
@@ -1175,11 +1177,11 @@ export class DashboardClient {
     return result.deleted
   }
 
-  getRevisions(model: string, id: string, locale?: string, page = 1, signal?: AbortSignal): Promise<DashboardRevisionResult> {
-    const query = new URLSearchParams({ page: String(page), limit: '20' })
+  getRevisions(model: string, id: string, locale?: string, pagination: Pagination = { mode: 'page', page: 1, limit: 20, total: true }, signal?: AbortSignal): Promise<DashboardRevisionResult> {
+    const query = new URLSearchParams({ pagination: typeof pagination === 'boolean' ? String(pagination) : JSON.stringify(pagination) })
     if (locale) query.set('locale', locale)
     return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions?${query}`, signal,
-      (value): value is DashboardRevisionResult => isRevisionResult(value) && value.docs.every(row =>
+      (value): value is DashboardRevisionResult => isRevisionResult(value) && value.results.every(row =>
         row.model === model && row.documentId === id && (!locale || sameLocale(locale, row.locale))))
   }
 
@@ -1206,9 +1208,9 @@ export class DashboardClient {
     return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/comparison?${query}`, signal, isComparisonResult)
   }
 
-  getActivity(model: string, id: string, params: { locale?: string; shared?: boolean; action?: string; field?: string; fieldIdentity?: readonly string[]; from?: string; to?: string; page?: number; limit?: number }, signal?: AbortSignal): Promise<DashboardActivityResult> {
+  getActivity(model: string, id: string, params: { locale?: string; shared?: boolean; action?: string; field?: string; fieldIdentity?: readonly string[]; from?: string; to?: string; pagination?: Pagination }, signal?: AbortSignal): Promise<DashboardActivityResult> {
     const query = new URLSearchParams()
-    for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, key === 'fieldIdentity' ? JSON.stringify(value) : String(value))
+    for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, key === 'fieldIdentity' ? JSON.stringify(value) : key === 'pagination' && typeof value !== 'boolean' ? JSON.stringify(value) : String(value))
     return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/activity${query.size ? `?${query}` : ''}`, signal, isActivityResult)
   }
 
@@ -1217,14 +1219,14 @@ export class DashboardClient {
   }
 
   listRedirects(input: { page: number; limit: number; scopeKey?: string; query?: string; statusCode?: 301 | 302; origin?: 'manual' | 'automatic'; enabled?: boolean; sort?: string }, signal?: AbortSignal) {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     for (const key of ['scopeKey', 'query', 'statusCode', 'origin', 'enabled', 'sort'] as const) {
       const value = input[key]
       if (value !== undefined && value !== '') params.set(key, String(value))
     }
-    return this.#request(`/management/v1/redirects?${params}`, signal, (value): value is { contractVersion: 1; items: DashboardRedirectRule[]; total: number; page: number; limit: number } =>
-      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.items) && value.items.every(isDashboardRedirectRule) &&
-      Number.isInteger(value.total) && Number.isInteger(value.page) && Number.isInteger(value.limit))
+    return this.#request(`/management/v1/redirects?${params}`, signal, (value): value is { contractVersion: 1; results: DashboardRedirectRule[]; pagination: import('@aonida/sdk/contracts').PaginationResult<{ total: true }> } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.results) && value.results.every(isDashboardRedirectRule) &&
+      isPaginationResult(value.pagination) && isRecord(value.pagination) && value.pagination.mode === 'page' && !!value.pagination.total)
   }
 
   createRedirect(input: DashboardRedirectInput): Promise<{ contractVersion: 1; redirect: DashboardRedirectRule }> {
@@ -1298,14 +1300,14 @@ export class DashboardClient {
 interface AccessRole { id: string; name: string; description: string; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
 interface AccessTeam { id: string; name: string; description: string; memberCount: number; version: number; createdAt: string; updatedAt: string }
 interface AccessTeamMember { userId: string; name: string; email: string; status: 'active' | 'inactive' }
-interface AccessTeamList { contractVersion: 1; teams: readonly AccessTeam[]; total: number; page: number; limit: number }
-interface AccessTeamMemberList { contractVersion: 1; members: readonly AccessTeamMember[]; total: number; page: number; limit: number }
+type AccessTeamList = { contractVersion: 1; } & import('@aonida/sdk/contracts').Paginated<AccessTeam, { total: true }>
+type AccessTeamMemberList = { contractVersion: 1; } & import('@aonida/sdk/contracts').Paginated<AccessTeamMember, { total: true }>
 interface AccessUserRoleAssignment { role: AccessRole; direct: boolean; teams: readonly { id: string; name: string }[] }
 interface AccessUser { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; status: 'active' | 'inactive'; superAdmin: boolean; roles: readonly AccessRole[]; teamMemberships: readonly {id:string;name:string}[]; effectiveRoleAssignments: readonly AccessUserRoleAssignment[]; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
 interface AccountProfile { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; version: number }
-interface AccessUserList { contractVersion: 1; users: readonly AccessUser[]; profileFields: readonly DashboardField[]; total: number; page: number; limit: number }
+type AccessUserList = { contractVersion: 1; profileFields: readonly DashboardField[]; } & import('@aonida/sdk/contracts').Paginated<AccessUser, { total: true }>
 interface AccessInvitation { id: string; email: string; roleIds: readonly string[]; teamIds: readonly string[]; status: 'pending' | 'accepted' | 'expired' | 'revoked'; expiresAt: string; createdAt: string; createdBy: string | null; acceptedAt: string | null }
-interface AccessInvitationList { contractVersion: 1; invitations: readonly AccessInvitation[]; total: number; page: number; limit: number }
+type AccessInvitationList = { contractVersion: 1; } & import('@aonida/sdk/contracts').Paginated<AccessInvitation, { total: true }>
 interface AccessUserSession { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }
 function isAccessUserSession(value: unknown): value is AccessUserSession {
   return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.expiresAt) && (value.ipAddress === null || isString(value.ipAddress)) && (value.userAgent === null || isString(value.userAgent))
@@ -1315,7 +1317,7 @@ function isAccessInvitation(value: unknown): value is AccessInvitation {
     ['pending', 'accepted', 'expired', 'revoked'].includes(String(value.status)) && isString(value.expiresAt) && isString(value.createdAt) && (value.createdBy === null || isString(value.createdBy)) && (value.acceptedAt === null || isString(value.acceptedAt))
 }
 function isAccessInvitationList(value: unknown): value is AccessInvitationList {
-  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.invitations) && value.invitations.every(isAccessInvitation) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.results) && value.results.every(isAccessInvitation) && isPaginationResult(value.pagination) && isRecord(value.pagination) && value.pagination.mode === 'page' && !!value.pagination.total
 }
 interface AccessPermission { id: string; resource: string; action: string; label: string | Record<string, string>; group: string; protected?: boolean }
 function isAccessPermission(value: unknown): value is AccessPermission {
@@ -1333,10 +1335,10 @@ function isAccessTeamMember(value: unknown): value is AccessTeamMember {
   return isRecord(value) && isString(value.userId) && isString(value.name) && isString(value.email) && (value.status === 'active' || value.status === 'inactive')
 }
 function isAccessTeamList(value: unknown): value is AccessTeamList {
-  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.teams) && value.teams.every(isAccessTeam) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.results) && value.results.every(isAccessTeam) && isPaginationResult(value.pagination) && isRecord(value.pagination) && value.pagination.mode === 'page' && !!value.pagination.total
 }
 function isAccessTeamMemberList(value: unknown): value is AccessTeamMemberList {
-  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.members) && value.members.every(isAccessTeamMember) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.results) && value.results.every(isAccessTeamMember) && isPaginationResult(value.pagination) && isRecord(value.pagination) && value.pagination.mode === 'page' && !!value.pagination.total
 }
 function isAccessUser(value: unknown): value is AccessUser {
   return isRecord(value) && isString(value.userId) && isString(value.email) && isString(value.name) && isString(value.firstName) && isString(value.lastName) &&
@@ -1350,8 +1352,8 @@ function isAccountProfile(value: unknown): value is AccountProfile {
     isString(value.firstName) && isString(value.lastName) && isRecord(value.profile) && Number.isSafeInteger(value.version) && Number(value.version) > 0
 }
 function isAccessUserList(value: unknown): value is AccessUserList {
-  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) && value.users.every(isAccessUser) &&
-    Array.isArray(value.profileFields) && value.profileFields.every(isDashboardField) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.results) && value.results.every(isAccessUser) &&
+    Array.isArray(value.profileFields) && value.profileFields.every(isDashboardField) && isPaginationResult(value.pagination) && isRecord(value.pagination) && value.pagination.mode === 'page' && !!value.pagination.total
 }
 function isIdentityDirectory(value: unknown): value is { contractVersion: 1; users: readonly DashboardIdentityOption[] } {
   return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) &&
@@ -1427,7 +1429,7 @@ function isDashboardSearchResult(value: unknown): value is DashboardSearchResult
 function isDashboardSearchResponse(value: unknown): value is DashboardSearchResponse {
   return isRecord(value) && (value.tags === undefined || Array.isArray(value.tags) && value.tags.length <= 5 &&
     value.tags.every(tag => isRecord(tag) && isString(tag.id) && isString(tag.name))) &&
-    Array.isArray(value.results) && value.results.every(isDashboardSearchResult) && typeof value.truncated === 'boolean'
+    Array.isArray(value.results) && value.results.every(isDashboardSearchResult) && isPaginationResult(value.pagination)
 }
 
 function isDashboardSearchReferencesResponse(value: unknown): value is DashboardSearchReferencesResponse {
@@ -1476,12 +1478,23 @@ function documentFor(id: string | undefined, locale?: string) {
   }
 }
 function isDocumentResult(value: unknown): value is DashboardDocumentResult { return isRecord(value) && (value.document === null || isDocument(value.document)) && Array.isArray(value.translations) && value.translations.every(isTranslation) && (value.workspace === undefined || isWorkspace(value.workspace)) }
+function isPaginationResult(value: unknown): boolean {
+  if (value === false) return true
+  if (!isRecord(value) || !isRecord(value.nav) || !isRecord(value.nav.has) || typeof value.nav.has.prev !== 'boolean' || typeof value.nav.has.next !== 'boolean') return false
+  const totalValid = value.total === undefined || isRecord(value.total) && isNumber(value.total.items) &&
+    (value.mode === 'cursor' || isNumber(value.total.pages))
+  if (!totalValid || !isNumber(value.limit)) return false
+  if (value.mode === 'cursor') return isRecord(value.nav.cursors) &&
+    (value.nav.cursors.prev === null || isString(value.nav.cursors.prev)) && (value.nav.cursors.next === null || isString(value.nav.cursors.next))
+  return value.mode === 'page' && isNumber(value.page) && isRecord(value.range) && isNumber(value.range.from) && isNumber(value.range.to) &&
+    isRecord(value.nav.pages) && (value.nav.pages.prev === null || isNumber(value.nav.pages.prev)) && (value.nav.pages.next === null || isNumber(value.nav.pages.next))
+}
 function isWorkspace(value: unknown): boolean {
   return isRecord(value) && isString(value.id) && (value.shared === null || isRecord(value.shared)) && typeof value.hasSharedChanges === 'boolean' && Array.isArray(value.locales) && value.locales.every(item => isRecord(item) && isString(item.locale) && (item.values === null || isRecord(item.values)) && isNumber(item.required) && isNumber(item.complete) && Array.isArray(item.issues))
 }
 function isTranslationDetails(value: unknown): value is DashboardTranslationDetails { return isRecord(value) && isString(value.id) && Array.isArray(value.translations) && value.translations.every(isTranslation) }
 function isFindResult(value: unknown): value is DashboardFindResult {
-  return isRecord(value) && Array.isArray(value.docs) && value.docs.every(isDocument) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) && isRecord(value.translations) && Object.values(value.translations).every(isNumber)
+  return isRecord(value) && Array.isArray(value.results) && value.results.every(isDocument) && isPaginationResult(value.pagination) && isRecord(value.translations) && Object.values(value.translations).every(isNumber)
 }
 function isHierarchySnapshot(value: unknown): value is HierarchySnapshot {
   return isRecord(value) && (value.mode === 'global' || value.mode === 'per-locale') && isNumber(value.version) && Array.isArray(value.nodes) &&
@@ -1502,8 +1515,8 @@ function isOrderingContexts(value: unknown): value is { readonly contexts: reado
   return isRecord(value) && isNumber(value.total) && Array.isArray(value.contexts) && value.contexts.every(item => isRecord(item) && isString(item.id) && isString(item.title))
 }
 function isRevision(value: unknown): value is DashboardRevision { return isRecord(value) && isString(value.id) && isString(value.model) && isString(value.documentId) && (value.locale === undefined || isString(value.locale)) && isString(value.operation) && isNumber(value.version) && isString(value.createdAt) }
-function isRevisionResult(value: unknown): value is DashboardRevisionResult { return isRecord(value) && Array.isArray(value.docs) && value.docs.every(isRevision) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) }
-function isActivityResult(value: unknown): value is DashboardActivityResult { return isRecord(value) && Array.isArray(value.docs) && value.docs.every(item => isRecord(item) && isString(item.id) && isString(item.action) && isString(item.createdAt) && isRecord(item.resource) && Array.isArray(item.changes)) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) }
+function isRevisionResult(value: unknown): value is DashboardRevisionResult { return isRecord(value) && Array.isArray(value.results) && value.results.every(isRevision) && isPaginationResult(value.pagination) }
+function isActivityResult(value: unknown): value is DashboardActivityResult { return isRecord(value) && Array.isArray(value.results) && value.results.every(item => isRecord(item) && isString(item.id) && isString(item.action) && isString(item.createdAt) && isRecord(item.resource) && Array.isArray(item.changes)) && isPaginationResult(value.pagination) }
 function isComparisonResult(value: unknown): value is DashboardComparisonResult {
   if (!isRecord(value) || !isRecord(value.left) || !isString(value.left.label) || !(value.left.snapshot === null || isRecord(value.left.snapshot)) || !isRecord(value.right) || !isString(value.right.label) || !(value.right.snapshot === null || isRecord(value.right.snapshot)) || !['all', 'shared', 'localized'].includes(String(value.scope)) || !isRecord(value.diff)) return false
   return Array.isArray(value.diff.changes) && Array.isArray(value.diff.changedFields) && value.diff.changedFields.every(isString) && typeof value.diff.comparable === 'boolean'
@@ -1675,14 +1688,14 @@ function isEditorialFeed(value: unknown): value is { entries: readonly Editorial
     (row.status === undefined || row.status === 'draft' || row.status === 'modified' || row.status === 'published'))
 }
 
-function isAssetPage(value: unknown): value is { docs: { document: import('aonida/contracts/dashboard').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean } {
-  return isRecord(value) && typeof value.hasNext === 'boolean' && Array.isArray(value.docs) &&
-    value.docs.every(item => isRecord(item) && isDocument(item.document) && isMediaMetadata(item.metadata))
+function isAssetPage(value: unknown): value is import('@aonida/sdk/contracts').Paginated<{ document: import('aonida/contracts/dashboard').DashboardDocument; metadata: DashboardMediaMetadata }, Pagination> {
+  return isRecord(value) && isPaginationResult(value.pagination) && Array.isArray(value.results) &&
+    value.results.every(item => isRecord(item) && isDocument(item.document) && isMediaMetadata(item.metadata))
 }
 
 function isMediaCatalog(value: unknown): value is MediaCatalogPage {
-  return isRecord(value) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit) &&
-    Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.id) && isString(row.model) &&
+  return isRecord(value) && Array.isArray(value.results) && isPaginationResult(value.pagination) &&
+    value.results.every(row => isRecord(row) && isString(row.id) && isString(row.model) &&
       isString(row.filename) && isString(row.createdAt) && (row.file === null || isRecord(row.file) &&
         isString(row.file.filename) && isString(row.file.contentType) && isNumber(row.file.size)))
 }
@@ -1800,13 +1813,14 @@ function isNotificationTypeInfo(value: unknown): value is NotificationTypeInfo {
     typeof value.optional === 'boolean' && isString(value.messageKey)
 }
 
-function integrityQuery(input: Record<string, string | number | boolean | undefined>): URLSearchParams {
+function integrityQuery(input: Record<string, unknown>): URLSearchParams {
   const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key, String(value))
+  for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key,
+    value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value))
   return params
 }
 
-function integrityPath(model: string, id: string, input: Record<string, string | number | boolean | undefined>): string {
+function integrityPath(model: string, id: string, input: Record<string, unknown>): string {
   return `/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/integrity?${integrityQuery(input)}`
 }
 

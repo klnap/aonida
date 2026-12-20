@@ -63,7 +63,7 @@ test('App document calls share a verified session and roll back with their opera
         },
       } } },
       providers: { storage: { default: fakeStorage().adapter } },
-      models, database: { url, migrations: playgroundMigrations },
+      contentAPI: { cursorSecret: crypto.randomUUID() }, models, database: { url, migrations: playgroundMigrations },
       authentication: { baseURL, secret: 'foundation-document-test-secret-32-characters' },
     }, { root: aonidaRepositoryRoot, production: false })
     try {
@@ -93,18 +93,18 @@ test('App document calls share a verified session and roll back with their opera
       await expect(host.app.api.tags({ action: 'list' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await host.app.api.tags({ action: 'assign', model, documentIds: [created.id], ids: [tag!.id] }, options)
       await expect(host.app.api.search({ query: 'Blue' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
-      expect((await host.app.api.search({ query: 'example.pdf' }, options)).results).toMatchObject([{ model: 'asset', id: uploaded.document.id }])
-      expect((await host.app.api.find({ model, search: 'blue', tags: { ids: [tag!.id] } }, options)).totalDocs).toBe(1)
-      expect((await host.app.api.find({ model, tags: { ids: [tag!.id] } }, options)).totalDocs).toBe(1)
-      expect((await host.app.api.find({ model, where: {}, sort: [], select: { title: true } }, options)).docs).toEqual([data])
-      await expect(host.app.api.find({ model, select: { missing: true } }, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      expect((await host.app.api.search({ query: 'example.pdf' }, options)).results).toMatchObject([{ model: 'asset', data: { id: uploaded.document.id } }])
+      expect((await host.app.api.find({ pagination: { total: true }, model, search: 'blue', tags: { ids: [tag!.id] } }, options)).pagination.total.items).toBe(1)
+      expect((await host.app.api.find({ pagination: { total: true }, model, tags: { ids: [tag!.id] } }, options)).pagination.total.items).toBe(1)
+      expect((await host.app.api.find({ pagination: { total: true }, model, where: {}, sort: [], select: { title: true } }, options)).results).toEqual([data])
+      await expect(host.app.api.find({ pagination: { total: true }, model, select: { missing: true } }, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       expect(created.id).toMatch(/^product_variant_/)
       const rollback = Operation({
         name: 'catalog.rollback', access: { permission: 'documents:read' }, input: z.object({}),
         async run({ app }) {
           const nested = await app.api.create({ model, data })
           await app.events.emit(updated, { id: nested.id })
-          expect((await app.api.find({ model })).totalDocs).toBe(2)
+          expect((await app.api.find({ pagination: { total: true }, model })).pagination.total.items).toBe(2)
           throw new Error('rollback probe')
         },
       })
@@ -143,8 +143,16 @@ test('App document calls share a verified session and roll back with their opera
       expect(reactions).toEqual([reactions[0], reactions[0]])
       expect(await host.app.processJobs()).toMatchObject({ completed: 1 })
       expect(ran).toEqual([created.id])
-      expect((await host.app.api.find({ model }, options)).docs.map(doc => doc.id)).toEqual([created.id])
+      expect((await host.app.api.find({ pagination: { total: true }, model }, options)).results.map(doc => doc.id)).toEqual([created.id])
 
+      const grouped = await host.app.api.search({ query: 'blue', groupBy: 'model', model: {
+        productVariant: { pagination: { mode: 'cursor', total: true }, select: { title: true } },
+        notice: { pagination: false },
+      } }, options)
+      expect(grouped.results.productVariant).toEqual([data])
+      expect(grouped.pagination.productVariant.total.items).toBe(1)
+      expect(grouped.pagination.notice).toBe(false)
+      expect(grouped.results.notice).toEqual([])
       const [owner] = await host.services.accessManagement.lookupActiveUsers({ query: credentials.email, limit: 1 })
       const role = await host.services.accessManagement.createRole({ name: 'Reader', actorId: owner!.id,
         permissions: ['catalog:checkAccess', 'documents:read', 'model.productvariant:read', 'field.productvariant.title:read'] })
@@ -160,6 +168,14 @@ test('App document calls share a verified session and roll back with their opera
       const reader = await host.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: session } }))
       if (reader.status !== 'ok') throw new Error(reader.status)
       const access = { actor: reader.actor }
+      const sequence = host.app.api.paginate({ model, pagination: { mode: 'cursor', limit: 1 } }, access)
+      const seen = []
+      for await (const row of sequence) seen.push(row.id)
+      expect(seen).toEqual([created.id])
+      const cancelled = new AbortController()
+      cancelled.abort()
+      const batches = host.app.api.paginate({ model }, { ...access, signal: cancelled.signal }).pages()
+      expect((await batches[Symbol.asyncIterator]().next()).done).toBe(true)
       const hits = await host.app.api.search({ query: 'blue', model }, access)
       for (const selected of [[model], [model, model], [model, 'notice']] as const)
         expect(await host.app.api.search({ query: 'blue', model: selected }, access)).toEqual(hits)
@@ -169,7 +185,7 @@ test('App document calls share a verified session and roll back with their opera
       for (const invalid of [{ model: [] }, { model: '' }, { model: null }, { model: [model, 1] }, { model: [model, 'unknown'] },
         { model: Array(513).fill(model) }, { models: [model] }, { model, models: [model] }])
         await expect(host.app.api.search({ query: 'blue', ...invalid } as never, options)).rejects.toMatchObject({ code: 'QUERY_VALIDATION_ERROR' })
-      expect(hits.results).toEqual([{ model, id: created.id, title: 'Blue', kind: 'document' }])
+      expect(hits.results).toEqual([{ model, data: { id: created.id, title: 'Blue', kind: 'document' } }])
       expect((await host.app.api.search({ query: 'example.pdf' }, access)).results).toEqual([])
       await expect(host.app.api.execute(checkCatalog, {}, access)).resolves.toBe(true)
       await expect(host.app.api.execute('catalog.checkAccess', {}, access)).resolves.toBe(true)
@@ -182,13 +198,13 @@ test('App document calls share a verified session and roll back with their opera
       await expect(host.app.media.list({ model: ['asset'] }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.media.reconcile({}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.media.upload({ file }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
-      expect((await host.app.api.find({ model }, access)).docs[0]?.title).toBe('Blue')
-      expect((await host.app.api.find({ model, select: { title: true } }, access)).docs).toEqual([data])
+      expect((await host.app.api.find({ pagination: { total: true }, model }, access)).results[0]?.title).toBe('Blue')
+      expect((await host.app.api.find({ pagination: { total: true }, model, select: { title: true } }, access)).results).toEqual([data])
       await expect(host.app.api.create({ model, data }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       const notice = await host.app.api.create({ model: 'notice', data: { title: 'First' } }, options)
       const restricted = { query: 'First', model: [model, 'notice'] } as const
-      expect((await host.app.api.search(restricted, options)).results).toMatchObject([{ model: 'notice', id: notice.id }])
-      expect(await host.app.api.search(restricted, access)).toEqual({ results: [], truncated: false })
+      expect((await host.app.api.search(restricted, options)).results).toMatchObject([{ model: 'notice', data: { id: notice.id } }])
+      expect(await host.app.api.search(restricted, access)).toMatchObject({ results: [], pagination: { nav: { has: { next: false } } } })
       const target = { model: 'notice', id: notice.id }
       const history = Operation({
         name: 'catalog.history', access: { permission: 'documents:read' }, input: z.object({}),
@@ -230,7 +246,7 @@ test('App document calls share a verified session and roll back with their opera
       expect([...translated.published].sort()).toEqual(['en', 'pl'])
       expect((await host.services.api.findById({ ...translation, locale: 'en', stage: 'published' }))?.title).toBe('News')
       const revisions = await host.app.api.execute(history, {}, access)
-      const revisionId = revisions.docs[0]!.id
+      const revisionId = revisions.results[0]!.id
       const restore = Operation({
         name: 'catalog.restore', access: { permission: 'documents:read' }, input: z.object({}),
         async run({ ctx }) {
@@ -245,13 +261,13 @@ test('App document calls share a verified session and roll back with their opera
         run: ({ ctx }) => ctx.documents.delete({ ...target, expectedVersion: restored.version! }),
       })
       await expect(host.app.api.execute(trash, {}, access)).resolves.toBe(true)
-      const receipt = (await host.services.api.listTrash({ model: 'notice' })).entries[0]!
+      const receipt = (await host.services.api.listTrash({ model: 'notice' })).results[0]!
       const recover = Operation({
         name: 'catalog.recover', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ ctx }) => ctx.documents.restoreTrash({ ...target, trashedAt: receipt.trashedAt, expectedVersion: receipt.version! }),
       })
       await expect(host.app.api.execute(recover, {}, access)).resolves.toBe(true)
-      expect((await host.app.api.find({ model: 'notice' }, access)).docs[0]?.title).toBe('First')
+      expect((await host.app.api.find({ pagination: { total: true }, model: 'notice' }, access)).results[0]?.title).toBe('First')
       const inspect = Operation({
         name: 'catalog.inspectNotice', access: { permission: 'documents:read' }, input: z.object({}),
         run: async ({ ctx }) => ({
@@ -296,8 +312,9 @@ test('App document calls share a verified session and roll back with their opera
       await host.services.accessManagement.assignRoles({ userId, roleIds: [], actorId: owner!.id })
       await expect(host.app.media.stat(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.execute(checkCatalog, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(sequence[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.search({ query: 'Blue' }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
-      await expect(host.app.api.find({ model }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.api.find({ pagination: { total: true }, model }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     } finally { await host.close() }
   })
 }, 30000)

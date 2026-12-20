@@ -136,7 +136,8 @@ export function authorizeApplicationDocument(
   if (input.where && [...whereFieldNames(input.where as Where)].some(path => path !== 'id' && !isRoleQueryablePath(model.id, model.fields, path, grants))) {
     deny('The credential cannot filter by one or more fields.')
   }
-  if (Array.isArray(input.sort) && input.sort.some(value => typeof value !== 'string' || !isDocumentSortAllowed(model, value, grants))) {
+  const sorts = typeof input.sort === 'string' ? [input.sort] : input.sort
+  if (Array.isArray(sorts) && sorts.some(value => typeof value !== 'string' || !isDocumentSortAllowed(model, value, grants))) {
     deny('The credential cannot sort by one or more fields.')
   }
   if ((action === 'listDocuments' || action === 'getDocument' || action === 'getSingleton') &&
@@ -162,7 +163,7 @@ export function authorizeApplicationDocument(
   const project = (document: LocalDocument) => projectRoleDocument(model.id, document, model.fields, grants)
   if (method === 'find') return result => {
     const page = result as FindResult
-    return { ...page, docs: page.docs.map(project) }
+    return { ...page, results: page.results.map(project) }
   }
   if (documentResults.has(method)) return result => result === null ? null : project(result as LocalDocument)
 }

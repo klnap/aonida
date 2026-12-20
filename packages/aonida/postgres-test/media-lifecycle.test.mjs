@@ -158,21 +158,37 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
   })
 }
 
+test('media pickers traverse a bounded catalog and reject changed filters', () =>
+  library(async ({ media, options, upload }) => {
+    const a = await upload('ant.png', 'Ant')
+    const z = await upload('zebra.png', 'Zebra')
+    const list = (cursor, search) => media.list({ model: 'asset', sort: 'filename', search,
+      pagination: { mode: 'cursor', limit: 1, ...cursor } }, options)
+    const first = await list({})
+    expect(first.results[0].id).toBe(a.id)
+    expect(first.pagination.total).toBeUndefined()
+    const after = first.pagination.nav.cursors.next
+    const next = await list({ after })
+    expect(next.results[0].id).toBe(z.id)
+    expect((await list({ before: next.pagination.nav.cursors.prev })).results).toEqual(first.results)
+    await expect(list({ after }, 'Zebra')).rejects.toMatchObject({ code: 'INVALID_CURSOR' })
+  }, undefined, [], { cursorSecret: crypto.randomUUID() }), 60000)
+
 test(
   'catalog filtering, range reads and deletion keep original and rendition identities separate',
   () =>
     library(async ({ media, options, upload, storage }) => {
       const z = await upload('zebra.png', 'Zebra')
       const a = await upload('ant.png', 'Ant')
-      const list = (input) => media.list({ model: ['asset'], ...input }, options)
-      const single = await media.list({ model: 'asset', search: 'ant' }, options)
+      const list = (input) => media.list({ model: ['asset'], pagination: { total: true }, ...input }, options)
+      const single = await media.list({ model: 'asset', pagination: { total: true }, search: 'ant' }, options)
       expect(await list({ search: 'ant' })).toEqual(single)
       expect(await list({ model: ['asset', 'asset'], search: 'ant' })).toEqual(single)
       for (const invalid of [{ model: [] }, { model: 'missing' }, { models: ['asset'] }])
         await expect(media.list(invalid, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
-      expect(await list({ sort: 'filename', limit: 1, page: 2 })).toMatchObject({
-        total: 2,
-        docs: [{ ...z, filename: 'zebra.png' }],
+      expect(await list({ sort: 'filename', pagination: { limit: 1, page: 2, total: true } })).toMatchObject({
+        pagination: { total: { items: 2 } },
+        results: [{ ...z, filename: 'zebra.png' }],
       })
       expect(
         await list({
@@ -182,19 +198,19 @@ test(
           maxBytes: bytes.length,
         }),
       ).toMatchObject({
-        total: 1,
-        docs: [{ ...a, file: { width: 1, height: 1, size: bytes.length } }],
+        pagination: { total: { items: 1 } },
+        results: [{ ...a, file: { width: 1, height: 1, size: bytes.length } }],
       })
-      expect((await list({ maxBytes: bytes.length - 1 })).total).toBe(0)
-      expect((await list({ kinds: ['video'] })).total).toBe(0)
+      expect((await list({ maxBytes: bytes.length - 1 })).pagination.total.items).toBe(0)
+      expect((await list({ kinds: ['video'] })).pagination.total.items).toBe(0)
       expect(await media.listVisual({ model: 'asset', search: 'Zebra' }, options)).toMatchObject({
-        hasNext: false,
-        docs: [{ document: { id: z.id, title: 'Zebra' } }],
+        pagination: { nav: { has: { next: false } } },
+        results: [{ document: { id: z.id, title: 'Zebra' } }],
       })
       expect((await media.usage(a, options)).docs).toEqual([])
+      for (const pagination of [{ limit: 101 }, { page: 0 }])
+        await expect(list({ pagination })).rejects.toMatchObject({ code: 'INVALID_PAGINATION' })
       for (const input of [
-        { limit: 101 },
-        { page: 0 },
         { search: 'a\0b' },
         { sort: 'unknown' },
         { minBytes: 10, maxBytes: 1 },
@@ -219,7 +235,7 @@ test(
       await expect(media.deleteMany([z, z], options)).rejects.toMatchObject({
         code: 'INVALID_OPERATION',
       })
-      expect((await list({})).total).toBe(2)
+      expect((await list({})).pagination.total.items).toBe(2)
       expect(await media.deleteMany([z, a], options)).toMatchObject(
         [z, a].map((asset) => ({
           ...asset,
@@ -232,7 +248,7 @@ test(
         { ...z, status: 'deleted' },
         { ...a, status: 'deleted' },
       ])
-      expect((await list({})).total).toBe(0)
+      expect((await list({})).pagination.total.items).toBe(0)
       expect(await media.get(derived, options)).toBeNull()
       for (const { key } of storage.calls.all.filter((call) => call.method === 'put'))
         expect(await storage.adapter.stat(key)).toBeNull()
@@ -260,7 +276,7 @@ test(
       await sql`UPDATE aonida_media.media SET created_at=now()-interval '2 hours' WHERE state='staged'`
       expect((await media.reconcile({}, options)).cleaned).toHaveLength(1)
       expect(await storage.adapter.stat(original.key)).toBeNull()
-      expect((await media.list({ model: ['asset'] }, options)).total).toBe(0)
+      expect((await media.list({ model: ['asset'], pagination: { total: true } }, options)).pagination.total.items).toBe(0)
       storage.calls.clear()
       const intact = await upload('available.png', 'Available')
       const missing = await upload('gone.png', 'Missing')
@@ -279,7 +295,7 @@ test(
       expect(await media.stat(intact, options)).toMatchObject({ size: bytes.length })
       const retry = await media.reconcile({}, options)
       expect(retry.issues.map((issue) => issue.id)).not.toContain(intact.id)
-      expect((await media.list({ model: ['asset'] }, options)).total).toBe(2)
+      expect((await media.list({ model: ['asset'], pagination: { total: true } }, options)).pagination.total.items).toBe(2)
     }),
   60000,
 )
@@ -380,26 +396,25 @@ test(
         height: 1,
       })
       expect(
-        (await client.listAssets(model, { page: 1, search: 'Press', kind: 'image' })).docs,
+        (await client.listAssets(model, { pagination: { page: 1 }, search: 'Press', kind: 'image' })).results,
       ).toMatchObject([{ document: { id } }])
       const query = {
         model: [model],
         kinds: ['image'],
         minBytes: bytes.length,
         maxBytes: bytes.length,
-        page: 1,
-        limit: 10,
+        pagination: { page: 1, limit: 10, total: true },
         sort: 'filename',
       }
       const catalog = await client.mediaCatalog(query)
-      expect(catalog).toMatchObject({ total: 1, docs: [{ id, model, filename: 'press.png' }] })
+      expect(catalog).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ id, model, filename: 'press.png' }] })
       expect(JSON.stringify(catalog)).not.toContain('objectKey')
       for (const patch of [
         { kinds: ['bogus'] },
         { sort: 'unknown' },
         { model: [''] },
-        { page: -1 },
-        { limit: 101 },
+        { pagination: { page: -1 } },
+        { pagination: { limit: 101 } },
       ])
         await expect(client.mediaCatalog({ ...query, ...patch })).rejects.toMatchObject({
           status: 400,
@@ -443,7 +458,7 @@ test(
       ])
       expect((await fetch(client.assetThumbnailURL(model, id))).status).toBe(404)
       expect((await fetch(resource + '/file' + rendition)).status).toBe(404)
-      expect((await client.mediaCatalog(query)).total).toBe(0)
+      expect((await client.mediaCatalog(query)).pagination.total.items).toBe(0)
     }),
   60000,
 )
@@ -591,7 +606,7 @@ test(
       expect(await a.cancel()).toMatchObject({ cancelled: false })
       expect(await a.claim()).toBe(201)
       expect((await a.finish()).document).toEqual(result.document)
-      expect((await host.services.api.find({ model: 'asset' })).totalDocs).toBe(1)
+      expect((await host.services.api.find({ model: 'asset', pagination: { total: true } })).pagination.total.items).toBe(1)
       await a.remove()
       await expect(
         host.services.media.completeUploadTransfer({
@@ -825,7 +840,7 @@ test(
       })
       const recovered = await media.reconcile({}, options)
       expect(recovered.issues).toEqual([{ storage: 'local', id: orphan, status: 'orphan' }])
-      expect((await media.list({ model: ['asset'] }, options)).docs).toMatchObject([
+      expect((await media.list({ model: ['asset'] }, options)).results).toMatchObject([
         { ...asset, filename: 'restored.png' },
       ])
       expect(await media.stat(rendition, options)).toMatchObject({ filename: 'preview.png' })
@@ -1005,10 +1020,10 @@ test('Management pages media and redacted references consistently with the authe
         [1, first],
         [2, second],
       ]) {
-        const catalog = await read(base + '?sort=filename&model=asset&limit=1&page=' + page)
-        expect(catalog).toMatchObject({ contractVersion: 1, result: { total: 2, docs: [asset] } })
+        const catalog = await read(base + '?sort=filename&model=asset&pagination=' + JSON.stringify({ limit: 1, page, total: true }))
+        expect(catalog).toMatchObject({ contractVersion: 1, result: { pagination: { total: { items: 2 } }, results: [asset] } })
         expect(catalog.result).toEqual(
-          await client.mediaCatalog({ model: ['asset'], sort: 'filename', limit: 1, page }),
+          await client.mediaCatalog({ model: ['asset'], sort: 'filename', pagination: { limit: 1, page, total: true } }),
         )
         const result = await read(usage + '?limit=1&page=' + page)
         expect(result).toMatchObject({
@@ -1065,7 +1080,7 @@ test(
         filename: 'image + 1.png',
         size: bytes.length,
       })
-      expect((await host.services.api.find({ model: 'asset' })).docs).toMatchObject([
+      expect((await host.services.api.find({ model: 'asset' })).results).toMatchObject([
         { id: document.id, title: 'image + 1.png' },
       ])
       expect(await sql`SELECT state FROM aonida_media.media`).toEqual([{ state: 'ready' }])
@@ -1157,7 +1172,7 @@ test('withdrawal retains rich content and media identifiers independently of new
     expect((await api.findById({ ...key, stage: 'published' })).cover).toMatchObject(cover(original))
     await api.unpublish({ ...key, expectedVersion: 3 })
     expect((await api.findById({ ...key, stage: 'draft' })).cover).toMatchObject(cover(replacement))
-    const withdrawn = (await api.findRevisions(key)).docs.find(row => row.operation === 'unpublish')
+    const withdrawn = (await api.findRevisions(key)).results.find(row => row.operation === 'unpublish')
     const detail = await api.findRevision({ ...key, revisionId: withdrawn.id })
     expect(detail.snapshot).toMatchObject({ cover: cover(original), body: created.body })
     expect(detail.snapshot.cover).not.toHaveProperty('title')

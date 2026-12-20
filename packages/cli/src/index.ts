@@ -105,7 +105,7 @@ const commands: Record<string, Command> = {
   'locales set-default': { usage: 'locales set-default <code>', run: c => request(c.target, 'PUT', `${api}/default-locale`, { code: c.args[0] }) },
   'locales delete': { usage: 'locales delete <code>', run: c => request(c.target, 'DELETE', `${api}/locales/${segment(c.args[0]!)}`, {}) },
 
-  'documents list': { usage: 'documents list <model> [--locale code] [--stage draft|published] [--page n] [--limit n] [--fields a,b] [--where json] [--sort -field,field]', options: ['locale', 'stage', 'page', 'limit', 'fields', 'where', 'sort'], run: get(c => `${api}/models/${segment(c.args[0]!)}/documents`, ['locale', 'stage', 'page', 'limit', 'fields', 'where', 'sort']) },
+  'documents list': { usage: 'documents list <model> [--locale code] [--stage draft|published] [--pagination json] [--page n] [--limit n] [--fields a,b] [--where json] [--sort -field,field]', options: ['locale', 'stage', 'pagination', 'page', 'limit', 'fields', 'where', 'sort'], run: get(c => `${api}/models/${segment(c.args[0]!)}/documents`, ['locale', 'stage', 'pagination', 'page', 'limit', 'fields', 'where', 'sort']) },
   'documents get': { usage: 'documents get <model> <id> [--locale code] [--stage draft|published]', options: ['locale', 'stage'], run: get(documentPath, ['locale', 'stage']) },
   'documents create': { usage: 'documents create <model> --file document.json [--locale code]', options: ['locale', 'file'], run: save('POST', c => `${api}/models/${segment(c.args[0]!)}/documents`, false) },
   'documents update': { usage: 'documents update <model> <id> --file patch.json [--version n] [--locale code] [--scope shared|localized]', options: ['locale', 'file', 'version', 'scope'], run: save('PATCH', documentPath, true) },
@@ -143,15 +143,15 @@ const commands: Record<string, Command> = {
   'singleton get': { usage: 'singleton get <model> [--locale code] [--stage draft|published]', options: ['locale', 'stage'], run: get(c => `${api}/models/${segment(c.args[0]!)}/singleton`, ['locale', 'stage']) },
   'singleton set': { usage: 'singleton set <model> --file data.json [--version n] [--locale code] [--scope shared|localized]', options: ['locale', 'file', 'version', 'scope'], run: save('PUT', c => `${api}/models/${segment(c.args[0]!)}/singleton`, true) },
 
-  'revisions list': { usage: 'revisions list <model> <id> [--locale code] [--page n] [--limit n]', options: ['locale', 'page', 'limit'], run: get(c => `${documentPath(c)}/revisions`, ['locale', 'page', 'limit']) },
+  'revisions list': { usage: 'revisions list <model> <id> [--locale code] [--pagination json] [--page n] [--limit n]', options: ['locale', 'pagination', 'page', 'limit'], run: get(c => `${documentPath(c)}/revisions`, ['locale', 'pagination', 'page', 'limit']) },
   'revisions get': { usage: 'revisions get <model> <id> <revisionId>', run: get(c => `${documentPath(c)}/revisions/${segment(c.args[2]!)}`) },
   'revisions restore': { usage: 'revisions restore <model> <id> <revisionId> --version n [--locale code] [--include-shared]', options: ['locale', 'version', 'include-shared'], run: c => request(c.target, 'POST', `${documentPath(c)}/revisions/${segment(c.args[2]!)}/restore`, { ...optional(c.options, 'locale'), ...version(c.options), ...(c.options.get('include-shared') === true ? { includeShared: true } : {}) }) },
 
-  'trash list': { usage: 'trash list [--model id] [--q text] [--page n]', options: ['model', 'q', 'page'], run: get(() => `${api}/trash`, ['model', 'q', 'page']) },
+  'trash list': { usage: 'trash list [--model id] [--q text] [--pagination json] [--page n]', options: ['model', 'q', 'pagination', 'page'], run: get(() => `${api}/trash`, ['model', 'q', 'pagination', 'page']) },
   'trash move': { usage: 'trash move <model> <id> --impact-token t [--version n]', options: ['impact-token', 'version'], run: c => request(c.target, 'POST', `${documentPath(c)}/trash`, { ...impactToken(c.options, true), ...optionalVersion(c.options) }) },
   'trash restore': { usage: 'trash restore <model> <id> --trashed-at timestamp --impact-token t [--version n]', options: ['trashed-at', 'impact-token', 'version'], run: c => request(c.target, 'POST', `${documentPath(c)}/trash/restore`, { trashedAt: requiredOption(c.options, 'trashed-at'), ...impactToken(c.options, true), ...optionalVersion(c.options) }) },
 
-  'media list': { usage: 'media list [--model a,b] [--kinds image,video] [--search text] [--sort -createdAt] [--page n] [--limit n] [--from ts] [--to ts] [--min-bytes n] [--max-bytes n]', options: ['model', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'min-bytes', 'max-bytes'], run: c => request(c.target, 'GET', `${api}/media${queryString(c.options, ['model', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to'], { 'min-bytes': 'minBytes', 'max-bytes': 'maxBytes' })}`) },
+  'media list': { usage: 'media list [--model a,b] [--kinds image,video] [--search text] [--sort -createdAt] [--pagination json] [--page n] [--limit n] [--from ts] [--to ts] [--min-bytes n] [--max-bytes n]', options: ['model', 'kinds', 'search', 'sort', 'pagination', 'page', 'limit', 'from', 'to', 'min-bytes', 'max-bytes'], run: c => request(c.target, 'GET', `${api}/media${queryString(c.options, ['model', 'kinds', 'search', 'sort', 'pagination', 'page', 'limit', 'from', 'to'], { 'min-bytes': 'minBytes', 'max-bytes': 'maxBytes' })}`) },
   'media get': { usage: 'media get <model> <id>', run: get(c => `${api}/media/${segment(c.args[0]!)}/${segment(c.args[1]!)}/metadata`) },
   'media usage': { usage: 'media usage <model> <id> [--page n] [--limit n]', options: ['page', 'limit'], run: get(c => `${api}/media/${segment(c.args[0]!)}/${segment(c.args[1]!)}/usage`, ['page', 'limit']) },
   'media update': { usage: 'media update <model> <id> --file data.json --expected-updated-at timestamp', options: ['file', 'expected-updated-at'], async run(c) { return request(c.target, 'PATCH', `${api}/media/${segment(c.args[0]!)}/${segment(c.args[1]!)}/metadata`, { data: await readJSONInput(requiredOption(c.options, 'file')), expectedUpdatedAt: requiredOption(c.options, 'expected-updated-at') }) } },
@@ -239,6 +239,13 @@ function queryString(options: Options, names: readonly string[], renamed: Readon
   const query = new URLSearchParams()
   for (const name of names) if (options.has(name)) query.set(name, optionString(options, name))
   for (const [name, key] of Object.entries(renamed)) if (options.has(name)) query.set(key, optionString(options, name))
+  if (names.includes('pagination') && (query.has('page') || query.has('limit'))) {
+    if (query.has('pagination')) usage('Use --pagination alone or supply --page and --limit.')
+    const pagination = Object.fromEntries(['page', 'limit'].filter(name => query.has(name)).map(name => [name, positiveInteger(query.get(name)!, name)]))
+    query.delete('page')
+    query.delete('limit')
+    query.set('pagination', JSON.stringify(pagination))
+  }
   const serialized = query.toString()
   return serialized ? `?${serialized}` : ''
 }

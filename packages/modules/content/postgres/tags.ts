@@ -1,3 +1,4 @@
+import { databaseWindow, type WindowRequest } from 'aonida/database/postgres/pagination'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
 import type { PostgresModelSchema } from 'aonida/database/postgres'
@@ -41,16 +42,18 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
     if (row.height + row.size > 16) invalid('Tags support at most 16 levels.')
   }
   return {
-    async manage(command: Exclude<TagCommand, Assignment>): Promise<TagResult> {
-      if (command.action === 'list') {
-        const limit = command.limit ?? 100
-        const rows = await db.execute(sql`WITH matches AS (
-          SELECT * FROM aonida_content.tags WHERE strpos(lower(concat_ws(' ', name, description)), lower(${command.search ?? ''})) > 0
-        ) SELECT page.*, totals.total FROM (SELECT count(*)::int AS total FROM matches) totals LEFT JOIN LATERAL
-          (SELECT * FROM matches ORDER BY name,id LIMIT ${limit} OFFSET ${((command.page ?? 1)-1)*limit}) page ON true
-          ORDER BY page.name,page.id`)
-        return { ...metadata(rows.filter(row => row.id)), total: rows[0].total }
-      }
+    async list(window: WindowRequest, search = '') {
+      const { rows, pagination } = await databaseWindow(db, {
+        ...window, select: sql`*`,
+        from: sql`FROM aonida_content.tags WHERE strpos(lower(concat_ws(' ', name, description)), lower(${search})) > 0`,
+        order: [
+          { expression: sql`name`, direction: 'asc', nullable: false },
+          { expression: sql`id`, direction: 'asc', nullable: false },
+        ],
+      })
+      return { results: metadata(rows).tags, pagination }
+    },
+    async manage(command: Exclude<TagCommand, Assignment | { action: 'list' }>): Promise<TagResult> {
       if (command.action === 'read') {
         const rows = await db.execute(sql`SELECT * FROM aonida_content.tags WHERE id=${command.id}`)
         if (!rows.length) invalid('Tag does not exist.')
@@ -138,6 +141,13 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
         if (response.assignments[row.document_id]!.push(row.tag_id) > 50)
           invalid('A resource can have up to 50 tags.')
         response.total++
+      }
+      if (command.action === 'assigned' && response.total) {
+        const ids = [...new Set(Object.values(response.assignments).flat())]
+        response.tags = metadata(await db.execute(sql`WITH RECURSIVE visible AS (
+          SELECT * FROM aonida_content.tags WHERE id IN (${sql.join(ids)})
+          UNION SELECT parent.* FROM aonida_content.tags parent JOIN visible ON visible.parent_id = parent.id
+        ) SELECT * FROM visible ORDER BY id`)).tags
       }
       return response
     },

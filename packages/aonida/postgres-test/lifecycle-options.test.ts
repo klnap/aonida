@@ -55,8 +55,8 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
         } finally { await incompatible.close?.() }
         if (drafts || history) await expect(diffSchema({ url, schema: changed(drafts, !history) })).rejects.toThrow(/lifecycle transition/)
         expect((await api.findById(key))?.title).toBe('First')
-        const missing = await api.find({ model, locale: 'pl', sort: ['title'] })
-        expect(missing).toMatchObject({ docs: [], totalDocs: 0 })
+        const missing = await api.find({ model, locale: 'pl', sort: ['title'], pagination: { total: true } })
+        expect(missing).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
         expect(await api.count({ model, locale: 'en' })).toBe(1)
         let version = created.version
         if (drafts) {
@@ -67,7 +67,7 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
         version = pl.version
         let protectedId
         if (history) {
-          protectedId = (await api.findRevisions(key)).docs.at(-1)!.id
+          protectedId = (await api.findRevisions(key)).results.at(-1)!.id
           await api.setRevisionCheckpoint({ ...key, revisionId: protectedId, name: 'First' })
         } else await expect(api.findRevisions(key)).rejects.toMatchObject({ code: 'PUBLISHING_DISABLED' })
         let bound: string | undefined
@@ -75,19 +75,19 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           const saved = await api.update({ ...key, expectedVersion: version, ...(drafts ? { mode: 'autosave' as const } : {}), data: { title: 'Change ' + i } })
           version = saved.version
           if (drafts && history && i === 0) {
-            bound = (await api.findRevisions(key)).docs[0]!.id
+            bound = (await api.findRevisions(key)).results[0]!.id
             const entries = [{ model, documentId: key.id, operation: 'publish', locales: ['en'], revisionIds: [bound], expectedVersion: version }]
             await sql`INSERT INTO aonida_publication.cms_content_release (id, name, created_by, status, entries)
               VALUES (gen_random_uuid(), 'Review', 'owner', 'draft', ${JSON.stringify(entries)}::jsonb)`
           }
         }
         expect((await api.findById(key))?.title).toBe('Change 5')
-        const selection = { model, locale: 'en', sort: ['title'], limit: 1,
+        const selection = { model, locale: 'en', sort: ['title'], pagination: { limit: 1, total: true },
           where: { or: [{ title: { eq: 'Change 5' } }, { id: { eq: 'missing' } }] } }
-        expect(await api.find(selection)).toMatchObject({ docs: [{ id: key.id, title: 'Change 5' }], totalDocs: 1 })
-        expect(await api.find({ ...selection, page: 2 })).toMatchObject({ docs: [], totalDocs: 1 })
+        expect(await api.find(selection)).toMatchObject({ results: [{ id: key.id, title: 'Change 5' }], pagination: { total: { items: 1 } } })
+        expect(await api.find({ ...selection, pagination: { page: 2, limit: 1, total: true } })).toMatchObject({ results: [], pagination: { total: { items: 1 } } })
         expect(await api.find({ ...selection, where: { and: [{ slug: { eq: 'absent' } }, selection.where] } }))
-          .toMatchObject({ docs: [], totalDocs: 0 })
+          .toMatchObject({ results: [], pagination: { total: { items: 0 } } })
         expect((await api.findById({ ...key, locale: 'pl' }))?.title).toBe('Polska')
         if (version) await expect(api.update({ ...key, expectedVersion: version - 1, data: { title: 'Stale' } })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
         if (drafts) {
@@ -134,21 +134,21 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
         }
         const extra = await api.create({ model, locale: 'en', data: { title: 'AAA', slug: 'extra' } })
         const broad = { ...selection, where: { or: [{ id: { eq: key.id } }, { title: { eq: 'AAA' } }] } }
-        expect(await api.find(broad)).toMatchObject({ docs: [{ id: extra.id }], totalDocs: 2, totalPages: 2 })
-        expect(await api.find({ ...broad, page: 2 })).toMatchObject({ docs: [{ id: key.id }], totalDocs: 2 })
+        expect(await api.find(broad)).toMatchObject({ results: [{ id: extra.id }], pagination: { total: { items: 2, pages: 2 } } })
+        expect(await api.find({ ...broad, pagination: { page: 2, limit: 1, total: true } })).toMatchObject({ results: [{ id: key.id }], pagination: { total: { items: 2 } } })
         expect(await api.count({ model, locale: 'pl' })).toBe(1)
         // A localized sort tie straddles the page boundary. Neither a different
         // translation nor an unpublished draft may inflate the published total.
         const twin = await api.create({ model, locale: 'en', data: { title: 'AAA', slug: 'twin' } })
         const tied = { ...selection, where: { title: { eq: 'AAA' } } }
         const ordered = [extra.id, twin.id].sort()
-        expect(await api.find(tied)).toMatchObject({ docs: [{ id: ordered[0] }], totalDocs: 2 })
-        expect(await api.find({ ...tied, page: 2 })).toMatchObject({ docs: [{ id: ordered[1] }], totalDocs: 2 })
-        expect(await api.find({ ...tied, page: 3 })).toMatchObject({ docs: [], totalDocs: 2 })
+        expect(await api.find(tied)).toMatchObject({ results: [{ id: ordered[0] }], pagination: { total: { items: 2 } } })
+        expect(await api.find({ ...tied, pagination: { page: 2, limit: 1, total: true } })).toMatchObject({ results: [{ id: ordered[1] }], pagination: { total: { items: 2 } } })
+        expect(await api.find({ ...tied, pagination: { page: 3, limit: 1, total: true } })).toMatchObject({ results: [], pagination: { total: { items: 2 } } })
         expect(await api.count({ model, locale: 'en', where: tied.where })).toBe(2)
         if (drafts) {
           await api.publish({ model, locale: 'en', id: twin.id, expectedVersion: 1 })
-          expect(await api.find({ ...tied, stage: 'published' })).toMatchObject({ docs: [{ id: twin.id }], totalDocs: 1 })
+          expect(await api.find({ ...tied, stage: 'published' })).toMatchObject({ results: [{ id: twin.id }], pagination: { total: { items: 1 } } })
           expect(await api.count({ model, locale: 'en', where: tied.where, stage: 'published' })).toBe(1)
         }
         if (!drafts && !history) {

@@ -78,7 +78,7 @@ export function Config(input: ConfigInput): AppConfig {
   checkKeys(input, 'config', {
     models: true, modules: true, database: true, providers: true,
     media: true, dashboard: true, accessManagement: true, initialization: true,
-    translationDrift: true, localization: true, contentAPI: true, translation: true,
+    translationDrift: true, localization: true, pagination: true, contentAPI: true, translation: true,
     logger: true, administration: true, delivery: true, authentication: true,
     remoteMcp: true,
   })

@@ -26,10 +26,10 @@ test('a model-scoped import applies only the rows accepted for that collection',
       })
       const result = await client.importContentTransfer('notices', input, config)
       expect.soft(result).toMatchObject({ created: 1, failed: 1 })
-      expect((await services.api.find({ model: 'notices' })).docs).toMatchObject([
+      expect((await services.api.find({ pagination: { total: true }, model: 'notices' })).results).toMatchObject([
         { title: 'In scope' },
       ])
-      expect((await services.api.find({ model: 'bulletins' })).docs).toEqual([])
+      expect((await services.api.find({ pagination: { total: true }, model: 'bulletins' })).results).toEqual([])
     },
     [importExportModule],
     undefined,
@@ -60,10 +60,10 @@ test(
         const preview = await client.validateContentTransfer('categories', input, config, 'en')
         const result = await client.importContentTransfer('categories', input, config, 'en')
         expect(result).toMatchObject({ created: 1, failed: 1 })
-        expect((await services.api.find({ model: 'categories', locale: 'en' })).docs).toMatchObject(
+        expect((await services.api.find({ pagination: { total: true }, model: 'categories', locale: 'en' })).results).toMatchObject(
           [{ name: 'Selected' }],
         )
-        expect((await services.api.find({ model: 'categories', locale: 'pl' })).docs).toEqual([])
+        expect((await services.api.find({ pagination: { total: true }, model: 'categories', locale: 'pl' })).results).toEqual([])
         expect(preview).toMatchObject({ valid: 1, invalid: 1, creates: 1 })
       },
       [importExportModule],
@@ -97,7 +97,7 @@ test('nonlocalized updates persist the previewed row and reject invalid neighbor
         .soft(await api.findById({ model, id: first.id }))
         .toMatchObject({ title: 'After', note: 'Retain' })
       expect(await api.findById({ model, id: second.id })).toEqual(second)
-      expect((await api.find({ model })).totalDocs).toBe(2)
+      expect((await api.find({ pagination: { total: true }, model })).pagination.total.items).toBe(2)
     },
     [importExportModule],
     undefined,
@@ -132,7 +132,7 @@ test(
         expect
           .soft(await client.importContentTransfer(model, input, config, 'en'))
           .toMatchObject({ created: 1, failed: 2 })
-        expect((await api.find({ model, locale: 'en' })).docs).toMatchObject([
+        expect((await api.find({ pagination: { total: true }, model, locale: 'en' })).results).toMatchObject([
           { identifier: 'valid', name: 'Correct' },
         ])
       },
@@ -158,9 +158,9 @@ test('document-localized imports never discard misplaced data and update only se
       expect
         .soft(await client.importContentTransfer(model, input, config))
         .toMatchObject({ created: 1, failed: 1 })
-      const english = await api.find({ model, locale: 'en' })
-      expect.soft(english.docs).toMatchObject([{ title: 'Original' }])
-      const { id } = english.docs.find((doc) => doc.title === 'Original')
+      const english = await api.find({ pagination: { total: true }, model, locale: 'en' })
+      expect.soft(english.results).toMatchObject([{ title: 'Original' }])
+      const { id } = english.results.find((doc) => doc.title === 'Original')
       const update = file([
         { model, id, locales: { en: { title: 'Updated' }, pl: { title: 'Changed' } } },
       ])

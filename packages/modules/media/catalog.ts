@@ -2,6 +2,7 @@ import type { FilterExpression } from 'aonida/contracts/dashboard'
 
 import type { MediaFraming } from './framing.js'
 import type { ErrorCode, OperationErrorReason, OperationMessage, OperationParameters } from "aonida/errors"
+import type { Paginated, Pagination, PaginationInput } from '@aonida/sdk/contracts'
 
 import { mediaKinds, mediaSorts } from 'aonida/contracts/dashboard'
 export { mediaKinds, mediaSorts, mediaFilterOperators, mediaFilterComparison, parseMediaFilterExpression } from 'aonida/contracts/dashboard'
@@ -39,19 +40,13 @@ export interface MediaCatalogQuery {
   readonly kinds?: readonly MediaKind[]
   readonly search?: string
   readonly sort?: MediaSort
-  readonly page?: number
-  readonly limit?: number
+  readonly pagination?: Pagination
   readonly from?: string
   readonly to?: string
   readonly minBytes?: number
   readonly maxBytes?: number
 }
-export interface MediaCatalogPage {
-  readonly docs: readonly MediaCatalogEntry[]
-  readonly total: number
-  readonly page: number
-  readonly limit: number
-}
+export type MediaCatalogPage = Paginated<MediaCatalogEntry, PaginationInput>
 export interface MediaReferenceEntry {
   readonly model: string
   readonly id: string
