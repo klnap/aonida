@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { normalizePagination } from 'aonida/internal'
 import { createAppServices } from 'aonida/internal'
 import { describe, expect, test } from 'vite-plus/test'
@@ -253,6 +254,20 @@ describe('native access-control persistence', () => {
         const auth = createAuthentication({ databaseUrl: url, baseURL: 'http://127.0.0.1:4178', trustedOrigins: ['http://127.0.0.1:4178'], production: false, logger: () => {} })
         const actorFor = (key: string) => auth.actor(new Request('http://127.0.0.1:4178/api/admin/management/v1/models', { headers: { 'x-api-key': key } }))
         try {
+          // A deployed provider-format key has one admission left in the current window.
+          const prior = 'sk_' + crypto.randomUUID().replaceAll('-', '') + 'a'.repeat(16)
+          const hash = createHash('sha256').update(prior).digest('base64url')
+          await sql`INSERT INTO auth.apikey (id, "configId", "referenceId", key, enabled, "createdAt", "updatedAt",
+            "rateLimitEnabled", "rateLimitMax", "rateLimitTimeWindow", "requestCount", "lastRequest", permissions, metadata)
+            VALUES ('prior','default','key-owner',${hash},true,now(),now(),true,600,60000,599,now(),
+              '{"documents":["read"]}','{"models":"*","locales":"*"}')`
+          const admissions = await Promise.all([actorFor(prior), actorFor(prior)])
+          expect(admissions.map(result => result.status).sort()).toEqual(['ok', 'rate-limited'])
+          expect((await actorFor(prior)).status).toBe('rate-limited')
+          await sql`UPDATE auth.apikey SET "lastRequest" = now() - interval '61 seconds' WHERE id = 'prior'`
+          expect((await actorFor(prior)).status).toBe('ok')
+          expect(await auth.revokeCredential('prior')).toBe(true)
+          expect((await actorFor(prior)).status).toBe('unauthenticated')
           const grants = [{ model: 'articles', fields: [{ path: 'profile', read: true, write: true }, { path: 'profile.name', read: true, write: true }] }]
           const original = await auth.createCredential('key-owner', { kind: 'secret', name: 'editor', expiresInDays: 1,
             permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })

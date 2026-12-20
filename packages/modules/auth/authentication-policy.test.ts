@@ -14,7 +14,8 @@ vi.mock('pg', () => ({ Pool: class {
   on() {}
   async end() {}
 } }))
-vi.mock('better-auth', () => ({ betterAuth: () => ({ api: { verifyApiKey, createApiKey } }) }))
+vi.mock('better-auth', () => ({ betterAuth: () => ({ api: {} }) }))
+vi.mock('./machine-keys.js', () => ({ machineKeys: () => ({ verify: verifyApiKey, issue: createApiKey }) }))
 vi.mock('@better-auth/oauth-provider', () => ({ verifyOAuthQueryParams: async () => true }))
 
 const baseURL = 'https://editor.example.test'
@@ -228,17 +229,17 @@ test('issuance preserves scope and expiry boundaries and never logs the returned
     for (const days of [1, 365, null]) {
       const input = { ...credential, models, name: ' ' + 'x'.repeat(32), expiresInDays: days, permissions: ['content:read', 'content:draft'] }
       expect(await auth.createCredential('owner', input)).toEqual({ id: 'key', secret })
-      expect(createApiKey).toHaveBeenLastCalledWith({ body: {
+      expect(createApiKey).toHaveBeenLastCalledWith({
         userId: 'owner', name: 'x'.repeat(32), prefix: 'sk_', permissions: { content: ['read', 'draft'] },
         metadata: { kind: 'secret', models, locales: '*', fieldGrants: [] },
         ...(days === null ? {} : { expiresIn: days === 1 ? 86400 : 31536000 }),
-      } })
+      })
     }
     await auth.createCredential('owner', { ...publishable, permissions: ['content:read', 'redirects:resolve'] })
-    expect(createApiKey).toHaveBeenLastCalledWith({ body: expect.objectContaining({
+    expect(createApiKey).toHaveBeenLastCalledWith(expect.objectContaining({
       prefix: 'pk_', permissions: { content: ['read'], redirects: ['resolve'] },
       metadata: { kind: 'publishable', contentGrants: publishable.contentGrants, models: '*', locales: '*' },
-    }) })
+    }))
     expect(JSON.stringify(logger.mock.calls)).not.toContain(secret)
     query.mockResolvedValue({ rows: [{ count: 200 }] })
     await expect(auth.createCredential('owner', credential)).rejects.toThrow('Too many active credentials')

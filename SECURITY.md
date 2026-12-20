@@ -6,7 +6,7 @@ See the [Stage 10 assessment](docs/architecture/security-assurance.md) for the t
 
 ## Identity and authorization
 
-- Aonida handles browser authentication. Better Auth supplies machine credentials, optional development OAuth, legacy password verification and optional breach checks. PostgreSQL sessions, credential records, revocation, invitation state, user status, and administrator grants are authoritative.
+- Aonida handles browser authentication. Aonida also manages machine credentials. Better Auth supplies optional development OAuth, legacy password verification and optional breach checks. PostgreSQL sessions, credential records, revocation, invitation state, user status, and administrator grants are authoritative.
 - Provision the first Super Admin in a trusted development environment before production startup. Production exposes neither the setup form nor its API routes, even with a configured setup token. General public signup remains disabled.
 - Development setup requires an operator token by default. The writable repository Playground opts into token-free setup on HTTP 127.0.0.1 with a loopback peer when no token is configured. Anyone with local access could claim an uninitialized Playground. Use only on a trusted single-user machine and never proxy or forward this port.
 - Application APIs accept Actors established by authentication or framework-owned system execution. Caller-supplied identity, permission arrays, role names, audit fields, or missing identity never imply administrator authority.

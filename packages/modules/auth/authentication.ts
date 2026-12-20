@@ -1,7 +1,7 @@
 import { browserSessions } from './browser-sessions.js'
 import { createPasswordCodec, passwordScreen } from './password.js'
 import { createHash, randomBytes } from 'node:crypto'
-import { apiKey } from '@better-auth/api-key'
+import { machineKeys } from './machine-keys.js'
 import { mcp, requireMcpAuth } from '@better-auth/mcp'
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
@@ -20,7 +20,7 @@ import type { Logger } from 'aonida/logging'
 import type { MachineAccess, Permission, PublishableModelGrant, SecretFieldGrant } from './authorization.js'
 
 /**
- * Aonida owns passwords, sessions and cookies. Better Auth supplies machine keys and development OAuth.
+ * Aonida owns passwords, sessions and cookies. Better Auth supplies development OAuth.
  * This module turns a valid session into a human actor (checked
  * against the framework’s administrator grant) and a verified API key into a machine actor that acts as itself with
  * exactly the permissions, models and locales recorded on the key. Applications supply configuration, the HTTP
@@ -323,7 +323,8 @@ export function createAuthentication(options: AuthenticationOptions) {
     }
     return headers
   }
-  const auth = betterAuth({
+  const keys = machineKeys(pool)
+  const auth = remote ? betterAuth({
     ...shared,
     hooks: {
       before: createAuthMiddleware(async ctx => {
@@ -339,23 +340,14 @@ export function createAuthentication(options: AuthenticationOptions) {
         }
       }),
     },
-    plugins: [
-      apiKey({
-      enableSessionForAPIKeys: false, enableMetadata: true, requireName: true, maximumNameLength: 32,
-      defaultPrefix: 'tbd_', defaultKeyLength: 48, startingCharactersConfig: { shouldStore: true, charactersLength: 8 },
-      apiKeyHeaders: apiKeyHeader,
-      // Creation and Dashboard edits enforce whole-day choices. Keep Better Auth's internal minimum at one second so
-      // rotation can preserve the original expiry when a key has less than one day remaining.
-      keyExpiration: { defaultExpiresIn: null, disableCustomExpiresTime: false, minExpiresIn: 1 / 86_400, maxExpiresIn: 365 },
-      rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 600 },
-      }), ...remotePlugins(remote, dashboardPath, pool)],
+    plugins: remotePlugins(remote, dashboardPath, pool),
     rateLimit: {
       enabled: true, storage: 'database', modelName: 'rate_limit', window: 60, max: 60,
       customRules: {
         ...(remote ? { '/oauth2/authorize': { window: 60, max: 30 }, '/oauth2/token': { window: 60, max: 30 }, '/oauth2/revoke': { window: 60, max: 30 } } : {}),
       },
     },
-  })
+  }) : undefined
   // The account and its password must never become visible separately.
   async function insertAccount(client: Pool | PoolClient, name: string, email: string, hash: string) {
     const id = randomBytes(24).toString('base64url')
@@ -442,9 +434,7 @@ export function createAuthentication(options: AuthenticationOptions) {
   async function resolveMachine(key: string): Promise<ActorResult> {
     if (!keyPattern.test(key)) return { status: 'unauthenticated' }
     try {
-      // Official verification: hash comparison, expiry, enabled flag and the per-key rate limit. Authorization is
-      // decided natively afterwards from what the key records, never from caller-supplied claims.
-      const result = await auth.api.verifyApiKey({ body: { key } })
+      const result = await keys.verify(key)
       if (!result.valid || !result.key) return { status: /rate/i.test(result.error?.code ?? '') ? 'rate-limited' : 'unauthenticated' }
       // A credential is only as durable as the administrator who issued it: an issuer whose grant was removed (or who no
       // longer exists) takes the credential with them. No independent unmanaged service identities exist in this product.
@@ -479,22 +469,18 @@ export function createAuthentication(options: AuthenticationOptions) {
   }
 
   const remoteMcp = remote && decisions ? createRemote({ auth, pool, decisions, providerHeaders, secret, remote, logger: options.logger, base, registerActor }) : undefined
-  async function withCredentialMutationLock<T>(id: string, operation: () => Promise<T>): Promise<T | 'busy'> {
+  async function withCredentialMutationLock<T>(id: string, operation: (client: PoolClient) => Promise<T>): Promise<T | 'busy'> {
     const client = await pool.connect()
-    let releaseError: Error | undefined
-    let locked = false
     try {
-      const result = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(hashtextextended($1, 17291)) AS locked', [id])
-      locked = result.rows[0]?.locked === true
-      if (!locked) return 'busy'
-      return await operation()
-    } finally {
-      if (locked) {
-        try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 17291))', [id]) }
-        catch (error) { releaseError = error instanceof Error ? error : new Error('Failed to release credential mutation lock.') }
-      }
-      client.release(releaseError)
-    }
+      await client.query('BEGIN')
+      const result = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_xact_lock(hashtextextended($1, 17291)) AS locked', [id])
+      const value = result.rows[0]?.locked ? await operation(client) : 'busy'
+      await client.query('COMMIT')
+      return value
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally { client.release() }
   }
   return {
     recoveryEnabled,
@@ -659,7 +645,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (path === '/reset-password' && new URL(request.url).search) {
         return Response.json({ code: 'INVALID_REQUEST' }, { status: 400, headers: { 'Cache-Control': 'no-store' } })
       }
-      if (!remoteRoutes.has(route)) return browser.handle(request, path, address)
+      if (!auth || !remoteRoutes.has(route)) return browser.handle(request, path, address)
       if (route !== 'GET /oauth2/authorize') headers.delete('cookie')
       // A public client cannot authenticate itself. Require a new decision even
       // when the provider remembers an earlier grant for these scopes.
@@ -769,9 +755,9 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (Number(existing.rows[0]?.count) >= 200) throw new RangeError('Too many active credentials. Revoke unused keys first.')
       const grants: Record<string, string[]> = {}
       for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
-      const created = await auth.api.createApiKey({ body: { name, ...(input.expiresInDays === null ? {} : { expiresIn: input.expiresInDays * 86_400 }),
+      const created = await keys.issue({ name, ...(input.expiresInDays === null ? {} : { expiresIn: input.expiresInDays * 86_400 }),
         prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: grants,
-        metadata: { kind, models: input.models, locales: input.locales, ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) }, userId: issuerUserId } })
+        metadata: { kind, models: input.models, locales: input.locales, ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) }, userId: issuerUserId })
       options.logger({ level: 'info', component: 'authentication', event: 'credential.created', credentialId: created.id })
       return { id: created.id, secret: created.key }
     },
@@ -797,18 +783,16 @@ export function createAuthentication(options: AuthenticationOptions) {
     },
     /** Disables a credential. Verification fails from the next request; work already authorized is not cancelled. */
     async revokeCredential(id: string): Promise<boolean | 'busy'> {
-      return withCredentialMutationLock(id, async () => {
-        const found = await pool.query('SELECT "referenceId" FROM apikey WHERE id = $1', [id])
-        const owner = found.rows[0]?.referenceId as string | undefined
-        if (!owner) return false
-        await auth.api.updateApiKey({ body: { keyId: id, userId: owner, enabled: false } })
+      return withCredentialMutationLock(id, async client => {
+        const result = await client.query('UPDATE auth.apikey SET enabled = false, "updatedAt" = clock_timestamp() WHERE id = $1 AND enabled', [id])
+        if (result.rowCount !== 1) return false
         options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
         return true
       })
     },
     async updateCredential(id: string, input: Omit<CredentialInput, 'kind'>): Promise<boolean | 'busy'> {
-      return withCredentialMutationLock(id, async () => {
-        const { rows } = await pool.query('SELECT "referenceId", metadata, enabled, "expiresAt" FROM apikey WHERE id = $1', [id])
+      return withCredentialMutationLock(id, async client => {
+        const { rows } = await client.query('SELECT "referenceId", metadata, enabled, "expiresAt" FROM apikey WHERE id = $1', [id])
         const row = rows[0]
         const owner = row?.referenceId as string | undefined
         if (!owner) return false
@@ -828,38 +812,35 @@ export function createAuthentication(options: AuthenticationOptions) {
         if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
         const grants: Record<string, string[]> = {}
         for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
-        await auth.api.updateApiKey({ body: { keyId: id, userId: owner, name, expiresIn: input.expiresInDays === null ? null : input.expiresInDays * 86_400,
-          permissions: grants, metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind, models: input.models, locales: input.locales,
-            ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) } } })
-        return true
+        const updated = await client.query(`UPDATE auth.apikey SET name = $2, permissions = $3, metadata = $4,
+          "expiresAt" = clock_timestamp() + $5 * interval '24 hours', "updatedAt" = clock_timestamp()
+          WHERE id = $1 AND enabled AND ("expiresAt" IS NULL OR "expiresAt" > clock_timestamp())`,
+        [id, name, JSON.stringify(grants), JSON.stringify({ ...metadata, kind, models: input.models, locales: input.locales,
+          ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) }), input.expiresInDays])
+        return updated.rowCount === 1
       })
     },
     async rotateCredential(id: string): Promise<{ readonly id: string; readonly secret: string } | undefined | 'busy'> {
-      return withCredentialMutationLock(id, async () => {
-        const { rows } = await pool.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM apikey WHERE id = $1 AND enabled = true', [id])
+      return withCredentialMutationLock(id, async client => {
+        const { rows } = await client.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM apikey WHERE id = $1 AND enabled = true', [id])
         const row = rows[0]
         if (!row?.referenceId) return undefined
         const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
         const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : row.expiresAt ? new Date(String(row.expiresAt)) : null
         if (expiresAt && expiresAt.getTime() <= Date.now()) return undefined
-        const expirySeconds = expiresAt ? Math.floor((expiresAt.getTime() - Date.now()) / 1000) : null
-        if (expirySeconds !== null && expirySeconds < 1) return undefined
-        const grants = parsePermissions(row.permissions, availablePermissions)
         const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
-        const replacementPermissions: Record<string, string[]> = {}
-        for (const permission of grants) { const [resource, action] = permission.split(':') as [string, string]; (replacementPermissions[resource] ??= []).push(action) }
-        const replacement = await auth.api.createApiKey({ body: { name: typeof row.name === 'string' ? row.name : 'rotated key',
-          ...(expirySeconds === null ? {} : { expiresIn: expirySeconds }), prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: replacementPermissions,
-          metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind }, userId: String(row.referenceId) } })
+        const replacement = await keys.issue({ name: row.name ?? 'rotated key', prefix: kind === 'publishable' ? 'pk_' : 'sk_',
+          permissions: {}, metadata: {}, userId: String(row.referenceId) }, client)
+        // Keep the exact expiry and grants, including restrictions unknown to this runtime.
+        const updated = await client.query(`WITH retired AS (
+          UPDATE auth.apikey SET enabled = false, "updatedAt" = clock_timestamp()
+          WHERE id = $1 AND enabled AND ("expiresAt" IS NULL OR "expiresAt" > clock_timestamp())
+          RETURNING "expiresAt", permissions, metadata, "rateLimitMax", "rateLimitTimeWindow"
+        ) UPDATE auth.apikey k SET "expiresAt" = r."expiresAt", permissions = r.permissions, metadata = r.metadata,
+          "rateLimitMax" = r."rateLimitMax", "rateLimitTimeWindow" = r."rateLimitTimeWindow"
+          FROM retired r WHERE k.id = $2`, [id, replacement.id])
+        if (updated.rowCount !== 1) throw new Error('The previous key could not be revoked.')
         const created = { id: replacement.id, secret: replacement.key }
-        try {
-          const updated = await pool.query('UPDATE apikey SET enabled = false WHERE id = $1 AND enabled = true', [id])
-          if (updated.rowCount !== 1) throw new Error('The previous key could not be revoked.')
-        } catch (error) {
-          // The replacement has not been issued. A failed UPDATE may also reject disabling it.
-          await pool.query('DELETE FROM apikey WHERE id = $1 AND "referenceId" = $2', [created.id, row.referenceId])
-          throw error
-        }
         options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
         return created
       })
