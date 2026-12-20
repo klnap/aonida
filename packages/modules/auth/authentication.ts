@@ -957,25 +957,38 @@ export function createAuthentication(options: AuthenticationOptions) {
     async operatorResetPassword(email: string, password: string): Promise<void> {
       if (password.length < minPasswordLength || password.length > 128) throw new Error(`Use a password of ${minPasswordLength} to 128 characters.`)
       if (await blockedPassword(password)) throw new ProvisioningError('INVALID', chooseAnother)
-      const context = await auth.$context
-      const found = await context.internalAdapter.findUserByEmail(email.trim().toLowerCase())
+      const account = await pool.query<{ id: string; email: string }>(
+        'SELECT id, email FROM auth."user" WHERE email = $1', [email.trim().toLowerCase()])
+      const found = account.rows[0]
       if (!found) throw new Error('No such user.')
-      const userId = found.user.id
-      const hash = await context.password.hash(password)
+      const userId = found.id
+      const hash = await passwordCodec.hash(password)
       if (authorizeRecovery) {
         let approved = false
-        try { approved = await authorizeRecovery({ userId, email: found.user.email }) }
+        try { approved = await authorizeRecovery({ userId, email: found.email }) }
         catch { /* Do not expose proofing service errors or proof material to the CLI. */ }
         if (approved !== true) throw new Error('Operator recovery requires fresh identity proof for this account.')
       }
-      // Separate adapter calls. Keep traffic paused and repeat proofing on interruption.
-      await context.internalAdapter.deleteUserSessions(userId)
-      if (await context.internalAdapter.findCredentialAccount(userId)) {
-        await context.internalAdapter.updatePassword(userId, hash)
-      } else {
-        await context.internalAdapter.createAccount({ userId, providerId: 'credential', accountId: userId, password: hash })
-      }
-      await context.internalAdapter.deleteUserSessions(userId)
+      // Never hold a connection during proofing. Recheck the approved account under lock.
+      const client = await pool.connect()
+      try {
+        await client.query('BEGIN')
+        const locked = await client.query('SELECT id FROM auth."user" WHERE id = $1 AND email = $2 FOR UPDATE', [userId, found.email])
+        if (locked.rowCount !== 1) throw new Error('Recovery account changed.')
+        const updated = await client.query(`UPDATE auth.account SET password = $2, "updatedAt" = clock_timestamp()
+          WHERE "userId" = $1 AND "providerId" = 'credential'`, [userId, hash])
+        if (updated.rowCount === 0) {
+          await client.query(`INSERT INTO auth.account (id, "userId", "accountId", "providerId", password, "updatedAt")
+            VALUES ($1, $2, $2, 'credential', $3, clock_timestamp())`, [randomBytes(24).toString('hex'), userId, hash])
+        } else if (updated.rowCount !== 1) throw new Error('Ambiguous recovery account.')
+        await client.query(`DELETE FROM auth.verification WHERE (identifier LIKE 'reset-password:%' AND value = $1)
+          OR identifier IN ($2, $3)`, [userId, `sign-in-otp-${found.email}`, `email-verification-otp-${found.email}`])
+        await client.query('DELETE FROM auth.session WHERE "userId" = $1', [userId])
+        await client.query('COMMIT')
+      } catch {
+        await client.query('ROLLBACK')
+        throw new Error('Account recovery could not be confirmed. Reconcile the account before retrying.')
+      } finally { client.release() }
     },
     async close(): Promise<void> { await Promise.all([pool.end(), decisions?.end()]) },
   }

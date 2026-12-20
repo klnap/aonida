@@ -483,3 +483,36 @@ test('two operators share one expiring approval and require fresh proof after in
     } finally { await Promise.all([first.close(), second.close()]) }
   })
 }, 30_000)
+
+test('operator reset rolls password and challenge retirement back when session deletion fails', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    const auth = createAuthentication({ databaseUrl: url, baseURL: origin, trustedOrigins: [origin],
+      production: true, secret: crypto.randomUUID(), logger: () => {} })
+    const email = 'owner@example.test'
+    const password = crypto.randomUUID()
+    const replacement = crypto.randomUUID()
+    const login = (value: string) => auth.handle(new Request(origin + '/api/auth/sign-in/email', {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: value }),
+    }), '127.0.0.1')
+    try {
+      await auth.provisionSuperAdmin({ name: 'Owner', email, password })
+      expect((await login(password)).status).toBe(200)
+      await sql`INSERT INTO auth.verification (id,identifier,value,"expiresAt")
+        SELECT 'test','reset-password:fixture',id,now()+interval '1 hour' FROM auth."user"`
+      await sql`CREATE TABLE prevent_session_delete (id text REFERENCES auth.session(id))`
+      await sql`INSERT INTO prevent_session_delete SELECT id FROM auth.session`
+      await expect(auth.operatorResetPassword(email, replacement)).rejects.toThrow('could not be confirmed')
+      expect(await sql`SELECT id FROM auth.verification WHERE id='test'`).toHaveLength(1)
+      expect((await login(password)).status).toBe(200)
+      await sql`DROP TABLE prevent_session_delete`
+      await auth.operatorResetPassword(email, replacement)
+      expect(await sql`SELECT id FROM auth.session`).toHaveLength(0)
+      expect(await sql`SELECT id FROM auth.verification WHERE id='test'`).toHaveLength(0)
+      expect((await login(password)).status).toBe(401)
+      expect((await login(replacement)).status).toBe(200)
+    } finally { await auth.close() }
+  })
+}, 30000)
