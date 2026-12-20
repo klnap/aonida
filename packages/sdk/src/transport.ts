@@ -132,15 +132,68 @@ function validMember(query: unknown, value: unknown): boolean {
   const select = query.select
   const document = (item: unknown) => record(item) && (record(select)
     ? Object.keys(select).every(key => Object.hasOwn(item, key)) : typeof item.id === 'string')
+  if (query.operation === 'search') return validSearch(query, value)
   if (query.operation !== undefined && query.operation !== 'find') return value === null || document(value)
-  if (!record(value) || !Array.isArray(value.items) || !value.items.every(document)) return false
-  const info = value.pageInfo
-  if (!record(info) || !natural(info.limit) || info.limit === 0 || typeof info.hasNextPage !== 'boolean') return false
-  const pagination = record(query.pagination) ? query.pagination : undefined
-  if (pagination?.mode === 'cursor') return info.mode === 'cursor' &&
-    (info.hasNextPage ? typeof info.nextCursor === 'string' && info.nextCursor.length > 0 : info.nextCursor === null)
-  return info.mode === 'page' && natural(info.page) && info.page > 0 && typeof info.hasPreviousPage === 'boolean' &&
-    (pagination?.includeTotal !== true || natural(info.total) && natural(info.totalPages))
+  return validPaginated(query, value, document)
+}
+
+function validPaginated(query: Record<string, unknown>, value: unknown, document: (item: unknown) => boolean): boolean {
+  if (!record(value) || !Array.isArray(value.results) || !value.results.every(document)) return false
+  if (value.pagination === false) return query.pagination === false
+  if (query.pagination === false) return false
+  const info = value.pagination
+  if (!record(info) || !record(info.nav) || !record(info.nav.has) || typeof info.nav.has.prev !== 'boolean' || typeof info.nav.has.next !== 'boolean') return false
+  const request = record(query.pagination) ? query.pagination : undefined
+  if (info.mode === 'cursor') {
+    if (request?.mode !== 'cursor' || 'page' in info || 'range' in info || 'pages' in info.nav) return false
+    if (!natural(info.limit) || info.limit === 0 || !record(info.nav.cursors)) return false
+    const prev = info.nav.cursors.prev, next = info.nav.cursors.next
+    if (!(prev === null || typeof prev === 'string' && prev.length > 0) || !(next === null || typeof next === 'string' && next.length > 0)) return false
+    if (info.nav.has.prev !== (prev !== null) || info.nav.has.next !== (next !== null)) return false
+    return validTotal(info.total, request?.total === true, 'cursor')
+  }
+  if (info.mode !== 'page' || request?.mode === 'cursor' || !natural(info.page) || info.page < 1 || !natural(info.limit) || info.limit < 1 || !record(info.range) || !natural(info.range.from) || !natural(info.range.to) || !record(info.nav.pages)) return false
+  const prev = info.nav.pages.prev, next = info.nav.pages.next
+  if (!(prev === null || natural(prev) && prev > 0) || !(next === null || natural(next) && next > 0)) return false
+  if (info.nav.has.prev !== (prev !== null) || info.nav.has.next !== (next !== null)) return false
+  if (prev !== null && prev !== (info.page > 1 ? info.page - 1 : null) || next !== null && next !== info.page + 1) return false
+  if (value.results.length === 0 ? info.range.from !== 0 || info.range.to !== 0 : info.range.from < 1 || info.range.to < info.range.from || info.range.to - info.range.from + 1 !== value.results.length) return false
+  if (info.total !== undefined && (!record(info.total) || !natural(info.total.items) || !natural(info.total.pages) || info.total.pages !== Math.ceil(info.total.items / info.limit))) return false
+  if (request?.total === true && info.total === undefined) return false
+  return true
+}
+
+function validTotal(total: unknown, required: boolean, mode: 'cursor'): boolean {
+  if (total === undefined) return !required
+  return record(total) && natural(total.items) && Object.keys(total).every(key => key === 'items')
+}
+
+function validSearch(query: Record<string, unknown>, value: unknown): boolean {
+  const selected = query.model
+  if (query.groupBy === 'model') {
+    if (!record(selected) || !record(value) || !record(value.results) || !record(value.pagination)) return false
+    const results = value.results
+    const paginations = value.pagination
+    const names = Object.keys(selected)
+    return Object.keys(results).length === names.length && names.every(name => {
+      const request = selected[name]
+      const docs = results[name]
+      const pagination = paginations[name]
+      if (!Array.isArray(docs) || !record(request)) return false
+      const select = request.select
+      const doc = (item: unknown) => record(item) && (record(select) ? Object.keys(select).every(key => Object.hasOwn(item, key)) : typeof item.id === 'string')
+      const inherited = request.pagination ?? query.pagination
+      return docs.every(doc) && (pagination === false ? inherited === false : record(pagination) && validPaginated({ pagination: inherited }, { results: docs, pagination }, doc))
+    })
+  }
+  const names = Array.isArray(selected) ? selected : typeof selected === 'string' ? [selected] : record(selected) ? Object.keys(selected) : undefined
+  const doc = (item: unknown) => {
+    if (!record(item) || typeof item.model !== 'string' || (names && !names.includes(item.model)) || !record(item.data)) return false
+    const model = record(selected) ? selected[item.model] : undefined
+    const select = record(model) ? model.select : query.select
+    return record(select) ? Object.keys(select).every(key => Object.hasOwn(item.data as object, key)) : typeof item.data.id === 'string'
+  }
+  return validPaginated(query, value, doc)
 }
 
 async function readContent(send: typeof fetch, url: URL, init: RequestInit, validate?: (value: unknown) => boolean): Promise<unknown> {

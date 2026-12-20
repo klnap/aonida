@@ -22,7 +22,7 @@ test('successful HTTP status cannot disguise a malformed read', async () => {
   for (const [query, body] of [
     [{ operation: 'find' }, null], [{ operation: 'count' }, false], [{ operation: 'count' }, -1],
     [{ operation: 'findOne' }, { error: 'private' }], [{ operation: 'findById', select: { title: true } }, {}],
-    [{ queries: { total: { operation: 'count' } } }, {}], [{ operation: 'find' }, { items: [], pageInfo: {} }],
+    [{ queries: { total: { operation: 'count' } } }, {}], [{ operation: 'find' }, { results: [], pagination: {} }],
   ]) await expect(read(body)(query)).rejects.toMatchObject({ category: 'invalid_response', problem: { status: 200, requestId: 'read-1' } })
   expect(await read(0)({ operation: 'count' })).toBe(0)
   expect(await read(null)({ operation: 'findOne' })).toBeNull()
