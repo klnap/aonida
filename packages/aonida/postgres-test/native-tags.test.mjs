@@ -10,6 +10,10 @@ test('organizational hierarchy, concurrent edits and filtered pages respect docu
     const create = async (name, parentId = null) => (await client.tags({ action: 'create', name, color: '#AABBCC', parentId })).tags[0]
     const root = await create(' Éditorial ')
     expect(root.name).toBe('Éditorial')
+    expect(root.color).toBe('#aabbcc')
+    for (const color of ['#abc', '#12345678', 'var(--tag)', 'url(x)', 'linear-gradient(red,blue)', 'rgb(0,0,0)', '#xyzxyz']) {
+      await request('tags','POST',{ action:'update', id:root.id, name:root.name, color },400)
+    }
     await request('tags','POST',{ action: 'create', name: 'E\u0301ditorial', color: '#aabbcc' },409)
     await request('tags','POST',{ action: 'create', name: '<img>', color: '#aabbcc' },400)
     const child = await create('Review', root.id)
@@ -66,6 +70,7 @@ test('tags follow resource identity through publication, Trash and purge without
     const ref = { model,id:note.id }
     const before = await api.findRevisions(ref)
     await assign(model,note.id)
+    await client.tags({ action:'update', id:tag.id, name:tag.name, color:'#FF00FF' })
     expect(await api.findRevisions(ref)).toEqual(before)
     const published = await api.publish({ ...ref,expectedVersion:note.version })
     const edited = await api.update({ ...ref,expectedVersion:published.version,mode:'autosave',data:{ title:'Working' } })
@@ -123,6 +128,7 @@ test('scoped credentials cannot read or mutate other models or change global tag
     const assign = { action:'assign',model,locale:'en',documentIds:[id],ids:[tag.id] }
     await invoke({ ...assign,model:'other' },403)
     await invoke({ action:'delete',id:tag.id },403)
+    await invoke({ action:'update',id:tag.id,name:tag.name,color:'#123456' },403)
     expect((await invoke(assign,200)).changed).toBe(1)
     await invoke({ ...assign,action:'remove' },403)
   })

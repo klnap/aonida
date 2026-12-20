@@ -1,3 +1,4 @@
+export { ColorPicker, type ColorPickerProps } from './dashboard/components/ui/color-picker.js'
 export { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './dashboard/components/ui/accordion.js'
 export { Alert, AlertAction, AlertDescription, AlertTitle } from './dashboard/components/ui/alert.js'
 export { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './dashboard/components/ui/alert-dialog.js'

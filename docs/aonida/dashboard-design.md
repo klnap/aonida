@@ -26,3 +26,48 @@ Use Tailwind Variants 4.1.0 for shared variant recipes. Static components can us
 Use the editor’s shared `FieldLayout` for the label, optional or localization indicators, field actions, description, control, and validation message. Editable fields reserve one line under the control at the message’s own line height. Longer errors wrap and extend the field naturally. Keep this space in the composition so search and toolbar inputs retain their original height.
 
 `FieldError` uses `ExclamationCircleSolid` in a leading column with `txt-small` and `text-ui-fg-error`. Associate the error ID with the control through `aria-describedby` and apply `aria-invalid` using the existing form state. Nested and localized field paths continue to identify the relevant control and error.
+
+## ColorPicker
+
+Import `ColorPicker` and its type `ColorPickerProps` from `aonida/ui` inside
+the Dashboard. The required `label` names the trigger and popover. Use valid
+hex strings for committed values, presets and the reset color.
+
+```tsx
+import { useState } from 'react'
+import { ColorPicker } from 'aonida/ui'
+
+function Examples() {
+  const [brand, setBrand] = useState('#6366f1')
+  const [preview, setPreview] = useState(brand)
+  return <>
+    <ColorPicker label="Accent" />
+    <ColorPicker label="Highlight" defaultValue="#ef4444" defaultColor="#64748b" />
+    <ColorPicker label="Brand" value={brand}
+      onChange={setPreview}
+      onCancel={() => setPreview(brand)}
+      onCommit={color => { setBrand(color); setPreview(color) }}
+      presets={[{ name: 'Indigo', color: '#6366f1' }]}
+      renderTrigger={color => <span>Brand {color}</span>}
+      renderPreview={color => <span style={{ backgroundColor: color }} className="block size-5 rounded border" />} />
+    <output>{preview}</output>
+    <ColorPicker label="Overlay" alpha defaultValue="#00000080" presets={[]} />
+    <ColorPicker label="Unavailable" disabled />
+    <ColorPicker label="Reference" value={brand} readOnly />
+  </>
+}
+```
+
+With `value`, the parent owns the committed value. A new value replaces an
+open draft. Without it, Apply updates internal state initialized from
+`defaultValue` or `defaultColor` (gray by default). Reset edits only the draft.
+`onChange` reports valid draft edits, `onCommit` reports Apply, and `onCancel`
+reports dismissal without Apply. `invalid` marks the trigger and blocks Apply.
+`defaultOpen` opens on mount. Supply noninteractive trigger contents.
+The preview renderer also receives temporary colors inside the editor.
+
+HEX accepts three or six digits with an optional #. RGB, HSL and HSB use
+React Aria channel fields. The optional alpha slider preserves transparency
+separately from HEX input. Callbacks return lowercase #rrggbb or #rrggbbaa
+with alpha enabled. Omit `presets` for twelve named colors or pass an empty
+array to hide the palette.

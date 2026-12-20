@@ -1,5 +1,13 @@
 export const en = {
+  colorPicker: {
+    hex: 'HEX', format: "Color format", reset: "Reset", apply: "Apply", cancel: "Cancel", presets: "Presets", invalid: "Enter three or six hexadecimal digits.",
+    gray: "Gray", red: "Red", orange: "Orange", amber: "Amber", yellow: "Yellow", lime: "Lime",
+    green: "Green", teal: "Teal", cyan: "Cyan", blue: "Blue", violet: "Violet", pink: "Pink",
+  },
   nativeTags: {
+    stale: 'This tag changed. Close and reopen it to review the latest values.',
+    primary: 'Browse', toggle: 'Toggle {{name}}', actions: 'Actions for {{name}}', rename: 'Rename',
+    changeColor: 'Change color', editDescription: 'Edit description', into: 'Merge into…',
     singleton: 'Check a Singleton',
     title: 'Tags', create: 'Create tag', edit: 'Edit tag', name: 'Name', color: 'Color', description: 'Description',
     parent: 'Parent tag', root: 'Root level', move: 'Move tag', merge: 'Merge into selected tag',
