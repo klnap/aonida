@@ -617,29 +617,24 @@ export function createAuthentication(options: AuthenticationOptions) {
       const result = await options.email.sendTemplate({ kind: 'invitation', to: input.to, data: { url: link.toString(), expiresAt: input.expiresAt } })
       if (!result.accepted) throw new Error('Email delivery was not accepted.')
     },
-    /** Removes every persisted Better Auth session for an account whose access was administratively revoked. */
+    /** A single statement retires all sessions visible at deletion, including expired rows. */
     async revokeUserSessions(userId: string): Promise<void> {
-      const context = await auth.$context
-      const sessions = await context.internalAdapter.listSessions(userId)
-      if (sessions.length) await context.internalAdapter.deleteSessions(sessions.map(session => session.token))
+      await pool.query('DELETE FROM auth.session WHERE "userId" = $1', [userId])
     },
-    /** Bounded administrative session inventory. Session bearer tokens never leave the authentication package. */
+    /** Never fetch bearer material for administrative session inventory. */
     async listUserSessions(userId: string): Promise<readonly { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }[]> {
-      const context = await auth.$context
-      const sessions = await context.internalAdapter.listSessions(userId)
-      return sessions.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 100).map(session => ({
-        id: session.id, createdAt: session.createdAt.toISOString(), expiresAt: session.expiresAt.toISOString(),
-        ipAddress: session.ipAddress ?? null, userAgent: session.userAgent ?? null,
-      }))
+      const { rows } = await pool.query<{
+        id: string; createdAt: Date; expiresAt: Date; ipAddress: string | null; userAgent: string | null
+      }>(`SELECT id, "createdAt", "expiresAt", "ipAddress", "userAgent" FROM auth.session
+        WHERE "userId" = $1 AND "expiresAt" > clock_timestamp() AND "createdAt" <= clock_timestamp()
+          AND "createdAt" + $2 * interval '1 second' > clock_timestamp()
+        ORDER BY "createdAt" DESC, id LIMIT 100`, [userId, lifetime])
+      return rows.map(row => ({ ...row, createdAt: row.createdAt.toISOString(), expiresAt: row.expiresAt.toISOString() }))
     },
-    /** Revokes one session by its non-secret row ID; the token is resolved and consumed server-side. */
+    /** Check ownership and consume the same row atomically. */
     async revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
-      const context = await auth.$context
-      const sessions = await context.internalAdapter.listSessions(userId)
-      const target = sessions.find(session => session.id === sessionId)
-      if (!target) return false
-      await context.internalAdapter.deleteSessions([target.token])
-      return true
+      const result = await pool.query('DELETE FROM auth.session WHERE "userId" = $1 AND id = $2', [userId, sessionId])
+      return result.rowCount === 1
     },
     /** Personal and project-default Dashboard layouts. Humans only; the Admin API authorizes every call. */
     layouts: createLayoutPreferences(pool),
