@@ -13,7 +13,7 @@ const request = (path: string) => new Request(`http://127.0.0.1:4178/api/auth${p
   method: 'POST', headers: { origin: 'http://127.0.0.1:4178', 'content-type': 'application/json' }, body: '{}',
 })
 
-describe('Better Auth Email Service integration', () => {
+describe('Authentication Email Service integration', () => {
   test('authentication owns safe transactional email rendering, translations, and overrides', async () => {
     let captured: import('aonida/email').EmailMessage | undefined
     const delivery = createEmailService({
@@ -434,7 +434,16 @@ test('setup identifies failed project initialization before account creation wit
         message: 'Project initialization failed. Check project settings and model migrations before retrying setup.',
       })
       expect(await sql.unsafe('select id from auth."user"')).toHaveLength(0)
+      await sql`ALTER TABLE auth.cms_administrators ADD CONSTRAINT reject_setup CHECK (false)`
+      await expect(auth.provisionSuperAdmin(input)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      expect(await sql`SELECT id FROM auth."user"`).toHaveLength(0)
+      expect(await sql`SELECT id FROM auth.account`).toHaveLength(0)
+      await sql`ALTER TABLE auth.cms_administrators DROP CONSTRAINT reject_setup`
       await auth.provisionSuperAdmin(input, async () => {})
+      const invite = { email: 'invited@example.test', firstName: 'New', lastName: 'Member', password: crypto.randomUUID() }
+      const ids = await Promise.all([auth.establishInvitedAccount(invite), auth.establishInvitedAccount(invite)])
+      expect(ids[0]).toBe(ids[1])
+      expect(await sql`SELECT id FROM auth.account WHERE "userId" = ${ids[0]!}`).toHaveLength(1)
     } finally { await auth.close() }
   })
 })

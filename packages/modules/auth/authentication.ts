@@ -9,7 +9,7 @@ import { betterAuth } from 'better-auth'
 import type { BetterAuthOptions } from 'better-auth'
 import { jwt } from 'better-auth/plugins'
 import { emailOTP } from 'better-auth/plugins/email-otp'
-import { Pool } from 'pg'
+import { Pool, type PoolClient } from 'pg'
 import { isPermission, permissions as knownPermissions } from './authorization.js'
 import { OperationError } from 'aonida/errors'
 import { createLayoutPreferences } from './layout-preferences.js'
@@ -448,9 +448,16 @@ export function createAuthentication(options: AuthenticationOptions) {
       },
     },
   })
-  // Same database and secret, never mounted over HTTP: its only use is creating the Super Admin server-side
-  // while public signup stays disabled on the instance above.
-  const provisioningAuth = betterAuth({ ...shared, emailAndPassword: { enabled: true, disableSignUp: false, autoSignIn: false, requireEmailVerification: false, minPasswordLength, password: passwordCodec }, rateLimit: { enabled: false } })
+  // The account and its password must never become visible separately.
+  async function insertAccount(client: Pool | PoolClient, name: string, email: string, hash: string) {
+    const id = randomBytes(24).toString('base64url')
+    await client.query(`WITH principal AS (
+      INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, $2, $3, false) RETURNING id
+    ) INSERT INTO auth.account (id, "userId", "accountId", "providerId", password, "updatedAt")
+      SELECT $4, id, id, 'credential', $5, clock_timestamp() FROM principal`,
+    [id, name, email, randomBytes(24).toString('base64url'), hash])
+    return id
+  }
 
   // Keep the authority bit private. Public identity consumers receive only frozen identity data.
   type Evidence = { identity: SessionIdentityResult; administrator: boolean }
@@ -623,8 +630,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       const existing = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
       if (existing.rows[0]?.id) return String(existing.rows[0].id)
       try {
-        const created = await provisioningAuth.api.signUpEmail({ body: { name: `${firstName} ${lastName}`, email, password: input.password } })
-        return created.user.id
+        return await insertAccount(pool, `${firstName} ${lastName}`, email, await passwordCodec.hash(input.password))
       } catch {
         // A concurrent valid invitation acceptance may have created the same identity.
         const raced = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
@@ -826,14 +832,13 @@ export function createAuthentication(options: AuthenticationOptions) {
           options.logger({ level: 'error', component: 'authentication', event: 'provisioning.failed', code: 'PROJECT_INITIALIZATION_FAILED' })
           throw new ProvisioningError('UNAVAILABLE', 'Project initialization failed. Check project settings and model migrations before retrying setup.')
         }
-        // An earlier interrupted attempt may have left a user without a grant. No other creation path exists, so it is replaced.
-        await client.query('DELETE FROM "user" WHERE lower(email) = $1 AND id NOT IN (SELECT user_id FROM auth.cms_administrators)', [email])
-        const created = await provisioningAuth.api.signUpEmail({ body: { name, email, password: input.password } })
+        const hash = await passwordCodec.hash(input.password)
         await client.query('BEGIN')
         try {
-          await client.query('INSERT INTO auth.cms_administrators (user_id, origin) VALUES ($1, $2)', [created.user.id, 'first-administrator'])
+          const userId = await insertAccount(client, name, email, hash)
+          await client.query('INSERT INTO auth.cms_administrators (user_id, origin) VALUES ($1, $2)', [userId, 'first-administrator'])
           await client.query(`INSERT INTO auth.cms_users (user_id, first_name, last_name)
-            VALUES ($1, $2, '') ON CONFLICT (user_id) DO NOTHING`, [created.user.id, name.trim().slice(0, 120)])
+            VALUES ($1, $2, '') ON CONFLICT (user_id) DO NOTHING`, [userId, name.trim().slice(0, 120)])
           await client.query('COMMIT')
         } catch (error) {
           await client.query('ROLLBACK')
