@@ -27,7 +27,7 @@ test.runIf(tools)(
             model: 'managed',
             data: { title: 'Read only proof', notes: 'Confidential' },
           })
-          await services.api.update({ model: 'siteconfig', data: { title: 'Home' } })
+          const site = await services.api.update({ model: 'siteconfig', data: { title: 'Home' } })
           await indexSearch(context, models)
           const {
             tags: [tag],
@@ -125,6 +125,13 @@ test.runIf(tools)(
             await input.waitFor({ state: 'hidden' })
             expect(requests()).toBe(2)
             await page.keyboard.press('Control+k')
+            await services.api.create({ model: 'managed', data: { title: 'Łódź city' } })
+            await services.api.update({ model: 'siteconfig', expectedVersion: site.version, data: { title: 'Łódź travel' } })
+            await input.fill('lodz')
+            const marked = page.getByRole('dialog').locator('[cmdk-group] mark')
+            await expect.poll(() => marked.count()).toBe(2)
+            expect(await marked.allTextContents()).toEqual(['Łódź', 'Łódź'])
+            expect(await page.getByRole('dialog').locator('[cmdk-group]:has(mark)').count()).toBe(2)
             await input.fill('Confidential')
             await hit.waitFor()
             const { request, anonymous, deliveries, password, login } = context

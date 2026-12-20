@@ -40,3 +40,21 @@ export interface DashboardSearchReference {
 export interface DashboardSearchReferencesResponse {
   readonly references: readonly DashboardSearchReference[]
 }
+
+// Map a folded literal back to the original UTF-16 boundaries, including combining marks.
+export function searchSpan(text: string, query: string): [number, number] | undefined {
+  const fold = (value: string) => value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/ł/g, 'l').replace(/\s+/gu, ' ')
+  const term = fold(query).trim().replace(/^"(.+)"$/u, '$1').trim()
+  if (!term) return
+  const offsets: number[] = []
+  let normalized = ''
+  for (const part of text.matchAll(/\s+|\P{M}\p{M}*/gu)) {
+    const folded = fold(part[0])
+    for (let i = 0; i < folded.length; i++) offsets.push(part.index)
+    normalized += folded
+  }
+  offsets.push(text.length)
+  const index = normalized.indexOf(term)
+  if (index < 0 || offsets[index] === offsets[index - 1] || offsets[index + term.length] === offsets[index + term.length - 1]) return
+  return [offsets[index]!, offsets[index + term.length]!]
+}

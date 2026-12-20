@@ -100,6 +100,8 @@ test(
       for (const term of ['quasar', '!!!', 'Unreleased'])
         expect((await query(term)).results, term).toEqual([])
       expect((await query(first.id)).results).toEqual([{ id: first.id }])
+      expect(await query(first.id, { where: { title: { eq: 'Bakery' } }, pagination: { total: true } }))
+        .toMatchObject({ results: [], pagination: { total: { items: 0 } } })
       expect(
         await query('Coffee', {
           sort: 'title',
@@ -226,6 +228,15 @@ test(
         ['Łódź', 'lodz'],
         ['żółć', 'zolc'],
         ['München', 'munchen'],
+        ['Biżuteria', 'bizuteria'],
+        ['Kraków', '  KRAKOW  '],
+        ['Gdańsk', 'gdansk'],
+        ['Wrocław', 'wroclaw'],
+        ['Christmas gift guide', 'christ'],
+        ['iPhone', 'iphnoe'],
+        ['SKU-123', 'SKU-123'],
+        ["O'Brien", "o'brien"],
+        ['Winter   sale', 'winter sale'],
         ['Modern architecture', '"modern architecture"'],
         ['Article', 'articel'],
         ['INV-2026-001', 'INV-2026-001'],
@@ -233,6 +244,7 @@ test(
       ]) {
         const row = await api.create({ model, locale, data: { title } })
         expect((await find(term)).results[0]?.id, term).toBe(row.id)
+        if (title === 'Article') expect((await find('article')).results[0].id).toBe(row.id)
       }
     }),
   30000,
@@ -263,6 +275,15 @@ test('rich text, typed matches and visibility survive direct writes, rollback an
       expect(await backfillPostgresSearch(options, 50)).toMatchObject({ ready: true })
     }
     await index(models)
+    const block = (type, ...content) => ({ type, content })
+    const leaf = text => ({ type: 'text', text, marks: [{ type: 'link', attrs: { href: 'secret' } }] })
+    const doc = block('doc', block('heading', leaf('Christ'), leaf('mas')),
+      block('blockquote', block('paragraph', leaf('guide'))),
+      block('bulletList', block('listItem', block('paragraph', leaf('gift')),
+        block('orderedList', block('listItem', block('paragraph', leaf('ideas')))))),
+      block('table', block('tableRow', block('tableCell', block('paragraph', leaf('price'))))),
+      block('figure', block('caption', leaf('photo'))), block('unknown', leaf('hidden')))
+    expect((await sql`SELECT tbd_search.prose(${JSON.stringify(doc)}::jsonb) AS body`)[0].body).toBe('Christmas guide gift ideas price photo')
     const model = 'manual'
     const body = {
       type: 'doc',
@@ -300,6 +321,11 @@ test('rich text, typed matches and visibility survive direct writes, rollback an
     await expect(find('restricted')).rejects.toMatchObject({ code: 'SEARCH_UNAVAILABLE' })
     await index(models)
     expect((await find('restricted')).pagination.total.items).toBe(1)
+    const repeated = block('doc', block('paragraph', { type: 'text', text: 'Christmas '.repeat(180) }))
+    const incidental = await api.create({ model, data: { title: 'Calendar', body: repeated } })
+    const exact = await api.create({ model, data: { title: 'Christmas', body: repeated } })
+    expect((await find('Christmas')).results.map(row => row.id)).toEqual([exact.id, incidental.id])
+    for (const term of ['!', ' ', 'zz']) expect((await find(term)).results).toEqual([])
     await sql`DELETE FROM manual WHERE id=${id}`
     expect(await sql`SELECT field FROM tbd_search.entries WHERE document_id=${id}`).toEqual([])
   })
@@ -308,7 +334,7 @@ test('rich text, typed matches and visibility survive direct writes, rollback an
 test('public global ranking precedes cursor pagination and groups continue independently', async () => {
   const models = ['searchProducts', 'searchArticles'].map(name => Model.collection({
     name, localization: 'none', content: { public: true }, search: { fields: { title: 'high' } },
-    fields: { title: text({ content }), privateNote: text() },
+    fields: { title: text({ content: { ...content, filter: ['equals'] } }), privateNote: text() },
   }))
   await scenario(async ({ services: { api, content }, sql, url }) => {
     const schema = compileAppSchema({ models })
@@ -322,7 +348,25 @@ test('public global ranking precedes cursor pagination and groups continue indep
     expect(progress.ready).toBe(true)
     const search = options => content.query({ operation: 'search', query: 'Coffee', ...options })
     const model = ['searchProducts', 'searchArticles']
+    const restricted = { publishableGrants: [{ model: 'searchProducts', locales: '*', operations: ['find'],
+      fields: [{ path: 'title', read: true, search: true, filter: false, sort: false }] }] }
+    const scoped = await content.query({ operation: 'search', query: 'Coffee', highlight: true,
+      select: { title: true }, pagination: { total: true } }, restricted)
+    expect(scoped.pagination.total.items).toBe(2)
+    expect(scoped.results.map(hit => hit.model)).toEqual(['searchProducts', 'searchProducts'])
+    expect(scoped.results[0].meta.highlights).toEqual({ title: [{ text: 'Coffee', matched: true }] })
+    await expect(content.query({ operation: 'search', query: 'Coffee', model: 'searchProducts',
+      where: { title: { eq: 'Coffee' } } }, restricted)).rejects.toMatchObject({ code: 'INVALID_FILTER' })
     const first = await search({ model, pagination: { mode: 'cursor', limit: 2, total: true } })
+    expect(first.results[0]).not.toHaveProperty('meta')
+    const projected = await search({ highlight: true, model: {
+      searchProducts: { where: { title: { eq: 'Coffee' } }, select: { title: true } },
+      searchArticles: { select: { id: true } },
+    } })
+    expect(projected.results).toHaveLength(3)
+    for (const hit of projected.results) expect(hit.meta.highlights).toEqual(hit.model === 'searchProducts'
+      ? { title: [{ text: 'Coffee', matched: true }] } : {})
+    await expect(search({ highlight: 'yes' })).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
     expect(first.pagination.total).toEqual({ items: 4 })
     expect(first.results.map(row => row.data.title)).toEqual(['Coffee', 'Coffee'])
     const second = await search({ model, pagination: { mode: 'cursor', after: first.pagination.nav.cursors.next } })
@@ -333,9 +377,18 @@ test('public global ranking precedes cursor pagination and groups continue indep
     } })
     expect(groups.results.searchArticles).toEqual([{ title: 'Coffee' }, { title: 'Coffee and cakes' }])
     expect(groups.pagination.searchArticles).toBe(false)
-    const next = await search({ groupBy: 'model', model: { searchProducts: {
+    const next = await search({ highlight: true, groupBy: 'model', model: { searchProducts: {
       pagination: { mode: 'cursor', after: groups.pagination.searchProducts.nav.cursors.next }, select: { title: true },
     } } })
+    expect(next.meta.highlights.searchProducts).toEqual([{ title: [{ text: 'Coffee', matched: true }, { text: ' and cakes', matched: false }] }])
     expect(next.results).toEqual({ searchProducts: [{ title: 'Coffee and cakes' }] })
+    const title = 'Łódź Café'.normalize('NFD')
+    await api.create({ model: model[0], data: { title, privateNote: 'lodz' } })
+    const folded = await search({ query: '  LODZ  cafe ', highlight: true })
+    expect(folded.results[0].meta.highlights).toEqual({ title: [{ text: folded.results[0].data.title, matched: true }] })
+    await api.create({ model: model[0], data: { title: 'Article' } })
+    const fuzzy = await search({ query: 'articel', model: model[0], highlight: true })
+    expect(fuzzy.results).toMatchObject([{ data: { title: 'Article' }, meta: { highlights: {} } }])
+    expect(Object.keys(fuzzy.results[0].meta.highlights)).toEqual([])
   }, [], undefined, undefined, undefined, { models, contentAPI: { cursorSecret: crypto.randomUUID() } })
 })

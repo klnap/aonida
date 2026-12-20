@@ -400,14 +400,17 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
       ...(input.locale ? { locale: input.locale } : {}), query: input.search,
       stage: input.model.publishing ? 'published' : 'draft', candidates,
     }) : undefined
-    const joined = search ? sql`${candidates} AS ${sql.identifier(root.name)} JOIN (${search}) AS matched ON matched.document_id = ${id} ${rankingJoin}` : sql`${from} ${rankingJoin}`
+    const joined = search ? sql`${candidates} AS ${sql.identifier(root.name)} JOIN (${search}) AS matched ON matched.document_id COLLATE "default" = ${qualified(root.name, 'logical_id')} ${rankingJoin}` : sql`${from} ${rankingJoin}`
     const searchCte = search ? sql`${candidates} AS NOT MATERIALIZED (${eligible}), ` : sql``
     const prefix = search ? sql`WITH ${candidates} AS NOT MATERIALIZED (${eligible}) ` : sql``
     const eligibility = search ? [] : filters
     const page = input.pagination
     let total: number | undefined
     if (input.operation === 'count' || (page?.mode !== undefined && page.total)) {
-      const [row] = await execute(sql`${prefix}SELECT count(*)::text AS total FROM ${joined} WHERE ${and(eligibility)}`)
+      // Each search branch already checks membership in the authorized candidates.
+      // Its DISTINCT ON yields one row per logical document before hydration.
+      const counted = search ? sql`(${search}) matched` : joined
+      const [row] = await execute(sql`${prefix}SELECT count(*)::text AS total FROM ${counted} WHERE ${and(eligibility)}`)
       total = Number(row?.total)
       if (!Number.isSafeInteger(total)) throw new ContentError(422, 'QUERY_LIMIT', 'The exact count exceeds the supported range.')
     }
@@ -509,7 +512,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
         branches.push(sql`(WITH ${candidates} AS NOT MATERIALIZED (
           SELECT ${sql.identifier(root.name)}.* FROM ${from} WHERE ${filter}
         ) SELECT ${input.model.id}::text AS model, matched.document_id, matched.score
-          FROM (${matches}) matched JOIN ${candidates} c ON c.logical_id = matched.document_id)`)
+          FROM (${matches}) matched)`)
       }
       const result = await databaseWindow(db, { ...window, select: sql`model, document_id`,
         from: sql`FROM (${sql.join(branches, sql` UNION ALL `)}) ranked WHERE true`,

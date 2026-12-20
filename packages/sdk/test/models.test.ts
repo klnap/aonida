@@ -52,13 +52,13 @@ test('search serializes the singular model selector and grouped pagination', asy
   const cursorPage = { mode: 'cursor', limit: 3, nav: { has: { prev: false, next: false }, cursors: { prev: null, next: null } } }
   const client = createClient<typeof schema>({ url: 'https://example.test', fetch: async (_url, init) => {
     sent.push(JSON.parse(String(init?.body)))
-    return Response.json(sent.length === 1 ? page : { results: { article: [] }, pagination: { article: cursorPage } })
+    return Response.json(sent.length === 1 ? page : { results: { article: [] }, pagination: { article: cursorPage }, meta: { highlights: { article: [] } } })
   } })
   await client.search({ query: 'cms', model: ['article', 'product'] as const, pagination: { page: 1 } })
-  await client.search({ query: 'cms', groupBy: 'model', model: { article: {} }, pagination: { mode: 'cursor', limit: 3 } })
+  await client.search({ query: 'cms', highlight: true, groupBy: 'model', model: { article: {} }, pagination: { mode: 'cursor', limit: 3 } })
   expect(sent).toEqual([
     { operation: 'search', query: 'cms', model: ['article', 'product'], pagination: { page: 1 } },
-    { operation: 'search', query: 'cms', groupBy: 'model', model: { article: {} }, pagination: { mode: 'cursor', limit: 3 } },
+    { operation: 'search', query: 'cms', highlight: true, groupBy: 'model', model: { article: {} }, pagination: { mode: 'cursor', limit: 3 } },
   ])
 })
 

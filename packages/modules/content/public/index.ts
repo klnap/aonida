@@ -20,6 +20,7 @@ import type { ContentAPIOptions, ContentExecutionContext, ContentQueryRequest } 
 import type { RedirectDatabaseOperations } from "aonida/database"
 import type { ContentRedirectRequest, ContentRedirectResult } from '@aonida/sdk/contracts'
 import { redirectRequestKey } from '../../redirects/redirects.js'
+import { searchHighlights } from '../search-highlights.js'
 import { pageMetadata } from '../pagination.js'
 
 export interface ContentAPI {
@@ -202,6 +203,9 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
             const reverse = query.pagination.before !== undefined
             return { query, binding, ...(keys ? { boundary: { keys: keys.slice(1), reverse, inclusive: keys[0] === (reverse ? 'before' : 'after') } } : {}) }
           })
+          const highlights = (query: ContentQuery, data: JsonValue) => searchHighlights(data, query.search!, query.searchFields ?? [])
+          const hit = (query: ContentQuery, data: JsonValue) => ({ model: query.model.id, data,
+            ...(plan.search?.highlight ? { meta: { highlights: highlights(query, data) } } : {}) })
           const projection = createPublicProjection(schema, session, options, features)
           if (plan.search && !plan.search.groupByModel && prepared.length > 1) {
             if (!session.rankedSearch || !session.queryByIds) throw new ContentError(503, 'SEARCH_UNAVAILABLE', 'Global search is unavailable.')
@@ -231,7 +235,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               const query = plan.queries.find(item => item.model.id === model)!
               const value = values.get(model)?.get(id)
               if (value === undefined) throw new Error('Missing ranked document in snapshot.')
-              return { model, data: await projection.render(query, value) }
+              return hit(query, await projection.render(query, value))
             }))
             const response = { results, pagination: window.pagination } as JsonValue
             if (Buffer.byteLength(JSON.stringify(response)) > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
@@ -322,7 +326,9 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
           const response = (plan.search ? plan.search.groupByModel ? {
             results: Object.fromEntries(acquired.map(({ query }, index) => [query.model.id, listings[index]!.results])),
             pagination: Object.fromEntries(acquired.map(({ query }, index) => [query.model.id, listings[index]!.pagination])),
-          } : { results: listings[0]!.results.map(data => ({ model: acquired[0]!.query.model.id, data })), pagination: listings[0]!.pagination }
+            ...(plan.search.highlight ? { meta: { highlights: Object.fromEntries(acquired.map(({ query }, index) =>
+              [query.model.id, listings[index]!.results.map(data => highlights(query, data))])) } } : {}),
+          } : { results: listings[0]!.results.map(data => hit(acquired[0]!.query, data)), pagination: listings[0]!.pagination }
             : plan.composite ? Object.fromEntries(acquired.map(({ query }, index) => [query.key!, payload[index]])) : payload[0]) as JsonValue
           if (Buffer.byteLength(JSON.stringify(response)) > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
           check()

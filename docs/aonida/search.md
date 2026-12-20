@@ -74,6 +74,68 @@ const grouped = await client.query({ queries: {
 
 See [global and grouped search](pagination.md) for direct SDK calls and cursor navigation. Public search excludes preview drafts, Native Tags and private fields. The Content planner supplies the selected published representation and its effective locale. A model without publication uses its current public data. No automatic translation or cross-language stemming occurs. For restricted managed reads supply the authorized locale explicitly. Global discovery checks the live registry and model selections and deduplicates by model and document.
 
+## Example usage
+
+Create a client with your [generated public schema](interfaces.md). These examples assume searchable articles and products, public media fields and an equality filter on `active`.
+
+```ts
+import { createClient } from '@aonida/sdk'
+import type { ContentSchema } from './content.generated.js'
+
+const aonida = createClient<ContentSchema>({ url: 'https://cms.example.org' })
+await aonida.search({ query: 'christmas' })
+await aonida.search({ query: 'christmas', model: 'article' })
+await aonida.search({ query: 'christmas', model: ['article', 'product'] })
+
+const website = await aonida.search({
+  query: 'christmas',
+  highlight: true,
+  model: {
+    product: {
+      select: { name: true, thumbnail: true, price: true },
+      where: { active: { eq: true } },
+    },
+    article: { select: { title: true, slug: true, cover: true } },
+  },
+  pagination: { limit: 20, total: true },
+})
+for (const hit of website.results) {
+  const title = hit.model === 'product' ? hit.data.name : hit.data.title
+  const parts = hit.meta.highlights[hit.model === 'product' ? 'name' : 'title']
+  // Render parts as text with emphasis on matched segments. Fall back to title.
+}
+```
+
+Global search ranks across models before pagination. The public query parser maps `eq` to the existing `equals` operator. Both require the same field filter grant. Select media and relationships using the same public projection as `find`. Omit `total` for Previous and Next without a count. Searchable Rich Text contributes tokens even when you select only a title.
+
+### Independent groups and Load More
+
+```ts
+const shop = await aonida.search({
+  query: 'christmas', highlight: true, groupBy: 'model',
+  model: {
+    product: { select: { name: true, thumbnail: true }, pagination: { mode: 'cursor', limit: 12 } },
+    article: { select: { title: true, slug: true }, pagination: { page: 1, limit: 5 } },
+  },
+})
+const after = shop.pagination.product.nav.cursors.next
+if (after) {
+  const more = await aonida.search({
+    query: 'christmas', highlight: true, groupBy: 'model',
+    model: { product: { select: { name: true, thumbnail: true }, pagination: { mode: 'cursor', limit: 12, after } } },
+  })
+  // Append more.results.product and keep the existing articles.
+}
+```
+
+Use per-model sorting in grouped search or a single-model query. The group budget is 200 results across up to ten models. The Local API accepts an actor as the second argument, for example `app.api.search({ query: 'christmas', model: ['article', 'product'] }, { actor })`. Local global results contain authorized editorial summaries. Use a grouped model map for local document projections and filters.
+
+### Structured highlights
+
+Highlights are off by default. Pass `highlight: true` to get display hints from the projected data without extra database queries. A title such as “Christmas gift guide” produces `[{ text: 'Christmas', matched: true }, { text: ' gift guide', matched: false }]`. Global hits carry `meta.highlights`. For grouped documents, read `shop.meta.highlights.article[i]` alongside `shop.results.article[i]`. The arrays use the same order. No HTML is generated.
+
+Only selected, readable top-level search strings are inspected, or the visible title for local summaries. Each hit has at most three fragments, one per field. Matching examines the first 4,096 UTF-16 units and retains up to 48 code points on each side. Matches longer than 160 UTF-16 units are skipped. Literal matching folds case, whitespace, combining accents and Ł while preserving display text. A hit can have an empty highlights object, including for Rich Text, stemming, typo matches such as `articel` for Article, or database normalization without a corresponding literal span. Rendering the original field remains the fallback.
+
 ## Relevance and access
 
 Use plain text or double quotes around a phrase. Enter at most 120 characters and 16 terms. Blank or punctuation-only search yields no hits. Clear a list search by omitting the parameter. Full identifiers, codes with punctuation and email addresses can match as whole normalized values. Relevance prioritizes document IDs and typed exact values, whole primary values, other whole values and phrase matches, field prefixes, weighted full text, substrings and finally approximate matches. Full text uses cover density with length normalization. The best field wins with stable identity ties. A quoted phrase uses PostgreSQL token positions and language rules. A prefix starts at the beginning of a scalar field.
@@ -82,7 +144,7 @@ A single word of 4–64 letters can use trigram word similarity on medium and hi
 
 The collection query intersects native record predicates and permitted fields before scoring, counting and limiting. Global search uses explicit grants. Restricted actors skip resources requiring unsupported record predicates, uploads and singletons. Use a single authorized collection query for record policies. Role and credential restrictions may further restrict searchable fields. Global search omits unsupported resources even if an individual document might be readable. Module deactivation removes eligibility. Rebuild after registration changes.
 
-Use Ctrl+K or Cmd+K, arrow keys, Enter and Escape. Navigation filtering stays local. Two or more characters with a letter or digit enable a debounced, cancellable request for documents and permitted tags. Highlighting uses plain title segments. Recent document resolution remains administrator-only. Collections and paged reference selectors use managed search. Filtered transfers are disabled while a search is active. The Media Library uses native substring matching on allowed scalar metadata and permitted filename and content type. Tag catalog search covers name and description. These catalogs preserve their own ordering.
+Use Ctrl+K or Cmd+K, arrow keys, Enter and Escape. Navigation filtering stays local. Two or more characters with a letter or digit enable a debounced, cancellable request for documents and permitted tags. The palette groups each ranked window by model, in order of first appearance. Choose a collection in the area selector to page through that collection alone. Title emphasis preserves the original accents, including Łódź for lodz. The search summary carries no thumbnail URL. Recent document resolution remains administrator-only. Collections and paged reference selectors use managed search. Filtered transfers are disabled while a search is active. The Media Library uses native substring matching on allowed scalar metadata and permitted filename and content type. Tag catalog search covers name and description. These catalogs preserve their own ordering.
 
 ## Provision and recover
 

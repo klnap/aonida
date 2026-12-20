@@ -25,7 +25,7 @@ import { InlineError } from '../components/dashboard-states.js'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../components/ui/empty.js'
 import { localeName } from '../components/locale-label.js'
 import type { MediaIdentity } from '@aonida/modules/browser'
-import type { DashboardSearchResult } from 'aonida/contracts/dashboard'
+import { searchSpan, type DashboardSearchResult } from 'aonida/contracts/dashboard'
 import type { DashboardBootstrap, DashboardModel } from 'aonida/contracts/dashboard'
 
 interface PaletteProps {
@@ -76,11 +76,10 @@ export function CommandPalette(props: PaletteProps) {
 }
 
 function matchedLabel(label: string, query: string) {
-  const term = query.replace(/^"|"$/g, '')
-  if (!term) return label
-  const match = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(label)
-  if (!match) return label
-  return <>{label.slice(0, match.index)}<mark className="bg-ui-bg-highlight text-inherit">{match[0]}</mark>{label.slice(match.index + match[0].length)}</>
+  const span = searchSpan(label, query)
+  if (!span) return label
+  const [start, end] = span
+  return <>{label.slice(0, start)}<mark className="bg-ui-bg-highlight text-inherit">{label.slice(start, end)}</mark>{label.slice(end)}</>
 }
 
 function SearchDialog(props: PaletteProps & { open: boolean }) {
@@ -137,24 +136,27 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
     gcTime: 0,
   })
 
-  const contentRows: CommandEntry[] = activeTerm && !search.isError ? (search.data?.results ?? []).flatMap(result => {
+  const contentGroups = new Map<string, Omit<ResultGroup, 'rows'> & { rows: CommandEntry[] }>()
+  if (activeTerm && !search.isError) for (const result of search.data?.results ?? []) {
     const model = props.models.get(result.model)
     const media = result.kind === 'media'
     if (!model || model.searchable === false || Boolean(model.upload) !== media ||
-        model.singleton !== result.singleton || result.stage !== stage) return []
-    return [{
-      id: `${result.kind}:${result.model}:${result.id}`, label: result.title, icon: dashboardModelIcon(model, icons),
-      detail: [scope === 'all' ? (media ? t('navigation.media') : model.labels?.singular ?? model.label) : undefined,
-        result.locale ? localeName(result.locale, props.localeMetadata) : undefined].filter(Boolean).join(' · ') || undefined,
+        model.singleton !== result.singleton || result.stage !== stage) continue
+    const icon = dashboardModelIcon(model, icons)
+    const group: Omit<ResultGroup, 'rows'> & { rows: CommandEntry[] } = contentGroups.get(model.id) ?? { id: 'model:' + model.id, label: model.labels?.plural ?? model.label, icon, rows: [] }
+    group.rows.push({
+      id: `${result.kind}:${result.model}:${result.id}`, label: result.title, icon,
+      detail: result.locale ? localeName(result.locale, props.localeMetadata) : undefined,
       run: () => { if (media) props.onMedia(result); else props.onDocument(result) },
-    }]
-  }) : []
+    })
+    contentGroups.set(model.id, group)
+  }
   const tagRows: CommandEntry[] = activeTerm && !search.isError ? (search.data?.tags ?? []).map(tag => ({
     id: 'tag:' + tag.id, label: tag.name, run: () => { props.onClose(); setTagId(tag.id) },
   })) : []
   const groups: ResultGroup[] = [
     { id: 'tags', icon: dashboardIcons.navigation.search, label: t('nativeTags.title'), rows: tagRows },
-    { id: 'content', icon: selectedArea.icon, label: scope === 'all' ? t('productivity.searchResults') : selectedArea.label, rows: contentRows },
+    ...contentGroups.values(),
     ...staticGroups.filter(group => scope === 'all' || scope === group.id)
       .map(group => ({ ...group, rows: group.rows.filter(matches) })),
   ]

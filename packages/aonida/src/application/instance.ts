@@ -1,6 +1,7 @@
 import { iteratePages, type PaginationIterationOptions, type PaginationIterator, type IterationMode } from '@aonida/sdk'
 import type { PaginationInput } from '@aonida/sdk/contracts'
 import { normalizePagination } from '../../../modules/content/pagination.js'
+import { searchHighlights } from '../../../modules/content/search-highlights.js'
 import type { ApplicationSearchInput, ApplicationSearchResult, GroupSearchInput, GroupSearchResult } from '../../../modules/content/search.js'
 import type { AnyWorkflow, Workflows } from '../../../modules/workflows/contracts.js'
 import { searchModels } from '../models/identity.js'
@@ -448,6 +449,8 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     const active = services.execution.current()
     if (active?.transaction || active && options.actor !== undefined && options.actor !== active.actor)
       throw new OperationError('RECORD_ACCESS_DENIED', 'Search cannot change actors or leave an active transaction.')
+    if (input.highlight !== undefined && typeof input.highlight !== 'boolean')
+      throw new OperationError('QUERY_VALIDATION_ERROR', 'highlight must be a boolean.')
     if ('groupBy' in input) return runAuthorized(options, async ctx => {
       if (input.groupBy !== 'model' || !input.model || typeof input.model !== 'object' || Array.isArray(input.model) || 'models' in input)
         throw new OperationError('QUERY_VALIDATION_ERROR', 'Select a model map for grouped search.')
@@ -455,6 +458,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       if (!groups.length || groups.length > 10) throw new OperationError('QUERY_VALIDATION_ERROR', 'Select one to ten search groups.')
       const results: Record<string, readonly import('../../../modules/content/types.js').LocalDocument[]> = Object.create(null)
       const pagination: Record<string, import('../../../modules/content/types.js').FindResult['pagination']> = Object.create(null)
+      const highlights: Record<string, import('@aonida/sdk/contracts').SearchHighlights[]> = Object.create(null)
       let budget = 200
       for (const [model, group] of groups) {
         input.signal?.throwIfAborted()
@@ -479,14 +483,16 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         const page = selectDocuments(await ctx.documents.find(query), group.select, definition)
         if (normalized.mode === 'off') budget -= page.results.length
         if (budget < 0) throw new OperationError('QUERY_VALIDATION_ERROR', 'Grouped search exceeds the aggregate result budget.')
+        if (input.highlight) highlights[model] = page.results.map(data => searchHighlights(data, input.query, definition.adminSearch!.fields))
         results[model] = page.results
         pagination[model] = page.pagination
       }
-      return { results, pagination }
+      return { results, pagination, ...(input.highlight ? { meta: { highlights } } : {}) }
     }, true)
     return track(() => inActorScope(options.actor ?? active?.actor, 'local-api', async () => {
       const { results, pagination } = await services.authorizedSearch(input)
-      return { pagination, results: results.map(({ tier, relevance, model, ...data }) => ({ model, data })) }
+      return { pagination, results: results.map(({ tier, relevance, model, ...data }) => ({ model, data,
+        ...(input.highlight ? { meta: { highlights: searchHighlights(data, input.query, [{ path: 'title' }]) } } : {}) })) }
     }))
   }
   const publicApp: App = Object.freeze<App>({

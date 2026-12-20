@@ -72,7 +72,7 @@ export type ContentQueryRequest = ContentQueryOptions & (
   | { readonly operation: 'findById'; readonly model: string; readonly id: string; readonly where?: never; readonly search?: never; readonly sort?: never; readonly pagination?: never }
   | { readonly operation: 'single'; readonly model: string; readonly id?: never; readonly where?: never; readonly search?: never; readonly sort?: never; readonly pagination?: never }
   | { readonly operation: 'count'; readonly model: string; readonly id?: never; readonly select?: never; readonly sort?: never; readonly pagination?: never }
-  | { readonly operation: 'search'; readonly query: string; readonly model?: string | readonly string[] | Readonly<Record<string, Omit<ContentQueryOptions, 'model' | 'search' | 'groupBy'>>>; readonly groupBy?: 'model'; readonly pagination?: ContentPagination; readonly id?: never }
+  | { readonly operation: 'search'; readonly highlight?: boolean; readonly query: string; readonly model?: string | readonly string[] | Readonly<Record<string, Omit<ContentQueryOptions, 'model' | 'search' | 'groupBy'>>>; readonly groupBy?: 'model'; readonly pagination?: ContentPagination; readonly id?: never }
   | { readonly queries: Readonly<Record<string, ContentSubquery>>; readonly operation?: never; readonly model?: never; readonly id?: never }
 )
 export type ContentSubquery = ContentQueryOptions & (
@@ -164,7 +164,7 @@ export interface ContentPlannedQuery {
 export interface ContentQueryPlan {
   readonly composite: boolean
   readonly queries: readonly ContentPlannedQuery[]
-  readonly search?: { readonly groupByModel: boolean; readonly pagination: ContentPlannedPagination }
+  readonly search?: { readonly highlight: boolean; readonly groupByModel: boolean; readonly pagination: ContentPlannedPagination }
 }
 export type ContentExecutor = (plan: ContentQueryPlan, context: ContentExecutionContext) => Promise<unknown>
 

@@ -74,6 +74,7 @@ export type ConfiguredDocuments<C> = {
       readonly model: Groups & Record<Exclude<keyof Groups, Names<C>>, never>
       readonly pagination?: P
     }, options?: Options): Promise<{
+      readonly meta?: { readonly highlights: { readonly [K in keyof Groups]?: readonly import('@aonida/sdk/contracts').SearchHighlights[] } }
       readonly results: { readonly [K in keyof Groups & Names<C>]: readonly Selected<DocumentOf<C, K>, GroupFields<Groups[K]>>[] }
       readonly pagination: { readonly [K in keyof Groups]: import('@aonida/sdk/contracts').PaginationResult<GroupPage<Groups[K], P>> }
     }>

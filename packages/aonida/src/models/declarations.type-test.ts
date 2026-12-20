@@ -245,12 +245,46 @@ void [consumerResultContracts, extensionContracts]
 
 async function sdkConsumer() {
   const shape = { fields: [], search: false, searchFields: [], publishing: false, lifecycle: { drafts: false, revisions: false }, localization: 'none' } as const
-  const schema = { cursor: false, locales: [], models: [
-    { ...shape, id: 'article', single: false, search: true, searchFields: ['title'] },
+  const field = { type: 'text', dataType: 'string', localized: false, nullable: false, required: true, filterable: false, filter: [], sort: false } as const
+  const schema = { cursor: true, locales: [], models: [
+    { ...shape, id: 'product', single: false, search: true, searchFields: ['name'], fields: [
+      { ...field, name: 'name' }, { ...field, name: 'thumbnail', type: 'media' },
+      { ...field, name: 'price', type: 'number', dataType: 'number' },
+      { ...field, name: 'active', type: 'boolean', dataType: 'boolean', filterable: true, filter: ['equals'] },
+    ] },
+    { ...shape, id: 'article', single: false, search: true, searchFields: ['title'], fields: [
+      { ...field, name: 'title' }, { ...field, name: 'slug' }, { ...field, name: 'cover', type: 'media' },
+    ] },
     { ...shape, id: 'author', single: false, search: true, searchFields: ['name'] },
     { ...shape, id: 'homepage', single: true },
   ] } as const
   const client = createClient<typeof schema>({ url: 'https://example.test' })
+  await client.search({ query: 'christmas' })
+  await client.search({ query: 'christmas', model: 'article' })
+  await client.search({ query: 'christmas', model: ['article', 'product'] })
+  const dynamic = await client.search({ query: 'christmas', model: 'article', highlight: Boolean(Date.now()) })
+  void dynamic.results[0]?.meta?.highlights.title
+  const website = await client.search({ query: 'christmas', highlight: true, model: {
+    product: { select: { name: true, thumbnail: true, price: true }, where: { active: { eq: true } } },
+    article: { select: { title: true, slug: true, cover: true } },
+  }, pagination: { limit: 20, total: true } })
+  for (const hit of website.results) {
+    const label: string = hit.model === 'product' ? hit.data.name : hit.data.title
+    const matched: boolean | undefined = hit.meta.highlights[hit.model === 'product' ? 'name' : 'title']?.[0]?.matched
+    // @ts-expect-error a predicate does not project the filtered field
+    hit.data.active
+    void label
+    void matched
+  }
+  const shop = await client.search({ query: 'christmas', highlight: true, groupBy: 'model', model: {
+    product: { select: { name: true, thumbnail: true }, pagination: { mode: 'cursor', limit: 12 } },
+    article: { select: { title: true, slug: true }, pagination: { page: 1, limit: 5 } },
+  } })
+  const after = shop.pagination.product.nav.cursors.next
+  if (after) await client.search({ query: 'christmas', highlight: true, groupBy: 'model', model: {
+    product: { select: { name: true, thumbnail: true }, pagination: { mode: 'cursor', limit: 12, after } },
+  } })
+  void shop.meta.highlights.article[0]?.title
   const groups = await client.search({ query: 'blue', groupBy: 'model', model: {
     article: { pagination: { mode: 'cursor', total: true } }, author: { pagination: false },
   } })

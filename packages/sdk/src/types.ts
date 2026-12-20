@@ -68,10 +68,10 @@ type FixedTableCells<C extends readonly PublicTableColumn[]> = { [K in C[number]
 type TableValue<F> = F extends { columns: infer C extends readonly PublicTableColumn[] }
   ? { readonly columns: C; readonly rows: readonly { readonly id: `row_${string}`; readonly cells: FixedTableCells<C> }[] }
   : DynamicTableValue
-type Operators<F> = F extends { filter: readonly (infer Op extends string)[] } ? Op : never
+type Operators<F> = F extends { filter: readonly (infer Op extends string)[] } ? Op | ('equals' extends Op ? 'eq' : never) : never
 type Predicate<Op extends string, V> = NonEmpty<{
   readonly [K in Op]?: K extends 'in' ? readonly [V | null, ...(V | null)[]]
-    : K extends 'exists' ? boolean : K extends 'equals' | 'notEquals' ? V | null : V
+    : K extends 'exists' ? boolean : K extends 'eq' | 'equals' | 'notEquals' ? V | null : V
 }>
 type Quantifier<W> = OneOf<{ readonly some: W; readonly none: W; readonly every: W }>
 type WhereRecord<S extends ContentSchemaDefinition, F extends Fields, I extends boolean, D extends readonly unknown[] = []> =
@@ -191,7 +191,7 @@ export type CompositeInput<S extends ContentSchemaDefinition> = Context<S> & { r
 type SearchInputFor<S extends ContentSchemaDefinition, N extends Models<S, false>> = { readonly select?: Select<S, N>; readonly where?: Where<S, N>; readonly sort?: Sort<Model<S, N>['fields']>; readonly pagination?: Pagination }
 type SearchModels<S extends ContentSchemaDefinition> = Models<S, false>
 type SearchMap<S extends ContentSchemaDefinition> = { readonly [N in SearchModels<S>]?: SearchInputFor<S, N> }
-type SearchOptions<S extends ContentSchemaDefinition> = Context<S> & { readonly query: string; readonly pagination?: Pagination } & (
+type SearchOptions<S extends ContentSchemaDefinition> = Context<S> & { readonly query: string; readonly highlight?: boolean; readonly pagination?: Pagination } & (
   | { readonly groupBy?: never; readonly model?: SearchModels<S> | readonly SearchModels<S>[] | { readonly [N in SearchModels<S>]?: Omit<SearchInputFor<S, N>, 'pagination'> } }
   | { readonly groupBy: 'model'; readonly model: SearchMap<S> })
 type SearchResult<S extends ContentSchemaDefinition, M> = M extends readonly (infer N)[] ? SearchResult<S, N>
@@ -199,10 +199,13 @@ type SearchResult<S extends ContentSchemaDefinition, M> = M extends readonly (in
   : M extends object ? { [N in keyof M & SearchModels<S>]: { readonly model: N; readonly data: DocumentResult<S, M[N], Model<S, N>['fields']> } }[keyof M & SearchModels<S>] : never
 export type SearchInput<S extends ContentSchemaDefinition> = SearchOptions<S>
 export type SearchResultItem<S extends ContentSchemaDefinition, M = SearchModels<S>> = SearchResult<S, M>
+type HighlightMeta<Q, H> = Q extends { highlight: true } ? { readonly meta: { readonly highlights: H } }
+  : true extends Selected<Q, 'highlight', false> ? { readonly meta?: { readonly highlights: H } } : {}
+type Highlights = import('./contracts.js').SearchHighlights
 export type SearchResponse<S extends ContentSchemaDefinition, Q extends SearchOptions<S>> = Q extends { readonly groupBy: 'model'; readonly model: infer G }
-  ? { readonly results: { readonly [N in keyof G & SearchModels<S>]: readonly DocumentResult<S, G[N], Model<S, N>['fields']>[] }
+  ? HighlightMeta<Q, { readonly [N in keyof G]: readonly Highlights[] }> & { readonly results: { readonly [N in keyof G & SearchModels<S>]: readonly DocumentResult<S, G[N], Model<S, N>['fields']>[] }
       readonly pagination: { readonly [N in keyof G]: PageResult<Selected<G[N], 'pagination', Selected<Q, 'pagination', undefined>>> } }
-  : import('./contracts.js').Paginated<SearchResult<S, Q extends { model: infer N } ? N : SearchModels<S>>, Selected<Q, 'pagination', undefined>>
+  : import('./contracts.js').Paginated<SearchResult<S, Q extends { model: infer N } ? N : SearchModels<S>> & HighlightMeta<Q, Highlights>, Selected<Q, 'pagination', undefined>>
 export interface PaginationPage<T, P = undefined> { readonly results: readonly T[]; readonly pagination: PageResult<P> }
 export interface PageIterator<T, P = undefined> extends AsyncIterable<PaginationPage<T, P>> { pages(): AsyncIterable<PaginationPage<T, P>> }
 export interface PaginationIterator<T, P = undefined> extends AsyncIterable<T> { pages(): AsyncIterable<PaginationPage<T, P>> }

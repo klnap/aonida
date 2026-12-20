@@ -145,3 +145,5 @@ export interface TableOfContentsItem {
   readonly level: number
   readonly text: string
 }
+
+export type SearchHighlights = Readonly<Record<string, readonly { readonly text: string; readonly matched: boolean }[]>>

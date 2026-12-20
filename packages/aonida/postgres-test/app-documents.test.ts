@@ -177,6 +177,8 @@ test('App document calls share a verified session and roll back with their opera
       const batches = host.app.api.paginate({ model }, { ...access, signal: cancelled.signal }).pages()
       expect((await batches[Symbol.asyncIterator]().next()).done).toBe(true)
       const hits = await host.app.api.search({ query: 'blue', model }, access)
+      const marked = await host.app.api.search({ query: 'blue', model, highlight: true }, access)
+      expect(marked.results[0]?.meta?.highlights.title?.some(segment => segment.matched)).toBe(true)
       for (const selected of [[model], [model, model], [model, 'notice']] as const)
         expect(await host.app.api.search({ query: 'blue', model: selected }, access)).toEqual(hits)
       expect((await host.app.api.search({ query: 'blue', model: 'notice' }, access)).results).toEqual([])
