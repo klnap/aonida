@@ -1,3 +1,4 @@
+import { normalizePagination } from 'aonida/internal'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
 import { createOrm, databaseOf } from '../src/database/postgres/orm/index.js'
@@ -69,8 +70,8 @@ describe('PostgreSQL publication schedules', () => {
           status: 'scheduled', createdBy: 'editor-1', startExecutionId: executionId, generation: 1,
         })
         expect(created).toMatchObject({ id, documentId: 'document-1', locales: ['en', 'pl'], expectedVersion: 4, generation: 1 })
-        expect(await schedules.list({ limit: 10, documentId: 'document-1', locale: 'pl' })).toHaveLength(1)
-        expect(await schedules.list({ limit: 10, documentId: 'another-document' })).toHaveLength(0)
+        expect((await schedules.list({ window: { plan: normalizePagination({ limit: 10 }), secret: undefined, binding: {} }, documentId: 'document-1', locale: 'pl' })).results).toHaveLength(1)
+        expect((await schedules.list({ window: { plan: normalizePagination({ limit: 10 }), secret: undefined, binding: {} }, documentId: 'another-document' })).results).toHaveLength(0)
         const editing = await schedules.beginModify({ id, expectedVersion: created.version })
         expect(editing?.status).toBe('modifying')
         expect(await schedules.beginModify({ id, expectedVersion: created.version })).toBeNull()

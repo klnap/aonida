@@ -4253,23 +4253,13 @@
         ],
         "parameters": [
           {
-            "name": "limit",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           },
           {
             "name": "status",
@@ -4747,6 +4737,25 @@
         "x-permission": "human",
         "tags": [
           "content-releases"
+        ],
+        "parameters": [
+          {
+            "name": "pagination",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -14444,16 +14453,20 @@
           "contractVersion": {
             "const": 1
           },
-          "schedules": {
+          "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PublicationSchedule"
             }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           }
         },
         "required": [
           "contractVersion",
-          "schedules"
+          "results",
+          "pagination"
         ],
         "additionalProperties": false
       },
@@ -14551,16 +14564,20 @@
           "contractVersion": {
             "const": 1
           },
-          "releases": {
+          "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ContentRelease"
             }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           }
         },
         "required": [
           "contractVersion",
-          "releases"
+          "results",
+          "pagination"
         ],
         "additionalProperties": false
       },

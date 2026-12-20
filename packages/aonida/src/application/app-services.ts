@@ -429,14 +429,14 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     } } : {}),
   })
   const importExportBackground = importExport?.background
-  const publicationScheduling = createPublicationScheduling({ api, database, accessManagement, models: schema.models, getJobs })
+  const publicationScheduling = createPublicationScheduling({ contentOptions, api, database, accessManagement, models: schema.models, getJobs })
   const registeredJobs = orderedModules.flatMap(module => (module.jobs ?? []).map(job => ({
     ...job,
     run: (args: Parameters<typeof job.run>[0]) => job.run({
       input: args.input, ctx: args.ctx, get app() { return moduleLifecycle.view(module.name) },
     }),
   })))
-  const contentReleases = createContentReleases({ api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs })
+  const contentReleases = createContentReleases({ contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs })
   const workflowRuntime = createWorkflows({ api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
   },logger)

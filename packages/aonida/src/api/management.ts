@@ -171,9 +171,9 @@ export interface ManagementOutboxRetryResponse { readonly contractVersion: 1; re
 export type ManagementJobsResponse = { readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<JobExecution, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementJobResponse { readonly contractVersion: 1; readonly job: JobExecution }
 export interface ManagementSchedulesResponse { readonly contractVersion: 1; readonly schedules: readonly JobSchedule[] }
-export interface ManagementPublicationSchedulesResponse { readonly contractVersion: 1; readonly schedules: readonly import("../../../modules/content/publication/publication-scheduling.js").PublicationSchedule[] }
+export type ManagementPublicationSchedulesResponse = { readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<import("../../../modules/content/publication/publication-scheduling.js").PublicationSchedule, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementPublicationScheduleResponse { readonly contractVersion: 1; readonly schedule: import("../../../modules/content/publication/publication-scheduling.js").PublicationSchedule }
-export interface ManagementContentReleasesResponse { readonly contractVersion: 1; readonly releases: readonly import("../../../modules/content/publication/content-releases.js").ContentRelease[] }
+export type ManagementContentReleasesResponse = { readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<import("../../../modules/content/publication/content-releases.js").ContentRelease, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementContentReleaseResponse { readonly contractVersion: 1; readonly release: import("../../../modules/content/publication/content-releases.js").ContentRelease; readonly review?: { readonly ready: boolean; readonly issues: readonly string[] } }
 
 export interface ManagementLocalesResponse {

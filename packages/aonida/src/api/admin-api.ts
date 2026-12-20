@@ -1209,14 +1209,13 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.get('/api/admin/management/v1/publication-schedules', async context => {
     try {
       const actorId = humanIssuer()
-      const params = requireSearch(context.req.url, ['limit', 'before', 'status', 'model', 'documentId', 'locale'])
-      const limit = parseInteger(params.get('limit'), 50, 'limit')
-      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be at most 100.')
+      const params = requireSearch(context.req.url, ['pagination', 'status', 'model', 'documentId', 'locale'])
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100) ?? true
       const status = params.get('status') ?? undefined
       if (status && !['modifying', 'scheduled', 'publishing', 'active', 'unpublishing', 'completed', 'failed', 'conflict', 'expired', 'cancelled'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown publication schedule status.')
       const all = await runtime.accessManagement.canUser(actorId, 'publication:schedule-manage-any')
-      const schedules = await runtime.publicationSchedules.list({ limit, ...(params.get('before') ? { before: params.get('before')! } : {}), ...(status ? { status: status as import('aonida/internal').PublicationScheduleStatus } : {}), ...(params.get('model') ? { model: params.get('model')! } : {}), ...(params.get('documentId') ? { documentId: params.get('documentId')! } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(!all ? { createdBy: actorId } : {}) })
-      return context.json({ contractVersion: 1, schedules } satisfies ManagementPublicationSchedulesResponse)
+      const schedules = await runtime.publicationSchedules.list({ pagination, actorId, ...(status ? { status: status as import('aonida/internal').PublicationScheduleStatus } : {}), ...(params.get('model') ? { model: params.get('model')! } : {}), ...(params.get('documentId') ? { documentId: params.get('documentId')! } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(!all ? { createdBy: actorId } : {}) })
+      return context.json({ contractVersion: 1, ...schedules } satisfies ManagementPublicationSchedulesResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/publication-schedules/:id', async context => {
@@ -1279,13 +1278,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.get('/api/admin/management/v1/content-releases', async context => {
     try {
       const actorId = humanIssuer()
-      const params = requireSearch(context.req.url, ['limit', 'before', 'status'])
-      const limit = parseInteger(params.get('limit'), 50, 'limit')
-      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be at most 100.')
+      const params = requireSearch(context.req.url, ['pagination', 'status'])
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100) ?? true
       const status = params.get('status') as import('aonida/internal').ContentReleaseStatus | null
       if (status && !['draft','scheduled','executing','completed','failed','conflict','cancelled','archived'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown content release status.')
-      const releases = await runtime.contentReleases.list({ limit, ...releaseFilter(), ...(params.get('before') ? { before: params.get('before')! } : {}), ...(status ? { status } : {}), createdBy: actorId })
-      return context.json({ contractVersion: 1, releases } satisfies ManagementContentReleasesResponse)
+      const releases = await runtime.contentReleases.list({ pagination, actorId, ...releaseFilter(), ...(status ? { status } : {}), createdBy: actorId })
+      return context.json({ contractVersion: 1, ...releases } satisfies ManagementContentReleasesResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/content-releases/:id', async context => {

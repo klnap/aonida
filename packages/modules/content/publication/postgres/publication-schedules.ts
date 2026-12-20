@@ -1,10 +1,14 @@
+import { databaseWindow } from 'aonida/database/postgres/pagination'
+import type { Executor } from 'aonida/database/postgres/types'
 import type { JsonValue, PublicationScheduleDatabaseOperations, PublicationScheduleStatus, StoredPublicationSchedule } from 'aonida/database'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
 
 type Execute = (query: SQL) => PromiseLike<Record<string, unknown>[]>
 
-export function postgresPublicationSchedules(execute: Execute): PublicationScheduleDatabaseOperations {
+export function postgresPublicationSchedules(execute: Execute,
+  read: <T>(run: (executor: Executor) => Promise<T>) => Promise<T> = run => run({ execute }),
+): PublicationScheduleDatabaseOperations {
   return {
     async create(input) {
       const rows = await execute(sql`INSERT INTO aonida_publication.cms_publication_schedule
@@ -21,17 +25,20 @@ export function postgresPublicationSchedules(execute: Execute): PublicationSched
       const rows = await execute(sql`SELECT * FROM aonida_publication.cms_publication_schedule WHERE id = ${id}::uuid`)
       return rows[0] ? map(rows[0]) : null
     },
-    async list({ limit, before, status, model, documentId, locale, createdBy }) {
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Publication schedule page limit must be between 1 and 100.')
-      const rows = await execute(sql`SELECT * FROM aonida_publication.cms_publication_schedule
-        WHERE (${before ?? null}::timestamptz IS NULL OR created_at < ${before ?? null}::timestamptz)
-          AND (${status ?? null}::text IS NULL OR status = ${status ?? null})
+    async list({ window, status, model, documentId, locale, createdBy }) {
+      const from = sql`FROM aonida_publication.cms_publication_schedule
+        WHERE (${status ?? null}::text IS NULL OR status = ${status ?? null})
           AND (${model ?? null}::text IS NULL OR model = ${model ?? null})
           AND (${documentId ?? null}::text IS NULL OR document_id = ${documentId ?? null})
           AND (${locale ?? null}::text IS NULL OR locales ? ${locale ?? null})
-          AND (${createdBy ?? null}::text IS NULL OR created_by = ${createdBy ?? null})
-        ORDER BY starts_at DESC, id LIMIT ${limit}`)
-      return rows.map(map)
+          AND (${createdBy ?? null}::text IS NULL OR created_by = ${createdBy ?? null})`
+      const { rows, pagination } = await read(executor => databaseWindow(executor, {
+        ...window, from, select: sql`*`, order: [
+          { expression: sql`starts_at`, direction: 'desc', nullable: false },
+          { expression: sql`id`, direction: 'asc', nullable: false },
+        ],
+      }))
+      return { results: rows.map(map), pagination }
     },
     async listRange({ from, to, limit }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('Publication calendar range limit must be between 1 and 1000.')

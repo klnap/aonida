@@ -156,7 +156,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const scheduleDocumentId = workspace?.id ?? (model.localization === 'none' ? document?.id : undefined)
   const publicationScheduleQuery = useQuery({
     queryKey: ['dashboard', 'publication-schedules', model.id, scheduleDocumentId],
-    queryFn: ({ signal }) => dashboardClient.listPublicationSchedules({ model: model.id, documentId: scheduleDocumentId!, limit: 100 }, signal),
+    queryFn: ({ signal }) => dashboardClient.listPublicationSchedules({ model: model.id, documentId: scheduleDocumentId!, pagination: { limit: 100 } }, signal).then(page => page.results),
     enabled: stage === 'draft' && Boolean(model.publishing && scheduleDocumentId) && (bootstrap?.administrator !== false || bootstrap.permissions?.includes('publication:schedule-manage') === true), refetchInterval: 10000,
   })
   const visiblePublicationSchedules = publicationScheduleQuery.data?.filter(item => !['cancelled', 'completed', 'expired'].includes(item.status)) ?? []

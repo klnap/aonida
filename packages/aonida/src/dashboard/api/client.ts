@@ -526,14 +526,13 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/jobs/${encodeURIComponent(id)}/retry`, 'POST', {},
       (value): value is { changed: boolean; job: JobExecution } => isRecord(value) && typeof value.changed === 'boolean' && isJobExecution(value.job) && value.job.id === id)
   }
-  listPublicationSchedules(input: { model?: string; documentId?: string; limit?: number } = {}, signal?: AbortSignal): Promise<readonly DashboardPublicationSchedule[]> {
+  listPublicationSchedules(input: { model?: string; documentId?: string; pagination?: Pagination } = {}, signal?: AbortSignal): Promise<import('@aonida/sdk/contracts').Paginated<DashboardPublicationSchedule, Pagination>> {
     const query = new URLSearchParams()
     if (input.model) query.set('model', input.model)
-    if (input.limit) query.set('limit', String(input.limit))
+    if (input.pagination !== undefined) query.set('pagination', JSON.stringify(input.pagination))
     if (input.documentId) query.set('documentId', input.documentId)
     return this.#request(`/management/v1/publication-schedules${query.size ? `?${query}` : ''}`, signal,
-      (value): value is { schedules: readonly DashboardPublicationSchedule[] } => isRecord(value) && Array.isArray(value.schedules) && value.schedules.every(isPublicationSchedule))
-      .then(result => result.schedules)
+      (value): value is import('@aonida/sdk/contracts').Paginated<DashboardPublicationSchedule, Pagination> => isRecord(value) && isPaginationResult(value.pagination) && Array.isArray(value.results) && value.results.every(isPublicationSchedule))
   }
   getPublicationSchedule(id: string, signal?: AbortSignal): Promise<DashboardPublicationSchedule> {
     return this.#request(`/management/v1/publication-schedules/${encodeURIComponent(id)}`, signal,
@@ -555,12 +554,12 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/publication-schedules/${encodeURIComponent(id)}/retry`, 'POST', { expectedVersion },
       (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule) && value.schedule.id === id).then(value => value.schedule)
   }
-  listContentReleases(input: { limit?: number; status?: string } = {}, signal?: AbortSignal): Promise<readonly DashboardContentRelease[]> {
+  listContentReleases(input: { pagination?: Pagination; status?: string } = {}, signal?: AbortSignal): Promise<import('@aonida/sdk/contracts').Paginated<DashboardContentRelease, Pagination>> {
     const query = new URLSearchParams()
-    if (input.limit) query.set('limit', String(input.limit))
+    if (input.pagination !== undefined) query.set('pagination', JSON.stringify(input.pagination))
     if (input.status) query.set('status', input.status)
     return this.#request(`/management/v1/content-releases${query.size ? `?${query}` : ''}`, signal,
-      (value): value is { releases: readonly DashboardContentRelease[] } => isRecord(value) && Array.isArray(value.releases) && value.releases.every(isContentRelease)).then(value => value.releases)
+      (value): value is import('@aonida/sdk/contracts').Paginated<DashboardContentRelease, Pagination> => isRecord(value) && isPaginationResult(value.pagination) && Array.isArray(value.results) && value.results.every(isContentRelease))
   }
   getContentRelease(id: string, signal?: AbortSignal): Promise<DashboardContentRelease> {
     return this.#request(`/management/v1/content-releases/${encodeURIComponent(id)}`, signal,

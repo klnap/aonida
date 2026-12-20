@@ -187,7 +187,7 @@ test(
       expect(await client.getPublicationSchedule(schedule.id)).toMatchObject({
         startsAt: change.startsAt,
       })
-      expect(await client.listPublicationSchedules({ model, documentId: id })).toMatchObject([
+      expect((await client.listPublicationSchedules({ model, documentId: id })).results).toMatchObject([
         { id: schedule.id },
       ])
       expect((await client.cancelPublicationSchedule(schedule.id, updated.version)).status).toBe(
@@ -235,7 +235,7 @@ test(
       const scheduled = await client.scheduleContentRelease(draft.id, updated.version, at, 'UTC')
       expect(scheduled.status).toBe('scheduled')
       expect(await read()).toBeNull()
-      expect(await client.listContentReleases({ status: 'scheduled' })).toMatchObject([
+      expect((await client.listContentReleases({ status: 'scheduled' })).results).toMatchObject([
         { id: draft.id },
       ])
       const later = new Date(Date.now() + 172800000).toISOString()

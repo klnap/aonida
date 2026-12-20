@@ -24,7 +24,11 @@ export function ContentReleasesSettings() {
   const client = useDashboardClient()
   const queryClient = useQueryClient()
   const bootstrap = useBootstrap()
-  const releases = useQuery({ queryKey: releaseKey, queryFn: ({ signal }) => client.listContentReleases({ limit: 50 }, signal), refetchInterval: 5000 })
+  const [page, setPage] = useState(1)
+  const releases = useQuery({ queryKey: [...releaseKey, 'page', page],
+    queryFn: ({ signal }) => client.listContentReleases({ pagination: { page, limit: 50 } }, signal) })
+  const info = releases.data?.pagination
+
   const models = (bootstrap.data?.models ?? []).filter(model => model.publishing && !model.upload && (dashboardActions(model).publish || dashboardActions(model).unpublish))
   const initialOperation = (id?: string): Selection['operation'] => models.some(model => model.id === id && dashboardActions(model).publish) ? 'publish' : 'unpublish'
   const available = (release: DashboardContentRelease) => release.entries.every(entry => models.some(model =>
@@ -68,7 +72,7 @@ export function ContentReleasesSettings() {
     enabled: Boolean(scope.model && scope.documentId), staleTime: 15_000,
   })) })
   const releaseTable = useDataTable({
-    data: [...(releases.data ?? [])], getRowId: release => release.id,
+    data: [...(releases.data?.results ?? [])], getRowId: release => release.id,
     columns: [
       releaseColumn.accessor('name', { header: t('settings.contentReleases.name'), cell: ({ row }) => <Button type="button" size="sm" variant="ghost" className="h-auto max-w-full justify-start whitespace-normal text-start" onClick={() => { setSelected(row.original); if (row.original.timeZone) setTimeZone(row.original.timeZone); setIssues([]) }}>{row.original.name}</Button> }),
       releaseColumn.accessor('status', { header: t('settings.contentReleases.status'), cell: ({ row }) => <StatusBadge>{t(`settings.contentReleases.statuses.${row.original.status}`)}</StatusBadge> }),
@@ -196,6 +200,10 @@ export function ContentReleasesSettings() {
     </Section.Body></Section>
     <Section><Section.Header><h2 className="font-medium text-ui-fg-base">{t('settings.contentReleases.workspace')}</h2></Section.Header><Section.Body>
       {releases.isLoading ? <p role="status">{t('common.status.loading')}</p> : releases.isError ? <p role="alert">{releases.error.message}</p> : <DataTable instance={releaseTable} className="min-w-0"><DataTable.Table emptyState={{ empty: { heading: t('settings.contentReleases.empty') }, filtered: { heading: t('settings.contentReleases.empty') } }} /></DataTable>}
+      {info && info.mode === 'page' && (info.nav.has.prev || info.nav.has.next) && <div className="flex gap-2">
+        <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.prev} onClick={() => setPage(page - 1)}>{t('common.actions.previous')}</Button>
+        <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.next} onClick={() => setPage(page + 1)}>{t('common.actions.next')}</Button>
+      </div>}
     </Section.Body></Section>
     <Drawer.Root open={!!selected} onOpenChange={open => { if (!open) setSelected(undefined) }}><Drawer.Content><Drawer.Header><div><Drawer.Title>{selected?.name ?? t('settings.contentReleases.details')}</Drawer.Title><Drawer.Description>{selected?.id}</Drawer.Description></div></Drawer.Header><Drawer.Body>
       {selected && <div className="grid gap-5"><dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.status')}</dt><dd>{t(`settings.contentReleases.statuses.${selected.status}`)}</dd></div><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.items')}</dt><dd>{selected.entries.length}</dd></div>{selected.scheduledAt && <div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.scheduledAt')}</dt><dd>{new Date(selected.scheduledAt).toLocaleString()} ({selected.timeZone})</dd></div>}</dl>

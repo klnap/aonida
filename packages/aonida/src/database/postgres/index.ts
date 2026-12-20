@@ -89,6 +89,8 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
   const schema = routeOwnedModels(logical, physical)
   const db = databaseOf(orm.em)
   const outbox = options.outbox && postgresOutbox(query => db.execute(query), options.outbox, options.deliverEvent)
+  const readWindow: RunAtomic = callback => db.transaction(tx => callback(observeQueries(tx, options.onQuery)),
+    { isolationLevel: 'repeatable read', readOnly: true })
   const jobs = postgresJobs(query => db.execute(query), callback => db.transaction(transaction => callback(query => transaction.execute(query))))
   const models = new Map(schema.models.map(entry => [entry.model.id, entry]))
   const capabilities: DatabaseCapabilities = {
@@ -132,8 +134,8 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     localization,
     ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
     jobs,
-    publicationSchedules: postgresPublicationSchedules(query => db.execute(query)),
-    contentReleases: postgresContentReleases(query => db.execute(query)),
+    publicationSchedules: postgresPublicationSchedules(query => db.execute(query), readWindow),
+    contentReleases: postgresContentReleases(query => db.execute(query), readWindow),
     operations: {
       async ping() {
         await safeOperation('check database availability', () => db.transaction(async tx => {
