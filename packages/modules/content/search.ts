@@ -42,7 +42,7 @@ export function compileModelSearch(model: Model, fields: readonly CompiledField[
     for (const field of children) {
       const path = prefix ? `${prefix}.${field.name}` : field.name
       known.add(path)
-      if (!field.trackChanges || /password|passwd|secret|credential|token|apiKey|accessKey|privateKey|storageKey|databaseUrl|internalUrl|sessionId|recoveryCode|backupCode|otp|encryptionKey|authHash|signingKey/i.test(field.name.replace(/[_-]/g, ''))) continue
+      if (!field.trackChanges || /password|passwd|secret|credential|token|apiKey|accessKey|privateKey|storageKey|databaseUrl|internalUrl|sessionId|recoveryCode|backupCode|otp|encryptionKey|authHash|signingKey|keyMaterial|connectionString|passphrase|sessionKey|refreshKey|salt$|hash$/i.test(field.name.replace(/[_-]/g, ''))) continue
       if (administrative && field.admin?.condition) continue
       const next = [...steps, { field: field.name }]
       if (field.type === 'group') visit(field.fields ?? [], path, next)
@@ -61,7 +61,7 @@ export function compileModelSearch(model: Model, fields: readonly CompiledField[
   }
   visit(fields)
   const invalid = (path: string) => fail('INVALID_MODEL', `Model "${model.id}" has an invalid or ineligible search field "${path}".`)
-  for (const path of contributions) if (!available.has(path)) invalid(path)
+  if (!administrative) for (const path of contributions) if (!available.has(path)) invalid(path)
   if (administrative) {
     if (dashboard !== undefined && (!dashboard || typeof dashboard !== 'object' || Array.isArray(dashboard) ||
       Object.keys(dashboard).some(key => key !== 'exclude'))) invalid('dashboard.search')
@@ -125,6 +125,7 @@ export function administrativeFields(model: CompiledSchema['models'][number], mo
   const search = model.adminSearch
   if (!search) return []
   const authorization = context?.authorization
+  if (context?.actor && !authorization) return []
   const restricted = authorization && !authorization.superAdmin
   const grants = restricted && context?.actor?.type === 'user'
     ? roleFieldScope(model, models, authorization.permissions) : restricted ? authorization.permissions : undefined

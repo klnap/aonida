@@ -65,16 +65,21 @@ export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
           insert: `IF p_row->>'published_at' IS NULL THEN ${remove} ELSE ${insert} END IF; ${draft.insert}` }
         continue
       }
-      const fields = table.columns.flatMap(column => column.fieldPath
+      const dependencies = [...new Set(allowed.map(field => table.columns.find(column =>
+        column.fieldPath && field.path.split('.').slice(0, column.fieldPath.length).join('.') === column.fieldPath.join('.'))?.name)
+        .filter((name): name is string => !!name))]
+      const fields = table.columns.flatMap(column => dependencies.includes(column.name) && column.fieldPath
         ? [`${literal(column.name)}, v_snapshot #> ARRAY[${column.fieldPath.map(literal).join(', ')}]::text[]`] : [])
+      // jsonb_build_object accepts at most 50 pairs on a standard PostgreSQL build.
+      const chunks = Array.from({ length: Math.ceil(fields.length / 50) }, (_, index) =>
+        `jsonb_build_object(${fields.slice(index * 50, (index + 1) * 50).join(', ')})`)
       const overlay = revisionTable && fields.length ? `
         SELECT snapshot INTO v_snapshot FROM __owner__.${identity(revisionTable.split('.').at(-1)!)}
         WHERE document_id = ${id} AND status = 'draft' ${isLocale ? `AND locale = ${locale}` : ''}
         ORDER BY version DESC, id DESC LIMIT 1;
-        IF FOUND THEN p_row := p_row || jsonb_build_object(${fields.join(', ')}); END IF;` : ''
+        IF FOUND THEN p_row := p_row || ${chunks.join(' || ')}; END IF;` : ''
       sources.push({ table: table.name, model: model.id,
-        dependencies: [...new Set(['id', 'parent_id', 'locale', 'published_at', ...allowed.map(field => table.columns.find(column =>
-          column.fieldPath && field.path.split('.').slice(0, column.fieldPath.length).join('.') === column.fieldPath.join('.'))?.name).filter((name): name is string => !!name)])],
+        dependencies: ['id', 'parent_id', 'locale', 'published_at', ...dependencies],
         columns: table.columns.map(column => column.name), handler, id: 'id', remove, insert: overlay + insert })
     }
     if (revisionTable) {
@@ -84,7 +89,7 @@ export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
           WHERE ${table === document ? 'r.id' : 'r.parent_id'} = p_row->>'document_id'
           ${table === document ? '' : "AND r.locale = p_row->>'locale'"};`
       ] : []).join('\n')
-      sources.push({ table: revisionTable, model: model.id, triggerOnly: true, columns: ['id', 'document_id', 'status', 'snapshot'], id: 'id',
+      sources.push({ table: revisionTable, model: model.id, triggerOnly: true, dependencies: ['document_id', 'locale', 'status', 'snapshot', 'version', 'id'], columns: ['id', 'document_id', 'status', 'snapshot'], id: 'id',
         handler: `sync_${hash(revisionTable).slice(0, 40)}`, remove: refresh, insert: refresh })
     }
   }
@@ -95,17 +100,22 @@ export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
     const filter = `model = p_row->>'model' AND stage = 'draft' AND document_id = p_row->>'id' AND locale = ''`
     const remove = `DELETE FROM ${dbObject('entries')} WHERE ${filter} AND field IN ('@asset', '@filename');`
     sources.push({
-      table: 'media', columns: ['model', 'id', 'state', 'file'], handler: 'sync_media_objects', id: 'model, id', remove,
+      table: 'media', dependencies: ['model', 'id', 'state', 'file'], columns: ['model', 'id', 'state', 'file'], handler: 'sync_media_objects', id: 'model, id', remove,
       insert: `IF p_row->>'model' IN (${models}) AND p_row->>'state' = 'ready' AND jsonb_typeof(p_row->'file') = 'object' THEN
         INSERT INTO ${dbObject('entries')} (model, stage, document_id, locale, field, kind)
           VALUES (p_row->>'model', 'draft', p_row->>'id', '', '@asset', 'media')
           ON CONFLICT DO NOTHING;
         IF p_row->>'model' IN (${filenames}) THEN
-          DELETE FROM ${dbObject('entries')} WHERE ${filter} AND field = '@filename';
+          IF p_row->'file'->>'filename' IS NULL THEN
+            DELETE FROM ${dbObject('entries')} WHERE ${filter} AND field = '@filename';
+          ELSE
           INSERT INTO ${dbObject('entries')} (model, stage, document_id, locale, field, kind, weight, primary_match, normalized, label)
           SELECT p_row->>'model', 'draft', p_row->>'id', '', ${literal(searchFilename)}, 'media', 3, true,
             NULLIF(${dbObject('normalize')}(left(filename, 512)), ''), NULLIF(left(filename, 240), '')
-          FROM (SELECT p_row->'file'->>'filename' AS filename) f WHERE filename IS NOT NULL;
+          FROM (SELECT p_row->'file'->>'filename' AS filename) f
+          ON CONFLICT (model, stage, document_id, locale, field) DO UPDATE SET normalized = EXCLUDED.normalized, label = EXCLUDED.label
+          WHERE (entries.normalized, entries.label) IS DISTINCT FROM (EXCLUDED.normalized, EXCLUDED.label);
+          END IF;
         END IF;
       ELSE
         ${remove}
@@ -237,8 +247,8 @@ function changeTrigger(name: string) {
             SELECT FROM jsonb_array_elements_text(TG_ARGV[1]::jsonb) AS dep(key)
             WHERE to_jsonb(NEW)->dep.key IS DISTINCT FROM to_jsonb(OLD)->dep.key
           ) THEN RETURN NEW; END IF;
-          IF (OLD.id, to_jsonb(OLD)->>'locale', to_jsonb(OLD)->>'parent_id', to_jsonb(OLD)->>'model')
-            IS DISTINCT FROM (NEW.id, to_jsonb(NEW)->>'locale', to_jsonb(NEW)->>'parent_id', to_jsonb(NEW)->>'model') THEN
+          IF (OLD.id, to_jsonb(OLD)->>'document_id', to_jsonb(OLD)->>'locale', to_jsonb(OLD)->>'parent_id', to_jsonb(OLD)->>'model')
+            IS DISTINCT FROM (NEW.id, to_jsonb(NEW)->>'document_id', to_jsonb(NEW)->>'locale', to_jsonb(NEW)->>'parent_id', to_jsonb(NEW)->>'model') THEN
             EXECUTE format('SELECT %I.%I($1, true)', 'tbd_search', TG_ARGV[0]) USING to_jsonb(OLD);
           END IF;
         ELSIF TG_OP = 'DELETE' THEN

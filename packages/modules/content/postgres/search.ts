@@ -39,11 +39,22 @@ export async function postgresPublicSearchMatches(db: Executor, schema: Postgres
   return collectionMatches(db, schema, input)
 }
 
-export function postgresAdministrativeMatches(db: Executor, schema: PostgresSchema, input: AdministrativeSearchMatchesInput) {
-  return collectionMatches(db, schema, input, input)
+// Compiled schemas are immutable. Reuse the generated projection definition across reads.
+const fingerprints = new WeakMap<object, string>()
+function fingerprintFor(owner: object, schema: PostgresSchema) {
+  let fingerprint = fingerprints.get(owner)
+  if (!fingerprint) {
+    fingerprint = searchFingerprint(schema)
+    fingerprints.set(owner, fingerprint)
+  }
+  return fingerprint
 }
 
-async function collectionMatches(db: Executor, schema: PostgresSchema, input: PublicSearchMatchesInput, admin?: AdministrativeSearchMatchesInput): Promise<SQL> {
+export function postgresAdministrativeMatches(db: Executor, models: ReadonlyMap<string, PostgresSchema['models'][number]>, input: AdministrativeSearchMatchesInput) {
+  return collectionMatches(db, { models: [...models.values()] }, input, input, models)
+}
+
+async function collectionMatches(db: Executor, schema: PostgresSchema, input: PublicSearchMatchesInput, admin?: AdministrativeSearchMatchesInput, owner: object = schema): Promise<SQL> {
   const entry = schema.models.find(candidate => candidate.model.id === input.model)
   const search = admin ? entry?.model.adminSearch : entry?.model.search
   if (!entry || !search) throw new OperationError('SEARCH_UNAVAILABLE', 'Search is not configured for this collection.')
@@ -71,7 +82,7 @@ async function collectionMatches(db: Executor, schema: PostgresSchema, input: Pu
     if (code === '42P01' || code === '3F000' || code === '42883' || code === '42704' || code === '42501') throw unavailable()
     throw error
   }
-  if (!state || state.fingerprint !== searchFingerprint(schema) || !state.extensions_ready) throw unavailable()
+  if (!state || state.fingerprint !== fingerprintFor(owner, schema) || !state.extensions_ready) throw unavailable()
   if (!state.ready) throw new OperationError('SEARCH_INDEX_INCOMPLETE', 'Finish the search backfill before using content search.')
 
   const normalized = state.query

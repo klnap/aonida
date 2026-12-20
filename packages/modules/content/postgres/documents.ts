@@ -1033,7 +1033,7 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   if (input.publication) predicates.push(statuses('$publication', input.publication))
   const whereClause = predicates.length ? sql` WHERE ${sql.join(predicates, sql` AND `)}` : sql``
   if (input.search) {
-    const matches = await postgresAdministrativeMatches(executor, { models: [...models.values()] }, {
+    const matches = await postgresAdministrativeMatches(executor, models, {
       model: input.model, stage: input.stage ?? 'draft', query: input.search.query, fields: input.search.fields,
       ...(locale ? { locale } : {}), ...(input.allLocales ? { allLocales: true, locales } : {}),
       candidates: sql`eligible_documents`, matchIdentity: true,
