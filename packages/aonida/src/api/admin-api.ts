@@ -3477,7 +3477,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         ...(whereParts.length === 1 ? { where: whereParts[0] } : whereParts.length > 1 ? { where: { and: whereParts } } : {}),
         ...(searchTerm ? { search: searchTerm } : {}),
         ...(query.sort || !searchTerm ? { sort: [query.sort ?? '-updatedAt'] } : {}),
-        ...(query.pagination !== undefined ? { pagination: query.pagination } : {}),
+        pagination: query.pagination ?? (query.relationship
+          ? runtime.content.cursorAvailable ? { mode: 'cursor' } : { mode: 'page', total: true }
+          : true),
         context: dashboardContext,
       })
       if (query.selection) {

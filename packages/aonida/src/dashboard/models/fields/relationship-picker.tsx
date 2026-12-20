@@ -145,7 +145,9 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
   const selected = multiple
     ? Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
     : typeof value === 'string' ? [value] : []
-  const [query, setQuery] = useState({ search: '', page: 1 })
+  const scopeKey = JSON.stringify([model, targetLocale, filters, stage])
+  const [query, setQuery] = useState<{ search: string; scope?: string; pagination?: import('@aonida/sdk/contracts').PaginationInput }>({ search: '' })
+  const pagination = query.scope === scopeKey ? query.pagination : undefined
   const [settled, setSettled] = useState('')
   useEffect(() => {
     const timer = setTimeout(() => setSettled(query.search), 220)
@@ -153,13 +155,20 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
   }, [query.search])
   const [pickedLabels, setPickedLabels] = useState<Record<string, string>>({})
   const results = useQuery({
-    queryKey: ['dashboard', 'collection', model, 'relationship', targetLocale, query, filters, stage],
+    queryKey: ['dashboard', 'collection', model, 'relationship', targetLocale, query.search, pagination, filters, stage],
     enabled: query.search === settled && canBrowse && !disabled && !gallery && Boolean(target) && target?.hierarchy !== true,
-    staleTime: 20_000,
+    staleTime: 20_000, gcTime: 30_000,
     refetchOnWindowFocus: false,
     queryFn: ({ signal }) => client.listDocuments(model, { locale: targetLocale, stage,
-      pagination: { mode: 'page', page: query.page, limit: 20, total: true }, view: 'relationship', search: query.search, ...(filters ? { filters } : {}) }, signal),
+      ...(pagination !== undefined ? { pagination } : {}), view: 'relationship', search: query.search, ...(filters ? { filters } : {}) }, signal),
   })
+  const info = results.data?.pagination
+  function navigateResults(direction: 'prev' | 'next') {
+    if (!info || !info.nav.has[direction]) return
+    const pagination = info.mode === 'page' ? { page: info.nav.pages[direction]!, limit: info.limit, total: true }
+      : { mode: 'cursor' as const, limit: info.limit, ...(direction === 'prev' ? { before: info.nav.cursors.prev! } : { after: info.nav.cursors.next! }) }
+    setQuery({ search: query.search, scope: scopeKey, pagination })
+  }
   const resolvedReferences = useQuery({
     queryKey: ['dashboard', 'relationship-references', model, selected, targetLocale, stage],
     enabled: selected.length > 0 && Boolean(target) && !target?.upload,
@@ -429,7 +438,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     })}</ul>}
     {historyTools}
     {disabled ? !selected.length && <Text size="small" className="text-ui-fg-subtle">{t('editor.relationships.empty')}</Text> : <>
-      <div className="flex flex-wrap items-center gap-2"><SearchInput ref={searchInput} id={inputId} aria-describedby={describedBy} aria-invalid={invalid} className="min-w-0 flex-[1_1_10rem]" disabled={target?.searchable === false} value={query.search} maxLength={120} aria-label={t('editor.relationships.searchField', { field: label })} onChange={event => setQuery({ search: event.target.value, page: 1 })} />
+      <div className="flex flex-wrap items-center gap-2"><SearchInput ref={searchInput} id={inputId} aria-describedby={describedBy} aria-invalid={invalid} className="min-w-0 flex-[1_1_10rem]" disabled={target?.searchable === false} value={query.search} maxLength={120} aria-label={t('editor.relationships.searchField', { field: label })} onChange={event => setQuery({ search: event.target.value })} />
       {!linkOnly && related?.canCreate(model) && <Button type="button" size="sm" variant="secondary" onClick={event =>
         related.open({ kind: 'create', model, locale: targetLocale, opener: searchInput.current ?? event.currentTarget, select: record => {
           rememberLabel(record)
@@ -448,10 +457,10 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
           const record = docs.find(item => item.id === recordId)
           if (record) select(record)
         }}>{rows}</RadioGroup>}
-      {results.data && results.data.pagination !== false && results.data.pagination.mode === 'page' && (results.data.pagination.total?.pages ?? 1) > 1 && <div className="flex flex-wrap items-center justify-between gap-2 text-ui-fg-subtle">
-        <Button type="button" variant="secondary" size="sm" disabled={!results.data.pagination.nav.has.prev} onClick={() => setQuery(previous => ({ ...previous, page: previous.page - 1 }))}><Icon icon={icons.control.left} />{t('common.actions.previous')}</Button>
-        <Text size="xsmall">{t('editor.relationships.pagination', { page: results.data.pagination.page, total: results.data.pagination.total?.pages ?? 1 })}</Text>
-        <Button type="button" variant="secondary" size="sm" disabled={!results.data.pagination.nav.has.next} onClick={() => setQuery(previous => ({ ...previous, page: previous.page + 1 }))}><Icon icon={icons.control.right} />{t('common.actions.next')}</Button>
+      {info && (info.nav.has.prev || info.nav.has.next) && <div className="flex flex-wrap items-center justify-between gap-2 text-ui-fg-subtle">
+        <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.prev} onClick={() => navigateResults('prev')}><Icon icon={icons.control.left} />{t('common.actions.previous')}</Button>
+        {info.mode === 'page' && <Text size="xsmall">{t('editor.relationships.pagination', { page: info.page, total: info.total?.pages ?? 1 })}</Text>}
+        <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.next} onClick={() => navigateResults('next')}><Icon icon={icons.control.right} />{t('common.actions.next')}</Button>
       </div>}
     </>}
   </div>)
