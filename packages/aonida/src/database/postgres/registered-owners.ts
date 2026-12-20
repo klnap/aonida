@@ -18,7 +18,7 @@ export function registeredOwners(schema: CompiledSchema, options: { url: string;
 // but its immutable manifest and existing ledger must already agree.
 export async function createRegisteredMigrations(schema: CompiledSchema, options: { url: string; folder: string; name?: string }) {
   const owners = registeredOwners(schema, options)
-  const physical = compilePostgresSchema(schema)
+  const physical = compilePostgresSchema(schema, { includeRetainedModels: true })
   const namespaceFor = (id: string) => {
     const owner = modelOwner(schema, id)
     return owner ? migrationOwnerSchema(owner) : 'public'
@@ -74,7 +74,7 @@ export async function migrateRegisteredOwners(schema: CompiledSchema, options: {
   } finally { await orm.close() }
 }
 
-export async function registeredStatus(base: MigrationStatus, schema: CompiledSchema, options: { url: string; folder: string }, db: Database, physical = compilePostgresSchema(schema)): Promise<MigrationStatus> {
+export async function registeredStatus(base: MigrationStatus, schema: CompiledSchema, options: { url: string; folder: string }, db: Database, physical = compilePostgresSchema(schema, { includeRetainedModels: true })): Promise<MigrationStatus> {
   const entries = registeredOwners(schema, options)
   const statuses = await readOwnerStatuses(db, entries)
   const owners: (MigrationStatus & { owner: string })[] = base.state === 'up-to-date'
@@ -143,7 +143,8 @@ export async function registeredStatus(base: MigrationStatus, schema: CompiledSc
 }
 
 function modelOwner(schema: CompiledSchema, id: string) {
-  return schema.owners?.find(item => item.owner === 'model:' + id || item.models?.includes(id))?.owner
+  return [...(schema.owners ?? []), ...(schema.retainedOwners ?? [])]
+    .find(item => item.owner === 'model:' + id || item.models?.includes(id))?.owner
 }
 
 /** Route every perspective and owned auxiliary table together. Never fall back to public. */

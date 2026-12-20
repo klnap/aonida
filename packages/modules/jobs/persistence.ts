@@ -40,7 +40,7 @@ export interface JobsDatabaseOperations {
   list(input: { limit: number; before?: string; status?: StoredJobExecution['status'] }): Promise<readonly StoredJobExecution[]>
   requestCancel(id: string): Promise<boolean>
   retry(id: string): Promise<StoredJobExecution | null>
-  claim(input: { owner: string; limit: number; leaseMs: number }): Promise<readonly (StoredJobExecution & { readonly leaseOwner: string })[]>
+  claim(input: { activeNames?: readonly string[]; owner: string; limit: number; leaseMs: number }): Promise<readonly (StoredJobExecution & { readonly leaseOwner: string })[]>
   /** Lock the current delivery until its transaction commits. Attempts increase on every claim. */
   fence?(id: string, attempt: number): Promise<boolean>
   heartbeat(input: { id: string; owner: string; leaseMs: number }): Promise<{ readonly owned: boolean; readonly cancelRequested: boolean }>
@@ -52,6 +52,6 @@ export interface JobsDatabaseOperations {
   updateSchedule(id: string, input: { input?: JsonValue; recurrence?: JobRecurrence; timeZone?: string; overlap?: 'allow' | 'skip'; maxAttempts?: number; nextRunAt?: string }): Promise<boolean>
   cancelSchedule(id: string): Promise<boolean>
   listSchedules(): Promise<readonly { id: string; name: string; recurrence: JobRecurrence; timeZone: string; overlap: 'allow' | 'skip'; active: boolean; nextRunAt: string; lastRunAt?: string }[]>
-  processSchedules(input: { now: string; limit: number; nextRun(schedule: { recurrence: JobRecurrence; timeZone: string; dueAt: string }, now: string): string }): Promise<number>
+  processSchedules(input: { activeNames?: readonly string[]; now: string; limit: number; nextRun(schedule: { recurrence: JobRecurrence; timeZone: string; dueAt: string }, now: string): string }): Promise<number>
   pruneExecutions(input: { before: string; limit: number }): Promise<number>
 }

@@ -2,6 +2,8 @@
 
 Create one App for each process or worker lifecycle. The returned `App` owns its resources and must be closed during orderly shutdown.
 
+Use [application modules](models-modules-providers.md#application-modules) for optional business APIs. Keep the App at the composition boundary. Module callbacks receive an owner-specific view that restricts peer resolution and operation execution.
+
 ## Read and create documents
 
 Use the Actor returned by authentication at the request boundary. Inside an operation, omit the second argument to share its Actor and transaction. The document service checks grants and field access. It assigns new IDs using the registered model prefix.

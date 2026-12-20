@@ -1,3 +1,6 @@
+import { asFunction, asValue } from 'awilix'
+import { createModuleLifecycle } from './module-lifecycle.js'
+import { createServiceContainer } from './service-container.js'
 import { createTags } from '../../../modules/content/tags.js'
 import { createWorkflows } from '../../../modules/workflows/runtime.js'
 import { createExecutionScope } from '../execution/scope.js'
@@ -129,6 +132,7 @@ export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from "../../.
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from "../../../modules/media/framing.js"
 
 interface AppExecution {
+  readonly locale?: string
   readonly workflow?: true
   readonly signal?: AbortSignal
   readonly context: OperationContext
@@ -139,6 +143,7 @@ interface AppExecution {
 }
 
 export interface AppServices {
+  readonly moduleLifecycle: ReturnType<typeof createModuleLifecycle>
   /** @internal Execution shared by managed operations, HTTP adapters and the background runner. */
   readonly execution: ReturnType<typeof createExecutionScope<AppExecution>>
   readonly content: ContentAPI
@@ -208,7 +213,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   validateTranslationConfig(config.providers?.translation, config.translation)
   const orderedModules = resolveModules(config.modules)
   // Validate named operation contributions before opening database connections.
-  const moduleRegistry = new ModuleRegistry(orderedModules)
+  const moduleRegistry = new ModuleRegistry(orderedModules, config.modules?.filter(module => module.enabled === false))
   const jobNames = new Set<string>()
   for (const job of orderedModules.flatMap(module => module.jobs ?? [])) {
     checkKeys(job, job?.name ?? 'job', { name: true, input: true, result: true, maxAttempts: true, manualRetry: true,
@@ -246,7 +251,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
     }
   }
   validateModuleContributions(orderedModules, models)
-  const schema = compileLogicalSchema({ ...config, modules: orderedModules }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
+  const schema = compileLogicalSchema({ ...config, modules: orderedModules, inactiveModules: config.modules?.filter(module => module.enabled === false) ?? [] }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
   for (const module of orderedModules) if (module.redirects !== undefined) {
     if (module.name !== 'redirects') throw new OperationError('INVALID_CONFIG', 'Redirects configuration must belong to the "redirects" module.')
     validateRedirectConfiguration(module.redirects, new Map(schema.models.map(model => [model.id, model])))
@@ -263,6 +268,7 @@ export function compileAppSchema(config: Omit<AppDefinition, 'database'>): Compi
 }
 
 export async function createAppServices(config: AppDefinition, getApp?: () => import('./instance.js').App): Promise<AppServices> {
+  const root = createServiceContainer()
   let email: EmailService | undefined
   let database: DatabaseAdapter | undefined
   try {
@@ -273,9 +279,10 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
       config.logger?.(correlationId ? { ...entry, correlationId } : entry)
     })
     database = config.database ? await config.database.initialize(compiled.schema) : undefined
-    return await assembleAppServices(config, compiled, email, database, execution, getApp)
+    return await assembleAppServices(root, config, compiled, email, database, execution, getApp)
   } catch (error) {
     const cleanup = await Promise.allSettled([
+      root.dispose(),
       ...(database ? [database.close()] : []),
       closeConfiguredProviders(config, config.logger),
     ])
@@ -313,18 +320,27 @@ async function closeConfiguredProviders(config: AppDefinition, logger?: Logger):
   if (results.some(result => result.status === 'rejected')) throw new Error('One or more providers failed to close.')
 }
 
-async function assembleAppServices(config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], getApp?: () => import('./instance.js').App): Promise<AppServices> {
+async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], getApp?: () => import('./instance.js').App): Promise<AppServices> {
   const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications } = compiled
+  const moduleLifecycle = createModuleLifecycle(root, config.modules?.filter(module => module.enabled === false).map(module => module.name))
   const project = await initializeProject(database, schema, config)
   const redirectsModule = orderedModules.find(module => module.name === 'redirects')
   const redirectsEnabled = redirectsModule?.redirects !== undefined
-  const cache = config.providers?.cache ? createContentCache(config.providers.cache, schema) : undefined
+  const provider = config.providers?.cache
+  const services = root.register({
+    database: asValue(database),
+    schema: asValue(schema),
+    cache: asFunction(() => provider && createContentCache(provider, schema))
+      .singleton().disposer(cache => cache?.close()),
+    ordering: asFunction(({ database, schema }) => createOrderingAPI(database, schema)).singleton(),
+  })
+  const cache = services.cradle.cache
   const content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
   const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects) : undefined
-  let cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined
+
   const { api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
-    await cleanupMedia?.(model, id)
-  }, fields, config.contentAPI, email, getApp)
+    await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
+  }, fields, config.contentAPI, email, getApp ? moduleLifecycle.view : undefined)
   const normalized: AppDefinition = {
     models: config.models.map(copyModel),
     ...(config.dashboard ? { dashboard: structuredClone(config.dashboard) } : {}),
@@ -360,29 +376,36 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
     }) : undefined
   const notificationAPI = createNotificationAPI(notifications, database?.documents.notifications,
     database ? callback => database.transaction(callback) : undefined, notificationEmailDelivery)
-  let jobs!: import("../../../modules/jobs/jobs.js").JobsAPI
+  // These factories contribute handlers to Jobs. Resolve Jobs only when a handler runs.
+  const getJobs = () => root.resolve<AppServices['jobs']>('jobs')
   const initializeImportExport = orderedModules.find(module => module.name === 'content-transfer')?.initializeImportExport
   const importExport = initializeImportExport?.({
     api, schema, accessManagement,
     options: { richText, locales: async model => effectiveModelLocales(model, await project.get()),
       validateCustomField: (field, value, path) => fields.validateValue(field.type, value, { field, path }) },
     ...(database?.importExportArtifacts && database.jobs ? { background: {
-      ...(artifactStorage ? { storage: artifactStorage } : {}), artifacts: database.importExportArtifacts, databaseJobs: database.jobs, jobs: () => jobs,
+      ...(artifactStorage ? { storage: artifactStorage } : {}), artifacts: database.importExportArtifacts, databaseJobs: database.jobs, jobs: getJobs,
       onCleanupError: error => logger({ level: 'warn', component: 'content-transfer', event: 'artifact.cleanup.failed',
         error: error instanceof Error ? error.name : 'unknown' }),
     } } : {}),
   })
   const importExportBackground = importExport?.background
-  const publicationScheduling = createPublicationScheduling({ api, database, accessManagement, models: schema.models, getJobs: () => jobs })
-  const registeredJobs = orderedModules.flatMap(module => module.jobs ?? [])
-  const contentReleases = createContentReleases({ api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: () => jobs })
+  const publicationScheduling = createPublicationScheduling({ api, database, accessManagement, models: schema.models, getJobs })
+  const registeredJobs = orderedModules.flatMap(module => (module.jobs ?? []).map(job => ({
+    ...job,
+    run: (args: Parameters<typeof job.run>[0]) => job.run({
+      input: args.input, ctx: args.ctx, get app() { return moduleLifecycle.view(module.name) },
+    }),
+  })))
+  const contentReleases = createContentReleases({ api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs })
   const workflowRuntime = createWorkflows({ api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
   },logger)
+  if (database) await workflowRuntime.checkActivation()
   const reservedJobs = [...workflowRuntime.jobs,publicationScheduling.job, contentReleases.job, ...(notificationEmailJob ? [notificationEmailJob] : [])]
   const importExportJobs = importExportBackground?.jobs ?? []
   for (const reserved of [...reservedJobs, ...importExportJobs]) if (registeredJobs.some(job => job.name === reserved.name)) throw new OperationError('INVALID_CONFIG', `Job name "${reserved.name}" is reserved by a native feature.`)
-  jobs = createJobsAPI([...registeredJobs, ...importExportJobs, ...reservedJobs] as import("../../../modules/jobs/jobs.js").JobDefinition[], database, lifecycle.signal, logger, async (record, actor, run) => {
+  const buildJobs = () => createJobsAPI([...registeredJobs, ...importExportJobs, ...reservedJobs] as import("../../../modules/jobs/jobs.js").JobDefinition[], database, lifecycle.signal, logger, async (record, actor, run) => {
     const context: OperationContext = actor.type === 'user' && actor.id
       ? await activeUserOperationContext(accessManagement, actor.id, record.id)
       : Object.freeze({ source: 'system', actor: Object.freeze({ type: 'system' }), correlationId: record.id })
@@ -408,9 +431,18 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
     registeredWorkflows: orderedModules.flatMap(module => module.workflows ?? []).length,
     importExportConfigured: importExport !== undefined, backgroundImportExportConfigured: importExportBackground !== undefined }
   logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
-  const { media, cleanup } = createMediaAPI(schema, api, storage, withTransaction, database, config.contentAPI, config.media?.serverProcessor, config.providers?.upload)
-  cleanupMedia = cleanup
+  const domain = services.register({
+    api: asValue(api),
+    accessManagement: asValue(accessManagement),
+    jobs: asFunction(buildJobs).singleton(),
+    mediaRuntime: asFunction(() => createMediaAPI(schema, api, storage, withTransaction, database, config.contentAPI, config.media?.serverProcessor, config.providers?.upload)).singleton(),
+    hierarchy: asFunction(({ database, api, schema }) => createHierarchyAPI(database, api, schema.models)).singleton(),
+    tags: asFunction(({ api, schema, accessManagement }) => createTags(api, schema.models, accessManagement)).singleton(),
+  }).cradle
+  // Register and validate all native job definitions before admitting work.
+  const jobs = domain.jobs
   return {
+    moduleLifecycle,
     config: normalized,
     execution,
     fields,
@@ -432,12 +464,12 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
     ...(importExportBackground ? { importExportBackground: importExportBackground.api } : {}),
     content,
     search: createContentSearch(schema, database?.search, database?.localization),
-    media,
+    get media() { return domain.mediaRuntime.media },
     ...(redirects ? { redirects } : {}),
     notifications: notificationAPI,
-    tags: createTags(api, schema.models, accessManagement),
-    hierarchy: createHierarchyAPI(database, api, schema.models),
-    ordering: createOrderingAPI(database, schema),
+    get tags() { return domain.tags },
+    get hierarchy() { return domain.hierarchy },
+    get ordering() { return domain.ordering },
     ...(database ? { database } : {}),
     logger,
     signal: lifecycle.signal,
@@ -451,7 +483,7 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
         results.push(...await Promise.allSettled([
           ...(database ? [database.close()] : []),
           closeConfiguredProviders(config, logger),
-          ...(cache ? [cache.close()] : []),
+          root.dispose(),
         ]))
         logger({ level: 'info', component: 'runtime', event: 'stopped', durationMs: Date.now() - started })
         const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')

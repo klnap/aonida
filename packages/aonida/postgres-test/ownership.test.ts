@@ -60,6 +60,11 @@ describe('PostgreSQL model ownership migrations', () => {
       expect(targetTablesBefore[0]?.count).toBe(2)
       const ownConstraint = await sql.unsafe("SELECT 1 FROM pg_constraint WHERE conname='articles_locales_parent_id_articles_id_fk'")
       expect(ownConstraint).toHaveLength(1)
+
+      // An omitted extension column on a retained table is not a verified legacy reference.
+      await sql.unsafe('ALTER TABLE articles ADD COLUMN archived_by text CONSTRAINT archive_extension_fk REFERENCES authors(id)')
+      await expect(diffSchema({ url, schema: configured })).rejects.toThrow(/ownership/)
+      expect(await sql.unsafe("SELECT 1 FROM pg_constraint WHERE conname='archive_extension_fk'")).toHaveLength(1)
     })
   })
 })

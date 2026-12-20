@@ -1,4 +1,5 @@
 import { defineConfig, defineModel, defineModule, reference, text } from 'aonida'
+import { z } from 'zod'
 import type { EmailAdapter } from 'aonida/email'
 
 const author = defineModel({ name: 'author', localization: 'none', fields: { name: text() } })
@@ -14,13 +15,23 @@ const article = defineModel({
     topic: reference({ to: 'category' }),
   },
 })
-const blog = defineModule({ name: 'blog', models: [author, category, article] })
+export const blog = defineModule({
+  name: 'blog', models: [author, category, article],
+  options: z.strictObject({ internalLabel: z.string().default('private-blog-label') }),
+  api: ({ options }) => ({ label: () => options.internalLabel }),
+})
+export const dormant = defineModule({
+  name: 'dormant',
+  models: [defineModel({ name: 'inactiveRecord', fields: { title: text() } })],
+  options: z.strictObject({ endpoint: z.string() }),
+  setup() { throw new Error('Disabled setup must not execute') },
+})
 export const mailbox: EmailAdapter = {
   name: 'mailbox', delivers: false,
   async send(message) { return { accepted: Boolean(message.subject.trim()) } },
 }
 export default defineConfig({
   database: { url: 'postgresql://127.0.0.1:1/offline' },
-  modules: [blog],
+  modules: [blog, dormant({ enabled: false })],
   providers: { email: mailbox },
 })

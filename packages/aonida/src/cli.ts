@@ -112,6 +112,7 @@ async function run(): Promise<number> {
   const exported = await import(pathToFileURL(filename).href) as { default: import('./application/config.js').AppConfig }
   if (!exported.default || typeof exported.default !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
   const config = defineConfig(exported.default)
+  const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
   if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
     requireProductionLogin(config)
   }
@@ -140,7 +141,7 @@ async function run(): Promise<number> {
   }
   if (command === 'config:validate') {
     const schema = compileAppSchema(config)
-    present({ development: await developmentStatus(), checks: [diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${config.modules?.length ?? 0} custom modules compiled.`)] }, 'Configuration')
+    present({ development: await developmentStatus(), checks: [diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${activeModules.length} custom modules compiled.`)] }, 'Configuration')
     return 0
   }
 
@@ -156,23 +157,23 @@ async function run(): Promise<number> {
       models: schema.models.map(model => model.id).sort(),
       schema: schema.models.map(model => ({ id: model.id, singleton: model.singleton, localization: model.localization, fields: fieldCatalog(model.fields) })),
       nativeOwners: (await import('./database/postgres/native-owners.js')).nativeOwnerIds,
-      dependencies: (config.modules ?? []).map(module => ({ name: module.name, required: module.modules?.required ?? [], optional: module.modules?.optional ?? [] })),
+      dependencies: activeModules.map(module => ({ name: module.name, required: module.modules?.required ?? [], optional: module.modules?.optional ?? [] })),
       owners: schema.owners?.map(entry => entry.owner) ?? [],
-      modules: (config.modules ?? []).map(module => module.name).sort(),
-      eventSchemas: (config.modules ?? []).flatMap(module => (module.events ?? []).map(event => ({
+      modules: activeModules.map(module => module.name).sort(),
+      eventSchemas: activeModules.flatMap(module => (module.events ?? []).map(event => ({
         module: module.name, name: event.name, durable: event.durable === true, payload: describeParser(event.schema, 'input'),
       }))),
-      workflows: (config.modules ?? []).flatMap(module => (module.workflows ?? []).map(workflow => ({
+      workflows: activeModules.flatMap(module => (module.workflows ?? []).map(workflow => ({
         module: module.name, name: workflow.name, version: workflow.version,
         input: describeParser(workflow.input, 'input'), output: describeParser(workflow.output, 'output'),
         ...(workflow.system?.scheduleInput !== undefined && { startJob: 'workflows.start.' + workflow.name }),
       }))),
-      jobSchemas: (config.modules ?? []).flatMap(module => (module.jobs ?? []).map(job => ({
+      jobSchemas: activeModules.flatMap(module => (module.jobs ?? []).map(job => ({
         module: module.name, name: job.name, input: describeParser(job.input, 'input'), result: describeParser(job.result, 'output'),
       }))),
-      events: (config.modules ?? []).flatMap(module => (module.events ?? []).map(event => event.name)).sort(),
-      jobs: (config.modules ?? []).flatMap(module => (module.jobs ?? []).map(job => job.name)).sort(),
-      operations: (config.modules ?? []).flatMap(module => (module.operations ?? []).map(operation => ({ module: module.name, name: operation.name,
+      events: activeModules.flatMap(module => (module.events ?? []).map(event => event.name)).sort(),
+      jobs: activeModules.flatMap(module => (module.jobs ?? []).map(job => job.name)).sort(),
+      operations: activeModules.flatMap(module => (module.operations ?? []).map(operation => ({ module: module.name, name: operation.name,
           input: describeParser(operation.input, 'input'), output: describeParser(operation.output, 'output') })))
         .sort((left, right) => left.name.localeCompare(right.name) || left.module.localeCompare(right.module)),
       providers: {
@@ -219,10 +220,10 @@ async function run(): Promise<number> {
         emailDeliveryAvailable: emailAdapter?.delivers ?? false,
         mediaProcessingConfigured: config.media?.serverProcessor !== undefined,
         uploadTransportConfigured: config.providers?.upload !== undefined,
-        registeredModules: config.modules?.length ?? 0,
-        registeredWorkflows: config.modules?.flatMap(module => module.workflows ?? []).length ?? 0,
-        importExportConfigured: config.modules?.some(module => module.initializeImportExport !== undefined) ?? false,
-        backgroundImportExportConfigured: Boolean(config.modules?.some(module => module.initializeImportExport !== undefined) && config.providers?.storage?.private?.durable),
+        registeredModules: activeModules.length,
+        registeredWorkflows: activeModules.flatMap(module => module.workflows ?? []).length ?? 0,
+        importExportConfigured: activeModules.some(module => module.initializeImportExport !== undefined) ?? false,
+        backgroundImportExportConfigured: Boolean(activeModules.some(module => module.initializeImportExport !== undefined) && config.providers?.storage?.private?.durable),
       })
       const development = await developmentStatus()
       const pending = development.status === 'failed' || development.status === 'starting'

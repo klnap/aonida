@@ -1,5 +1,29 @@
 # Feature Completion Ledger
 
+## Stage 15.6.3.B–F · Application modules and service resolution
+
+[Public module guide](aonida/models-modules-providers.md#application-modules) · [Internal ownership](architecture/foundation.md#application-composition-and-module-lifetimes)
+
+- Callable definitions, strict Zod option handling, required-only startup graph, runtime optional edges, private per-App services, narrow public APIs and owner-specific callbacks are implemented. Awilix 14.0.2 is a private runtime dependency of `aonida`. Explicit execution, authorization and PostgreSQL transaction participation remain framework responsibilities. No new public cache or document mutation method.
+- Inactive contributions are absent from operational registries. The migration planner retains disabled definitions separately and refuses unverified destructive ORM diffs. The populated-database regression reproduces an attempted unique constraint drop after removal. Disabling, removing and purging are distinct. Purge and coordination between old and new worker generations are unsupported. Drain old instances, preserve existing histories, avoid identifier reuse, reconcile pending workflow runs and review stored grants.
+- Focused disposable PostgreSQL 18 qualification covered 129 tests in 20 suites across runs, including Jobs, schedules, dormant permissions, Outbox suspension, workflow startup reconciliation, cross-module commit and rollback, existing authorization, sessions, lifecycle actions and tags. Chromium verified a live module extension link and direct route, then their absence and the not-found view under the same disabled definition. This was a targeted check of the playground Dashboard with automatic navigation.
+- Recovery checks reproduced an unsafe foreign key drop on an omitted extension column. The planner now requires a declared reference source for the historical cutover. PostgreSQL verified both the refusal and the existing scalar and relation-table cutovers. Role tests cover editing with a hidden grant, stale versions and write errors. The installed Bun fixture emits and inspects declarations in both TypeScript resolution modes.
+- Two technical reviews covered persistence and execution boundaries. The event callback concern was checked against the owner-specific registration wrapper with both in-process and durable delivery tests. Host shutdown and batch worker management are blocked on the scoped view. These are architectural boundaries for trusted code.
+- Package qualification covers literal names, required options, transformed outputs, independent registries, peer contracts, callback results and private-service exclusion. The Bun consumer fixture compiles installed declarations and examples in NodeNext and Bundler modes. Independent modules still supply type-only contracts. Factories construct services, including class instances, and the public factory returns a plain object of methods. Metadata author is a string.
+
+Local sample against `8d7be3f`, five iterations per mode, PostgreSQL statement counters and the authenticated in-process Dashboard HTTP adapter. Times are medians in milliseconds. Concurrent machine load varied.
+
+| Operation | Baseline | Enabled | Disabled | SQL / HTTP |
+|---|---:|---:|---:|---|
+| App host initialization | 37.45 | 34.87 | 33.47 | 19 / 0 |
+| 100,000 native Ordering accesses | 0.21 | 8.59 | 8.83 | 0 / 0 |
+| 100,000 optional module lookups | unavailable | 1.14 | 1.01 | 0 / 0 |
+| Shutdown | 0.65 | 0.72 | 0.58 | 0 / 0 |
+
+Dashboard bootstrap, document read and create retained 6/1, 46/1 and 92/1 SQL/HTTP respectively. Their baseline and candidate medians were 7.23/8.24, 34.92/29.03 and 76.27/60.51 ms. Native service access now pays a measurable proxy lookup cost of about 0.08 microseconds per access in this loop. No per-request container is allocated. Sample process RSS was 255 MiB baseline and 264.5 MiB candidate with both configurations exercised in one process. Five cold Node package imports ranged from 1.70–5.09 s baseline and 1.78–3.58 s candidate. These observations cannot isolate a memory delta or establish a deployment performance guarantee.
+
+Historical F8 and production qualification remain open. No public deployment, release, publication or PostgreSQL Search work is included.
+
 ## Stage 15.6.2.A · Tag navigation and shared ColorPicker
 
 The [Dashboard picker](aonida/dashboard-design.md#colorpicker) uses a lazy

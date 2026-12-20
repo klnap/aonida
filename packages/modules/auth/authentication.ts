@@ -242,7 +242,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     trustedActors.add(actor)
     return actor
   }
-  const availablePermissions = new Set<string>([...knownPermissions, ...(options.availablePermissions ?? [])])
+  const availablePermissions = new Set<string>(options.availablePermissions ?? knownPermissions)
   const base = new URL(options.baseURL)
   const lifetime = Math.min(options.sessionDays ?? 1, 1) * 86_400
   if (!Number.isFinite(lifetime) || lifetime < 1) throw new TypeError('Expected a positive session lifetime.')

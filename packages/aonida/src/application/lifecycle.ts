@@ -22,7 +22,7 @@ export interface AppResources {
 /** Owns the AppServices and Authentication resources shared by application interfaces. */
 export async function createAppResources(
   config: AppConfig,
-  options: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean; readonly deliverEvent?: import('../database/postgres/index.js').PostgresOptions['deliverEvent']; readonly getApp?: () => import('./instance.js').App } = {},
+  options: { readonly activeHandlers?: () => string[]; readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean; readonly deliverEvent?: import('../database/postgres/index.js').PostgresOptions['deliverEvent']; readonly getApp?: () => import('./instance.js').App } = {},
 ): Promise<AppResources> {
   const logger = config.logger ?? jsonLogger()
   const production = options.production ?? process.env.NODE_ENV === 'production'
@@ -95,7 +95,7 @@ export async function createAppResources(
       try {
         // Drain one claim at a time so shutdown can finish the active delivery before closing PostgreSQL.
         const result = await services.execution.run({ context: { source: 'system', actor: { type: 'system' } } },
-          () => outbox.process({ limit: 1 }))
+          () => outbox.process({ limit: 1, activeHandlers: options.activeHandlers?.() ?? [] }))
         if (Object.values(result).some(count => count > 0)) continue
       } catch {
         logger({ level: 'error', component: 'outbox', event: 'processing.failed' })

@@ -65,6 +65,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     catch { logger({ level: 'warn', component: 'jobs', event: 'notification.failed', jobId: record.id }) }
   }
   const registry = new Map(definitions.map(definition => [definition.name, definition]))
+  const activeJobNames = [...registry.keys()]
   const activeBatches = new Set<ReturnType<JobsAPI['processBatch']>>()
   const toExecution = (record: StoredJobExecution) => executionResult(record, registry)
   const validate = (name: string, value: unknown) => {
@@ -109,11 +110,11 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     const databaseJobs = store()
     try { await onMaintenance?.() }
     catch { logger({ level: 'warn', component: 'jobs', event: 'maintenance.failed' }) }
-    const schedules = await databaseJobs.processSchedules({ now: new Date().toISOString(), limit, nextRun: (schedule, now) => nextAfter(schedule.recurrence, schedule.timeZone, schedule.dueAt, now) })
+    const schedules = await databaseJobs.processSchedules({ activeNames: activeJobNames, now: new Date().toISOString(), limit, nextRun: (schedule, now) => nextAfter(schedule.recurrence, schedule.timeZone, schedule.dueAt, now) })
     await databaseJobs.pruneExecutions({ before: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(), limit: 100 })
     if (signal.aborted || options?.signal?.aborted) return { claimed: 0, completed: 0, failed: 0, leaseLost: 0, schedules }
     const owner = randomUUID()
-    const claimed = await databaseJobs.claim({ owner, limit, leaseMs })
+    const claimed = await databaseJobs.claim({ owner, limit, leaseMs, activeNames: activeJobNames })
     const executionPromises = claimed.map(async record => {
       const definition = registry.get(record.name)
       if (!definition) {

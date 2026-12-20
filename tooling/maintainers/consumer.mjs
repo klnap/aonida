@@ -139,6 +139,8 @@ try {
         dependencies: {
           '@types/node': JSON.parse(await readFile('node_modules/@types/node/package.json', 'utf8'))
             .version,
+          zod: JSON.parse(await readFile('packages/aonida/node_modules/zod/package.json', 'utf8'))
+            .version,
           'create-aonida': 'candidate',
           '@aonida/sdk': 'latest',
           aonida: packages.get('aonida').manifest.version,
@@ -235,6 +237,7 @@ createClient({})
     assert.equal(info.version, version)
     assert.deepEqual(info.models, ['article', 'author', 'category'])
     assert.deepEqual(info.modules, ['blog'])
+    assert.doesNotMatch(result.stdout, /private-blog-label|dormant|inactiveRecord/)
     const article = info.schema.find((model) => model.id === 'article')
     assert.equal(article.localization, 'field')
     assert.equal(article.fields.find((field) => field.name === 'title').localized, true)
@@ -252,6 +255,16 @@ createClient({})
       example.includes("migrations: fileURLToPath(new URL('./migrations', import.meta.url))"),
     )
     await writeFile(join(cwd, 'testing.mts'), example)
+    const modules = await readFile(join(docs, 'models-modules-providers.md'), 'utf8')
+    const moduleExample = modules
+      .split('## Application modules')[1]
+      ?.match(/```ts\r?\n([^]*?)\r?\n```/)?.[1]
+    assert.ok(moduleExample)
+    await writeFile(join(cwd, 'module-example.mts'), moduleExample)
+    await writeFile(
+      join(cwd, 'module-contracts.mts'),
+      await readFile('packages/aonida/consumer-test/modules.type-test.ts'),
+    )
     const guide = await readFile(join(docs, 'interfaces.md'), 'utf8')
     const query = guide.match(/```ts\r?\n(import \{ createClient \}[^]*?)\r?\n```/)?.[1]
     assert.ok(query)
@@ -270,12 +283,16 @@ createClient({})
       ],
       options,
     )
-    for (const mode of ['NodeNext', 'Bundler'])
+    for (const mode of ['NodeNext', 'Bundler']) {
+      const declarations = join(cwd, 'declarations', mode)
       await run(
         resolve('node_modules/.bin/tsc'),
         [
           '--strict',
-          '--noEmit',
+          '--declaration',
+          '--emitDeclarationOnly',
+          '--declarationDir',
+          declarations,
           '--skipLibCheck',
           '--target',
           'ES2022',
@@ -287,9 +304,17 @@ createClient({})
           'app.config.ts',
           'query.mts',
           'testing.mts',
+          'module-example.mts',
+          'module-contracts.mts',
         ],
         options,
       )
+      for (const file of ['app.config.d.ts', 'module-example.d.mts']) {
+        const output = await readFile(join(declarations, file), 'utf8')
+        assert.match(output, /export declare const (blog|inventory)\b/)
+        assert.doesNotMatch(output, /publicContract|awilix/i)
+      }
+    }
     console.log(manager, 'verified', origin)
     // Release the completed installation and its private cache before the next manager.
     await rm(home, { recursive: true, force: true })

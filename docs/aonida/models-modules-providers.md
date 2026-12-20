@@ -53,7 +53,89 @@ const article = defineModel({
 
 Rules validate the original value; parsed output is discarded and is never written back to model data. Use schemas that validate the value as stored rather than relying on coercion to define persistence. Keep database constraints and transactions for authoritative integrity. Validation failures expose stable structured issue codes, paths, and messages; input values and arbitrary Zod metadata are not returned to callers.
 
-Register modules explicitly in `modules`. Set `modules: { required: ['media'], optional: ['notifications'] }` on a module to order its dependencies. Explicitly register every required module. Omit the dependency object when empty. Register each model once, either standalone or in its owning module. Document references do not determine startup order. A module may contribute models, field types, model extensions, `defineOperation()` operations, lifecycle hooks, translations, jobs, events, permissions, and Dashboard contributions when those contracts are implemented by the module. Operation names are unique across the resolved module graph.
+## Application modules
+
+A CMS can omit `modules`. Import definitions directly from a local file, a workspace or an installed npm package. Named exports can share one package. Importing still requires the package to exist, even for a disabled registration. A name in a dependency list does not import, install or enable its implementation.
+
+```ts
+import { createApp, defineConfig, defineModule } from 'aonida'
+import { z } from 'zod'
+
+export const inventory = defineModule({
+  name: 'inventory',
+  title: 'Inventory',
+  description: 'Stock limits',
+  version: '1.0.0',
+  author: 'Example team',
+  license: 'Proprietary',
+  options: z.strictObject({ limit: z.number().int().positive().default(30) }),
+  services: {
+    stock: ({ options }) => ({ permits: (units: number) => units > 0 && units <= options.limit }),
+  },
+  api: ({ services }) => ({ available: (units: number) => services.stock.permits(units) }),
+})
+
+// These types can also be imported from a lightweight contracts package.
+type Peers = {
+  inventory: { available(units: number): boolean }
+  calendar: { open(): Promise<boolean> }
+}
+export const loans = defineModule<Peers>()({
+  name: 'loans',
+  modules: { required: ['inventory'], optional: ['calendar'] },
+  api: ({ modules }) => ({
+    async canLend(units: number) {
+      const open = await modules.optional('calendar', calendar => calendar.open())
+      return open !== false && modules.get('inventory').available(units)
+    },
+  }),
+})
+
+const payments = defineModule({
+  name: 'payments',
+  options: z.strictObject({ apiKey: z.string().min(1) }),
+})
+const config = defineConfig({
+  database: { url: process.env.DATABASE_URL! },
+  modules: [loans, inventory({ limit: 12 }), payments({ enabled: false })],
+})
+const app = await createApp(config)
+try {
+  const available = await app.modules.get('loans').canLend(5)
+  console.log(available, app.modules.has('payments'))
+} finally {
+  await app.close()
+}
+```
+
+For separate files, use ordinary imports such as `import inventory from './modules/inventory.js'` for a default export or `import { inventory, loans } from '@example/modules'` for named exports. Keep registration explicit and module files free of startup side effects.
+
+Use a unique camelCase name. Metadata strings other than the name are optional. A license can be proprietary. Keep secrets in server options. The framework reserves `enabled`, rejects unknown options and validates active registrations with a synchronous Zod object. Supply plain data, including any environment values, and use Zod defaults or transforms for the factory's parsed options. The input type controls configuration calls. With defaults, `inventory`, `inventory()` and `inventory({ enabled: true })` are equivalent. A required key must be supplied for an active registration. Disabling skips operational option parsing, so it needs no live credentials.
+
+### Resolution and ownership
+
+Required edges determine initialization order. Missing or disabled requirements, duplicate names or edges, self-dependencies and required cycles fail startup. Optional edges apply at runtime only. This permits mutual optional dependencies and a required edge with an optional return edge. During startup only already initialized direct requirements can be looked up. Call public methods after startup. Optional lookups during setup fail explicitly, even if registration order happens to put the target first.
+
+Each App has a distinct registry. Keep the inferred config type for autocomplete. A module uses `defineModule<Peers>()` for independently compiled peer contracts. A name without a supplied peer contract gives `unknown`. Check the contract against its implementation in integration tests. Only direct dependencies are visible, including through the module's `app.modules` and operation's `ctx.app.modules`. Undeclared access throws even for `has`. These boundaries prevent accidental coupling in trusted code. They cannot isolate arbitrary JavaScript or prevent direct imports.
+
+- `get(name)` returns a ready facade synchronously or throws. Even a contributions-only module has a frozen empty facade.
+- `has(name)` checks the ready registry without constructing private services. Dynamic activation can change between App instances.
+- `optional(name)` returns the facade or `undefined` for a missing or disabled target. The two-argument form calls the callback once if present and returns its result, including a Promise. Initialization, authorization and callback failures propagate. Closed resolvers and retained facade methods reject access.
+
+Private service entries are per-App factories. Use a closure or return a class instance from a factory. Reading a service constructs it on first use. Return a synchronous plain object of own methods from `api`. Methods may be async. Register cleanup immediately with `onDispose` for each acquired resource. For async initialization use `setup({ app, services, options, signal, onDispose })`, which can also return a disposer. Subscriptions may return unsubscribe functions. Shutdown aborts the signal and drains tracked work. Cleanup runs in reverse required order, last registration first within each module, before provider shutdown. Failed setup also releases registered resources.
+
+Module access grants no domain permission. Use your module's registered Operations for protected work. Inside a transaction, nested `app.api.execute`, `find` and `create` reuse the execution context and PostgreSQL transaction. Do not retain request data in singleton services. Invoke another module through its facade. Use durable events for independent post-commit effects, with stable handler IDs and idempotent handlers. Ordinary in-process listeners do not run inside document transactions.
+
+### Disable, remove and reactivate
+
+Stop and drain all previous web and worker instances before changing ownership or activation. A local configuration change does not fence another deployment. Never reassign an old job name, durable listener ID, permission or persistence identity to unrelated code.
+
+- Disable with `enabled: false`. Contributions disappear from the active registry, including Dashboard extensions gated by the module name. Retained models and extensions still inform physical migration planning. Inactive owner directories are excluded from runnable migrations. Resolve active references to disabled models before startup.
+- Removing the import and registration loses the definition. Existing owner namespaces and migration histories stay in place. The planner blocks automatic drops and renames of uncertain ownership, including constraints on removed extension fields. The legacy foreign key cutover requires a catalog check and a declared reference column. A foreign key on an omitted extension column blocks generation even if the table still belongs to an active model. Keep migration files and review generated SQL before applying it. Restore missing declarations to reconcile conflicts. No purge command or automatic cleanup is provided.
+- Queue claims and schedule advancement skip unavailable definitions. Outbox deliveries for absent subscribers stay pending without consuming attempts. A shared workflow resume worker refuses startup if another pending definition is missing. Restore it and reconcile first. With all workflows off the shared handler is absent.
+- Reactivation validates options, dependencies and migration state again. Apply reviewed pending migrations explicitly. Existing assignments are retained and can take effect again. Review dormant grants before reactivation. A role containing unavailable grants cannot be overwritten by a filtered role editor.
+
+### Registered Operations
 
 ```ts
 import { defineModule, defineOperation } from 'aonida'
@@ -72,7 +154,7 @@ const catalog = defineModule({ name: 'catalog', operations: [lookup] })
 
 Execute the registered operation with `await app.api.execute('catalog.lookup', input, { actor })`. Named execution uses the same Zod input validation, Actor checks, authorization, transaction propagation, output validation, and error handling as passing `lookup` directly. An output schema is optional; when supplied, a mismatch fails the operation before commit and returns a safe `INVALID_OPERATION_OUTPUT` error without exposing the invalid value. With a concrete module registry, the literal name infers the input and result. A dynamic string returns `Promise<unknown>`. Pass the Operation object to retain inference when the registry has been widened. Registration does not create an HTTP route or grant authorization.
 
-Modules initialize in dependency order after the App has been composed. Use `setup({ app, signal })` for resources owned by one App instance and return an async disposer; shutdown aborts the signal, drains in-flight application work, and invokes disposers in reverse order before closing database and provider resources. If setup fails, the same cancellation and drain precede disposal of initialized modules. A setup function that throws before returning its disposer must release its own partial acquisitions. Keep module-owned services in the module's own closure and pass dependencies explicitly to module factories; the framework does not provide a service locator or a per-module container. Declare Event contracts in `events`. Each `subscriptions` entry registers listeners on one App and may return a disposer. Native contributions retain their stored identities across code moves.
+
 
 Select adapters in the optional `providers` object in `defineConfig`.
 

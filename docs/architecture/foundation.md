@@ -6,7 +6,7 @@ See the [Stage 06 execution review](unified-execution.md) for transaction paths,
 
 ## Composition and ownership
 
-Models own document data. Modules register behavior, Operations run business logic, Events describe outcomes and Jobs defer work. Providers supply infrastructure. Core enforces shared guarantees. Each App resolves its own registrations, initializes required and present optional dependencies first, and disposes resources in reverse order. Public names map to stable persistence identities independently of presentation and file paths.
+Models own document data. Modules register behavior, Operations run business logic, Events describe outcomes and Jobs defer work. Providers supply infrastructure. Core enforces shared guarantees. Each App resolves its own registrations, initializes required dependencies first, allows optional edges only after startup, and disposes resources in reverse order. Public names map to stable persistence identities independently of presentation and file paths.
 
 - createApp(config) composes one instance per application lifecycle. It owns PostgreSQL, MikroORM metadata, Kysely operations, Better Auth, configured providers, module event listeners, readiness, and orderly shutdown. startApp() is the HTTP host adapter over the same private application host; it is not another application factory.
 - AppConfig is defined in app.config.ts and contains database, models, modules, and providers, with explicit authentication, Dashboard, media, and delivery policy only where those integrations need it.
@@ -78,3 +78,11 @@ The application keeps its own history, unassigned models and default Redirects i
 The adapter supplies domain query contracts on the active EntityManager's Kysely context. For example, Jobs supplies the terminal execution predicate used by Transfer. Media supplies the SQL for its central usages. Better Auth retains its existing pool. No owner creates a separate application runtime pool.
 
 The adoption manifest enumerates physical tables and required columns. PostgreSQL moves the tables in place with their indexes and constraints. Views follow relation identity. The Media transition updates text bodies of generated projection functions, including retained owners. Readiness compares owner histories and relations, checks for duplicate placement and rejects cross-schema foreign keys involving managed tables. This is a structural check, not a full drift comparison of every function or constraint.
+
+## Application composition and module lifetimes
+
+Each App owns one strict Awilix PROXY root in `application/service-container.ts`. Only the composition layer registers services. The root receives the existing database and schema by value. Lazy ordering, hierarchy, tags and media factories reuse domain functions. Publication and release scheduling resolve the registered Jobs singleton through a deferred accessor, replacing the forward mutable Jobs variable. Media cleanup resolves its service on demand. Jobs are resolved at startup to validate handlers. Keep explicit factories for content transactions, authentication, project initialization and workflow coordination.
+
+Private factories use distinct symbol keys per owner and service. The owner sees a frozen set of named getters. No cradle or DI contract crosses the application boundary. Awilix provides singleton, scoped and transient lifetimes. Ordinary requests allocate no DI scope. The existing per-App execution scope carries identity, correlation and transaction participation. Never inject request state into application singletons. Dependency declarations control visibility, while operation access and the current actor control authorization.
+
+The host coordinates cancellation, draining and reverse owner cleanup, including partial setup. The container owns cache disposal. The host closes the existing database and configured providers under their respective ownership contracts. Never register the same cleanup in both places. See [module activation](../aonida/models-modules-providers.md#disable-remove-and-reactivate) before changing ownership.

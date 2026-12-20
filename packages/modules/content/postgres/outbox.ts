@@ -86,7 +86,7 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
       return persist(transaction, [{ specversion: '1.0', source, type: 'app.event.v1', subject: event.name,
         id: event.id, time: event.time, data: event.payload }], handlers.map(id => '@' + id))
     },
-    async process({ limit = 16, signal }: { limit?: number; signal?: AbortSignal } = {}) {
+    async process({ limit = 16, signal, activeHandlers }: { limit?: number; signal?: AbortSignal; activeHandlers?: readonly string[] } = {}) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Outbox batch limit must be between 1 and 100')
       const summary = { accepted: 0, skipped: 0, rejected: 0, retrying: 0, exhausted: 0, leaseLost: 0 }
       for (let index = 0; index < limit && !signal?.aborted; index++) {
@@ -95,6 +95,8 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
           WITH candidate AS (
             SELECT event_id, target FROM aonida_outbox.content_outbox_delivery
             WHERE status = 'pending' AND available_at <= statement_timestamp()
+              AND (target NOT LIKE '@%' OR target IN (
+                SELECT jsonb_array_elements_text(${JSON.stringify((activeHandlers ?? []).map(id => '@' + id))}::jsonb)))
               AND (lease_until IS NULL OR lease_until <= statement_timestamp())
             ORDER BY available_at, event_id, target LIMIT 1 FOR UPDATE SKIP LOCKED
           ),

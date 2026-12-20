@@ -141,6 +141,11 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       await requireOwner(input.actorId)
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) throw new OperationError('INVALID_OPERATION', 'expectedVersion must be a positive integer.')
       const value = validateRole(input)
+      // A filtered role editor cannot safely replace a dormant module's grants.
+      const current = await requireStore().getRole(input.id)
+      if (current?.permissions.some(id => !permissions.has(id))) {
+        throw new OperationError('INVALID_OPERATION', 'Restore the unavailable role permissions before editing this role.')
+      }
       const result = await requireStore().updateRole({ ...input, ...value }).catch(throwRoleWriteError)
       if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such role.')
       if (result === 'conflict') throw new OperationError('CONCURRENCY_CONFLICT', 'This role changed. Reload it and apply your changes again.')

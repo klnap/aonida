@@ -1,0 +1,192 @@
+import { MikroORM } from '@mikro-orm/postgresql'
+import { expect, test } from 'vite-plus/test'
+import { z } from 'zod'
+import { compileAppSchema } from '../src/application/app-services.js'
+import { createAppHost, defineOperation, defineEvent } from '../src/application/instance.js'
+import { defineModel, text } from '../src/models/declarations.js'
+import { login } from './testing/workflows.js'
+import { migrate } from '../src/database/postgres/migrations.js'
+import { compilePostgresSchema } from '../src/database/postgres/schema.js'
+import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import {
+  aonidaRepositoryRoot,
+  playgroundMigrations,
+  withDatabase,
+} from '../../../tooling/testing/postgres/support.js'
+import { defineModule } from '../src/models/types.js'
+
+test('scoped APIs retain authority and transaction, dormant durable subscriptions resume exactly once', async () => {
+  await withDatabase(async (url) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const model = 'reservation'
+    const models = [
+      defineModel({
+        name: model,
+        localization: 'field',
+        fields: { title: text({ localized: true }) },
+      }),
+    ]
+    const schema = compilePostgresSchema(compileAppSchema({ models }))
+    const orm = await MikroORM.init({
+      clientUrl: url,
+      entities: buildEntitySchemas(schema),
+      pool: { min: 0, max: 2 },
+    })
+    try {
+      await orm.schema.create()
+    } finally {
+      await orm.close()
+    }
+    const delivered: string[] = []
+    const event = defineEvent({ name: 'inventory.reserved', durable: true, schema: z.string() })
+    const access = { permission: 'documents:read' } as const
+    const reserve = defineOperation({
+      name: 'inventory.reserve',
+      access,
+      input: z.string(),
+      async run({ app, ctx, input }) {
+        expect(ctx.locale).toBe('en')
+        expect(() => app.modules.has('loans')).toThrow(/must declare/)
+        const doc = await app.api.create({ model, data: { title: input } })
+        await ctx.app.events.emit(event, doc.id)
+        return doc.id
+      },
+    })
+    const inventory = defineModule({
+      name: 'inventory',
+      events: [event],
+      operations: [reserve],
+      api: ({ app }) => ({ reserve: (title: string) => app.api.execute(reserve, title) }),
+    })
+    const issue = defineOperation({
+      name: 'loans.issue',
+      access,
+      input: z.boolean(),
+      async run({ app, ctx, input }) {
+        expect(ctx.app).toBe(app)
+        expect(() => ctx.app.modules.has('notifications')).toThrow(/must declare/)
+        const api = app.modules.get('inventory') as { reserve(title: string): Promise<string> }
+        const id = await api.reserve('Book')
+        expect((await app.api.find({ model })).docs.map((doc) => doc.id)).toEqual([id])
+        if (!input) throw Error('rollback probe')
+        return id
+      },
+    })
+    const loans = defineModule({
+      name: 'loans',
+      modules: { required: ['inventory'] },
+      operations: [issue],
+    })
+    const grant = 'notices:send'
+    const send = defineOperation({
+      name: 'notices.send',
+      access: { permission: grant },
+      input: z.string(),
+      run: () => true,
+    })
+    const notifications = defineModule({
+      name: 'notifications',
+      operations: [send],
+      permissions: [
+        { id: grant, resource: 'notices', action: 'send', label: 'Send', group: 'notices' },
+      ],
+      subscriptions: [
+        (app) =>
+          app.events.on(
+            event,
+            ({ payload, app }) => {
+              expect(() => app.modules.has('inventory')).toThrow(/must declare/)
+              delivered.push(payload)
+            },
+            { id: 'notifications.reserved' },
+          ),
+      ],
+    })
+    const authentication = { baseURL: 'http://127.0.0.1:4178', secret: crypto.randomUUID() }
+    const open = (enabled: boolean) =>
+      createAppHost(
+        {
+          models,
+          modules: [loans, inventory, notifications({ enabled })],
+          database: { url, migrations: playgroundMigrations },
+          authentication,
+          delivery: {
+            outbox: {
+              source: 'https://example.test/',
+              targets: ['website'],
+              dispatcher: {
+                async dispatch() {
+                  return {
+                    status: 'accepted',
+                    results: [{ target: 'website', status: 'accepted' }],
+                  }
+                },
+              },
+            },
+          },
+        },
+        { root: aonidaRepositoryRoot, production: false },
+      )
+    let host = await open(true)
+    try {
+      const credentials = {
+        name: 'Owner',
+        email: 'owner@example.test',
+        password: 'a-secure-owner-password-2026',
+      }
+      await host.authentication.provisionSuperAdmin(credentials)
+      const [owner] = await host.services.accessManagement.lookupActiveUsers({
+        query: credentials.email,
+        limit: 1,
+      })
+      const actorId = owner!.id
+      const role = await host.services.accessManagement.createRole({
+        name: 'Sender',
+        actorId,
+        permissions: [grant],
+      })
+      const actor = await login(host, credentials.email, credentials.password)
+      const api = host.app.modules.get('inventory') as { reserve(title: string): Promise<string> }
+      await expect(api.reserve('Book')).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(
+        host.app.api.execute(issue, false, { actor, locale: 'en' }),
+      ).rejects.toMatchObject({ cause: expect.objectContaining({ message: 'rollback probe' }) })
+      expect((await host.app.api.find({ model, locale: 'en' }, { actor })).totalDocs).toBe(0)
+      const id = await host.app.api.execute(issue, true, { actor, locale: 'en' })
+      await host.app.close()
+      host = await open(false)
+      expect(host.app.modules.has('notifications')).toBe(false)
+      const disabledActor = await login(host, credentials.email, credentials.password)
+      await expect(
+        host.app.api.execute(send, 'hello', { actor: disabledActor }),
+      ).rejects.toMatchObject({ code: 'OPERATION_NOT_FOUND' })
+      expect(await host.services.accessManagement.canUser(actorId, grant)).toBe(false)
+      expect(
+        (await host.services.accessManagement.listRoles()).find((r) => r.id === role.id)
+          ?.permissions,
+      ).toEqual([])
+      await expect(
+        host.services.accessManagement.updateRole({
+          id: role.id,
+          name: 'Modified',
+          actorId,
+          expectedVersion: role.version,
+          permissions: ['documents:read'],
+        }),
+      ).rejects.toThrow(/unavailable role permissions/)
+      expect(await host.app.processOutbox()).toMatchObject({ retrying: 0, accepted: 0 })
+      expect(delivered).toEqual([])
+      await host.app.close()
+      host = await open(true)
+      expect(
+        (await host.services.accessManagement.listRoles()).find((r) => r.id === role.id)
+          ?.permissions,
+      ).toEqual([grant])
+      expect(await host.app.processOutbox()).toMatchObject({ accepted: 1 })
+      expect(await host.app.processOutbox()).toMatchObject({ accepted: 0 })
+      expect(delivered).toEqual([id])
+    } finally {
+      await host.app.close()
+    }
+  })
+}, 30000)
