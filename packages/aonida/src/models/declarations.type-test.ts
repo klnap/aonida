@@ -6,6 +6,8 @@ import { z } from 'zod'
 
 const article = Model.collection({
   name: 'article',
+  search: { fields: { title: 'high', body: 'low' } },
+  dashboard: { search: { exclude: ['rank'] } },
   lifecycle: { actions: { create: false, delete: false, duplicate: true, update: true } },
   fields: {
     title: text({ required: true }),
@@ -14,6 +16,12 @@ const article = Model.collection({
     destination: reference(['article', 'page'], { many: true }),
   },
 })
+const weight: 'high' = article.search.fields.title
+void weight
+// @ts-expect-error search weights are named levels
+Model.collection({ name: 'badSearch', fields: { title: text() }, search: { fields: { title: 3 } } })
+// @ts-expect-error per-field search configuration is not a field option
+text({ search: true })
 const name: 'article' = article.name
 const models: readonly Model[] = [article, Model.singleton({ name: 'homepage', lifecycle: { actions: { unpublish: false } }, fields: { title: text() } })]
 void [name, models]
@@ -124,7 +132,16 @@ async function documents() {
   await app.api.find({ model: 'product', sort: ['status'] })
   // @ts-expect-error exact decimals have string operands
   await app.api.find({ model: 'product', where: { 'details.weight': { eq: 2.4 } } })
-  const found = await app.api.find({ model: 'product', where: { price: { gte: 0 } }, select: { title: true }, sort: ['-price'] })
+  const matches = await app.api.search({ models: ['product'], query: 'blue' })
+  const hitModel: 'product' | undefined = matches.results[0]?.model
+  void hitModel
+  // @ts-expect-error global search can only select registered models
+  await app.api.search({ models: ['unregistered'], query: 'blue' })
+  // @ts-expect-error callers cannot elevate their search scope
+  await app.api.search({ query: 'blue', scope: 'admin' })
+  // @ts-expect-error internal ranking scores are not an application contract
+  matches.results[0]?.relevance
+  const found = await app.api.find({ model: 'product', search: 'blue', where: { price: { gte: 0 } }, select: { title: true }, sort: ['-price'] })
   const title: string | null | undefined = found.docs[0]?.title
   // @ts-expect-error omitted from selection
   found.docs[0]?.price
@@ -211,18 +228,23 @@ void [consumerResultContracts, extensionContracts]
 async function sdkConsumer() {
   const shape = { fields: [], search: false, searchFields: [], publishing: false, lifecycle: { drafts: false, revisions: false }, localization: 'none' } as const
   const schema = { cursor: false, locales: [], models: [
-    { ...shape, id: 'article', single: false }, { ...shape, id: 'homepage', single: true },
+    { ...shape, id: 'article', single: false, search: true, searchFields: ['title'] },
+    { ...shape, id: 'author', single: false, search: true, searchFields: ['name'] },
+    { ...shape, id: 'homepage', single: true },
   ] } as const
   const client = createClient<typeof schema>({ url: 'https://example.test' })
   const page = pagination.pages({ limit: 5 })
   const limit: 5 = page.limit
   const result = await client.query({ queries: {
-    articles: { model: 'article', pagination: page },
+    articles: { model: 'article', pagination: page, search: 'architecture' },
+    authors: { model: 'author', search: 'architecture' },
     total: { model: 'article', operation: 'count' },
   } })
   const total: number = result.total
   // @ts-expect-error a count is a number, while a list has items and page metadata
   const articles: number = result.articles
+  // @ts-expect-error public search cannot select an administrative scope
+  await client.find({ model: 'article', search: 'blue', scope: 'admin' })
   // @ts-expect-error a singleton cannot be queried with the collection method
   await client.find({ model: 'homepage' })
   // @ts-expect-error request options do not accept write-only fields

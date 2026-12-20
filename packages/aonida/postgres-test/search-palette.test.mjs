@@ -1,7 +1,5 @@
-import { compileAppSchema } from '../src/application/app-services.js'
-import { preparePostgresSearch, backfillPostgresSearch } from '../src/database/postgres/index.js'
 import { test, expect } from 'vite-plus/test'
-import { scenario } from './testing/management.mjs'
+import { scenario, indexSearch } from './testing/management.mjs'
 import { Model, text } from '../src/models/declarations.js'
 import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
@@ -20,7 +18,7 @@ test.runIf(tools)(
   async () =>
     scenario(
       async (context) => {
-        const { dashboard, services, sql, url } = context
+        const { dashboard, services } = context
         const { chromium } = createRequire(tools + '/package.json')('playwright')
         const browser = await chromium.launch({ executablePath: process.env.CHROME })
         try {
@@ -30,15 +28,21 @@ test.runIf(tools)(
             data: { title: 'Read only proof', notes: 'Confidential' },
           })
           await services.api.update({ model: 'siteconfig', data: { title: 'Home' } })
-          await sql`CREATE EXTENSION IF NOT EXISTS pg_trgm`
-          await sql`CREATE EXTENSION IF NOT EXISTS unaccent`
-          const schema = compileAppSchema({ models })
-          await preparePostgresSearch({ url, schema })
-          for (let batch = 0; batch < 10; batch++) {
-            if ((await backfillPostgresSearch({ url, schema }, 100)).ready) break
-            expect(batch).toBeLessThan(9)
-          }
-          await client.tags({ action: 'create', name: 'Production tag', color: '#abcdef' })
+          await indexSearch(context, models)
+          const {
+            tags: [tag],
+          } = await client.tags({ action: 'create', name: 'Production tag', color: '#abcdef' })
+          await client.tags({
+            action: 'assign',
+            model: 'managed',
+            documentIds: [id],
+            ids: [tag.id],
+          })
+          await services.api.create({
+            model: 'managed',
+            data: { title: 'Other item', notes: 'Confidential' },
+          })
+          await services.api.create({ model: 'managed', data: { title: 'Unrelated' } })
           expect(
             await client.searchDashboard({ q: 'Production tag', stage: 'draft' }),
           ).toMatchObject({ tags: [{ name: 'Production tag' }] })
@@ -78,6 +82,18 @@ test.runIf(tools)(
           try {
             await page.goto(origin + '/dashboard/managed')
             await page.getByText('Read only proof', { exact: true }).first().waitFor()
+            const listInput = page.getByPlaceholder('Search', { exact: true }).first()
+            await listInput.fill('Confidential')
+            await page.getByText('Unrelated', { exact: true }).waitFor({ state: 'hidden' })
+            await page.getByText('Other item', { exact: true }).waitFor()
+            await page.getByRole('button', { name: 'Filter by tags' }).click()
+            await page.getByRole('checkbox', { name: 'Production tag' }).check()
+            await page.getByRole('dialog').getByRole('button', { name: /Apply/ }).click()
+            await page.getByText('Other item', { exact: true }).waitFor({ state: 'hidden' })
+            await page.getByText('Read only proof', { exact: true }).first().waitFor()
+            if (process.env.AONIDA_SHOTS)
+              await page.screenshot({ path: process.env.AONIDA_SHOTS + '/collection.png' })
+            await listInput.blur()
             const requests = () => calls.filter((path) => path === 'GET /api/admin/search').length
             await page.keyboard.press('Control+k')
             const input = page.getByRole('dialog').getByRole('combobox').first()

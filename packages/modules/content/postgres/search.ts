@@ -134,7 +134,7 @@ async function collectionMatches(db: Executor, schema: PostgresSchema, input: Pu
             (e.model, e.stage, e.document_id, '', '@asset')
         ))`)
   }
-  const matches = textMatches(normalized, sql`e.document_id`, eligible, locales, state.trigram_schema, branches)
+  const matches = textMatches(normalized, sql`e.document_id`, eligible, locales, state.trigram_schema, branches, Boolean(admin))
   return sql`SELECT document_id,
     ((9 - tier)::double precision + LEAST(GREATEST(relevance::double precision, 0), 0.999999)) AS score
     FROM (SELECT DISTINCT ON (document_id) document_id, tier, relevance
@@ -248,7 +248,7 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
 }
 
 // Widen only an empty authorized result set. The one-time filter is independent of page size.
-function textMatches(raw: string, columns: SQL, fields: SQL, locales: readonly string[], trigramSchema: string, branches: SQL[]): SQL {
+function textMatches(raw: string, columns: SQL, fields: SQL, locales: readonly string[], trigramSchema: string, branches: SQL[], collection = false): SQL {
   const quoted = /^".+"$/u.test(raw)
   const term = quoted ? raw.slice(1, -1).trim() : raw
   const escaped = term.replace(/[!%_]/g, character => '!' + character)
@@ -273,6 +273,10 @@ function textMatches(raw: string, columns: SQL, fields: SQL, locales: readonly s
     if (!quoted) branches.push(sql`SELECT ${columns}, 6 AS tier, (e.weight / 4.0)::real AS relevance
       ${text} AND e.normalized IS NOT NULL AND e.normalized LIKE ${'%' + escaped + '%'} ESCAPE '!'`)
   }
+  // Preserve the Dashboard's short title lookup without expanding every field or invoking trigrams.
+  if (collection && !quoted && [...term].length === 2) branches.push(sql`
+    SELECT ${columns}, 6 AS tier, (e.weight / 4.0)::real AS relevance
+    ${text} AND e.primary_match AND strpos(e.normalized, ${term}) > 0`)
   const strong = sql.join(branches, sql` UNION ALL `)
   if (quoted || !/^[\p{L}]{4,64}$/u.test(term)) return strong
   const trigram = sql.identifier(trigramSchema)

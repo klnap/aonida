@@ -448,6 +448,9 @@ function present(value: unknown, title: string): void {
 
 function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
   const check = diagnosticFromError(error, root)
+  if ((command === 'search:status' || command === 'search:reindex') && !(error instanceof Error && commandFailures.has(error))) {
+    return { ...check, remediation: 'Verify PostgreSQL 18+, UTF8, pg_trgm and unaccent with the provisioning role. Apply content migrations and check schema ownership. Resume an interrupted reindex with the same scope or run a full reindex after configuration changes.' }
+  }
   if (error instanceof UnsafeAgentFile) return {
     ...check, code: 'COMMAND_FAILED', message: 'Cannot safely update AGENTS.md.',
     remediation: 'Use an owner-writable regular UTF-8 file without links and check for concurrent edits.',

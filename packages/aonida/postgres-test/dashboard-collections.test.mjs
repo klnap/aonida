@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { customScenario, scenario } from './testing/management.mjs'
+import { customScenario, scenario, indexSearch } from './testing/management.mjs'
 import {
   Model,
   text,
@@ -90,10 +90,16 @@ test(
 test(
   'collection projections, search and constraints preserve matching identities',
   () =>
-    customScenario([scores], async ({ services: { api }, request }) => {
+    customScenario([scores], async ({ services: { api }, request, sql, url }) => {
       const [low, mid, high] = await seed(api)
+      await indexSearch({ sql, url }, [scores])
       const search = await request(path + '?q=ig&filter.enabled=true')
       expect(search.docs.map((doc) => doc.id)).toEqual([high.id])
+      for (const view of ['selection', 'relationship']) {
+        const projected = await request(path + '?q=ig&filter.enabled=true&view=' + view)
+        expect(projected.docs.map((doc) => doc.id)).toEqual([high.id])
+        expect(projected.totalDocs).toBe(1)
+      }
       const selected = await request(path + '?filter.enabled=false&view=selection')
       expect(selected.docs).toEqual([
         { id: mid.id, createdAt: expect.any(String), updatedAt: expect.any(String) },
@@ -157,9 +163,15 @@ test('localized detail keeps the selected lifecycle when translation lookup omit
     expect(full.lifecycle).toBeDefined()
     const lean = await api.getTranslations({ ...identity, includeLifecycle: false })
     expect(lean).toEqual({ id: draft.id, translations: full.translations })
-    const detail = await request('/api/admin/models/categories/documents/' + draft.id + '?locale=en&stage=draft')
+    const detail = await request(
+      '/api/admin/models/categories/documents/' + draft.id + '?locale=en&stage=draft',
+    )
     expect(detail.translations).toEqual(full.translations)
-    const [selected] = await api.getLifecycleMetadata({ model: identity.model, ids: [draft.id], locale: 'en' })
+    const [selected] = await api.getLifecycleMetadata({
+      model: identity.model,
+      ids: [draft.id],
+      locale: 'en',
+    })
     expect(detail.lifecycle).toEqual(selected)
     expect(detail.lifecycle.status).toBe('draft')
   })
