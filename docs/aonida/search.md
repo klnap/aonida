@@ -1,0 +1,89 @@
+# PostgreSQL search
+
+Search uses the application database. No separate server, worker or shared result cache is required. Provision the projection before serving search requests.
+
+## Choose fields
+
+```ts
+import { Model } from 'aonida'
+import { text, richText } from 'aonida/fields'
+
+export default Model.collection({
+  name: 'article',
+  content: { public: true },
+  search: { fields: { title: 'high', description: 'medium', body: 'low' } },
+  dashboard: { search: { exclude: ['internalNotes'] } },
+  fields: {
+    title: text({ content: { public: true, search: true } }),
+    description: text({ content: { public: true, search: true } }),
+    body: richText({ content: { public: true, search: true } }),
+    internalNotes: text(),
+  },
+})
+```
+
+The same configuration works with `Model.singleton()` for global discovery. Single-document Content operations don't accept list search.
+
+- Without model configuration, the public field selection uses eligible title and slug text fields and registered module contributions. Title selection prefers title, name or label, then the first eligible scalar. Use `search.titleField` to choose a different eligible title. The model and the complete path must be public and the leaf must grant Content search. Credentials may narrow these grants further.
+- `search: { fields: ['title', 'description', 'body'] }` uses high weight for primary fields and medium elsewhere. A weighted map accepts high, medium, low or false. Declare at most 64 public paths. A module can contribute paths through `searchableFields`. Use dot paths such as `seo.summary`, `links.label` and `layout.hero.title`. Compilation validates the merged schema, including extensions, paths and weights.
+- **Upgrade**. Previously `search: false` also removed a model from editorial discovery. It now disables public search only. Review existing exclusions before rebuilding. Set `dashboard: { search: false }` to disable administrative search, or exclude paths and entire subtrees. For uploads, exclude `@filename` to suppress administrative filename matching. Apply both policies to prevent storage of a value in the shared projection. Search exclusions do not control document reads.
+- Administrative discovery includes tracked text, textarea, slug, email, URL, identifier, scalar select, rich text and supported nested group, array and block paths. Numeric and date-like scalars use normalized exact equality. Repeated leaves are combined within a path, so use native filters for individual repeated numbers or range comparisons. A registered reference-free string field can declare `searchText: true`. Relationships use native filters. Conditional Dashboard fields, untracked fields and recognized credential names are skipped in automatic discovery. Name checks cannot infer arbitrary business secrets. Keep credentials outside content and review both configurations for sensitive fields.
+- Tiptap extraction walks known containers including paragraphs, headings, lists, tables and captions. It concatenates inline fragments, separates blocks and ignores link targets, styling, arbitrary attributes and unknown node subtrees. Structured blocks use declared fields. Custom rich text features are excluded from public search. Extraction limits include 64 levels, 8,192 fragments, 4,096 characters per text node, 128 repeated values and 32,768 characters per field. Rich text stores full-text tokens only.
+
+## Query
+
+Use a verified actor from [application execution](application.md). Never pass through client-provided permissions.
+
+```ts
+const options = { actor }
+const page = await app.api.find({
+  model: 'article', search: 'architecture', locale: 'en', page: 1, limit: 20,
+}, options)
+const hits = await app.api.search({
+  models: ['article', 'author'], query: 'architecture', locale: 'en', limit: 10,
+}, options)
+```
+
+Use the registered names in your application. Omit models to consider all eligible models. Managed lists combine search with where, tags, selection, stage and page options. Explicit sort wins. The Management API collection GET accepts `search`. Global application search defaults to draft, returns `results` and `truncated`, and accepts limits from 1 to 50. Hits carry kind, model, id, an authorized title or identity fallback, and an optional locale. Use it outside document transactions. The server derives access from the current actor. No client flag grants administrator access.
+
+Use the [generated SDK](interfaces.md) with a public client. The Content API accepts `search` on collection queries and uses the existing composite envelope for multiple models. Each named result has independent ordering and pagination.
+
+```ts
+const articles = await client.find({
+  model: 'article', search: 'architecture', select: { title: true },
+  pagination: { mode: 'page', page: 1, limit: 10 },
+})
+const grouped = await client.query({ queries: {
+  articles: { model: 'article', search: 'architecture', select: { title: true } },
+  authors: { model: 'author', search: 'architecture', select: { name: true } },
+} })
+```
+
+Use page pagination. Public search excludes preview drafts, Native Tags and private fields. The Content planner supplies the selected published representation and its effective locale. A model without publication uses its current public data. No automatic translation or cross-language stemming occurs. For restricted managed reads supply the authorized locale explicitly. Global discovery checks the live registry and model selections and deduplicates by model and document.
+
+## Relevance and access
+
+Use plain text or double quotes around a phrase. Enter at most 120 characters and 16 terms. Blank or punctuation-only search yields no hits. Clear a list search by omitting the parameter. Full identifiers, codes with punctuation and email addresses can match as whole normalized values. Relevance prioritizes document IDs and typed exact values, whole primary values, other whole values and phrase matches, field prefixes, weighted full text, substrings and finally approximate matches. Full text uses cover density with length normalization. The best field wins with stable identity ties. A quoted phrase uses PostgreSQL token positions and language rules. A prefix starts at the beginning of a scalar field.
+
+A single word of 4–64 letters can use trigram word similarity on medium and high weight normalized fields when no stronger authorized match exists across the candidate set. Page size does not switch this fallback. Short searches favor equality and prefixes. Managed collection queries also check two-character fragments of primary values. NFKC, unaccent, explicit Ł/ł folding and Unicode case folding support queries such as lodz, zolc, krakow, cafe and munchen. English, German, French, Spanish, Italian and Portuguese use built-in dictionaries. Shared text, Polish and other locales use simple tokenization. Polish inflection is not implemented.
+
+The collection query intersects native record predicates and permitted fields before scoring, counting and limiting. Global search uses explicit grants. Restricted actors skip resources requiring unsupported record predicates, uploads and singletons. Use a single authorized collection query for record policies. Role and credential restrictions may further restrict searchable fields. Global search omits unsupported resources even if an individual document might be readable. Module deactivation removes eligibility. Rebuild after registration changes.
+
+Use Ctrl+K or Cmd+K, arrow keys, Enter and Escape. Navigation filtering stays local. Two or more characters with a letter or digit enable a debounced, cancellable request for documents and permitted tags. Highlighting uses plain title segments. Recent document resolution remains administrator-only. Collections and paged reference selectors use managed search. Filtered transfers are disabled while a search is active. The Media Library uses native substring matching on allowed scalar metadata and permitted filename and content type. Tag catalog search covers name and description. These catalogs preserve their own ordering.
+
+## Provision and recover
+
+Use PostgreSQL 18 or newer with UTF8. Apply application migrations first. Have the provisioning role install pg_trgm and unaccent in stable schemas and grant the application its normal schema, function and projection access. Do not grant the runtime extension installation rights. Playground history already installs both extensions.
+
+```sh
+bun run aonida search status
+bun run aonida search reindex
+bun run aonida search reindex --model article
+bun run aonida search status --json
+```
+
+Run from the application directory with the intended database configuration. The colon spellings `search:status` and `search:reindex` also work. Playground also gates the palette through DASHBOARD_LOCAL_SEARCH=1. Use a maintenance window and a single operator. Preparation locks affected sources, replaces owned synchronization triggers and clears derived rows. **Search is unavailable across the projection until all batches finish**, including during a scoped rebuild. Ordinary reads and writes can continue between batches. Batches lock up to 500 source rows, synchronize current values and commit progress atomically. Retry an interrupted command with the same scope. A completed reindex command invoked again starts a fresh rebuild. Check ready and pending before reopening search.
+
+Use a full rebuild on first installation, after this upgrade or after changes to compiled fields, weights, exclusions, source mappings, modules or normalization. The scoped command requires a compatible, prepared schema. Locale selection is evaluated at read time. Synchronization follows changes to stored translations. Full rebuilds replace derived data only. Do not edit historical migrations or rebuild at application startup.
+
+PostgreSQL triggers maintain field rows, active draft overlays and published values in the writing transaction, including ordinary direct row writes. Unchanged values avoid replacement. The projection uses shared B-tree and GIN indexes. Truncation, bulk loading with triggers disabled and manual changes to derived data require a full rebuild. Monitor WAL, GIN growth, vacuum and lock waits. Broad queries with many matches can cost more than selective searches and can time out. Diagnose extension, schema and backfill errors before retrying.
