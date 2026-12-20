@@ -2,6 +2,10 @@
 
 Use [foundation](architecture/foundation.md) for boundaries, [unified execution](architecture/unified-execution.md) for execution decisions and [access management](architecture/access-management.md) for permissions. Search the [completion ledger](feature-completion.md) by behavior for evidence and limitations. Historical results describe their tested revision. Keep implemented, proposed and unsupported behavior distinct. Update relevant contracts with changes, including Dashboard/backend agreements.
 
+## Feature documentation
+
+Include a concise English “Use Cases” section for each significant feature. Give two to four realistic examples that explain the context, the user's problem, how the feature helps and the expected outcome. Describe supported behavior and keep configuration examples separate.
+
 ## Resume
 
 From a trusted checkout run `node tooling/maintainers/resume.mjs`. It reads only local Git state and an optional private JSON note in the shared Git directory. Use its reported path across worktrees. If missing, inspect existing handoffs and the ledger. Preserve prior evidence and unrelated files. No install or service required.

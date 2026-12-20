@@ -2,6 +2,13 @@
 
 Search uses the application database. No separate server, worker or shared result cache is required. Provision the projection before serving search requests.
 
+## Use Cases
+
+- **Find a product after a typo.** A shopper remembers a product name but misspells one word. If the single-word query has no stronger match, Aonida can suggest a close match from an eligible public product name. The shopper can open the published product without knowing the exact spelling.
+- **Look up an internal reference.** An editor receives a support ticket that lists only a supplier code. Searching the collection by that code finds the matching document when the editor can read the indexed field. The code can stay outside public search.
+- **Find a Polish destination without a Polish keyboard.** A visitor types `lodz` on a travel site. Aonida normalizes the query and searchable city names, so the visitor can find the Polish page for Łódź in the selected locale.
+- **Jump between collections.** An editor remembers a campaign name but cannot recall whether it appeared in an article or an event. The Dashboard command palette searches eligible resources together, so the editor can open an authorized result without checking each collection separately.
+
 ## Choose fields
 
 ```ts
