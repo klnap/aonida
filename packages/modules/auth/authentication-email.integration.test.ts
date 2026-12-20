@@ -190,7 +190,9 @@ test('production sessions and recovery use host cookies and body-only reset cred
       const otp = />([0-9]{8})</.exec(html)?.[1]
       expect(Boolean(otp)).toBe(true)
       expect((await post('sign-in/email-otp', { email, otp })).status).toBe(401)
-      const verified = await post('sign-in/email-otp', { email, otp }, challenge)
+      const attempts = await Promise.all([1, 2].map(() => post('sign-in/email-otp', { email, otp }, challenge)))
+      expect(attempts.map(response => response.status).sort()).toEqual([200, 400])
+      const verified = attempts.find(response => response.ok)!
       expect(verified.status).toBe(200)
       const otpCookie = verified.headers.getSetCookie()[0]!.split(';')[0]!
       const verifiedActor = () => auth.actor(new Request(origin, { headers: { cookie: otpCookie } }))
@@ -206,7 +208,8 @@ test('production sessions and recovery use host cookies and body-only reset cred
       expect(Boolean(token)).toBe(true)
       const newPassword = crypto.randomUUID()
       expect((await post('reset-password?token=invalid', { newPassword })).status).toBe(400)
-      expect((await post('reset-password', { token, newPassword })).status).toBe(200)
+      const confirmations = await Promise.all([1, 2].map(() => post('reset-password', { token, newPassword })))
+      expect(confirmations.map(response => response.status).sort()).toEqual([200, 400])
       expect((await verifiedActor()).status).not.toBe('ok')
       const recovered = await post('sign-in/email', { email, password: newPassword })
       expect(recovered.status).toBe(200)
@@ -538,9 +541,10 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
     const password = crypto.randomUUID()
     try {
       await first.provisionSuperAdmin({ name: 'Owner', email, password })
-      const login = await first.handle(new Request(origin + '/api/auth/sign-in/email', {
+      const signIn = () => first.handle(new Request(origin + '/api/auth/sign-in/email', {
         method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
       }), '127.0.0.1')
+      const login = await signIn()
       const cookie = login.headers.getSetCookie()[0]!.split(';')[0]!
       const handle = (await login.json()).token
       const [row] = await sql`SELECT id, token, "userId" FROM auth.session`
@@ -572,7 +576,35 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
       }
       await sql`UPDATE auth.session SET "updatedAt" = now()`
       expect((await second.sessionIdentity(request(cookie))).status).toBe('ok')
+      // Queue logout before renewal on the same row. Wait for the actual lock
+      // chain so scheduler timing cannot turn this into two sequential requests.
+      let logout!: Promise<Response>
+      let renewal!: Promise<Response>
+      await sql.begin(async tx => {
+        await tx`UPDATE auth.session SET "updatedAt" = now() - interval '20 minutes',
+          "expiresAt" = now() + interval '40 minutes' WHERE id = ${row!.id}`
+        logout = first.handle(new Request(origin + '/api/auth/sign-out', {
+          method: 'POST', headers: { origin, cookie },
+        }), '127.0.0.1')
+        const deadline = AbortSignal.timeout(8000)
+        let blocker
+        do {
+          deadline.throwIfAborted()
+          ;[blocker] = await tx`SELECT pid FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`
+        } while (!blocker)
+        renewal = touch(second)
+        while (!(await tx`SELECT pid FROM pg_stat_activity WHERE ${blocker.pid}::int = ANY(pg_blocking_pids(pid))`).length) {
+          deadline.throwIfAborted()
+        }
+      })
+      expect((await logout).status).toBe(200)
+      expect(await (await renewal).json()).toBeNull()
+      expect(await sql`SELECT id FROM auth.session`).toHaveLength(0)
+      expect(await sql`SELECT at FROM touches`).toHaveLength(5)
+      const other = (await signIn()).headers.getSetCookie()[0]!.split(';')[0]!
+      expect((await second.sessionIdentity(request(other))).status).toBe('ok')
       await first.revokeUserSessions(String(row!.userId))
+      expect((await second.sessionIdentity(request(other))).status).toBe('unauthenticated')
       expect(await (await touch(second)).json()).toBeNull()
       expect((await second.sessionIdentity(request(cookie))).status).toBe('unauthenticated')
     } finally { await Promise.all([first.close(), second.close()]) }
