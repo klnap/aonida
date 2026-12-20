@@ -61,9 +61,10 @@ export function createContentQueryPlan(
 }
 
 function planPublicSearch(schema: CompiledSchema, input: Record<string, unknown>, context: ContentExecutionContext): ContentQueryPlan {
-  const allowed = new Set(['operation', 'query', 'model', 'groupBy', 'where', 'select', 'sort', 'pagination', 'locale', 'draft'])
+  const allowed = new Set(['operation', 'query', 'model', 'groupBy', 'highlight', 'where', 'select', 'sort', 'pagination', 'locale', 'draft'])
   for (const name of Object.keys(input)) if (!allowed.has(name) || forbiddenKeys.has(name)) invalid('Unknown search option.', undefined, name)
   if (typeof input.query !== 'string') invalid('Search requires query text.', undefined, 'query')
+  if (input.highlight !== undefined && typeof input.highlight !== 'boolean') invalid('highlight must be a boolean.', undefined, 'highlight')
   if (input.groupBy !== undefined && input.groupBy !== 'model') invalid('Search groupBy must be model.', undefined, 'groupBy')
   const requested = input.model
   let entries: [string, Record<string, unknown>][]
@@ -91,6 +92,7 @@ function planPublicSearch(schema: CompiledSchema, input: Record<string, unknown>
     seen.add(model)
     const request: Record<string, unknown> = { ...input, ...overrides, operation: 'search', query: input.query, model }
     delete request.groupBy
+    delete request.highlight
     if (!input.groupBy && overrides.pagination !== undefined) invalid('Per-model pagination requires grouped search.', model, 'pagination')
     if (!input.groupBy && entries.length > 1 && request.sort !== undefined) invalid('Use grouped search for model-specific sorting.', model, 'sort')
     const locale = request.locale
@@ -102,7 +104,7 @@ function planPublicSearch(schema: CompiledSchema, input: Record<string, unknown>
   })
   enforceProjectionBudget(planned)
   if (input.groupBy && planned.reduce((count, item) => count + item.pagination!.limit, 0) > 200) limited('pagination', 200)
-  return { composite: false, queries: planned, search: { groupByModel: input.groupBy === 'model', pagination: planned[0]!.pagination! } }
+  return { composite: false, queries: planned, search: { highlight: input.highlight === true, groupByModel: input.groupBy === 'model', pagination: planned[0]!.pagination! } }
 }
 
 
@@ -637,7 +639,8 @@ function parseWhere(schema: CompiledSchema, model: CompiledModel, value: unknown
         if (!isRecord(condition) || !isPlainRecord(condition)) invalid('Relationship filters must select public target fields.', key, fieldPath)
         const target = targetModel(schema, field, key, fieldPath)
         const directOperators = new Set(['equals', 'notEquals', 'in', 'exists'])
-        const isDirect = Object.entries(condition).length > 0 && Object.entries(condition).every(([operator, operand]) => {
+        const isDirect = Object.entries(condition).length > 0 && Object.entries(condition).every(([raw, operand]) => {
+          const operator = raw === 'eq' ? 'equals' : raw
           if (!directOperators.has(operator) || !field.content?.filter?.includes(operator as ContentFilterOperator)) return false
           if (operator === 'exists') return typeof operand === 'boolean'
           if (operator === 'in') return Array.isArray(operand) && operand.length > 0 && operand.length <= 100 && operand.every(id => id === null || typeof id === 'string')
@@ -676,7 +679,8 @@ function parseOperators(condition: unknown, allowed: readonly string[], path: st
   if (!isRecord(condition) || !isPlainRecord(condition)) invalid('Field conditions must be operator objects.', key, path)
   const entries = Object.entries(condition)
   if (!entries.length) invalid('Field conditions cannot be empty.', key, path)
-  return entries.map(([operator, value]) => {
+  return entries.map(([raw, value]) => {
+    const operator = raw === 'eq' ? 'equals' : raw
     if (forbiddenKeys.has(operator) || !filterOperators.has(operator as ContentFilterOperator) || !allowed.includes(operator)) {
       throw new ContentError(400, 'INVALID_FILTER', 'Filter operator is unavailable.', { path: `${path}.${operator}`, queryKey: key })
     }

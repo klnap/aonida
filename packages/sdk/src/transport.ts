@@ -168,6 +168,13 @@ function validTotal(total: unknown, required: boolean, mode: 'cursor'): boolean 
   return record(total) && natural(total.items) && Object.keys(total).every(key => key === 'items')
 }
 
+function validHighlights(value: unknown, data: unknown): boolean {
+  return record(data) && record(value) && Object.keys(value).length <= 3 && Object.entries(value).every(([name, segments]) =>
+    Object.hasOwn(data, name) && typeof data[name] === 'string' && Array.isArray(segments) && segments.length <= 3 &&
+    segments.every(segment => record(segment) && typeof segment.text === 'string' && typeof segment.matched === 'boolean') &&
+    segments.some(segment => segment.matched) && data[name].includes(segments.map(segment => segment.text).join('')))
+}
+
 function validSearch(query: Record<string, unknown>, value: unknown): boolean {
   const selected = query.model
   if (query.groupBy === 'model') {
@@ -180,6 +187,11 @@ function validSearch(query: Record<string, unknown>, value: unknown): boolean {
       const docs = results[name]
       const pagination = paginations[name]
       if (!Array.isArray(docs) || !record(request)) return false
+      if (query.highlight === true) {
+        if (!record(value.meta) || !record(value.meta.highlights)) return false
+        const entries = value.meta.highlights[name]
+        if (!Array.isArray(entries) || entries.length !== docs.length || !entries.every((entry, i) => validHighlights(entry, docs[i]))) return false
+      }
       const select = request.select
       const doc = (item: unknown) => record(item) && (record(select) ? Object.keys(select).every(key => Object.hasOwn(item, key)) : typeof item.id === 'string')
       const inherited = request.pagination ?? query.pagination
@@ -189,6 +201,7 @@ function validSearch(query: Record<string, unknown>, value: unknown): boolean {
   const names = Array.isArray(selected) ? selected : typeof selected === 'string' ? [selected] : record(selected) ? Object.keys(selected) : undefined
   const doc = (item: unknown) => {
     if (!record(item) || typeof item.model !== 'string' || (names && !names.includes(item.model)) || !record(item.data)) return false
+    if (query.highlight === true && (!record(item.meta) || !validHighlights(item.meta.highlights, item.data))) return false
     const model = record(selected) ? selected[item.model] : undefined
     const select = record(model) ? model.select : query.select
     return record(select) ? Object.keys(select).every(key => Object.hasOwn(item.data as object, key)) : typeof item.data.id === 'string'

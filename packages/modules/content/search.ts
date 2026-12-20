@@ -156,6 +156,7 @@ export interface SearchGrant {
   readonly ids: 'all' | readonly string[]
 }
 export interface ApplicationSearchInput<Name extends string = string> {
+  readonly highlight?: boolean
   readonly query: string
   readonly model?: Name | readonly Name[]
   readonly stage?: 'draft' | 'published'
@@ -165,6 +166,7 @@ export interface ApplicationSearchInput<Name extends string = string> {
 }
 export type ApplicationSearchResult<Name extends string = string, P = PaginationInput> = Paginated<{
   readonly model: Name
+  readonly meta?: { readonly highlights: import('@aonida/sdk/contracts').SearchHighlights }
   readonly data: Omit<ContentSearchHit, 'tier' | 'relevance' | 'model'>
 }, P>
 
@@ -179,6 +181,7 @@ export interface GroupSearchInput extends Omit<ApplicationSearchInput, 'model'> 
   readonly model: Readonly<Record<string, GroupOptions>>
 }
 export interface GroupSearchResult {
+  readonly meta?: { readonly highlights: Readonly<Partial<Record<string, readonly import('@aonida/sdk/contracts').SearchHighlights[]>>> }
   readonly results: Readonly<Record<string, readonly import('./types.js').LocalDocument[]>>
   readonly pagination: Readonly<Record<string, import('./types.js').FindResult['pagination']>>
 }

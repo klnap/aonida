@@ -15,7 +15,7 @@ export type {
   CompositeInput, CompositeResult, ContentMedia, ContentSchemaDefinition, QueryInput, QueryResult, RichTextData, RichTextDataWithToc, RichTextMark, RichTextNode, Select, Where,
   PaginationIterationOptions, PaginationIterator, PageIterator, SearchInput, SearchResponse, SearchResultItem,
 } from './types.js'
-export type { TableOfContentsItem } from './contracts.js'
+export type { TableOfContentsItem, SearchHighlights } from './contracts.js'
 export type { ContentRedirectResult } from './contracts.js'
 export type { ContentRedirectRequest } from './contracts.js'
 

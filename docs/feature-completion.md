@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Stage 15.6.5.A · Search refinement
+
+[Search examples and limits](aonida/search.md) cover opt-in structured highlights, projected product and article hits, and independent group continuation. The palette groups the current window by model. Public search reuses authorized matches for counts and global ranking and joins projected documents using their native ID collation. PostgreSQL regressions cover restricted keys, filtered exact IDs, publication, accent folding, typos, Tiptap extraction and cursor boundaries. Chromium verified two model groups for `lodz`, keyboard navigation, stale responses, permissions and three requests for first, next and previous windows.
+
+On 100,000 local documents, hydration switched from a sequential scan to primary-key lookups. For a selective query, medians of three warm runs fell from 19.0 to 11.3 ms for 20 hits, 22.2 to 13.3 ms with highlights and 36.5 to 20.4 ms with exact totals. Statement counts stayed at 8, 8 and 9 respectively. Broad queries, sustained load and historical F8 obligations remain open.
+
 ## Stage 15.6.5 · Unified pagination
 
 [Pagination use cases, examples and migration](aonida/pagination.md)
