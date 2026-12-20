@@ -33,7 +33,7 @@ function transfers(run, read = (object) => object, put = (adapter, input) => ada
       const execute = () => services.jobs.processBatch({ limit: 1 })
       const artifacts = () =>
         sql`SELECT storage_key, purpose FROM aonida_transfer.cms_transfer_artifact`
-      const all = async () => (await services.api.find({ model, locale })).docs
+      const all = async () => (await services.api.find({ model, locale })).results
       await run({
         client,
         sql,

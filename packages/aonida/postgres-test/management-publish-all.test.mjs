@@ -105,7 +105,7 @@ test(
       const history = await api.findRevisions({ model, id })
       for (const [locale, title] of [['en', 'News'], ['pl', 'Wieści']]) {
         for (const version of [saved.version, result.version]) {
-          const rows = history.docs.filter(item => item.locale === locale && item.version === version)
+          const rows = history.results.filter(item => item.locale === locale && item.version === version)
           expect(rows).toHaveLength(1)
           expect(await api.findRevision({ model, id, revisionId: rows[0].id }))
             .toMatchObject({ snapshot: { code: 'next', title } })
@@ -211,12 +211,12 @@ test('publishing a conflicting shared draft uses its original base and rolls bac
     const query = { operation: 'find', model, locale: 'en', select: { code: true } }
     const draftGrant = { expiresAt: Date.now() + 60000,
       resources: [{ model, ids: [id], locales: ['en'], fields: ['code'] }] }
-    expect(await content.query(query)).toMatchObject({ items: [{ code: 'polish' }] })
+    expect(await content.query(query)).toMatchObject({ results: [{ code: 'polish' }] })
     await expect(content.query({ ...query, draft: true })).rejects.toMatchObject({ code: 'DRAFT_UNAUTHORIZED' })
     expect(await content.query({ ...query, draft: true }, { draftGrant }))
-      .toMatchObject({ items: [{ code: 'english' }] })
+      .toMatchObject({ results: [{ code: 'english' }] })
     const pending = { model, locale: 'en', stage: 'draft', where: { code: { eq: 'english' } } }
-    expect(await api.find(pending)).toMatchObject({ totalDocs: 1, docs: [{ id, code: 'english' }] })
+    expect(await api.find({ ...pending, pagination: { total: true } })).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ id, code: 'english' }] })
     expect(await api.count({ ...pending, locale: 'pl' })).toBe(0)
     expect(await api.count({ ...pending, stage: 'published' })).toBe(0)
     const saved = await api.update({ ...key, locale: 'en', expectedVersion: published.version,
@@ -228,9 +228,9 @@ test('publishing a conflicting shared draft uses its original base and rolls bac
       const expected = { version: saved.version, hasSharedChanges }
       expect(await read(locale, 'draft')).toMatchObject(expected)
       expect((await api.getLifecycleMetadata({ model, ids: [id], locale }))[0]).toMatchObject(expected)
-      expect((await api.find({ model, locale, stage: 'draft' })).docs.find(item => item.id === id)).toMatchObject(expected)
+      expect((await api.find({ model, locale, stage: 'draft' })).results.find(item => item.id === id)).toMatchObject(expected)
     }
-    const autosave = (await api.findRevisions({ ...key, locale: 'en' })).docs.find(r => r.version === saved.version)
+    const autosave = (await api.findRevisions({ ...key, locale: 'en' })).results.find(r => r.version === saved.version)
     const discarded = await api.discardDraft({ ...key, locale: 'en', expectedVersion: saved.version })
     expect(discarded).toMatchObject({ code: 'english', title: 'News' })
     const restored = await api.restoreRevision({ ...key, locale: 'en', expectedVersion: discarded.version, revisionId: autosave.id })

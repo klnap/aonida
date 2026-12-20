@@ -23,6 +23,7 @@ import type { MediaObjectRecord } from './persistence.js'
 import type { RunLocalTransaction } from '../content/local-api.js'
 import type { LocalAPI, LocalDocument } from '../content/types.js'
 import { compileWhere } from '../content/query.js'
+import { normalizePagination } from '../content/pagination.js'
 import { resolveRecordAccessRule, recordAccessContext } from "../auth/record-access.js"
 import type { StorageAdapter, StorageObjectMetadata } from "aonida/storage"
 import { SANITY_UPLOAD_PROTOCOL_VERSION, signSanityUploadTicket, verifyFinalizableSanityUploadContext, verifySanityUploadTicket } from './protocol/sanity-upload.js'
@@ -330,8 +331,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
         recordWhereByModel.push({ model: id, ...(where ? { where } : {}) })
         return true
       })
-      const page = mediaInteger(input.page ?? 1, 1, 10000)
-      const limit = mediaInteger(input.limit ?? 24, 1, 100)
+      const plan = normalizePagination(input.pagination, contentOptions?.pagination, 100)
       if (input.kinds?.some(kind => !mediaKinds.includes(kind)) ||
         (input.sort !== undefined && !mediaSorts.includes(input.sort)) ||
         (input.search !== undefined && (typeof input.search !== 'string' || input.search.length > 200 || input.search.includes('\0')))) {
@@ -347,9 +347,11 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const maxBytes = input.maxBytes === undefined ? undefined : mediaInteger(input.maxBytes, 0, Number.MAX_SAFE_INTEGER)
       if (from && to && from >= to) throw new OperationError('INVALID_OPERATION', 'Invalid media date range.', { errorReason: 'mediaDateRangeInvalid' })
       if (minBytes !== undefined && maxBytes !== undefined && minBytes > maxBytes) throw new OperationError('INVALID_OPERATION', 'Invalid media size range.', { errorReason: 'mediaSizeRangeInvalid' })
-      if (!modelsToQuery.length) return { docs: [], total: 0, page, limit }
+      if (!modelsToQuery.length) return queryMedia().listCatalog({ ...input, models: [], searchFields: new Map(), plan,
+        ...(contentOptions?.cursorSecret ? { cursorSecret: contentOptions.cursorSecret } : {}) })
       return queryMedia().listCatalog({
-        ...input, ...(filterExpression?.length ? { filterExpression } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), page, limit,
+        ...input, ...(filterExpression?.length ? { filterExpression } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), plan,
+        ...(contentOptions?.cursorSecret ? { cursorSecret: contentOptions.cursorSecret } : {}),
         models: modelsToQuery, recordWhereByModel,
         searchFields: new Map(modelsToQuery.map(id => [id, metadataFields(id, input.context)])),
       })

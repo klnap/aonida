@@ -372,7 +372,7 @@ test(
         })
         const result = await client.importContentTransfer(model, upload, { mode: 'create' })
         expect(result).toMatchObject({ created: 1, failed: 0 })
-        const copy = (await api.find({ model, locale: 'en' })).docs.find(
+        const copy = (await api.find({ model, locale: 'en' })).results.find(
           (item) => item.id !== key.id,
         )
         expect(copy.info.summary).toBeNull()

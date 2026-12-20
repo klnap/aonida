@@ -28,7 +28,7 @@ test(
       const created = await api.create({ model, data: { grid: original } })
       const key = { model, id: created.id }
       const revisions = async () =>
-        (await api.findRevisions({ ...key, scope: 'document' })).docs.map((r) => r.id)
+        (await api.findRevisions({ ...key, scope: 'document' })).results.map((r) => r.id)
       const initial = await revisions()
       expect(initial).toHaveLength(1)
       const publish = await api.publish({ ...key, expectedVersion: created.version })

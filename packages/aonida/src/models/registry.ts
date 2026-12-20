@@ -1,3 +1,4 @@
+import { paginationLimits } from '../../../modules/content/pagination.js'
 import { normalizeModule, validModuleName, moduleMetadata } from './module-definition.js'
 import { validDate, validDateTime } from './validation.js'
 import { Workflow, type AnyWorkflow } from '../../../modules/workflows/contracts.js'
@@ -837,6 +838,7 @@ export function validateConfig(config: AppDefinition): void {
   if (config.translation && (Object.hasOwn(config.translation, 'provider') || Object.hasOwn(config.translation, 'adapter'))) {
     fail('INVALID_CONFIG', 'Select the translation adapter through AppConfig.providers.translation.')
   }
+  paginationLimits(config.pagination)
   if (config.contentAPI !== undefined) {
     const options = config.contentAPI
     checkKeys(options, 'contentAPI', {

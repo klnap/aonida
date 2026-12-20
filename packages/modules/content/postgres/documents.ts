@@ -1,3 +1,4 @@
+import { databaseWindow } from 'aonida/database/postgres/pagination'
 import { postgresAdministrativeMatches } from './search.js'
 import { tagPredicate } from './tags.js'
 import { fieldLeases } from './leases.js'
@@ -19,6 +20,11 @@ import type {
   ContentReferenceIndexRecord, LocalizationDatabaseOperations, OperationRecordQuery, StoredDocument,
   StoredDocumentResult, StoredLocalizedDocument, StoredOperationRecord, StoredTrashEntry,
 } from "aonida/database"
+
+const historyOrder = [{ expression: sql`created_at`, direction: 'desc' }, { expression: sql`id`, direction: 'desc' }] as const
+function historyWindow(input: { window?: import('aonida/database/postgres/pagination').WindowRequest; limit: number; offset: number }) {
+  return input.window ?? { plan: { mode: 'page' as const, limit: input.limit, page: 1 + input.offset / input.limit, offset: input.offset, total: true }, secret: undefined, binding: undefined }
+}
 
 type RunAtomic = <T>(callback: (executor: Executor) => Promise<T>) => Promise<T>
 type ModelMap = ReadonlyMap<string, PostgresModelSchema>
@@ -217,14 +223,16 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           conditions.push(sql`(${sql.join(matches, sql` OR `)})`)
         }
         const where = sql.join(conditions, sql` AND `)
-        const rows = rowsOf(await executor.execute(sql`SELECT model, document_id, trashed_at, actor_id FROM aonida_content.content_trash
-          WHERE ${where} ORDER BY trashed_at DESC, model, document_id LIMIT ${input.limit} OFFSET ${input.offset}`))
-        const count = firstRow(await executor.execute(sql`SELECT count(*)::int AS total FROM aonida_content.content_trash WHERE ${where}`))
+        const { rows, pagination } = await databaseWindow(executor, {
+          ...historyWindow(input), select: sql`model, document_id, trashed_at, actor_id`,
+          from: sql`FROM aonida_content.content_trash WHERE ${where}`,
+          order: [{ expression: sql`trashed_at`, direction: 'desc' }, { expression: sql`model`, direction: 'asc' }, { expression: sql`document_id`, direction: 'asc' }],
+        })
         const entries: StoredTrashEntry[] = rows.map(row => ({
           model: String(row.model), id: String(row.document_id), trashedAt: timestampValue(row.trashed_at),
           ...(typeof row.actor_id === 'string' ? { actorId: row.actor_id } : {}),
         }))
-        return { entries, total: Number(count?.total ?? 0) }
+        return { entries, pagination, total: pagination && pagination.total ? pagination.total.items : entries.length }
       },
       async markTrash(input) {
         await executor.execute(sql`INSERT INTO aonida_content.content_trash (model, document_id, trashed_at, actor_id)
@@ -682,10 +690,13 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         if (input.locale !== undefined) predicates.push(sql`locale = ${input.locale}`)
         if (input.operationId !== undefined) predicates.push(sql`${sql.identifier('operation_id')} = ${input.operationId}`)
         const where = sql.join(predicates, sql` AND `)
-        const count = firstRow(await executor.execute(sql`SELECT count(*)::int AS total FROM ${sql.identifier(model.revisionTable)} WHERE ${where}`))
-        const selection = input.includeSnapshot ? sql`*` : sql`id, document_id, locale, operation, operation_id, version, created_at`
-        const result = await executor.execute(sql`SELECT ${selection} FROM ${sql.identifier(model.revisionTable)} WHERE ${where} ORDER BY ${sql.identifier('created_at')} DESC, ${sql.identifier('id')} DESC LIMIT ${input.limit} OFFSET ${input.offset}`)
-        return { docs: rowsOf(result).map(row => input.includeSnapshot ? revisionRow({ ...row, model: input.model }) : revisionMetadata({ ...row, model: input.model })), totalDocs: Number(count?.total ?? 0) }
+        const { rows, pagination } = await databaseWindow(executor, {
+          ...historyWindow(input), order: historyOrder,
+          select: input.includeSnapshot ? sql`*` : sql`id, document_id, locale, operation, operation_id, version, created_at`,
+          from: sql`FROM ${sql.identifier(model.revisionTable)} WHERE ${where}`,
+        })
+        return { docs: rows.map(row => input.includeSnapshot ? revisionRow({ ...row, model: input.model }) : revisionMetadata({ ...row, model: input.model })),
+          pagination, totalDocs: pagination && pagination.total ? pagination.total.items : rows.length }
       })
     },
     async getRevision(input) {
@@ -754,9 +765,11 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           `))
           return { docs: latest.map(operationRow), totalDocs: latest.length }
         }
-        const count = firstRow(await executor.execute(sql`SELECT count(*)::int AS total FROM ${sql.identifier('aonida_content', 'operation_logs')} WHERE ${where}`))
-        const rows = await executor.execute(sql`SELECT * FROM ${sql.identifier('aonida_content', 'operation_logs')} WHERE ${where} ORDER BY ${sql.identifier('created_at')} DESC, ${sql.identifier('id')} DESC LIMIT ${input.limit} OFFSET ${input.offset}`)
-        return { docs: rowsOf(rows).map(operationRow), totalDocs: Number(count?.total ?? 0) }
+        const { rows, pagination } = await databaseWindow(executor, {
+          ...historyWindow(input), order: historyOrder, select: sql`*`,
+          from: sql`FROM ${sql.identifier('aonida_content', 'operation_logs')} WHERE ${where}`,
+        })
+        return { docs: rows.map(operationRow), pagination, totalDocs: pagination && pagination.total ? pagination.total.items : rows.length }
       })
     },
     async getOperationRecord(input) {
@@ -1007,7 +1020,7 @@ async function readDocumentWithLocale(executor: Executor, model: PostgresModelSc
   return storedResult(executor, model.model.id, model, asRow(row.parent_row), asRow(row.locale_row))
 }
 
-async function findDocuments(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, locales: readonly string[], input: Parameters<DatabaseOperations['findDocuments']>[0]): Promise<{ records: readonly StoredDocumentResult[]; totalDocs: number }> {
+async function findDocuments(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, locales: readonly string[], input: Parameters<DatabaseOperations['findDocuments']>[0]): ReturnType<DatabaseOperations['findDocuments']> {
   const source = getModel(models, input.model)
   const model = source
   const localized = model.localized !== undefined
@@ -1032,12 +1045,29 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   }
   if (input.publication) predicates.push(statuses('$publication', input.publication))
   const whereClause = predicates.length ? sql` WHERE ${sql.join(predicates, sql` AND `)}` : sql``
+  const readWindow = async (prefix: SQL, matching: SQL, count: SQL) => {
+    const { rows, pagination } = await databaseWindow(executor, {
+      ...input.window!, prefix, count, from: matching,
+      select: sql`${rowJson(model.document, 'p')} AS parent_row, ${localized ? rowJson(model.localized!, 'l') : sql`NULL`} AS locale_row`,
+      order: input.search?.relevance ? [{ expression: sql`matched.score`, direction: 'desc' }, { expression: sql`p.id`, direction: 'asc', nullable: false }]
+        : input.sort.map(sort => ({ ...sort, nullable: sort.path.length !== 1 || sort.path[0] !== 'id', expression: sortColumn(model, sort) })),
+    })
+    const parents = rows.map(row => asRow(row.parent_row))
+    const translations = rows.flatMap(row => row.locale_row == null ? [] : [asRow(row.locale_row)])
+    const relations = await loadRelationValues(executor, model, parents, translations)
+    const records = await Promise.all(rows.map(row => storedResult(executor, input.model, model, asRow(row.parent_row),
+      row.locale_row == null ? undefined : asRow(row.locale_row), relations)))
+    return { records, pagination, totalDocs: pagination && pagination.total ? pagination.total.items : records.length }
+  }
   if (input.search) {
     const matches = await postgresAdministrativeMatches(executor, models, {
       model: input.model, stage: input.stage ?? 'draft', query: input.search.query, fields: input.search.fields,
       ...(locale ? { locale } : {}), ...(input.allLocales ? { allLocales: true, locales } : {}),
       candidates: sql`eligible_documents`, matchIdentity: true,
     })
+    if (input.window) return readWindow(
+      sql`WITH eligible_documents AS NOT MATERIALIZED (SELECT p.id AS logical_id ${from}${whereClause}), matched AS MATERIALIZED (${matches})`,
+      sql`${from} JOIN matched ON matched.document_id COLLATE "default" = p.id WHERE true`, sql`SELECT count(*) AS total_docs FROM matched`)
     const order = input.search.relevance ? [sql`matched.score DESC`, sql`p.id ASC`] : input.sort.map(sort =>
       sql`${sortColumn(model, sort)} ${sql.raw(sort.direction === 'desc' ? 'DESC' : 'ASC')}`)
     const selected = input.limit ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row,
@@ -1085,6 +1115,7 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
       ? sql`SELECT count(*)::int AS total_docs FROM ${sql.identifier(model.document.name)} p${whereClause}`
       : sql`SELECT count(*)::int AS total_docs FROM ${sql.identifier(model.localized!.name)} l WHERE l.locale = ${locale} AND ${activeContent(input.model, sql`l.parent_id`)}`
     : sql`SELECT count(*)::int AS total_docs${narrow}${whereClause}`
+  if (input.window) return readWindow(sql``, sql`${from}${whereClause}`, countQuery)
   const count = async () => Number(firstRow(await executor.execute(countQuery))?.total_docs ?? 0)
   if (input.limit === 0) return { records: [], totalDocs: await count() }
   // An incomplete first page already contains every match. Keep exact counts

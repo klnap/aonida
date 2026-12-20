@@ -14,15 +14,15 @@ test('article and product imports replay in a new App and refuse incompatible hi
     const input = [{ sku: 'a', title: ' Hat ', publish: true }, { sku: 'b', title: 'Bag', publish: false }]
     const published = await replay(context, 'products', products, input)
     expect(published).toHaveLength(1)
-    expect(await host.app.api.find({ model: 'product', stage: 'published' }, { actor }))
-      .toMatchObject({ totalDocs: 1, docs: [{ id: published[0], title: 'HAT' }] })
+    expect(await host.app.api.find({ pagination: { total: true }, model: 'product', stage: 'published' }, { actor }))
+      .toMatchObject({ pagination: { total: { items: 1 } }, results: [{ id: published[0], title: 'HAT' }] })
     const fresh = await open(config)
     try {
       const resumed = { host: fresh, actor: await login(fresh, email, password), sql }
       expect(await replay(resumed, 'article', articles, ' News ')).toEqual(article)
       expect(await replay(resumed, 'products', products, input)).toEqual(published)
-      expect((await fresh.app.api.find({ model: 'article' }, { actor: resumed.actor })).totalDocs).toBe(1)
-      expect((await fresh.app.api.find({ model: 'product' }, { actor: resumed.actor })).totalDocs).toBe(2)
+      expect((await fresh.app.api.find({ pagination: { total: true }, model: 'article' }, { actor: resumed.actor })).pagination.total.items).toBe(1)
+      expect((await fresh.app.api.find({ pagination: { total: true }, model: 'product' }, { actor: resumed.actor })).pagination.total.items).toBe(2)
     } finally { await fresh.close() }
     await expect(replay(context, 'article', articles, 'different')).rejects.toThrow('conflicting start')
     await expect(replay(context, 'article', { ...articles, version: 2 }, ' News ')).rejects.toThrow('version')
@@ -91,8 +91,8 @@ test('nested and parallel work joins before reverse compensation, resuming after
     expect((await orderKeys()).slice(2)).toEqual(['undo:["order","provision","tenant"]', 'undo:["order","stock"]'])
     await compensate(context, 'order', release)
     expect(await orderKeys()).toHaveLength(4)
-    const rows = await host.app.api.find({ model: 'reservation' }, { actor })
-    expect(rows.docs.filter(row => row.title === 'released')).toHaveLength(4)
+    const rows = await host.app.api.find({ pagination: { total: true }, model: 'reservation' }, { actor })
+    expect(rows.results.filter(row => row.title === 'released')).toHaveLength(4)
     // Another writer already changed the business object. A stale release must not overwrite it.
     await checkpoint(host, actor, 'other-writer', release, success.tenant)
     await expect(compensate(context, 'saas', release)).rejects.toThrow()

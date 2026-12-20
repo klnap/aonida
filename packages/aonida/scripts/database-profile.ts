@@ -272,7 +272,7 @@ await withDatabase(async (url, sql) => {
       }
       const published = await version()
       await app.api.publish({ ...key, expectedVersion: published, includeShared: true })
-      const revisionId = (await app.api.findRevisions(key)).docs[0]!.id
+      const revisionId = (await app.api.findRevisions(key)).results[0]!.id
       await observe('restore-discard', 10, async i => {
         await app.api.update({ ...key, expectedVersion: await version(), data: { title: 'Temp ' + i } })
         await app.api.discardDraft({ ...key, expectedVersion: await version() })
@@ -288,7 +288,7 @@ await withDatabase(async (url, sql) => {
         await times('record-policy-point', 50, () => restricted.api.findById(key))
         const hidden = await app.api.create({ model, locale, data: { title: 'Denied', slug: 'private' } })
         assert.equal(await restricted.api.findById({ ...key, id: hidden.id }), null)
-        assert.equal((await restricted.api.find({ model, locale })).totalDocs, 1)
+        assert.equal((await restricted.api.find({ model, locale })).results.length, 1)
       } finally { await restricted.close() }
       const owner = crypto.randomUUID()
       await sql`INSERT INTO auth."user" (id,name,email,"emailVerified") VALUES (${owner},'Publisher',${owner + '@example.test'},false)`
@@ -381,11 +381,11 @@ await withDatabase(async (url, sql) => {
       await sql`ANALYZE`
       for (const stage of ['draft', 'published'] as const) {
         const read = async (i: number) => app.api.findById({ ...keys[i % size]!.target, stage })
-        const list = () => app.api.find({ model, locale, stage, limit: 25, page: 1 })
+        const list = () => app.api.find({ model, locale, stage, pagination: { limit: 25, total: true } })
         const first = await read(0)
         assert.equal(first?.title, stage === 'draft' ? 'Changed 0' : 'Title 0')
         assert.deepEqual(first?.credits, people)
-        assert.equal((await list()).docs.length, Math.min(25, size + 1))
+        assert.equal((await list()).results.length, Math.min(25, size + 1))
         await observe(stage + '-read', 50, read)
         await observe(stage + '-list', 20, list)
       }
@@ -542,7 +542,7 @@ await withDatabase(async (url, sql) => {
         let index = 0
         const client = () => peer && index++ % 2 === 0 ? peer : app
         const base = { model, locale, select: { title: true, slug: true } }
-        const list = { ...base, pagination: { mode: 'page' as const, limit: 25, page: 1, includeTotal: true } }
+        const list = { ...base, pagination: { mode: 'page' as const, limit: 25, page: 1, total: true } }
         const point = { ...base, operation: 'findById' as const, id: post.id }
         const cases = {
           point, list, count: { model, locale, operation: 'count' as const },
@@ -604,19 +604,19 @@ await withDatabase(async (url, sql) => {
         emit('page-index', await sql`SELECT pg_relation_size('ix_profile_posts_page_order') bytes`)
         for (const { name, stage = 'draft', page = 1, sort, where } of requests) {
           const label = 'existing-' + name
-          const read = () => app.api.find({ model, locale, stage, page, limit: 25,
+          const read = () => app.api.find({ model, locale, stage, pagination: { page, limit: 25, total: true },
             ...(sort && { sort }), ...(where && { where }) })
           const result = await read()
-          const ids = result.docs.map(doc => doc.id)
+          const ids = result.results.map(doc => doc.id)
           assert.equal(new Set(ids).size, ids.length)
           const start = process.cpuUsage()
           await observe(label, setting('SAMPLES', 20, 200), async () => {
             const next = await read()
-            assert.deepEqual(next.docs.map(doc => doc.id), ids)
-            assert.equal(next.totalDocs, result.totalDocs)
+            assert.deepEqual(next.results.map(doc => doc.id), ids)
+            assert.equal(next.pagination && next.pagination.total?.items, result.pagination && result.pagination.total?.items)
           })
           emit(label + '-process', { cpu: process.cpuUsage(start), rss: process.memoryUsage().rss,
-            total: result.totalDocs, bytes: Buffer.byteLength(JSON.stringify(result)) })
+            total: result.pagination && result.pagination.total?.items, bytes: Buffer.byteLength(JSON.stringify(result)) })
           await times(label + '-serialize', 50, async () => JSON.stringify(result))
           plans.length = 0
           const predicate = compileWhere(entry.model, where, stage)
@@ -659,9 +659,9 @@ await withDatabase(async (url, sql) => {
         await times(label, 30, () => sql.unsafe(statement, params))
       }
       for (const limit of [10, 25, 50, 100]) {
-        const list = () => app.api.find({ model, locale, stage: 'draft', limit, page: 1 })
+        const list = () => app.api.find({ model, locale, stage: 'draft', pagination: { limit, total: true } })
         const result = await list()
-        assert.equal(result.docs.length, Math.min(limit, upper + 1))
+        assert.equal(result.results.length, Math.min(limit, upper + 1))
         const before = await queries()
         await times('list-' + limit, 20, list)
         const after = await queries()
@@ -681,7 +681,7 @@ await withDatabase(async (url, sql) => {
       for (const stage of ['published', 'draft'] as const) {
         await observe(stage + '-point', 20, () => app.api.findById({ ...key, stage }))
         if (stage === 'published')
-          await observe('current-page', 10, () => app.api.find({ model, locale, stage, limit: 25 }))
+          await observe('current-page', 10, () => app.api.find({ model, locale, stage, pagination: { limit: 25, total: true } }))
       }
       // Exercise the real control, never mutate bulk fixtures without publication history.
       let expectedVersion = await version()

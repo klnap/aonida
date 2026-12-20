@@ -12,6 +12,7 @@ import { resolveDashboardI18n } from '../models/i18n.js'
 import { validateConfig, validateModuleContributions, resolveModules, registerBuiltinFields, BlockRegistry, FieldRegistry, ModelRegistry, ModuleRegistry } from "../models/registry.js"
 import { compileAccessUserFields, compileLogicalSchema } from "../models/schema.js"
 import type { ArrayField, BlocksField, AppDefinition, Field, GroupField, Model, Module, SelectField } from "../models/types.js"
+import { paginationLimits } from '../../../modules/content/pagination.js'
 import type { MediaAPI } from "../../../modules/media/api.js"
 import type { DatabaseAdapter } from '../database/types.js'
 import type { CompiledSchema } from "../models/schema.js"
@@ -190,6 +191,7 @@ export interface AppServices {
   readonly importExport?: ImportExportAPI
   /** Available when native Jobs, artifact persistence and explicitly private durable storage are configured. */
   readonly importExportBackground?: ImportExportBackgroundAPI
+  readonly readDocuments: import('../../../modules/content/local-api.js').RunLocalTransaction
   readonly api: LocalAPI
   readonly media: MediaAPI
   readonly redirects?: RedirectAPI
@@ -338,13 +340,14 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     ordering: asFunction(({ database, schema }) => createOrderingAPI(database, schema)).singleton(),
   })
   const cache = services.cradle.cache
-  const content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
+  const contentOptions = { ...config.contentAPI, pagination: paginationLimits(config.pagination) }
+  const content = createContentAPI(schema, database?.content, contentOptions, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
   const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects) : undefined
 
-  const { api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
+  const { api, withTransaction, readDocuments } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
-  }, fields, config.contentAPI, email, getApp ? moduleLifecycle.view : undefined)
-  const search = createContentSearch(schema, database?.search, database?.localization)
+  }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined)
+  const search = createContentSearch(schema, database?.search, database?.localization, contentOptions)
   const authorizedSearch: AppServices['authorizedSearch'] = async (input, options) => {
     const current = execution.current()
     const actor = current?.actor
@@ -372,11 +375,12 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       const fields = administrativeFields(model, schema.models, current.context)
       return [{ model: model.id, fields, ids: 'all' as const, matchIdentity: true }]
     })
-    return search({ query: input.query, stage, ...options, visibility: { grants },
-      ...(input.locale !== undefined ? { locale: input.locale } : {}), ...(input.limit !== undefined ? { limit: input.limit } : {}),
+    return search({ query: input.query, stage, ...options, visibility: { grants, ...(current.context.actor && { actor: current.context.actor }), ...(current.context.authorization && { authorization: current.context.authorization }) },
+      ...(input.locale !== undefined ? { locale: input.locale } : {}), ...(input.pagination !== undefined ? { pagination: input.pagination } : {}),
       ...(input.signal ? { signal: input.signal } : {}) })
   }
   const normalized: AppDefinition = {
+    pagination: contentOptions.pagination,
     models: config.models.map(copyModel),
     ...(config.dashboard ? { dashboard: structuredClone(config.dashboard) } : {}),
     ...(config.accessManagement ? { accessManagement: { userFields: structuredClone(config.accessManagement.userFields ?? []) } } : {}),
@@ -450,7 +454,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     const recipient = job.actorId.startsWith('user:') ? job.actorId : `user:${job.actorId}`
     await notificationAPI.send({ type: `job.${status}`, recipients: [recipient], data: {},
       idempotencyKey: `job:${job.id}:${job.attempts}:${status}` })
-  }, async () => { await workflowRuntime.maintain(); await importExportBackground?.api.cleanupExpired() }, getApp)
+  }, async () => { await workflowRuntime.maintain(); await importExportBackground?.api.cleanupExpired() }, getApp, contentOptions)
   let closing: Promise<void> | undefined
   const referenceModels = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
   const health = { database, referenceIndexes: async () => {
@@ -470,7 +474,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     api: asValue(api),
     accessManagement: asValue(accessManagement),
     jobs: asFunction(buildJobs).singleton(),
-    mediaRuntime: asFunction(() => createMediaAPI(schema, api, storage, withTransaction, database, config.contentAPI, config.media?.serverProcessor, config.providers?.upload)).singleton(),
+    mediaRuntime: asFunction(() => createMediaAPI(schema, api, storage, withTransaction, database, contentOptions, config.media?.serverProcessor, config.providers?.upload)).singleton(),
     hierarchy: asFunction(({ database, api, schema }) => createHierarchyAPI(database, api, schema.models)).singleton(),
     tags: asFunction(({ api, schema, accessManagement }) => createTags(api, schema.models, accessManagement)).singleton(),
   }).cradle
@@ -489,7 +493,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     blocks,
     schema,
     richText,
-    api,
+    api, readDocuments,
     project,
     translation: createTranslationAPI({ provider: config.providers?.translation, config: config.translation, schema, project, api, richText, validateCustomField: (field, value, path) => fields.validateValue(field.type, value, { field, path }) }),
     jobs, workflowRuntime,

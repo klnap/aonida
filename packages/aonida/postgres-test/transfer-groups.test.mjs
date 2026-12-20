@@ -64,7 +64,7 @@ test(
           created: 1,
           failed: 0,
         })
-        const copy = (await api.find({ model, locale: 'pl' })).docs.find((doc) => doc.id !== id)
+        const copy = (await api.find({ pagination: { total: true }, model, locale: 'pl' })).results.find((doc) => doc.id !== id)
         expect(copy.info).toEqual({ code: 'F1', pages: 12, label: 'Poradnik', count: 12 })
         const xlsx = await download('xlsx', ['info.code', 'info.label'])
         const file = new File([xlsx.blob], xlsx.filename, { type: xlsx.blob.type })
@@ -120,7 +120,7 @@ test(
           await expect(client.importContentTransfer(model, file, options)).rejects.toMatchObject({
             status: 400,
           })
-          expect((await api.find({ model, locale: 'en' })).totalDocs).toBe(0)
+          expect((await api.find({ pagination: { total: true }, model, locale: 'en' })).pagination.total.items).toBe(0)
         }
       },
       [importExportModule],

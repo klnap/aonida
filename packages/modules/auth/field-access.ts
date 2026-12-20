@@ -215,7 +215,7 @@ export function isRoleQueryablePath(modelId: string, fields: readonly CompiledFi
 }
 
 export function isDocumentSortAllowed(model: CompiledModel, sort: string, grants: readonly string[]): boolean {
-  const path = sort.startsWith('-') ? sort.slice(1) : sort
+  const path = sort.replace(/^-/, '').replace(/:nulls-(first|last)$/, '')
   return ['id', 'createdAt', 'updatedAt'].includes(path) || isRoleQueryablePath(model.id, model.fields, path, grants)
 }
 

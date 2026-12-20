@@ -65,9 +65,9 @@ test(
         })
         const collection = '/api/admin/models/bulletins/documents'
         const list = await editor(collection)
-        expect(list.docs).toMatchObject([{ id: document.id, details: { title: 'Title' } }])
-        expect(list.docs[0]).not.toHaveProperty('code')
-        expect(list.docs[0].details).not.toHaveProperty('notes')
+        expect(list.results).toMatchObject([{ id: document.id, details: { title: 'Title' } }])
+        expect(list.results[0]).not.toHaveProperty('code')
+        expect(list.results[0].details).not.toHaveProperty('notes')
         const expression =
           'filterExpression=' +
           encodeURIComponent(
@@ -75,11 +75,11 @@ test(
           )
         // An unqualified query now covers every granted path, even when the title is hidden.
         for (const term of ['Private', 'Hidden']) {
-          expect(await editor(collection + '?q=' + term)).toMatchObject({ docs: [], totalDocs: 0 })
+          expect(await editor(collection + '?pagination={"total":true}&q=' + term)).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
         }
-        expect(await editor(collection + '?q=Title')).toMatchObject({
-          docs: [{ id: document.id }],
-          totalDocs: 1,
+        expect(await editor(collection + '?pagination={"total":true}&q=Title')).toMatchObject({
+          results: [{ id: document.id }],
+          pagination: { total: { items: 1 } },
         })
         for (const query of ['sort=code', 'filter.code=Private', expression]) {
           await editor(collection + '?' + query, 'GET', undefined, 403)
@@ -117,18 +117,22 @@ test(
           [expression, [document.id]],
           ['filter.code=Altern&' + expression, []],
         ]) {
-          const result = await editor(collection + '?' + query)
+          const params = new URLSearchParams(query)
+          params.set('pagination', JSON.stringify({ page: Number(params.get('page') ?? 1), limit: Number(params.get('limit') ?? 20), total: true }))
+          params.delete('page')
+          params.delete('limit')
+          const result = await editor(collection + '?' + params)
           expect(
-            result.docs.map((item) => item.id),
+            result.results.map((item) => item.id),
             query,
           ).toEqual(ids)
-          expect(result.totalDocs).toBe(query.startsWith('sort') ? 2 : ids.length)
+          expect(result.pagination.total.items).toBe(query.startsWith('sort') ? 2 : ids.length)
           expect(JSON.stringify(result)).not.toContain('Hidden notes')
           expect(result.translations).toEqual({})
         }
         for (const view of ['selection', 'relationship']) {
           const projected = await editor(collection + '?view=' + view + '&sort=code')
-          expect(projected.docs.map((row) => Object.keys(row).sort())).toEqual([
+          expect(projected.results.map((row) => Object.keys(row).sort())).toEqual([
             ['createdAt', 'id', 'updatedAt'],
             ['createdAt', 'id', 'updatedAt'],
           ])
@@ -304,7 +308,7 @@ test(
         expect(result.translations).toEqual({})
         expect(result).not.toHaveProperty('lifecycle')
         expect(JSON.stringify(result)).not.toMatch(/hidden-|private-/)
-        return result.docs
+        return result.results
       }
       await editor(path + '?locale=en&stage=published', 'GET', undefined, 403)
       expect(await list('locale=en&publication=published')).toMatchObject([{ id, name: 'First' }])

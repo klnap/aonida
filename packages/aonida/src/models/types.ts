@@ -771,7 +771,8 @@ export interface AppDefinition {
     readonly translationDrift?: { readonly sourceLocale: string }
   }
   readonly database?: import("../database/types.js").DatabaseAdapterConfig
-  readonly contentAPI?: ContentAPIOptions
+  readonly pagination?: import("@aonida/sdk/contracts").PaginationConfig
+  readonly contentAPI?: Omit<ContentAPIOptions, 'pagination'>
   /** Translation policy and limits. Select the adapter through providers.translation. */
   readonly translation?: import("../../../modules/localization/translation.js").TranslationConfig
   /** Structured operational log. The application never logs secrets, documents or connection strings. */

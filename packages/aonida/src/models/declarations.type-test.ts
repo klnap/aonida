@@ -154,9 +154,9 @@ async function documents() {
   // @ts-expect-error internal ranking scores are not an application contract
   matches.results[0]?.relevance
   const found = await app.api.find({ model: 'product', search: 'blue', where: { price: { gte: 0 } }, select: { title: true }, sort: ['-price'] })
-  const title: string | null | undefined = found.docs[0]?.title
+  const title: string | null | undefined = found.results[0]?.title
   // @ts-expect-error omitted from selection
-  found.docs[0]?.price
+  found.results[0]?.price
   const created = await app.api.create({ model: 'product', data: { title: 'Blue', details: { weight: '1.20' } } })
   await app.api.create({ model: 'product', data: { body: [{ type: 'hero', heading: 'Title' }] } })
   // @ts-expect-error block fields retain their inferred types
@@ -213,11 +213,11 @@ async function registeredExtensions() {
 
 async function consumerResultContracts(app: Awaited<ReturnType<typeof createApp<typeof config>>>) {
   const result = await app.api.find({ model: 'article', select: { title: true } })
-  const title: string | null | undefined = result.docs[0]?.title
+  const title: string | null | undefined = result.results[0]?.title
   // @ts-expect-error a collection can be empty, and a field may be absent from an existing document
-  const requiredTitle: string = result.docs[0]?.title
+  const requiredTitle: string = result.results[0]?.title
   // @ts-expect-error selection does not return the unselected rank field
-  result.docs[0]?.rank
+  result.results[0]?.rank
   void [title, requiredTitle]
 }
 

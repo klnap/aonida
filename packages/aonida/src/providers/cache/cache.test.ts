@@ -116,7 +116,7 @@ test('canonical plans reuse defaults but separate projections, pages, grants and
     createContentQueryPlan(schema, { model: 'notes', ...input }), anonymous, db, Date.now() + 1000, () => {}, load)
   try {
     expect(await read({})).toBe(1)
-    expect(await read({ pagination: { mode: 'page', limit: 20, page: 1, includeTotal: false } })).toBe(1)
+    expect(await read({ pagination: { mode: 'page', limit: 20, page: 1, total: false } })).toBe(1)
     expect(await read({ pagination: { mode: 'page', page: 2, limit: 20 } })).toBe(2)
     expect(await read({ select: { title: true } })).toBe(3)
     expect(await read({}, false)).toBe(4)

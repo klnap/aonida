@@ -213,6 +213,10 @@
       "types": "./dist/packages/aonida/src/database/postgres/orm/sql.d.ts",
       "import": "./dist/packages/aonida/src/database/postgres/orm/sql.js"
     },
+    "./database/postgres/pagination": {
+      "types": "./dist/packages/aonida/src/database/postgres/pagination.d.ts",
+      "import": "./dist/packages/aonida/src/database/postgres/pagination.js"
+    },
     "./database/postgres/result": {
       "types": "./dist/packages/aonida/src/database/postgres/result.d.ts",
       "import": "./dist/packages/aonida/src/database/postgres/result.js"

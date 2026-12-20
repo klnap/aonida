@@ -65,8 +65,8 @@ async function visibleNotificationResources(options: {
     for (const [key, group] of groups) {
       const ids = [...group.ids]
       const found = await api.find({ model: group.model.id, stage: group.stage, ...(group.locale ? { locale: group.locale } : {}),
-        where: { id: { in: ids } }, limit: ids.length, context })
-      readable.set(key, new Set(found.docs.map(doc => doc.id)))
+        where: { id: { in: ids } }, pagination: { limit: ids.length }, context })
+      readable.set(key, new Set(found.results.map(doc => doc.id)))
     }
     const targets = await database.comments?.findTargets(candidates.flatMap(({ resource, key }) =>
       resource.kind === 'document.comment' && readable.get(key)?.has(resource.id!)

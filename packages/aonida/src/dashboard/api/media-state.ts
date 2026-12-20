@@ -59,7 +59,7 @@ export function mediaCatalogOptions(client: DashboardClient, state: MediaViewSta
     model: collection === undefined ? models : [collection],
     ...(state.filterExpression?.length ? { filterExpression: state.filterExpression } : {}),
     ...(kind ? { kinds: [kind] } : allowedKinds ? { kinds: allowedKinds } : {}),
-    page: state.page ?? 1, limit: mediaPageSize,
+    pagination: { mode: 'page' as const, page: state.page ?? 1, limit: mediaPageSize, total: true },
     ...(state.sort ? { sort: state.sort } : {}), ...(state.q ? { search: state.q } : {}),
     ...(from ? { from: new Date(from).toISOString() } : {}),
     ...(to ? { to: new Date(Date.parse(to) + 86_400_000).toISOString() } : {}),

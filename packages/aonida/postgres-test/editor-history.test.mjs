@@ -14,7 +14,7 @@ async function history(client) {
     data: { name: 'Reserve' },
   })
   const revisions = await client.getRevisions(model, id, locale)
-  const initial = revisions.docs.find((r) => r.version === version && r.locale === locale)
+  const initial = revisions.results.find((r) => r.version === version && r.locale === locale)
   return { id, edit, initial, point: 'revision:' + initial.id }
 }
 test(
@@ -81,14 +81,14 @@ test(
       expect(await read()).toEqual(named)
       expect(await save(null)).toEqual({ checkpoint: null })
       expect(await read()).toEqual({ checkpoint: null })
-      const activity = (input) => client.getActivity(model, id, { locale, ...input })
+      const activity = ({ limit, page, ...input }) => client.getActivity(model, id, { locale, ...input, pagination: { page, limit, total: true } })
       const first = await activity({ limit: 1 })
-      expect(first.totalDocs).toBeGreaterThanOrEqual(2)
+      expect(first.pagination.total.items).toBeGreaterThanOrEqual(2)
       const second = await activity({ page: 2, limit: 1 })
-      expect(second.docs[0].id).not.toBe(first.docs[0].id)
+      expect(second.results[0].id).not.toBe(first.results[0].id)
       const selected = await activity({ action: 'content.update', fieldIdentity: ['name'] })
-      expect(selected.docs.map((r) => r.action)).toEqual(['content.update'])
-      expect((await activity({ field: 'doesNotExist' })).totalDocs).toBe(0)
+      expect(selected.results.map((r) => r.action)).toEqual(['content.update'])
+      expect((await activity({ field: 'doesNotExist' })).pagination.total.items).toBe(0)
       const path = '/api/admin/models/categories/documents/' + id + '/activity?locale=en&'
       for (const query of [
         'shared=1',

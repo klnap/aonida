@@ -243,7 +243,7 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
   }
   let queueState: DiagnosticStatus = database.jobs ? 'unknown' : 'disabled'
   if (database.jobs && typeof database.jobs.list === 'function') {
-    try { await bounded(database.jobs.list({ limit: 1 })); queueState = 'healthy' }
+    try { await bounded(database.jobs.list({ pagination: { mode: 'page', page: 1, limit: 1, offset: 0, total: false } })); queueState = 'healthy' }
     catch { queueState = 'unavailable' }
   }
   let worker: AppDiagnostics['worker'] = { state: database.jobs ? 'unknown' : 'disabled' }

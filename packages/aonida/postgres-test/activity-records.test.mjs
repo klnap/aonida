@@ -7,7 +7,7 @@ const change = (key, value) => ({
   before: { kind: 'value', value },
   after: { kind: 'value', value },
 })
-const query = { resourceType: resource.type, resourceId: resource.id, action }
+const query = { pagination: { total: true }, resourceType: resource.type, resourceId: resource.id, action }
 test(
   'activity redaction protects hidden leaves, entire groups and aggregate before/after images on disk',
   () =>
@@ -36,10 +36,10 @@ test(
       const result = await api.recordActivity(input)
       expect(result.changedFields).toEqual(['privateKey', 'title'])
       const stored = await api.findActivity(query)
-      expect(stored.totalDocs).toBe(1)
-      expect(JSON.stringify(stored.docs)).not.toContain('hidden')
+      expect(stored.pagination.total.items).toBe(1)
+      expect(JSON.stringify(stored.results)).not.toContain('hidden')
       const redacted = { before: { kind: 'redacted' }, after: { kind: 'redacted' } }
-      expect(stored.docs[0].changes).toMatchObject([
+      expect(stored.results[0].changes).toMatchObject([
         redacted,
         redacted,
         redacted,
@@ -47,8 +47,8 @@ test(
         input.changes[4],
       ])
       expect(input.changes[0].before.value).toBe('hidden child')
-      expect((await api.findActivity({ ...query, changedField: 'private.key' })).totalDocs).toBe(0)
-      expect((await api.findActivity({ ...query, changedField: 'title' })).totalDocs).toBe(1)
+      expect((await api.findActivity({ ...query, changedField: 'private.key' })).pagination.total.items).toBe(0)
+      expect((await api.findActivity({ ...query, changedField: 'title' })).pagination.total.items).toBe(1)
     }),
   60000,
 )
@@ -96,11 +96,10 @@ test(
       ]) {
         await expect(api.findActivity(invalid)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       }
-      expect(await api.findActivity({ resourceType: 'import', limit: 1 })).toMatchObject({
-        totalDocs: 2,
-        totalPages: 2,
+      expect(await api.findActivity({ resourceType: 'import', pagination: { total: true, limit: 1 } })).toMatchObject({
+        pagination: { total: { items: 2, pages: 2 } },
       })
-      expect((await api.findActivity(query)).docs).toEqual([first])
+      expect((await api.findActivity(query)).results).toEqual([first])
     }),
   60000,
 )

@@ -1,3 +1,4 @@
+import { pageMetadata } from '../../content/pagination.js'
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { OperationError } from "aonida/errors"
 import { filterConditionSql } from 'aonida/database/postgres/filter-condition'
@@ -7,6 +8,8 @@ import type { SQL } from 'aonida/database/postgres/orm/sql'
 import { filterGroups, mediaFilterComparison } from 'aonida/database'
 import type { DatabaseMediaOperations, DatabasePredicate, DatabasePredicateCondition, MediaCatalogEntry, MediaReferenceEntry } from 'aonida/database'
 import type { PhysicalTable, PostgresModelSchema } from 'aonida/database/postgres'
+import { databaseWindow } from 'aonida/database/postgres/pagination'
+import type { KeyColumn } from 'aonida/database/postgres/pagination'
 
 type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
 type UsageInput = Parameters<DatabaseMediaOperations['listUsage']>[0]
@@ -24,8 +27,8 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
   tagPredicate: (filter: NonNullable<CatalogInput['tags']>, model: string, document: SQL) => SQL) {
   return {
     async listCatalog(input: CatalogInput) {
-      const { page, limit } = input
-      if (input.models.length === 0) return { page, limit, total: 0, docs: [] }
+      const { plan } = input
+      if (input.models.length === 0) return { results: [], pagination: pageMetadata(plan, 0, { total: 0, prev: false, next: false }) }
       const sources = input.models.map(id => {
         const entry = models.get(id)!
         const recordWhere = input.recordWhereByModel?.find(item => item.model === id)?.where
@@ -82,21 +85,22 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       }
       const where = conditions.length ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``
       const sort = input.sort ?? '-createdAt'
-      const direction = sort.startsWith('-') ? sql`DESC` : sql`ASC`
       const column = sort.endsWith('filename') ? sql`lower(filename)` :
         sort.endsWith('size') ? sql`(file->>'size')::bigint` : sql`created_at`
-      const order = sql`${column} ${direction} NULLS LAST, model ASC, id ASC`
-      const result = rows(await db.execute(sql`
-        WITH source AS (${sql.join(sources, sql` UNION ALL `)}),
-          matches AS (SELECT * FROM source ${where}),
-          current_page AS (
-            SELECT *, row_number() OVER (ORDER BY ${order}) AS position FROM matches
-            ORDER BY ${order} LIMIT ${limit} OFFSET ${(page - 1) * limit}
-          )
-        SELECT (SELECT count(*) FROM matches) AS total,
-          COALESCE((SELECT jsonb_agg(to_jsonb(current_page) ORDER BY position) FROM current_page), '[]'::jsonb) AS docs
-      `))[0]!
-      return { page, limit, total: Number(result.total), docs: (result.docs as Row[]).map(catalogEntry) }
+      const order: readonly KeyColumn[] = [
+        { expression: column, direction: sort.startsWith('-') ? 'desc' : 'asc', nulls: 'last' },
+        { expression: sql`model`, direction: 'asc' },
+        { expression: sql`id`, direction: 'asc' },
+      ]
+      const prefix = sql`WITH source AS (${sql.join(sources, sql` UNION ALL `)}), matches AS (SELECT * FROM source ${where})`
+      const window = await databaseWindow(db, {
+        plan, secret: input.cursorSecret,
+        binding: ['media-catalog/v1', input.models, input.sort ?? '-createdAt', input.search ?? '', input.kinds ?? [], input.from ?? null,
+          input.to ?? null, input.minBytes ?? null, input.maxBytes ?? null, input.filterExpression ?? [], input.tags ?? null, input.recordWhereByModel ?? [], input.context?.actor, input.context?.authorization, [...input.searchFields]],
+        prefix, select: sql`*`, from: sql`FROM matches WHERE true`, order,
+        count: sql`SELECT count(*) AS total_docs FROM matches`,
+      })
+      return { results: window.rows.map(catalogEntry), pagination: window.pagination }
     },
     async listUsage(input: UsageInput) {
       const uploadModels = [...models.values()].filter(entry => entry.model.upload).map(entry => sql`${entry.model.id}`)

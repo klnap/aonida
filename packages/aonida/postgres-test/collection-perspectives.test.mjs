@@ -4,9 +4,9 @@ import { Model, text } from '../src/models/declarations.js'
 
 async function verify(api, query, ids) {
   const expected = [...ids].sort()
-  const result = await api.find(query)
-  expect(result.docs.map((row) => row.id).sort(), JSON.stringify(query)).toEqual(expected)
-  expect(result.totalDocs).toBe(ids.length)
+  const result = await api.find({ ...query, pagination: { total: true } })
+  expect(result.results.map((row) => row.id).sort(), JSON.stringify(query)).toEqual(expected)
+  expect(result.pagination.total.items).toBe(ids.length)
   expect(await api.count(query)).toBe(ids.length)
 }
 
@@ -67,7 +67,7 @@ test(
           filterExpression: JSON.stringify([{ field, operator: 'eq', value }]),
         })
         const result = await request('/api/admin/models/categories/documents?' + query)
-        expect(result.docs.map((doc) => doc.id).sort()).toEqual(ids.sort())
+        expect(result.results.map((doc) => doc.id).sort()).toEqual(ids.sort())
       }
       await verify(
         api,

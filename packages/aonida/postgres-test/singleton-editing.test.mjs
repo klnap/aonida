@@ -92,8 +92,8 @@ test(
       })
       const key = { model, id: document.id }
       const history = await services.api.findRevisions(key)
-      expect(history.docs.every(item => item.locale === 'en')).toBe(true)
-      expect(await services.api.findRevision({ ...key, revisionId: history.docs[0].id }))
+      expect(history.results.every(item => item.locale === 'en')).toBe(true)
+      expect(await services.api.findRevision({ ...key, revisionId: history.results[0].id }))
         .toMatchObject({ snapshot: { brand: 'Gallery', headline: 'Tomorrow' } })
       expect((await client.getSingleton(model, 'en')).document).toMatchObject({
         brand: 'Gallery',
@@ -146,7 +146,7 @@ test(
       const { workspace } = await client.getSingleton(model, undefined, undefined, 'draft', true)
       expect(workspace.shared).toMatchObject({ brand: 'Museum' })
       expect(workspace.locales.every((item) => item.values === null)).toBe(true)
-      expect((await services.api.findRevisions({ model, id: identity.id })).docs).toEqual([])
+      expect((await services.api.findRevisions({ model, id: identity.id })).results).toEqual([])
       const added = await client.createLocale(model, identity.id, {
         expectedVersion: 1,
         locale: 'en',
@@ -155,8 +155,8 @@ test(
       expect(added.document).toMatchObject({ brand: 'Museum', headline: 'Opening', version: 2 })
       const key = { model, id: identity.id }
       const history = await services.api.findRevisions(key)
-      expect(history.docs).toMatchObject([{ locale: 'en', version: 2 }])
-      expect(await services.api.findRevision({ ...key, revisionId: history.docs[0].id }))
+      expect(history.results).toMatchObject([{ locale: 'en', version: 2 }])
+      expect(await services.api.findRevision({ ...key, revisionId: history.results[0].id }))
         .toMatchObject({ snapshot: { brand: 'Museum', headline: 'Opening' } })
     }),
   30000,
@@ -198,7 +198,7 @@ test(
           id: original.id,
           locale: 'en',
         })
-        expect(history.docs.map((r) => r.version)).toEqual([2, 1])
+        expect(history.results.map((r) => r.version)).toEqual([2, 1])
       },
       [
         {

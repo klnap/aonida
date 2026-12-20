@@ -168,7 +168,7 @@ export interface ManagementDiagnosticsResponse {
 export interface ManagementOutboxStatusResponse { readonly contractVersion: 1; readonly outbox: OutboxStatus }
 export interface ManagementOutboxFailuresResponse extends OutboxFailurePage { readonly contractVersion: 1 }
 export interface ManagementOutboxRetryResponse { readonly contractVersion: 1; readonly retried: true; readonly eventId: string; readonly target: string }
-export interface ManagementJobsResponse { readonly contractVersion: 1; readonly jobs: readonly JobExecution[] }
+export type ManagementJobsResponse = { readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<JobExecution, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementJobResponse { readonly contractVersion: 1; readonly job: JobExecution }
 export interface ManagementSchedulesResponse { readonly contractVersion: 1; readonly schedules: readonly JobSchedule[] }
 export interface ManagementPublicationSchedulesResponse { readonly contractVersion: 1; readonly schedules: readonly import("../../../modules/content/publication/publication-scheduling.js").PublicationSchedule[] }
@@ -350,15 +350,12 @@ export interface ManagementDocumentCreateLocaleInput {
 
 export interface ManagementDocumentListResponse {
   readonly contractVersion: 1
-  readonly items: readonly ManagementDocumentListItem[]
-  readonly total: number
-  readonly page: number
-  readonly limit: number
+  readonly results: readonly ManagementDocumentListItem[]
+  readonly pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>
 }
 
 export interface ManagementDocumentListQuery {
-  readonly page?: number
-  readonly limit?: number
+  readonly pagination?: import('@aonida/sdk/contracts').Pagination
   readonly locale?: string
   readonly stage?: 'draft' | 'published'
   /** Top-level schema field names; the transport caps this list at 50. */
@@ -415,9 +412,8 @@ export interface ManagementDocumentRevisionResponse {
 
 export interface ManagementTrashResponse {
   readonly contractVersion: 1
-  readonly entries: readonly TrashEntry[]
-  readonly total: number
-  readonly page: number
+  readonly results: readonly TrashEntry[]
+  readonly pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>
 }
 
 export interface ManagementTrashRestoreResponse {

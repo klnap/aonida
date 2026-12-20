@@ -51,7 +51,7 @@ test(
             }),
           ).rejects.toMatchObject({ status: 400, code: 'INVALID_OPERATION' })
         }
-        expect((await api.find({ model })).docs).toEqual([])
+        expect((await api.find({ model })).results).toEqual([])
         const file = csv(day, instant)
         expect(await client.validateContentTransfer(model, file, config)).toMatchObject({
           valid: 1,

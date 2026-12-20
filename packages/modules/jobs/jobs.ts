@@ -1,5 +1,6 @@
 import type { JsonValue } from 'aonida/models'
 import { ValidationError, validationIssuesFrom } from "aonida/errors"
+import type { Pagination, Paginated } from '@aonida/sdk/contracts'
 
 /** Defines a trusted background handler. Definitions contain server code and must never be supplied by an editor. */
 export function Job<Input, Result = JsonValue, const Name extends string = string>(
@@ -131,7 +132,7 @@ export interface JobsAPI {
   getChain(id: string): Promise<JobChain | null>
   schedule(name: string, input: unknown, runAt: Date, options?: Omit<JobEnqueueOptions, 'runAt'>): Promise<JobExecution>
   get(executionId: string): Promise<JobExecution | null>
-  list(options?: { readonly limit?: number; readonly before?: string; readonly status?: JobStatus }): Promise<readonly JobExecution[]>
+  list<const P extends Pagination | undefined = undefined>(options?: { readonly pagination?: P; readonly status?: JobStatus }): Promise<Paginated<JobExecution, P>>
   cancel(executionId: string): Promise<boolean>
   retry(executionId: string): Promise<JobExecution>
   createSchedule(input: JobScheduleInput): Promise<{ readonly id: string; readonly nextRunAt: string; readonly active: true }>

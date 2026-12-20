@@ -1,5 +1,6 @@
 export interface DashboardSearchInput {
   readonly q: string
+  readonly pagination?: import('@aonida/sdk/contracts').PaginationInput
   readonly locale?: string
   readonly allLocales?: boolean
   readonly scope?: 'all' | 'media'
@@ -21,8 +22,8 @@ export interface DashboardSearchResult {
 export interface DashboardSearchResponse {
   readonly tags?: readonly { readonly id: string; readonly name: string }[]
   readonly results: readonly DashboardSearchResult[]
-  /** True when more matching logical records exist than fit in the results. */
-  readonly truncated: boolean
+  readonly pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>
+
 }
 
 export interface DashboardSearchReference {

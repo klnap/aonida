@@ -280,9 +280,9 @@ function DocumentInspector({ client, model, document, locale, coverage, readOnly
   const { uiPlayground, extensions } = useContext(InspectorExtensionsContext)
   const [showDeveloperDetails, setShowDeveloperDetails] = useState(false)
   const revisions = useQuery({ queryKey: ['dashboard', 'revisions', model.id, document.id, locale, 1],
-    queryFn: ({ signal }) => client.getRevisions(model.id, document.id, locale, 1, signal),
+    queryFn: ({ signal }) => client.getRevisions(model.id, document.id, locale, { mode: 'page', page: 1, limit: 20, total: true }, signal),
     enabled: model.publishing && !readOnly })
-  const revision = isUnavailableResource(revisions.error) ? undefined : revisions.data?.docs[0]
+  const revision = isUnavailableResource(revisions.error) ? undefined : revisions.data?.results[0]
   const extensionContext = useMemo(() => ({
     modelId: model.id,
     documentId: document.id,

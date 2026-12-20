@@ -2,8 +2,8 @@ import { expect, test } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
 const model = 'categories',
   path = 'models/categories/documents'
-const list = (options) =>
-  path + '?' + new URLSearchParams({ locale: 'en', stage: 'draft', ...options })
+const list = ({ page, limit, ...options } = {}) =>
+  path + '?' + new URLSearchParams({ locale: 'en', stage: 'draft', pagination: JSON.stringify({ page, limit, total: true }), ...options })
 const filter = (where) => JSON.stringify(where)
 async function seed(api) {
   const docs = []
@@ -30,19 +30,17 @@ test(
       ]) {
         const result = await request(list({ ...options, page }))
         expect(result).toMatchObject({
-          page,
-          limit: 1,
-          total: 2,
-          items: [
+          pagination: { page, limit: 1, total: { items: 2 } },
+          results: [
             { id: expected.id, locale: 'en', version: expected.version, name: expected.name },
           ],
         })
-        expect(result.items[0]).not.toHaveProperty('slug')
-        expect(result.items[0]).not.toHaveProperty('identifier')
+        expect(result.results[0]).not.toHaveProperty('slug')
+        expect(result.results[0]).not.toHaveProperty('identifier')
       }
-      expect(await request(list({ ...options, page: 3 }))).toMatchObject({ items: [], total: 2 })
-      expect(await request(list({ locale: 'pl' }))).toMatchObject({ items: [], total: 0 })
-      expect(await request(list({ stage: 'published' }))).toMatchObject({ items: [], total: 0 })
+      expect(await request(list({ ...options, page: 3 }))).toMatchObject({ results: [], pagination: { total: { items: 2 } } })
+      expect(await request(list({ locale: 'pl' }))).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
+      expect(await request(list({ stage: 'published' }))).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
       expect((await request(path + '/' + north.id + '?locale=en')).document).toMatchObject({
         id: north.id,
         slug: 'north',
@@ -70,10 +68,10 @@ test(
         { sort: Array(9).fill('id').join(',') },
       ]) {
         const result = await request(list(options), 'GET', undefined, 400)
-        expect(result.error.code).toBe('QUERY_VALIDATION_ERROR')
+        expect(result.error.code).toBe('page' in options || 'limit' in options ? 'INVALID_PAGINATION' : 'QUERY_VALIDATION_ERROR')
       }
       expect(
-        (await request(list({ limit: 100, sort: 'name' }))).items.map((item) => item.name),
+        (await request(list({ limit: 100, sort: 'name' }))).results.map((item) => item.name),
       ).toEqual(['East', 'North', 'South'])
     }),
   30000,
@@ -103,8 +101,8 @@ test(
       const member = await login(email)
       const allowed = list({ sort: 'name', where: filter({ name: { eq: 'North' } }) })
       const result = await member(allowed)
-      expect(result.items).toMatchObject([{ id: north.id, name: 'North' }])
-      expect(result.items[0]).not.toHaveProperty('slug')
+      expect(result.results).toMatchObject([{ id: north.id, name: 'North' }])
+      expect(result.results[0]).not.toHaveProperty('slug')
       for (const options of [
         { fields: 'slug' },
         { sort: '-slug' },
@@ -112,13 +110,13 @@ test(
       ]) {
         expect((await member(list(options), 'GET', undefined, 403)).error.code).toBe('FORBIDDEN')
       }
-      expect((await member(allowed)).items).toEqual(result.items)
+      expect((await member(allowed)).results).toEqual(result.results)
       await request('access/roles/' + role.id, 'PUT', {
         name: role.name,
         expectedVersion: role.version,
         permissions: [...permissions, 'field.categories.slug:read'],
       })
-      expect((await member(list({ fields: 'slug', sort: 'slug', limit: 1 }))).items).toMatchObject([
+      expect((await member(list({ fields: 'slug', sort: 'slug', limit: 1 }))).results).toMatchObject([
         { slug: 'east' },
       ])
     }),

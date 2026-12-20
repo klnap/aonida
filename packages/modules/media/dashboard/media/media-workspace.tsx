@@ -98,8 +98,9 @@ export function MediaWorkspace(props: Props) {
     return models.length > 0 ? previous : undefined
   } })
   const catalog = isUnavailableResource(query.error) ? undefined : query.data
-  const docs = catalog?.docs ?? []
-  const total = catalog?.total ?? 0
+  const docs = catalog?.results ?? []
+  const info = catalog?.pagination && catalog.pagination.mode === 'page' ? catalog.pagination : undefined
+  const total = info?.total?.items ?? 0
   const maxPage = Math.max(1, Math.ceil(total / limit))
   const rowsCurrent = Boolean(catalog) && !query.isError && !query.isPlaceholderData && !invalidRange
   useEffect(() => {
@@ -266,14 +267,14 @@ export function MediaWorkspace(props: Props) {
               <MediaGalleryLayout assets={docs}>{asset => tile(asset, true)}</MediaGalleryLayout>}
           </>}
         {catalog && !invalidRange && (table ? <DataTable.PaginationFooter
-          results={docs.length ? t('media.assetRange', { from: (catalog.page - 1) * limit + 1, to: (catalog.page - 1) * limit + docs.length, count: total }) : t('media.assetCount', { count: total })}
-          pages={t('media.page', { page: catalog.page, total: maxPage })} prev={t('collections.table.pagination.previous')} next={t('collections.table.pagination.next')}
+          results={docs.length ? t('media.assetRange', { from: info?.range.from, to: info?.range.to, count: total }) : t('media.assetCount', { count: total })}
+          pages={t('media.page', { page: info?.page ?? page, total: maxPage })} prev={t('collections.table.pagination.previous')} next={t('collections.table.pagination.next')}
           canPrevious={page > 1 && rowsCurrent} canNext={page < maxPage && rowsCurrent} onPrevious={() => update('page', page - 1)} onNext={() => update('page', page + 1)} />
           : <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm text-ui-fg-subtle [&>div]:flex [&>div]:items-center [&>div]:gap-2">
-          <span>{docs.length ? t('media.assetRange', { from: (catalog.page - 1) * limit + 1, to: (catalog.page - 1) * limit + docs.length, count: total }) : t('media.assetCount', { count: total })}</span>
+          <span>{docs.length ? t('media.assetRange', { from: info?.range.from, to: info?.range.to, count: total }) : t('media.assetCount', { count: total })}</span>
           <div>
             <IconButton type="button" size="small" variant="default" aria-label={t('media.previousPage')} disabled={page <= 1 || !rowsCurrent} onClick={() => update('page', page - 1)}><Icon icon={icons.control.left} /></IconButton>
-            <span>{t('media.page', { page: catalog.page, total: maxPage })}</span>
+            <span>{t('media.page', { page: info?.page ?? page, total: maxPage })}</span>
             <IconButton type="button" size="small" variant="default" aria-label={t('media.nextPage')} disabled={page >= maxPage || !rowsCurrent} onClick={() => update('page', page + 1)}><Icon icon={icons.control.right} /></IconButton>
           </div>
         </div>)}

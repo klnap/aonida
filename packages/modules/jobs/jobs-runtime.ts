@@ -9,6 +9,8 @@ import type { JsonValue } from 'aonida/models'
 import type { App } from 'aonida/internal'
 import { OperationError } from "aonida/errors"
 import type { Logger } from 'aonida/logging'
+import { normalizePagination } from '../content/pagination.js'
+import type { Pagination, PaginationConfig, PaginationResult, Paginated } from '@aonida/sdk/contracts'
 import { CronExpressionParser } from 'cron-parser'
 
 const maxInputBytes = 64 * 1024
@@ -54,6 +56,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
   onTerminal?: (record: StoredJobExecution, status: 'succeeded' | 'failed') => Promise<void>,
   onMaintenance?: () => Promise<void>,
   getApp?: () => App,
+  contentOptions: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string } = {},
 ): JobsAPI {
   const jobs = database?.jobs
   const store = () => {
@@ -251,10 +254,10 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
       const record = await databaseJobs.get(id)
       return record ? { ...toExecution(record), attemptHistory: await databaseJobs.attempts(id) } : null
     },
-    async list(options) {
-      const limit = options?.limit ?? 50
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Job history page limit must be between 1 and 100.')
-      return (await store().list({ limit, ...(options?.before ? { before: options.before } : {}), ...(options?.status ? { status: options.status } : {}) })).map(toExecution)
+    async list<const P extends Pagination | undefined = undefined>(options?: { readonly pagination?: P; readonly status?: import('./jobs.js').JobStatus }): Promise<Paginated<JobExecution, P>> {
+      const plan = normalizePagination(options?.pagination, contentOptions.pagination)
+      const result = await store().list({ pagination: plan, ...(contentOptions.cursorSecret ? { cursorSecret: contentOptions.cursorSecret } : {}), ...(options?.status ? { status: options.status } : {}) })
+      return { results: result.rows.map(toExecution), pagination: result.pagination as PaginationResult<P> }
     },
     cancel: id => store().requestCancel(id),
     async retry(id) {

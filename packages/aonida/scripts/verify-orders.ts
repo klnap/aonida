@@ -124,14 +124,14 @@ await withDatabase(async (url, sql) => {
         for (const [order, message] of [[id, 'Order received'], [other.id, 'Unrelated activity']]) {
           await app.api.create({ model: 'orderActivity', data: { order, message } }, ownerAccess)
         }
-        const current = async () => (await app.api.find({ model: 'order', where: { id: { eq: id } } }, ownerAccess)).docs[0]
+        const current = async () => (await app.api.find({ model: 'order', where: { id: { eq: id } } }, ownerAccess)).results[0]
         const events = () => sql`SELECT id, d.status FROM aonida_outbox.content_outbox_delivery d JOIN aonida_outbox.content_outbox_event e ON e.id=d.event_id WHERE target='@orders.logShipment'`
         for (const name of ['reader', 'partial']) {
           const access = await login(name === 'reader' ? reader : partial)
           await assert.rejects(app.api.execute(shipOrder, { id }, access), { code: 'RECORD_ACCESS_DENIED', ...(name === 'partial' ? { message: /message field/ } : {}) })
           assert.equal((await current()).state, 'pending')
           assert.equal((await current()).version, 1)
-          assert.equal((await app.api.find({ model: 'orderActivity' }, ownerAccess)).totalDocs, 2)
+          assert.equal((await app.api.find({ model: 'orderActivity', pagination: { total: true } }, ownerAccess)).results.length, 2)
           assert.equal((await events()).length, 0)
         }
         const access = await login(writer)
@@ -144,7 +144,7 @@ await withDatabase(async (url, sql) => {
         for (let poll = 0; poll < 50 && (await events())[0]?.status === 'pending'; poll++) await Bun.sleep(100)
         assert.equal((await events())[0]?.status, 'accepted')
         await assert.rejects(app.api.execute(shipOrder, { id }, access), { code: 'INVALID_OPERATION' })
-        assert.equal((await app.api.find({ model: 'orderActivity' }, access)).totalDocs, 3)
+        assert.equal((await app.api.find({ model: 'orderActivity', pagination: { total: true } }, access)).results.length, 3)
         console.log('Verified ordinary shipment, denied access, transaction rollback, duplicate rejection and durable delivery.')
         if (process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE) {
           await run(['node', join(import.meta.dir, 'dashboard/orders.mjs')], { ...env, ORDER_ID: id, ORDER_READER: reader.id, ORDER_TEST_PASSWORD: password })

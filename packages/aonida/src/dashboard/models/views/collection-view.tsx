@@ -161,7 +161,7 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
   const unavailable = isUnavailableResource(query.error)
   const holdRows = query.isError && lastResult.current?.scope === tableScope
   const result = unavailable ? undefined : query.data ?? (holdRows ? lastResult.current?.data : undefined)
-  const lastPage = query.data && !query.isPlaceholderData ? Math.max(1, query.data.totalPages) : undefined
+  const lastPage = query.data && !query.isPlaceholderData ? Math.max(1, query.data.pagination !== false && query.data.pagination.mode === 'page' ? query.data.pagination.total?.pages ?? 1 : 1) : undefined
   useEffect(() => {
     if (creating || organizing || lastPage === undefined || (search.page ?? 1) <= lastPage) return
     if (routeOutlet) void navigate({ search: { ...search, page: lastPage }, replace: true, resetScroll: false })
@@ -193,10 +193,10 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
   const openDocument = (docId: string) => void navigate({ to: dashboardRoutes.document, params: { model: id, id: docId },
     search: { locale: selection, stage }, state: { collectionNavigation } })
   const resolveMatching = async (signal: AbortSignal) => {
-    const page = await dashboardClient.listDocuments(id, { locale, stage, allLocales, limit: collectionBatchLimit, page: 1, view: 'selection',
+    const page = await dashboardClient.listDocuments(id, { locale, stage, allLocales, pagination: { mode: 'page', page: 1, limit: collectionBatchLimit, total: true }, view: 'selection',
       ...(listSearch.tags ? { tags: listSearch.tags } : {}), search: listSearch.q, sort: listSearch.sort, filters: listSearch.filters, filterExpression: listSearch.filterExpression, publication: stage === 'draft' ? listSearch.publication : undefined, ...(translation ? { translation } : {}) }, signal)
-    if (page.totalDocs > collectionBatchLimit || page.docs.length !== page.totalDocs) throw new DashboardMessageError(message('collections.unavailable.retryQueryLimit', { limit: collectionBatchLimit }))
-    return page.docs.map(item => item.id)
+    if (page.pagination === false || page.pagination.mode !== 'page' || page.pagination.total?.items === undefined || page.pagination.total.items > collectionBatchLimit || page.results.length !== page.pagination.total.items) throw new DashboardMessageError(message('collections.unavailable.retryQueryLimit', { limit: collectionBatchLimit }))
+    return page.results.map(item => item.id)
   }
   const collectionLabel = model.labels?.plural ?? model.label
   const createAction = stage === 'draft' && bootstrap.data?.mutationsAllowed === true && dashboardActions(model).create && <Button id="collection-create-trigger" type="button" size="sm" onClick={() => {
@@ -336,6 +336,11 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
   const { HierarchyTree, HierarchyScope, useCollectionHierarchy, HierarchySettings } = useModelContributions('taxonomy')
   const ContentTransferDrawer = useOptionalModelContributions('content-transfer')?.ContentTransferDrawer
   const { t, i18n } = useTranslation('dashboard')
+  const pagination = result.pagination !== false && result.pagination.mode === 'page' ? result.pagination : undefined
+  const totalDocs = pagination?.total?.items ?? result.results.length
+  const totalPages = pagination?.total?.pages ?? (totalDocs ? Math.ceil(totalDocs / (pagination?.limit ?? 20)) : 0)
+  const resultPage = pagination?.page ?? page
+  const pageLimit = pagination?.limit ?? 20
   const collectionLayout = useDashboardLayout(collectionToolbarLayout, workspaceIdentity, actorIdentity,
   entry => t(entry.id === 'views' ? 'collections.views.title' : entry.id === 'columns' ? 'collections.columns.configure' : 'collections.perspectives.title'))
   const client = useDashboardClient()
@@ -429,8 +434,8 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
   }
   const manual = Boolean(!model.orderable && model.manualOrderField && sort === model.manualOrderField)
   const orderScope = manual && writable && !staleRows && !listError && !query && !Object.keys(filters).length && !searchState.filterExpression?.length && !searchState.translation && !searchState.publication
-    && (model.localization === 'none' || allLocales) && result.page === 1 && result.totalDocs === result.docs.length && !refreshing
-  const ranks = orderScope && model.manualOrderField ? result.docs.map(row => row[model.manualOrderField!]) : []
+    && (model.localization === 'none' || allLocales) && resultPage === 1 && totalDocs === result.results.length && !refreshing
+  const ranks = orderScope && model.manualOrderField ? result.results.map(row => row[model.manualOrderField!]) : []
   const ranksReady = ranks.every(rank => typeof rank === 'number' && Number.isFinite(rank)) && new Set(ranks).size === ranks.length
   const canOrder = orderScope && ranksReady
   const move = async (first: DashboardDocument, second: DashboardDocument | undefined) => {
@@ -488,8 +493,8 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     setColumnOverride({ visibility, order })
     preferences.setCollectionColumnPreference(model.id, { visibility, order })
   }
-  const tagCell = useTagColumn({ model:model.id,locale,documentIds:result.docs.map(doc => doc.id) }, Boolean(canTag && columnPreference.visibility[tagColumnId]))
-  const rowData = useMemo(() => [...result.docs], [result.docs])
+  const tagCell = useTagColumn({ model:model.id,locale,documentIds:result.results.map(doc => doc.id) }, Boolean(canTag && columnPreference.visibility[tagColumnId]))
+  const rowData = useMemo(() => [...result.results], [result.results])
   const extensions = useDashboardExtensions()
   const cells = {
     field: (document: DashboardDocument, field: DashboardField | undefined, title: boolean, spreadsheet = false) => {
@@ -513,16 +518,16 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
       return status ? <DocumentStatus status={status} compact /> : '—'
     },
     order: (document: DashboardDocument) => {
-      const index = result.docs.findIndex(item => item.id === document.id)
-      const source = dragged ? result.docs.findIndex(item => item.id === dragged) : -1
+      const index = result.results.findIndex(item => item.id === document.id)
+      const source = dragged ? result.results.findIndex(item => item.id === dragged) : -1
       const canDrop = canOrder && source >= 0 && Math.abs(source - index) === 1
-      const before = index > 0 ? result.docs[index - 1] : undefined
-      const after = index >= 0 ? result.docs[index + 1] : undefined
+      const before = index > 0 ? result.results[index - 1] : undefined
+      const after = index >= 0 ? result.results[index + 1] : undefined
       const title = getDocumentTitle(model, document) ?? document.id
       return <div data-table-row-control className="flex items-center gap-1" onDragOver={event => {
         if (canDrop) { event.preventDefault(); event.dataTransfer.dropEffect = 'move' }
       }} onDrop={event => {
-        const moved = result.docs[source]
+        const moved = result.results[source]
         if (!canDrop || !moved || event.dataTransfer.getData('text/plain') !== moved.id) return
         event.preventDefault(); setDragged(undefined); void move(moved, document)
       }}>
@@ -652,9 +657,9 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
   }
   const [editCells, replaceMatching, bulkAction, replaceSelection, deselect] = usePageActions([
     { id: 'collection-edit-cells', label: 'collections.actions.editCells', icon: icons.action.edit,
-      enabled: canEditCells && !actionBlocked && result.docs.length > 0, requires: 'write', run: () => setEditing(true) },
+      enabled: canEditCells && !actionBlocked && result.results.length > 0, requires: 'write', run: () => setEditing(true) },
     { id: 'collection-replace-matching', label: 'collections.actions.findReplace', icon: icons.action.findReplace,
-      enabled: canReplace && !actionBlocked && result.totalDocs > 0, requires: 'write', run: openMatchingReplace },
+      enabled: canReplace && !actionBlocked && totalDocs > 0, requires: 'write', run: openMatchingReplace },
     { id: 'collection-bulk-edit', commandBarShortcut: 'B', label: 'collections.bulk.title', icon: icons.action.edit,
       enabled: contentSelection && !actionBlocked && selectedIds.length > 0, requires: 'write',
       run: () => setOperation({ mode: 'bulk', ids: selectedIds, scope: 'selection' }) },
@@ -675,7 +680,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     autoResetPageIndex: false,
     ...(selectable ? { rowSelection: { state: selection, onRowSelectionChange: changeSelection,
       enableRowSelection: !actionBlocked } } : {}),
-    data: rowData, columns, getRowId: row => row.id, rowCount: result.totalDocs,
+    data: rowData, columns, getRowId: row => row.id, rowCount: totalDocs,
     onRowClick: (_event, row) => openDocument(row.id),
     columnVisibility: { state: columnPreference.visibility, onColumnVisibilityChange: visibility => updateColumnPreference({
       visibility: { ...defaultColumnVisibility, ...visibility, [titleField]: true }, order: columnPreference.order,
@@ -685,7 +690,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     }) },
     ...(model.searchable !== false ? { search: { state: query, onSearchChange: onSearch, debounce: 300 } } : {}),
     sorting: { state: sorting, onSortingChange: next => onSort(next ? next.desc ? `-${next.id}` : next.id : '-updatedAt') },
-    pagination: { state: { pageIndex: page - 1, pageSize: result.limit }, onPaginationChange: next => onPage(next.pageIndex + 1) },
+    pagination: { state: { pageIndex: page - 1, pageSize: pageLimit }, onPaginationChange: next => onPage(next.pageIndex + 1) },
     filtering: { state: nativeFilters, expression, onFilteringChange: (next, conditions) => {
       const fields = Object.fromEntries(Object.entries(next).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
       setNotice(undefined)
@@ -714,15 +719,15 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
   }, [model, titleField, editableFields, t])
   const spreadsheet = useDataTable<DashboardDocument>({
     autoResetPageIndex: false,
-    data: rowData, columns: spreadsheetColumns, getRowId: row => row.id, rowCount: result.totalDocs,
+    data: rowData, columns: spreadsheetColumns, getRowId: row => row.id, rowCount: totalDocs,
     sorting: { state: sorting, onSortingChange: next => { if (sheet.commit()) onSort(next ? next.desc ? `-${next.id}` : next.id : '-updatedAt') } },
-    pagination: { state: { pageIndex: (staleRows ? result.page : page) - 1, pageSize: result.limit },
+    pagination: { state: { pageIndex: (staleRows ? resultPage : page) - 1, pageSize: pageLimit },
       onPaginationChange: next => { if (sheet.commit()) onPage(next.pageIndex + 1) } },
   })
   const paginationLabels = {
     of: t('collections.table.pagination.of'),
-    results: t('collections.table.pagination.results', { count: result.totalDocs }),
-    pages: t('collections.table.pagination.pages', { count: Math.max(1, result.totalPages) }),
+    results: t('collections.table.pagination.results', { count: totalDocs }),
+    pages: t('collections.table.pagination.pages', { count: Math.max(1, totalPages) }),
     prev: t('collections.table.pagination.previous'),
     next: t('collections.table.pagination.next'),
   }

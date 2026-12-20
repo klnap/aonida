@@ -1,5 +1,6 @@
 import type { DatabasePredicate, DocumentReference } from '../content/persistence.js'
 import type { MediaCatalogPage, MediaCatalogQuery, MediaFileDetails, MediaUsagePage } from './catalog.js'
+import type { NormalizedPagination } from '../content/pagination.js'
 import type { MediaRecipe } from './recipe.js'
 
 export interface MediaObjectRecord extends DocumentReference {
@@ -43,7 +44,7 @@ export interface MediaRenditionRecord extends DocumentReference {
 
 /** Optional media persistence supplied by adapters that support upload collections. */
 export interface DatabaseMediaOperations {
-  listCatalog(input: MediaCatalogQuery & { readonly searchFields: ReadonlyMap<string, readonly string[]>; readonly models: readonly string[]; readonly page: number; readonly limit: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<MediaCatalogPage>
+  listCatalog(input: MediaCatalogQuery & { readonly searchFields: ReadonlyMap<string, readonly string[]>; readonly models: readonly string[]; readonly plan: NormalizedPagination; readonly cursorSecret?: string; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<MediaCatalogPage>
   listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<MediaUsagePage>
   invalidateIndex(): Promise<void>
   /** Only source document edits may share the index lock. Maintenance and deletion require exclusivity. */

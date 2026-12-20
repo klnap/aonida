@@ -389,10 +389,10 @@ async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, fi
         if (existingLocale) existing = await api.findById({ model: model.id, id: item.id, locale: existingLocale, stage: 'draft', ...(context ? { context } : {}) })
       }
       if (input.matchField) {
-        const found = await api.find({ model: model.id, ...(locale ? { locale } : {}), stage: 'draft', ...(context ? { context } : {}), where: { [input.matchField]: { eq: match! } }, limit: 2, page: 1 })
-        if (found.totalDocs > 1 || found.docs.length > 1) throw new TypeError(`Matching field "${input.matchField}" resolves to multiple documents.`)
-        if (existing && found.docs[0] && existing.id !== found.docs[0].id) throw new TypeError('Document ID and unique matching field identify different documents.')
-        existing = existing ?? found.docs[0] ?? null
+        const found = await api.find({ model: model.id, ...(locale ? { locale } : {}), stage: 'draft', ...(context ? { context } : {}), where: { [input.matchField]: { eq: match! } }, pagination: { limit: 2 } })
+        if (found.results.length > 1) throw new TypeError(`Matching field "${input.matchField}" resolves to multiple documents.`)
+        if (existing && found.results[0] && existing.id !== found.results[0].id) throw new TypeError('Document ID and unique matching field identify different documents.')
+        existing = existing ?? found.results[0] ?? null
       }
       if (input.mode === 'create' && existing) throw new TypeError('Document already exists; Create never overwrites.')
       if (input.mode === 'update' && !existing) throw new TypeError('Update target does not exist.')
@@ -477,8 +477,8 @@ async function selectTransferDocuments(api: LocalAPI, model: string, input: { lo
     for (let offset = 0; offset < ids.length; offset += 100) {
       const batch = ids.slice(offset, offset + 100)
       const result = await api.find({ model, ...(input.locale ? { locale: input.locale } : {}), stage: input.stage,
-        where: { id: { in: batch } }, sort: ['id'], page: 1, limit: batch.length, ...(context ? { context } : {}) })
-      for (const document of result.docs) {
+        where: { id: { in: batch } }, sort: ['id'], pagination: { limit: batch.length }, ...(context ? { context } : {}) })
+      for (const document of result.results) {
         await input.authorization.assertDocument({ model, id: document.id, ...(document.locale ? { locale: document.locale } : input.locale ? { locale: input.locale } : {}), stage: input.stage, operation: 'read' })
         selected.set(document.id, document)
       }
@@ -487,10 +487,10 @@ async function selectTransferDocuments(api: LocalAPI, model: string, input: { lo
     return documents
   }
   for (let page = 1; documents.length < input.maxDocuments; page++) {
-    const result = await api.find({ model, ...(input.locale ? { locale: input.locale } : {}), stage: input.stage, ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(input.where ? { where: input.where } : {}), sort: input.sort ?? ['id'], page, limit: Math.min(100, input.maxDocuments), ...(context ? { context } : {}) })
-    if (page === 1 && result.totalDocs > input.maxDocuments) throw new RangeError(`Export contains ${result.totalDocs} documents, above the ${input.maxDocuments} item limit.`)
-    for (const document of result.docs) { await input.authorization.assertDocument({ model, id: document.id, ...(document.locale ? { locale: document.locale } : input.locale ? { locale: input.locale } : {}), stage: input.stage, operation: 'read' }); documents.push(document) }
-    if (page >= result.totalPages || result.docs.length === 0) break
+    const result = await api.find({ model, ...(input.locale ? { locale: input.locale } : {}), stage: input.stage, ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(input.where ? { where: input.where } : {}), sort: input.sort ?? ['id'], pagination: { page, limit: Math.min(100, input.maxDocuments), total: page === 1 }, ...(context ? { context } : {}) })
+    if (result.pagination && result.pagination.total && result.pagination.total.items > input.maxDocuments) throw new RangeError(`Export contains ${result.pagination.total.items} documents, above the ${input.maxDocuments} item limit.`)
+    for (const document of result.results) { await input.authorization.assertDocument({ model, id: document.id, ...(document.locale ? { locale: document.locale } : input.locale ? { locale: input.locale } : {}), stage: input.stage, operation: 'read' }); documents.push(document) }
+    if (!result.pagination || !result.pagination.nav.has.next || result.results.length === 0) break
   }
   return documents
 }
@@ -959,10 +959,10 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
         if (existingLocale) current = await api.findById({ model: item.model, id: item.id, locale: existingLocale, stage: 'draft', ...(options.context ? { context: options.context } : {}) })
       }
       if (options.match) {
-        const matches = await api.find({ model: item.model, ...(locale ? { locale } : {}), stage: 'draft', where: { [options.match.field]: { eq: match! } }, page: 1, limit: 2, ...(options.context ? { context: options.context } : {}) })
-        if (matches.totalDocs > 1 || matches.docs.length > 1) throw new Error('Matching field resolves to multiple documents.')
-        if (current && matches.docs[0] && current.id !== matches.docs[0].id) throw new Error('Document ID and unique field resolve to different documents.')
-        current = current ?? matches.docs[0] ?? null
+        const matches = await api.find({ model: item.model, ...(locale ? { locale } : {}), stage: 'draft', where: { [options.match.field]: { eq: match! } }, pagination: { limit: 2 }, ...(options.context ? { context: options.context } : {}) })
+        if (matches.results.length > 1) throw new Error('Matching field resolves to multiple documents.')
+        if (current && matches.results[0] && current.id !== matches.results[0].id) throw new Error('Document ID and unique field resolve to different documents.')
+        current = current ?? matches.results[0] ?? null
       }
       if (options.mode === 'create' && current) throw new Error('Document already exists; create mode never overwrites.')
       if (options.mode === 'update' && !current) throw new Error('Update target does not exist.')

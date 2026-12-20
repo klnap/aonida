@@ -75,10 +75,10 @@ export function swapAdjacentDraftRanks(api: Pick<LocalAPI, 'transaction'>, input
 }): Promise<void> {
   const { model, field, first, second, firstVersion, secondVersion, locale, context } = input
   return api.transaction(async tx => {
-    const { docs, totalDocs } = await tx.find({ model, stage: 'draft', sort: [field], limit: 20,
+    const { results: docs, pagination } = await tx.find({ model, stage: 'draft', sort: [field], pagination: { limit: 20 },
       ...(locale ? { locale, allLocales: true } : {}), context })
     const a = docs.findIndex(doc => doc.id === first), b = docs.findIndex(doc => doc.id === second)
-    if (totalDocs > docs.length || a < 0 || b < 0 || Math.abs(a - b) !== 1) throw new OperationError('CONCURRENCY_CONFLICT', 'The complete order changed or the records are no longer adjacent.')
+    if (pagination && pagination.nav.has.next || a < 0 || b < 0 || Math.abs(a - b) !== 1) throw new OperationError('CONCURRENCY_CONFLICT', 'The complete order changed or the records are no longer adjacent.')
     const ranks = docs.map(doc => doc[field])
     if (ranks.some(rank => typeof rank !== 'number' || !Number.isFinite(rank)) || new Set(ranks).size !== ranks.length) {
       throw new OperationError('INVALID_OPERATION', 'Assign distinct numeric ranks before reordering.', { errorReason: 'manualOrderingRanks' })

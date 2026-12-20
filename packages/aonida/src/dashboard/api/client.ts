@@ -34,6 +34,7 @@ import { fieldValidationReasons, operationErrorReasons } from 'aonida/errors'
 
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView, EditorPresence } from '@aonida/modules/browser'
 import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/modules/browser'
+import type { Pagination } from '@aonida/sdk/contracts'
 
 /** The facts of a Remote MCP connection request, verified by the server from the signed authorization query. */
 export interface OAuthAuthorizationView {
@@ -250,17 +251,17 @@ export class DashboardClient {
       (value): value is { issues: IntegrityIssue[] } => isRecord(value) && Array.isArray(value.issues) && value.issues.every(isIntegrityIssue))
   }
 
-  contentHealth(input: { model: string; stage: string; locale?: string | undefined; workspace?: 'all' | undefined; page: number; q?: string | undefined; severity?: string | undefined }, signal?: AbortSignal) {
+  contentHealth(input: { model: string; stage: string; locale?: string | undefined; workspace?: 'all' | undefined; pagination: Pagination; q?: string | undefined; severity?: string | undefined }, signal?: AbortSignal) {
     return this.#request(`/content-health?${integrityQuery(input)}`, signal,
-      (value): value is { rows: { id: string; title: string; issues: IntegrityIssue[]; unavailable?: true }[]; evaluated: number; totalDocs: number; totalPages: number } =>
-        isRecord(value) && isNumber(value.evaluated) && isNumber(value.totalDocs) && isNumber(value.totalPages) && Array.isArray(value.rows) &&
-        value.rows.every(row => isRecord(row) && isString(row.id) && isString(row.title) && Array.isArray(row.issues) && row.issues.every(isIntegrityIssue)))
+      (value): value is { results: { id: string; title: string; issues: IntegrityIssue[]; unavailable?: true }[]; pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>; evaluated: number } =>
+        isRecord(value) && isNumber(value.evaluated) && isPaginationResult(value.pagination) && Array.isArray(value.results) &&
+        value.results.every(row => isRecord(row) && isString(row.id) && isString(row.title) && Array.isArray(row.issues) && row.issues.every(isIntegrityIssue)))
   }
 
-  listTrash(input: { model?: string | undefined; q?: string | undefined; page: number }, signal?: AbortSignal) {
+  listTrash(input: { model?: string | undefined; q?: string | undefined; pagination: Pagination }, signal?: AbortSignal) {
     return this.#request(`/trash?${integrityQuery(input)}`, signal,
-      (value): value is { entries: TrashEntry[]; total: number } => isRecord(value) && isNumber(value.total) && Array.isArray(value.entries) &&
-        value.entries.every(entry => isRecord(entry) && isString(entry.model) && isString(entry.id) && isString(entry.title) && isString(entry.trashedAt) &&
+      (value): value is import('@aonida/sdk/contracts').Paginated<TrashEntry, import('@aonida/sdk/contracts').PaginationInput> => isRecord(value) && isPaginationResult(value.pagination) && Array.isArray(value.results) &&
+        value.results.every(entry => isRecord(entry) && isString(entry.model) && isString(entry.id) && isString(entry.title) && isString(entry.trashedAt) &&
           Array.isArray(entry.locales) && entry.locales.every(isString) && (entry.version === undefined || isNumber(entry.version))))
   }
 
@@ -507,14 +508,11 @@ export class DashboardClient {
   removeApplication(id: string): Promise<unknown> {
     return this.#mutation(`/management/v1/applications/${encodeURIComponent(id)}`, 'DELETE', {}, (value): value is { removed: true } => isRecord(value) && value.removed === true)
   }
-  listJobs(input: { limit?: number; before?: string; status?: JobStatus } = {}, signal?: AbortSignal): Promise<readonly JobExecution[]> {
-    const query = new URLSearchParams()
-    if (input.limit !== undefined) query.set('limit', String(input.limit))
-    if (input.before) query.set('before', input.before)
-    if (input.status) query.set('status', input.status)
+  listJobs(input: { pagination?: Pagination; status?: JobStatus } = {}, signal?: AbortSignal): Promise<{ readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<JobExecution, import('@aonida/sdk/contracts').PaginationInput>> {
+    const query = integrityQuery(input)
     return this.#request(`/management/v1/jobs${query.size ? `?${query}` : ''}`, signal,
-      (value): value is { jobs: readonly JobExecution[] } => isRecord(value) && Array.isArray(value.jobs) && value.jobs.every(isJobExecution))
-      .then(result => result.jobs)
+      (value): value is { readonly contractVersion: 1 } & import('@aonida/sdk/contracts').Paginated<JobExecution, import('@aonida/sdk/contracts').PaginationInput> => isRecord(value) && value.contractVersion === 1 &&
+        Array.isArray(value.results) && value.results.every(isJobExecution) && isPaginationResult(value.pagination))
   }
   getJob(id: string, signal?: AbortSignal): Promise<JobExecution> {
     return this.#request(`/management/v1/jobs/${encodeURIComponent(id)}`, signal,
@@ -781,8 +779,9 @@ export class DashboardClient {
     return { blob, filename, count: Number(response.headers.get('x-aonida-exported-count') ?? 0) }
   }
 
-  listDocuments(model: string, params: { tags?: import("aonida/contracts/dashboard").TagFilter; locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/modules/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
-    const query = new URLSearchParams({ page: String(params.page), limit: String(params.limit) })
+  listDocuments(model: string, params: { tags?: import("aonida/contracts/dashboard").TagFilter; locale?: string | undefined; stage?: 'draft' | 'published'; pagination?: Pagination; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/modules/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
+    const query = new URLSearchParams()
+    if (params.pagination !== undefined) query.set('pagination', typeof params.pagination === 'boolean' ? String(params.pagination) : JSON.stringify(params.pagination))
     if (params.locale) query.set('locale', params.locale)
     if (params.stage) query.set('stage', params.stage)
     if (params.publication) query.set('publication', params.publication)
@@ -847,8 +846,9 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/ordering/mode`, 'PUT', input, isOrderingSnapshot)
   }
 
-  relatedHierarchyDocuments(model: string, id: string, params: { locale?: string | undefined; stage: 'draft' | 'published'; scope: 'direct' | 'subtree'; relation: string; page: number }, signal?: AbortSignal): Promise<DashboardFindResult> {
-    const query = new URLSearchParams({ stage: params.stage, scope: params.scope, relation: params.relation, page: String(params.page) })
+  relatedHierarchyDocuments(model: string, id: string, params: { locale?: string | undefined; stage: 'draft' | 'published'; scope: 'direct' | 'subtree'; relation: string; pagination: Pagination }, signal?: AbortSignal): Promise<DashboardFindResult> {
+    const query = new URLSearchParams({ stage: params.stage, scope: params.scope, relation: params.relation,
+      pagination: typeof params.pagination === 'boolean' ? String(params.pagination) : JSON.stringify(params.pagination) })
     if (params.locale) query.set('locale', params.locale)
     return this.#request(`/models/${encodeURIComponent(model)}/hierarchy/${encodeURIComponent(id)}/related?${query}`, signal, isFindResult)
   }
@@ -862,6 +862,7 @@ export class DashboardClient {
 
   async searchDashboard(input: DashboardSearchInput, signal?: AbortSignal): Promise<DashboardSearchResponse> {
     const query = new URLSearchParams({ q: input.q, stage: input.stage })
+    if (input.pagination !== undefined) query.set('pagination', JSON.stringify(input.pagination))
     if (input.locale) query.set('locale', input.locale)
     if (input.allLocales) query.set('workspace', 'all')
     const models = searchModels(input, 512)
@@ -1069,7 +1070,8 @@ export class DashboardClient {
     const models = searchModels(input, 100)
     if (models === null) throw new DashboardRequestError(400, 'INVALID_OPERATION', 'Invalid media collections.')
     if (models) params.set('model', models.join(','))
-    for (const [key, value] of Object.entries(input)) if (key !== 'model' && value !== undefined) params.set(key, key === 'filterExpression' || key === 'tags' ? JSON.stringify(value) : String(value))
+    for (const [key, value] of Object.entries(input)) if (key !== 'model' && value !== undefined) params.set(key,
+      key === 'filterExpression' || key === 'tags' || key === 'pagination' && typeof value !== 'boolean' ? JSON.stringify(value) : String(value))
     return this.#request(`/media?${params}`, signal, isMediaCatalog)
   }
 
@@ -1175,11 +1177,11 @@ export class DashboardClient {
     return result.deleted
   }
 
-  getRevisions(model: string, id: string, locale?: string, page = 1, signal?: AbortSignal): Promise<DashboardRevisionResult> {
-    const query = new URLSearchParams({ page: String(page), limit: '20' })
+  getRevisions(model: string, id: string, locale?: string, pagination: Pagination = { mode: 'page', page: 1, limit: 20, total: true }, signal?: AbortSignal): Promise<DashboardRevisionResult> {
+    const query = new URLSearchParams({ pagination: typeof pagination === 'boolean' ? String(pagination) : JSON.stringify(pagination) })
     if (locale) query.set('locale', locale)
     return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions?${query}`, signal,
-      (value): value is DashboardRevisionResult => isRevisionResult(value) && value.docs.every(row =>
+      (value): value is DashboardRevisionResult => isRevisionResult(value) && value.results.every(row =>
         row.model === model && row.documentId === id && (!locale || sameLocale(locale, row.locale))))
   }
 
@@ -1206,9 +1208,9 @@ export class DashboardClient {
     return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/comparison?${query}`, signal, isComparisonResult)
   }
 
-  getActivity(model: string, id: string, params: { locale?: string; shared?: boolean; action?: string; field?: string; fieldIdentity?: readonly string[]; from?: string; to?: string; page?: number; limit?: number }, signal?: AbortSignal): Promise<DashboardActivityResult> {
+  getActivity(model: string, id: string, params: { locale?: string; shared?: boolean; action?: string; field?: string; fieldIdentity?: readonly string[]; from?: string; to?: string; pagination?: Pagination }, signal?: AbortSignal): Promise<DashboardActivityResult> {
     const query = new URLSearchParams()
-    for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, key === 'fieldIdentity' ? JSON.stringify(value) : String(value))
+    for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, key === 'fieldIdentity' ? JSON.stringify(value) : key === 'pagination' && typeof value !== 'boolean' ? JSON.stringify(value) : String(value))
     return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/activity${query.size ? `?${query}` : ''}`, signal, isActivityResult)
   }
 
@@ -1427,7 +1429,7 @@ function isDashboardSearchResult(value: unknown): value is DashboardSearchResult
 function isDashboardSearchResponse(value: unknown): value is DashboardSearchResponse {
   return isRecord(value) && (value.tags === undefined || Array.isArray(value.tags) && value.tags.length <= 5 &&
     value.tags.every(tag => isRecord(tag) && isString(tag.id) && isString(tag.name))) &&
-    Array.isArray(value.results) && value.results.every(isDashboardSearchResult) && typeof value.truncated === 'boolean'
+    Array.isArray(value.results) && value.results.every(isDashboardSearchResult) && isPaginationResult(value.pagination)
 }
 
 function isDashboardSearchReferencesResponse(value: unknown): value is DashboardSearchReferencesResponse {
@@ -1476,12 +1478,23 @@ function documentFor(id: string | undefined, locale?: string) {
   }
 }
 function isDocumentResult(value: unknown): value is DashboardDocumentResult { return isRecord(value) && (value.document === null || isDocument(value.document)) && Array.isArray(value.translations) && value.translations.every(isTranslation) && (value.workspace === undefined || isWorkspace(value.workspace)) }
+function isPaginationResult(value: unknown): boolean {
+  if (value === false) return true
+  if (!isRecord(value) || !isRecord(value.nav) || !isRecord(value.nav.has) || typeof value.nav.has.prev !== 'boolean' || typeof value.nav.has.next !== 'boolean') return false
+  const totalValid = value.total === undefined || isRecord(value.total) && isNumber(value.total.items) &&
+    (value.mode === 'cursor' || isNumber(value.total.pages))
+  if (!totalValid || !isNumber(value.limit)) return false
+  if (value.mode === 'cursor') return isRecord(value.nav.cursors) &&
+    (value.nav.cursors.prev === null || isString(value.nav.cursors.prev)) && (value.nav.cursors.next === null || isString(value.nav.cursors.next))
+  return value.mode === 'page' && isNumber(value.page) && isRecord(value.range) && isNumber(value.range.from) && isNumber(value.range.to) &&
+    isRecord(value.nav.pages) && (value.nav.pages.prev === null || isNumber(value.nav.pages.prev)) && (value.nav.pages.next === null || isNumber(value.nav.pages.next))
+}
 function isWorkspace(value: unknown): boolean {
   return isRecord(value) && isString(value.id) && (value.shared === null || isRecord(value.shared)) && typeof value.hasSharedChanges === 'boolean' && Array.isArray(value.locales) && value.locales.every(item => isRecord(item) && isString(item.locale) && (item.values === null || isRecord(item.values)) && isNumber(item.required) && isNumber(item.complete) && Array.isArray(item.issues))
 }
 function isTranslationDetails(value: unknown): value is DashboardTranslationDetails { return isRecord(value) && isString(value.id) && Array.isArray(value.translations) && value.translations.every(isTranslation) }
 function isFindResult(value: unknown): value is DashboardFindResult {
-  return isRecord(value) && Array.isArray(value.docs) && value.docs.every(isDocument) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) && isRecord(value.translations) && Object.values(value.translations).every(isNumber)
+  return isRecord(value) && Array.isArray(value.results) && value.results.every(isDocument) && isPaginationResult(value.pagination) && isRecord(value.translations) && Object.values(value.translations).every(isNumber)
 }
 function isHierarchySnapshot(value: unknown): value is HierarchySnapshot {
   return isRecord(value) && (value.mode === 'global' || value.mode === 'per-locale') && isNumber(value.version) && Array.isArray(value.nodes) &&
@@ -1502,8 +1515,8 @@ function isOrderingContexts(value: unknown): value is { readonly contexts: reado
   return isRecord(value) && isNumber(value.total) && Array.isArray(value.contexts) && value.contexts.every(item => isRecord(item) && isString(item.id) && isString(item.title))
 }
 function isRevision(value: unknown): value is DashboardRevision { return isRecord(value) && isString(value.id) && isString(value.model) && isString(value.documentId) && (value.locale === undefined || isString(value.locale)) && isString(value.operation) && isNumber(value.version) && isString(value.createdAt) }
-function isRevisionResult(value: unknown): value is DashboardRevisionResult { return isRecord(value) && Array.isArray(value.docs) && value.docs.every(isRevision) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) }
-function isActivityResult(value: unknown): value is DashboardActivityResult { return isRecord(value) && Array.isArray(value.docs) && value.docs.every(item => isRecord(item) && isString(item.id) && isString(item.action) && isString(item.createdAt) && isRecord(item.resource) && Array.isArray(item.changes)) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) }
+function isRevisionResult(value: unknown): value is DashboardRevisionResult { return isRecord(value) && Array.isArray(value.results) && value.results.every(isRevision) && isPaginationResult(value.pagination) }
+function isActivityResult(value: unknown): value is DashboardActivityResult { return isRecord(value) && Array.isArray(value.results) && value.results.every(item => isRecord(item) && isString(item.id) && isString(item.action) && isString(item.createdAt) && isRecord(item.resource) && Array.isArray(item.changes)) && isPaginationResult(value.pagination) }
 function isComparisonResult(value: unknown): value is DashboardComparisonResult {
   if (!isRecord(value) || !isRecord(value.left) || !isString(value.left.label) || !(value.left.snapshot === null || isRecord(value.left.snapshot)) || !isRecord(value.right) || !isString(value.right.label) || !(value.right.snapshot === null || isRecord(value.right.snapshot)) || !['all', 'shared', 'localized'].includes(String(value.scope)) || !isRecord(value.diff)) return false
   return Array.isArray(value.diff.changes) && Array.isArray(value.diff.changedFields) && value.diff.changedFields.every(isString) && typeof value.diff.comparable === 'boolean'
@@ -1681,8 +1694,8 @@ function isAssetPage(value: unknown): value is { docs: { document: import('aonid
 }
 
 function isMediaCatalog(value: unknown): value is MediaCatalogPage {
-  return isRecord(value) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit) &&
-    Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.id) && isString(row.model) &&
+  return isRecord(value) && Array.isArray(value.results) && isPaginationResult(value.pagination) &&
+    value.results.every(row => isRecord(row) && isString(row.id) && isString(row.model) &&
       isString(row.filename) && isString(row.createdAt) && (row.file === null || isRecord(row.file) &&
         isString(row.file.filename) && isString(row.file.contentType) && isNumber(row.file.size)))
 }
@@ -1800,13 +1813,14 @@ function isNotificationTypeInfo(value: unknown): value is NotificationTypeInfo {
     typeof value.optional === 'boolean' && isString(value.messageKey)
 }
 
-function integrityQuery(input: Record<string, string | number | boolean | undefined>): URLSearchParams {
+function integrityQuery(input: Record<string, unknown>): URLSearchParams {
   const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key, String(value))
+  for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key,
+    value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value))
   return params
 }
 
-function integrityPath(model: string, id: string, input: Record<string, string | number | boolean | undefined>): string {
+function integrityPath(model: string, id: string, input: Record<string, unknown>): string {
   return `/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/integrity?${integrityQuery(input)}`
 }
 

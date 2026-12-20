@@ -127,11 +127,11 @@ test('relationship filters, block projections and nested limits survive planning
         { not: { slug: { in: ['old', null] } } },
       ],
     },
-    pagination: { mode: 'page', page: 5001, limit: 20, includeTotal: true },
+    pagination: { mode: 'page', page: 5001, limit: 20, total: true },
   }
   validateQuery(input, visible)
   const [plan] = createContentQueryPlan(schema, input).queries
-  expect(plan.pagination).toEqual(input.pagination)
+  expect(plan.pagination).toMatchObject(input.pagination)
   expect(plan.where.kind).toBe('and')
   expect(plan.projection.fields).toEqual(
     expect.arrayContaining([expect.objectContaining({ limit: 2 })]),

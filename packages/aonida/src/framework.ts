@@ -93,3 +93,6 @@ export { Module } from './models/types.js'
 export type { UploadTransport } from "../../modules/media/upload-transport.js"
 
 export type { Tag, TagCommand, TagFilter, TagResult } from './contracts/dashboard/tags.js'
+export { normalizePagination, pageMetadata, paginationLimits } from '../../modules/content/pagination.js'
+export type { NormalizedPagination, PageEvidence } from '../../modules/content/pagination.js'
+export type { PaginationConfig, PaginationInput, PaginationResult, Paginated } from '@aonida/sdk/contracts'

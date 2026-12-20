@@ -126,7 +126,7 @@ test(
           where: { section },
           select: { id: true },
         })
-        expect(result.items.map((item) => item.id).sort()).toEqual(ids.sort())
+        expect(result.results.map((item) => item.id).sort()).toEqual(ids.sort())
       }
       expect(await content.query({ model, operation: 'count', locale: 'pl' })).toBe(0)
       const current = await api.findById({ model, locale, id: first })

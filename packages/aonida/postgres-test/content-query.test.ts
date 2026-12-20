@@ -90,10 +90,10 @@ describe('PostgreSQL public Content query semantics', () => {
           where: whereAda,
           sort: 'title',
           select: { id: true, title: true, author: { name: true } },
-          pagination: { mode: 'page', page: 1, limit: 2, includeTotal: true },
+          pagination: { mode: 'page', page: 1, limit: 2, total: true },
         })) as {
-          items: { id: string; title: string; author: { name: string } }[]
-          pageInfo: { total: number; hasNextPage: boolean }
+          results: { id: string; title: string; author: { name: string } }[]
+          pagination: { total: { items: number }; nav: { has: { next: boolean } } }
         }
         const secondPage = (await runtime.content.query({
           operation: 'find',
@@ -102,7 +102,7 @@ describe('PostgreSQL public Content query semantics', () => {
           sort: 'title',
           select: { id: true },
           pagination: { mode: 'page', page: 2, limit: 2 },
-        })) as { items: { id: string }[]; pageInfo: { hasNextPage: boolean } }
+        })) as { results: { id: string }[]; pagination: { nav: { has: { next: boolean } } } }
         const count = await runtime.content.query({
           operation: 'count',
           model: 'query_articles',
@@ -118,13 +118,13 @@ describe('PostgreSQL public Content query semantics', () => {
           .slice(0, 3)
           .map((article) => article.id)
           .sort()
-        expect(firstPage).toMatchObject({ pageInfo: { total: 3, hasNextPage: true } })
-        expect(firstPage.items.map((item) => item.id)).toEqual(adaIds.slice(0, 2))
+        expect(firstPage).toMatchObject({ pagination: { total: { items: 3 }, nav: { has: { next: true } } } })
+        expect(firstPage.results.map((item) => item.id)).toEqual(adaIds.slice(0, 2))
         expect(
-          firstPage.items.every((item) => item.title === 'Same' && item.author.name === 'Ada'),
+          firstPage.results.every((item) => item.title === 'Same' && item.author.name === 'Ada'),
         ).toBe(true)
-        expect(secondPage.items.map((item) => item.id)).toEqual(adaIds.slice(2))
-        expect(secondPage.pageInfo.hasNextPage).toBe(false)
+        expect(secondPage.results.map((item) => item.id)).toEqual(adaIds.slice(2))
+        expect(secondPage.pagination.nav.has.next).toBe(false)
         expect(count).toBe(3)
         expect(manyCount).toBe(3)
       } finally {

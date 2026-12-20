@@ -114,8 +114,8 @@ export async function listEditorialCalendar(runtime: CalendarServices, actorId: 
   await mapLimit(projectionGroups, 12, async group => {
     const model = runtime.schema.models.find(candidate => candidate.id === group.model)
     for (const chunk of group.batches) {
-      const result = model ? await runtime.api.find({ model: group.model, ...(group.locale ? { locale: group.locale } : {}), stage: 'draft', where: { id: { in: chunk } }, page: 1, limit: chunk.length, context }) : undefined
-      const documents = new Map((result?.docs ?? []).map(document => [document.id, document]))
+      const result = model ? await runtime.api.find({ model: group.model, ...(group.locale ? { locale: group.locale } : {}), stage: 'draft', where: { id: { in: chunk } }, pagination: { limit: chunk.length }, context }) : undefined
+      const documents = new Map((result?.results ?? []).map(document => [document.id, document]))
       await mapLimit(chunk, 24, async id => {
         const request = projectionRequests.get(projectionKey({ model: group.model, id, ...(group.locale ? { locale: group.locale } : {}) }))!
         const document = documents.get(id)

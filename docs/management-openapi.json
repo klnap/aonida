@@ -3603,23 +3603,13 @@
         ],
         "parameters": [
           {
-            "name": "limit",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           },
           {
             "name": "status",
@@ -7714,23 +7704,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           },
           {
             "name": "from",
@@ -8703,26 +8683,13 @@
             "description": "Defaults to draft (the working projection). published requires a publishing model."
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           },
           {
             "name": "fields",
@@ -10585,26 +10552,13 @@
             "description": "Explicit registered locale. Omitted: Core resolves the global default, which must be available for the model."
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           }
         ],
         "responses": {
@@ -11426,15 +11380,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           }
         ],
         "responses": {
@@ -11837,6 +11789,192 @@
       }
     },
     "schemas": {
+      "Pagination": {
+        "oneOf": [
+          {
+            "const": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "const": "page"
+              },
+              "page": {
+                "type": "integer"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "range": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "integer"
+                  },
+                  "to": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "additionalProperties": false
+              },
+              "total": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "pages": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "items",
+                  "pages"
+                ],
+                "additionalProperties": false
+              },
+              "nav": {
+                "type": "object",
+                "properties": {
+                  "has": {
+                    "type": "object",
+                    "properties": {
+                      "prev": {
+                        "type": "boolean"
+                      },
+                      "next": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "prev",
+                      "next"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "pages": {
+                    "type": "object",
+                    "properties": {
+                      "prev": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "next": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "prev",
+                      "next"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "has",
+                  "pages"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "mode",
+              "page",
+              "limit",
+              "range",
+              "nav"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "const": "cursor"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "items"
+                ],
+                "additionalProperties": false
+              },
+              "nav": {
+                "type": "object",
+                "properties": {
+                  "has": {
+                    "type": "object",
+                    "properties": {
+                      "prev": {
+                        "type": "boolean"
+                      },
+                      "next": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "prev",
+                      "next"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "cursors": {
+                    "type": "object",
+                    "properties": {
+                      "prev": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "next": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "prev",
+                      "next"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "has",
+                  "cursors"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "mode",
+              "limit",
+              "nav"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
       "Error": {
         "type": "object",
         "properties": {
@@ -13968,16 +14106,20 @@
           "contractVersion": {
             "const": 1
           },
-          "jobs": {
+          "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/JobExecution"
             }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           }
         },
         "required": [
           "contractVersion",
-          "jobs"
+          "results",
+          "pagination"
         ],
         "additionalProperties": false
       },
@@ -15067,28 +15209,20 @@
           "contractVersion": {
             "const": 1
           },
-          "items": {
+          "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Document"
             }
           },
-          "total": {
-            "type": "integer"
-          },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           }
         },
         "required": [
           "contractVersion",
-          "items",
-          "total",
-          "page",
-          "limit"
+          "results",
+          "pagination"
         ],
         "additionalProperties": false
       },
@@ -15368,31 +15502,19 @@
           "result": {
             "type": "object",
             "properties": {
-              "docs": {
+              "results": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/Revision"
                 }
               },
-              "totalDocs": {
-                "type": "integer"
-              },
-              "page": {
-                "type": "integer"
-              },
-              "limit": {
-                "type": "integer"
-              },
-              "totalPages": {
-                "type": "integer"
+              "pagination": {
+                "$ref": "#/components/schemas/Pagination"
               }
             },
             "required": [
-              "docs",
-              "totalDocs",
-              "page",
-              "limit",
-              "totalPages"
+              "results",
+              "pagination"
             ],
             "additionalProperties": false
           }
@@ -15505,7 +15627,7 @@
           "contractVersion": {
             "const": 1
           },
-          "entries": {
+          "results": {
             "type": "array",
             "items": {
               "type": "object",
@@ -15545,18 +15667,14 @@
               "additionalProperties": false
             }
           },
-          "total": {
-            "type": "integer"
-          },
-          "page": {
-            "type": "integer"
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           }
         },
         "required": [
           "contractVersion",
-          "entries",
-          "total",
-          "page"
+          "results",
+          "pagination"
         ],
         "additionalProperties": false
       },
@@ -15731,27 +15849,19 @@
           "result": {
             "type": "object",
             "properties": {
-              "docs": {
+              "results": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/MediaEntry"
                 }
               },
-              "total": {
-                "type": "integer"
-              },
-              "page": {
-                "type": "integer"
-              },
-              "limit": {
-                "type": "integer"
+              "pagination": {
+                "$ref": "#/components/schemas/Pagination"
               }
             },
             "required": [
-              "docs",
-              "total",
-              "page",
-              "limit"
+              "results",
+              "pagination"
             ],
             "additionalProperties": false
           }

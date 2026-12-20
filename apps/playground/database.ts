@@ -67,8 +67,7 @@ try {
       ],
     },
     sort: ['-createdAt'],
-    page: 1,
-    limit: 10,
+    pagination: { page: 1, limit: 10, total: true },
   })
   const first = await runtime.api.findOne({ model: 'articles', locale: 'pl', where: { slug: { eq: `pierwszy-artykul-${suffix}` } } })
   const byId = await runtime.api.findById({ model: 'articles', id: article.id, locale: 'en' })
@@ -90,7 +89,7 @@ try {
 
   console.log(JSON.stringify({
     created: { category, article, english, page },
-    query: { docs: filtered.docs, totalDocs: filtered.totalDocs, page: filtered.page, limit: filtered.limit, totalPages: filtered.totalPages, first, byId },
+    query: { ...filtered, first, byId },
     update: { before: beforeUpdate, polish: polishAfterUpdate, english: englishAfterUpdate, articleCount },
     singleton: { before: settingsBefore, updated: settings, after: settingsAfter },
   }, null, 2))

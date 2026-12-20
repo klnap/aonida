@@ -139,6 +139,13 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
           invalid('A resource can have up to 50 tags.')
         response.total++
       }
+      if (command.action === 'assigned' && response.total) {
+        const ids = [...new Set(Object.values(response.assignments).flat())]
+        response.tags = metadata(await db.execute(sql`WITH RECURSIVE visible AS (
+          SELECT * FROM aonida_content.tags WHERE id IN (${sql.join(ids)})
+          UNION SELECT parent.* FROM aonida_content.tags parent JOIN visible ON visible.parent_id = parent.id
+        ) SELECT * FROM visible ORDER BY id`)).tags
+      }
       return response
     },
   }

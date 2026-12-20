@@ -53,24 +53,24 @@ test(
       await trashed('Other', 'alice', 'records')
       const note = await api.create({ model: 'notes', data: { title: 'Private' }, context })
       await api.delete({ model: 'notes', id: note.id, expectedVersion: note.version, context })
-      expect((await api.listTrash({ context })).total).toBe(5)
-      const [receipt] = (await api.listTrash({ context, query: mixed })).entries
+      expect((await api.listTrash({ pagination: { total: true }, context })).pagination.total.items).toBe(5)
+      const [receipt] = (await api.listTrash({ pagination: { total: true }, context, query: mixed })).results
       await expect(
         api.restoreTrash({ model, id: mixed, expectedVersion: receipt.version, trashedAt: receipt.trashedAt }),
       ).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
-      expect(await api.listTrash({ query: 'confidential' })).toEqual({ entries: [], total: 0 })
-      expect(await api.listTrash({})).toMatchObject({
-        total: 1,
-        entries: [{ id: allowed, title: 'Public' }],
+      expect(await api.listTrash({ pagination: { total: true }, query: 'confidential' })).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
+      expect(await api.listTrash({ pagination: { total: true } })).toMatchObject({
+        pagination: { total: { items: 1 } },
+        results: [{ id: allowed, title: 'Public' }],
       })
-      expect(await api.listTrash({ model, query: 'ENGLISH' })).toMatchObject({
-        total: 1,
-        entries: [{ id: allowed }],
+      expect(await api.listTrash({ pagination: { total: true }, model, query: 'ENGLISH' })).toMatchObject({
+        pagination: { total: { items: 1 } },
+        results: [{ id: allowed }],
       })
-      const [entry] = (await api.listTrash({ model, query: allowed })).entries
+      const [entry] = (await api.listTrash({ pagination: { total: true }, model, query: allowed })).results
       expect(await api.restoreTrash({ model, id: allowed, expectedVersion: entry.version, trashedAt: entry.trashedAt })).toBe(true)
-      expect(await api.listTrash({})).toEqual({ entries: [], total: 0 })
-      expect((await api.listTrash({ context })).total).toBe(4)
+      expect(await api.listTrash({ pagination: { total: true } })).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
+      expect((await api.listTrash({ pagination: { total: true }, context })).pagination.total.items).toBe(4)
     }),
   60000,
 )
@@ -108,6 +108,6 @@ test('record preflight and lifecycle reads honor stored and proposed ownership',
     await api.delete({ model, expectedVersion: 1, id: other.id })
     await expect(restore(id)).resolves.toBeUndefined()
     await expect(restore(other.id)).rejects.toMatchObject(denied)
-    expect((await api.listTrash({ model, context })).entries.map((row) => row.id)).toEqual([id])
+    expect((await api.listTrash({ pagination: { total: true }, model, context })).results.map((row) => row.id)).toEqual([id])
   })
 }, 60000)

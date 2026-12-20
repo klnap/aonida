@@ -123,8 +123,8 @@ export function createPublicationScheduling(options: {
     const scopes = record.locales.length ? record.locales : [undefined]
     for (const locale of scopes) for (const action of actions) {
       const result = await options.api.findActivity({ resourceType: 'document', resourceModel: record.model, resourceId: record.documentId,
-        action, from, ...(locale ? { locale } : {}), limit: 100 })
-      if (result.totalDocs > 100 || result.docs.some(item => item.correlationId !== `publication-schedule:${record.id}`)) return true
+        action, from, ...(locale ? { locale } : {}), pagination: { limit: 100 } })
+      if (result.pagination && result.pagination.nav.has.next || result.results.some(item => item.correlationId !== `publication-schedule:${record.id}`)) return true
     }
     return false
   }

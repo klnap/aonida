@@ -76,9 +76,9 @@ export function collectionChanges(runtime: CollectionServices) {
     // scope. Their review uses lifecycle metadata and must work when the global default
     // is excluded by this model's Selected policy.
     if (change.kind !== 'trash' && change.kind !== 'publish-all') {
-      const page = await runtime.api.find({ model: model.id, where: { id: { in: ids } }, limit: ids.length, context,
+      const page = await runtime.api.find({ model: model.id, where: { id: { in: ids } }, pagination: { limit: ids.length }, context,
         ...(model.localization !== 'none' ? { ...(readLocale ? { locale: readLocale } : {}), allLocales: true } : {}) })
-      for (const item of page.docs) documents.set(item.id, item)
+      for (const item of page.results) documents.set(item.id, item)
     }
     const lifecycle = await runtime.api.getLifecycleMetadata({ model: model.id, ids, context, ...(locale ? { locale } : {}) })
     const versions = new Map(lifecycle.map(item => [item.id, item]))

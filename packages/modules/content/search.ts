@@ -1,3 +1,5 @@
+import type { Paginated, PaginationInput } from '@aonida/sdk/contracts'
+import { normalizePagination, pageMetadata } from './pagination.js'
 import { roleFieldScope, roleReadPermission } from '../auth/field-access.js'
 import type { OperationContext } from './types.js'
 import { fail, OperationError } from "aonida/errors"
@@ -158,12 +160,27 @@ export interface ApplicationSearchInput<Name extends string = string> {
   readonly model?: Name | readonly Name[]
   readonly stage?: 'draft' | 'published'
   readonly locale?: string
-  readonly limit?: number
+  readonly pagination?: PaginationInput
   readonly signal?: AbortSignal
 }
-export interface ApplicationSearchResult<Name extends string = string> {
-  readonly results: readonly (Omit<ContentSearchHit, 'tier' | 'relevance' | 'model'> & { readonly model: Name })[]
-  readonly truncated: boolean
+export type ApplicationSearchResult<Name extends string = string, P = PaginationInput> = Paginated<{
+  readonly model: Name
+  readonly data: Omit<ContentSearchHit, 'tier' | 'relevance' | 'model'>
+}, P>
+
+export interface GroupOptions {
+  readonly pagination?: PaginationInput
+  readonly where?: import('./types.js').Where
+  readonly sort?: string | readonly string[]
+  readonly select?: Readonly<Record<string, true>>
+}
+export interface GroupSearchInput extends Omit<ApplicationSearchInput, 'model'> {
+  readonly groupBy: 'model'
+  readonly model: Readonly<Record<string, GroupOptions>>
+}
+export interface GroupSearchResult {
+  readonly results: Readonly<Record<string, readonly import('./types.js').LocalDocument[]>>
+  readonly pagination: Readonly<Record<string, import('./types.js').FindResult['pagination']>>
 }
 
 export interface ContentSearchInput {
@@ -172,8 +189,8 @@ export interface ContentSearchInput {
   readonly locale?: string
   readonly allLocales?: boolean
   readonly scope?: 'all' | 'media' | { readonly model: string }
-  readonly visibility: { readonly grants: readonly SearchGrant[] }
-  readonly limit?: number
+  readonly visibility: { readonly grants: readonly SearchGrant[]; readonly actor?: OperationContext['actor']; readonly authorization?: OperationContext['authorization'] }
+  readonly pagination?: PaginationInput
   readonly signal?: AbortSignal
 }
 export interface ContentSearchHit {
@@ -185,10 +202,7 @@ export interface ContentSearchHit {
   readonly tier: number
   readonly relevance: number
 }
-export interface ContentSearchResult {
-  readonly results: readonly ContentSearchHit[]
-  readonly truncated: boolean
-}
+export type ContentSearchResult = Paginated<ContentSearchHit, PaginationInput>
 export interface SearchDatabaseInput {
   readonly query: string
   readonly exactId?: string
@@ -198,12 +212,12 @@ export interface SearchDatabaseInput {
   readonly modelLocales: Readonly<Record<string, readonly string[]>>
   readonly allLocales: boolean
   readonly grants: readonly SearchGrant[]
-  readonly limit: number
+  readonly window: import('aonida/database/postgres/pagination').WindowRequest
   readonly signal?: AbortSignal
 }
 export type SearchDatabase = (input: SearchDatabaseInput) => Promise<ContentSearchResult>
 
-export function createContentSearch(schema: CompiledSchema, execute: SearchDatabase | undefined, localization: LocalizationDatabaseOperations | undefined) {
+export function createContentSearch(schema: CompiledSchema, execute: SearchDatabase | undefined, localization: LocalizationDatabaseOperations | undefined, options?: import('./public/types.js').ContentAPIOptions) {
   return async (input: ContentSearchInput): Promise<ContentSearchResult> => {
     input.signal?.throwIfAborted()
     if (typeof input.query !== 'string' || input.query.length > 120 || input.query.includes('\0') ||
@@ -259,8 +273,8 @@ export function createContentSearch(schema: CompiledSchema, execute: SearchDatab
     }, 0) > 2048) {
       throw new OperationError('SEARCH_INCOMPLETE', 'Search scope exceeds supported limits. Narrow the scope or choose one locale.')
     }
-    const limit = input.limit ?? 50
-    if (!Number.isInteger(limit) || limit < 1 || limit > 50) fail('QUERY_VALIDATION_ERROR', 'Invalid search result limit.')
+    if ('limit' in input || 'page' in input) fail('QUERY_VALIDATION_ERROR', 'Use pagination to provide page and limit.')
+    const plan = normalizePagination(input.pagination, options?.pagination, 50)
     const effectiveGrants = scoped.flatMap(model => {
       const grant = grants.get(model.id)!
       const search = model.adminSearch!
@@ -269,9 +283,11 @@ export function createContentSearch(schema: CompiledSchema, execute: SearchDatab
       return [{ model: model.id, fields, matchIdentity: grant.matchIdentity === true, ids: grant.ids }]
     })
     const query = input.query.trim()
-    if (!/[\p{L}\p{N}]/u.test(query) || !effectiveGrants.length) return { results: [], truncated: false }
+    if (!/[\p{L}\p{N}]/u.test(query) || !effectiveGrants.length) return { results: [], pagination: pageMetadata(plan, 0, { total: 0, prev: false, next: false }) }
     if (!execute) throw new OperationError('SEARCH_UNAVAILABLE', 'The configured adapter does not provide content search.')
-    return execute({ query, stage: input.stage, locales, modelLocales, allLocales: input.allLocales === true, grants: effectiveGrants, limit,
+    return execute({ query, stage: input.stage, locales, modelLocales, allLocales: input.allLocales === true, grants: effectiveGrants,
+      window: { plan, secret: options?.cursorSecret, binding: { operation: 'search', query, stage: input.stage, modelLocales,
+        allLocales: input.allLocales === true, grants: effectiveGrants, actor: input.visibility.actor, authorization: input.visibility.authorization } },
       ...(isDocumentId(query) ? { exactId: query } : {}),
       ...(input.signal ? { signal: input.signal } : {}) })
   }

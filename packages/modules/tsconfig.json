@@ -62,6 +62,9 @@
       "aonida/database/postgres/orm/sql": [
         "../aonida/src/database/postgres/orm/sql.ts"
       ],
+      "aonida/database/postgres/pagination": [
+        "../aonida/src/database/postgres/pagination.ts"
+      ],
       "aonida/database/postgres/result": [
         "../aonida/src/database/postgres/result.ts"
       ],

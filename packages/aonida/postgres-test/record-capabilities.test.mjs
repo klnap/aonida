@@ -40,8 +40,8 @@ function exercise(name, work) {
           const verify = async (expected) => {
             const list = await editor(collection)
             const { document } = await editor(path)
-            expect(list.items[0].id).toBe(doc.id)
-            expect(list.items[0].recordCapabilities).toEqual(document.recordCapabilities)
+            expect(list.results[0].id).toBe(doc.id)
+            expect(list.results[0].recordCapabilities).toEqual(document.recordCapabilities)
             expect(document.recordCapabilities).toMatchObject(expected)
             return document
           }
@@ -136,7 +136,7 @@ exercise(
       expectedVersion: doc.version,
       impactToken: await token('trash'),
     })
-    const entry = async () => (await editor('trash?model=reports')).entries[0]
+    const entry = async () => (await editor('trash?model=reports')).results[0]
     const original = await entry()
     expect(original.recordCapabilities).toEqual({
       update: false,

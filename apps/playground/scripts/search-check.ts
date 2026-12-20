@@ -15,7 +15,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     for (let guard = 0; !progress.ready && guard < 50; guard++) progress = await backfillPostgresSearch({ url, schema: cms.schema }, 50)
     if (!progress.ready) throw new Error('Search backfill did not finish.')
     const found = await cms.search({
-      query: `Wyszukiwarka ${suffix}`, stage: 'draft', locale: 'pl', limit: 5,
+      query: `Wyszukiwarka ${suffix}`, stage: 'draft', locale: 'pl', pagination: { limit: 5 },
       visibility: { grants: [{ model: 'articles', fields: ['title'], matchIdentity: false, ids: 'all' }] },
     })
     if (!found.results.length) throw new Error(`Search found nothing: ${JSON.stringify(found).slice(0, 200)}`)

@@ -61,7 +61,7 @@ export function MediaDetailRoute() {
   if (record.isError) return <ErrorPanel title={t('media.loadFailed')} error={record.error} retrying={record.isFetching} retry={() => void record.refetch()} />
   const document = record.data.document
   if (!document) return <NotFound title={t('media.unavailable')} detail={t('media.selectUnavailable')} />
-  const rows = origin && neighbors.isSuccess ? neighbors.data.docs : []
+  const rows = origin && neighbors.isSuccess ? neighbors.data.results : []
   const index = rows.findIndex(row => mediaKey(row) === mediaKey(asset))
   const entry = index >= 0 ? rows[index] : undefined
   const previous = index > 0 ? rows[index - 1] : undefined

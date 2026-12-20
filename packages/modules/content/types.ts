@@ -127,9 +127,8 @@ export interface FindInput {
   readonly model: string
   readonly locale?: string
   readonly where?: Where
-  readonly sort?: readonly string[]
-  readonly page?: number
-  readonly limit?: number
+  readonly sort?: string | readonly string[]
+  readonly pagination?: import('@aonida/sdk/contracts').PaginationInput
   readonly stage?: 'draft' | 'published'
   readonly publication?: 'draft' | 'published' | 'modified'
   readonly allLocales?: boolean
@@ -137,13 +136,7 @@ export interface FindInput {
   readonly context?: OperationContext
 }
 
-export interface FindResult {
-  readonly docs: readonly LocalDocument[]
-  readonly totalDocs: number
-  readonly page: number
-  readonly limit: number
-  readonly totalPages: number
-}
+export type FindResult = import('@aonida/sdk/contracts').Paginated<LocalDocument, import('@aonida/sdk/contracts').PaginationInput>
 
 export interface TranslationCounts {
   readonly id: string
@@ -252,8 +245,7 @@ export interface RevisionQueryInput {
   readonly model: string
   readonly id: string
   readonly locale?: string
-  readonly page?: number
-  readonly limit?: number
+  readonly pagination?: import('@aonida/sdk/contracts').PaginationInput
   readonly includeSummaries?: boolean
   readonly context?: OperationContext
 }
@@ -286,13 +278,7 @@ export interface RevisionDocument {
   readonly createdAt: string
 }
 
-export interface RevisionFindResult {
-  readonly docs: readonly RevisionDocument[]
-  readonly totalDocs: number
-  readonly page: number
-  readonly limit: number
-  readonly totalPages: number
-}
+export type RevisionFindResult = import('@aonida/sdk/contracts').Paginated<RevisionDocument, import('@aonida/sdk/contracts').PaginationInput>
 
 export interface ActivityQueryInput {
   readonly resourceType?: string
@@ -305,8 +291,7 @@ export interface ActivityQueryInput {
   readonly fieldIdentity?: readonly string[]
   readonly from?: string
   readonly to?: string
-  readonly page?: number
-  readonly limit?: number
+  readonly pagination?: import('@aonida/sdk/contracts').PaginationInput
   readonly context?: OperationContext
 }
 export interface RecordActivityInput {
@@ -339,13 +324,7 @@ export interface ActivityRecord {
   readonly revisionReferences: readonly string[]
   readonly createdAt: string
 }
-export interface ActivityFindResult {
-  readonly docs: readonly ActivityRecord[]
-  readonly totalDocs: number
-  readonly page: number
-  readonly limit: number
-  readonly totalPages: number
-}
+export type ActivityFindResult = import('@aonida/sdk/contracts').Paginated<ActivityRecord, import('@aonida/sdk/contracts').PaginationInput>
 
 export interface RestoreRevisionInput extends LifecycleInput {
   readonly revisionId: string
@@ -385,19 +364,19 @@ export interface LocalTransactionAPI {
   previewImpact(input: ImpactInput): Promise<ImpactResult>
   inspectDependencies(input: IntegrityTarget & { readonly stage: 'draft' | 'published'; readonly direction: 'incoming' | 'outgoing'; readonly page?: number; readonly context?: OperationContext }): Promise<{ readonly entries: readonly Dependency[]; readonly complete: boolean; readonly unsupported: boolean; readonly hasMore: boolean }>
   inspectQuality(input: IntegrityTarget & { readonly allLocales?: boolean; readonly stage: 'draft' | 'published'; readonly context?: OperationContext }): Promise<readonly IntegrityIssue[]>
-  listTrash(input: { readonly model?: string; readonly query?: string; readonly page?: number; readonly context?: OperationContext }): Promise<{ readonly entries: readonly TrashEntry[]; readonly total: number }>
+  listTrash(input: { readonly model?: string; readonly query?: string; readonly pagination?: import('@aonida/sdk/contracts').PaginationInput; readonly context?: OperationContext }): Promise<import('@aonida/sdk/contracts').Paginated<TrashEntry, import('@aonida/sdk/contracts').PaginationInput>>
   restoreTrash(input: RestoreTrashInput): Promise<boolean>
   purgeTrash(input: PurgeTrashInput): Promise<PurgeTrashResult>
 
   create(input: CreateInput): Promise<LocalDocument>
   createLocale(input: CreateLocaleInput): Promise<LocalDocument>
   find(input: FindInput): Promise<FindResult>
-  findOne(input: Omit<FindInput, 'page' | 'limit'>): Promise<LocalDocument | null>
+  findOne(input: Omit<FindInput, 'pagination'>): Promise<LocalDocument | null>
   findById(input: FindByIdInput): Promise<LocalDocument | null>
   update(input: UpdateInput | SingletonUpdateInput): Promise<LocalDocument>
   delete(input: FindByIdInput): Promise<boolean>
   deleteLocale(input: DeleteLocaleInput): Promise<boolean>
-  count(input: Omit<FindInput, 'sort' | 'page' | 'limit'>): Promise<number>
+  count(input: Omit<FindInput, 'sort' | 'pagination'>): Promise<number>
   get(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<LocalDocument | null>
   getSingletonIdentity(input: { readonly model: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<{ readonly id: string; readonly version?: number } | null>
   getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<readonly TranslationCounts[]>

@@ -52,9 +52,9 @@ test(
         breakdown: { note: 'net', charge: 10 },
       })
       expect(
-        (await api.find({ model, where: { total: { eq: 20 } } })).docs.map((d) => d.id),
+        (await api.find({ model, where: { total: { eq: 20 } } })).results.map((d) => d.id),
       ).toEqual([item.id])
-      expect((await api.find({ model, where: { total: { eq: 12 } } })).docs).toEqual([])
+      expect((await api.find({ model, where: { total: { eq: 12 } } })).results).toEqual([])
     }),
   30000,
 )
@@ -143,8 +143,8 @@ test(
       const key = { model, id: item.id }
       await api.delete({ ...key, expectedVersion: item.version })
       const {
-        entries: [receipt],
-      } = await api.listTrash({ model, query: item.id })
+        results: [receipt],
+      } = await api.listTrash({ pagination: { total: true }, model, query: item.id })
       const restore = await api.previewImpact({ ...key, operation: 'restore' })
       const purge = await api.previewImpact({ ...key, operation: 'purge' })
       expect({ restore: restore.issues, purge: purge.issues }).toEqual({ restore: [], purge: [] })
@@ -216,7 +216,7 @@ test(
         expectedVersion: saved.version,
         data: { price: 31 },
       })
-      const initial = (await api.findRevisions(en)).docs.find((r) => r.operation === 'create')
+      const initial = (await api.findRevisions(en)).results.find((r) => r.operation === 'create')
       const localRevision = initial.id
       expect(await api.findRevision({ ...key, revisionId: localRevision }))
         .toMatchObject({ snapshot: { stock: 2, price: 7 } })

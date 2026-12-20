@@ -14,8 +14,19 @@ const list = (items: unknown) => ({ type: 'array', items }) as const
 const envelope = (properties: Record<string, unknown>, required?: readonly string[]) =>
   obj({ contractVersion: { const: 1 }, ...properties }, required ?? ['contractVersion', ...Object.keys(properties)])
 
+const directions = (value: Schema) => obj({ prev: value, next: value })
+const has = directions(bool)
+const paginated = (item: Schema) => ({ results: list(item), pagination: ref('Pagination') })
+
 /** Component schemas for every response. Core-owned deep structures state their known members. */
 const schemas: Record<string, Schema> = {
+  Pagination: { oneOf: [
+    { const: false },
+    obj({ mode: { const: 'page' }, page: int, limit: int, range: obj({ from: int, to: int }), total: obj({ items: int, pages: int }),
+      nav: obj({ has, pages: directions({ type: ['integer', 'null'] }) }) }, ['mode', 'page', 'limit', 'range', 'nav']),
+    obj({ mode: { const: 'cursor' }, limit: int, total: obj({ items: int }),
+      nav: obj({ has, cursors: directions({ type: ['string', 'null'] }) }) }, ['mode', 'limit', 'nav']),
+  ] },
   Error: obj({ error: { type: 'object', properties: { code: str, message: str, params: { type: 'object' }, presentation: { type: 'object' }, errorReason: str,
     issues: list({ type: 'object' }), validation: { type: 'object' },
     validationIssues: list(obj({ path: str, code: str, message: str })),
@@ -91,7 +102,7 @@ const schemas: Record<string, Schema> = {
   RedirectScopeDeleteResponse: envelope({ deleted: { const: true }, id: str }),
   JobAttempt: obj({ attempt: int, startedAt: str, finishedAt: str, status: str, error: json }, ['attempt', 'startedAt', 'status']),
   JobExecution: obj({ id: str, name: str, status: { enum: ['queued', 'running', 'succeeded', 'failed', 'cancelled'] }, scheduledAt: str, startedAt: str, completedAt: str, attempts: int, retryAvailable: bool, progress: json, result: json, error: obj({ code: str, message: str }), actor: obj({ type: { enum: ['user', 'system'] }, id: str }, ['type']), attemptHistory: list(ref('JobAttempt')) }, ['id', 'name', 'status', 'scheduledAt', 'attempts']),
-  JobsResponse: envelope({ jobs: list(ref('JobExecution')) }),
+  JobsResponse: envelope(paginated(ref('JobExecution'))),
   JobResponse: envelope({ job: ref('JobExecution') }),
   JobActionResponse: envelope({ changed: bool, job: ref('JobExecution') }, ['contractVersion', 'changed']),
   JobSchedule: obj({ id: str, name: str, recurrence: obj({ kind: { enum: ['interval', 'calendar'] }, everyMs: int, cron: str }, ['kind']), everyMs: int, cron: str, timeZone: str, overlap: { enum: ['allow', 'skip'] }, active: bool, nextRunAt: str, lastRunAt: str }, ['id', 'name', 'recurrence', 'timeZone', 'overlap', 'active', 'nextRunAt']),
@@ -120,7 +131,7 @@ const schemas: Record<string, Schema> = {
   ModelLocalePolicyResponse: envelope({ policy: ref('ModelLocalePolicy'), effectiveLocales: list(str) }),
   Document: { type: 'object', description: 'Document projection: system fields plus the model fields of the requested locale and stage.', properties: { id: str, createdAt: str, updatedAt: str, locale: str, localeId: str, version: int, status: { enum: ['draft', 'published', 'modified', 'missing'] } }, required: ['id', 'createdAt', 'updatedAt'], additionalProperties: json },
   DocumentResponse: envelope({ document: ref('Document') }),
-  DocumentListResponse: envelope({ items: list(ref('Document')), total: int, page: int, limit: int }),
+  DocumentListResponse: envelope(paginated(ref('Document'))),
   MutationResult: obj({ model: str, id: str, locale: str, version: int, createdAt: str, updatedAt: str, status: { enum: ['draft', 'published', 'modified', 'missing'] }, changed: bool }, ['model', 'id']),
   MutationResponse: envelope({ result: ref('MutationResult') }),
   LocalizationResponse: envelope({ workspace: { type: 'object', description: 'Shared values plus one entry per effective locale with status, completeness and issues.', required: ['id', 'shared', 'locales', 'hasSharedChanges'], additionalProperties: true } }),
@@ -128,17 +139,17 @@ const schemas: Record<string, Schema> = {
   LifecycleResponse: envelope({ lifecycle: { type: 'object', required: ['id', 'version', 'status', 'locales'], properties: { id: str, version: int, status: { enum: ['draft', 'published', 'modified', 'missing'] }, publishedAt: str, locales: list({ type: 'object', required: ['locale', 'working', 'published', 'status'], additionalProperties: true }) }, additionalProperties: true } }),
   DependenciesResponse: envelope({ direction: { enum: ['incoming', 'outgoing'] }, stage: { enum: ['draft', 'published'] }, entries: list({ type: 'object', required: ['model', 'id', 'path', 'kind', 'sourceModel', 'sourceId', 'stage', 'scope'], additionalProperties: true }), complete: bool, unsupported: bool, hasMore: bool }),
   ImpactResponse: envelope({ impact: { type: 'object', description: 'Read-only analysis. The token is required by trash, restore and (when reported) publication writes and is rechecked transactionally.', required: ['status', 'issues', 'locales', 'sharedImpact', 'dependencies', 'token'], properties: { status: { enum: ['ready', 'warnings', 'blocked', 'unavailable'] }, token: { type: 'string', pattern: '^[a-f0-9]{64}$' }, version: int }, additionalProperties: true } }),
-  RevisionsResponse: envelope({ result: obj({ docs: list(ref('Revision')), totalDocs: int, page: int, limit: int, totalPages: int }) }),
+  RevisionsResponse: envelope({ result: obj(paginated(ref('Revision'))) }),
   Revision: { type: 'object', required: ['id', 'model', 'documentId', 'operation', 'version', 'createdAt'], properties: { id: str, model: str, documentId: str, locale: str, operation: str, version: int, changedFields: list(str), snapshot: ref('JsonObject'), createdAt: str }, additionalProperties: true },
   RevisionResponse: envelope({ revision: ref('Revision') }),
   PublishAllResponse: envelope({ result: obj({ version: int, publishedLocales: list(str), sharedChanged: bool }) }),
-  TrashResponse: envelope({ entries: list(obj({ model: str, id: str, title: str, locales: list(str), trashedAt: str, actorId: str, version: int }, ['model', 'id', 'title', 'locales', 'trashedAt'])), total: int, page: int }),
+  TrashResponse: envelope(paginated(obj({ model: str, id: str, title: str, locales: list(str), trashedAt: str, actorId: str, version: int }, ['model', 'id', 'title', 'locales', 'trashedAt']))),
   DocumentTrashResponse: envelope({ model: str, id: str, trashed: bool }),
   TrashRestoreResponse: envelope({ restored: bool, model: str, id: str }),
   LocaleVariantDeleteResponse: envelope({ model: str, id: str, locale: str, deleted: bool }),
   CollectionChangeResponse: envelope({ token: str, records: list({ type: 'object', required: ['id', 'title', 'status'], properties: { id: str, title: str, status: str, reason: str, message: str }, additionalProperties: true }) }, ['contractVersion', 'records']),
   MediaEntry: { type: 'object', required: ['model', 'id', 'filename', 'createdAt', 'kind', 'file'], additionalProperties: true, properties: { model: str, id: str, filename: str, createdAt: str, kind: { enum: ['image', 'video', 'audio', 'file', null] }, file: { type: ['object', 'null'] } } },
-  MediaListResponse: envelope({ result: obj({ docs: list(ref('MediaEntry')), total: int, page: int, limit: int }) }),
+  MediaListResponse: envelope({ result: obj(paginated(ref('MediaEntry'))) }),
   MediaFileMetadata: { type: 'object', required: ['filename', 'size', 'contentType', 'createdAt', 'kind'], properties: { filename: str, size: int, contentType: str, createdAt: str, kind: { enum: ['image', 'video', 'audio', 'file'] }, width: int, height: int, duration: { type: 'number' }, format: str }, additionalProperties: true },
   MediaMetadataResponse: envelope({ metadata: ref('MediaFileMetadata') }),
   MediaRenditionsResponse: envelope({ renditions: list(ref('MediaRendition')) }),

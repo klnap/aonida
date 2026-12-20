@@ -46,11 +46,11 @@ test('registered owners isolate document persistence, status and reversible modu
         expect(await sql.unsafe(`SELECT id FROM "${catalog}".settings`)).toEqual([{ id: saved.id }])
         expect(await migrateRegisteredOwners(compileAppSchema({ models: [] }), { url, folder })).toEqual([])
         expect(await migrateRegisteredOwners(schema, { url, folder })).toEqual([])
-        expect((await services.api.find({ model: 'settings' })).docs.map(item => item.id)).toEqual([saved.id])
+        expect((await services.api.find({ model: 'settings' })).results.map(item => item.id)).toEqual([saved.id])
         await rollbackOwnerMigration({ url, folder: join(folder, 'owners/catalog'), owner: 'module:catalog', migration })
         expect(await status()).toMatchObject({ state: 'pending', pending: 1 })
         await migrateRegisteredOwners(schema, { url, folder })
-        expect((await services.api.find({ model: 'product' })).docs.map(item => item.id)).toEqual([doc.id])
+        expect((await services.api.find({ model: 'product' })).results.map(item => item.id)).toEqual([doc.id])
         await sql.unsafe(`ALTER TABLE "${owner}".product RENAME COLUMN title TO previous_title`)
         expect(await status()).toMatchObject({ state: 'incompatible' })
         await sql.unsafe(`ALTER TABLE "${owner}".product RENAME COLUMN previous_title TO title`)
@@ -165,7 +165,7 @@ test('fresh owners resolve forward references and project central Media without 
       const app = await createAppServices({ models: [gallery, writer, asset], database: postgres({ url, migrations: { folder } }) })
       try {
         const usage = await app.database!.documents.media!.listUsage({ model: 'asset', id, limit: 1, offset: 0 })
-        expect(usage).toMatchObject({ total: 1, working: 1, docs: [{ path: 'cover' }] })
+        expect(usage).toMatchObject({ total: 1, working: 1, results: [{ path: 'cover' }] })
       } finally { await app.close() }
       await sql.unsafe(`DELETE FROM "${ns}".gallery WHERE id='g'`)
       expect(await sql`SELECT field FROM aonida_media.media_reference`).toEqual([])

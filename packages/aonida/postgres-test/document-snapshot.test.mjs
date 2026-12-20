@@ -14,9 +14,8 @@ const notices = Model.collection({
   access: { read: ({ user }) => (user?.id === 'reviewer' ? { owner: { eq: 'mine' } } : true) },
 })
 
-// Commit independently before forwarding the second statement. Filtered
-// first pages can defer their exact count until after loading a full page.
-async function betweenCountAndPage(read, change, deferred = false) {
+// Commit independently before forwarding the second statement.
+async function betweenCountAndPage(read, change) {
   const original = Reflect.get(Client.prototype, 'query')
   let firstSubmitted = false
   let changed = false
@@ -24,8 +23,8 @@ async function betweenCountAndPage(read, change, deferred = false) {
     const statement = (typeof args[0] === 'string' ? args[0] : args[0].text).trim()
     const count = statement.includes('AS total_docs')
     const page = statement.startsWith('SELECT to_jsonb')
-    if (deferred ? page : count) firstSubmitted = true
-    if (firstSubmitted && !changed && (deferred ? count : page)) {
+    if (count) firstSubmitted = true
+    if (firstSubmitted && !changed && (page)) {
       changed = true
       return change().then(() => Reflect.apply(original, this, args))
     }
@@ -45,15 +44,15 @@ test(
   () =>
     customScenario([notices], async ({ services: { api }, sql }) => {
       await api.create({ model, data: { name: 'A' } })
-      const read = () => api.find({ model, sort: ['name'] })
+      const read = () => api.find({ model, pagination: { total: true }, sort: ['name'] })
       const id = createDocumentId(model)
       const first = await betweenCountAndPage(
         read,
         () => sql`INSERT INTO notices(id,name) VALUES (${id},'B')`,
       )
-      expect([first.totalDocs, first.docs.length]).toEqual([1, 1])
-      expect(first.docs[0].name).toBe('A')
-      expect(await read()).toMatchObject({ totalDocs: 2, docs: [{ name: 'A' }, { name: 'B' }] })
+      expect([first.pagination.total.items, first.results.length]).toEqual([1, 1])
+      expect(first.results[0].name).toBe('A')
+      expect(await read()).toMatchObject({ pagination: { total: { items: 2 } }, results: [{ name: 'A' }, { name: 'B' }] })
     }),
   30000,
 )
@@ -64,11 +63,11 @@ test(
     customScenario([notices], async ({ services: { api }, sql }) => {
       await api.create({ model, data: { name: 'A' } })
       const { id } = await api.create({ model, data: { name: 'B' } })
-      const last = () => api.find({ model, sort: ['name'], page: 2, limit: 1 })
-      expect(await last()).toMatchObject({ totalDocs: 2, totalPages: 2, docs: [{ name: 'B' }] })
+      const last = () => api.find({ model, sort: ['name'], pagination: { page: 2, limit: 1, total: true } })
+      expect(await last()).toMatchObject({ pagination: { total: { items: 2, pages: 2 } }, results: [{ name: 'B' }] })
       const page = await betweenCountAndPage(last, () => sql`DELETE FROM notices WHERE id=${id}`)
-      expect(page).toMatchObject({ totalDocs: 2, totalPages: 2, docs: [{ name: 'B' }] })
-      expect(await last()).toMatchObject({ totalDocs: 1, totalPages: 1, docs: [] })
+      expect(page).toMatchObject({ pagination: { total: { items: 2, pages: 2 } }, results: [{ name: 'B' }] })
+      expect(await last()).toMatchObject({ pagination: { total: { items: 1, pages: 1 } }, results: [] })
     }),
   30000,
 )
@@ -88,8 +87,7 @@ test(
       const read = () =>
         api.find({
           model,
-          page: 2,
-          limit: 1,
+          pagination: { page: 2, limit: 1, total: true },
           sort: ['name'],
           where: { name: { in: ['A', 'B', 'C'] } },
           context: { actor: { type: 'user', id: 'reviewer' } },
@@ -98,8 +96,8 @@ test(
         read,
         () => sql`UPDATE notices SET owner='private' WHERE name='B'`,
       )
-      expect(page).toMatchObject({ totalDocs: 2, totalPages: 2, docs: [{ name: 'B' }] })
-      expect(await read()).toMatchObject({ totalDocs: 1, totalPages: 1, docs: [] })
+      expect(page).toMatchObject({ pagination: { total: { items: 2, pages: 2 } }, results: [{ name: 'B' }] })
+      expect(await read()).toMatchObject({ pagination: { total: { items: 1, pages: 1 } }, results: [] })
     }),
   30000,
 )
@@ -114,12 +112,12 @@ test(
           expect(await sql`SELECT id FROM notices`).toEqual([])
           const spy = vi.spyOn(Client.prototype, 'query')
           try {
-            expect(await tx.find({ model })).toMatchObject({ totalDocs: 1, docs: [{ id: row.id }] })
+            expect(await tx.find({ model, pagination: { total: true } })).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ id: row.id }] })
             expect(await tx.findOne({ model })).toMatchObject({ id: row.id })
             // The root service also resolves the active ORM transaction.
-            expect(await api.find({ model })).toMatchObject({
-              totalDocs: 1,
-              docs: [{ id: row.id }],
+            expect(await api.find({ model, pagination: { total: true } })).toMatchObject({
+              pagination: { total: { items: 1 } },
+              results: [{ id: row.id }],
             })
             const statements = spy.mock.calls.map(([q]) => (typeof q === 'string' ? q : q.text))
             expect(
@@ -135,7 +133,7 @@ test(
       await expect(api.find({ model, sort: ['missing'] })).rejects.toMatchObject({
         code: 'QUERY_VALIDATION_ERROR',
       })
-      expect(await api.find({ model })).toMatchObject({ totalDocs: 0, docs: [] })
+      expect(await api.find({ model, pagination: { total: true } })).toMatchObject({ pagination: { total: { items: 0 } }, results: [] })
     }),
   30000,
 )
@@ -146,13 +144,13 @@ test(
     customScenario([notices], async ({ services: { api }, dashboard, sql }) => {
       const client = await dashboard()
       await api.create({ model, data: { name: 'A' } })
-      const list = () => client.listDocuments(model, { page: 1, limit: 10 })
+      const list = () => client.listDocuments(model, { pagination: { page: 1, limit: 10, total: true } })
       const first = await betweenCountAndPage(
         list,
         () => sql`INSERT INTO notices(id,name) VALUES (${createDocumentId(model)},'B')`,
       )
-      expect([first.totalDocs, first.docs.length]).toEqual([1, 1])
-      expect((await list()).totalDocs).toBe(2)
+      expect([first.pagination.total.items, first.results.length]).toEqual([1, 1])
+      expect((await list()).pagination.total.items).toBe(2)
     }),
   30000,
 )
@@ -162,14 +160,14 @@ test(
   () =>
     customScenario([notices], async ({ services: { api }, request, sql }) => {
       for (const name of ['A', 'B']) await api.create({ model, data: { name } })
-      const management = () => request('models/notices/documents?page=1&limit=10')
+      const management = () => request('models/notices/documents?pagination=' + encodeURIComponent(JSON.stringify({ page: 1, limit: 10, total: true })))
       const next = await betweenCountAndPage(
         management,
         () => sql`INSERT INTO notices(id,name) VALUES (${createDocumentId(model)},'C')`,
       )
-      expect([next.total, next.items.length]).toEqual([2, 2])
+      expect([next.pagination.total.items, next.results.length]).toEqual([2, 2])
       const fresh = await management()
-      expect([fresh.total, fresh.items.length]).toEqual([3, 3])
+      expect([fresh.pagination.total.items, fresh.results.length]).toEqual([3, 3])
     }),
   30000,
 )
@@ -203,7 +201,7 @@ test(
           expectedVersion: initial.version,
           includeShared: true,
         })
-        const read = () => api.find({ ...en, stage: 'draft' })
+        const read = () => api.find({ ...en, pagination: { total: true }, stage: 'draft' })
         const page = await betweenCountAndPage(read, () =>
           peer.api.update({
             ...key,
@@ -212,18 +210,18 @@ test(
           }),
         )
         expect(page).toMatchObject({
-          totalDocs: 1,
-          docs: [{ title: 'Initial', version: live.version, links: [a.id, b.id] }],
+          pagination: { total: { items: 1 } },
+          results: [{ title: 'Initial', version: live.version, links: [a.id, b.id] }],
         })
         expect(await read()).toMatchObject({
-          totalDocs: 1,
-          docs: [{ title: 'Edited', version: live.version + 1, links: [b.id, a.id] }],
+          pagination: { total: { items: 1 } },
+          results: [{ title: 'Edited', version: live.version + 1, links: [b.id, a.id] }],
         })
-        expect(await api.find({ ...en, stage: 'published' })).toMatchObject({
-          totalDocs: 1,
-          docs: [{ title: 'Initial', links: [a.id, b.id] }],
+        expect(await api.find({ ...en, pagination: { total: true }, stage: 'published' })).toMatchObject({
+          pagination: { total: { items: 1 } },
+          results: [{ title: 'Initial', links: [a.id, b.id] }],
         })
-        expect(await api.find({ ...en, locale: 'pl' })).toMatchObject({ totalDocs: 0, docs: [] })
+        expect(await api.find({ ...en, pagination: { total: true }, locale: 'pl' })).toMatchObject({ pagination: { total: { items: 0 } }, results: [] })
       } finally {
         await peer.close()
       }
@@ -232,19 +230,18 @@ test(
 )
 
 test(
-  'a deferred total uses the page snapshot when an update removes a filter match',
+  'a filtered first page uses the counted snapshot when an update removes a filter match',
   () =>
     customScenario([notices], async ({ services: { api }, sql }) => {
       for (const name of ['A', 'B']) await api.create({ model, data: { name, owner: 'mine' } })
       const read = () =>
-        api.find({ model, limit: 1, sort: ['name'], where: { owner: { eq: 'mine' } } })
+        api.find({ model, pagination: { limit: 1, total: true }, sort: ['name'], where: { owner: { eq: 'mine' } } })
       const first = await betweenCountAndPage(
         read,
         () => sql`UPDATE notices SET owner='other' WHERE name='A'`,
-        true,
       )
-      expect(first).toMatchObject({ totalDocs: 2, totalPages: 2, docs: [{ name: 'A' }] })
-      expect(await read()).toMatchObject({ totalDocs: 1, totalPages: 1, docs: [{ name: 'B' }] })
+      expect(first).toMatchObject({ pagination: { total: { items: 2, pages: 2 } }, results: [{ name: 'A' }] })
+      expect(await read()).toMatchObject({ pagination: { total: { items: 1, pages: 1 } }, results: [{ name: 'B' }] })
     }),
   30000,
 )

@@ -72,10 +72,10 @@ test('reconciles references into one pair and preserves filtered, ordered reads 
       expect(await reviewers()).toEqual(swapped.slice(0, 1))
       const created = await app.api.create({ model: post.name, data })
       const edited = await app.api.update({ model: post.name, id: created.id, expectedVersion: created.version, data: { writer: first.id, reviewers: [first.id] } })
-      expect((await app.api.find({ model: post.name, where: { writer: { eq: first.id } } })).docs).toMatchObject([{ id: created.id, reviewers: [first.id] }])
+      expect((await app.api.find({ model: post.name, where: { writer: { eq: first.id } } })).results).toMatchObject([{ id: created.id, reviewers: [first.id] }])
       await app.api.delete({ model: post.name, id: created.id, expectedVersion: edited.version })
       expect(await sql`SELECT source_id FROM pair_post_pair_author WHERE source_id=${created.id}`).toHaveLength(5)
-      const entry = (await app.api.listTrash({ model: post.name, query: created.id })).entries[0]!
+      const entry = (await app.api.listTrash({ model: post.name, query: created.id })).results[0]!
       const impact = await app.api.previewImpact({ model: post.name, id: created.id, operation: 'purge' })
       await app.api.purgeTrash({ model: post.name, id: created.id, trashedAt: entry.trashedAt,
         expectedVersion: entry.version, impactToken: impact.token })
@@ -156,7 +156,7 @@ test('localized pair rows keep the published target and immutable revision when 
       expect(await app.api.findById(request)).toMatchObject({ tag: second.id })
       expect(await app.api.findById({ ...request, stage: 'published' })).toMatchObject({ tag: first.id })
       const revisions = await app.api.findRevisions({ ...request })
-      const original = revisions.docs.find(item => item.operation === 'create')!
+      const original = revisions.results.find(item => item.operation === 'create')!
       expect(await app.api.findRevision({ model: request.model, id, revisionId: original.id })).toMatchObject({ snapshot: { tag: first.id } })
       expect(await sql`SELECT snapshot->>'tag' AS tag FROM pair_story_revisions WHERE document_id = ${id} AND status = 'draft'`).toEqual([{ tag: second.id }])
       expect(await sql`SELECT status,target_id FROM pair_story_pair_tag ORDER BY status`).toEqual([

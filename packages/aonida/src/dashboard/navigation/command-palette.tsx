@@ -124,9 +124,12 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
   }, [term, props.open])
 
   const target = scope.startsWith('model:') ? { model: scope.slice(6) } : { scope: scope === 'media' ? 'media' as const : 'all' as const }
+  const scopeKey = JSON.stringify([props.searchScope, stage, locale, allLocales, target, activeTerm])
+  const [searchWindow, setWindow] = useState<{ key: string; pagination: import('@aonida/sdk/contracts').PaginationInput }>()
+  const pagination = searchWindow?.key === scopeKey ? searchWindow.pagination : undefined
   const search = useQuery({
-    queryKey: ['dashboard', 'global-search', props.searchScope, stage, locale, allLocales, target, activeTerm],
-    queryFn: ({ signal }) => client.searchDashboard({ q: activeTerm, stage, allLocales, ...target, ...(locale ? { locale } : {}) }, signal),
+    queryKey: ['dashboard', 'global-search', props.searchScope, stage, locale, allLocales, target, activeTerm, pagination],
+    queryFn: ({ signal }) => client.searchDashboard({ q: activeTerm, stage, allLocales, ...(pagination ? { pagination } : {}), ...target, ...(locale ? { locale } : {}) }, signal),
     enabled: Boolean(activeTerm),
     retry: false,
     refetchOnWindowFocus: false,
@@ -157,17 +160,27 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
   ]
   const pending = contentSearch && (!activeTerm || search.isFetching)
   const failed = activeTerm && search.isError ? search : undefined
-  const truncated = Boolean(activeTerm && search.data?.truncated)
+  const info = search.data?.pagination
+  function navigateResults(direction: 'prev' | 'next') {
+    if (!info || !info.nav.has[direction]) return
+    const pagination = info.mode === 'page' ? { page: info.nav.pages[direction]! }
+      : { mode: 'cursor' as const, ...(direction === 'prev' ? { before: info.nav.cursors.prev! } : { after: info.nav.cursors.next! }) }
+    setWindow({ key: scopeKey, pagination })
+    setActiveResult('')
+    listRef.current?.scrollTo({ top: 0 })
+  }
   const rows = groups.flatMap(group => group.rows)
   const selection = rows.some(row => row.id === activeResult) ? activeResult : rows[0]?.id ?? ''
   const hasRows = rows.length > 0
 
   function setScope(next: string) {
+    setWindow(undefined)
     setArea(next)
     setActiveResult('')
     listRef.current?.scrollTo({ top: 0 })
   }
   function changeQuery(value: string) {
+    setWindow(undefined)
     setQuery(value)
     setActiveResult('')
     listRef.current?.scrollTo({ top: 0 })
@@ -179,6 +192,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
         viewportClassName="px-2 pt-2 pb-[calc(var(--palette-offset)+0.5rem)] sm:px-4 [--palette-offset:min(12dvh,7rem)]" className="h-[30rem] max-w-2xl border border-ui-border-base ring-0"
         initialFocus={inputRef}
         finalFocus={() => {
+          setWindow(undefined)
           setArea('all')
           setQuery('')
           setDebounced('')
@@ -256,7 +270,10 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
                 </EmptyHeader>
                 {term && <EmptyDescription>{t('productivity.searchDescription')}</EmptyDescription>}
               </Empty>}
-              {!pending && !failed && truncated && <Text size="small" className="px-2 pt-3 text-ui-fg-subtle">{t('productivity.searchLimited')}</Text>}
+              {!pending && !failed && info && (info.nav.has.prev || info.nav.has.next) && <div className="flex justify-end gap-2 px-2 pt-3">
+                <Button type="button" size="sm" variant="secondary" disabled={!info.nav.has.prev} onClick={() => navigateResults('prev')}>{t('common.actions.previous')}</Button>
+                <Button type="button" size="sm" variant="secondary" disabled={!info.nav.has.next} onClick={() => navigateResults('next')}>{t('common.actions.next')}</Button>
+              </div>}
             </div>
           </DialogBody>
         </Command>

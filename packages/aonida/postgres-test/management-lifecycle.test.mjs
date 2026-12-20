@@ -189,8 +189,8 @@ test(
       expect((await request(admin + '?locale=en&stage=draft')).document.name).toBe('Shares')
       expect((await request(admin + '?locale=en&stage=published')).document.name).toBe('Markets')
       await request(path + '/revisions?limit=101', 'GET', undefined, 400)
-      const history = await request(path + '/revisions?locale=en&limit=1')
-      expect(history.result.totalDocs).toBeGreaterThan(1)
+      const history = await request(path + '/revisions?locale=en&pagination={"limit":1,"total":true}')
+      expect(history.result.pagination.total.items).toBeGreaterThan(1)
       const { result: restored } = await request(path + '/discard-draft', 'POST', {
         locale,
         expectedVersion: draft.version,
@@ -282,7 +282,7 @@ test(
       ).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       await apply({ kind: 'trash' })
       expect(await read(first.id)).toBeNull()
-      expect((await client.listTrash({ model, page: 1 })).total).toBe(2)
+      expect((await client.listTrash({ model, pagination: { total: true } })).pagination.total.items).toBe(2)
     }),
   120000,
 )
@@ -308,13 +308,12 @@ test(
       })
       const results = await client.listDocuments(model, {
         locale,
-        page: 1,
-        limit: 10,
+        pagination: { page: 1, limit: 10 },
         search: 'Changed',
       })
-      expect(results.docs).toMatchObject([{ id, name: 'Changed' }])
+      expect(results.results).toMatchObject([{ id, name: 'Changed' }])
       const history = await client.getRevisions(model, id, locale)
-      const original = history.docs.find(
+      const original = history.results.find(
         (item) => item.locale === locale && item.version === document.version,
       )
       expect(original).toBeDefined()
@@ -329,12 +328,12 @@ test(
         expectedVersion: edited.version,
       })
       expect(restored.name).toBe('Initial')
-      const find = (search) => client.listDocuments(model, { locale, page: 1, limit: 10, search })
-      expect((await find('Changed')).totalDocs).toBe(0)
-      expect((await find('Initial')).totalDocs).toBe(1)
+      const find = (search) => client.listDocuments(model, { locale, pagination: { page: 1, limit: 10, total: true }, search })
+      expect((await find('Changed')).pagination.total.items).toBe(0)
+      expect((await find('Initial')).pagination.total.items).toBe(1)
       const { trashReceipt } = await client.moveToTrash(model, id, restored.version)
-      expect((await find('Initial')).totalDocs).toBe(0)
-      expect((await client.listTrash({ model, page: 1 })).entries).toMatchObject([
+      expect((await find('Initial')).pagination.total.items).toBe(0)
+      expect((await client.listTrash({ model, pagination: true })).results).toMatchObject([
         { id, trashedAt: trashReceipt.trashedAt },
       ])
       const receipt = {
@@ -347,8 +346,8 @@ test(
         client.restoreTrash({ ...receipt, expectedVersion: restored.version }),
       ).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
       expect(await client.restoreTrash(receipt)).toBe(true)
-      expect((await find('Initial')).totalDocs).toBe(1)
-      expect((await client.listTrash({ model, page: 1 })).total).toBe(0)
+      expect((await find('Initial')).pagination.total.items).toBe(1)
+      expect((await client.listTrash({ model, pagination: { total: true } })).pagination.total.items).toBe(0)
       expect((await client.getDocument(model, id, locale)).document.name).toBe('Initial')
     }),
   120000,
@@ -432,7 +431,7 @@ test(
             { column: 'Path', field: 'slug' },
           ],
         }
-        const all = () => services.api.find({ model, locale })
+        const all = () => services.api.find({ model, locale, pagination: { total: true } })
         expect(await client.inspectContentTransfer(model, file, locale)).toMatchObject({
           items: 2,
           headers: ['Title', 'Code', 'Path'],
@@ -442,13 +441,13 @@ test(
           invalid: 0,
           creates: 2,
         })
-        expect((await all()).totalDocs).toBe(0)
+        expect((await all()).pagination.total.items).toBe(0)
         await expect(client.queueContentImport(model, file, config, locale)).rejects.toMatchObject({
           code: 'CAPABILITY_NOT_CONFIGURED',
         })
         const result = await client.importContentTransfer(model, file, config, locale)
         expect(result).toMatchObject({ created: 2, failed: 0, unknown: 0 })
-        const rows = (await all()).docs
+        const rows = (await all()).results
         expect(rows).toHaveLength(2)
         const news = rows.find((row) => row.identifier === 'news')
         expect(news).toMatchObject({ name: 'News, local', slug: 'local' })
@@ -480,7 +479,7 @@ test(
           slug: 'local',
           identifier: 'news',
         })
-        expect((await all()).totalDocs).toBe(2)
+        expect((await all()).pagination.total.items).toBe(2)
       },
       [importExportModule],
     ),

@@ -70,17 +70,17 @@ test(
         elapsed: 'gte:2',
         level: 'gte:2',
       })) {
-        const query = path + '?sort=-price&limit=1&filter.' + key + '=' + value
+        const query = path + '?sort=-price&filter.' + key + '=' + value
         for (const [page, row] of [
           [1, high],
           [2, mid],
         ]) {
-          const result = await request(query + '&page=' + page)
+          const result = await request(query + '&pagination=' + JSON.stringify({ page, limit: 1, total: true }))
           expect(
-            result.docs.map((doc) => doc.id),
+            result.results.map((doc) => doc.id),
             key,
           ).toEqual([row.id])
-          expect(result.totalDocs, key).toBe(2)
+          expect(result.pagination.total.items, key).toBe(2)
         }
       }
     }),
@@ -94,20 +94,20 @@ test(
       const [low, mid, high] = await seed(api)
       await indexSearch({ sql, url }, [scores])
       const search = await request(path + '?q=ig&filter.enabled=true')
-      expect(search.docs.map((doc) => doc.id)).toEqual([high.id])
+      expect(search.results.map((doc) => doc.id)).toEqual([high.id])
       for (const view of ['selection', 'relationship']) {
-        const projected = await request(path + '?q=ig&filter.enabled=true&view=' + view)
-        expect(projected.docs.map((doc) => doc.id)).toEqual([high.id])
-        expect(projected.totalDocs).toBe(1)
+        const projected = await request(path + '?q=ig&filter.enabled=true&pagination={"total":true}&view=' + view)
+        expect(projected.results.map((doc) => doc.id)).toEqual([high.id])
+        expect(projected.pagination.total.items).toBe(1)
       }
       const selected = await request(path + '?filter.enabled=false&view=selection')
-      expect(selected.docs).toEqual([
+      expect(selected.results).toEqual([
         { id: mid.id, createdAt: expect.any(String), updatedAt: expect.any(String) },
       ])
       expect(selected.translations).toEqual({})
       const related = await request(path + '?view=relationship&filter.name=Lo')
-      expect(related.docs).toMatchObject([{ id: low.id, name: 'Low' }])
-      expect(related.docs[0]).not.toHaveProperty('price')
+      expect(related.results).toMatchObject([{ id: low.id, name: 'Low' }])
+      expect(related.results[0]).not.toHaveProperty('price')
       const conditions = [
         { field: 'price', operator: 'gte', value: '2.5' },
         { field: 'enabled', operator: 'isTrue' },
@@ -116,7 +116,7 @@ test(
       const result = await request(
         path + '?sort=price&filterExpression=' + encodeURIComponent(JSON.stringify(conditions)),
       )
-      expect(result.docs.map((doc) => doc.id)).toEqual([low.id, high.id])
+      expect(result.results.map((doc) => doc.id)).toEqual([low.id, high.id])
     }),
   60000,
 )

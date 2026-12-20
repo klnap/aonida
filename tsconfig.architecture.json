@@ -233,6 +233,9 @@
       "aonida/database/postgres/types": [
         "./packages/aonida/src/database/postgres/types.ts"
       ],
+      "aonida/database/postgres/pagination": [
+        "./packages/aonida/src/database/postgres/pagination.ts"
+      ],
       "aonida/database/postgres/result": [
         "./packages/aonida/src/database/postgres/result.ts"
       ],

@@ -1015,14 +1015,14 @@ async function isFirstPublication(client: DashboardClient, model: string, id: st
   let foundCreation = false
   for (const locale of scopes) {
     for (let page = 1; ; page++) {
-      const revisions = await client.getRevisions(model, id, locale, page)
-      for (const revision of revisions.docs) {
+      const revisions = await client.getRevisions(model, id, locale, { mode: 'page', page, limit: 20, total: true })
+      for (const revision of revisions.results) {
         if (revision.version > version) continue
         if (revision.operation === 'publish' || revision.operation === 'unpublish') return false
         seenVersions.add(revision.version)
         if (revision.operation === 'create' && revision.version === 1) foundCreation = true
       }
-      if (page >= revisions.totalPages) break
+      if (revisions.pagination === false || revisions.pagination.mode !== 'page' || page >= (revisions.pagination.total?.pages ?? page)) break
     }
   }
   // Missing history cannot prove that the document has never been published.

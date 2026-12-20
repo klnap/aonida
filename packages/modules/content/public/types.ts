@@ -1,4 +1,4 @@
-import type { ContentErrorCode } from '@aonida/sdk/contracts'
+import type { ContentErrorCode, Pagination, PaginationConfig } from '@aonida/sdk/contracts'
 import type { CompiledField, CompiledModel } from "aonida/models/schema"
 import type { CompiledSearchField } from '../search.js'
 import type { JsonValue } from 'aonida/models'
@@ -18,6 +18,8 @@ export interface ContentFieldAccess {
 }
 
 export interface ContentAPIOptions {
+  /** Shared application pagination defaults. */
+  readonly pagination?: PaginationConfig
   /** Whether requests without a key may read explicitly public content. Defaults to true for existing public-content configurations. */
   readonly anonymous?: boolean
   /** At least 32 bytes of server-only entropy. Without it cursor pagination is unavailable. */
@@ -35,7 +37,7 @@ export interface ContentAPIOptions {
   readonly redirectsPublic?: boolean
 }
 
-export type ContentOperation = 'find' | 'findOne' | 'findById' | 'single' | 'count'
+export type ContentOperation = 'find' | 'findOne' | 'findById' | 'single' | 'count' | 'search'
 export type ContentScalar = string | number | boolean | null
 export type ContentWhere = Readonly<Record<string, unknown>>
 export type ContentSelect = Readonly<Record<string, true | ContentNestedSelect>>
@@ -49,9 +51,8 @@ export interface ContentNestedSelect {
   readonly scope?: 'direct' | 'subtree'
   readonly $on?: Readonly<Record<string, ContentSelect>>
 }
-export type ContentPagination =
-  | { readonly mode: 'page'; readonly page?: number; readonly limit?: number; readonly includeTotal?: boolean }
-  | { readonly mode: 'cursor'; readonly after?: string; readonly limit?: number }
+export type ContentPagination = Pagination
+export type ContentPlannedPagination = import('../pagination.js').NormalizedPagination
 export type ContentSortInput = string | readonly string[]
 export type ContentOrderInput = { readonly scope: 'global' } | { readonly scope: 'context'; readonly relationship: string; readonly contextId: string }
 
@@ -71,6 +72,7 @@ export type ContentQueryRequest = ContentQueryOptions & (
   | { readonly operation: 'findById'; readonly model: string; readonly id: string; readonly where?: never; readonly search?: never; readonly sort?: never; readonly pagination?: never }
   | { readonly operation: 'single'; readonly model: string; readonly id?: never; readonly where?: never; readonly search?: never; readonly sort?: never; readonly pagination?: never }
   | { readonly operation: 'count'; readonly model: string; readonly id?: never; readonly select?: never; readonly sort?: never; readonly pagination?: never }
+  | { readonly operation: 'search'; readonly query: string; readonly model?: string | readonly string[] | Readonly<Record<string, Omit<ContentQueryOptions, 'model' | 'search' | 'groupBy'>>>; readonly groupBy?: 'model'; readonly pagination?: ContentPagination; readonly id?: never }
   | { readonly queries: Readonly<Record<string, ContentSubquery>>; readonly operation?: never; readonly model?: never; readonly id?: never }
 )
 export type ContentSubquery = ContentQueryOptions & (
@@ -91,6 +93,8 @@ export interface ContentDraftGrant {
   }[]
 }
 export interface ContentExecutionContext {
+  /** Trusted application configuration, never supplied by a public request. */
+  readonly paginationConfig?: PaginationConfig
   /** Server transport only. Emitted for validated anonymous published representations. */
   readonly onRepresentation?: (identity: string) => void
   readonly signal?: AbortSignal
@@ -117,6 +121,7 @@ export interface ContentSort {
   readonly field: CompiledField
   readonly path: readonly string[]
   readonly direction: 'asc' | 'desc'
+  readonly nulls?: 'first' | 'last'
 }
 export interface ContentProjection {
   readonly fields: readonly ContentProjectionField[]
@@ -143,6 +148,7 @@ export interface ContentProjectionField {
 export interface ContentPlannedQuery {
   readonly key?: string
   readonly operation: ContentOperation
+  readonly query?: string
   readonly model: CompiledModel
   readonly id?: string
   readonly locale?: string
@@ -153,11 +159,12 @@ export interface ContentPlannedQuery {
   readonly sort: readonly ContentSort[]
   readonly order?: ContentOrderInput
   readonly projection?: ContentProjection
-  readonly pagination?: ContentPagination
+  readonly pagination?: ContentPlannedPagination
 }
 export interface ContentQueryPlan {
   readonly composite: boolean
   readonly queries: readonly ContentPlannedQuery[]
+  readonly search?: { readonly groupByModel: boolean; readonly pagination: ContentPlannedPagination }
 }
 export type ContentExecutor = (plan: ContentQueryPlan, context: ContentExecutionContext) => Promise<unknown>
 

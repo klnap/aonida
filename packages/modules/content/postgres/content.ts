@@ -11,6 +11,8 @@ import { contentFieldUsage } from 'aonida/database'
 import type { CompiledField, CompiledModel, ContentReadContext, ContentReadSession, ContentQuery, ContentPredicate, ContentProjection, ContentProjectionField, ContentSort, CursorKey, JsonValue, ProjectLocalizationState } from 'aonida/database'
 import type { PhysicalColumn, PhysicalTable, PostgresModelSchema, PostgresSchema } from 'aonida/database/postgres'
 import { postgresPublicSearchMatches } from './search.js'
+import { databaseWindow, keyset as buildKeyset } from 'aonida/database/postgres/pagination'
+import type { ContentCursorBoundary } from '../public/database.js'
 
 type Row = Record<string, unknown>
 type Column = { readonly definition: PhysicalColumn; readonly alias: string; readonly localized: boolean }
@@ -201,7 +203,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
       const position = qualified(edge, 'pos')
       const targetId = qualified(target.name, 'logical_id')
       const filtering = item.where ? sql`WHERE ${predicate(target, item.where, view)}` : sql``
-      const order = item.sort?.length ? [...item.sort.map(sort => orderBy(sortValue(target, sort, view), sort.direction)), sql`${targetId} ASC`] : [sql`${position} ASC`]
+      const order = item.sort?.length ? [...item.sort.map(sort => orderBy(sortValue(target, sort, view), sort.direction, sort.nulls)), sql`${targetId} ASC`] : [sql`${position} ASC`]
       const limit = field.hasMany ? (item.limit ?? 100) : 1
       const checkOverflow = field.hasMany === true && item.limit === undefined
       const ordering = sql.join(order, sql`, `)
@@ -298,7 +300,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
       const conditions = and([matches, ...(item.where ? [predicate(target, item.where, view)] : [])])
       const id = qualified(target.name, 'logical_id')
       const ordering = item.sort?.length
-        ? [...item.sort.map(sort => orderBy(sortValue(target, sort, view), sort.direction)), sql`${id} COLLATE "C" ASC`]
+        ? [...item.sort.map(sort => orderBy(sortValue(target, sort, view), sort.direction, sort.nulls)), sql`${id} COLLATE "C" ASC`]
         : [sql`${id} COLLATE "C" ASC`]
       const limit = item.limit ?? CONTENT_QUERY_LIMITS.nestedLimit
       const candidates = sql`SELECT ${project(target, item.projection, view)} AS value,
@@ -339,7 +341,8 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     return sql`(SELECT ${aggregate(limit, item.limit === undefined)} FROM (${candidates}) AS ${sql.identifier(row)})`
   }
 
-  async function query(input: ContentQuery, after?: readonly CursorKey[]) {
+  async function query(input: ContentQuery, boundary?: ContentCursorBoundary) {
+    const after = boundary?.keys
     alias = 0
     required = contentFieldUsage(input)
     const root = scope(input.model)
@@ -399,52 +402,86 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     }) : undefined
     const joined = search ? sql`${candidates} AS ${sql.identifier(root.name)} JOIN (${search}) AS matched ON matched.document_id = ${id} ${rankingJoin}` : sql`${from} ${rankingJoin}`
     const searchCte = search ? sql`${candidates} AS NOT MATERIALIZED (${eligible}), ` : sql``
+    const prefix = search ? sql`WITH ${candidates} AS NOT MATERIALIZED (${eligible}) ` : sql``
     const eligibility = search ? [] : filters
     const page = input.pagination
     let total: number | undefined
-    if (input.operation === 'count' || (page?.mode === 'page' && page.includeTotal)) {
-      const countCte = search ? sql`WITH ${candidates} AS NOT MATERIALIZED (${eligible}) ` : sql``
-      const [row] = await execute(sql`${countCte}SELECT count(*)::text AS total FROM ${joined} WHERE ${and(eligibility)}`)
+    if (input.operation === 'count' || (page?.mode !== undefined && page.total)) {
+      const [row] = await execute(sql`${prefix}SELECT count(*)::text AS total FROM ${joined} WHERE ${and(eligibility)}`)
       total = Number(row?.total)
       if (!Number.isSafeInteger(total)) throw new ContentError(422, 'QUERY_LIMIT', 'The exact count exceeds the supported range.')
     }
-    if (input.operation === 'count') return { rows: [], ...(total === undefined ? {} : { total }) }
-    const values = input.sort.map(sort => ({ value: sortValue(root, sort, input), direction: sort.direction }))
-    if (input.order) values.push({ value: sql`order_position.rank`, direction: 'asc' as const })
-    if (search && !input.sort.length) values.push({ value: sql`matched.score`, direction: 'desc' })
-    if (!input.sort.some(sort => sort.path.join('.') === 'id')) values.push({ value: id, direction: 'asc' })
-    const limit = input.operation === 'find' ? (page?.limit ?? 20) + 1 : input.operation === 'findOne' ? 2 : 1
-    const offset = page?.mode === 'page' ? ((page.page ?? 1) - 1) * (page.limit ?? 20) : 0
-    const before = values.map(({ value, direction }) => orderBy(value, direction))
-    const position = after ? [keyset(values, after)] : []
+    if (input.operation === 'count' || (total !== undefined && (page?.offset ?? 0) >= total)) return { rows: [], ...(total === undefined ? {} : { total }) }
+    const values = input.sort.map(sort => ({ value: sortValue(root, sort, input), direction: sort.direction, nulls: sort.nulls ?? 'last' as const }))
+    if (input.order) values.push({ value: sql`order_position.rank`, direction: 'asc' as const, nulls: 'last' as const })
+    if (search && !input.sort.length) values.push({ value: sql`matched.score`, direction: 'desc', nulls: 'last' as const })
+    if (!input.sort.some(sort => sort.path.join('.') === 'id')) values.push({ value: id, direction: 'asc', nulls: 'last' as const })
+    const visibleLimit = page?.limit ?? 20
+    const limit = input.operation === 'find' ? visibleLimit + (page?.mode === 'page' && page.total ? 0 : 1) : input.operation === 'findOne' ? 2 : 1
+    const offset = page?.mode === 'page' ? page.offset : 0
+    const cursorOrder = values.map(({ value, direction, nulls }) => ({ expression: value, direction, nulls, nullable: value !== id }))
+    const keyed = page?.mode === 'cursor' ? buildKeyset(cursorOrder, after, boundary?.reverse ?? false) : undefined
+    const before = keyed ? [keyed.order] : values.map(({ value, direction, nulls }) => orderBy(value, direction, nulls))
+    const position = keyed && after ? [keyed.predicate] : []
     const selected = project(root, input.projection, input)
     // Bound the root page before acquiring projected nested values.
     const candidateColumns = sql.join(values.map(({ value }, index) => sql`${value} AS ${sql.identifier(`key_${index}`)}`), sql`, `)
     const keyValues = values.map((_, index) => qualified(root.name, `key_${index}`))
     // Keep SQL ordering numeric, but preserve exact cursor boundaries through the JSON driver.
-    const keys = page?.mode === 'cursor' ? sql`jsonb_build_array(${sql.join(keyValues.map((key, index) => {
-      const type = input.sort[index]?.field.dataType
-      return type === 'decimal' || type === 'bigInteger' ? sql`(${key})::text` : key
-    }), sql`, `)})` : emptyArray
-    const order = values.map(({ direction }, index) => orderBy(keyValues[index]!, direction))
-    const rowPosition = sql`row_number() OVER (ORDER BY ${sql.join(order, sql`, `)})`
-    const displayed = input.operation === 'findOne' ? sql`count(*) OVER () = 1` : sql`${rowPosition} < ${limit}`
+    const projectedOrder = cursorOrder.map((column, i) => ({ ...column, expression: keyValues[i]! }))
+    const projectedKeys = keyed && buildKeyset(projectedOrder, undefined, boundary?.reverse ?? false)
+    const keys = projectedKeys?.keys ?? emptyArray
+    const order = values.map(({ direction, nulls }, index) => orderBy(keyValues[index]!, direction, nulls))
+    const rowPosition = sql`row_number() OVER (ORDER BY ${projectedKeys?.order ?? sql.join(order, sql`, `)})`
+    const displayed = input.operation === 'findOne' ? sql`count(*) OVER () = 1` : sql`${rowPosition} <= ${visibleLimit}`
     const projectValue = input.operation === 'find' || input.operation === 'findOne'
       ? sql`CASE WHEN ${displayed} THEN ${selected} ELSE '{}'::jsonb END` : selected
-    const rows = await execute(sql`WITH ${searchCte}page_rows AS MATERIALIZED (
+    let rows = await execute(sql`WITH ${searchCte}page_rows AS MATERIALIZED (
       SELECT ${sql.identifier(root.name)}.*, ${candidateColumns} FROM ${joined}
-      WHERE ${and([...eligibility, ...position])} ORDER BY ${sql.join(before, sql`, `)} LIMIT ${limit} OFFSET ${offset}
+      WHERE ${and([...eligibility, ...position])} ORDER BY ${sql.join(before, sql`, `)} LIMIT ${limit}${offset ? sql` OFFSET ${offset}` : sql``}
     ), projected AS MATERIALIZED (
       SELECT ${projectValue} AS value, ${keys} AS keys, ${rowPosition} AS position
       FROM page_rows AS ${sql.identifier(root.name)}
     ) SELECT CASE WHEN sum(octet_length(value::text)) OVER () > ${CONTENT_QUERY_LIMITS.responseBytes} THEN NULL ELSE value END AS value, keys
       FROM projected ORDER BY position`)
+    const hasMore = page?.mode === 'cursor' && rows.length > (page.limit)
+    let hasPrev = false
+    let hasNext = false
+    if (page?.mode === 'cursor') {
+      const selectedRows = rows.slice(0, page.limit)
+      rows = boundary?.reverse ? selectedRows.reverse() : selectedRows
+      if (selectedRows.length && boundary) {
+        const oppositeReverse = !boundary?.reverse
+        const edge = (boundary?.reverse ? selectedRows.at(-1)!.keys : selectedRows[0]!.keys) as readonly CursorKey[]
+        const opposite = buildKeyset(cursorOrder, edge, oppositeReverse)
+        const [exists] = await execute(sql`${prefix}SELECT EXISTS (
+          SELECT 1 FROM ${joined} WHERE ${and([...eligibility, opposite.predicate])}
+          ORDER BY ${opposite.order} LIMIT 1) AS found`)
+        const oppositeExists = exists?.found === true
+        hasPrev = boundary?.reverse ? hasMore : oppositeExists
+        hasNext = boundary?.reverse ? oppositeExists : hasMore
+      } else {
+        hasPrev = false
+        hasNext = hasMore
+      }
+    } else if (page?.mode === 'page') {
+      hasNext = total === undefined ? rows.length > page.limit : page.offset + rows.length < total
+      if (page.page > 1 && !rows.length && total === undefined) {
+        const [previous] = await execute(sql`${prefix}SELECT 1 FROM ${joined} WHERE ${and(eligibility)}
+          ORDER BY ${sql.join(before, sql`, `)} LIMIT 1 OFFSET ${Math.max(0, page.offset - page.limit)}`)
+        hasPrev = previous !== undefined
+      }
+      rows = rows.slice(0, page.limit)
+    } else if (page?.mode === 'off') {
+      hasNext = rows.length > page.limit
+    }
     return {
       rows: rows.map(row => {
         if (row.value === null) throw new ContentError(422, 'QUERY_LIMIT', 'The projected record exceeds the response limit.')
         return { value: row.value as JsonValue, keys: row.keys as readonly CursorKey[] }
       }),
       ...(total === undefined ? {} : { total }),
+      ...(page?.mode === 'cursor' || page?.mode === 'page' ? { hasPrev, hasNext } : {}),
     }
   }
 
@@ -457,6 +494,32 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
   return {
     localization: () => localization,
     query,
+    async rankedSearch(queries, window) {
+      const branches: SQL[] = []
+      for (const input of queries) {
+        alias = 0
+        required = contentFieldUsage(input)
+        const root = scope(input.model)
+        const from = source(root, input.locale, false)
+        const filter = input.where ? predicate(root, input.where, input) : sql`true`
+        const candidates = sql`content_candidates`
+        const matches = await postgresPublicSearchMatches(db, schema, {
+          model: input.model.id, fields: input.searchFields?.map(field => field.path) ?? [],
+          ...(input.locale ? { locale: input.locale } : {}), query: input.search!,
+          stage: input.model.publishing ? 'published' : 'draft', candidates,
+        })
+        branches.push(sql`(WITH ${candidates} AS NOT MATERIALIZED (
+          SELECT ${sql.identifier(root.name)}.* FROM ${from} WHERE ${filter}
+        ) SELECT ${input.model.id}::text AS model, matched.document_id, matched.score
+          FROM (${matches}) matched JOIN ${candidates} c ON c.logical_id = matched.document_id)`)
+      }
+      const result = await databaseWindow(db, { ...window, select: sql`model, document_id`,
+        from: sql`FROM (${sql.join(branches, sql` UNION ALL `)}) ranked WHERE true`,
+        order: [{ expression: sql`score`, direction: 'desc', nullable: false },
+          { expression: sql`model COLLATE "C"`, direction: 'asc', nullable: false },
+          { expression: sql`document_id COLLATE "C"`, direction: 'asc', nullable: false }] })
+      return { results: result.rows.map(row => ({ model: String(row.model), id: String(row.document_id) })), pagination: result.pagination }
+    },
     async queryByIds(input, ids) {
       if (input.operation !== 'findById' || input.order || input.draft ||
         !ids.length || ids.length > CONTENT_QUERY_LIMITS.compositeQueries) return
@@ -502,17 +565,8 @@ function aggregate(limit: number, checkOverflow: boolean): SQL {
   return checkOverflow ? sql`CASE WHEN count(*) > ${limit} THEN '{"$contentLimit":true}'::jsonb ELSE ${values} END` : values
 }
 
-function orderBy(value: SQL, direction: 'asc' | 'desc'): SQL {
-  return sql`${value} ${direction === 'asc' ? sql`ASC` : sql`DESC`} NULLS LAST`
-}
-
-function keyset(order: readonly { value: SQL; direction: 'asc' | 'desc' }[], keys: readonly CursorKey[]): SQL {
-  return sql`(${sql.join(order.map((entry, index) => {
-    const key = keys[index]!
-    const equal = order.slice(0, index).map(({ value }, at) => sql`${value} IS NOT DISTINCT FROM ${keys[at]}`)
-    const later = key === null ? sql`FALSE` : sql`(${entry.value} IS NULL OR ${entry.value} ${entry.direction === 'asc' ? sql`>` : sql`<`} ${key})`
-    return and([...equal, later])
-  }), sql` OR `)})`
+function orderBy(value: SQL, direction: 'asc' | 'desc', nulls: 'first' | 'last' = 'last'): SQL {
+  return sql`${value} ${direction === 'asc' ? sql`ASC` : sql`DESC`} NULLS ${nulls === 'first' ? sql`FIRST` : sql`LAST`}`
 }
 
 function compare(column: SQL, operator: string, value: JsonValue | undefined): SQL {
