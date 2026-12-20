@@ -61,7 +61,7 @@ function run(exercise, policy, modules = []) {
       const visible = async (locale) =>
         (
           await content.query({ model, operation: 'find', locale, select: { title: true } })
-        ).items.map((item) => item.title)
+        ).results.map((item) => item.title)
       const path = 'models/' + model + '/documents/' + key.id + '/'
       const update = (locale, data, expectedVersion) =>
         api.update({ ...key, locale, scope: 'localized', mode: 'draft', data, expectedVersion })
@@ -130,7 +130,7 @@ test(
       const drafts = () => Promise.all(locales.map((locale) => read(locale)))
       const publicTitles = () => Promise.all(locales.map((locale) => visible(locale)))
       const before = await drafts()
-      const revision = () => request(path + 'revisions?locale=pl&limit=10')
+      const revision = () => request(path + 'revisions?locale=pl&pagination={"limit":10}')
       const history = await revision()
       const input = { expectedVersion: de.version, confirmShared: true }
       await expect(api.publishAll({ ...key, ...input })).rejects.toMatchObject(invalid)

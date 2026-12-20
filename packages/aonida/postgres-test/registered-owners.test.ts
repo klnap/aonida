@@ -165,7 +165,7 @@ test('fresh owners resolve forward references and project central Media without 
       const app = await createAppServices({ models: [gallery, writer, asset], database: postgres({ url, migrations: { folder } }) })
       try {
         const usage = await app.database!.documents.media!.listUsage({ model: 'asset', id, limit: 1, offset: 0 })
-        expect(usage).toMatchObject({ total: 1, working: 1, results: [{ path: 'cover' }] })
+        expect(usage).toMatchObject({ total: 1, working: 1, docs: [{ path: 'cover' }] })
       } finally { await app.close() }
       await sql.unsafe(`DELETE FROM "${ns}".gallery WHERE id='g'`)
       expect(await sql`SELECT field FROM aonida_media.media_reference`).toEqual([])
