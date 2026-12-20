@@ -100,6 +100,7 @@ export interface CompiledBlock {
 
 export interface CompiledModel {
   readonly access?: import("../../../modules/auth/record-access.js").ModelRecordAccess
+  readonly adminSearch?: CompiledModelSearch
   readonly search?: CompiledModelSearch
   readonly manualOrderField?: string
   readonly hierarchy?: true
@@ -216,7 +217,8 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
   const compiledModels = localizedModelsAndNone(models, fields, blocks).map(model => {
     const contributions = config.modules?.flatMap(module => module.searchableFields?.filter(item => item.model === model.id).flatMap(item => item.fields) ?? []) ?? []
     const search = compileModelSearch(models.get(model.id)!, model.fields, contributions)
-    const compiled: CompiledModel = { ...model, ...(search ? { search } : {}) }
+    const adminSearch = compileModelSearch(models.get(model.id)!, model.fields, [], true)
+    const compiled: CompiledModel = { ...model, ...(adminSearch ? { adminSearch } : {}), ...(search ? { search } : {}) }
     if (model.rules) Object.defineProperty(compiled, 'rules', { value: model.rules, enumerable: false })
     return compiled
   })
@@ -637,7 +639,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
   const raw = model.admin as unknown
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('INVALID_MODEL', `Model "${model.id}" admin configuration must be an object.`)
   const admin = raw as import('./types.js').ModelAdminConfig
-  for (const key of Object.keys(admin)) if (key !== 'tabs' && key !== 'columns' && key !== 'layout') {
+  for (const key of Object.keys(admin)) if (key !== 'search' && key !== 'tabs' && key !== 'columns' && key !== 'layout') {
     fail('INVALID_MODEL', `Model "${model.id}" admin configuration does not support "${key}".`)
   }
   const known = new Map(fields.map(field => [field.name, field]))
@@ -721,6 +723,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
     }
   }
   return {
+    ...(admin.search !== undefined ? { search: structuredClone(admin.search) } : {}),
     ...(admin.tabs ? { tabs: admin.tabs.map((tab, index) => ({
       id: tab.id,
       label: normalizeDashboardText(tab.label, `${model.id}.admin.tabs[${index}].label`),

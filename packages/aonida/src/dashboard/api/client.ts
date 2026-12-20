@@ -1419,7 +1419,9 @@ function isDashboardSearchResult(value: unknown): value is DashboardSearchResult
 }
 
 function isDashboardSearchResponse(value: unknown): value is DashboardSearchResponse {
-  return isRecord(value) && Array.isArray(value.results) && value.results.every(isDashboardSearchResult) && typeof value.truncated === 'boolean'
+  return isRecord(value) && (value.tags === undefined || Array.isArray(value.tags) && value.tags.length <= 5 &&
+    value.tags.every(tag => isRecord(tag) && isString(tag.id) && isString(tag.name))) &&
+    Array.isArray(value.results) && value.results.every(isDashboardSearchResult) && typeof value.truncated === 'boolean'
 }
 
 function isDashboardSearchReferencesResponse(value: unknown): value is DashboardSearchReferencesResponse {

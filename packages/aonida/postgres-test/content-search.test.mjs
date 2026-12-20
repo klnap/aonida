@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
-import { Model, text } from '../src/models/declarations.js'
+import { Model, text, integer, richText } from '../src/models/declarations.js'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { preparePostgresSearch, backfillPostgresSearch } from '../src/database/postgres/index.js'
 
@@ -72,7 +72,20 @@ function indexed(exercise) {
       expect(total).toBe(6)
       expect(await advance()).toEqual({ ready: true, rows: 0 })
     }
-    await exercise({ api, sql, first, second, draft, editor, query, prepare, backfill, locale })
+    await exercise({
+      api,
+      sql,
+      url,
+      schema,
+      first,
+      second,
+      draft,
+      editor,
+      query,
+      prepare,
+      backfill,
+      locale,
+    })
   })
 }
 test(
@@ -149,3 +162,145 @@ test(
     }),
   60000,
 )
+
+test(
+  'model rebuild resumes bounded batches and preserves a newer title',
+  () =>
+    indexed(async ({ url, schema, prepare, backfill, query, api, second, locale }) => {
+      const { postgresSearchStatus } =
+        await import('../src/database/postgres/search-provisioning.js')
+      expect(await postgresSearchStatus({ url, schema })).toMatchObject({ prepared: false })
+      await prepare()
+      await backfill()
+      await preparePostgresSearch({ url, schema }, { model })
+      await backfillPostgresSearch({ url, schema }, 1)
+      expect(await postgresSearchStatus({ url, schema })).toMatchObject({ ready: false, model })
+      const changed = await api.update({
+        model,
+        locale,
+        id: second.id,
+        expectedVersion: second.version,
+        data: { title: 'Kraków' },
+      })
+      await api.publish({
+        model,
+        locale,
+        id: second.id,
+        expectedVersion: changed.version,
+        includeShared: true,
+      })
+      await preparePostgresSearch({ url, schema }, { model })
+      for (let i = 0; i < 10; i++)
+        if ((await backfillPostgresSearch({ url, schema }, 2)).ready) break
+      expect((await query('krakow')).items).toEqual([{ id: second.id }])
+      expect((await query('Bakery')).items).toEqual([])
+    }),
+  30000,
+)
+
+test(
+  'ranked lists apply authorized fields, filters and stable pages before counts',
+  () =>
+    indexed(async ({ api, first, second, prepare, backfill, locale, query }) => {
+      await prepare()
+      await backfill()
+      const find = (search, options = {}) => api.find({ model, locale, search, ...options })
+      expect((await find('quasar')).totalDocs).toBe(3)
+      const context = {
+        actor: { type: 'user', id: 'editor' },
+        authorization: {
+          superAdmin: false,
+          permissions: ['field.guides.title:read'],
+          roles: [],
+        },
+      }
+      expect(await find('quasar', { context })).toMatchObject({ docs: [], totalDocs: 0 })
+      expect((await find('cafe', { context })).docs.map((doc) => doc.id)).toEqual([first.id])
+      expect((await find('coffee', { where: { id: { eq: second.id } } })).totalDocs).toBe(1)
+      expect(await find('coffee', { page: 10, limit: 1 })).toMatchObject({ docs: [], totalDocs: 3 })
+      expect((await find('coffee', { stage: 'published' })).totalDocs).toBe(2)
+      expect((await find('coffee', { sort: ['title'], limit: 1 })).docs[0].id).toBe(second.id)
+      expect((await find('   ')).totalDocs).toBe(0)
+      expect((await query('quasar')).items).toEqual([])
+      for (const [title, term] of [
+        ['Łódź', 'lodz'],
+        ['żółć', 'zolc'],
+        ['München', 'munchen'],
+        ['Modern architecture', '"modern architecture"'],
+        ['Article', 'articel'],
+        ['INV-2026-001', 'INV-2026-001'],
+        ['john@example.com', 'john@example.com'],
+      ]) {
+        const row = await api.create({ model, locale, data: { title } })
+        expect((await find(term)).docs[0]?.id, term).toBe(row.id)
+      }
+    }),
+  30000,
+)
+
+test('rich text, typed matches and visibility survive direct writes, rollback and schema changes', async () => {
+  const define = (exclude) =>
+    Model.collection({
+      name: 'manual',
+      localization: 'none',
+      search: false,
+      dashboard: { search: { exclude } },
+      fields: {
+        title: text(),
+        value: integer(),
+        body: richText(),
+        notes: text(),
+        apiToken: text(),
+      },
+    })
+  const models = [define([])]
+  await customScenario(models, async ({ services: { api }, sql, url }) => {
+    await sql`CREATE EXTENSION IF NOT EXISTS pg_trgm`
+    await sql`CREATE EXTENSION IF NOT EXISTS unaccent`
+    const index = async (models) => {
+      const options = { schema: compileAppSchema({ models }), url }
+      await preparePostgresSearch(options)
+      expect(await backfillPostgresSearch(options, 50)).toMatchObject({ ready: true })
+    }
+    await index(models)
+    const model = 'manual'
+    const body = {
+      type: 'doc',
+      content: ['Modern', 'architecture'].map((text) => ({
+        type: 'paragraph',
+        content: [{ type: 'text', text }],
+      })),
+    }
+    const { id } = await api.create({
+      model,
+      data: { title: 'Starter', value: 12345, body, notes: 'restricted', apiToken: 'secretvalue' },
+    })
+    const find = (search) => api.find({ model, search })
+    for (const term of ['12345', '"modern architecture"', 'restricted'])
+      expect((await find(term)).totalDocs, term).toBe(1)
+    for (const term of ['1234', 'paragraph', 'secretvalue'])
+      expect((await find(term)).totalDocs, term).toBe(0)
+    expect(await sql`SELECT field FROM tbd_search.entries WHERE field='apiToken'`).toEqual([])
+    await expect(
+      sql.begin(async (tx) => {
+        await tx`UPDATE manual SET title='Pending' WHERE id=${id}`
+        await tx`SAVEPOINT edit`
+        await tx`UPDATE manual SET title='Temporary' WHERE id=${id}`
+        await tx`ROLLBACK TO SAVEPOINT edit`
+        expect(await tx`SELECT normalized FROM tbd_search.entries WHERE field='title'`).toEqual([
+          { normalized: 'pending' },
+        ])
+        expect((await find('Pending')).totalDocs).toBe(0)
+        throw new Error('rollback edit')
+      }),
+    ).rejects.toThrow('rollback edit')
+    expect((await find('Starter')).totalDocs).toBe(1)
+    await index([define(['notes'])])
+    expect(await sql`SELECT field FROM tbd_search.entries WHERE field='notes'`).toEqual([])
+    await expect(find('restricted')).rejects.toMatchObject({ code: 'SEARCH_UNAVAILABLE' })
+    await index(models)
+    expect((await find('restricted')).totalDocs).toBe(1)
+    await sql`DELETE FROM manual WHERE id=${id}`
+    expect(await sql`SELECT field FROM tbd_search.entries WHERE document_id=${id}`).toEqual([])
+  })
+}, 30000)

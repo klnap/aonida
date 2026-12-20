@@ -32,7 +32,7 @@ import { mediaKinds, mediaSorts } from '@aonida/modules/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/modules/media'
 import { createImageThumbnail } from '@aonida/modules/media/image-processing'
 import { Hono } from 'hono'
-import { OperationError, canonicalLocaleCode, searchFilename, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText, diagnosticCheck } from 'aonida/internal'
+import { OperationError, canonicalLocaleCode, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText, diagnosticCheck } from 'aonida/internal'
 import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, AppServices, TranslationFilter, Where } from 'aonida/internal'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from 'aonida/contracts/dashboard'
 import { isNumericCollectionField, isTableIdentity, layoutScopePattern, parseLayoutPreference, parseTablePerspectives, readNumericCollectionFilter } from 'aonida/contracts/dashboard'
@@ -262,7 +262,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
 
   const canPurgeTrash = () => !production && options.allowLocalMutations === true &&
     Boolean(runtime.database?.documents.integrity?.permanentDeletion)
-  const canSearchDashboard = () => !production && options.allowLocalSearch === true
+  const canSearchDashboard = (actor = currentActor()) => {
+    return options.allowLocalSearch !== false && actor?.type === 'user' && (actor.superAdmin || actor.permissions.includes('documents:read'))
+  }
   const editorialFeed = !production && options.allowLocalEditorialFeed === true
     ? runtime.database?.editorialFeed : undefined
 
@@ -271,12 +273,6 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   const installation = presetStore?.installation().catch(() => undefined)
   const dashboardI18n = resolveDashboardI18n(runtime.config.dashboard?.i18n, runtime.modules.ordered)
   const models = new Map(runtime.schema.models.map(model => [model.id, projectModel(model, runtime.schema.models)]))
-  // The trusted Playground is the only caller that grants all configured editorial fields.
-  const searchGrants = runtime.schema.models.flatMap(model => model.search ? [{
-    model: model.id, fields: [...model.search.fields.map(field => field.path), ...(model.search.filename ? [searchFilename] : [])],
-    matchIdentity: true, ids: 'all' as const,
-  }] : [])
-
   app.use('/api/admin/*', async (context, next) => {
     const host = context.req.header('host') ?? ''
     if (!acceptHost(host)) return errorResponse(context, 403, 'HOST_REJECTED', 'The request Host does not match the application origin.')
@@ -345,9 +341,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       context.req.method === 'PUT' && requestUrl.pathname === '/api/admin/notification-preferences'
     const personalTablePreference = /^(GET|PUT)$/.test(context.req.method) && /^\/api\/admin\/perspectives\/[^/]+$/.test(requestUrl.pathname)
     const commentRequest = /^(GET|POST)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/comments$/.test(requestUrl.pathname)
+    const paletteRequest = context.req.method === 'GET' && requestUrl.pathname === '/api/admin/search'
     const presenceRequest = /^(GET|POST|DELETE)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/(?:presence|coordination)$/.test(requestUrl.pathname)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
-      (personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
+      (personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || paletteRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
         requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
       const roleResolution = authentication.roleActor
         ? authentication.roleActor(context.req.raw)
@@ -404,7 +401,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
-          const decision = personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
+          const decision = personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || paletteRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', actor: roleActor, setCookies: sessionActor.setCookies }
       }
@@ -521,7 +518,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       accessScope: createHash('sha256').update(JSON.stringify([actor.id, administrator,
         [...actor.permissions].sort(), [...(actor.roles ?? [])].sort()])).digest('base64url'),
       permissions: administrator ? runtime.permissions.all().map(permission => permission.id) : actor.permissions,
-      ...(administrator ? { dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed),
+      dashboardSearch: canSearchDashboard(actor),
+      ...(administrator ? { dashboardEditorialFeed: Boolean(editorialFeed),
         serverMediaProcessing: Boolean(runtime.config.media?.serverProcessor),
         ...(runtime.config.providers?.upload ? { uploadTransport: { id: runtime.config.providers?.upload.id } } : {}),
         jobs: runtime.modules.ordered.flatMap(module => module.jobs ?? []).map(job => ({ name: job.name, adminInput: job.dashboard?.input === true })),
@@ -1761,7 +1759,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
-      const params = requireSearch(context.req.url, ['page', 'limit', 'locale', 'stage', 'fields', 'where', 'sort', 'tags'])
+      const params = requireSearch(context.req.url, ['page', 'limit', 'locale', 'stage', 'fields', 'where', 'sort', 'tags', 'search'])
       const page = parseInteger(params.get('page'), 1, 'page')
       const limit = parseInteger(params.get('limit'), 20, 'limit')
       if (page > 1_000_000 || limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000 and limit must be at most 100.')
@@ -1796,7 +1794,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const result = await runtime.api.find({ model: model.id, ...tagQuery(params), ...(locale ? { locale } : {}), ...(where ? { where } : {}),
-        stage, sort: sort ?? ['-updatedAt'], page, limit, context: dashboardContext })
+        stage, ...(params.has('search') ? { search: params.get('search')! } : {}),
+        ...(sort || !params.has('search') ? { sort: sort ?? ['-updatedAt'] } : {}), page, limit, context: dashboardContext })
       const projectionFields = selectedFields ?? roleReadFields
       const items: readonly ManagementDocumentListItem[] = roleReadFields ? result.docs.map(document =>
         projectRoleDocument(model.id, document, compiledModel.fields.filter(field => projectionFields!.includes(field.name)), fieldPermissions!) as ManagementDocumentListItem
@@ -2551,12 +2550,16 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const area = params.get('scope') ?? 'all'
       const scope = area === 'all' || area === 'media' ? area : area.startsWith('model:') ? { model: area.slice(6) } : undefined
       if (!scope) throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid search scope.')
-      const result = await runtime.search({
-        query: params.get('q') ?? '', stage, scope, allLocales: workspaceRequested(params.get('workspace') ?? undefined),
+      const result = await runtime.authorizedSearch({
+        query: params.get('q') ?? '', stage,
         ...(locale !== undefined ? { locale } : {}),
-        visibility: { grants: searchGrants }, signal: context.req.raw.signal,
-      })
-      return context.json({ ...result, results: result.results.map(hit => ({
+        signal: context.req.raw.signal,
+      }, { scope, allLocales: workspaceRequested(params.get('workspace') ?? undefined) })
+      const actor = currentActor()
+      const term = params.get('q')?.trim()
+      const tags = scope === 'all' && term && /[\p{L}\p{N}]/u.test(term) && actor?.type === 'user' && (actor.superAdmin || actor.permissions.includes('tags:read'))
+        ? (await runtime.tags({ action: 'list', search: term, limit: 5 }, actor, 'studio')).tags.map(({ id, name }) => ({ id, name })) : undefined
+      return context.json({ ...result, ...(tags?.length ? { tags } : {}), results: result.results.map(hit => ({
         kind: hit.kind, model: hit.model, id: hit.id, title: hit.title, collection: models.get(hit.model)!.label,
         singleton: hit.kind === 'singleton', stage, ...(hit.locale ? { locale: hit.locale } : {}),
       })) })
@@ -3435,17 +3438,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const locale = model.localization !== 'none' ? await resolveLocale(model, query.locale, runtime) : undefined
       const stage = resolveStage(model, query.stage)
       const reader = partialReader(model.id)
-      if (reader && (query.q.trim() && (!model.titleField || !reader.queryable(model.titleField)) ||
-          query.sort && !reader.queryable(query.sort.replace(/^-/, '')) ||
+      if (reader && (query.sort && !reader.queryable(query.sort.replace(/^-/, '')) ||
           Object.keys(query.filters).some(key => !reader.queryable(key)) ||
           query.filterExpression?.some(condition => !reader.queryable(condition.field))))
         return errorResponse(context, 403, 'FORBIDDEN', 'The query requires a field outside your grants.')
       const whereParts: Where[] = []
       const searchTerm = query.q.trim()
-      if (searchTerm) {
-        if (!model.titleField) return errorResponse(context, 400, 'SEARCH_UNSUPPORTED', `Model "${model.id}" has no scalar text field for search.`)
-        whereParts.push({ [model.titleField]: { containsInsensitive: searchTerm } })
-      }
       for (const [fieldId, rawValue] of Object.entries(query.filters)) {
         const field = model.fields.find(candidate => candidate.name === fieldId)
         if (!field) return errorResponse(context, 400, 'INVALID_FILTER', `Unknown filter field "${fieldId}".`)
@@ -3477,7 +3475,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         ...(query.translation ? { translation: query.translation } : {}),
         ...(query.publication ? { publication: query.publication } : {}),
         ...(whereParts.length === 1 ? { where: whereParts[0] } : whereParts.length > 1 ? { where: { and: whereParts } } : {}),
-        sort: [query.sort ?? '-updatedAt'],
+        ...(searchTerm ? { search: searchTerm } : {}),
+        ...(query.sort || !searchTerm ? { sort: [query.sort ?? '-updatedAt'] } : {}),
         page: query.page,
         limit: query.limit,
         context: dashboardContext,
@@ -3939,7 +3938,7 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
     publishing: Boolean(model.publishing),
     lifecycle: model.lifecycle,
     contentPublic: model.contentPublic,
-    searchable: Boolean(model.search),
+    searchable: Boolean(model.adminSearch),
     ...(model.hierarchy ? { hierarchy: true } : {}),
     ...(model.orderable ? { orderable: true } : {}),
     ...(model.path ? { path: model.path } : {}),
@@ -4018,7 +4017,7 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
     const canPublish = Boolean(complete && completeWrite && model.publishing && grants.includes('publication:publish') && grants.includes(`model.${modelSegment}:publish`))
     if (!canRead) return []
     const { admin, titleField, inverseRelations, manualOrderField, orderable, ...summary } = current
-    return [{ ...(complete ? current : { ...summary, searchable: false,
+    return [{ ...(complete ? current : { ...summary, searchable: Boolean(model.adminSearch),
       ...(titleField && fields.some(field => field.name === titleField) ? { titleField } : {}) }), fields, access: {
       read: true,
       organize: canOrganize(model, schema.models, grants, true),
@@ -4153,7 +4152,7 @@ function getStrictQuery(url: string, model: DashboardModel): { page: number; lim
   if (page > 1_000_000) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be no greater than 1000000.')
   if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be no greater than 100.')
   const search = params.get('q') ?? ''
-  if (search.length > 200) throw new OperationError('QUERY_VALIDATION_ERROR', 'q must be no longer than 200 characters.')
+  if (search.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'q must be no longer than 120 characters.')
   const stage = params.get('stage')
   if (stage !== null && stage !== 'draft' && stage !== 'published') throw new OperationError('QUERY_VALIDATION_ERROR', 'stage must be draft or published.')
   if (stage === 'published' && !model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have publishing enabled.`)

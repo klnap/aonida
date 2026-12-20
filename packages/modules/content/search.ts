@@ -1,3 +1,5 @@
+import { roleFieldScope, roleReadPermission } from '../auth/field-access.js'
+import type { OperationContext } from './types.js'
 import { fail, OperationError } from "aonida/errors"
 import { isDocumentId } from 'aonida/models/identity'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization/localization.js'
@@ -18,6 +20,7 @@ export interface CompiledSearchField {
   readonly steps: readonly SearchPathStep[]
   readonly localized: boolean
   readonly weight: SearchWeight
+  readonly exact?: boolean
   readonly prose: boolean
   readonly primary: boolean
 }
@@ -29,19 +32,28 @@ export interface CompiledModelSearch {
 
 export const searchFilename = '@filename'
 
-export function compileModelSearch(model: Model, fields: readonly CompiledField[], contributions: readonly string[]): CompiledModelSearch | undefined {
+export function compileModelSearch(model: Model, fields: readonly CompiledField[], contributions: readonly string[], administrative = false): CompiledModelSearch | undefined {
+  const dashboard = model.admin?.search
+  if (administrative && dashboard === false) return undefined
+  const exclusions = dashboard ? dashboard.exclude : undefined
+  const known = new Set<string>()
   const available = new Map<string, Omit<CompiledSearchField, 'weight' | 'primary'>>()
   function visit(children: readonly CompiledField[], prefix = '', steps: readonly SearchPathStep[] = []): void {
     for (const field of children) {
-      if (!field.trackChanges || /^(?:password|passwd|secret|credential|credentials|apiKey|accessKey|accessToken|refreshToken|sessionToken|privateKey|storageKey|databaseUrl|internalUrl)$/i.test(field.name)) continue
       const path = prefix ? `${prefix}.${field.name}` : field.name
+      known.add(path)
+      if (!field.trackChanges || /password|passwd|secret|credential|token|apiKey|accessKey|privateKey|storageKey|databaseUrl|internalUrl|sessionId|recoveryCode|backupCode|otp|encryptionKey|authHash|signingKey|keyMaterial|connectionString|passphrase|sessionKey|refreshKey|salt$|hash$/i.test(field.name.replace(/[_-]/g, ''))) continue
+      if (administrative && field.admin?.condition) continue
       const next = [...steps, { field: field.name }]
       if (field.type === 'group') visit(field.fields ?? [], path, next)
       else if (field.type === 'array') visit(field.fields ?? [], path, [...next, { each: true }])
       else if (field.type === 'blocks') for (const block of field.blocks ?? []) {
         visit(block.fields, `${path}.${block.id}`, [...next, { each: true }, { block: block.id }])
       }
-      else if ((field.type === 'text' || field.type === 'textarea' || field.searchText) && field.dataType === 'string' || field.type === 'richText' && field.dataType === 'richText') {
+      else if (administrative && ['integer', 'number', 'decimal', 'bigInteger', 'date', 'datetime', 'identifier', 'email', 'url', 'select', 'slug'].includes(field.type)) {
+        const exact = ['integer', 'number', 'decimal', 'bigInteger', 'date', 'datetime'].includes(field.type)
+        available.set(path, { path, steps: next, localized: field.localized, prose: false, ...(exact && { exact }) })
+      } else if ((field.type === 'text' || field.type === 'textarea' || field.searchText) && field.dataType === 'string' || field.type === 'richText' && field.dataType === 'richText') {
         if (available.has(path)) fail('INVALID_MODEL', `Search path "${model.id}.${path}" is ambiguous.`)
         available.set(path, { path, steps: next, localized: field.localized, prose: field.type === 'richText' })
       }
@@ -49,7 +61,26 @@ export function compileModelSearch(model: Model, fields: readonly CompiledField[
   }
   visit(fields)
   const invalid = (path: string) => fail('INVALID_MODEL', `Model "${model.id}" has an invalid or ineligible search field "${path}".`)
-  for (const path of contributions) if (!available.has(path)) invalid(path)
+  if (!administrative) for (const path of contributions) if (!available.has(path)) invalid(path)
+  if (administrative) {
+    if (dashboard !== undefined && (!dashboard || typeof dashboard !== 'object' || Array.isArray(dashboard) ||
+      Object.keys(dashboard).some(key => key !== 'exclude'))) invalid('dashboard.search')
+    if (exclusions !== undefined && (!Array.isArray(exclusions) || new Set(exclusions).size !== exclusions.length ||
+      exclusions.some(path => !known.has(path) && !(path === searchFilename && 'upload' in model && model.upload)))) invalid('dashboard.search.exclude')
+    const excluded = new Set(exclusions || [])
+    const primaryFields = fields.filter(field => available.has(field.name) && ['text', 'textarea', 'slug'].includes(field.type))
+    const preferred = model.search && model.search.titleField
+    const title = primaryFields.find(field => field.name === preferred) ?? primaryFields.find(field => ['title', 'name', 'label'].includes(field.name)) ?? primaryFields[0]
+    const selected = [...available.values()].filter(field => ![...excluded].some(path => field.path === path || field.path.startsWith(path + '.')))
+    return {
+      ...(title && !excluded.has(title.name) ? { titleField: title.name } : {}),
+      fields: selected.map(field => {
+        const primary = field.path === title?.name || field.path === 'slug'
+        return { ...field, primary, weight: primary ? 'high' : field.prose ? 'low' : 'medium' }
+      }),
+      filename: 'upload' in model && Boolean(model.upload) && !excluded.has(searchFilename),
+    }
+  }
   if (model.search === false) return undefined
   const options = model.search
   if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options) ||
@@ -90,6 +121,31 @@ export function compileModelSearch(model: Model, fields: readonly CompiledField[
 }
 
 /** Enforced in PostgreSQL before matching, ranking and limiting. Missing grants deny access. */
+export function administrativeFields(model: CompiledSchema['models'][number], models: CompiledSchema['models'], context?: OperationContext) {
+  const search = model.adminSearch
+  if (!search) return []
+  const authorization = context?.authorization
+  if (context?.actor && !authorization) return []
+  const restricted = authorization && !authorization.superAdmin
+  const grants = restricted && context?.actor?.type === 'user'
+    ? roleFieldScope(model, models, authorization.permissions) : restricted ? authorization.permissions : undefined
+  const paths = search.fields.filter(field => {
+    if (!grants) return true
+    let path = ''
+    let block: string | undefined
+    for (const step of field.steps) {
+      if ('block' in step) block = step.block
+      if ('field' in step) {
+        path = path ? path + '.' + step.field : step.field
+        if (!roleReadPermission(model.id, path, grants, block)) return false
+      }
+    }
+    return true
+  }).map(field => field.path)
+  if (search.filename && !restricted) paths.push(searchFilename)
+  return paths
+}
+
 export interface SearchGrant {
   readonly model: string
   readonly fields: readonly string[]
@@ -97,6 +153,19 @@ export interface SearchGrant {
   /** Explicit whole-model access or an allowlist of logical IDs. An empty list denies the model. */
   readonly ids: 'all' | readonly string[]
 }
+export interface ApplicationSearchInput<Name extends string = string> {
+  readonly query: string
+  readonly models?: readonly Name[]
+  readonly stage?: 'draft' | 'published'
+  readonly locale?: string
+  readonly limit?: number
+  readonly signal?: AbortSignal
+}
+export interface ApplicationSearchResult<Name extends string = string> {
+  readonly results: readonly (Omit<ContentSearchHit, 'tier' | 'relevance' | 'model'> & { readonly model: Name })[]
+  readonly truncated: boolean
+}
+
 export interface ContentSearchInput {
   readonly query: string
   readonly stage: 'draft' | 'published'
@@ -154,7 +223,7 @@ export function createContentSearch(schema: CompiledSchema, execute: SearchDatab
     if (input.scope !== undefined && input.scope !== 'all' && input.scope !== 'media' && (typeof scope !== 'string' || !scope)) {
       fail('QUERY_VALIDATION_ERROR', 'Invalid search scope.')
     }
-    const eligible = schema.models.filter(model => model.search && (input.stage === 'draft' || model.publishing))
+    const eligible = schema.models.filter(model => model.adminSearch && (input.stage === 'draft' || model.publishing))
     const grants = new Map(input.visibility.grants.map(grant => [grant.model, grant]))
     let scoped = eligible.filter(model => grants.has(model.id) && (scope !== undefined ? model.id === scope : input.scope !== 'media' || model.upload))
     if (scope !== undefined && !scoped.length) fail('QUERY_VALIDATION_ERROR', 'The requested search scope is unavailable.')
@@ -194,7 +263,7 @@ export function createContentSearch(schema: CompiledSchema, execute: SearchDatab
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) fail('QUERY_VALIDATION_ERROR', 'Invalid search result limit.')
     const effectiveGrants = scoped.flatMap(model => {
       const grant = grants.get(model.id)!
-      const search = model.search!
+      const search = model.adminSearch!
       const fields = [...search.fields.map(field => field.path), ...(search.filename ? [searchFilename] : [])].filter(path => grant.fields.includes(path))
       if (grant.ids.length === 0 || !fields.length && grant.matchIdentity !== true) return []
       return [{ model: model.id, fields, matchIdentity: grant.matchIdentity === true, ids: grant.ids }]

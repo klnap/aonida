@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { scenario, customScenario } from './testing/management.mjs'
+import { scenario, customScenario, indexSearch } from './testing/management.mjs'
 import { Model, text, group } from '../src/models/declarations.js'
 import { fieldPermissionId } from '../../modules/auth/permissions.js'
 
@@ -17,7 +17,8 @@ test(
   () =>
     customScenario(
       [bulletins],
-      async ({ request, deliveries, anonymous, password, login, services }) => {
+      async ({ request, deliveries, anonymous, password, login, services, sql, url }) => {
+        await indexSearch({ sql, url }, [bulletins])
         const permissions = [
           'schema:read',
           'documents:read',
@@ -72,7 +73,15 @@ test(
           encodeURIComponent(
             JSON.stringify([{ field: 'code', operator: 'eq', value: 'Private code' }]),
           )
-        for (const query of ['sort=code', 'filter.code=Private', 'q=Private', expression]) {
+        // An unqualified query now covers every granted path, even when the title is hidden.
+        for (const term of ['Private', 'Hidden']) {
+          expect(await editor(collection + '?q=' + term)).toMatchObject({ docs: [], totalDocs: 0 })
+        }
+        expect(await editor(collection + '?q=Title')).toMatchObject({
+          docs: [{ id: document.id }],
+          totalDocs: 1,
+        })
+        for (const query of ['sort=code', 'filter.code=Private', expression]) {
           await editor(collection + '?' + query, 'GET', undefined, 403)
         }
         const path = 'models/bulletins'

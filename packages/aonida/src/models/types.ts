@@ -60,6 +60,7 @@ export interface CollectionColumnConfig {
 
 /** Optional Dashboard-only organization for a model form and its collection table. */
 export interface ModelAdminConfig {
+  readonly search?: false | { readonly exclude?: readonly string[] }
   /** Place configured root fields in tabs. Unassigned fields remain together in a General tab. */
   readonly tabs?: readonly AdminTabConfig[]
   /** Presentation of the identity column and optional scalar or asset columns. */

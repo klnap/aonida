@@ -2,6 +2,7 @@ import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
+import { preparePostgresSearch, backfillPostgresSearch } from '../src/database/postgres/search-provisioning.js'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost, Operation, Event } from '../src/application/instance.js'
 import { Model, text } from '../src/models/declarations.js'
@@ -75,6 +76,8 @@ test('App document calls share a verified session and roll back with their opera
       const identity = await host.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie } }))
       if (identity.status !== 'ok') throw new Error(identity.status)
       const options = { actor: identity.actor }
+      await preparePostgresSearch({ url, schema: host.services.schema })
+      for (let batch = 0; batch < 20; batch++) if ((await backfillPostgresSearch({ url, schema: host.services.schema })).ready) break
       const file = new File(['%PDF-1.4\n%%EOF'], 'example.pdf', { type: 'application/pdf' })
       await expect(host.app.media.upload({ file })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       const uploaded = await host.app.media.upload({ file }, options)
@@ -89,6 +92,9 @@ test('App document calls share a verified session and roll back with their opera
       const { tags: [tag] } = await host.app.api.tags({ action: 'create', name: 'New', color: '#123abc' }, options)
       await expect(host.app.api.tags({ action: 'list' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await host.app.api.tags({ action: 'assign', model, documentIds: [created.id], ids: [tag!.id] }, options)
+      await expect(host.app.api.search({ query: 'Blue' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      expect((await host.app.api.search({ query: 'example.pdf' }, options)).results).toMatchObject([{ model: 'asset', id: uploaded.document.id }])
+      expect((await host.app.api.find({ model, search: 'blue', tags: { ids: [tag!.id] } }, options)).totalDocs).toBe(1)
       expect((await host.app.api.find({ model, tags: { ids: [tag!.id] } }, options)).totalDocs).toBe(1)
       expect((await host.app.api.find({ model, where: {}, sort: [], select: { title: true } }, options)).docs).toEqual([data])
       await expect(host.app.api.find({ model, select: { missing: true } }, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
@@ -154,6 +160,9 @@ test('App document calls share a verified session and roll back with their opera
       const reader = await host.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: session } }))
       if (reader.status !== 'ok') throw new Error(reader.status)
       const access = { actor: reader.actor }
+      const hits = await host.app.api.search({ query: 'blue', models: [model] }, access)
+      expect(hits.results).toEqual([{ model, id: created.id, title: 'Blue', kind: 'document' }])
+      expect((await host.app.api.search({ query: 'example.pdf' }, access)).results).toEqual([])
       await expect(host.app.api.execute(checkCatalog, {}, access)).resolves.toBe(true)
       await expect(host.app.api.execute('catalog.checkAccess', {}, access)).resolves.toBe(true)
       const collision = Operation({
@@ -276,6 +285,7 @@ test('App document calls share a verified session and roll back with their opera
       await host.services.accessManagement.assignRoles({ userId, roleIds: [], actorId: owner!.id })
       await expect(host.app.media.stat(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.execute(checkCatalog, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.api.search({ query: 'Blue' }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.find({ model }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     } finally { await host.close() }
   })

@@ -102,6 +102,7 @@ export async function invokeOperation<Input, Output>(operation: Operation<Input,
 type DocumentOptions = { readonly actor?: unknown }
 type DocumentInput<K extends 'find' | 'create'> = Omit<Parameters<AppContext['documents'][K]>[0], 'id'>
 export interface AppAPI {
+  search(input: import('../../../modules/content/search.js').ApplicationSearchInput, options?: DocumentOptions): Promise<import('../../../modules/content/search.js').ApplicationSearchResult>
   tags(command: import('../contracts/dashboard/tags.js').TagCommand, options?: DocumentOptions): Promise<import('../contracts/dashboard/tags.js').TagResult>
   find(input: DocumentInput<'find'> & { readonly select?: Readonly<Record<string, true>> }, options?: DocumentOptions): ReturnType<LocalTransactionAPI['find']>
   create(input: DocumentInput<'create'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['create']>
@@ -220,7 +221,7 @@ type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' | 'work
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
-  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'tags'> & DocumentMethods<C, Pick<AppAPI, 'find' | 'create'>>
+  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'tags'> & DocumentMethods<C, Pick<AppAPI, 'find' | 'create' | 'search'>>
 }
 /** Compose a non-HTTP App. Authorized operations receive a transaction-bound context. */
 export function createApp<const C extends AppConfig>(config: C, options?: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean }): Promise<ConfiguredApp<C>>
@@ -431,6 +432,15 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     modules: modules.resolver,
     api: Object.freeze<AppAPI>({
       execute,
+      search: (input, options = {}) => {
+        const active = services.execution.current()
+        if (active?.transaction || active && options.actor !== undefined && options.actor !== active.actor)
+          throw new OperationError('RECORD_ACCESS_DENIED', 'Search cannot change actors or leave an active transaction.')
+        return track(() => inActorScope(options.actor ?? active?.actor, 'local-api', async () => {
+          const { results, truncated } = await services.authorizedSearch(input)
+          return { truncated, results: results.map(({ tier, relevance, ...hit }) => hit) }
+        }))
+      },
       tags: (command, options = {}) => {
         const active = services.execution.current()
         if (active?.transaction || active && options.actor && options.actor !== active.actor)

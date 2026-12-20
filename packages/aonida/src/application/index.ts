@@ -57,7 +57,7 @@ export async function startApp(config: AppConfig, options: AppServerOptions) {
       production: options.production,
       allowLocalMutations: allowWrites,
       allowLocalEditorialFeed: dashboard?.developerTools?.editorialFeed ?? true,
-      allowLocalSearch: dashboard?.developerTools?.search ?? false,
+      allowLocalSearch: dashboard?.developerTools?.search ?? true,
       allowQueryPlayground: dashboard?.developerTools?.queryPlayground ?? true,
       comments: async (_request, actor) => {
         const commentActor = { id: actor.id, name: actor.name }

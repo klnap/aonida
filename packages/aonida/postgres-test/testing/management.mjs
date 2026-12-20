@@ -15,6 +15,19 @@ import {
 } from '../../../../tooling/testing/postgres/support.js'
 const origin = 'http://127.0.0.1:4178'
 const base = '/api/admin/management/v1/'
+export async function indexSearch({ sql, url }, models = [Categories]) {
+  const { preparePostgresSearch, backfillPostgresSearch } =
+    await import('../../src/database/postgres/index.js')
+  await sql`CREATE EXTENSION IF NOT EXISTS pg_trgm`
+  await sql`CREATE EXTENSION IF NOT EXISTS unaccent`
+  const schema = compileAppSchema({ models })
+  await preparePostgresSearch({ url, schema })
+  for (let batch = 0; batch < 10; batch++) {
+    if ((await backfillPostgresSearch({ url, schema }, 100)).ready) return
+  }
+  throw new Error('Search fixture did not finish indexing.')
+}
+
 export async function scenario(
   exercise,
   modules = [],
@@ -26,6 +39,7 @@ export async function scenario(
     translationDrift,
     queryPlayground = false,
     discovery = false,
+    productionAPI = false,
     contentAPI,
     accessManagement,
   } = {},
@@ -77,7 +91,8 @@ export async function scenario(
       const api = createAdminAPI(services, {
         authentication: auth,
         runRequest: host.runRequest,
-        production: false,
+        production: productionAPI,
+        ...(productionAPI ? { origin } : {}),
         allowLocalMutations: true,
         allowQueryPlayground: queryPlayground,
         allowLocalSearch: discovery,

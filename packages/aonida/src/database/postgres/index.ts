@@ -16,8 +16,8 @@ import { postgresJobs, terminalExecution, inactiveDelivery } from "../../../../m
 import { postgresPublicationSchedules } from "../../../../modules/content/publication/postgres/publication-schedules.js"
 import { postgresContentReleases, releaseUsesRevision } from "../../../../modules/content/publication/postgres/content-releases.js"
 import { postgresRedirects } from "../../../../modules/redirects/postgres/redirects.js"
-export { postgresPublicSearchMatches } from "../../../../modules/content/postgres/search.js"
-export type { PublicSearchMatchesInput } from "../../../../modules/content/postgres/search.js"
+export { postgresPublicSearchMatches, postgresAdministrativeMatches } from "../../../../modules/content/postgres/search.js"
+export type { PublicSearchMatchesInput, AdministrativeSearchMatchesInput } from "../../../../modules/content/postgres/search.js"
 export { preparePostgresSearch, backfillPostgresSearch } from './search-provisioning.js'
 export type { PostgresSearchProvisioning, SearchBackfillProgress } from './search-provisioning.js'
 import { createOrm, databaseOf, sql } from './orm/index.js'

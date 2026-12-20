@@ -23,7 +23,24 @@ function sourceRelation(name: string, fallback: string) {
   return { schema, table, qualifiedName: qualified(schema, table), owned: !!owned }
 }
 
-export async function preparePostgresSearch({ url, schema }: PostgresSearchProvisioning, options: { readonly rebuild?: boolean } = {}): Promise<void> {
+export async function postgresSearchStatus({ url, schema }: PostgresSearchProvisioning) {
+  const orm = await createOrm({ url, maxConnections: 1 })
+  try {
+    const db = databaseOf(orm.em)
+    const [info] = await db.execute(sql`SELECT to_regclass('tbd_search.state') IS NOT NULL AS installed,
+      (SELECT count(*) FROM pg_extension WHERE extname IN ('pg_trgm','unaccent')) = 2 AS extensions`)
+    const absent = { prepared: false, ready: false, pending: 0, model: undefined }
+    if (!info?.extensions) throw migrationError('Provision pg_trgm and unaccent with the database owner before indexing.')
+    if (!info.installed) return absent
+    const [state] = await db.execute(sql`SELECT fingerprint, ready, to_jsonb(s)->>'rebuild_model' AS model,
+      source_schema = current_schema() AND environment = tbd_search.environment() AS compatible,
+      (SELECT count(*)::int FROM tbd_search.sources WHERE NOT done) AS pending FROM tbd_search.state s`)
+    if (!state?.compatible || state.fingerprint !== searchFingerprint(routeOwnedModels(schema, compilePostgresSchema(schema)))) return absent
+    return { prepared: true, ready: Boolean(state.ready), pending: Number(state.pending), model: state.model ? String(state.model) : undefined }
+  } finally { await orm.close() }
+}
+
+export async function preparePostgresSearch({ url, schema }: PostgresSearchProvisioning, options: { readonly rebuild?: boolean; readonly model?: string } = {}): Promise<void> {
   const physical = routeOwnedModels(schema, compilePostgresSchema(schema))
   const sources = searchSources(physical)
   const fingerprint = searchFingerprint(physical)
@@ -47,18 +64,30 @@ export async function preparePostgresSearch({ url, schema }: PostgresSearchProvi
       const unaccent = extension('unaccent')
       if (!trigram || !unaccent) throw migrationError('Install pg_trgm and unaccent with the database provisioning role before preparing content search.')
       await tx.execute(sql.raw(searchInfrastructure(unaccent, trigram)))
-      const [current] = await tx.execute(sql`SELECT fingerprint, source_schema, trigram_schema, unaccent_schema, environment FROM tbd_search.state`)
+      const [current] = await tx.execute(sql`SELECT fingerprint, ready, rebuild_model, source_schema, trigram_schema, unaccent_schema, environment FROM tbd_search.state`)
       const [metadata] = await tx.execute(sql`SELECT tbd_search.environment() AS environment`)
       if (typeof metadata?.environment !== 'string') throw migrationError('The required extension dictionaries are unavailable.')
       if (current && (current.source_schema !== ownerSchema || current.trigram_schema !== trigram || current.unaccent_schema !== unaccent)) {
         throw migrationError('Content or extension schema changed. Restore the original schemas or remove the derived search schema with the database owner before reprovisioning.')
       }
-      if (current?.fingerprint === fingerprint && current.environment === metadata.environment && !options.rebuild) return
+      const scoped = options.model
+      if (scoped !== undefined) {
+        if (!schema.models.some(model => model.id === scoped) || !sources.some(source => source.model === scoped))
+          throw migrationError('Select an active searchable model.')
+        if (current?.fingerprint !== fingerprint || current.environment !== metadata.environment)
+          throw migrationError('Run a full search reindex after schema or environment changes.')
+        if (!current.ready) {
+          if (current.rebuild_model === scoped) return
+          throw migrationError('Resume the pending search reindex first.')
+        }
+      }
+      if (current?.fingerprint === fingerprint && current.environment === metadata.environment && !options.rebuild && scoped === undefined) return
       const existing = await tx.execute(sql`SELECT source, handler FROM tbd_search.sources ORDER BY source`)
       // Lock content first, in a consistent order, before taking the projection table lock.
       const sourceNames = new Set([...existing.map(item => String(item.source)), ...sources.map(source => source.table)])
       const backing = new Map<string, string>()
       for (const name of [...sourceNames].sort()) {
+        if (scoped && !sources.some(source => source.table === name && (source.model === scoped || name === 'media'))) continue
         const { schema, table, qualifiedName: nameSql } = sourceRelation(name, ownerSchema)
         const [relation] = await tx.execute(sql`SELECT relkind, obj_description(oid, 'pg_class') AS tag FROM pg_class WHERE oid=to_regclass(${nameSql})`)
         if (!relation) continue
@@ -66,6 +95,16 @@ export async function preparePostgresSearch({ url, schema }: PostgresSearchProvi
         const storage = relation.relkind === 'v' && String(relation.tag).startsWith('model-pair:') ? recordTable(table) : table
         backing.set(name, storage)
         await tx.execute(sql.raw(`LOCK TABLE ${qualified(schema, storage)} IN SHARE ROW EXCLUSIVE MODE`))
+      }
+      if (scoped) {
+        const media = physical.models.some(entry => entry.model.id === scoped && entry.model.upload)
+        await tx.execute(sql`DELETE FROM tbd_search.entries WHERE model = ${scoped}`)
+        for (const source of sources) {
+          if (!source.triggerOnly && (source.model === scoped || (media && source.table === 'media')))
+            await tx.execute(sql`UPDATE tbd_search.sources SET cursor = NULL, done = false WHERE source = ${source.table}`)
+        }
+        await tx.execute(sql`UPDATE tbd_search.state SET ready = false, rebuild_model = ${scoped}`)
+        return
       }
       const next = new Set(sources.map(source => source.table))
       for (const source of sources) {
@@ -92,7 +131,7 @@ export async function preparePostgresSearch({ url, schema }: PostgresSearchProvi
       }
       await tx.execute(sql`INSERT INTO tbd_search.state (fingerprint, source_schema, trigram_schema, unaccent_schema, environment, ready)
         VALUES (${fingerprint}, ${ownerSchema}, ${trigram}, ${unaccent}, ${metadata.environment}, false)
-        ON CONFLICT (singleton) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, environment = EXCLUDED.environment, ready = false`)
+        ON CONFLICT (singleton) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, environment = EXCLUDED.environment, ready = false, rebuild_model = NULL`)
     })
   } finally { await orm.close() }
 }
@@ -115,7 +154,7 @@ export async function backfillPostgresSearch({ url, schema }: PostgresSearchProv
       await tx.execute(sql`SET LOCAL statement_timeout = '20s'`)
       await tx.execute(sql`SET LOCAL lock_timeout = '3s'`)
       await tx.execute(sql`SELECT pg_advisory_xact_lock(94071330)`)
-      const [state] = await tx.execute(sql`SELECT fingerprint, ready, source_schema, environment = tbd_search.environment() AS compatible FROM tbd_search.state`)
+      const [state] = await tx.execute(sql`SELECT fingerprint, ready, rebuild_model, source_schema, environment = tbd_search.environment() AS compatible FROM tbd_search.state`)
       if (state?.fingerprint !== fingerprint || !state.compatible) throw migrationError('Prepare search for this schema and database environment before running its backfill.')
       if (state.ready) return { ready: true, rows: 0 }
       const [progress] = await tx.execute(sql`SELECT source, cursor FROM tbd_search.sources WHERE NOT done ORDER BY source LIMIT 1`)
@@ -129,10 +168,12 @@ export async function backfillPostgresSearch({ url, schema }: PostgresSearchProv
       const cursor = progress.cursor as string[] | null
       const columns = keys.map(key => `r.${identity(key)}`).join(', ')
       const after = cursor ? sql`WHERE (${sql.raw(columns)}) > (${sql.join(cursor.map(value => sql`${value}::text`))})` : sql``
+      const mediaScope = source.table === 'media' && state.rebuild_model
+        ? sql`${cursor ? sql`AND` : sql`WHERE`} r.model = ${state.rebuild_model}` : sql``
       const records = await tx.execute(sql`
         WITH batch AS MATERIALIZED (
           SELECT r.* FROM ${sql.raw(sourceRelation(source.table, String(state.source_schema)).qualifiedName)} r
-          ${after} ORDER BY ${sql.raw(columns)} LIMIT ${limit} FOR UPDATE OF r
+          ${after} ${mediaScope} ORDER BY ${sql.raw(columns)} LIMIT ${limit} FOR UPDATE OF r
         )
         SELECT jsonb_build_array(${sql.raw(keys.map(key => `batch.${identity(key)}`).join(', '))}) AS cursor,
           ${sql.raw(dbObject(source.handler))}(to_jsonb(batch.*), false)

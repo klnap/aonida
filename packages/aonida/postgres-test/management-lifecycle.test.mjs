@@ -1,6 +1,6 @@
 import { importExportModule } from '../../modules/content-transfer/module.js'
 import { expect, test } from 'vite-plus/test'
-import { scenario } from './testing/management.mjs'
+import { scenario, indexSearch } from './testing/management.mjs'
 test(
   'management validates writes, protects versions and revokes team-derived access on a live session',
   () =>
@@ -290,7 +290,8 @@ test(
 test(
   'Dashboard history and trash restore the reviewed version without reviving stale edits',
   () =>
-    scenario(async ({ dashboard }) => {
+    scenario(async ({ dashboard, sql, url }) => {
+      await indexSearch({ sql, url })
       const client = await dashboard()
       const model = 'categories',
         locale = 'en'
@@ -328,7 +329,11 @@ test(
         expectedVersion: edited.version,
       })
       expect(restored.name).toBe('Initial')
+      const find = (search) => client.listDocuments(model, { locale, page: 1, limit: 10, search })
+      expect((await find('Changed')).totalDocs).toBe(0)
+      expect((await find('Initial')).totalDocs).toBe(1)
       const { trashReceipt } = await client.moveToTrash(model, id, restored.version)
+      expect((await find('Initial')).totalDocs).toBe(0)
       expect((await client.listTrash({ model, page: 1 })).entries).toMatchObject([
         { id, trashedAt: trashReceipt.trashedAt },
       ])
@@ -342,6 +347,7 @@ test(
         client.restoreTrash({ ...receipt, expectedVersion: restored.version }),
       ).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
       expect(await client.restoreTrash(receipt)).toBe(true)
+      expect((await find('Initial')).totalDocs).toBe(1)
       expect((await client.listTrash({ model, page: 1 })).total).toBe(0)
       expect((await client.getDocument(model, id, locale)).document.name).toBe('Initial')
     }),

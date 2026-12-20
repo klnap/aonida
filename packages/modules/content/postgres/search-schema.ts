@@ -19,6 +19,8 @@ export function searchLanguages(locales: readonly string[]): readonly string[] {
 }
 
 interface SearchSource {
+  readonly dependencies?: readonly string[]
+  readonly model?: string
   readonly table: string
   readonly columns: readonly string[]
   readonly triggerOnly?: boolean
@@ -32,7 +34,8 @@ export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
   const sources: SearchSource[] = []
   for (const { model, document, localized, revisionTable: revisions } of schema.models) {
     const revisionTable = model.publishing ? revisions : undefined
-    if (!model.search) continue
+    if (!model.search && !model.adminSearch) continue
+    const paths = new Map([...model.adminSearch?.fields ?? [], ...model.search?.fields ?? []].map(field => [field.path, field]))
     for (const [table, stage] of [[document, 'draft'], [localized, 'draft'], [document, 'published'], [localized, 'published']] as const) {
       if (!table || (!revisionTable && stage === 'published')) continue
       const isLocale = table.kind === 'localized'
@@ -42,8 +45,8 @@ export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
       const locale = isLocale ? "p_row->>'locale'" : "''"
       const kind = literal(model.upload ? 'media' : model.singleton ? 'singleton' : 'document')
       const filter = `model = ${modelId} AND stage = ${perspective} AND document_id = ${id} AND locale = ${locale}`
-      const allowed = model.search.fields.filter(field => field.localized === isLocale)
-      const title = allowed.find(field => field.path === model.search?.titleField)
+      const allowed = [...paths.values()].filter(field => field.localized === isLocale)
+      const title = allowed.find(field => field.path === model.adminSearch?.titleField)
       const rowKey = `${modelId}, ${perspective}, ${id}, ${locale}`
       const titleExpression = title ? `NULLIF(left(${rawField(table, title).expression} #>> '{}', 240), '')` : 'NULL'
       const insert = [
@@ -62,14 +65,22 @@ export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
           insert: `IF p_row->>'published_at' IS NULL THEN ${remove} ELSE ${insert} END IF; ${draft.insert}` }
         continue
       }
-      const fields = table.columns.flatMap(column => column.fieldPath
+      const dependencies = [...new Set(allowed.map(field => table.columns.find(column =>
+        column.fieldPath && field.path.split('.').slice(0, column.fieldPath.length).join('.') === column.fieldPath.join('.'))?.name)
+        .filter((name): name is string => !!name))]
+      const fields = table.columns.flatMap(column => dependencies.includes(column.name) && column.fieldPath
         ? [`${literal(column.name)}, v_snapshot #> ARRAY[${column.fieldPath.map(literal).join(', ')}]::text[]`] : [])
+      // jsonb_build_object accepts at most 50 pairs on a standard PostgreSQL build.
+      const chunks = Array.from({ length: Math.ceil(fields.length / 50) }, (_, index) =>
+        `jsonb_build_object(${fields.slice(index * 50, (index + 1) * 50).join(', ')})`)
       const overlay = revisionTable && fields.length ? `
         SELECT snapshot INTO v_snapshot FROM __owner__.${identity(revisionTable.split('.').at(-1)!)}
         WHERE document_id = ${id} AND status = 'draft' ${isLocale ? `AND locale = ${locale}` : ''}
         ORDER BY version DESC, id DESC LIMIT 1;
-        IF FOUND THEN p_row := p_row || jsonb_build_object(${fields.join(', ')}); END IF;` : ''
-      sources.push({ table: table.name, columns: table.columns.map(column => column.name), handler, id: 'id', remove, insert: overlay + insert })
+        IF FOUND THEN p_row := p_row || ${chunks.join(' || ')}; END IF;` : ''
+      sources.push({ table: table.name, model: model.id,
+        dependencies: ['id', 'parent_id', 'locale', 'published_at', ...dependencies],
+        columns: table.columns.map(column => column.name), handler, id: 'id', remove, insert: overlay + insert })
     }
     if (revisionTable) {
       const refresh = [document, localized].flatMap(table => table ? [
@@ -78,28 +89,33 @@ export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
           WHERE ${table === document ? 'r.id' : 'r.parent_id'} = p_row->>'document_id'
           ${table === document ? '' : "AND r.locale = p_row->>'locale'"};`
       ] : []).join('\n')
-      sources.push({ table: revisionTable, triggerOnly: true, columns: ['id', 'document_id', 'status', 'snapshot'], id: 'id',
+      sources.push({ table: revisionTable, model: model.id, triggerOnly: true, dependencies: ['document_id', 'locale', 'status', 'snapshot', 'version', 'id'], columns: ['id', 'document_id', 'status', 'snapshot'], id: 'id',
         handler: `sync_${hash(revisionTable).slice(0, 40)}`, remove: refresh, insert: refresh })
     }
   }
-  const media = schema.models.filter(entry => entry.model.upload && entry.model.search)
+  const media = schema.models.filter(entry => entry.model.upload && (entry.model.search || entry.model.adminSearch))
   if (media.length) {
     const models = media.map(entry => literal(entry.model.id)).join(', ')
-    const filenames = media.filter(entry => entry.model.search?.filename).map(entry => literal(entry.model.id)).join(', ') || 'NULL'
+    const filenames = media.filter(entry => entry.model.search?.filename || entry.model.adminSearch?.filename).map(entry => literal(entry.model.id)).join(', ') || 'NULL'
     const filter = `model = p_row->>'model' AND stage = 'draft' AND document_id = p_row->>'id' AND locale = ''`
     const remove = `DELETE FROM ${dbObject('entries')} WHERE ${filter} AND field IN ('@asset', '@filename');`
     sources.push({
-      table: 'media', columns: ['model', 'id', 'state', 'file'], handler: 'sync_media_objects', id: 'model, id', remove,
+      table: 'media', dependencies: ['model', 'id', 'state', 'file'], columns: ['model', 'id', 'state', 'file'], handler: 'sync_media_objects', id: 'model, id', remove,
       insert: `IF p_row->>'model' IN (${models}) AND p_row->>'state' = 'ready' AND jsonb_typeof(p_row->'file') = 'object' THEN
         INSERT INTO ${dbObject('entries')} (model, stage, document_id, locale, field, kind)
           VALUES (p_row->>'model', 'draft', p_row->>'id', '', '@asset', 'media')
           ON CONFLICT DO NOTHING;
         IF p_row->>'model' IN (${filenames}) THEN
-          DELETE FROM ${dbObject('entries')} WHERE ${filter} AND field = '@filename';
+          IF p_row->'file'->>'filename' IS NULL THEN
+            DELETE FROM ${dbObject('entries')} WHERE ${filter} AND field = '@filename';
+          ELSE
           INSERT INTO ${dbObject('entries')} (model, stage, document_id, locale, field, kind, weight, primary_match, normalized, label)
           SELECT p_row->>'model', 'draft', p_row->>'id', '', ${literal(searchFilename)}, 'media', 3, true,
             NULLIF(${dbObject('normalize')}(left(filename, 512)), ''), NULLIF(left(filename, 240), '')
-          FROM (SELECT p_row->'file'->>'filename' AS filename) f WHERE filename IS NOT NULL;
+          FROM (SELECT p_row->'file'->>'filename' AS filename) f
+          ON CONFLICT (model, stage, document_id, locale, field) DO UPDATE SET normalized = EXCLUDED.normalized, label = EXCLUDED.label
+          WHERE (entries.normalized, entries.label) IS DISTINCT FROM (EXCLUDED.normalized, EXCLUDED.label);
+          END IF;
         END IF;
       ELSE
         ${remove}
@@ -123,11 +139,11 @@ function fieldInsert(table: PhysicalTable, field: CompiledSearchField, rowKey: s
   const { expression, rest } = rawField(table, field)
   const path = '$' + rest.map(step => 'field' in step ? `.${JSON.stringify(step.field)}` : 'each' in step ? '[*]' : ` ? (@."type" == ${JSON.stringify(step.block)})`).join('')
   const weight = field.weight === 'high' ? 3 : field.weight === 'medium' ? 2 : 1
-  const leaf = field.prose ? `${dbObject('prose')}(value)` : `CASE WHEN jsonb_typeof(value) = 'string' THEN value #>> '{}' END`
+  const leaf = field.prose ? `${dbObject('prose')}(value)` : `CASE WHEN jsonb_typeof(value) IN ('string', 'number') THEN value #>> '{}' END`
   return `SELECT NULLIF(left(${dbObject('normalize')}(left(string_agg(left(fragment, 32768), ' ' ORDER BY position), 32768)), 32768), '')
     INTO v_text FROM (
       SELECT ${leaf} AS fragment, position FROM jsonb_path_query(${expression}, ${literal(path)}::jsonpath) WITH ORDINALITY AS item(value, position)
-      LIMIT 128
+      ORDER BY position LIMIT 128
     ) fragments;
     IF v_text IS NULL THEN
       DELETE FROM ${dbObject('entries')} WHERE ${filter} AND field = ${literal(field.path)};
@@ -135,7 +151,7 @@ function fieldInsert(table: PhysicalTable, field: CompiledSearchField, rowKey: s
       INSERT INTO ${dbObject('entries')} (model, stage, document_id, locale, field, kind, localized, weight, primary_match, normalized, tokens)
       VALUES (${rowKey}, ${literal(field.path)}, ${kind}, ${localized}, ${weight}, ${field.primary},
         ${field.prose ? 'NULL' : 'v_text'},
-        setweight(to_tsvector(${dbObject('language')}(${localeExpression(table)}), v_text), '${weight === 3 ? 'A' : weight === 2 ? 'B' : 'D'}'))
+        ${field.exact ? 'NULL' : `setweight(to_tsvector(${dbObject('language')}(${localeExpression(table)}), v_text), '${weight === 3 ? 'A' : weight === 2 ? 'B' : 'D'}')`})
       ON CONFLICT (model, stage, document_id, locale, field) DO UPDATE SET normalized = EXCLUDED.normalized, tokens = EXCLUDED.tokens
       WHERE (entries.normalized, entries.tokens) IS DISTINCT FROM (EXCLUDED.normalized, EXCLUDED.tokens);
     END IF;`
@@ -144,7 +160,7 @@ function fieldInsert(table: PhysicalTable, field: CompiledSearchField, rowKey: s
 function localeExpression(table: PhysicalTable) { return table.kind === 'localized' ? "p_row->>'locale'" : "''" }
 
 export function searchFingerprint(schema: PostgresSchema) {
-  return hash(JSON.stringify({ version: 1, definitions: schema.models.map(entry => [entry.model.id, entry.model.search]), sources: searchSources(schema) }))
+  return hash(JSON.stringify({ version: 2, definitions: schema.models.map(entry => [entry.model.id, entry.model.search, entry.model.adminSearch]), sources: searchSources(schema) }))
 }
 
 export function searchInfrastructure(unaccentSchema: string, trigramSchema: string) {
@@ -169,6 +185,7 @@ export function searchInfrastructure(unaccentSchema: string, trigramSchema: stri
       singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), fingerprint text NOT NULL, trigram_schema name NOT NULL, source_schema name NOT NULL,
       unaccent_schema name NOT NULL, environment text NOT NULL, ready boolean NOT NULL DEFAULT false
     );
+    ALTER TABLE ${dbObject('state')} ADD COLUMN IF NOT EXISTS rebuild_model text;
     CREATE TABLE IF NOT EXISTS ${dbObject('sources')} (
       source text PRIMARY KEY, handler text NOT NULL, cursor jsonb, done boolean NOT NULL DEFAULT false
     );
@@ -201,14 +218,16 @@ export function searchInfrastructure(unaccentSchema: string, trigramSchema: stri
         FROM nodes CROSS JOIN LATERAL jsonb_array_elements(
           CASE WHEN jsonb_typeof(nodes.node->'content') = 'array' THEN nodes.node->'content' ELSE '[]'::jsonb END
         ) WITH ORDINALITY AS child(node, position)
-        WHERE nodes.depth < 64
+        WHERE nodes.depth < 64 AND nodes.node->>'type' IN
+          ('doc','paragraph','heading','blockquote','bulletList','orderedList','listItem','taskList','taskItem',
+           'table','tableRow','tableHeader','tableCell','codeBlock','link','figure','caption','figcaption','details','detailsSummary','detailsContent')
       )
       SELECT string_agg(prose, ' ' ORDER BY parent) FROM (
         SELECT positions[1:depth - 1] AS parent,
           string_agg(CASE WHEN node->>'type' = 'text' THEN left(node->>'text', 4096) ELSE ' ' END, '' ORDER BY positions) AS prose
         FROM (
           SELECT * FROM nodes WHERE (node->>'type' = 'text' AND jsonb_typeof(node->'text') = 'string') OR node->>'type' = 'hardBreak'
-          LIMIT 8192
+          ORDER BY positions LIMIT 8192
         ) fragments GROUP BY positions[1:depth - 1]
       ) blocks
     $fn$;
@@ -224,8 +243,12 @@ function changeTrigger(name: string) {
       BEGIN
         IF TG_OP = 'UPDATE' THEN
           IF NEW IS NOT DISTINCT FROM OLD THEN RETURN NEW; END IF;
-          IF (OLD.id, to_jsonb(OLD)->>'locale', to_jsonb(OLD)->>'parent_id', to_jsonb(OLD)->>'model')
-            IS DISTINCT FROM (NEW.id, to_jsonb(NEW)->>'locale', to_jsonb(NEW)->>'parent_id', to_jsonb(NEW)->>'model') THEN
+          IF TG_NARGS > 1 AND NOT EXISTS (
+            SELECT FROM jsonb_array_elements_text(TG_ARGV[1]::jsonb) AS dep(key)
+            WHERE to_jsonb(NEW)->dep.key IS DISTINCT FROM to_jsonb(OLD)->dep.key
+          ) THEN RETURN NEW; END IF;
+          IF (OLD.id, to_jsonb(OLD)->>'document_id', to_jsonb(OLD)->>'locale', to_jsonb(OLD)->>'parent_id', to_jsonb(OLD)->>'model')
+            IS DISTINCT FROM (NEW.id, to_jsonb(NEW)->>'document_id', to_jsonb(NEW)->>'locale', to_jsonb(NEW)->>'parent_id', to_jsonb(NEW)->>'model') THEN
             EXECUTE format('SELECT %I.%I($1, true)', 'tbd_search', TG_ARGV[0]) USING to_jsonb(OLD);
           END IF;
         ELSIF TG_OP = 'DELETE' THEN
@@ -254,7 +277,7 @@ export function installSource(source: SearchSource, ownerSchema: string, localTr
     ${localTrigger ? changeTrigger(trigger) : ''}
     DROP TRIGGER IF EXISTS tbd_search_sync ON ${table};
     CREATE TRIGGER tbd_search_sync AFTER INSERT OR UPDATE OR DELETE ON ${table}
-      FOR EACH ROW EXECUTE FUNCTION ${trigger}(${literal(source.handler)});
+      FOR EACH ROW EXECUTE FUNCTION ${trigger}(${literal(source.handler)}${source.dependencies ? `, ${literal(JSON.stringify(source.dependencies))}` : ''});
   `
 }
 

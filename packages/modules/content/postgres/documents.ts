@@ -1,3 +1,4 @@
+import { postgresAdministrativeMatches } from './search.js'
 import { tagPredicate } from './tags.js'
 import { fieldLeases } from './leases.js'
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
@@ -1031,6 +1032,33 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   }
   if (input.publication) predicates.push(statuses('$publication', input.publication))
   const whereClause = predicates.length ? sql` WHERE ${sql.join(predicates, sql` AND `)}` : sql``
+  if (input.search) {
+    const matches = await postgresAdministrativeMatches(executor, models, {
+      model: input.model, stage: input.stage ?? 'draft', query: input.search.query, fields: input.search.fields,
+      ...(locale ? { locale } : {}), ...(input.allLocales ? { allLocales: true, locales } : {}),
+      candidates: sql`eligible_documents`, matchIdentity: true,
+    })
+    const order = input.search.relevance ? [sql`matched.score DESC`, sql`p.id ASC`] : input.sort.map(sort =>
+      sql`${sortColumn(model, sort)} ${sql.raw(sort.direction === 'desc' ? 'DESC' : 'ASC')}`)
+    const selected = input.limit ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row,
+      ${localized ? rowJson(model.localized!, 'l') : sql`NULL`} AS locale_row,
+      row_number() OVER (ORDER BY ${sql.join(order, sql`, `)}) AS position
+      ${from} JOIN matched ON matched.document_id COLLATE "default" = p.id
+      ORDER BY ${sql.join(order, sql`, `)} LIMIT ${input.limit} OFFSET ${input.offset}` :
+      sql`SELECT NULL AS parent_row, NULL AS locale_row, 0 AS position WHERE false`
+    const rows = rowsOf(await executor.execute(sql`
+      WITH eligible_documents AS NOT MATERIALIZED (SELECT p.id AS logical_id ${from}${whereClause}),
+      matched AS MATERIALIZED (${matches}), page AS (${selected})
+      SELECT page.*, totals.total_docs FROM (SELECT count(*)::int AS total_docs FROM matched) totals
+      LEFT JOIN page ON true ORDER BY page.position`))
+    const pageRows = rows.filter(row => row.parent_row != null)
+    const parents = pageRows.map(row => asRow(row.parent_row))
+    const translations = pageRows.flatMap(row => row.locale_row == null ? [] : [asRow(row.locale_row)])
+    const relations = await loadRelationValues(executor, model, parents, translations)
+    const records = await Promise.all(pageRows.map(row => storedResult(executor, input.model, model, asRow(row.parent_row),
+      row.locale_row == null ? undefined : asRow(row.locale_row), relations)))
+    return { records, totalDocs: Number(rows[0]?.total_docs ?? 0) }
+  }
   // Every locale has exactly one parent (FK) and at most one row per
   // parent/locale. Draft membership needs neither the parent nor its snapshot.
   // Never drop a join that carries a caller or record access predicate.

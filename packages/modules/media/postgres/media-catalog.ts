@@ -12,6 +12,14 @@ type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
 type UsageInput = Parameters<DatabaseMediaOperations['listUsage']>[0]
 type Row = Record<string, unknown>
 
+export function metadataSearch(table: PhysicalTable, paths: readonly string[], query?: string): SQL {
+  if (!query?.trim()) return sql``
+  const values = table.columns.filter(column => column.fieldPath?.length === 1 && paths.includes(column.fieldPath[0]!))
+    .map(column => sql`asset.${sql.identifier(column.name)}`)
+  if (paths.includes('@filename')) values.push(sql`object.file->>'filename'`, sql`object.file->>'contentType'`)
+  return values.length ? sql`AND strpos(lower(concat_ws(' ', ${sql.join(values, sql`, `)})), lower(${query.trim()})) > 0` : sql`AND FALSE`
+}
+
 export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, fingerprint: string,
   tagPredicate: (filter: NonNullable<CatalogInput['tags']>, model: string, document: SQL) => SQL) {
   return {
@@ -44,7 +52,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
           ${posterDocumentJoin}
           LEFT JOIN aonida_media.media poster ON poster.model = ${target} AND poster.id = ${posterId}
             AND poster.state = 'ready' AND poster.kind = 'image' ${posterEntry ? sql`` : sql`AND FALSE`}
-          WHERE asset.id IS NOT NULL ${recordConstraint}
+          WHERE asset.id IS NOT NULL ${recordConstraint} ${metadataSearch(entry.document, input.searchFields.get(id) ?? [], input.search)}
             ${input.tags ? sql`AND ${tagPredicate(input.tags, id, sql`asset.id`)}` : sql``}
         `
       })
@@ -52,7 +60,6 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       if (input.kinds?.length) {
         conditions.push(sql`file IS NOT NULL AND kind IN (${sql.join(input.kinds.map(kind => sql`${kind}`), sql`, `)})`)
       }
-      if (input.search) conditions.push(sql`strpos(lower(concat_ws(' ', filename, file->>'contentType', title)), lower(${input.search})) > 0`)
       if (input.from) conditions.push(sql`created_at >= ${input.from}::timestamptz`)
       if (input.to) conditions.push(sql`created_at < ${input.to}::timestamptz`)
       if (input.minBytes !== undefined) conditions.push(sql`(file->>'size')::bigint >= ${input.minBytes}`)

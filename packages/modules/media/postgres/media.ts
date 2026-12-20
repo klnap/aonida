@@ -1,5 +1,5 @@
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
-import { postgresMediaCatalog } from './media-catalog.js'
+import { metadataSearch, postgresMediaCatalog } from './media-catalog.js'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
@@ -182,8 +182,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     async findVisualAssetIds(input) {
       const table = models.get(input.model)?.document
       if (!table || !uploads.has(input.model)) return []
-      const title = table.columns.find(column => column.fieldPath?.length === 1 && column.fieldPath[0] === input.titleField)
-      const search = title && input.search ? sql`AND strpos(lower(asset.${sql.identifier(title.name)}), lower(${input.search})) > 0` : sql``
+      const search = metadataSearch(table, input.searchFields, input.search)
       const where = input.where ? sql`AND ${mediaRecordPredicate(input.where, models.get(input.model)!)}` : sql``
       const kind = input.kind ? sql`object.kind = ${input.kind}` : sql`object.kind IN ('image', 'video')`
       return rows(await db.execute(sql`

@@ -15,6 +15,7 @@ For a new field or relationship begin with the model guide, then check authoriza
 - [Authorization and publication](authorization-publication.md)
 - [Offline password screening](password-screening.md)
 - [Migrations and PostgreSQL](migrations.md)
+- [PostgreSQL search](search.md)
 - [Published Content cache](caching.md)
 - [Dashboard extensions](dashboard.md)
 - [Dashboard design system](dashboard-design.md)

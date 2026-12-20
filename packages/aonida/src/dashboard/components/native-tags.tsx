@@ -299,6 +299,21 @@ function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
   </section>
 }
 
+export function SearchTagDialog({ id, close }: { id: string; close(): void }) {
+  const { t } = useTranslation('dashboard')
+  const access = useTagAccess()
+  const catalog = useCatalog(access.read)
+  const tag = catalog.data?.find(item => item.id === id)
+  return <Dialog open onOpenChange={open => { if (!open) close() }}>
+    <DialogContent>
+      <DialogHeader><DialogTitle>{tag?.path ?? t('nativeTags.title')}</DialogTitle></DialogHeader>
+      <DialogBody>{access.read && catalog.data && tag
+        ? <Manage initial="browse" tag={tag} tags={catalog.data} close={close} />
+        : <p role="status">{t(!access.read || catalog.error || catalog.data ? 'nativeTags.failed' : 'nativeTags.loading')}</p>}</DialogBody>
+    </DialogContent>
+  </Dialog>
+}
+
 function Manage({ tag,tags,close,initial }: { initial?:string; tag: Item | undefined; tags: Item[]; close(): void }) {
   const { t } = useTranslation('dashboard')
   const access = useTagAccess()

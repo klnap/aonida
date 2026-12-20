@@ -1,5 +1,25 @@
 # Feature Completion Ledger
 
+## Stage 15.6.4.B–F · PostgreSQL search
+
+[Search guide](aonida/search.md) · [Migration ownership](aonida/migrations.md)
+
+- Compiled public and editorial field sets share one field-level projection. Managed lists combine authorized matching with native predicates and exact totals. App search and the Dashboard use a bounded cross-model query. Public multi-model queries use named SDK subqueries. Restricted global search skips record-policy models, singletons and uploads. No new service, shared query cache or per-field index.
+- Upgrade with a full `aonida search reindex` after reviewing `search: false` models and Dashboard exclusions. The projection fingerprint changed. A nullable rebuild scope in derived state supports resumable model repairs. No historical migration changes. Playground replay, full and scoped CLI runs ended with 79 migrations applied and zero pending. Search stays unavailable until backfill completes.
+- Local verification covered published and draft isolation, role changes, private fields, direct SQL, rollback, savepoints, revision and trash restoration, tags, selection, relationship queries, reindex retries and migration ownership. The production-mode Admin API fixture ran in Chromium with an owner and restricted reader. Opening the palette issued zero content requests. Each settled eligible term issued one aggregate HTTP request. A delayed older response did not replace the current result.
+- Final PostgreSQL verification passed all 27 tests across six files in two runs against a stable package build. Both App document tests also passed with source aliases. Global search recognizes framework access denials across package instances, omits the denied model and propagates other errors.
+- Qualification used disposable PostgreSQL 18, one client, short synthetic rows in one collection plus one other model, one warmup and 20 sequential samples per operation. Times include the application call. SQL counts from pg_stat_statements include transaction control. These are local observations with no production throughput guarantee. Measurements preceded the final metadata and two-character lookup adjustments.
+
+| Documents | Exact title median / p95 ms | Prefix median / p95 ms | Typo median / p95 ms | Global median / p95 ms | Public median / p95 ms | Heap / indexes bytes | Full rebuild s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 8.16 / 10.10 | 7.11 / 7.78 | 6.98 / 7.58 | 9.52 / 10.93 | 8.76 / 9.54 | 516096 / 1744896 | 0.33 |
+| 10,000 | 6.48 / 7.55 | 5.73 / 6.50 | 6.77 / 8.07 | 8.77 / 9.57 | 8.86 / 10.53 | 4767744 / 11984896 | 2.31 |
+| 100,000 | 9.04 / 12.58 | 6.67 / 9.13 | 7.91 / 10.40 | 10.98 / 14.19 | 17.92 / 21.90 | 49012736 / 73031680 | 31.16 |
+
+- At 100k the other medians in ms were identifier 8.33, full text 7.39, phrase 4.76, no result 10.05, filtered 8.68 and field restricted 10.00. Managed lists used four SQL statements, public and two-model projection reads eight each. The native title-only contains filter used three. Its median vs accent-aware search was 1.73 vs 7.18 at 1k (+5.45 ms, +315%) and 27.26 vs 9.27 at 100k (−17.99 ms, −66%). Different semantics and single rounds limit comparison. EXPLAIN ANALYZE identified an identity collation mismatch affecting index access. After correction the selective plan used token and trigram indexes and skipped the fuzzy branch.
+- At 100k a direct title update took 3.13 ms median and about 1752 WAL bytes per operation. A timestamp update took 2.68 ms and about 178 bytes. A separate single localized document fixture measured 24.21 ms for search and 25.28 ms with a tag (six SQL statements each), 19.34 / 27.71 ms for unchanged / changed autosave and 69.62 ms for a changed autosave plus publication. WAL deltas include the complete writes and cluster activity. They do not isolate indexing cost.
+- Remaining qualification includes concurrent large backfills, wide multilingual collections, common terms, sustained write load and production-specific permissions. Chromium covered the palette, collection search, tag filtering and a role change through a new session. Relationship and media coverage used the API and PostgreSQL. No new frontend renderer, provider, dictionary or persistent history. Historical F8 disposition remains unchanged. Deployment and public release remain NO-GO.
+
 ## Stage 15.6.3.G.R1 · Playground migration reconciliation
 
 - The reference storage migration (7be0538) created `assets` without a parent version. When 6784be1 extended optimistic concurrency to all parent documents, Playground history still lacked `version` on `assets_records`, `downloads`, `pages` and `example_records`. The projection and writer omitted the version, so the model-pair signature differed (`837f001e` vs `67aef398`). The planner correctly stopped with `Review changed or incomplete model-pair storage for assets`. The other four generated views matched.

@@ -122,6 +122,7 @@ export interface TranslationReviewInput {
 }
 
 export interface FindInput {
+  readonly search?: string
   readonly tags?: import('aonida/contracts/dashboard').TagFilter
   readonly model: string
   readonly locale?: string
