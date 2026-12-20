@@ -1,5 +1,12 @@
 # Feature Completion Ledger
 
+## Stage 15.6.3.G.R1 · Playground migration reconciliation
+
+- The reference storage migration (7be0538) created `assets` without a parent version. When 6784be1 extended optimistic concurrency to all parent documents, Playground history still lacked `version` on `assets_records`, `downloads`, `pages` and `example_records`. The projection and writer omitted the version, so the model-pair signature differed (`837f001e` vs `67aef398`). The planner correctly stopped with `Review changed or incomplete model-pair storage for assets`. The other four generated views matched.
+- `Migration20261220130000_parent_versions` checks the historical marker, projection, ownership, storage and triggers before adding the four non-null integer columns with default 1. It appends the view column to preserve existing ordinals, replaces the writer in place to check both timestamp and version, then records the current signature. Historical migrations, the planner and module ownership guards are unchanged.
+- Fresh history replay includes the repair. For existing Playground installations, back up and run `bun run db:migrate` from `apps/playground` during a maintenance window for exclusive locks. No manual SQL is needed on the expected history. A failed identity check requires individual review before retrying.
+- Disposable PostgreSQL 18 verified fresh replay and a populated upgrade. Five existing records started at version 1. Media links, dependent reads, object identities and grants survived. Two successive checks found no pending migrations or generated changes. A new test field still produced an additive migration.
+
 ## Stage 15.6.3.G · Public declarations
 
 [Authoring and registration](aonida/models-modules-providers.md#application-configuration) · [Module Services](aonida/models-modules-providers.md#application-modules)
