@@ -1,3 +1,4 @@
+import { administrativeFields } from '../content/search.js'
 import { validateTagFilter } from '../content/tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { parseMediaFilterExpression } from './catalog.js'
@@ -71,6 +72,13 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
   database?: DatabaseAdapter, contentOptions?: ContentAPIOptions, serverProcessor?: import('./processor.js').ServerMediaProcessor,
   uploadTransport?: UploadTransport) {
   const models = new Map(schema.models.map(model => [model.id, model]))
+  function metadataFields(id: string, context?: import('../content/types.js').OperationContext) {
+    const model = models.get(id)!
+    const allowed = administrativeFields(model, schema.models, context)
+    return allowed.filter(path => path === '@filename' || model.adminSearch && model.adminSearch.fields.some(
+      field => field.path === path && !field.localized && !field.prose && !field.exact && field.steps.length === 1,
+    ))
+  }
   const storageAdapters = [...new Set(Object.values(storage))]
   const storageFor = (id: string) => storageAdapters.find(adapter => adapter.id === id)
   const uploadEndpoint = () => `${uploadTransport?.endpoint.replace(/\/$/, '')}/sanity-storage/upload`
@@ -341,6 +349,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       return queryMedia().listCatalog({
         ...input, ...(filterExpression?.length ? { filterExpression } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), page, limit,
         models: [...new Set(modelsToQuery)], recordWhereByModel,
+        searchFields: new Map(modelsToQuery.map(id => [id, metadataFields(id, input.context)])),
       })
     },
     async usage(input) {
@@ -490,7 +499,6 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       if (!Number.isSafeInteger(page) || page < 1 || page > 10000 || (input.search?.length ?? 0) > 200) {
         throw new OperationError('INVALID_OPERATION', 'Invalid asset search.', { errorReason: 'mediaSearchInvalid' })
       }
-      const title = model.fields.find(field => field.name === 'name' && field.dataType === 'string') ?? model.fields.find(field => field.dataType === 'string')
       const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context }))
       if (access === false) return { docs: [], hasNext: false }
       const where = typeof access === 'boolean' ? undefined : compileWhere(model, access)
@@ -498,7 +506,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const ids = await database?.documents.media?.findVisualAssetIds({
         model: model.id, limit: limit + 1, offset: (page - 1) * limit,
         ...(where ? { where } : {}),
-        ...(title ? { titleField: title.name } : {}),
+        searchFields: metadataFields(model.id, input.context),
         ...(input.search ? { search: input.search } : {}),
         ...(input.kind ? { kind: input.kind } : {}),
       }) ?? []

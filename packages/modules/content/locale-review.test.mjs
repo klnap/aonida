@@ -113,14 +113,14 @@ const article = {
   id: 'article',
   publishing: true,
   localization: 'field',
-  search: { fields: [{ path: 'title' }, { path: 'author' }] },
+  adminSearch: { fields: [{ path: 'title' }, { path: 'author' }] },
 }
 const assets = {
   id: 'assets',
   publishing: false,
   upload: true,
   localization: 'none',
-  search: { fields: [], filename: true },
+  adminSearch: { fields: [], filename: true },
 }
 const registry = {
   read: async () => ({

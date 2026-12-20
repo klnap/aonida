@@ -96,8 +96,6 @@ export { translationFilter } from 'aonida/contracts/dashboard'
 
 function collectionWhere(model: DashboardModel, search: SearchState): Record<string, unknown> | undefined {
   const clauses: Record<string, unknown>[] = []
-  const term = search.q?.trim()
-  if (term && model.titleField) clauses.push({ [model.titleField]: { containsInsensitive: term } })
   for (const [name, raw] of Object.entries(search.filters ?? {})) {
     const field = model.fields.find(candidate => candidate.name === name)
     const condition = field && legacyFilterCondition(field, raw)
@@ -247,7 +245,7 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
           void navigate({ to: dashboardRoutes.organize, params: { model: id }, search, resetScroll: false,
             state: { collectionOrganizeFrom: location.pathname, collectionNavigation } })
         }}
-        transferEnabled={!search.tags && bootstrap.data?.dashboardModules?.includes('content-transfer') === true}
+        transferEnabled={!search.tags && !search.q?.trim() && bootstrap.data?.dashboardModules?.includes('content-transfer') === true}
         transferImport={bootstrap.data?.administrator === true || bootstrap.data?.permissions?.includes('transfer:import') === true}
         transferExport={bootstrap.data?.administrator === true || bootstrap.data?.permissions?.includes('transfer:export') === true}
         transferWhere={collectionWhere(model, listSearch)} transferPublication={listSearch.publication} transferTranslation={translation}
@@ -685,7 +683,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     columnOrder: { state: tableColumnOrder, onColumnOrderChange: order => updateColumnPreference({
       visibility: columnPreference.visibility, order: order.filter(id => columnIds.includes(id)),
     }) },
-    ...(model.titleField ? { search: { state: query, onSearchChange: onSearch, debounce: 300 } } : {}),
+    ...(model.searchable !== false ? { search: { state: query, onSearchChange: onSearch, debounce: 300 } } : {}),
     sorting: { state: sorting, onSortingChange: next => onSort(next ? next.desc ? `-${next.id}` : next.id : '-updatedAt') },
     pagination: { state: { pageIndex: page - 1, pageSize: result.limit }, onPaginationChange: next => onPage(next.pageIndex + 1) },
     filtering: { state: nativeFilters, expression, onFilteringChange: (next, conditions) => {

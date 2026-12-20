@@ -1,3 +1,4 @@
+import { SearchTagDialog } from '../components/native-tags.js'
 import { Icon } from '../components/ui/icon.js'
 import { Shortcut } from '../components/shortcut.js'
 // Adapted from Medusa v2.23.1 dashboard/src/components/search/search.tsx
@@ -74,12 +75,21 @@ export function CommandPalette(props: PaletteProps) {
   </>
 }
 
+function matchedLabel(label: string, query: string) {
+  const term = query.replace(/^"|"$/g, '')
+  if (!term) return label
+  const match = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(label)
+  if (!match) return label
+  return <>{label.slice(0, match.index)}<mark className="bg-ui-bg-highlight text-inherit">{match[0]}</mark>{label.slice(match.index + match[0].length)}</>
+}
+
 function SearchDialog(props: PaletteProps & { open: boolean }) {
   const { t, i18n } = useTranslation('dashboard')
   const client = useDashboardClient()
   const icons = useContext(DashboardModelIconsContext)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const [tagId, setTagId] = useState<string>()
   const [query, setQuery] = useState('')
   const [debounced, setDebounced] = useState('')
   const [area, setArea] = useState('all')
@@ -103,7 +113,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
   ]
   const selectedArea = areas.find(option => option.id === area) ?? areas[0]!
   const scope = selectedArea.id
-  const contentSearch = props.open && props.searchEnabled && /[\p{L}\p{N}]/u.test(term) &&
+  const contentSearch = props.open && props.searchEnabled && [...term].length >= 2 && /[\p{L}\p{N}]/u.test(term) &&
     (scope === 'all' || scope === 'media' || scope.startsWith('model:'))
   const activeTerm = contentSearch && term === debounced ? debounced : ''
 
@@ -118,7 +128,9 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
     queryFn: ({ signal }) => client.searchDashboard({ q: activeTerm, stage, allLocales, scope, ...(locale ? { locale } : {}) }, signal),
     enabled: Boolean(activeTerm),
     retry: false,
-    gcTime: 30_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
   })
 
   const contentRows: CommandEntry[] = activeTerm && !search.isError ? (search.data?.results ?? []).flatMap(result => {
@@ -133,7 +145,11 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
       run: () => { if (media) props.onMedia(result); else props.onDocument(result) },
     }]
   }) : []
+  const tagRows: CommandEntry[] = activeTerm && !search.isError ? (search.data?.tags ?? []).map(tag => ({
+    id: 'tag:' + tag.id, label: tag.name, run: () => { props.onClose(); setTagId(tag.id) },
+  })) : []
   const groups: ResultGroup[] = [
+    { id: 'tags', icon: dashboardIcons.navigation.search, label: t('nativeTags.title'), rows: tagRows },
     { id: 'content', icon: selectedArea.icon, label: scope === 'all' ? t('productivity.searchResults') : selectedArea.label, rows: contentRows },
     ...staticGroups.filter(group => scope === 'all' || scope === group.id)
       .map(group => ({ ...group, rows: group.rows.filter(matches) })),
@@ -156,6 +172,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
     listRef.current?.scrollTo({ top: 0 })
   }
 
+  if (tagId) return <SearchTagDialog id={tagId} close={() => { setTagId(undefined); setQuery(''); setDebounced(''); setArea('all') }} />
   return <Dialog modal open={props.open} onOpenChange={open => { if (!open) props.onClose() }}>
       <DialogContent dir={i18n.dir()}
         viewportClassName="px-2 pt-2 pb-[calc(var(--palette-offset)+0.5rem)] sm:px-4 [--palette-offset:min(12dvh,7rem)]" className="h-[30rem] max-w-2xl border border-ui-border-base ring-0"
@@ -223,7 +240,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
               {group.rows.map(entry => <CommandItem key={entry.id} value={entry.id} onSelect={entry.run}
                 variant={entry.destructive ? "destructive" : "default"} className="min-h-9 cursor-pointer px-3 py-2">
                 {entry.icon && <Icon icon={entry.icon} />}
-                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                <span className="min-w-0 flex-1 truncate">{matchedLabel(entry.label, term)}</span>
                 {entry.detail && <span className="max-w-1/3 truncate text-ui-fg-subtle">{entry.detail}</span>}
                 <Shortcut shortcut={entry.shortcut} commandBarShortcut={entry.commandBarShortcut} className="flex shrink-0 items-center gap-1" />
               </CommandItem>)}

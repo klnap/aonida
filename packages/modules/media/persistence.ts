@@ -43,7 +43,7 @@ export interface MediaRenditionRecord extends DocumentReference {
 
 /** Optional media persistence supplied by adapters that support upload collections. */
 export interface DatabaseMediaOperations {
-  listCatalog(input: MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<MediaCatalogPage>
+  listCatalog(input: MediaCatalogQuery & { readonly searchFields: ReadonlyMap<string, readonly string[]>; readonly models: readonly string[]; readonly page: number; readonly limit: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<MediaCatalogPage>
   listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<MediaUsagePage>
   invalidateIndex(): Promise<void>
   /** Only source document edits may share the index lock. Maintenance and deletion require exclusivity. */
@@ -64,6 +64,6 @@ export interface DatabaseMediaOperations {
   listRenditions(input: DocumentReference): Promise<readonly MediaRenditionRecord[]>
   listAllRenditions(): Promise<readonly MediaRenditionRecord[]>
   removeRendition(input: DocumentReference & { readonly renditionId: string }): Promise<void>
-  findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; titleField?: string; where?: DatabasePredicate; limit: number; offset: number }): Promise<readonly string[]>
+  findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; searchFields: readonly string[]; where?: DatabasePredicate; limit: number; offset: number }): Promise<readonly string[]>
   listAssets(): Promise<readonly DocumentReference[]>
 }

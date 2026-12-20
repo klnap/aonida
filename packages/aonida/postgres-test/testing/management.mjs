@@ -26,6 +26,7 @@ export async function scenario(
     translationDrift,
     queryPlayground = false,
     discovery = false,
+    productionAPI = false,
     contentAPI,
     accessManagement,
   } = {},
@@ -77,7 +78,8 @@ export async function scenario(
       const api = createAdminAPI(services, {
         authentication: auth,
         runRequest: host.runRequest,
-        production: false,
+        production: productionAPI,
+        ...(productionAPI ? { origin } : {}),
         allowLocalMutations: true,
         allowQueryPlayground: queryPlayground,
         allowLocalSearch: discovery,

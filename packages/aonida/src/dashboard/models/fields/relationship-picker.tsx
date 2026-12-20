@@ -144,11 +144,17 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     ? Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
     : typeof value === 'string' ? [value] : []
   const [query, setQuery] = useState({ search: '', page: 1 })
+  const [settled, setSettled] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(query.search), 220)
+    return () => clearTimeout(timer)
+  }, [query.search])
   const [pickedLabels, setPickedLabels] = useState<Record<string, string>>({})
   const results = useQuery({
     queryKey: ['dashboard', 'collection', model, 'relationship', targetLocale, query, filters, stage],
-    enabled: canBrowse && !disabled && !gallery && Boolean(target) && target?.hierarchy !== true,
+    enabled: query.search === settled && canBrowse && !disabled && !gallery && Boolean(target) && target?.hierarchy !== true,
     staleTime: 20_000,
+    refetchOnWindowFocus: false,
     queryFn: ({ signal }) => client.listDocuments(model, { locale: targetLocale, stage, limit: 20, view: 'relationship', ...query, ...(filters ? { filters } : {}) }, signal),
   })
   const resolvedReferences = useQuery({
@@ -420,7 +426,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
     })}</ul>}
     {historyTools}
     {disabled ? !selected.length && <Text size="small" className="text-ui-fg-subtle">{t('editor.relationships.empty')}</Text> : <>
-      <div className="flex flex-wrap items-center gap-2"><SearchInput ref={searchInput} id={inputId} aria-describedby={describedBy} aria-invalid={invalid} className="min-w-0 flex-[1_1_10rem]" value={query.search} maxLength={200} aria-label={t('editor.relationships.searchField', { field: label })} onChange={event => setQuery({ search: event.target.value, page: 1 })} />
+      <div className="flex flex-wrap items-center gap-2"><SearchInput ref={searchInput} id={inputId} aria-describedby={describedBy} aria-invalid={invalid} className="min-w-0 flex-[1_1_10rem]" disabled={target?.searchable === false} value={query.search} maxLength={120} aria-label={t('editor.relationships.searchField', { field: label })} onChange={event => setQuery({ search: event.target.value, page: 1 })} />
       {!linkOnly && related?.canCreate(model) && <Button type="button" size="sm" variant="secondary" onClick={event =>
         related.open({ kind: 'create', model, locale: targetLocale, opener: searchInput.current ?? event.currentTarget, select: record => {
           rememberLabel(record)

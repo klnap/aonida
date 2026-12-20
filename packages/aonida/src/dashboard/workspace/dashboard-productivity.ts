@@ -76,6 +76,7 @@ export function useDashboardProductivity(options: {
     canWrite: stage === 'draft' && bootstrap?.mutationsAllowed === true && (options.surface !== 'document' || Boolean(openedId)),
   }
   const searchEnabled = bootstrap?.dashboardSearch === true
+  const historyEnabled = searchEnabled && bootstrap?.administrator !== false
   const access = workspaceAccess(bootstrap?.models ?? [], stage)
   const currentScope = JSON.stringify([
     client.recoveryEndpoint, bootstrap?.workspaceIdentity, stage, locale, options.locale, allLocales,
@@ -100,14 +101,14 @@ export function useDashboardProductivity(options: {
   const models = new Map(access.models.map(item => [item.id, item]))
   const documentFavorite = Boolean(options.documentId || model?.singleton)
   const preferenceReference: WorkspaceReference | undefined = model && options.canFavorite && scope
-    && (!documentFavorite || searchEnabled && openedId && !model.upload) && (stage !== 'published' || model.publishing)
+    && (!documentFavorite || historyEnabled && openedId && !model.upload) && (stage !== 'published' || model.publishing)
     ? { model: model.id, ...(documentFavorite ? { id: openedId, locale } : {}) }
     : undefined
   const isFavorite = Boolean(preferenceReference && preferences.favorites.some(item => referenceKey(item) === referenceKey(preferenceReference)))
 
   useEffect(() => {
-    if (searchEnabled && model && !model.upload && openedId) preferences.recordView({ model: model.id, id: openedId, locale })
-  }, [scope, searchEnabled, model?.id, openedId, locale])
+    if (historyEnabled && model && !model.upload && openedId) preferences.recordView({ model: model.id, id: openedId, locale })
+  }, [scope, historyEnabled, model?.id, openedId, locale])
 
   const references = [...new Map([...preferences.favorites, ...preferences.recents].filter(item => item.id && models.has(item.model))
     .map(item => [referenceKey(item), { model: item.model, id: item.id!, ...(item.locale ? { locale: item.locale } : {}) }])).entries()]
@@ -121,7 +122,7 @@ export function useDashboardProductivity(options: {
         .map(ids => client.resolveSearchReferences({ ids, stage, allLocales, ...(locale ? { locale } : {}) }, signal)))
       return responses.flatMap(response => response.references)
     },
-    enabled: searchEnabled && references.length > 0,
+    enabled: historyEnabled && references.length > 0,
     retry: false,
     staleTime: 0,
     gcTime: 30_000,
@@ -237,7 +238,7 @@ export function useDashboardProductivity(options: {
           { kind: 'model', model: model.id, singleton: model.singleton }),
         remove,
       }]
-      if (!searchEnabled) return []
+      if (!historyEnabled) return []
       const entry = resolved.isError ? undefined : resolved.data?.find(candidate => candidate.model === item.model && candidate.id === item.id && candidate.stage === stage)
       if (!entry?.available || !model.singleton && !entry.title) return []
       return [{
@@ -270,7 +271,7 @@ export function useDashboardProductivity(options: {
   function preferenceStatus(list: readonly WorkspaceReference[]): 'loading' | 'ready' | 'unavailable' {
     if (!scope) return 'unavailable'
     if (!list.some(item => item.id && models.has(item.model))) return 'ready'
-    if (!searchEnabled) return 'unavailable'
+    if (!historyEnabled) return 'unavailable'
     if (resolved.isError) return 'unavailable'
     return resolved.isPending ? 'loading' : 'ready'
   }
@@ -283,7 +284,7 @@ export function useDashboardProductivity(options: {
     editorialTab: preferences.editorialTab,
     setEditorialTab: preferences.setEditorialTab,
     favoriteStatus: preferenceStatus(preferences.favorites),
-    recentStatus: searchEnabled ? preferenceStatus(preferences.recents) : 'unavailable' as const,
+    recentStatus: historyEnabled ? preferenceStatus(preferences.recents) : 'unavailable' as const,
     workspace: {
       actions: [favorite, ...contributed].filter(action => action.contexts?.includes(context.surface) && context.surface !== 'dashboard' && isActionAvailable(action, context)).map(action => asEntry(action, false)),
       context, scope: currentScope, register, paletteOpen: mode !== undefined,
@@ -314,7 +315,7 @@ export function useDashboardProductivity(options: {
       searchEnabled,
       searchLocale: locale,
       allLocales,
-      searchScope: scope,
+      searchScope: JSON.stringify([scope, bootstrap?.accessScope]),
       localeMetadata: bootstrap?.localeMetadata,
       models,
       destinations,

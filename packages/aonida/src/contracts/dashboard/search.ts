@@ -18,6 +18,7 @@ export interface DashboardSearchResult {
 }
 
 export interface DashboardSearchResponse {
+  readonly tags?: readonly { readonly id: string; readonly name: string }[]
   readonly results: readonly DashboardSearchResult[]
   /** True when more matching logical records exist than fit in the results. */
   readonly truncated: boolean

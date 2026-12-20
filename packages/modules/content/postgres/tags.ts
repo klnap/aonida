@@ -45,7 +45,7 @@ export function postgresTags(db: Executor, models: ReadonlyMap<string, PostgresM
       if (command.action === 'list') {
         const limit = command.limit ?? 100
         const rows = await db.execute(sql`WITH matches AS (
-          SELECT * FROM aonida_content.tags WHERE strpos(lower(name), lower(${command.search ?? ''})) > 0
+          SELECT * FROM aonida_content.tags WHERE strpos(lower(concat_ws(' ', name, description)), lower(${command.search ?? ''})) > 0
         ) SELECT page.*, totals.total FROM (SELECT count(*)::int AS total FROM matches) totals LEFT JOIN LATERAL
           (SELECT * FROM matches ORDER BY name,id LIMIT ${limit} OFFSET ${((command.page ?? 1)-1)*limit}) page ON true
           ORDER BY page.name,page.id`)
