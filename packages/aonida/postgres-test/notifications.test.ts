@@ -2,7 +2,7 @@ import { createAppServices } from 'aonida/internal'
 import type { App } from 'aonida/internal'
 import { describe, expect, test } from 'vite-plus/test'
 import { smtpAdapter } from '../../providers/email/smtp/src/index.js'
-import { defineNotification } from "../../modules/notifications/index.js"
+import { Notification } from "../../modules/notifications/index.js"
 import { postgres } from '../src/database/postgres/index.js'
 import { join } from 'node:path'
 import { migrate } from '../src/database/postgres/migrations.js'
@@ -82,7 +82,7 @@ describe('persistent notifications', () => {
 
       const makeRuntime = () => createAppServices({
         models: [],
-        modules: [{ name: 'editorial', notifications: [defineNotification({
+        modules: [{ name: 'editorial', notifications: [Notification({
           name: 'editorial.reviewrequested', category: 'editorial.review', channels: ['inApp'],
           messageKey: 'modules.editorial.notifications.reviewRequested',
           validate(value): value is { readonly recordId: string } {
@@ -189,7 +189,7 @@ describe('persistent notifications', () => {
       const started = performance.now()
       let runtime = await createAppServices({
         models: [],
-        modules: [{ name: 'performance', notifications: [defineNotification({
+        modules: [{ name: 'performance', notifications: [Notification({
           name: 'performance.sample', category: 'performance.samples', channels: ['inApp'], messageKey: 'modules.performance.notifications.sample',
           validate(value): value is { readonly sample: string } {
             return typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as { sample?: unknown }).sample === 'string'

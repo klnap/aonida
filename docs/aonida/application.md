@@ -31,11 +31,11 @@ Treat a lost response or connection as an uncertain outcome. Reconcile persisted
 ## Custom operations
 
 ```ts
-import { createApp, defineOperation } from 'aonida'
+import { createApp, Operation } from 'aonida'
 import { z } from 'zod'
 import config from './app.config.js'
 
-const findArticle = defineOperation({
+const findArticle = Operation({
   name: 'articles.find',
   input: z.object({ id: z.string().min(1) }),
   access: { permission: 'documents:read' },
@@ -56,15 +56,15 @@ Every Operation declares a Zod input schema and an access rule. For a registered
 
 The app exposes domain capabilities directly: `api`, `auth`, `notifications`, `email`, `media`, `storage`, `locale`, `events`, `jobs`, `workflows`, and `logger`. Optional providers remain optional; the local storage adapter is selected by default where storage is needed. The public `App` contains no raw service container, authentication administrator methods, or transport host internals.
 
-Events run in process by default. Define an event with `defineEvent()`, register listeners from a module's per-App `subscriptions`, and dispose listeners when the app closes.
+Events run in process by default. Define an event with `Event()`, register listeners from a module's per-App `subscriptions`, and dispose listeners when the app closes.
 
 ```ts
-import { defineEvent, defineModule } from 'aonida'
+import { Event, Module } from 'aonida'
 import { z } from 'zod'
 
-const articleOpened = defineEvent({ name: 'articles.opened', schema: z.object({ id: z.string().min(1) }) })
+const articleOpened = Event({ name: 'articles.opened', schema: z.object({ id: z.string().min(1) }) })
 
-export const auditModule = defineModule({
+export const auditModule = Module({
   name: 'articleAudit',
   events: [articleOpened],
   subscriptions: [app => app.events.on(articleOpened, ({ payload, actor }) => {
@@ -76,13 +76,13 @@ export const auditModule = defineModule({
 In-process delivery awaits each handler and rejects emission inside a transaction. For deferred delivery, configure `delivery.outbox`, declare a durable event, and register a stable handler ID in a module shared by the App and worker.
 
 ```ts
-const indexed = defineEvent({
+const indexed = Event({
   name: 'catalog.indexed',
   durable: true,
   schema: z.object({ id: z.string() }),
 })
 
-export const catalog = defineModule({
+export const catalog = Module({
   name: 'catalog',
   events: [indexed],
   subscriptions: [app => app.events.on(indexed, async ({ payload, eventId, signal }) => {
@@ -99,7 +99,7 @@ Use [native Workflows](workflows.md) for conditional business processes, transac
 
 ## Jobs
 
-Register `defineJob({ name: 'catalog.syncProducts', input: syncProductsSchema, run: async ({ input, app, ctx }) => { /* deferred work */ } })` in a module's `jobs`. The execution ID and idempotency key stay stable across retries. Each attempt receives its own attempt number, cancellation signal and progress reporter on `ctx`. It does not inherit the enqueueing transaction. Use `authorize` to recheck work initiated by a user.
+Register `Job({ name: 'catalog.syncProducts', input: syncProductsSchema, run: async ({ input, app, ctx }) => { /* deferred work */ } })` in a module's `jobs`. The execution ID and idempotency key stay stable across retries. Each attempt receives its own attempt number, cancellation signal and progress reporter on `ctx`. It does not inherit the enqueueing transaction. Use `authorize` to recheck work initiated by a user.
 
 When `createApp` receives modules with literal job declarations, TypeScript checks job names and inputs for `enqueue`, `schedule`, `batch`, `chain` and `createSchedule`. Keep the inferred config type to retain those checks. A widened `App` or dynamic registry uses runtime validation. Execution results come from durable records and remain JSON values. A void handler completes with a null result. Check status before reading the result. A failed Job can carry partial output. The manual retry flag reflects the current registration, failed state and attempt budget. Check for external side effects even when retry is available.
 

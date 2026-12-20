@@ -1,6 +1,6 @@
 import type { Operation, AppEvent } from 'aonida/internal'
-import type { Steps, Step, AnyWorkflow } from './contracts.js'
-import { defineStep } from './contracts.js'
+import type { Steps, AnyWorkflow } from './contracts.js'
+import { Step } from './contracts.js'
 import { commandKey, digest, encode, schemaIdentity, Incompatible, type Command, type Run } from './journal.js'
 
 type Action = Operation<any,any>
@@ -80,7 +80,7 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
           const input = copy(value)
           if ('mode' in action) {
             if (options) throw new Incompatible()
-            const remote = defineStep(action)
+            const remote = Step(action)
             const command = record(label, remote.mode, [remote.name, remote.revision ?? '', String(remote.run), schemaIdentity(remote.input,'input'), schemaIdentity(remote.output,'output'), input])
             return dispatch({ command, remote, input: command.done ? undefined : copy(remote.input.parse(input)) })
           }

@@ -1,12 +1,11 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 
 const model = 'frontpage',
   path = 'models/' + model + '/singleton'
-const frontpage = defineModel({
+const frontpage = Model.singleton({
   name: model,
-  single: true,
   lifecycle: { drafts: true, revisions: true },
   localization: 'field',
   fields: {
@@ -242,9 +241,8 @@ test(
   () =>
     customScenario(
       [
-        defineModel({
+        Model.singleton({
           name: 'branding',
-          single: true,
           lifecycle: { drafts: true, revisions: true },
           fields: { name: text({ required: true }) },
         }),
@@ -283,7 +281,7 @@ test(
   () =>
     customScenario(
       [
-        defineModel({
+        Model.collection({
           name: 'bulletin',
           lifecycle: { drafts: true, revisions: true },
           localization: 'field',

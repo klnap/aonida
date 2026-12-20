@@ -1,7 +1,7 @@
-import { defineEvent } from 'aonida'
+import { Event } from 'aonida'
 import { z } from 'zod'
 
-export const orderShipped = defineEvent({
+export const orderShipped = Event({
   name: 'orders.orderShipped',
   durable: true,
   schema: z.object({ orderId: z.string(), activityId: z.string() }),

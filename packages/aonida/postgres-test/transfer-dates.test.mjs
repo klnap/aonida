@@ -1,13 +1,13 @@
 import { expect, test } from 'vite-plus/test'
-import { defineModel, date, datetime, checkbox, number, json } from '../src/models/declarations.js'
+import { Model, date, datetime, boolean, number, json } from '../src/models/declarations.js'
 import { importExportModule } from '../../modules/content-transfer/module.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'appointments'
-const appointments = defineModel({
+const appointments = Model.collection({
   name: model,
   localization: 'none',
-  fields: { day: date(), starts: datetime(), amount: number(), enabled: checkbox(), meta: json() },
+  fields: { day: date(), starts: datetime(), amount: number(), enabled: boolean(), meta: json() },
 })
 const csv = (day, starts) =>
   new File(['day,starts\n' + day + ',' + starts], 'entries.csv', { type: 'text/csv' })

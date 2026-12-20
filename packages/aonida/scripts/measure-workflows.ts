@@ -4,17 +4,17 @@ import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import { Client } from 'pg'
 import { z } from 'zod'
-import { createApp, defineOperation, defineWorkflow } from 'aonida'
+import { createApp, Module, Operation, Workflow } from 'aonida'
 import { createTestDatabase } from 'aonida/testing'
 
 const adminUrl = process.env.AONIDA_TEST_POSTGRES_ADMIN_URL
 assert(adminUrl && ['127.0.0.1','localhost','[::1]'].includes(new URL(adminUrl).hostname))
 const migrations = resolve('apps/playground/migrations')
 const access = { permission: 'documents:read' } as const
-const item = defineOperation({ name: 'measure.item',workflow: 'transactional',access,input: z.number(),
+const item = Operation({ name: 'measure.item',workflow: 'transactional',access,input: z.number(),
   run() { return randomBytes(3072).toString('base64') } })
 for (const size of [1,16,64,128]) {
-  const flow = defineWorkflow({ name: 'measure.serial',version: 1,input: z.number(),access,
+  const flow = Workflow({ name: 'measure.serial',version: 1,input: z.number(),access,
     system: { access: { permissions: [access.permission],models: [],locales: [] },scheduleInput: size },
     async run({ input,step }) {
       for (let i=0;i<input;i++) await step.run(String(i),item,i)
@@ -24,7 +24,7 @@ for (const size of [1,16,64,128]) {
   const db = new Client({ connectionString: fixture.url })
   try {
     await db.connect()
-    const app = await createApp({ models: [],modules: [{ name: 'measure',operations: [item],workflows: [flow] }],
+    const app = await createApp({ models: [],modules: [Module({ name: 'measure',operations: [item],workflows: [flow] })],
       database: { url: fixture.url,migrations } },{ production: false })
     try {
       const [{ lsn }] = (await db.query('SELECT pg_current_wal_insert_lsn() AS lsn')).rows

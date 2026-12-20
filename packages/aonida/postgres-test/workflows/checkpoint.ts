@@ -1,31 +1,32 @@
 import { catalog, actions } from './catalog.ts'
 // Test-only adapter over the built host. No changes to the production transaction surface.
 import { randomUUID } from 'node:crypto'
-import { defineJob, defineModel, defineOperation, text, type Actor, type Module, type Operation } from 'aonida'
+import { Job, Model, Operation, type Actor, type Module } from 'aonida'
+import { text } from 'aonida/fields'
 import { z } from 'zod'
 import { createAppHost } from '../../dist/packages/aonida/src/application/instance.js'
 
-export const models = [...catalog, defineModel({
+export const models = [...catalog, Model.collection({
   name: 'reservation', localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() },
 })]
 const access = { permission: 'documents:read' } as const
 const receipt = z.object({ id: z.string(), version: z.number() })
 const input = z.object({ title: z.string() })
-const insert = defineOperation({
+const insert = Operation({
   name: 'stock.insert', input, access, output: receipt,
   async run({ input, ctx }) {
     const row = await ctx.documents.create({ model: 'reservation', data: input })
     return { id: row.id, version: row.version! }
   },
 })
-export const reserve = defineOperation({
+export const reserve = Operation({
   name: 'stock.reserve', input, access, output: receipt,
   async run({ app, input }) {
     const saved = await app.api.execute(insert, input)
     return input.title === 'invalid' ? { ...saved, version: NaN } : saved
   },
 })
-export const release = defineOperation({
+export const release = Operation({
   name: 'stock.release', input: receipt, access, output: receipt,
   async run({ ctx, input }) {
     const row = await ctx.documents.update({ model: 'reservation', id: input.id,
@@ -33,7 +34,7 @@ export const release = defineOperation({
     return { id: row.id, version: row.version! }
   },
 })
-const wake = defineJob({ name: 'probe.resume', input: z.object({ key: z.string() }), async run() {} })
+const wake = Job({ name: 'probe.resume', input: z.object({ key: z.string() }), async run() {} })
 const baseURL = 'http://127.0.0.1:4178'
 export type Config = { url: string; migrations: string; secret: string }
 export function open(config: Config, extra: Module[] = []): ReturnType<typeof createAppHost> {

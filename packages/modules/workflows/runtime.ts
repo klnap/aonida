@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { App, TrustedActor } from 'aonida/internal'
 import { OperationError } from 'aonida/errors'
 import type { Logger } from 'aonida/logging'
-import { defineJob } from '../jobs/jobs.js'
+import { Job } from '../jobs/jobs.js'
 import { authorizeAccess } from '../auth/authorization.js'
 import { committedEffect, digest, encode, type Run } from './journal.js'
 import type { AnyWorkflow, Resolution, Workflows, WorkflowSnapshot, RunId } from './contracts.js'
@@ -190,13 +190,13 @@ export function createWorkflows(services: Services, logger: Logger) {
     return Object.freeze(api)
   }
 
-  const jobs = installed ? [defineJob({
+  const jobs = installed ? [Job({
     name: 'workflows.resume', input: z.object({ id: z.uuid() }), maxAttempts: 5, timeoutMs: 120000, manualRetry: false,
     async run({ input,ctx }) {
       await resume(services,input.id,ctx)
       report('turn',input.id)
     },
-  }), ...definitions.filter(w => w.system?.scheduleInput !== undefined).map(w => defineJob({
+  }), ...definitions.filter(w => w.system?.scheduleInput !== undefined).map(w => Job({
     name: 'workflows.start.' + w.name, input: z.strictObject({}),
     async run({ ctx }) { return admission(w,w.system!.scheduleInput,undefined,'schedule:' + ctx.executionId) },
   }))] : []

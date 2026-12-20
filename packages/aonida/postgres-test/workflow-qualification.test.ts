@@ -1,6 +1,7 @@
 import { expect, test } from 'vite-plus/test'
 import { z } from 'zod'
-import { defineEvent, defineModel, defineOperation, defineStep, defineWorkflow, text, WorkflowRetry } from '../src/index.js'
+import { Event, Model, Operation, Step, Workflow, WorkflowRetry } from '../src/index.js'
+import { text } from '../src/fields.js'
 import { access, fixture, login, persisted, processReady } from './testing/workflows.js'
 
 function barrier() {
@@ -11,34 +12,34 @@ function barrier() {
 
 test('document, nested operation, outbox and checkpoint share cancellation and commit fate',async () => {
   const started = barrier(), release = barrier()
-  const model = defineModel({ name: 'reservation',localization: 'none',lifecycle: { drafts: true, revisions: true },fields: { title: text() } })
-  const created = defineEvent({ name: 'reserve.created',durable: true,schema: z.string() })
+  const model = Model.collection({ name: 'reservation',localization: 'none',lifecycle: { drafts: true, revisions: true },fields: { title: text() } })
+  const created = Event({ name: 'reserve.created',durable: true,schema: z.string() })
   const receipt = z.object({ id: z.string(),version: z.number() })
-  const insert = defineOperation({ name: 'reserve.insert',workflow: 'transactional',access,input: z.string(),
+  const insert = Operation({ name: 'reserve.insert',workflow: 'transactional',access,input: z.string(),
     async run({ ctx,input,app }) {
       const row = await ctx.documents.create({ model: 'reservation',data: { title: input } })
       await app.events.emit(created,row.id)
       return { id: row.id,version: row.version! }
     } })
   let loseAck = false
-  const reserve = defineOperation({ name: 'reserve.hold',workflow: 'transactional',access,input: z.string(),output: receipt,
+  const reserve = Operation({ name: 'reserve.hold',workflow: 'transactional',access,input: z.string(),output: receipt,
     async run({ input,app }) {
       const row = await app.api.execute(insert,input)
       if (input === 'cancel') { started.open(); await release.ready }
       if (input === 'commit') loseAck = true
       return input === 'invalid' ? { ...row,version: NaN } : row
     } })
-  const undo = defineOperation({ name: 'reserve.release',workflow: 'transactional',access,input: receipt,
+  const undo = Operation({ name: 'reserve.release',workflow: 'transactional',access,input: receipt,
     async run({ ctx,input }) {
       return (await ctx.documents.update({ model: 'reservation',id: input.id,expectedVersion: input.version,
         data: { title: 'released' } })).id
     } })
-  const edit = defineOperation({ name: 'reserve.edit',access,input: receipt,
+  const edit = Operation({ name: 'reserve.edit',access,input: receipt,
     async run({ ctx,input }) {
       return (await ctx.documents.update({ model: 'reservation',id: input.id,expectedVersion: input.version,
         data: { title: 'newer' } })).id
     } })
-  const flow = defineWorkflow({ name: 'reserve.order',version: 1,input: z.string(),access,
+  const flow = Workflow({ name: 'reserve.order',version: 1,input: z.string(),access,
     async run({ step,input }) {
       return step.run('hold',reserve,input,{ compensate: undo,prepare: row => row })
     } })
@@ -107,7 +108,7 @@ test('independent provider receipts survive rejection, lost response, invalid ou
   const controller = new AbortController()
   let accept!: (key: string) => Promise<boolean>
   const make = (mode: 'external'|'idempotent') => {
-    const send = defineStep({ name: 'supplier.request',mode,input: z.string(),output: z.string().min(1),
+    const send = Step({ name: 'supplier.request',mode,input: z.string(),output: z.string().min(1),
       async run({ input,key }) {
         calls.push(input)
         if (input === 'reject') throw Error('rejected before accepting')
@@ -117,7 +118,7 @@ test('independent provider receipts survive rejection, lost response, invalid ou
         if (first) throw new WorkflowRetry()
         return 'existing'
       } })
-    return defineWorkflow({ name: 'supplier.'+mode,version: 1,input: z.string(),access,
+    return Workflow({ name: 'supplier.'+mode,version: 1,input: z.string(),access,
       async run({ step,input }) { return step.run('send',send,input) } })
   }
   const external = make('external'), safe = make('idempotent')
@@ -159,9 +160,9 @@ test('independent provider receipts survive rejection, lost response, invalid ou
 },30000)
 
 test('bounded competing workers preserve terminal runs and recover missing delivery without replacing the grant',async () => {
-  const action = defineOperation({ name: 'batch.item',workflow: 'transactional',access,input: z.number(),
+  const action = Operation({ name: 'batch.item',workflow: 'transactional',access,input: z.number(),
     run({ input }) { return input } })
-  const flow = defineWorkflow({ name: 'batch.run',version: 1,input: z.number(),access,
+  const flow = Workflow({ name: 'batch.run',version: 1,input: z.number(),access,
     async run({ step,input }) { return step.run('item',action,input) } })
   await fixture({ name: 'batch',workflows: [flow],operations: [action] },async ({ app,actor,sql }) => {
     const ids = await Promise.all(Array.from({ length: 8 },(_,i) => app.workflows.start(flow,i,{ actor })))
@@ -192,9 +193,9 @@ test('bounded competing workers preserve terminal runs and recover missing deliv
 
 test('revision mismatch blocks partial replay until the matching worker returns',async () => {
   const calls: string[] = []
-  const action = defineOperation({ name: 'revision.item',workflow: 'transactional',access,input: z.string(),revision: 'first',
+  const action = Operation({ name: 'revision.item',workflow: 'transactional',access,input: z.string(),revision: 'first',
     run({ input }) { calls.push(input); return input } })
-  const flow = defineWorkflow({ name: 'revision.flow',version: 1,revision: 'original',input: z.string(),access,
+  const flow = Workflow({ name: 'revision.flow',version: 1,revision: 'original',input: z.string(),access,
     async run({ step,input }) {
       await step.run('start',action,input)
       return step.run('finish',action,'last')
@@ -203,13 +204,13 @@ test('revision mismatch blocks partial replay until the matching worker returns'
   await fixture(feature,async ({ app,actor,reopen }) => {
     const id = await app.workflows.start(flow,'first',{ actor })
     await app.processJobs()
-    const changed = await reopen({ ...feature,operations: [defineOperation({ ...action,revision: 'other' })] })
+    const changed = await reopen({ ...feature,operations: [Operation({ ...action,revision: 'other' })] })
     await processReady(changed.app)
     expect(await changed.app.workflows.get(id,changed)).toMatchObject({
       status: 'failed',code: 'INCOMPATIBLE',outcome: 'notStarted',retryable: true,committedEffects: 1,
     })
     await expect(changed.app.workflows.retry(id,changed)).rejects.toThrow()
-    const other = await reopen({ ...feature,workflows: [defineWorkflow({ ...flow,revision: 'changed' })] })
+    const other = await reopen({ ...feature,workflows: [Workflow({ ...flow,revision: 'changed' })] })
     await expect(other.app.workflows.retry(id,other)).rejects.toThrow()
     const original = await reopen(feature)
     await original.app.workflows.retry(id,original)
@@ -221,11 +222,11 @@ test('revision mismatch blocks partial replay until the matching worker returns'
 
 test('actor boundaries apply to controls, deferred human actions and grant expiry',async () => {
   let entered = 0
-  const human = defineOperation({ name: 'scope.approve',workflow: 'transactional',input: z.string(),
+  const human = Operation({ name: 'scope.approve',workflow: 'transactional',input: z.string(),
     access: { ...access,humanOnly: true },run() { entered++; return 'approved' } })
-  const send = defineStep({ name: 'scope.send',mode: 'external',input: z.string(),output: z.string(),
+  const send = Step({ name: 'scope.send',mode: 'external',input: z.string(),output: z.string(),
     async run() { entered++; throw Error('private-provider-detail') } })
-  const flow = defineWorkflow({ name: 'scope.flow',access,input: z.string(),version: 1,
+  const flow = Workflow({ name: 'scope.flow',access,input: z.string(),version: 1,
     async run({ step,input }) {
       return input === 'human' ? step.run('approve',human,input) : step.run('send',send,input)
     } })
@@ -268,9 +269,9 @@ test('actor boundaries apply to controls, deferred human actions and grant expir
 
 test('attempt ceiling rejects dispatch above 1024 and retention preserves unresolved history',async () => {
   let calls = 0
-  const item = defineOperation({ name: 'budget.item',workflow: 'transactional',access,input: z.string(),
+  const item = Operation({ name: 'budget.item',workflow: 'transactional',access,input: z.string(),
     run() { calls++; return 'ok' } })
-  const flow = defineWorkflow({ name: 'budget.flow',version: 1,access,input: z.string(),
+  const flow = Workflow({ name: 'budget.flow',version: 1,access,input: z.string(),
     async run({ step,input }) { return step.run('item',item,input) } })
   await fixture({ name: 'budget',operations: [item],workflows: [flow] },async ({ app,actor,sql }) => {
     const start = () => app.workflows.start(flow,'item',{ actor })
@@ -291,8 +292,8 @@ test('attempt ceiling rejects dispatch above 1024 and retention preserves unreso
 },30000)
 
 test('wait generations retain ownership, release the worker and keep cancellation terminal',async () => {
-  const event = defineEvent({ name: 'review.done',durable: true,schema: z.object({ token: z.string(),value: z.string() }) })
-  const flow = defineWorkflow({ name: 'review.wait',version: 1,input: z.string(),access,signals: [{ event,field: 'token' }],
+  const event = Event({ name: 'review.done',durable: true,schema: z.object({ token: z.string(),value: z.string() }) })
+  const flow = Workflow({ name: 'review.wait',version: 1,input: z.string(),access,signals: [{ event,field: 'token' }],
     async run({ step,input }) {
       const results = []
       for (const phase of ['first','second']) {
@@ -337,9 +338,9 @@ test('wait generations retain ownership, release the worker and keep cancellatio
 test('shutdown during compensation resumes only the unfinished release after restart', async () => {
   const started = barrier()
   const attempts: string[] = []
-  const hold = defineOperation({ name: 'recovery.hold', workflow: 'transactional', access, input: z.string(),
+  const hold = Operation({ name: 'recovery.hold', workflow: 'transactional', access, input: z.string(),
     run: ({ input }) => input })
-  const release = defineOperation({ name: 'recovery.release', workflow: 'transactional', access, input: z.string(),
+  const release = Operation({ name: 'recovery.release', workflow: 'transactional', access, input: z.string(),
     async run({ input, ctx }) {
       attempts.push(input)
       if (attempts.length === 2) {
@@ -349,7 +350,7 @@ test('shutdown during compensation resumes only the unfinished release after res
       }
       return input
     } })
-  const flow = defineWorkflow({ name: 'recovery.order', version: 1, access, input: z.string(),
+  const flow = Workflow({ name: 'recovery.order', version: 1, access, input: z.string(),
     async run({ step }) {
       const undo = { compensate: release, prepare: (id: string) => id }
       await step.run('first', hold, 'first', undo)
@@ -376,7 +377,7 @@ test('shutdown during compensation resumes only the unfinished release after res
 }, 60_000)
 
 test('partial workflow deactivation refuses a shared resume worker until runs are reconciled', async () => {
-  const flow = (name: string) => defineWorkflow({ name, version: 1, input: z.string(), access,
+  const flow = (name: string) => Workflow({ name, version: 1, input: z.string(), access,
     async run({ input }) { return input } })
   const pending = flow('migration.pending'), other = flow('migration.other')
   const feature = { name: 'migration', workflows: [pending, other] }

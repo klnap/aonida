@@ -1,6 +1,7 @@
-import { defineModel, text, textarea } from 'aonida'
+import { Model } from 'aonida'
+import { text, textarea } from 'aonida/fields'
 
-export const Pages = defineModel({
+export const Pages = Model.collection({
   name: 'pages',
   content: { public: true },
   labels: { singular: 'Page', plural: 'Pages' },

@@ -1,7 +1,7 @@
 import { expect, test } from 'vite-plus/test'
 import { createAppServices } from 'aonida/internal'
 import { migrate, postgres } from 'aonida/database/postgres'
-import { defineJob } from '../../modules/jobs/jobs.js'
+import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
@@ -9,7 +9,7 @@ test('after-create enqueue shares document rollback and commits one normalized j
   await withDatabase(async (url) => {
     await migrate({ url, folder: playgroundMigrations })
     const received = []
-    const job = defineJob({
+    const job = Job({
       name: 'index.category',
       input: z.object({ label: z.string().trim() }),
       async run({ input }) {
@@ -76,7 +76,7 @@ test('after-create enqueue shares document rollback and commits one normalized j
 test('paused schedules preserve their next occurrence on payload edits and reject invalid changes atomically', async () => {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
-    const job = defineJob({
+    const job = Job({
       name: 'reports.daily',
       input: z.object({ account: z.string().trim() }),
       async run() {

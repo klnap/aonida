@@ -1,4 +1,4 @@
-import { defineEvent, defineOperation, defineWorkflow, defineStep } from 'aonida'
+import { Module, Event, Operation, Workflow, Step } from 'aonida'
 import { createRequire } from 'node:module'
 const { z } = createRequire(process.cwd() + '/package.json')('zod')
 import assert from 'node:assert/strict'
@@ -9,19 +9,19 @@ import {
 import { postgresContentReleases } from './packages/aonida/dist/packages/modules/content/publication/postgres/content-releases.js'
 
 const access = { permission: 'documents:read' }
-const ready = defineEvent({
+const ready = Event({
   name: 'probe.ready',
   durable: true,
   schema: z.object({ token: z.string() }),
 })
-const echo = defineOperation({
+const echo = Operation({
   name: 'probe.commit',
   input: z.number(),
   workflow: 'transactional',
   access,
   run: ({ input }) => input,
 })
-const unavailable = defineStep({
+const unavailable = Step({
   name: 'probe.provider',
   mode: 'external',
   input: z.number(),
@@ -30,7 +30,7 @@ const unavailable = defineStep({
     throw Error('missing response')
   },
 })
-const flow = defineWorkflow({
+const flow = Workflow({
   name: 'probe.run',
   input: z.string(),
   access,
@@ -62,7 +62,7 @@ export function configure(config) {
     delivery: { outbox: { source: 'https://bench.example.test/', targets: [] } },
     modules: [
       ...config.modules,
-      {
+      Module({
         name: 'nativeProbe',
         events: [ready],
         workflows: [flow],
@@ -76,7 +76,7 @@ export function configure(config) {
             },
           },
         ],
-      },
+      }),
     ],
   }
 }

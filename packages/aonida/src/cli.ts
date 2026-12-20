@@ -98,7 +98,7 @@ async function run(): Promise<number> {
   if (command === 'dev' && process.env.NODE_ENV === 'production') throw commandFailure('aonida dev requires a development environment.')
   if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
   if (watchWorker) await recordDevelopment({ phase })
-  const { defineConfig, migrationOptions, requireProductionLogin } = await import('./application/config.js')
+  const { Config, migrationOptions, requireProductionLogin } = await import('./application/config.js')
   const [{ compileAppSchema }, { generateContentTypes }, { migrate, postgres }] = await Promise.all([
     import('aonida/internal'),
     import('./typegen/typegen.js'),
@@ -111,7 +111,7 @@ async function run(): Promise<number> {
   }
   const exported = await import(pathToFileURL(filename).href) as { default: import('./application/config.js').AppConfig }
   if (!exported.default || typeof exported.default !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
-  const config = defineConfig(exported.default)
+  const config = Config(exported.default)
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
   if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
     requireProductionLogin(config)

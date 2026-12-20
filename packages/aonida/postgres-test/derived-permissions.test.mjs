@@ -1,7 +1,7 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
 import {
-  defineModel,
+  Model,
   array,
   primitiveList,
   number,
@@ -17,7 +17,7 @@ const double = (path) => ({
   resultType: 'number',
   expression: { op: 'add', left: field(path), right: field(path) },
 })
-const rates = defineModel({
+const rates = Model.collection({
   name: 'rates',
   localization: 'none',
   fields: {
@@ -33,12 +33,12 @@ const sum = (path) =>
     resultType: 'number',
     expression: { op: 'aggregate', relation: 'rates', operation: 'sum', field: path },
   })
-const quotes = defineModel({
+const quotes = Model.collection({
   name: 'quotes',
   localization: 'none',
   fields: {
-    rate: reference({ to: 'rates' }),
-    rates: reference({ to: 'rates', many: true }),
+    rate: reference('rates'),
+    rates: reference('rates', { many: true }),
     virtual: lookup('annual'),
     materialized: lookup('total'),
     combined: sum('total'),
@@ -122,7 +122,7 @@ test(
 )
 
 test('a lookup of a line-item total requires both the collection and its numeric input', () => {
-  const invoices = defineModel({
+  const invoices = Model.collection({
     name: 'invoices',
     localization: 'none',
     fields: {
@@ -133,11 +133,11 @@ test('a lookup of a line-item total requires both the collection and its numeric
       }),
     },
   })
-  const orders = defineModel({
+  const orders = Model.collection({
     name: 'orders',
     localization: 'none',
     fields: {
-      invoice: reference({ to: 'invoices' }),
+      invoice: reference('invoices'),
       charge: computed({
         resultType: 'number',
         expression: { op: 'lookup', relation: 'invoice', field: 'total' },
@@ -179,7 +179,7 @@ test('a lookup of a line-item total requires both the collection and its numeric
 }, 60000)
 
 test('list totals and item counts use independent grants without requiring unrelated row fields', () => {
-  const batches = defineModel({
+  const batches = Model.collection({
     name: 'batches',
     localization: 'none',
     fields: {
@@ -195,11 +195,11 @@ test('list totals and item counts use independent grants without requiring unrel
       }),
     },
   })
-  const shipment = defineModel({
+  const shipment = Model.collection({
     name: 'shipments',
     localization: 'none',
     fields: {
-      batch: reference({ to: 'batches' }),
+      batch: reference('batches'),
       weight: computed({
         resultType: 'number',
         expression: { op: 'lookup', relation: 'batch', field: 'weight' },
@@ -243,11 +243,11 @@ test('list totals and item counts use independent grants without requiring unrel
 test('reading an aggregate through a second relationship still checks the final model and source field', () => {
   const through = (field) =>
     computed({ resultType: 'number', expression: { op: 'lookup', relation: 'quote', field } })
-  const orders = defineModel({
+  const orders = Model.collection({
     name: 'orders',
     localization: 'none',
     fields: {
-      quote: reference({ to: 'quotes' }),
+      quote: reference('quotes'),
       amount: through('combined'),
       units: through('count'),
       first: through('virtual'),

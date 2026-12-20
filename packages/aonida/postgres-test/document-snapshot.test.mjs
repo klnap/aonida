@@ -1,13 +1,13 @@
 import { Client } from 'pg'
 import { expect, test, vi } from 'vite-plus/test'
-import { defineModel, reference, text } from '../src/models/declarations.js'
+import { Model, reference, text } from '../src/models/declarations.js'
 import { createAppServices } from '../src/application/app-services.js'
 import { postgres } from '../src/database/postgres/index.js'
 import { createDocumentId } from '../src/models/identity.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'notices'
-const notices = defineModel({
+const notices = Model.collection({
   name: model,
   localization: 'none',
   fields: { name: text(), owner: text() },
@@ -174,13 +174,13 @@ test(
   30000,
 )
 
-const stories = defineModel({
+const stories = Model.collection({
   name: 'stories',
   localization: 'field',
   lifecycle: { drafts: true, revisions: true },
   fields: {
     title: text({ localized: true }),
-    links: reference({ to: model, many: true, localized: true }),
+    links: reference(model, { many: true, localized: true }),
   },
 })
 

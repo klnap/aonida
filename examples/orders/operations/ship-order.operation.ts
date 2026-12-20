@@ -1,8 +1,8 @@
-import { defineOperation, OperationError } from 'aonida'
+import { Operation, OperationError } from 'aonida'
 import { z } from 'zod'
 import { orderShipped } from '../events/order-shipped.event.js'
 
-export const shipOrder = defineOperation({
+export const shipOrder = Operation({
   name: 'orders.shipOrder',
   input: z.object({ id: z.string().min(1) }),
   output: orderShipped.schema,

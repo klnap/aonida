@@ -5,17 +5,17 @@ import { buildEntitySchemas } from '../src/database/postgres/entities.js'
 import { ReferenceProjectionError } from '../src/database/postgres/reference-pairs.js'
 import { diffSchema, migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema, postgres } from '../src/database/postgres/index.js'
-import { array, defineModel, media, reference, text } from '../src/models/declarations.js'
+import { array, Model, media, reference, text } from '../src/models/declarations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 test('reconciles references into one pair and preserves filtered, ordered reads and rollback', async () => {
-  const author = defineModel({ name: 'pairAuthor', localization: 'none', fields: { title: text() } })
-  const topic = defineModel({ name: 'pairTopic', localization: 'none', fields: { title: text() } })
-  const post = defineModel({ name: 'pairPost', localization: 'none', fields: {
-    title: text(), writer: reference({ to: author.name }), editor: reference({ to: author.name }),
-    credits: array({ fields: { person: reference({ to: author.name }), subject: reference({ to: [author.name, topic.name] }), label: text() } }),
-    destinations: reference({ to: [author.name, topic.name], many: true }),
-    reviewers: reference({ to: author.name, many: true }),
+  const author = Model.collection({ name: 'pairAuthor', localization: 'none', fields: { title: text() } })
+  const topic = Model.collection({ name: 'pairTopic', localization: 'none', fields: { title: text() } })
+  const post = Model.collection({ name: 'pairPost', localization: 'none', fields: {
+    title: text(), writer: reference(author.name), editor: reference(author.name),
+    credits: array({ fields: { person: reference(author.name), subject: reference([author.name, topic.name]), label: text() } }),
+    destinations: reference([author.name, topic.name], { many: true }),
+    reviewers: reference(author.name, { many: true }),
   } })
   const models = [author, post, topic]
   const schema = compilePostgresSchema(compileAppSchema({ models }))
@@ -48,8 +48,8 @@ test('reconciles references into one pair and preserves filtered, ordered reads 
         { field: 'reviewers', position: 1, target_id: first.id }, { field: 'writer', position: 0, target_id: second.id },
       ])
       expect(await diffSchema({ url, schema })).toEqual([])
-      const changed = defineModel({ name: post.name, localization: 'none', fields: {
-        title: text(), caption: text(), writer: reference({ to: author.name }), editor: reference({ to: author.name }),
+      const changed = Model.collection({ name: post.name, localization: 'none', fields: {
+        title: text(), caption: text(), writer: reference(author.name), editor: reference(author.name),
       } })
       const changedSchema = compilePostgresSchema(compileAppSchema({ models: [author, changed, topic] }))
       await expect(diffSchema({ url, schema: changedSchema })).rejects.toBeInstanceOf(ReferenceProjectionError)
@@ -86,8 +86,8 @@ test('reconciles references into one pair and preserves filtered, ordered reads 
 
 test('managed usage metadata and ordered occurrences survive migration and index rebuilding', async () => {
   const models = [
-    defineModel({ name: 'pairUpload', localization: 'none', upload: true, fields: { title: text() } }),
-    defineModel({ name: 'pairGallery', localization: 'none', fields: { cover: media(), slides: media({ many: true }), attachments: reference({ to: 'pairUpload', many: true }) } }),
+    Model.collection({ name: 'pairUpload', localization: 'none', upload: true, fields: { title: text() } }),
+    Model.collection({ name: 'pairGallery', localization: 'none', fields: { cover: media(), slides: media({ many: true }), attachments: reference('pairUpload', { many: true }) } }),
   ]
   const schema = compilePostgresSchema(compileAppSchema({ models }))
   await withDatabase(async (url, sql) => {
@@ -125,10 +125,10 @@ test('managed usage metadata and ordered occurrences survive migration and index
 
 test('localized pair rows keep the published target and immutable revision when a draft changes', async () => {
   const models = [
-    defineModel({ name: 'pairTag', localization: 'none', fields: { title: text() } }),
-    defineModel({ name: 'pairAsset', localization: 'none', upload: true, fields: { title: text() } }),
-    defineModel({ name: 'pairStory', localization: 'field', lifecycle: { drafts: true, revisions: true }, fields: {
-      title: text({ localized: true }), tag: reference({ to: 'pairTag', localized: true }),
+    Model.collection({ name: 'pairTag', localization: 'none', fields: { title: text() } }),
+    Model.collection({ name: 'pairAsset', localization: 'none', upload: true, fields: { title: text() } }),
+    Model.collection({ name: 'pairStory', localization: 'field', lifecycle: { drafts: true, revisions: true }, fields: {
+      title: text({ localized: true }), tag: reference('pairTag', { localized: true }),
       cover: media({ to: 'pairAsset', localized: true }),
     } }),
   ]

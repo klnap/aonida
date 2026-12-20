@@ -2,7 +2,7 @@ import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { canManagePublication } from '../../auth/field-access.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { defineJob, JobError } from '../../jobs/jobs.js'
+import { Job, JobError } from '../../jobs/jobs.js'
 import type { JobDefinition, JobExecution, JobsAPI } from '../../jobs/jobs.js'
 import type { AccessManagementAPI } from "../../auth/access-management.js"
 import { activeUserOperationContext } from "../../auth/access-management.js"
@@ -273,7 +273,7 @@ export function createPublicationScheduling(options: {
     }
   }
 
-  const job = defineJob<JobInput, JsonValue>({ name: jobName, maxAttempts: 10, input: inputSchema, async run(context) { return execute(context.input, context.ctx) } })
+  const job = Job<JobInput, JsonValue>({ name: jobName, maxAttempts: 10, input: inputSchema, async run(context) { return execute(context.input, context.ctx) } })
   const api: PublicationScheduleAPI = {
     async create(input, actorId) {
       const model = modelFor(input.model)

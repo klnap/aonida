@@ -1,36 +1,34 @@
-import { defineModule, table } from 'aonida'
-import type { Block, Model, LocalAPI } from 'aonida'
+import { Model, Module } from 'aonida'
+import { table, text, textarea } from 'aonida/fields'
+import type { LocalAPI } from 'aonida'
 import { CalloutFeature } from './rich-text.js'
 export { CalloutFeature, CalloutNode } from './rich-text.js'
 
-const ExampleRecord: Model = {
-  id: 'example-records',
+const ExampleRecord = Model.collection({
+  name: 'example-records',
   localization: 'none',
-  fields: [{ name: 'name', type: 'text' }],
-}
+  fields: { name: text() },
+})
 
-export const Hero: Block = {
+export const Hero = {
   id: 'hero',
   label: 'Hero',
   icon: 'media',
   summary: ['title'],
-  fields: [
-    { name: 'title', type: 'text' },
-    { name: 'description', type: 'textarea' },
-  ],
-}
+  fields: { title: text(), description: textarea() },
+} as const
 
-export const Example = defineModule({
+export const Example = Module({
   name: 'example',
   dashboardTranslations: { en: { callout: { title: 'Callout', group: 'Custom' }, navigation: { reference: 'Module reference' } } },
   models: [ExampleRecord],
   searchableFields: [{ model: 'articles', fields: ['layout.hero.description'] }],
   blocks: [Hero],
   richTextFeatures: [CalloutFeature],
-  extensions: [{ model: 'articles', fields: [
-    { name: 'subtitle', type: 'text', localized: true, trackChanges: false },
-    { name: 'moduleTable', ...table({ columns: [{ name: 'amount', type: 'number', label: 'Amount' }] }) },
-  ] }],
+  extensions: [{ model: 'articles', fields: {
+    subtitle: text({ localized: true, trackChanges: false }),
+    moduleTable: table({ columns: [{ name: 'amount', type: 'number', label: 'Amount' }] }),
+  } }],
   hooks: [{
     model: 'articles',
     beforeCreate({ data }) {

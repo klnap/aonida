@@ -1,3 +1,4 @@
+import { Module as authorModule } from './module-definition.js'
 import type { JsonValue } from '../contracts/wire-types.js'
 import type { DashboardI18nConfig, LocalizedDashboardText, TranslationMessages } from './i18n.js'
 import type { OperationMessage } from '../errors.js'
@@ -448,11 +449,6 @@ export type Field =
   | ComputedField
   | CustomField
 
-/** Define a native structured table field. Omit columns for an editor-managed schema. */
-export function table<T extends Omit<TableField, 'type'>>(options: T): T & { readonly type: 'table' } {
-  return { ...options, type: 'table' }
-}
-
 export interface BaseModel {
   /** Reviewed migration directory relative to the App migration root. */
   readonly migrations?: string
@@ -638,7 +634,7 @@ export interface ModuleResolver<Peers extends object = object> {
   optional<K extends Extract<keyof Peers, string>, Result>(id: K, callback: (api: Peers[K]) => Result): Result | undefined
 }
 
-export { defineModule } from './module-definition.js'
+export const Module: typeof authorModule = authorModule
 
 export interface ModuleServiceContext<Options = unknown, Peers extends object = Record<string, unknown>> {
   readonly options: Options

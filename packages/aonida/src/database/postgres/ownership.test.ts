@@ -5,8 +5,8 @@ import { crossOwnerReferenceDropStatements } from './migrations.js'
 import type { CompiledSchema } from '../../models/schema.js'
 import type { PostgresSchema } from './schema.js'
 import { compileAppSchema } from '../../application/app-services.js'
-import { defineModel, text } from '../../models/declarations.js'
-import { defineModule } from '../../models/types.js'
+import { Model, text } from '../../models/declarations.js'
+import { Module } from '../../models/types.js'
 
 describe('model persistence ownership', () => {
   test('keeps content references scalar while preserving same-owner locale and revision foreign keys', () => {
@@ -46,13 +46,13 @@ describe('model persistence ownership', () => {
   })
 
   test('retains disabled module models and extensions only in the persistence schema', () => {
-    const articles = defineModel({ name: 'articles', localization: 'none', fields: { title: text() } })
-    const archive = defineModel({ name: 'archive', localization: 'none', migrations: 'owners/archive', fields: { title: text() } })
-    const inactive = defineModule({
+    const articles = Model.collection({ name: 'articles', localization: 'none', fields: { title: text() } })
+    const archive = Model.collection({ name: 'archive', localization: 'none', migrations: 'owners/archive', fields: { title: text() } })
+    const inactive = Module({
       name: 'archive',
       migrations: 'owners/archive-module',
       models: [archive],
-      extensions: [{ model: 'articles', fields: [{ name: 'legacyReference', type: 'text' }] }],
+      extensions: [{ model: 'articles', fields: { legacyReference: text() } }],
     })({ enabled: false })
     const schema = compileAppSchema({ models: [articles], modules: [inactive] })
 

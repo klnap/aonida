@@ -1,13 +1,13 @@
 import { expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { plan } from './plan.js'
-import { defineStep, defineWorkflow } from './contracts.js'
+import { Step, Workflow } from './contracts.js'
 import { Incompatible, type Run } from './journal.js'
 
 test('planning bounds independent branches, replays results and refuses altered prefixes', async () => {
-  const action = defineStep({ name: 'probe.send', mode: 'external', input: z.number(), output: z.number(),
+  const action = Step({ name: 'probe.send', mode: 'external', input: z.number(), output: z.number(),
     async run() { throw new Error('must never enter') } })
-  const definition = defineWorkflow({ name: 'probe.test', access: { permission: 'documents:read' },
+  const definition = Workflow({ name: 'probe.test', access: { permission: 'documents:read' },
     version: 1, input: z.number(), async run({ input, step }) {
       return step.parallel('items', [branch => branch.run('x',action,input), branch => branch.run('x',action,2)])
     } })
@@ -28,7 +28,7 @@ test('planning bounds independent branches, replays results and refuses altered 
 
 const access = { permission: 'documents:read' } as const
 const catalog = { operation(): never { throw Error('unexpected') }, child() {}, signal() {} }
-const timer = defineWorkflow({ name: 'test.timer',access,version: 1,input: z.number(),
+const timer = Workflow({ name: 'test.timer',access,version: 1,input: z.number(),
   async run({ input,step }) { await step.sleep('tick',input); return 42 } })
 function inspect(run: Run, definition = timer) {
   return plan(run,definition,catalog,new AbortController().signal)
@@ -66,8 +66,8 @@ test('timer, deadline and command limits include exact endpoints',async () => {
   await expect(inspect(history(NaN))).rejects.toThrow('Expected bounded, lossless JSON.')
   for (const ms of [0,-1,1.5,2592000001]) await expect(inspect(history(ms))).rejects.toThrow('Invalid workflow delay.')
   const provider = { name: 'test.call',input: z.number(),output: z.number(),mode: 'external' as const,async run() { return 1 } }
-  for (const timeoutMs of [1,60000]) expect(defineStep({ ...provider,timeoutMs }).timeoutMs).toBe(timeoutMs)
-  for (const timeoutMs of [0,1.5,60001]) expect(() => defineStep({ ...provider,timeoutMs })).toThrow()
+  for (const timeoutMs of [1,60000]) expect(Step({ ...provider,timeoutMs }).timeoutMs).toBe(timeoutMs)
+  for (const timeoutMs of [0,1.5,60001]) expect(() => Step({ ...provider,timeoutMs })).toThrow()
   const loop = { ...timer,async run({ input,step }: Parameters<typeof timer.run>[0]) {
     for (let i=0;i<input;i++) await step.sleep(String(i),1)
     return 42

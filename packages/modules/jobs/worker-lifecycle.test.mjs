@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test'
-import { defineJob, JobError } from './jobs.js'
+import { Job, JobError } from './jobs.js'
 import { createJobsAPI } from './jobs-runtime.js'
 
 const record = {
@@ -13,7 +13,7 @@ const record = {
 
 function worker(run, overrides = {}) {
   const shutdown = new AbortController()
-  const job = defineJob({ name: record.name, input: { parse: () => null }, run })
+  const job = Job({ name: record.name, input: { parse: () => null }, run })
   const store = {
     processSchedules: async () => 0,
     pruneExecutions: async () => 0,

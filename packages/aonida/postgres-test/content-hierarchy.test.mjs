@@ -1,11 +1,11 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
-import { defineModel, text, reference } from '../src/models/declarations.js'
+import { Model, text, reference } from '../src/models/declarations.js'
 
 const content = { public: true }
 const readable = { ...content, sort: true, filter: ['equals', 'startsWith'] }
 const model = 'sections'
-const sections = defineModel({
+const sections = Model.collection({
   name: model,
   localization: 'document',
   lifecycle: { drafts: true, revisions: true },
@@ -14,16 +14,14 @@ const sections = defineModel({
   content,
   fields: { title: text({ content: readable }), slug: text({ content: readable }) },
 })
-const stories = defineModel({
+const stories = Model.collection({
   name: 'stories',
   localization: 'document',
   lifecycle: { drafts: true, revisions: true },
   content,
   fields: {
     title: text({ content: readable }),
-    section: reference({
-      to: model,
-      inverse: 'features',
+    section: reference(model, { inverse: 'features',
       content: { ...content, filter: ['equals', 'exists', 'in'] },
     }),
   },

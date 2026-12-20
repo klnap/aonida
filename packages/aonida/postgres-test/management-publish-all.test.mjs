@@ -1,10 +1,10 @@
 import { expect, test } from 'vite-plus/test'
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 import { scenario } from './testing/management.mjs'
 
 const model = 'bulletins'
 const models = [
-  defineModel({
+  Model.collection({
     name: model,
     content: { public: true },
     localization: 'field',

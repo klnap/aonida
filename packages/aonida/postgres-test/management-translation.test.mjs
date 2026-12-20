@@ -1,4 +1,4 @@
-import { array, defineModel, group, text } from '../src/models/declarations.js'
+import { array, Model, group, text } from '../src/models/declarations.js'
 import { expect, test } from 'vite-plus/test'
 import { deterministicTranslationProvider } from '../src/application/app-services.js'
 import { scenario } from './testing/management.mjs'
@@ -196,7 +196,7 @@ test('a concurrent source change invalidates a pending translation and retry use
 }, 30000)
 
 test('nested translation opt-outs never reach the provider, even within an otherwise translatable row', async () => {
-  const entries = defineModel({
+  const entries = Model.collection({
     name: 'entries',
     localization: 'document',
     fields: {

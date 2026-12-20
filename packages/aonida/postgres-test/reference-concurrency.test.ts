@@ -5,7 +5,7 @@ import { postgres } from '../src/database/postgres/index.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
 import { buildEntitySchemas } from '../src/database/postgres/entities.js'
-import { defineModel, media, text } from '../src/models/declarations.js'
+import { Model, media, text } from '../src/models/declarations.js'
 import { createDocumentId } from '../src/models/identity.js'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -107,8 +107,8 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
   test('independent edits can share a target and Media while a competing source edit is rejected', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
-      const asset = defineModel({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } })
-      const story = defineModel({ name: 'story', localization: 'none', fields: { title: text(), cover: media() } })
+      const asset = Model.collection({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } })
+      const story = Model.collection({ name: 'story', localization: 'none', fields: { title: text(), cover: media() } })
       const config = { models: [...models, asset, story], database: postgres({ url, maxConnections: 4 }) }
       const schema = compilePostgresSchema(compileAppSchema(config))
       const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })

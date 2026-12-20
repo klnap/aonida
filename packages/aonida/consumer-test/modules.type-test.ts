@@ -1,7 +1,7 @@
-import { createApp, defineConfig, defineModule } from 'aonida'
+import { createApp, Config, Module } from 'aonida'
 import { z } from 'zod'
 
-const inventory = defineModule({
+const inventory = Module({
   name: 'inventory',
   options: z.strictObject({
     stock: z.number().default(2),
@@ -16,8 +16,8 @@ const inventory = defineModule({
     length: () => services.repository.length,
   }),
 })
-const payments = defineModule({ name: 'payments', options: z.strictObject({ apiKey: z.string() }) })
-const loans = defineModule<{
+const payments = Module({ name: 'payments', options: z.strictObject({ apiKey: z.string() }) })
+const loans = Module<{
   inventory: { available(): number }
   calendar: { check(id: string): Promise<boolean> }
 }>()({
@@ -33,7 +33,7 @@ const loans = defineModule<{
   }),
 })
 const database = { url: 'postgres://localhost/example' }
-const config = defineConfig({
+const config = Config({
   database,
   modules: [inventory, loans(), payments({ enabled: false })],
 })
@@ -44,7 +44,7 @@ const result: boolean | undefined = await app.modules.optional('loans', (api) =>
 const maybe: number | undefined = app.modules.optional('inventory', (api) => api.available())
 void [count, length, result, maybe]
 const other = await createApp(
-  defineConfig({
+  Config({
     database,
     modules: [inventory({ stock: 5, title: 'Book', enabled: Math.random() > 0.5 })],
   }),
@@ -60,14 +60,14 @@ inventory({ missing: true })
 // @ts-expect-error invalid option type
 inventory({ stock: '2' })
 // @ts-expect-error nondefaultable definition
-defineConfig({ database, modules: [payments] })
+Config({ database, modules: [payments] })
 // @ts-expect-error missing required option
 payments()
 // @ts-expect-error enabled needs credentials
 payments({ enabled: true })
 // @ts-expect-error private DI
 app.container
-const empty = await createApp(defineConfig({ database }))
+const empty = await createApp(Config({ database }))
 // @ts-expect-error a concrete empty application has no registered modules
 empty.modules.has('inventory')
 // @ts-expect-error disabled facade is unavailable

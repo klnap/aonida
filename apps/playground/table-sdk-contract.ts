@@ -1,5 +1,5 @@
 import { createClient } from '@aonida/sdk'
-import { table } from 'aonida'
+import { table } from 'aonida/fields'
 import type { Module } from 'aonida'
 import { StructuredTable } from 'aonida/ui/table'
 import type { ContentSchema } from "./.generated/cms.generated.js"

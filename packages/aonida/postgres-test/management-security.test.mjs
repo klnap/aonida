@@ -1,10 +1,10 @@
 import { expect, test } from 'vite-plus/test'
 import { scenario, customScenario } from './testing/management.mjs'
-import { defineModel, text, group } from '../src/models/declarations.js'
+import { Model, text, group } from '../src/models/declarations.js'
 import { fieldPermissionId } from '../../modules/auth/permissions.js'
 
 const model = 'bulletins'
-const bulletins = defineModel({
+const bulletins = Model.collection({
   name: model,
   localization: 'none',
   fields: {

@@ -1,28 +1,29 @@
-import { defineConfig, defineModel, defineModule, reference, text } from 'aonida'
+import { Config, Model, Module } from 'aonida'
+import { reference, text } from 'aonida/fields'
 import { z } from 'zod'
 import type { EmailAdapter } from 'aonida/email'
 
-const author = defineModel({ name: 'author', localization: 'none', fields: { name: text() } })
-const category = defineModel({ name: 'category', fields: { name: text() } })
-const article = defineModel({
+const author = Model.collection({ name: 'author', localization: 'none', fields: { name: text() } })
+const category = Model.collection({ name: 'category', fields: { name: text() } })
+const article = Model.collection({
   name: 'article', localization: 'field', lifecycle: { drafts: true, revisions: true },
   content: { public: true },
   access: { update: false },
   fields: {
     title: text({ localized: true, required: true, content: { public: true } }),
     notes: text(),
-    writer: reference({ to: 'author' }),
-    topic: reference({ to: 'category' }),
+    writer: reference('author'),
+    topic: reference('category'),
   },
 })
-export const blog = defineModule({
+export const blog = Module({
   name: 'blog', models: [author, category, article],
   options: z.strictObject({ internalLabel: z.string().default('private-blog-label') }),
   api: ({ options }) => ({ label: () => options.internalLabel }),
 })
-export const dormant = defineModule({
+export const dormant = Module({
   name: 'dormant',
-  models: [defineModel({ name: 'inactiveRecord', fields: { title: text() } })],
+  models: [Model.collection({ name: 'inactiveRecord', fields: { title: text() } })],
   options: z.strictObject({ endpoint: z.string() }),
   setup() { throw new Error('Disabled setup must not execute') },
 })
@@ -30,7 +31,7 @@ export const mailbox: EmailAdapter = {
   name: 'mailbox', delivers: false,
   async send(message) { return { accepted: Boolean(message.subject.trim()) } },
 }
-export default defineConfig({
+export default Config({
   database: { url: 'postgresql://127.0.0.1:1/offline' },
   modules: [blog, dormant({ enabled: false })],
   providers: { email: mailbox },

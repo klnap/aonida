@@ -9,7 +9,7 @@ Register each declaration by key in the model’s `fields` object, for example `
 Provide `columns` to define a fixed schema. Column definitions use supported scalar field types, and the column `name` is its stable cell key. Editors can change row order and values but cannot change the columns.
 
 ```ts
-import { table } from 'aonida'
+import { table } from 'aonida/fields'
 
 const sizeChart = table({
   localized: true,

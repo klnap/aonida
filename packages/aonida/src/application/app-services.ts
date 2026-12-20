@@ -43,7 +43,7 @@ import type { EmailService } from '../providers/email/index.js'
 import type { TranslationAPI } from "../../../modules/localization/translation.js"
 import type { ImportExportAPI, ImportExportBackgroundAPI } from "../../../modules/content-transfer/contracts.js"
 import type { ConfigurationAPI } from "../../../modules/localization/configuration.js"
-import { defineJob } from '../../../modules/jobs/jobs.js'
+import { Job } from '../../../modules/jobs/jobs.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { createJobsAPI } from "../../../modules/jobs/jobs-runtime.js"
 import { createRedirectAPI, validateRedirectConfiguration } from "../../../modules/redirects/redirects.js"
@@ -88,8 +88,7 @@ export type { ContentSearchInput, ContentSearchResult, ContentSearchHit, ModelSe
 export { searchFilename } from "../../../modules/content/search.js"
 
 export { validateValue as validateContentFieldValue } from "../../../modules/content/validation.js"
-export { table } from "../models/types.js"
-export { defineJob, JobError } from "../../../modules/jobs/jobs.js"
+export { Job, JobError } from "../../../modules/jobs/jobs.js"
 export type { JobAttempt, JobDefinition, JobEnqueueOptions, JobExecution, JobHandlerContext, JobInputSchema, JobProgress, JobRecurrence, JobSchedule, JobScheduleInput, JobTransactionAPI, JobsAPI, JobStatus } from "../../../modules/jobs/jobs.js"
 export type { PublicationSchedule, PublicationScheduleAPI, PublicationScheduleInput } from "../../../modules/content/publication/publication-scheduling.js"
 export type { PublicationScheduleStatus } from '../database/types.js'
@@ -114,7 +113,7 @@ export type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, Red
 export { normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey, MAX_REDIRECT_CHAIN_HOPS } from "../../../modules/redirects/redirects.js"
 export type { RedirectAPI, RedirectResolveResult, RedirectScopeAPI } from "../../../modules/redirects/redirects.js"
 export type { RedirectPathOptions, RedirectModelPathOptions, RedirectsConfiguration } from "../../../modules/redirects/redirects.js"
-export { defineNotification } from "../../../modules/notifications/index.js"
+export { Notification } from "../../../modules/notifications/index.js"
 export type { NotificationAPI } from "../../../modules/notifications/index.js"
 export type { NotificationChannel, NotificationDefinition, NotificationPage, NotificationPreference, NotificationQuery, NotificationRecord, NotificationResource, NotificationSendInput, NotificationTypeInfo } from "../../../modules/notifications/index.js"
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from '../database/types.js'
@@ -218,7 +217,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   for (const job of orderedModules.flatMap(module => module.jobs ?? [])) {
     checkKeys(job, job?.name ?? 'job', { name: true, input: true, result: true, maxAttempts: true, manualRetry: true,
       timeoutMs: true, dashboard: true, authorize: true, run: true })
-    try { defineJob(job) }
+    try { Job(job) }
     catch (cause) { throw new OperationError('INVALID_CONFIG', 'Invalid background job declaration.', { cause }) }
     if (jobNames.has(job.name)) throw new OperationError('INVALID_CONFIG', `Duplicate job definition "${job.name}".`)
     jobNames.add(job.name)

@@ -1,12 +1,11 @@
 import { expect, test } from 'vite-plus/test'
 import { normalizeAssetUsage } from '../../../modules/media/usage.js'
 import { compileAppSchema } from '../application/app-services.js'
-import { array, decimal, defineModel, group, media, reference, table, text } from './declarations.js'
+import { array, decimal, Model, group, media, reference, table, text } from './declarations.js'
 
 test('normalizes keyed fields and regions through the model compiler', () => {
-  const page = defineModel({
-    name: 'homepage', single: true,
-    fields: { title: text({ required: true }), subtitle: text(), caption: text(), notes: text() },
+  const page = Model.singleton({
+    name: 'homepage', fields: { title: text({ required: true }), subtitle: text(), caption: text(), notes: text() },
     dashboard: { layout: { primary: [['title', 'subtitle']], aside: ['caption'] } },
   })
   const schema = compileAppSchema({ models: [page] })
@@ -19,7 +18,7 @@ test('normalizes keyed fields and regions through the model compiler', () => {
 })
 
 test.each(['title', 'missing'])('rejects repeated or unknown placements in aside (%s)', field => {
-  const page = defineModel({
+  const page = Model.collection({
     name: 'page', fields: { title: text() },
     dashboard: { layout: { primary: ['title'], aside: [field] } },
   })
@@ -27,14 +26,14 @@ test.each(['title', 'missing'])('rejects repeated or unknown placements in aside
 })
 
 test('rejects duplicate document prefixes across registered models', () => {
-  const page = defineModel({ name: 'page', fields: { title: text() } })
-  const post = defineModel({ name: 'post', idPrefix: 'page', fields: { title: text() } })
+  const page = Model.collection({ name: 'page', fields: { title: text() } })
+  const post = Model.collection({ name: 'post', idPrefix: 'page', fields: { title: text() } })
   expect(() => compileAppSchema({ models: [page, post] })).toThrowError(/distinct idPrefix/)
 })
 
 test('compiles keyed composites, structured tables and Media through existing field storage', () => {
-  const asset = defineModel({ name: 'asset', upload: true, localization: 'none', fields: { title: text() } })
-  const product = defineModel({ name: 'product', fields: {
+  const asset = Model.collection({ name: 'asset', upload: true, localization: 'none', fields: { title: text() } })
+  const product = Model.collection({ name: 'product', fields: {
     cover: media(), images: media({ many: true }), specifications: table(),
     details: group({ fields: { price: decimal({ scale: 2 }) } }),
     lines: array({ fields: { title: text() } }),
@@ -51,10 +50,19 @@ test('compiles keyed composites, structured tables and Media through existing fi
 })
 
 test.each(['weak', 'strong', 'restrict', 'cascade', 'onDelete'])('rejects %s reference policies at runtime', key => {
-  expect(() => reference({ to: 'product', [key]: true } as never)).toThrow()
+  expect(() => reference('product', { [key]: true } as never)).toThrow()
 })
 
 test('Media usages preserve camelCase upload model names and full TypeIDs', () => {
   const usage = { model: 'productImage', assetId: 'product_image_00000000000000000000000000' }
   expect(normalizeAssetUsage(usage)).toEqual(usage)
+})
+
+test('preserves stored identities and rejects ambiguous authoring inputs', () => {
+  const settings = Model.singleton({ name: 'site-settings', fields: { title: text() } })
+  expect(settings.id).toBe('site-settings')
+  expect(() => Model.collection({ name: 'bad name', fields: {} })).toThrow()
+  expect(() => Model.collection({ name: 'article', fields: [], single: true } as never)).toThrow()
+  expect(() => group({ fields: [] } as never)).toThrow()
+  expect(() => reference('article', { to: 'page' } as never)).toThrow()
 })

@@ -1,4 +1,4 @@
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { test, expect } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
@@ -48,9 +48,9 @@ test('organizational hierarchy, concurrent edits and filtered pages respect docu
 
 test('tags follow resource identity through publication, Trash and purge without modifying revisions or media', async () => {
   const models = [
-    defineModel({ name:'settings', single:true, localization:'none', fields:{ title:text() }, lifecycle:{ actions:{ update:false } } }),
-    defineModel({ name:'notes', localization:'none', fields:{ title:text() }, lifecycle:{ drafts:true, revisions:true } }),
-    defineModel({ name:'asset', localization:'none', fields:{ title:text() }, upload:{ mimeTypes:['image/png'] } }),
+    Model.singleton({ name:'settings', localization:'none', fields:{ title:text() }, lifecycle:{ actions:{ update:false } } }),
+    Model.collection({ name:'notes', localization:'none', fields:{ title:text() }, lifecycle:{ drafts:true, revisions:true } }),
+    Model.collection({ name:'asset', localization:'none', fields:{ title:text() }, upload:{ mimeTypes:['image/png'] } }),
   ]
   await scenario(async ({ dashboard, services:{ api, media }, sql, request }) => {
     const client = await dashboard()

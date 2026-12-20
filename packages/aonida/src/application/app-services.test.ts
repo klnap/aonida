@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
-import { defineOperation } from './instance.js'
+import { Operation } from './instance.js'
 import { createAppServices } from './app-services.js'
 import type { StorageAdapter } from '../providers/storage/types.js'
 
@@ -49,7 +49,7 @@ describe('AppServices provider ownership', () => {
 
   test('rejects duplicate module operations before opening the database', async () => {
     let databaseOpened = 0
-    const lookup = defineOperation({ name: 'catalog.lookup', input: z.object({}), access: { permission: 'documents:read' }, run: () => null })
+    const lookup = Operation({ name: 'catalog.lookup', input: z.object({}), access: { permission: 'documents:read' }, run: () => null })
     await expect(createAppServices({
       models: [],
       modules: [{ name: 'catalog', operations: [lookup] }, { name: 'search', operations: [lookup] }],
@@ -60,7 +60,7 @@ describe('AppServices provider ownership', () => {
 
   test('rejects operations with unregistered authorization permissions before opening the database', async () => {
     let databaseOpened = 0
-    const operation = defineOperation({ name: 'catalog.lookup', input: z.object({}), access: { permission: 'catalog:read' }, run: () => null })
+    const operation = Operation({ name: 'catalog.lookup', input: z.object({}), access: { permission: 'catalog:read' }, run: () => null })
     await expect(createAppServices({
       models: [], modules: [{ name: 'catalog', operations: [operation] }],
       database: { id: 'must-not-open', async initialize() { databaseOpened++; throw new Error('database must not initialize') } },

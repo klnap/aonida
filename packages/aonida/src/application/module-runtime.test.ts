@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import { z } from 'zod'
-import { defineModule, type Module } from '../models/types.js'
+import { Module } from '../models/types.js'
 import { resolveModules } from '../models/registry.js'
 import { createModuleLifecycle } from './module-lifecycle.js'
 import type { App } from './instance.js'
@@ -10,7 +10,7 @@ const signal = new AbortController().signal
 
 test('configuration is pure, immutable, strict and redacts Zod input', () => {
   let constructions = 0
-  const inventory = defineModule({
+  const inventory = Module({
     name: 'inventory',
     title: ' Inventory ',
     author: 'Owner',
@@ -36,9 +36,9 @@ test('configuration is pure, immutable, strict and redacts Zod input', () => {
   expect(constructions).toBe(0)
   expect(() => inventory({ other: 1 } as never)).toThrow(/Unknown option/)
   expect(() =>
-    defineModule({ name: 'invalid', options: z.object({ enabled: z.boolean() }) }),
+    Module({ name: 'invalid', options: z.object({ enabled: z.boolean() }) }),
   ).toThrow(/reserved/)
-  const payments = defineModule({
+  const payments = Module({
     name: 'payments',
     options: z.object({ key: z.literal('expected') }),
   })
@@ -48,7 +48,7 @@ test('configuration is pure, immutable, strict and redacts Zod input', () => {
   expect(resolveModules([payments({ enabled: false })])).toEqual([])
   expect(() => resolveModules([inventory, inventory({ enabled: false })])).toThrow(/inventory/)
   for (const name of ['constructor', 'prototype', 'then', 'toString', 'bad-name'])
-    expect(() => defineModule({ name })).toThrow()
+    expect(() => Module({ name })).toThrow()
   let invoked = false
   expect(() =>
     resolveModules([
@@ -63,7 +63,7 @@ test('configuration is pure, immutable, strict and redacts Zod input', () => {
 test('runtime-only edges, private lazy services and direct boundaries survive multiple hosts', async () => {
   let created = 0
   const disposed: string[] = []
-  const base = defineModule({
+  const base = Module({
     name: 'base',
     modules: { optional: ['feature', 'absent'] },
     services: {
@@ -86,7 +86,7 @@ test('runtime-only edges, private lazy services and direct boundaries survive mu
       expect(() => modules.optional('feature')).toThrow(/starting/)
     },
   })
-  const feature = defineModule({
+  const feature = Module({
     name: 'feature',
     modules: { required: ['base'] },
     services: { repository: () => 'feature' },
@@ -147,7 +147,7 @@ test('runtime-only edges, private lazy services and direct boundaries survive mu
 
 test('failed startup releases partial acquisitions and never reports optional absence', async () => {
   const events: string[] = []
-  const broken = defineModule({
+  const broken = Module({
     name: 'broken',
     setup({ onDispose }) {
       onDispose(() => {
@@ -211,7 +211,7 @@ test('in-process subscriptions retain their own resolver and cannot start host w
 
 test('lazy resources acquired after dependent setup are released in reverse dependency order', async () => {
   const releases: string[] = []
-  const source = defineModule({
+  const source = Module({
     name: 'source',
     services: {
       repository: ({ onDispose }) => {
@@ -223,7 +223,7 @@ test('lazy resources acquired after dependent setup are released in reverse depe
     },
     api: ({ services }) => ({ read: () => services.repository }),
   })
-  const consumer = defineModule({
+  const consumer = Module({
     name: 'consumer',
     modules: { required: ['source'] },
     setup: () => () => {

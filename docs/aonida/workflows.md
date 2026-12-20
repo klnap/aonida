@@ -7,12 +7,12 @@ Use a workflow when a business process branches on earlier results, waits for an
 The model in this example is an existing unlocalized, publishable `article` with a text title. Register the module in the same App as that model.
 
 ```ts
-import { defineModule, defineOperation, defineWorkflow } from 'aonida'
+import { Module, Operation, Workflow } from 'aonida'
 import { z } from 'zod'
 
 const article = z.object({ title: z.string().min(1) })
 const access = { permission: 'documents:write' } as const
-const createDraft = defineOperation({
+const createDraft = Operation({
   name: 'articles.draft', workflow: 'transactional', input: article, access,
   output: z.object({ id: z.string() }),
   async run({ input, ctx }) {
@@ -20,13 +20,13 @@ const createDraft = defineOperation({
     return { id: row.id }
   },
 })
-export const importArticle = defineWorkflow({
+export const importArticle = Workflow({
   name: 'articles.import', version: 1, input: article, access,
   async run({ input, step }) {
     return step.run('draft', createDraft, input)
   },
 })
-export const articles = defineModule({
+export const articles = Module({
   name: 'articles', operations: [createDraft], workflows: [importArticle],
 })
 ```
@@ -57,7 +57,7 @@ Every turn can execute `run` again. Use ordinary conditions and loops over immut
 
 `workflow: 'transactional'` is a promise by the Operation author. Include only registered Operations whose effects, hooks and nested calls participate in the framework transaction. A successful local checkpoint includes validated output, prepared undo input and the domain mutation. Use the transaction-bound document API and Outbox. Direct network calls, independent transactions and after-commit callbacks cannot be made atomic by this flag.
 
-For a reusable provider action use `defineStep({ name, mode, input, output, async run({ input, key, signal }) { … } })`. Pass the supplied key to a provider with a durable deduplication contract before choosing `mode: 'idempotent'`. Pass the signal to the transport. Use `mode: 'external'` when the provider cannot guarantee safe repeats. A deadline or interruption can leave an external effect committed despite an absent response.
+For a reusable provider action use `Step({ name, mode, input, output, async run({ input, key, signal }) { … } })`. Pass the supplied key to a provider with a durable deduplication contract before choosing `mode: 'idempotent'`. Pass the signal to the transport. Use `mode: 'external'` when the provider cannot guarantee safe repeats. A deadline or interruption can leave an external effect committed despite an absent response.
 
 A safe transient failure can throw `new WorkflowRetry()`. Local rollback and explicit idempotency permit up to three business attempts with delayed backoff. Job delivery and lease recovery have separate budgets. An interrupted invocation counts toward the three business attempts. Cancelling during an idempotent retry delay requires reconciliation because the provider may already have accepted the request. External ambiguity enters `reconcile`. Verify provider records against the specific entry in `pendingInvocations`. The `pending` list contains labels for inspection only. Only a current Super Admin can record the evidence reference, and the original execution grant must still be valid.
 

@@ -5,10 +5,10 @@ Jobs use a trusted handler registry and PostgreSQL execution records. They are s
 ## Register a handler
 
 ```ts
-import { defineJob } from 'aonida'
+import { Job } from 'aonida'
 import { z } from 'zod'
 
-export const rebuildIndex = defineJob({
+export const rebuildIndex = Job({
   name: 'search.rebuildIndex',
   maxAttempts: 4,
   input: z.object({ model: z.string().min(1) }),

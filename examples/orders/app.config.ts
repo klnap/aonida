@@ -1,7 +1,7 @@
-import { defineConfig } from 'aonida'
+import { Config } from 'aonida'
 import { orders } from './orders.module.js'
 
-export default defineConfig({
+export default Config({
   database: { url: process.env.DATABASE_URL! },
   modules: [orders],
   delivery: { outbox: { source: 'https://orders.example/', targets: [] } },

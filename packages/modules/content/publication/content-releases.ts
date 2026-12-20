@@ -2,7 +2,7 @@ import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { canManagePublication } from '../../auth/field-access.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { defineJob, JobError } from '../../jobs/jobs.js'
+import { Job, JobError } from '../../jobs/jobs.js'
 import type { JobDefinition, JobExecution, JobsAPI } from '../../jobs/jobs.js'
 import type { AccessManagementAPI } from "../../auth/access-management.js"
 import { activeUserOperationContext } from "../../auth/access-management.js"
@@ -247,7 +247,7 @@ export function createContentReleases(options: {
       throw error
     }
   }
-  const job = defineJob<JobInput, JsonValue>({ name: jobName, input, run: async ({ input: data, ctx: { executionId, signal } }) => {
+  const job = Job<JobInput, JsonValue>({ name: jobName, input, run: async ({ input: data, ctx: { executionId, signal } }) => {
     const record = await store().get(data.releaseId)
     if (!record) return { outcome: 'missing' }
     const result = await run(data.releaseId, data.version, record.createdBy, executionId, signal)

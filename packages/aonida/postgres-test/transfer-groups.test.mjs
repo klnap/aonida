@@ -1,10 +1,10 @@
 import { expect, test } from 'vite-plus/test'
-import { defineModel, group, text, number, generated } from '../src/models/declarations.js'
+import { Model, group, text, number, generated } from '../src/models/declarations.js'
 import { importExportModule } from '../../modules/content-transfer/module.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'brochures'
-const brochures = defineModel({
+const brochures = Model.collection({
   name: model,
   localization: 'field',
   fields: {

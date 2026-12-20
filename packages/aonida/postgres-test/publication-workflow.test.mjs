@@ -1,11 +1,12 @@
 import { expect, test } from 'vite-plus/test'
 import { z } from 'zod'
-import { defineOperation, defineWorkflow, defineModel, text } from '../src/index.js'
+import { Operation, Workflow, Model } from '../src/index.js'
+import { text } from '../src/fields.js'
 import { fixture, processReady } from './testing/workflows.js'
 
 test('workflow publication rolls back a complete sibling and can be resubmitted after localized repair', async () => {
   const model = 'bulletins'
-  const declaration = defineModel({
+  const declaration = Model.collection({
     name: model,
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
@@ -13,7 +14,7 @@ test('workflow publication rolls back a complete sibling and can be resubmitted 
   })
   const input = z.object({ id: z.string(), expectedVersion: z.number() })
   const access = { permission: 'publication:publish' }
-  const publish = defineOperation({
+  const publish = Operation({
     name: 'bulletins.publish',
     workflow: 'transactional',
     access,
@@ -23,7 +24,7 @@ test('workflow publication rolls back a complete sibling and can be resubmitted 
       return result.publishedLocales
     },
   })
-  const flow = defineWorkflow({
+  const flow = Workflow({
     name: 'bulletins.release',
     version: 1,
     access,

@@ -53,22 +53,23 @@ Management model metadata and Dashboard bootstrap include `lifecycle.actions`. A
 Standard Content mutations enforce these checks even for privileged Local API and hook callers. Authorized requests for a disabled operation receive `LIFECYCLE_ACTION_DISABLED` with model and action parameters (HTTP 400). Existing authorization, capability and state errors still apply. MCP writes use Management. The public Content API and its SDK are read-only. Compiled switches require no extra SQL, metadata requests or migrations. Direct SQL and database maintenance are outside this contract.
 
 ```ts
-import { defineModel, text } from 'aonida'
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
 
 const fields = { title: text() }
-const settings = defineModel({
-  name: 'settings', single: true, fields,
+const settings = Model.singleton({
+  name: 'settings', fields,
   lifecycle: { actions: { delete: false } },
 })
-const homepage = defineModel({
-  name: 'homepage', single: true, fields,
+const homepage = Model.singleton({
+  name: 'homepage', fields,
   lifecycle: { drafts: true, actions: { delete: false, unpublish: false } },
 })
-const articles = defineModel({
+const articles = Model.collection({
   name: 'articles', fields,
   lifecycle: { drafts: true, actions: { duplicate: false } },
 })
-const directory = defineModel({
+const directory = Model.collection({
   name: 'directory', fields,
   lifecycle: { actions: { create: false, delete: false, duplicate: false } },
 })
@@ -78,11 +79,11 @@ const appendOnly = {
   update: false, delete: false, duplicate: false, publish: false,
   unpublish: false, restore: false, discardDraft: false,
 }
-const entries = defineModel({
+const entries = Model.collection({
   name: 'entries', localization: 'none', fields,
   lifecycle: { actions: appendOnly },
 })
-const archive = defineModel({
+const archive = Model.collection({
   name: 'archive', fields,
   lifecycle: { actions: { ...appendOnly, create: false } },
 })

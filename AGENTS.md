@@ -2,6 +2,8 @@
 
 TypeScript headless CMS and modular application framework. Use English and the Bun workspace. Leave apps/medusa-reference frozen. Register explicitly, keep domain logic in modules, App instances local, PostgreSQL authoritative and browser code server-free. Consumers use public exports only. Preserve persisted IDs, migration history and public contracts.
 
+Use `Config`, `Model.collection`, `Model.singleton` and `Module` from `aonida`. Import factories from `aonida/fields`, key fields by name and register models explicitly. Prefer singular names for new models. Preserve existing identifiers.
+
 Feature freeze. Public release blocked. No publishing packages, deploying, production Remote MCP, hosted graph, force pushes or bypassing gates. Preserve unrelated work. Deny by default, resolve identity on the server and never log secrets. Use disposable infrastructure only, never the working database. Never retry uncertain effects without reconciliation.
 
 One implementation stream from clean synchronized main, one branch and consolidated private PR directly to main. Verify reviewed HEAD and CI before merge, then integrated CI and clean synchronized main before another batch.

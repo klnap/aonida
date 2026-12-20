@@ -1,6 +1,7 @@
-import { defineModel, identifier, text } from 'aonida'
+import { Model } from 'aonida'
+import { identifier, text } from 'aonida/fields'
 
-export const Categories = defineModel({
+export const Categories = Model.collection({
   name: 'categories',
   content: { public: true },
   labels: { singular: 'Category', plural: 'Categories' },

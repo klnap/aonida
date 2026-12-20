@@ -1,21 +1,12 @@
-import {
-  defineConfig,
-  defineModel,
-  text,
-  textarea,
-  richText,
-  json,
-  reference,
-  defineOperation,
-  defineJob,
-} from 'aonida'
+import { Module, Config, Model, Operation, Job } from 'aonida'
+import { text, textarea, richText, json, reference } from 'aonida/fields'
 import { z } from 'zod'
 
 const visible = { public: true }
 const title = () => text({ required: true, content: visible })
 const model = (name, fields, extra = {}) =>
-  defineModel({ name, localization: 'none', content: visible, fields, ...extra })
-const ref = (to, many = false) => reference({ to, many, localized: false, content: visible })
+  Model.collection({ name, localization: 'none', content: visible, fields, ...extra })
+const ref = (to, many = false) => reference(to, { many, localized: false, content: visible })
 const methods = [
   'findById',
   'findOne',
@@ -30,7 +21,7 @@ const methods = [
   'getLifecycleMetadata',
 ]
 const operations = methods.map((method) =>
-  defineOperation({
+  Operation({
     name: 'probe.' + method,
     access: { permission: 'documents:read' },
     input: z.record(z.string(), z.unknown()),
@@ -38,14 +29,14 @@ const operations = methods.map((method) =>
   }),
 )
 operations.push(
-  defineOperation({
+  Operation({
     name: 'probe.echo',
     access: { permission: 'documents:read' },
     input: z.number(),
     run: ({ input }) => input,
   }),
 )
-export default defineConfig({
+export default Config({
   database: { url: process.env.DATABASE_URL },
   authentication: { baseURL: 'https://bench.example.test' },
   models: [
@@ -76,11 +67,11 @@ export default defineConfig({
     ),
   ],
   modules: [
-    {
+    Module({
       name: 'probe',
       operations,
       jobs: [
-        defineJob({
+        Job({
           name: 'probe.job',
           input: z.object({}),
           async run() {
@@ -88,6 +79,6 @@ export default defineConfig({
           },
         }),
       ],
-    },
+    }),
   ],
 })

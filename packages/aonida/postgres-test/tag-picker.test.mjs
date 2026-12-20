@@ -1,17 +1,17 @@
 import { test, expect } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
 const models = [
-  defineModel({
+  Model.collection({
     name: 'managed',
     localization: 'none',
     fields: { title: text() },
     lifecycle: { drafts: true, revisions: true },
   }),
-  defineModel({ name: 'siteconfig', single: true, localization: 'none', fields: { title: text() } }),
+  Model.singleton({ name: 'siteconfig', localization: 'none', fields: { title: text() } }),
 ]
 test.runIf(tools)(
   'tag navigation and explicit color commits',

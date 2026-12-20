@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import { scenario, customScenario } from './testing/management.mjs'
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 
 async function verify(api, query, ids) {
   const expected = [...ids].sort()
@@ -91,7 +91,7 @@ test(
   60000,
 )
 
-const notices = defineModel({
+const notices = Model.collection({
   name: 'notices',
   lifecycle: { drafts: true, revisions: true },
   localization: 'none',

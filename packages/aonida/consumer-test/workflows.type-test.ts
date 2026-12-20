@@ -1,26 +1,26 @@
-import { defineEvent, defineModule, defineOperation, type Actor } from 'aonida'
+import { Event, Module, Operation, type Actor } from 'aonida'
 import { z } from 'zod'
-import { createApp, defineStep, defineWorkflow } from 'aonida'
+import { createApp, Step, Workflow } from 'aonida'
 
 const access = { permission: 'documents:read' } as const
 const source = z.object({ url: z.string() })
 const article = z.object({ title: z.string() })
-const fetchArticle = defineStep({
+const fetchArticle = Step({
   name: 'articles.fetch', mode: 'idempotent', input: source, output: article,
   async run({ input, signal, key }) {
     signal.throwIfAborted()
     return { title: input.url + key }
   },
 })
-const createDraft = defineOperation({
+const createDraft = Operation({
   name: 'articles.createDraft', workflow: 'transactional', input: article, access,
   run: ({ input }) => ({ id: input.title, revision: 1 }),
 })
-const undo = defineOperation({
+const undo = Operation({
   name: 'articles.undo', workflow: 'transactional', input: z.object({ id: z.string(), revision: z.number() }), access,
   run: ({ input }) => input.id,
 })
-const importArticle = defineWorkflow({
+const importArticle = Workflow({
   name: 'articles.import', version: 1, input: source, access,
   async run({ input, step }) {
     const fetched = await step.run('fetch', fetchArticle, input)
@@ -29,8 +29,8 @@ const importArticle = defineWorkflow({
     })
   },
 })
-const ready = defineEvent({ name: 'articles.ready', durable: true, schema: z.object({ id: z.string() }) })
-const bulk = defineWorkflow({
+const ready = Event({ name: 'articles.ready', durable: true, schema: z.object({ id: z.string() }) })
+const bulk = Workflow({
   name: 'articles.bulk', version: 1, signals: [{ event: ready, field: 'id' }], input: z.object({ sources: z.array(source) }), access, output: z.number(),
   async run({ input, step }) {
     for (const item of input.sources) {
@@ -59,7 +59,7 @@ const bulk = defineWorkflow({
     return a.revision
   },
 })
-const modules = [defineModule({ name: 'base' }), defineModule({
+const modules = [Module({ name: 'base' }), Module({
   name: 'articles', operations: [createDraft, undo], events: [ready],
   workflows: [importArticle, bulk],
 })] as const

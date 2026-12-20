@@ -1,7 +1,7 @@
-import { defineDashboardExtension, defineWidget } from 'aonida/dashboard'
+import { DashboardExtension, Widget } from 'aonida/dashboard'
 
 function dashboardConsumer() {
-  const widget = defineWidget({
+  const widget = Widget({
     id: 'notes', zone: 'document.after',
     component: ({ context }) => {
       const stage: 'draft' | 'published' | undefined = context.stage
@@ -11,7 +11,7 @@ function dashboardConsumer() {
       return null
     },
   })
-  const extension = defineDashboardExtension({ id: 'editor', module: 'catalog', widgets: [widget] })
+  const extension = DashboardExtension({ id: 'editor', module: 'catalog', widgets: [widget] })
   const module: 'catalog' = extension.module
   const zone: 'document.after' = widget.zone
   void [module, zone]

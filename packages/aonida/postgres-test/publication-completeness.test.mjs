@@ -1,13 +1,13 @@
 import { importExportModule } from '../../modules/content-transfer/module.js'
 import { expect, test } from 'vite-plus/test'
-import { defineModel, group, reference, text } from '../src/models/declarations.js'
+import { Model, group, reference, text } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'bulletins'
 const required = { localized: true, required: true }
 const models = [
-  defineModel({ name: 'authors', localization: 'none', fields: { name: text() } }),
-  defineModel({
+  Model.collection({ name: 'authors', localization: 'none', fields: { name: text() } }),
+  Model.collection({
     name: model,
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
@@ -15,8 +15,8 @@ const models = [
     fields: {
       title: text({ ...required, content: { public: true } }),
       info: group({ fields: { summary: text(required) } }),
-      author: reference({ ...required, to: 'authors' }),
-      reviewers: reference({ ...required, many: true, to: 'authors' }),
+      author: reference('authors', { ...required }),
+      reviewers: reference('authors', { ...required, many: true }),
       format: text({ localized: true }),
       credit: text({ ...required, dashboard: { condition: { field: 'format', equals: 'photo' } } }),
     },

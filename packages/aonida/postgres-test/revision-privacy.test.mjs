@@ -1,11 +1,11 @@
 import { expect, test } from 'vite-plus/test'
-import { defineModel, text, array, group } from '../src/models/declarations.js'
+import { Model, text, array, group } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 const context = {
   actor: { type: 'user', id: 'reviewer' },
   authorization: { superAdmin: true, roles: [], permissions: [] },
 }
-const journals = defineModel({
+const journals = Model.collection({
   name: 'journals',
   localization: 'field',
   lifecycle: { drafts: true, revisions: true },
@@ -97,7 +97,7 @@ test(
 )
 
 test('history omits removed and untracked nested values while reporting obsolete fields by stable row identity', () => {
-  const reviews = defineModel({
+  const reviews = Model.collection({
     name: 'reviews',
     lifecycle: { drafts: true, revisions: true },
     localization: 'none',

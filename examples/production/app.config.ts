@@ -1,34 +1,35 @@
 import { readFileSync } from 'node:fs'
-import { defineConfig, defineModel, defineModule, defineJob, defineOperation, defineWorkflow, media, reference, text } from 'aonida'
+import { Config, Model, Module, Job, Operation, Workflow } from 'aonida'
+import { media, reference, text } from 'aonida/fields'
 import { localStorage } from 'aonida/storage/local'
 import { smtpAdapter } from 'aonida/email/smtp'
 import { z } from 'zod'
 import { orders } from './orders.module.js'
 
-const asset = defineModel({ name: 'asset', upload: true, localization: 'none', fields: { alt: text() } })
-const author = defineModel({ name: 'author', localization: 'none', fields: { name: text() } })
-const article = defineModel({
+const asset = Model.collection({ name: 'asset', upload: true, localization: 'none', fields: { alt: text() } })
+const author = Model.collection({ name: 'author', localization: 'none', fields: { name: text() } })
+const article = Model.collection({
   name: 'article', lifecycle: { drafts: true, revisions: true }, localization: 'field', content: { public: true },
   fields: {
     title: text({ required: true, localized: true, content: { public: true } }),
-    author: reference({ to: author.name, localized: false }),
+    author: reference(author.name, { localized: false }),
     cover: media({ to: asset.name, localized: true }),
   },
 })
 const access = { permission: 'documents:write' } as const
-const record = defineOperation({
+const record = Operation({
   name: 'trial.record', input: z.string(), output: z.string(), workflow: 'transactional', access,
   async run({ input, ctx }) {
     return (await ctx.documents.create({ model: 'author', data: { name: input } })).id
   },
 })
-const trial = defineModule({
+const trial = Module({
   name: 'trial', operations: [record],
-  workflows: [defineWorkflow({
+  workflows: [Workflow({
     name: 'trial.import', version: 1, input: z.string(), access,
     async run({ input, step }) { return step.run('record', record, input) },
   })],
-  jobs: [defineJob({
+  jobs: [Job({
     name: 'trial.square', input: z.number(),
     async run({ input }) {
       if (input === 77) await new Promise(resolve => setTimeout(resolve, 8000))
@@ -37,7 +38,7 @@ const trial = defineModule({
   })],
 })
 const profile = process.env.PROFILE ?? 'C'
-export default defineConfig({
+export default Config({
   database: { url: process.env.DATABASE_URL! }, models: [article, author, asset],
   modules: profile === 'A' ? [] : profile === 'B' ? [trial] : [trial, orders],
   delivery: { outbox: { source: 'https://cms:8443/', targets: [] } },

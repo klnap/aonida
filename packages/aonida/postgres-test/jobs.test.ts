@@ -1,4 +1,4 @@
-import { createAppServices, defineJob, JobError } from 'aonida/internal'
+import { createAppServices, Job, JobError } from 'aonida/internal'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
@@ -83,7 +83,7 @@ describe('PostgreSQL jobs', () => {
   test('public runtime validates input, executes a registered handler, and reports progress', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
-      const job = defineJob({
+      const job = Job({
         name: 'test.runtime', maxAttempts: 1,
         input: z.object({ amount: z.number() }),
         async run({ input, ctx: { reportProgress } }) { await reportProgress({ percent: 50, phase: 'processing' }); return { total: input.amount * 2 } },
@@ -109,7 +109,7 @@ describe('PostgreSQL jobs', () => {
   test('registered result schemas reject invalid handler output before persistence', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
-      const job = defineJob({ name: 'test.resultSchema', maxAttempts: 1,
+      const job = Job({ name: 'test.resultSchema', maxAttempts: 1,
         input: z.object({}),
         result: z.object({ total: z.number() }),
         async run() { return { total: 'not numeric' } as unknown as { total: number } },
@@ -126,7 +126,7 @@ describe('PostgreSQL jobs', () => {
   test('configured timeouts abort cooperative handlers and record a bounded failure', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
-      const job = defineJob({ name: 'test.timeout', maxAttempts: 1, timeoutMs: 50,
+      const job = Job({ name: 'test.timeout', maxAttempts: 1, timeoutMs: 50,
         input: z.object({}),
         async run({ ctx: { signal } }) { await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })); return { late: true } },
       })
@@ -143,7 +143,7 @@ describe('PostgreSQL jobs', () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
       const keys: string[] = []
-      const job = defineJob({
+      const job = Job({
         name: 'test.transient', maxAttempts: 2, input: z.object({}),
         async run({ ctx }) {
           keys.push(ctx.idempotencyKey)
@@ -177,7 +177,7 @@ describe('PostgreSQL jobs', () => {
     await withDatabase(async (url) => {
       await migrate({ url, folder: playgroundMigrations })
       let runs = 0
-      const job = defineJob({ name: 'test.retry', maxAttempts: 1, input: z.object({}), async run() { runs++; if (runs === 1) throw new Error('first attempt fails'); return { ok: true } } })
+      const job = Job({ name: 'test.retry', maxAttempts: 1, input: z.object({}), async run() { runs++; if (runs === 1) throw new Error('first attempt fails'); return { ok: true } } })
       const runtime = await createAppServices({ models: [], modules: [{ name: 'retryTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
       try {
         const failed = await runtime.jobs.enqueue('test.retry', {})
@@ -196,7 +196,7 @@ describe('PostgreSQL jobs', () => {
   test('running handlers receive cooperative cancellation', async () => {
     await withDatabase(async (url) => {
       await migrate({ url, folder: playgroundMigrations })
-      const job = defineJob({ name: 'test.cooperativeCancel', maxAttempts: 2, input: z.object({}),
+      const job = Job({ name: 'test.cooperativeCancel', maxAttempts: 2, input: z.object({}),
         async run({ ctx: { signal } }) { await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })); return { ended: 'cooperatively' } },
       })
       const runtime = await createAppServices({ models: [], modules: [{ name: 'cancelTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
@@ -438,7 +438,7 @@ describe('PostgreSQL jobs', () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
       const seen: string[] = []
-      const job = defineJob({
+      const job = Job({
         name: 'test.calendar', input: z.object({ label: z.string().trim().min(1) }),
         async run({ input }) { seen.push(input.label); return null },
       })
@@ -472,7 +472,7 @@ describe('PostgreSQL jobs', () => {
   test('project scheduling time zone is validated, persisted, and only defaults new schedules', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
-      const job = defineJob({ name: 'test.timeZoneDefault', input: z.object({}), async run() { return {} } })
+      const job = Job({ name: 'test.timeZoneDefault', input: z.object({}), async run() { return {} } })
       const runtime = await createAppServices({ models: [], modules: [{ name: 'timeZoneTest', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
       try {
         await runtime.project.initialize({ projectName: 'Scheduling test', locale: { code: 'en' } })

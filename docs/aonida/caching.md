@@ -7,10 +7,10 @@ Leave the cache disabled (omit `providers.cache`) for low reuse, very frequent e
 Use a matching application build and authoritative writable PostgreSQL primary for every replica. In your existing configuration:
 
 ```ts
-import { defineConfig, memoryCache } from 'aonida'
+import { Config, memoryCache } from 'aonida'
 import { article } from './src/models/article.many.js'
 
-export default defineConfig({
+export default Config({
   database: { url: process.env.DATABASE_URL! },
   models: [article],
   providers: { cache: memoryCache() },

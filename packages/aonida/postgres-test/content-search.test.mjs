@@ -1,12 +1,12 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { preparePostgresSearch, backfillPostgresSearch } from '../src/database/postgres/index.js'
 
 const model = 'guides'
 const content = { public: true, search: true }
-const guides = defineModel({
+const guides = Model.collection({
   name: model,
   localization: 'document',
   lifecycle: { drafts: true, revisions: true },

@@ -1,6 +1,7 @@
-import { array, blocks, defineModel, group, identifier, media, number, reference, table, text } from 'aonida'
+import { Model } from 'aonida'
+import { array, blocks, group, identifier, media, number, reference, table, text } from 'aonida/fields'
 
-export const Products = defineModel({
+export const Products = Model.collection({
   name: 'products',
   labels: { singular: 'Product', plural: 'Products' },
   lifecycle: { drafts: true, revisions: true },
@@ -95,6 +96,6 @@ export const Products = defineModel({
         image: media({ to: 'assets', localized: false, content: { public: true, media: ['alt', 'url', 'width', 'height'] } }),
       },
     }),
-    categories: reference({ to: 'categories', many: true, localized: false, content: { public: true }, inverse: 'products', assignment: 'non-overlapping' }),
+    categories: reference('categories', { many: true, localized: false, content: { public: true }, inverse: 'products', assignment: 'non-overlapping' }),
   },
 })

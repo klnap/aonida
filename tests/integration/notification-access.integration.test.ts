@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { defineNotification } from 'aonida'
+import { Notification } from 'aonida'
 import { createAppServices, actorOperationContext } from 'aonida/internal'
 import type { NotificationPage, NotificationResource } from 'aonida'
 import { createAdminAPI } from '../../packages/aonida/src/api/admin-api.js'
@@ -21,7 +21,7 @@ test('notification routes apply current document, locale, comment and team grant
         { name: 'identifier', type: 'text', localized: false }, { name: 'name', type: 'text', localized: true },
       ], access: { read: ({ locale }) => locale === 'en' && { identifier: { eq: 'shown' } } } }],
       logger: entry => { if (entry.level === 'error') requestFailures.push(entry) },
-      modules: [{ name: 'fixture', notifications: [defineNotification({
+      modules: [{ name: 'fixture', notifications: [Notification({
         name: 'fixture.notice', category: 'fixture.notice', channels: ['inApp'], messageKey: 'fixture.notice',
         validate: (value): value is Record<string, never> => Boolean(value && typeof value === 'object' && !Object.keys(value).length),
       })] }],

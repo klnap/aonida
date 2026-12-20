@@ -1,10 +1,10 @@
 import { test, expect } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
-import { defineModule } from '../src/models/types.js'
+import { Module } from '../src/models/types.js'
 import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
-const example = defineModule({
+const example = Module({
   name: 'example',
   dashboardTranslations: { en: { navigation: { reference: 'Module reference' } } },
 })

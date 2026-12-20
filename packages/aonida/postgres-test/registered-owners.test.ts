@@ -3,8 +3,8 @@ import { cp, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema, createAppServices } from '../src/application/app-services.js'
-import { defineModel, media, reference, text } from '../src/models/declarations.js'
-import { defineModule } from '../src/models/types.js'
+import { Model, media, reference, text } from '../src/models/declarations.js'
+import { Module } from '../src/models/types.js'
 import { preparePostgresSearch, backfillPostgresSearch, migrateOwner, postgres, migrate, migrationOwnerSchema, rollbackOwnerMigration } from '../src/database/postgres/index.js'
 import { createRegisteredMigrations, migrateRegisteredOwners } from '../src/database/postgres/registered-owners.js'
 import { aonidaRepositoryRoot, migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -13,9 +13,9 @@ test('registered owners isolate document persistence, status and reversible modu
   const fixture = await migrationFolder(undefined, true)
   const folder = fixture.folder
   const migration = 'Migration20261213000000_initial'
-  const product = defineModel({ name: 'product', migrations: 'owners/product', localization: 'none', fields: { title: text() } })
-  const settings = defineModel({ name: 'settings', localization: 'none', fields: { title: text() } })
-  const config = { models: [], modules: [defineModule({ name: 'catalog', migrations: 'owners/catalog', models: [product, settings] })] }
+  const product = Model.collection({ name: 'product', migrations: 'owners/product', localization: 'none', fields: { title: text() } })
+  const settings = Model.collection({ name: 'settings', localization: 'none', fields: { title: text() } })
+  const config = { models: [], modules: [Module({ name: 'catalog', migrations: 'owners/catalog', models: [product, settings] })] }
   const schema = compileAppSchema(config)
   try {
     for (const [id, table, columns] of [
@@ -54,7 +54,7 @@ test('registered owners isolate document persistence, status and reversible modu
         await sql.unsafe(`ALTER TABLE "${owner}".product RENAME COLUMN title TO previous_title`)
         expect(await status()).toMatchObject({ state: 'incompatible' })
         await sql.unsafe(`ALTER TABLE "${owner}".product RENAME COLUMN previous_title TO title`)
-        const moved = compileAppSchema({ models: [defineModel({ name: 'product', localization: 'none', fields: { title: text() } })] })
+        const moved = compileAppSchema({ models: [Model.collection({ name: 'product', localization: 'none', fields: { title: text() } })] })
         await expect(createRegisteredMigrations(moved, { url, folder })).rejects.toThrow('conflicting owner storage')
         await sql.unsafe('CREATE TABLE public.product (id text PRIMARY KEY)')
         expect(await status()).toMatchObject({ state: 'incompatible' })
@@ -68,10 +68,10 @@ test('native Redirects uses the registered owner in and outside transactions and
   const fixture = await migrationFolder(undefined, true)
   const folder = join(fixture.folder, 'fresh')
   await cp(join(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations'), folder, { recursive: true })
-  const writer = defineModel({ name: 'writer', localization: 'none', migrations: 'owners/writer', hierarchy: true, orderable: true, fields: { name: text() } })
-  const post = defineModel({ name: 'post', localization: 'none', search: { fields: { title: 'high' } }, fields: { title: text(), writer: reference({ to: 'writer' }) } })
+  const writer = Model.collection({ name: 'writer', localization: 'none', migrations: 'owners/writer', hierarchy: true, orderable: true, fields: { name: text() } })
+  const post = Model.collection({ name: 'post', localization: 'none', search: { fields: { title: 'high' } }, fields: { title: text(), writer: reference('writer') } })
   const config = { models: [writer], modules: [{ ...redirectsModule(), migrations: 'owners/redirects' },
-    defineModule({ name: 'editorial', migrations: 'owners/editorial', models: [post] })] }
+    Module({ name: 'editorial', migrations: 'owners/editorial', models: [post] })] }
   const schema = compileAppSchema(config)
   try {
     await withDatabase(async (url, sql) => {
@@ -128,11 +128,11 @@ test('fresh owners resolve forward references and project central Media without 
   const folder = join(fixture.folder, 'fresh')
   try {
     await cp(join(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations'), folder, { recursive: true })
-    const gallery = defineModel({ name: 'gallery', localization: 'none', migrations: 'owners/gallery', fields: {
-      author: reference({ to: 'writer' }), cover: media(), attachments: reference({ to: 'asset', many: true }),
+    const gallery = Model.collection({ name: 'gallery', localization: 'none', migrations: 'owners/gallery', fields: {
+      author: reference('writer'), cover: media(), attachments: reference('asset', { many: true }),
     } })
-    const writer = defineModel({ name: 'writer', localization: 'none', migrations: 'owners/writer', fields: { title: text() } })
-    const asset = defineModel({ name: 'asset', localization: 'none', upload: true, search: { filename: true }, fields: { title: text() } })
+    const writer = Model.collection({ name: 'writer', localization: 'none', migrations: 'owners/writer', fields: { title: text() } })
+    const asset = Model.collection({ name: 'asset', localization: 'none', upload: true, search: { filename: true }, fields: { title: text() } })
     const schema = compileAppSchema({ models: [gallery, writer, asset] })
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder })

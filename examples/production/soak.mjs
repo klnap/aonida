@@ -1,7 +1,7 @@
 // Feed on stdin from the probe container's /app directory, after C passes check.
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { createApp, defineOperation } from 'aonida'
+import { createApp, Operation } from 'aonida'
 import { z } from 'zod'
 import config from './.aonida/build/app.config.js'
 import { request } from 'node:https'
@@ -16,7 +16,7 @@ const query = JSON.stringify({ model: 'article', locale: 'en', select: { title: 
 const target = { model: 'article', id: state.article, locale: 'en' }
 const label = Date.now()
 const sample = (event, details) => console.log(JSON.stringify({ event, at: Date.now(), ...details }))
-const edit = defineOperation({
+const edit = Operation({
   name: 'trial.write', access: { permission: 'documents:write' }, input: z.string(),
   async run({ input, ctx }) {
     const row = await ctx.documents.findById(target)

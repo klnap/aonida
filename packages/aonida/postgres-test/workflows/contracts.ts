@@ -9,7 +9,7 @@ export type Step<I, O> = {
   readonly output: InputParser<O>
   run(args: { input: I; key: string; signal: AbortSignal }): Promise<O>
 }
-export function defineStep<I, O>(step: Step<I, O>): Step<I, O> { return Object.freeze(step) }
+export function Step<I, O>(step: Step<I, O>): Step<I, O> { return Object.freeze(step) }
 
 export type Workflow<N extends string, I, O> = {
   readonly name: N
@@ -19,7 +19,7 @@ export type Workflow<N extends string, I, O> = {
   readonly access: Access
   run(args: { input: I; step: Steps }): Promise<O>
 }
-export function defineWorkflow<const N extends string, I, O>(definition: Workflow<N, I, O>) {
+export function Workflow<const N extends string, I, O>(definition: Workflow<N, I, O>) {
   if (!Number.isSafeInteger(definition.version) || definition.version < 1) throw new RangeError('Invalid workflow version')
   return Object.freeze(definition)
 }

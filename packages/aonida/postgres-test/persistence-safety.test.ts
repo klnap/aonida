@@ -2,8 +2,8 @@ import { cp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
-import { defineModel, reference, text } from '../src/models/declarations.js'
-import { defineModule } from '../src/models/types.js'
+import { Model, reference, text } from '../src/models/declarations.js'
+import { Module } from '../src/models/types.js'
 import {
   createRegisteredMigrations,
   migrateRegisteredOwners,
@@ -21,24 +21,24 @@ test('disabled and removed module persistence remains intact without runtime reg
   await cp(join(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations'), folder, {
     recursive: true,
   })
-  const item = defineModel({
+  const item = Model.collection({
     name: 'catalogItem',
     localization: 'none',
     fields: {
       title: text(),
-      related: reference({ to: 'articles', many: true }),
+      related: reference('articles', { many: true }),
     },
   })
-  const archive = defineModule({
+  const archive = Module({
     name: 'archive',
     migrations: 'owners/archive',
     models: [item],
     extensions: [
-      { model: 'articles', fields: [{ name: 'legacyReference', type: 'text', unique: true }] },
+      { model: 'articles', fields: { legacyReference: text({ unique: true }) } },
     ],
   })
   const active = {
-    models: [defineModel({ name: 'articles', localization: 'none', fields: { title: text() } })],
+    models: [Model.collection({ name: 'articles', localization: 'none', fields: { title: text() } })],
     modules: [archive],
   }
   const activeSchema = compileAppSchema(active)

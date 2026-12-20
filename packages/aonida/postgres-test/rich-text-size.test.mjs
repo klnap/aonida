@@ -1,11 +1,11 @@
 import { expect, test } from 'vite-plus/test'
-import { defineModel, richText } from '../src/models/declarations.js'
+import { Model, richText } from '../src/models/declarations.js'
 import { defaultRichTextLimits } from '../../modules/content/rich-text/validation.js'
 import { scenario } from './testing/management.mjs'
 
 const model = 'guides'
 const models = [
-  defineModel({
+  Model.collection({
     name: model,
     localization: 'none',
     lifecycle: { drafts: true, revisions: true },

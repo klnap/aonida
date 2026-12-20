@@ -2,7 +2,7 @@ import { expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { access, articles, products } from './catalog.js'
 import { checkpoint, login, open, release, reserve } from './checkpoint.js'
-import { defineStep, defineWorkflow, type Steps } from './contracts.js'
+import { Step, Workflow, type Steps } from './contracts.js'
 import { fixture } from './fixture.js'
 import { compensate, journal, replay } from './replay.js'
 
@@ -45,7 +45,7 @@ test('article and product imports replay in a new App and refuse incompatible hi
 const book = (step: Steps, name: string) => step.run(name, reserve, { title: name }, {
   compensate: release, prepare: output => output,
 })
-const provision = defineWorkflow({
+const provision = Workflow({
   name: 'tenant.provision', version: 1, access, input: z.string(),
   async run({ step, input }) {
     const tenant = await book(step, 'tenant')
@@ -60,7 +60,7 @@ const provision = defineWorkflow({
     return { tenant, storage: result[0].id, seat: result[1] }
   },
 })
-const order = defineWorkflow({
+const order = Workflow({
   name: 'orders.fulfil', version: 1, access, input: z.string(),
   async run({ step, input }) {
     await book(step, 'stock')
@@ -104,9 +104,9 @@ test('ambiguous external effect stops on replay, idempotent retry preserves its 
   await fixture(async context => {
     await journal(context.sql)
     const calls: string[] = []
-    const flow = (mode: 'external' | 'idempotent') => defineWorkflow({
+    const flow = (mode: 'external' | 'idempotent') => Workflow({
       name: 'billing.charge', version: 1, access, input: z.string(),
-      run: ({ input, step }) => step.run('charge', defineStep({
+      run: ({ input, step }) => step.run('charge', Step({
         name: 'billing.provider', mode, input: z.string(), output: z.number(),
         async run({ key }) {
           calls.push(key)

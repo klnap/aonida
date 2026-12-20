@@ -1,19 +1,19 @@
 import { expect, test } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
 import {
-  defineModel,
+  Model,
   text,
   number,
   decimal,
   bigInteger,
   array,
   group,
-  checkbox,
+  boolean,
 } from '../src/models/declarations.js'
 
 const content = { public: true }
 const model = 'shipments'
-const shipments = defineModel({
+const shipments = Model.collection({
   name: model,
   localization: 'none',
   content,
@@ -36,7 +36,7 @@ const shipments = defineModel({
       content: { ...content, filter: ['exists'] },
       fields: {
         quantity: number({ content: { ...content, filter: ['gt', 'lte'] } }),
-        confirmed: checkbox({ content: { ...content, filter: ['equals'] } }),
+        confirmed: boolean({ content: { ...content, filter: ['equals'] } }),
         destination: group({
           content: { ...content, filter: ['exists'] },
           fields: { city: text({ content: { ...content, filter: ['equals'] } }), contact: text() },
@@ -153,7 +153,7 @@ test(
 test('exact numeric cursors neither repeat nor skip adjacent values beyond double precision', () => {
   const model = 'readings'
   const sortable = { content: { public: true, sort: true } }
-  const readings = defineModel({
+  const readings = Model.collection({
     name: model,
     localization: 'none',
     content,

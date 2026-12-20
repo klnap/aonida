@@ -1,12 +1,12 @@
 import { expect, test } from 'vite-plus/test'
 import { memoryCache } from '../src/providers/cache/memory.js'
 import { scenario } from './testing/management.mjs'
-import { defineJob } from '../../modules/jobs/jobs.js'
+import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
 
 test('operators can retry a failed job but cannot supply input to private schedules', async () => {
   let runs = 0
-  const job = defineJob({
+  const job = Job({
     name: 'reports.publish',
     input: z.object({ label: z.string() }),
     dashboard: { input: true },
@@ -16,7 +16,7 @@ test('operators can retry a failed job but cannot supply input to private schedu
       return { label: input.label }
     },
   })
-  const hidden = defineJob({
+  const hidden = Job({
     name: 'reports.internal',
     input: z.object({}),
     async run() {

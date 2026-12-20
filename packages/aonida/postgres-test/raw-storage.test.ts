@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
-import { defineConfig } from '../src/application/config.js'
+import { Config } from '../src/application/config.js'
 import { createApp } from '../src/application/instance.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { localStorage } from '../../providers/storage/local/src/index.js'
@@ -16,8 +16,8 @@ test('named storage selects isolated raw objects and rejects unknown providers',
       await migrate({ url, folder: playgroundMigrations })
       const primary = localStorage({ directory: join(root, 'primary') })
       const backups = localStorage({ id: 'backups', directory: join(root, 'backups') })
-      expect(defineConfig({ database, providers: { storage: primary } }).providers.storage.default).toBe(primary)
-      const config = defineConfig({ database, providers: { storage: { default: primary, backups } } })
+      expect(Config({ database, providers: { storage: primary } }).providers.storage.default).toBe(primary)
+      const config = Config({ database, providers: { storage: { default: primary, backups } } })
       const app = await createApp(config, { root: aonidaRepositoryRoot, production: false })
       try {
         const key = 'exports/report.pdf'

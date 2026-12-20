@@ -3,7 +3,7 @@
 The built-in Dashboard is part of the installed framework. Configure a browser entry and optional stylesheet in `app.config.ts`:
 
 ```ts
-export default defineConfig({
+export default Config({
   database: { url: process.env.DATABASE_URL! },
   models: [articles],
   dashboard: {

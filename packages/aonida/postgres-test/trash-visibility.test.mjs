@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 
 const context = {
   actor: { type: 'user', id: 'reviewer' },
@@ -12,13 +12,13 @@ const scope = {
     { or: [{ owner: { eq: 'alice' } }, { owner: { eq: 'everyone' } }] },
   ],
 }
-const books = defineModel({
+const books = Model.collection({
   name: 'books',
   localization: 'field',
   fields: { team: text(), owner: text({ localized: true }), title: text({ localized: true }) },
   access: { read: scope, restore: scope },
 })
-const notes = defineModel({
+const notes = Model.collection({
   name: 'notes',
   localization: 'none',
   fields: { title: text() },
@@ -78,7 +78,7 @@ test(
 test('record preflight and lifecycle reads honor stored and proposed ownership', () => {
   const context = { actor: { type: 'user', id: 'alice' } }
   const owns = { owner: { eq: 'alice' } }
-  const records = defineModel({
+  const records = Model.collection({
     name: 'records',
     lifecycle: { drafts: true, revisions: true },
     localization: 'none',

@@ -15,10 +15,10 @@ Set `DATABASE_URL`, `BETTER_AUTH_SECRET` and `AONIDA_SETUP_TOKEN` in the private
 For an existing Bun project, run `bun add aonida`. Install Zod 4 if importing it in your models. The minimal configuration below assumes an existing article model. Save the configuration in `app.config.ts`.
 
 ```ts
-import { defineConfig } from 'aonida'
+import { Config } from 'aonida'
 import { article } from './src/models/article.many.js'
 
-export default defineConfig({
+export default Config({
   database: { url: process.env.DATABASE_URL! },
   models: [article],
 })
@@ -37,7 +37,7 @@ bun dev
 
 Complete initial setup on a trusted development host before running production. Production disables both setup routes and the setup form, even when a token is configured. Open the Dashboard at the address printed by the CLI. Use the setup token to create the first administrator and choose the project’s default locale. Content queries can return HTTP 503 until the locale is initialized. Check `bun run aonida doctor --json` for local readiness and use the authenticated Dashboard diagnostics for provisioning status.
 
-Anonymous reads are limited to explicitly public content. Set `contentAPI: { anonymous: false }` in `defineConfig` to require an API key. Use a boolean value. A string such as `'false'` fails configuration validation.
+Anonymous reads are limited to explicitly public content. Set `contentAPI: { anonymous: false }` in `Config` to require an API key. Use a boolean value. A string such as `'false'` fails configuration validation.
 
 Startup checks readiness and refuses pending migrations. It does not apply schema changes. The default local listener is intended to sit behind a TLS-terminating reverse proxy in production; configure the public `AUTH_BASE_URL` and preserve the original `Host` header.
 
