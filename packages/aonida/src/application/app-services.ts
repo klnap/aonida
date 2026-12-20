@@ -77,7 +77,7 @@ export { createHealthHandler } from '../execution/health.js'
 export type { DiagnosticCheck, DiagnosticStatus, Readiness, AppDiagnostics } from '../execution/health.js'
 export { jsonLogger } from '../logging.js'
 export type { LogEntry, Logger } from '../logging.js'
-import { OperationError } from "../errors.js"
+import { OperationError, isOperationError } from "../errors.js"
 import type { ProjectAPI } from "../../../modules/localization/localization.js"
 
 export { ContentError, CONTENT_QUERY_LIMITS } from "../../../modules/content/public/types.js"
@@ -364,7 +364,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
           authorizeApplicationDocument('find', { model: model.id, stage, allLocales: options?.allLocales,
             ...(model.localization !== 'none' && input.locale ? { locale: input.locale } : {}) }, actor, schema.models)
         } catch (error) {
-          if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return []
+          if (isOperationError(error) && error.code === 'RECORD_ACCESS_DENIED') return []
           throw error
         }
       }
