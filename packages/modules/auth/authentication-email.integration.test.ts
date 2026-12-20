@@ -516,3 +516,45 @@ test('operator reset rolls password and challenge retirement back when session d
     } finally { await auth.close() }
   })
 }, 30000)
+
+test('browser handles cannot replace the opaque cookie and concurrent activity updates coalesce', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    const options = { databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true,
+      secret: crypto.randomUUID(), logger: () => {} }
+    const first = createAuthentication(options)
+    const second = createAuthentication(options)
+    const email = 'owner@example.test'
+    const password = crypto.randomUUID()
+    try {
+      await first.provisionSuperAdmin({ name: 'Owner', email, password })
+      const login = await first.handle(new Request(origin + '/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
+      }), '127.0.0.1')
+      const cookie = login.headers.getSetCookie()[0]!.split(';')[0]!
+      const handle = (await login.json()).token
+      const [row] = await sql`SELECT id, token, "userId" FROM auth.session`
+      expect(handle === row!.id && cookie.includes(handle) === false).toBe(true)
+      expect(cookie.includes(String(row!.token))).toBe(false)
+      const request = (value: string) => new Request(origin, { headers: { cookie: value } })
+      for (const candidate of [handle, row!.token]) {
+        expect((await second.sessionIdentity(request('__Host-tbd.session_token=' + candidate))).status).toBe('unauthenticated')
+      }
+      expect((await second.sessionIdentity(request(cookie))).status).toBe('ok')
+      await sql`CREATE TABLE touches (at timestamptz)`
+      await sql`UPDATE auth.session SET "updatedAt" = now() - interval '20 minutes', "createdAt" = now() - interval '20 minutes', "expiresAt" = now() + interval '40 minutes'`
+      await sql`CREATE FUNCTION track_touch() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO public.touches VALUES (now()); RETURN NEW; END'`
+      await sql`CREATE TRIGGER session_touch AFTER UPDATE ON auth.session FOR EACH ROW EXECUTE FUNCTION track_touch()`
+      const touch = (auth: typeof first) => auth.handle(new Request(origin + '/api/auth/get-session', {
+        headers: { cookie, 'sec-fetch-site': 'same-origin', 'x-aonida-activity': '1' },
+      }), '127.0.0.1')
+      const responses = await Promise.all([touch(first), touch(second), touch(first)])
+      expect(responses.map(response => response.status)).toEqual([200, 200, 200])
+      expect(await sql`SELECT at FROM touches`).toHaveLength(1)
+      await first.revokeUserSessions(String(row!.userId))
+      expect(await (await touch(second)).json()).toBeNull()
+      expect((await second.sessionIdentity(request(cookie))).status).toBe('unauthenticated')
+    } finally { await Promise.all([first.close(), second.close()]) }
+  })
+}, 30000)

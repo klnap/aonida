@@ -1,3 +1,4 @@
+import { browserSessions } from './browser-sessions.js'
 import { createPasswordCodec, passwordScreen } from './password.js'
 import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { apiKey } from '@better-auth/api-key'
@@ -282,6 +283,7 @@ export function createAuthentication(options: AuthenticationOptions) {
   const dashboardPath = options.dashboardPath ?? '/dashboard'
   const recoveryEnabled = !requireEmailCode && options.email?.deliveryAvailable === true && options.passwordRecovery !== false
   const otpEnabled = options.email?.deliveryAvailable === true && options.emailOtp === true
+  const browser = browserSessions({ options, pool, secret, lifetime, password: passwordCodec, blocked: blockedPassword, minLength: minPasswordLength })
   const shared = {
     appName: 'aonida.',
     baseURL: base.origin,
@@ -470,6 +472,14 @@ export function createAuthentication(options: AuthenticationOptions) {
   async function loadEvidence(headers: Headers): Promise<Evidence> {
     const denied = (status: 'unauthenticated' | 'forbidden' | 'unavailable') => ({ identity: { status }, administrator: false })
     try {
+      if (!remote) {
+        const session = await browser.read(headers)
+        if (!session) return denied('unauthenticated')
+        if (session.status !== 'active') return denied('forbidden')
+        const user = Object.freeze({ id: session.userId, name: session.name, email: session.email })
+        const identity = Object.freeze({ status: 'ok' as const, sessionId: session.id, user, setCookies: Object.freeze([]) })
+        return { identity, administrator: session.granted === true }
+      }
       const result = await auth.api.getSession({ headers, returnHeaders: true })
       const session = result.response
       if (!session) return denied('unauthenticated')
@@ -750,6 +760,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (path === '/reset-password' && new URL(request.url).search) {
         return Response.json({ code: 'INVALID_REQUEST' }, { status: 400, headers: { 'Cache-Control': 'no-store' } })
       }
+      if (!remote) return browser.handle(request, path, address)
       // A public client cannot authenticate itself. Require a new decision even
       // when the provider remembers an earlier grant for these scopes.
       if (route === 'GET /oauth2/authorize') {
@@ -982,7 +993,7 @@ export function createAuthentication(options: AuthenticationOptions) {
             VALUES ($1, $2, $2, 'credential', $3, clock_timestamp())`, [randomBytes(24).toString('hex'), userId, hash])
         } else if (updated.rowCount !== 1) throw new Error('Ambiguous recovery account.')
         await client.query(`DELETE FROM auth.verification WHERE (identifier LIKE 'reset-password:%' AND value = $1)
-          OR identifier IN ($2, $3)`, [userId, `sign-in-otp-${found.email}`, `email-verification-otp-${found.email}`])
+          OR identifier IN ($2, $3, 'recovery:' || $1, 'mailbox:' || $1)`, [userId, `sign-in-otp-${found.email}`, `email-verification-otp-${found.email}`])
         await client.query('DELETE FROM auth.session WHERE "userId" = $1', [userId])
         await client.query('COMMIT')
       } catch {
