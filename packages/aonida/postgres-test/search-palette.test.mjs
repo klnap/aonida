@@ -46,6 +46,10 @@ test.runIf(tools)(
           expect(
             await client.searchDashboard({ q: 'Production tag', stage: 'draft' }),
           ).toMatchObject({ tags: [{ name: 'Production tag' }] })
+          const scoped = { q: 'Production tag', stage: 'draft', model: ['managed', 'siteconfig'] }
+          expect(await client.searchDashboard(scoped)).not.toHaveProperty('tags')
+          expect((await client.searchDashboard({ ...scoped, q: 'Home' })).results).toMatchObject([{ model: 'siteconfig' }])
+          expect((await client.searchDashboard({ ...scoped, model: 'managed', q: 'Home' })).results).toEqual([])
           const page = await browser.newPage({ viewport: { width: 1440, height: 950 } })
           page.setDefaultTimeout(10000)
           const calls = []

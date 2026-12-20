@@ -76,3 +76,30 @@ it('rejects invalid Job history and treats mismatched mutation receipts as uncer
   await expect(client.listJobs()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
   await expect(client.cancelJob('requested')).rejects.toMatchObject({ code: 'INVALID_RESPONSE', outcome: 'unknown' })
 })
+
+it('serializes one bounded model parameter for Dashboard and Media searches', async () => {
+  const requests: URL[] = []
+  const client = new DashboardClient('https://example.test/api/admin', async url => {
+    const target = new URL(url)
+    requests.push(target)
+    return Response.json(target.pathname.endsWith('/media')
+      ? { docs: [], total: 0, page: 1, limit: 10 }
+      : { results: [], truncated: false })
+  })
+  for (const search of [
+    (input: { model?: string | readonly string[] }) => client.searchDashboard({ q: 'blue', stage: 'draft', ...input }),
+    (input: { model?: string | readonly string[] }) => client.mediaCatalog({ search: 'blue', ...input }),
+  ]) {
+    requests.length = 0
+    await search({})
+    await search({ model: 'image' })
+    await search({ model: ['image'] })
+    await search({ model: ['image', 'file', 'image'] as const })
+    expect(requests.map(url => url.searchParams.get('model'))).toEqual([null, 'image', 'image', 'image,file'])
+    expect(requests[1]?.href).toBe(requests[2]?.href)
+    expect(requests.every(url => !url.searchParams.has('models'))).toBe(true)
+    for (const invalid of [{ model: [] }, { model: ['image,file'] }, { models: ['file'] }])
+      await expect(search(invalid as never)).rejects.toMatchObject({ status: 400 })
+    expect(requests).toHaveLength(4)
+  }
+})

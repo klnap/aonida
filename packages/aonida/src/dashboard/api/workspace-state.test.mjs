@@ -34,12 +34,15 @@ test('media picker clamps navigation to permitted collections and kinds and incl
     sort: 'filename',
   })
   const client = { mediaCatalog: vi.fn() }
-  const { options } = mediaCatalogOptions(client, state, ['photos'], ['image'])
+  const denied = mediaCatalogOptions(client, state, ['photos'], ['image'])
+  expect(denied.options.enabled).toBe(false)
+  expect(denied.options.queryKey.at(-1).model).toEqual(['private'])
+  const { options } = mediaCatalogOptions(client, { ...state, collection: 'photos' }, ['photos'], ['image'])
   expect(options.enabled).toBe(true)
   await options.queryFn({ signal })
   expect(client.mediaCatalog).toHaveBeenCalledWith(
     {
-      models: ['photos'],
+      model: ['photos'],
       kinds: ['image'],
       search: 'birds',
       sort: 'filename',
@@ -66,7 +69,7 @@ test('media picker clamps navigation to permitted collections and kinds and incl
   ).toEqual({})
   expect(mediaCatalogOptions(client, state, []).options.enabled).toBe(false)
   for (const change of [{ minBytes: 101 }, { to: '2024-02-01' }])
-    expect(mediaCatalogOptions(client, { ...state, ...change }, ['photos']).options.enabled).toBe(
+    expect(mediaCatalogOptions(client, { ...state, collection: 'photos', ...change }, ['photos']).options.enabled).toBe(
       false,
     )
 })

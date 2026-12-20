@@ -64,7 +64,7 @@ test('tags follow resource identity through publication, Trash and purge without
     const original = await media.stat({ model:'asset',id:document.id })
     await assign('asset',document.id)
     expect(await media.stat({ model:'asset',id:document.id })).toEqual(original)
-    expect((await client.mediaCatalog({ models:['asset'],tags:{ ids:[tag.id] } })).total).toBe(1)
+    expect((await client.mediaCatalog({ model:['asset'],tags:{ ids:[tag.id] } })).total).toBe(1)
     const model = 'notes'
     const note = await api.create({ model,data:{ title:'Original' } })
     const ref = { model,id:note.id }

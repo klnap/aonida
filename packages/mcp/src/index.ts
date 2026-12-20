@@ -61,6 +61,7 @@ const strings = (maxItems: number) => ({ type: 'array', items: str, minItems: 1,
 const object = (properties: Schema, required: readonly string[] = []): Schema => ({ type: 'object', properties, required, additionalProperties: false })
 
 const model = { type: 'string', minLength: 1, maxLength: 100, description: 'Model ID from aonida_list_models.' } as const
+const mediaModel = { ...model, pattern: '^[^,]+$' } as const
 const documentId = { type: 'string', minLength: 1, maxLength: 90, description: 'Full document TypeID including the model prefix.' } as const
 const locale = { type: 'string', minLength: 2, maxLength: 128, description: 'Registered locale from effectiveLocales. Omit for unlocalized models.' } as const
 const stage = { enum: ['draft', 'published'], description: 'draft is the working content (default). published is what the public sees.' } as const
@@ -77,7 +78,7 @@ const query = (args: Args, names: readonly string[]) => {
   for (const name of names) {
     const value = args[name]
     if (value === undefined) continue
-    params.set(name, Array.isArray(value) ? value.join(',') : typeof value === 'object' ? JSON.stringify(value) : String(value))
+    params.set(name, Array.isArray(value) ? (name === 'model' ? [...new Set(value)] : value).join(',') : typeof value === 'object' ? JSON.stringify(value) : String(value))
   }
   const text = params.toString()
   return text ? `?${text}` : ''
@@ -147,8 +148,8 @@ const tools: readonly Tool[] = [
   // ---- Media (binary upload and download stay in the CLI)
   { name: 'aonida_list_media', title: 'List media', kind: 'read',
     description: 'Media catalog metadata. Files themselves are not transferred; use the CLI (media upload, media download) for binaries.',
-    input: object({ tags: { type: 'object', additionalProperties: true }, models: strings(100), kinds: { type: 'array', items: { enum: ['image', 'video', 'audio', 'file'] }, minItems: 1, uniqueItems: true }, search: str, sort: { enum: ['-createdAt', 'createdAt', 'filename', '-filename', 'size', '-size'] }, page: int(1, 1_000_000), limit: int(1, 100), from: str, to: str, minBytes: int(0), maxBytes: int(0) }),
-    run: get(() => `${api}/media`, ['models', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'minBytes', 'maxBytes', 'tags']) },
+    input: object({ tags: { type: 'object', additionalProperties: true }, model: { anyOf: [mediaModel, { type: 'array', items: mediaModel, minItems: 1, maxItems: 100 }] }, kinds: { type: 'array', items: { enum: ['image', 'video', 'audio', 'file'] }, minItems: 1, uniqueItems: true }, search: str, sort: { enum: ['-createdAt', 'createdAt', 'filename', '-filename', 'size', '-size'] }, page: int(1, 1_000_000), limit: int(1, 100), from: str, to: str, minBytes: int(0), maxBytes: int(0) }),
+    run: get(() => `${api}/media`, ['model', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'minBytes', 'maxBytes', 'tags']) },
   { name: 'aonida_get_media', title: 'Get media metadata', kind: 'read', input: object({ model, id: documentId, includeUsage: { ...bool, description: 'Also list documents that reference the asset.' }, usagePage: int(1, 1_000_000) }, ['model', 'id']),
     description: 'File metadata of one asset, optionally with its usage.',
     async run(args, c) {

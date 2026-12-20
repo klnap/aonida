@@ -4,10 +4,12 @@ import { createManagementMcpServer, ManagementClientError } from '../src/index.j
 
 test('advertises valid tool contracts and preserves translation field limits', async () => {
   const bodies: unknown[] = []
+  const paths: string[] = []
   const server = createManagementMcpServer({
     allowWrites: true, allowTranslation: true,
     async call<T>(_method: string, path: string, body: unknown) {
       bodies.push(body)
+      paths.push(path)
       if (path.endsWith('/models')) throw new ManagementClientError('Denied', 'FORBIDDEN', 1, 'not_applicable', 403)
       if (path.endsWith('/documents')) throw new ManagementClientError('Unavailable', 'LIFECYCLE_ACTION_DISABLED', 1, 'rejected', 400)
       return { contractVersion: 1 } as T
@@ -32,6 +34,14 @@ test('advertises valid tool contracts and preserves translation field limits', a
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
     type Tool = { inputSchema: { required?: string[] }; outputSchema: { required: string[] } }
     const { tools } = await send<{ tools: Tool[] }>('tools/list', {})
+    for (const model of ['asset', ['asset'], ['asset', 'image', 'asset']])
+      await send('tools/call', { name: 'aonida_list_media', arguments: { model, search: 'blue' } })
+    expect(paths.map(path => new URL(path, 'https://example.test').search)).toEqual([
+      '?model=asset&search=blue', '?model=asset&search=blue', '?model=asset%2Cimage&search=blue',
+    ])
+    for (const invalid of [{ model: [] }, { models: ['asset'] }, { model: 'asset,image' }])
+      expect(await send('tools/call', { name: 'aonida_list_media', arguments: invalid })).toMatchObject({ isError: true })
+    expect(paths).toHaveLength(3)
     const args = { model: 'article', id: 'article_1', sourceLocale: 'en', targetLocale: 'pl', fields: ['title'] }
     for (const mode of ['document', 'missing']) {
       const result = await send<{ isError?: boolean }>('tools/call', { name: 'aonida_translate', arguments: { ...args, mode } })

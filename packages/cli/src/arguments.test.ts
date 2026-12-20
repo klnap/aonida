@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vite-plus/test'
 import { runManagementCLI } from './index.js'
 
 test.each([
+  [['media', 'list', '--models', 'asset'], 'Option --models is not valid'],
   [['no-such-command'], 'Unknown or incomplete command'],
   [['schema', '--json=true'], 'does not accept a value'],
   [['schema', '--url'], 'requires a value'],

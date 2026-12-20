@@ -93,7 +93,7 @@ export function MediaWorkspace(props: Props) {
   const { invalidRange, options } = mediaCatalogOptions(client, state, models.map(model => model.id), allowedKinds)
   const query = useQuery({ ...options, placeholderData: (previous, previousQuery) => {
     const old = previousQuery?.queryKey[2]
-    if (!old || old.models.some(model => !models.some(candidate => candidate.id === model))) return undefined
+    if (!options.enabled || !old || old.model.some(model => !options.queryKey[2].model.includes(model))) return undefined
     if (allowedKinds && (!old.kinds || old.kinds.some(kind => !allowedKinds.includes(kind)))) return undefined
     return models.length > 0 ? previous : undefined
   } })

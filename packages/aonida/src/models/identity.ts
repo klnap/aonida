@@ -1,5 +1,20 @@
 import { v7 } from 'uuid'
 
+/** Undefined means omitted. Invalid input must never become an unrestricted query. */
+export function searchModels(input: { readonly model?: string | readonly string[] }, limit: number): readonly string[] | null | undefined {
+  if ('models' in input) return null
+  const value = input.model
+  if (value === undefined) return undefined
+  const models = typeof value === 'string' ? [value] : value
+  if (!Array.isArray(models) || !models.length || models.length > limit) return null
+  const unique = new Set<string>()
+  for (const id of models) {
+    if (typeof id !== 'string' || !id || id.includes(',')) return null
+    unique.add(id)
+  }
+  return [...unique]
+}
+
 // Keep the existing unboxed TypeID brand and canonical 26-character suffix.
 type TypeId<T extends string> = string & { __type: T }
 const alphabet = '0123456789abcdefghjkmnpqrstvwxyz'

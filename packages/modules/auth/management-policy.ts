@@ -53,6 +53,12 @@ function translationFieldPermissions(runtime: ManagementCapabilities, operation:
   return result
 }
 
+function mediaSelection(url: URL) {
+  const values = url.searchParams.getAll('model')
+  if (values.length !== 1 || url.searchParams.has('models')) return []
+  return [...new Set(values[0]!.split(','))]
+}
+
 export function authorizeMediaAccess(models: CompiledSchema['models'], actor: HumanActor, operationId: string,
   modelId?: string, selected: readonly string[] = []): AccessDecision {
   const needs: 'media:read' | 'media:write' | 'media:delete' = operationId === 'uploadMediaFile' || operationId === 'createMediaRendition' || operationId === 'updateMediaMetadata'
@@ -159,7 +165,7 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
       ...(fieldPermissions ? { fieldPermissions } : {}),
       ...(grantedFieldPermissions ? { grantedFieldPermissions } : {}),
       ...(url.searchParams.get('stage') ? { stage: url.searchParams.get('stage')! } : {}),
-      ...(rule.mediaModels ? { models: (url.searchParams.get('models') ?? '').split(',').filter(Boolean) } : {}),
+      ...(rule.mediaModels ? { models: mediaSelection(url) } : {}),
       ...(typeof body.scope === 'string' ? { scope: body.scope } : {}), includeShared: body.includeShared === true,
     })
     if (!decision.allowed || actor.type !== 'machine' || actor.kind !== 'secret' || actor.access.fields === undefined) return decision
@@ -176,7 +182,7 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
       return { allowed: true }
     }
     if (operation === 'listMedia') {
-      const modelIds = (url.searchParams.get('models') ?? '').split(',').filter(Boolean)
+      const modelIds = mediaSelection(url)
       if (!modelIds.length || modelIds.some(id => {
         const model = runtime.schema.models.find(candidate => candidate.id === id)
         return !model?.upload || !roleHasEveryFieldGrant(model.id, model.fields,
@@ -396,7 +402,7 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
       'downloadMediaFile', 'uploadMediaFile', 'updateMediaMetadata', 'deleteMedia'])
     if (mediaOperations.has(operationId)) {
       const decision = authorizeMediaAccess(runtime.schema.models, actor, operationId, matched.params.model,
-        (url.searchParams.get('models') ?? '').split(',').filter(Boolean))
+        mediaSelection(url))
       if (!decision.allowed) return decision
       if (operationId === 'updateMediaMetadata') {
         const model = runtime.schema.models.find(candidate => candidate.id === matched.params.model)!

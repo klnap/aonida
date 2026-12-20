@@ -27,7 +27,7 @@ import type { DashboardSearchInput, DashboardSearchReferencesResponse, Dashboard
 import type { HierarchySnapshot } from 'aonida/contracts/dashboard'
 import type { OrderingContext, OrderingSnapshot, OrderingSourcesSnapshot } from '@aonida/modules/browser'
 import type { EditorialFeedEntry, EditorialFeedMode } from '@aonida/modules/browser'
-import { isDocumentId } from 'aonida/models/identity'
+import { isDocumentId, searchModels } from 'aonida/models/identity'
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import type { PublishAllResult } from '@aonida/modules/browser'
 import { fieldValidationReasons, operationErrorReasons } from 'aonida/errors'
@@ -860,10 +860,13 @@ export class DashboardClient {
     return this.#request(`/editorial-feed?${query}`, signal, isEditorialFeed)
   }
 
-  searchDashboard(input: DashboardSearchInput, signal?: AbortSignal): Promise<DashboardSearchResponse> {
+  async searchDashboard(input: DashboardSearchInput, signal?: AbortSignal): Promise<DashboardSearchResponse> {
     const query = new URLSearchParams({ q: input.q, stage: input.stage })
     if (input.locale) query.set('locale', input.locale)
     if (input.allLocales) query.set('workspace', 'all')
+    const models = searchModels(input, 512)
+    if (models === null) throw new DashboardRequestError(400, 'QUERY_VALIDATION_ERROR', 'Invalid search model selection.')
+    if (models) query.set('model', models.join(','))
     if (input.scope) query.set('scope', input.scope)
     return this.#request(`/search?${query}`, signal, isDashboardSearchResponse)
   }
@@ -1061,9 +1064,12 @@ export class DashboardClient {
         isRecord(value.assignments) && typeof value.total === 'number' && typeof value.changed === 'number')
   }
 
-  mediaCatalog(input: MediaCatalogQuery, signal?: AbortSignal): Promise<MediaCatalogPage> {
+  async mediaCatalog(input: MediaCatalogQuery, signal?: AbortSignal): Promise<MediaCatalogPage> {
     const params = new URLSearchParams()
-    for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key, key === 'filterExpression' || key === 'tags' ? JSON.stringify(value) : String(value))
+    const models = searchModels(input, 100)
+    if (models === null) throw new DashboardRequestError(400, 'INVALID_OPERATION', 'Invalid media collections.')
+    if (models) params.set('model', models.join(','))
+    for (const [key, value] of Object.entries(input)) if (key !== 'model' && value !== undefined) params.set(key, key === 'filterExpression' || key === 'tags' ? JSON.stringify(value) : String(value))
     return this.#request(`/media?${params}`, signal, isMediaCatalog)
   }
 

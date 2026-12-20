@@ -32,6 +32,7 @@ import { mediaKinds, mediaSorts } from '@aonida/modules/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/modules/media'
 import { createImageThumbnail } from '@aonida/modules/media/image-processing'
 import { Hono } from 'hono'
+import { isOperationError } from 'aonida/errors'
 import { OperationError, canonicalLocaleCode, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText, diagnosticCheck } from 'aonida/internal'
 import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, AppServices, TranslationFilter, Where } from 'aonida/internal'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from 'aonida/contracts/dashboard'
@@ -378,7 +379,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           if (assetCollection && roleMethod === 'GET') {
             rolePath = '/api/admin/management/v1/media'
             const params = new URLSearchParams(requestUrl.search)
-            params.set('models', assetCollection[1]!)
+            params.set('model', assetCollection[1]!)
             requestUrl.search = params.toString()
           } else if (assetCollection && roleMethod === 'POST') {
             rolePath = `/api/admin/management/v1/media/${assetCollection[1]}/upload`
@@ -2543,21 +2544,21 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'private, no-store')
     if (!canSearchDashboard()) return errorResponse(context, 403, 'SEARCH_DISABLED', 'Dashboard search is unavailable for this server.')
     try {
-      const params = requireSearch(context.req.url, ['q', 'locale', 'stage', 'workspace', 'scope'])
+      const params = requireSearch(context.req.url, ['q', 'locale', 'stage', 'workspace', 'scope', 'model'])
       const stage = params.get('stage')
       if (stage !== 'draft' && stage !== 'published') throw new OperationError('QUERY_VALIDATION_ERROR', 'stage must be draft or published.')
       const locale = params.get('locale') ?? undefined
-      const area = params.get('scope') ?? 'all'
-      const scope = area === 'all' || area === 'media' ? area : area.startsWith('model:') ? { model: area.slice(6) } : undefined
-      if (!scope) throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid search scope.')
+      const scope = params.get('scope') ?? 'all'
+      if (scope !== 'all' && scope !== 'media') throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid search scope.')
+      const selected = params.get('model')?.split(',')
       const result = await runtime.authorizedSearch({
-        query: params.get('q') ?? '', stage,
+        query: params.get('q') ?? '', stage, ...(selected ? { model: selected } : {}),
         ...(locale !== undefined ? { locale } : {}),
         signal: context.req.raw.signal,
       }, { scope, allLocales: workspaceRequested(params.get('workspace') ?? undefined) })
       const actor = currentActor()
       const term = params.get('q')?.trim()
-      const tags = scope === 'all' && term && /[\p{L}\p{N}]/u.test(term) && actor?.type === 'user' && (actor.superAdmin || actor.permissions.includes('tags:read'))
+      const tags = !selected && scope === 'all' && term && /[\p{L}\p{N}]/u.test(term) && actor?.type === 'user' && (actor.superAdmin || actor.permissions.includes('tags:read'))
         ? (await runtime.tags({ action: 'list', search: term, limit: 5 }, actor, 'studio')).tags.map(({ id, name }) => ({ id, name })) : undefined
       return context.json({ ...result, ...(tags?.length ? { tags } : {}), results: result.results.map(hit => ({
         kind: hit.kind, model: hit.model, id: hit.id, title: hit.title, collection: models.get(hit.model)!.label,
@@ -2565,7 +2566,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       })) })
     } catch (error) {
       if (context.req.raw.signal.aborted) return new Response(null, { status: 499 })
-      if (error instanceof OperationError && (error.code === 'SEARCH_TIMEOUT' || error.code === 'SEARCH_INCOMPLETE' || error.code === 'SEARCH_INDEX_INCOMPLETE' || error.code === 'SEARCH_UNAVAILABLE')) {
+      if (isOperationError(error) && error.code === 'QUERY_VALIDATION_ERROR')
+        return context.json({ error: operationErrorBody(error) }, 400)
+      if (isOperationError(error) && (error.code === 'SEARCH_TIMEOUT' || error.code === 'SEARCH_INCOMPLETE' || error.code === 'SEARCH_INDEX_INCOMPLETE' || error.code === 'SEARCH_UNAVAILABLE')) {
         const feedback = {
           SEARCH_TIMEOUT: [504, 'Search timed out. Narrow your search and try again.'],
           SEARCH_INCOMPLETE: [422, 'The search scope is too large. Select fewer areas or one locale.'],
@@ -4664,8 +4667,8 @@ function tagQuery(params: URLSearchParams): { tags?: import('../contracts/dashbo
 }
 
 function mediaCatalogQuery(url: string): MediaCatalogQuery {
-  const params = requireSearch(url, ['models', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'minBytes', 'maxBytes', 'filterExpression', 'tags'])
-  const models = params.get('models')?.split(',')
+  const params = requireSearch(url, ['model', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'minBytes', 'maxBytes', 'filterExpression', 'tags'])
+  const models = params.get('model')?.split(',')
   if (models && (models.length > 100 || models.some(model => !model || model.length > 100))) {
     throw new OperationError('INVALID_OPERATION', 'Invalid media collections.', { errorReason: 'mediaCollectionUnavailable' })
   }
@@ -4681,7 +4684,7 @@ function mediaCatalogQuery(url: string): MediaCatalogQuery {
     return value !== null ? [[key, value]] : []
   }))
   const filterExpression = readFilterExpression(params.get('filterExpression'), parseMediaFilterExpression)
-  return { ...numbers, ...strings, ...tagQuery(params), ...(filterExpression?.length ? { filterExpression } : {}), ...(models ? { models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
+  return { ...numbers, ...strings, ...tagQuery(params), ...(filterExpression?.length ? { filterExpression } : {}), ...(models ? { model: models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
 }
 
 function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('aonida/internal').MediaAPI['stat']>>>) {

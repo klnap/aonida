@@ -141,7 +141,7 @@ test('media usage, asset changes and workspace search invalidate only dependent 
   expect(client.mediaCatalog).not.toHaveBeenCalled()
   prefetchMedia(context, { q: 'cats', kind: 'image' })
   expect(client.mediaCatalog).toHaveBeenCalledWith(
-    expect.objectContaining({ models: ['images'], search: 'cats', kinds: ['image'] }),
+    expect.objectContaining({ model: ['images'], search: 'cats', kinds: ['image'] }),
     expect.any(AbortSignal),
   )
   const keys = [

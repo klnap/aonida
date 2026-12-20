@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { scenario } from './testing/management.mjs'
+import { scenario, indexSearch } from './testing/management.mjs'
 
 const model = 'categories'
 const discover = (exercise) =>
@@ -7,13 +7,20 @@ const discover = (exercise) =>
 test(
   'editorial results distinguish locale drafts, published titles and later modifications',
   () =>
-    discover(async ({ dashboard, services: { api } }) => {
+    discover(async context => {
+      const { dashboard, services: { api }, request } = context
+      await indexSearch(context)
       const client = await dashboard()
       const { id, version } = await api.create({
         model,
         locale: 'en',
         data: { identifier: 'park', slug: 'park', name: 'Park' },
       })
+      const query = { q: 'Park', stage: 'draft', locale: 'en' }
+      const hits = await client.searchDashboard({ ...query, model })
+      expect(hits.results).toMatchObject([{ model, id }])
+      expect(await client.searchDashboard({ ...query, model: [model, model] })).toEqual(hits)
+      await request('/api/admin/search?q=Park&stage=draft&models=categories', 'GET', undefined, 400)
       const pl = await api.createLocale({
         model,
         id,
@@ -90,6 +97,9 @@ test('disabled discovery and malformed requests return explicit errors without c
       'editorial-feed?mode=edited&limit=51',
       'editorial-feed?mode=drafts&locale=en&workspace=all',
       'search?q=park&stage=draft&scope=unknown',
+      'search?q=park&stage=draft&model=',
+      'search?q=park&stage=draft&model=categories,unknown',
+      'search?q=park&stage=draft&model=categories,',
       'search/references?stage=draft&refs=bad',
       'search/references?stage=draft&refs=%5Bnull%5D',
       'search/references?stage=wrong',
