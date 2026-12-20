@@ -61,7 +61,7 @@ test(
           created: 1,
           failed: 0,
         })
-        const { docs } = await api.find({ model })
+        const { results: docs } = await api.find({ model })
         expect(docs).toMatchObject([{ day }])
         expect(Date.parse(docs[0].starts)).toBe(Date.parse(instant))
       },

@@ -73,7 +73,7 @@ test(
           code: 'INVALID_OPERATION',
         })
       }
-      const { docs } = await api.find({ model })
+      const { results: docs } = await api.find({ model })
       expect(docs).toMatchObject([{ id: item.id, units: 4, total: 16, breakdown: { charge: 8 } }])
     }),
   30000,
