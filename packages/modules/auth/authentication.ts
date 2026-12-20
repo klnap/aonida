@@ -450,59 +450,72 @@ export function createAuthentication(options: AuthenticationOptions) {
   // while public signup stays disabled on the instance above.
   const provisioningAuth = betterAuth({ ...shared, emailAndPassword: { enabled: true, disableSignUp: false, autoSignIn: false, requireEmailVerification: false, minPasswordLength, password: passwordCodec }, rateLimit: { enabled: false } })
 
-  const actors = new WeakMap<Request, Promise<ActorResult>>()
-  const humans = new WeakMap<Request, Promise<HumanActorResult>>()
-  const identities = new WeakMap<Request, Promise<SessionIdentityResult>>()
+  // Keep the authority bit private. Public identity consumers receive only frozen identity data.
+  type Evidence = { identity: SessionIdentityResult; administrator: boolean }
+  type Entry = { cookie: string | null; key: string | null; authorization: string | null; pending?: Promise<Evidence>; machine?: Promise<ActorResult> }
+  const resolutions = new WeakMap<Request, Entry>()
+  function entryFor(request: Request) {
+    const cookie = request.headers.get('cookie')
+    const key = request.headers.get(apiKeyHeader)
+    const authorization = request.headers.get('authorization')
+    const prior = resolutions.get(request)
+    if (prior && prior.cookie === cookie && prior.key === key && prior.authorization === authorization) return prior
+    const entry: Entry = { cookie, key, authorization }
+    resolutions.set(request, entry)
+    return entry
+  }
   const isMissingRelation = (error: unknown) => typeof error === 'object' && error !== null && ((error as { code?: string }).code === '42P01' || (error as { code?: string }).code === '3F000')
   const sessionCookie = /(?:^|;\s*)(?:__Host-|__Secure-)?tbd\.session_token=/
 
-  async function resolveHuman(request: Request): Promise<HumanActorResult> {
+  async function loadEvidence(headers: Headers): Promise<Evidence> {
+    const denied = (status: 'unauthenticated' | 'forbidden' | 'unavailable') => ({ identity: { status }, administrator: false })
     try {
-      const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
+      const result = await auth.api.getSession({ headers, returnHeaders: true })
       const session = result.response
-      if (!session) return { status: 'unauthenticated' }
-      const live = await pool.query(`SELECT EXISTS (SELECT 1 FROM auth.cms_administrators a
-        JOIN auth.cms_users u ON u.user_id = a.user_id WHERE a.user_id = $2 AND u.status = 'active') AS granted
-        FROM "session" WHERE id = $1 AND "userId" = $2 AND "expiresAt" > clock_timestamp()
-        AND "createdAt" <= clock_timestamp() AND "createdAt" + $3 * interval '1 second' > clock_timestamp()`,
-      [session.session.id, session.user.id, lifetime])
-      if (!live.rowCount) return { status: 'unauthenticated' }
-      if (!live.rows[0].granted) return { status: 'forbidden' }
-      const actor = registerActor<HumanActor>({
-        type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, superAdmin: true, permissions: [],
-      })
-      actorSessions.set(actor, session.session.id)
-      return { status: 'ok', setCookies: result.headers.getSetCookie(), actor }
-    } catch (error) {
-      options.logger({ level: 'error', component: 'authentication', event: 'actor.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
-      return { status: 'unavailable' }
-    }
-  }
-
-  /** Authenticated active identity for operation-scoped Management API authorization; it carries no authority. */
-  async function resolveSessionIdentity(request: Request): Promise<SessionIdentityResult> {
-    try {
-      const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
-      const session = result.response
-      if (!session) return { status: 'unauthenticated' }
-      const active = await pool.query(`SELECT u.status FROM "session" s LEFT JOIN auth.cms_users u ON u.user_id = s."userId"
+      if (!session) return denied('unauthenticated')
+      const live = await pool.query(`SELECT u.status,
+        EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id) AS granted
+        FROM auth.session s LEFT JOIN auth.cms_users u ON u.user_id = s."userId"
         WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > clock_timestamp()
           AND s."createdAt" <= clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()`,
       [session.session.id, session.user.id, lifetime])
-      if (!active.rowCount) return { status: 'unauthenticated' }
-      if (active.rows[0].status !== 'active') return { status: 'forbidden' }
-      return { status: 'ok', sessionId: session.session.id, user: { id: session.user.id, name: session.user.name, email: session.user.email }, setCookies: result.headers.getSetCookie() }
+      if (!live.rowCount) return denied('unauthenticated')
+      if (live.rows[0].status !== 'active') return denied('forbidden')
+      const user = Object.freeze({ id: session.user.id, name: session.user.name, email: session.user.email })
+      const identity = Object.freeze({ status: 'ok' as const, sessionId: session.session.id, user,
+        setCookies: Object.freeze(result.headers.getSetCookie()) })
+      return { identity, administrator: live.rows[0].granted === true }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'identity.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
-      return { status: 'unavailable' }
+      return denied('unavailable')
     }
+  }
+
+  function evidence(request: Request): Promise<Evidence> {
+    const entry = entryFor(request)
+    if (entry.key !== null) return Promise.resolve({ identity: { status: 'unauthenticated' }, administrator: false })
+    return entry.pending ??= loadEvidence(new Headers(request.headers)).then(result => {
+      if (result.identity.status !== 'ok') delete entry.pending
+      return result
+    })
+  }
+
+  async function resolveHuman(request: Request): Promise<HumanActorResult> {
+    const { identity, administrator } = await evidence(request)
+    if (identity.status !== 'ok') return { status: identity.status }
+    if (!administrator) return { status: 'forbidden' }
+    const actor = registerActor<HumanActor>({
+      type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email, superAdmin: true, permissions: [],
+    })
+    actorSessions.set(actor, identity.sessionId!)
+    return { status: 'ok', setCookies: identity.setCookies, actor }
   }
 
   /** A verified browser session plus current server-side IAM grants; never accepts caller-supplied role claims. */
   async function resolveRoleActor(request: Request): Promise<HumanActorResult> {
     if (request.headers.has(apiKeyHeader) || !options.resolveUserAccess) return { status: 'forbidden' }
     try {
-      const session = await resolveSessionIdentity(request)
+      const { identity: session } = await evidence(request)
       if (session.status !== 'ok') return { status: session.status }
       const access = await options.resolveUserAccess(session.user.id)
       if (access?.status !== 'active') return { status: 'forbidden' }
@@ -642,9 +655,12 @@ export function createAuthentication(options: AuthenticationOptions) {
     remote: remoteMcp,
     /** Resolved once per request and cached; the browser never supplies identity or authority. */
     actor(request: Request): Promise<ActorResult> {
-      let pending = actors.get(request)
-      if (!pending) { pending = resolveActor(request); actors.set(request, pending) }
-      return pending
+      const entry = entryFor(request)
+      if (entry.key === null) return resolveHuman(request)
+      return entry.machine ??= resolveActor(request).then(result => {
+        if (result.status !== 'ok') delete entry.machine
+        return Object.freeze(result)
+      })
     },
     /** Checks provenance without providing a way to issue or upgrade actors. */
     isTrustedActor(actor: unknown): actor is TrustedActor {
@@ -715,16 +731,9 @@ export function createAuthentication(options: AuthenticationOptions) {
         access: { permissions, models: intersectScope(trusted.access.models, parseScope(row.models)), locales: intersectScope(trusted.access.locales, parseScope(row.locales)) } })
     },
     /** Browser session only. The Dashboard and account endpoints never accept an API key. */
-    humanActor(request: Request): Promise<HumanActorResult> {
-      let pending = humans.get(request)
-      if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveHuman(request); humans.set(request, pending) }
-      return pending
-    },
-    /** Resolves an active signed-in user for routes that apply a live role policy themselves. */
-    sessionIdentity(request: Request): Promise<SessionIdentityResult> {
-      let pending = identities.get(request)
-      if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveSessionIdentity(request); identities.set(request, pending) }
-      return pending
+    humanActor: resolveHuman,
+    async sessionIdentity(request: Request): Promise<SessionIdentityResult> {
+      return (await evidence(request)).identity
     },
     roleActor: resolveRoleActor,
     /** Forwards an allow-listed Better Auth request. The client address header is always set by the server. */

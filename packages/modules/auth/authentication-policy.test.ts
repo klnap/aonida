@@ -78,7 +78,7 @@ test('a provider verdict requires current administrator authority before establi
     getSession.mockResolvedValue({ headers: new Headers(), response: {
       session: { id: 'session' }, user: { id: 'editor', name: administrator.name, email: administrator.email },
     } })
-    query.mockResolvedValueOnce({ rowCount: 1, rows: [{ granted: false }] }).mockResolvedValueOnce({ rowCount: 1, rows: [{ granted: true }] })
+    query.mockResolvedValueOnce({ rowCount: 1, rows: [{ status: 'active', granted: false }] }).mockResolvedValueOnce({ rowCount: 1, rows: [{ status: 'active', granted: true }] })
     expect(await auth.actor(new Request(baseURL))).toEqual({ status: 'forbidden' })
     const result = await auth.actor(new Request(baseURL))
     if (result.status !== 'ok') throw new Error('Expected a verified session')
@@ -328,5 +328,28 @@ test('machine revalidation replaces grants from storage and stops trusting a rev
     expect(authorizeAccess(refreshed, { permission: 'documents:write' }, {}).allowed).toBe(false)
     query.mockResolvedValue({ rows: [] })
     expect(await auth.currentActor(refreshed)).toBeUndefined()
+  } finally { await auth.close() }
+})
+
+test('compatible accessors share one immutable proof and retry failures across credential changes', async () => {
+  const request = new Request(baseURL)
+  const auth = createAuthentication(options)
+  try {
+    getSession.mockResolvedValue({ headers: new Headers(), response: {
+      session: { id: 'verified' }, user: { id: 'editor', name: 'Editor', email: administrator.email },
+    } })
+    query.mockRejectedValueOnce(Error('transient')).mockResolvedValue({ rowCount: 1, rows: [{ status: 'active', granted: true }] })
+    expect((await auth.sessionIdentity(request)).status).toBe('unavailable')
+    const [identity, human, actor] = await Promise.all([auth.sessionIdentity(request), auth.humanActor(request), auth.actor(request)])
+    expect([identity.status, human.status, actor.status]).toEqual(['ok', 'ok', 'ok'])
+    expect(identity.status === 'ok' && Object.isFrozen(identity.user)).toBe(true)
+    expect(getSession).toHaveBeenCalledTimes(2)
+    expect(query).toHaveBeenCalledTimes(2)
+    request.headers.set('cookie', 'changed=yes')
+    getSession.mockResolvedValue({ response: null })
+    expect((await auth.actor(request)).status).toBe('unauthenticated')
+    request.headers.set('x-api-key', 'invalid')
+    expect((await auth.humanActor(request)).status).toBe('unauthenticated')
+    expect(getSession).toHaveBeenCalledTimes(3)
   } finally { await auth.close() }
 })
