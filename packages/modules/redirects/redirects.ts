@@ -1,3 +1,4 @@
+import { normalizePagination } from '../content/pagination.js'
 import { OperationError } from "aonida/errors"
 import type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from './persistence.js'
 
@@ -133,7 +134,7 @@ export interface RedirectScopeAPI {
   delete(id: string): Promise<boolean>
 }
 export interface RedirectAPI {
-  list(input: RedirectListQuery): Promise<{ readonly items: readonly RedirectRecord[]; readonly total: number }>
+  list(input: RedirectListQuery, actorId?: string): Promise<import('@aonida/sdk/contracts').Paginated<RedirectRecord, import('@aonida/sdk/contracts').PaginationInput>>
   readonly scopes: RedirectScopeAPI
   resolve(path: string): Promise<RedirectResolveResult | null>
   resolve(input: { readonly scope: string; readonly path: string }): Promise<RedirectResolveResult | null>
@@ -142,9 +143,13 @@ export interface RedirectAPI {
   delete(id: string): Promise<boolean>
 }
 
-export function createRedirectAPI(database: { transaction<T>(callback: (tx: { redirects?: RedirectDatabaseOperations; outbox?: import('../content/public/outbox.js').TransactionalOutbox }) => Promise<T>): Promise<T>; redirects?: RedirectDatabaseOperations }, enabled: boolean, configuration: RedirectsConfiguration = {}): RedirectAPI | undefined {
+export function createRedirectAPI(database: { transaction<T>(callback: (tx: { redirects?: RedirectDatabaseOperations; outbox?: import('../content/public/outbox.js').TransactionalOutbox }) => Promise<T>): Promise<T>; redirects?: RedirectDatabaseOperations }, enabled: boolean, configuration: RedirectsConfiguration = {},
+  options?: { pagination?: import('@aonida/sdk/contracts').PaginationConfig; cursorSecret?: string }): RedirectAPI | undefined {
   if (!enabled) return undefined
-  const list = (input: RedirectListQuery) => requireStore(database.redirects).list(input)
+  const list = ({ pagination, ...filters }: RedirectListQuery, actorId?: string) => requireStore(database.redirects).list({
+    ...filters, window: { plan: normalizePagination(pagination, options?.pagination, 100),
+      secret: options?.cursorSecret, binding: { operation: 'redirects', actorId, filters } },
+  })
   const configuredScopes = new Set(Object.values(configuration.paths ?? {}).flatMap(paths => modelPathEntries(paths).map(([key]) => key)))
   const resolve = async (input: string | { readonly scope: string; readonly path: string }): Promise<RedirectResolveResult | null> => {
     const scope = typeof input === 'string' ? 'default' : input.scope

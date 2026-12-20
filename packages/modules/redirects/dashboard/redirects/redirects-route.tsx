@@ -45,9 +45,9 @@ export function RedirectsRoute() {
     queryFn: ({ signal }) => client.listRedirects({ page, limit: 20, query, ...(activeScope ? { scopeKey: activeScope } : {}), sort: `${sort.id === 'sourcePath' ? 'source' : 'updated'}-${sort.desc ? 'desc' : 'asc'}`, ...(statusCode ? { statusCode } : {}), ...(origin ? { origin } : {}), ...(enabled === undefined ? {} : { enabled }) }, signal),
   })
   useEffect(() => {
-    const total = result.data?.total
+    const total = result.data?.pagination.total.items
     if (total !== undefined && page > 1 && (page - 1) * 20 >= total) setPage(Math.max(1, Math.ceil(total / 20)))
-  }, [page, result.data?.total])
+  }, [page, result.data?.pagination.total.items])
   const remove = useMutation({
     mutationFn: (id: string) => client.deleteRedirect(id),
     onSuccess: async (_result, id) => { setSelection(current => { const next = { ...current }; delete next[id]; return next }); await queryClient.invalidateQueries({ queryKey: ['dashboard', 'redirects'] }) },
@@ -59,7 +59,7 @@ export function RedirectsRoute() {
     }),
     onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ['dashboard', 'redirects'] }) },
   })
-  const data = result.data?.items ?? []
+  const data = result.data?.results ?? []
   const rowMutationPending = toggle.isPending || remove.isPending || bulkPending
   const defs = useMemo(() => [
     columns.select(),
@@ -80,7 +80,7 @@ export function RedirectsRoute() {
       <Button type="button" size="sm" variant="ghost" disabled={rowMutationPending} onClick={() => { void (async () => { const accepted = await prompt(translate => ({ title: translate('modules.redirects.deleteTitle'), description: translate('modules.redirects.deleteSelected', { count: 1 }), confirmText: translate('modules.redirects.delete'), cancelText: translate('modules.redirects.cancel'), variant: 'danger' })); if (accepted) remove.mutate(row.original.id) })() }}>{t('modules.redirects.delete')}</Button>
     </div> }),
   ], [remove, toggle, prompt, scopeFilter, scopes.length, rowMutationPending, t])
-  const instance = useDataTable({ data, columns: defs, getRowId: row => row.id, rowCount: result.data?.total ?? 0,
+  const instance = useDataTable({ data, columns: defs, getRowId: row => row.id, rowCount: result.data?.pagination.total.items ?? 0,
     isLoading: result.isPending, rowSelection: { state: selection, onRowSelectionChange: setSelection },
     search: { state: query, onSearchChange: value => changeFilters(() => setQuery(value)) },
     sorting: { state: { id: sort.id, desc: sort.desc }, onSortingChange: value => { if (value && (value.id === 'sourcePath' || value.id === 'updatedAt')) { setPage(1); setSort({ id: value.id, desc: value.desc }) } } },

@@ -94,7 +94,7 @@ const schemas: Record<string, Schema> = {
   OutboxRetryResponse: envelope({ retried: { const: true }, eventId: str, target: str }),
   RedirectRule: obj({ id: str, scopeId: str, scopeKey: str, scopeName: str, sourcePath: str, destinationPath: str, statusCode: { enum: [301, 302] }, enabled: bool, origin: { enum: ['manual', 'automatic'] }, notes: str, createdAt: str, updatedAt: str }, ['id', 'scopeId', 'scopeKey', 'scopeName', 'sourcePath', 'destinationPath', 'statusCode', 'enabled', 'origin', 'createdAt', 'updatedAt']),
   RedirectScope: obj({ id: str, key: str, name: str, description: str, createdAt: str, updatedAt: str }, ['id', 'key', 'name', 'createdAt', 'updatedAt']),
-  RedirectListResponse: envelope({ items: list(ref('RedirectRule')), total: int, page: int, limit: int }),
+  RedirectListResponse: envelope(paginated(ref('RedirectRule'))),
   RedirectResponse: envelope({ redirect: ref('RedirectRule') }),
   RedirectDeleteResponse: envelope({ deleted: { const: true }, id: str }),
   RedirectScopesResponse: envelope({ scopes: list(ref('RedirectScope')) }),

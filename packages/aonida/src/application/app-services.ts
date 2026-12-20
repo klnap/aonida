@@ -342,7 +342,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const cache = services.cradle.cache
   const contentOptions = { ...config.contentAPI, pagination: paginationLimits(config.pagination) }
   const content = createContentAPI(schema, database?.content, contentOptions, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
-  const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects) : undefined
+  const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects, contentOptions) : undefined
 
   const { api, withTransaction, readDocuments } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)

@@ -108,7 +108,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
       : Promise.resolve())), outbox?.source)
   const redirectNamespace = logical.redirects && logical.owners?.some(entry => entry.owner === 'module:redirects')
     ? migrationOwnerSchema('module:redirects') : 'public'
-  const redirects = postgresRedirects(observeQueries(db, options.onQuery), redirectNamespace)
+  const redirects = postgresRedirects(observeQueries(db, options.onQuery), redirectNamespace, readWindow)
   return {
     id: 'postgres',
     capabilities,

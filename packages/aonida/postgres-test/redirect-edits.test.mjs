@@ -47,7 +47,7 @@ test(
         await expect(client.deleteRedirectScope(scope.id)).rejects.toMatchObject({ status: 400 })
         await sql`UPDATE public.cms_redirect_rule SET updated_at='2099-01-01T00:00:00.456789Z' WHERE scope_id=${scope.id}`
         const [current] = (await client.listRedirects({ scopeKey: 'docs', page: 1, limit: 10 }))
-          .items
+          .results
         const edit = {
           ...input,
           enabled: false,
@@ -68,8 +68,8 @@ test(
             sort: 'source-desc',
             origin: 'manual',
           }),
-        ).toMatchObject({ total: 1, items: [{ id: redirect.id, enabled: false }] })
-        expect((await list({ enabled: true })).total).toBe(0)
+        ).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ id: redirect.id, enabled: false }] })
+        expect((await list({ enabled: true })).pagination.total.items).toBe(0)
         expect(await services.redirects.resolve({ scope: 'default', path: '/old' })).toMatchObject({
           destinationPath: '/default',
         })

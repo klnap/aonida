@@ -21,7 +21,7 @@ function fixture(configuration: RedirectsConfiguration = {}) {
     findGraphTarget: async (scopeId, source) => { const row = [...rows.values()].find(item => item.scopeId === scopeId && item.sourcePath === source); return row ? { id: row.id, destinationPath: row.destinationPath, enabled: row.enabled } : null },
     findById: async id => rows.get(id) ?? null,
     resolve: async (scopeKey, source) => { const scope = scopes.get(scopeKey); const row = scope ? [...rows.values()].find(item => item.scopeId === scope.id && item.sourcePath === source && item.enabled) : null; return { scopeFound: Boolean(scope), redirect: row ? { destinationPath: row.destinationPath, statusCode: row.statusCode } : null } },
-    list: async () => ({ items: [...rows.values()], total: rows.size }),
+    list: async () => ({ results: [...rows.values()], pagination: false as const }),
     create: async input => { const scope = [...scopes.values()].find(item => item.id === input.scopeId)!; const row = { ...input, scopeKey: scope.key, scopeName: scope.name, id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }; rows.set(row.id, row); return row },
     update: async (id, input) => { const old = rows.get(id); if (!old) return null; const row = { ...old, ...input, updatedAt: new Date().toISOString() }; rows.set(id, row); return row },
     delete: async id => rows.delete(id),

@@ -1527,7 +1527,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'private, no-store')
     try {
       if (!runtime.redirects) return errorResponse(context, 404, 'NOT_FOUND', 'The Redirects module is not enabled.')
-      const params = requireSearch(context.req.url, ['scopeKey', 'query', 'statusCode', 'origin', 'enabled', 'sort', 'page', 'limit'])
+      const params = requireSearch(context.req.url, ['scopeKey', 'query', 'statusCode', 'origin', 'enabled', 'sort', 'pagination'])
       const scopeKey = params.get('scopeKey')
       if (scopeKey !== null && !/^[a-z][a-z0-9-]{0,62}$/.test(scopeKey)) throw new OperationError('INVALID_OPERATION', 'scopeKey must be a stable redirect scope key.')
       const scopes = scopeKey ? await runtime.redirects.scopes.list() : undefined
@@ -1541,16 +1541,15 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           enabled !== null && enabled !== 'true' && enabled !== 'false' || sort !== null && !['source-asc', 'source-desc', 'updated-asc', 'updated-desc'].includes(sort)) {
         throw new OperationError('INVALID_OPERATION', 'Invalid redirect filter.')
       }
-      const page = optionalQueryInt(params, 'page') ?? 1
-      const limit = optionalQueryInt(params, 'limit') ?? 20
-      const result = await runtime.redirects.list({ page, limit,
+      const pagination = readPaginationParameter(params, runtime.config.pagination, 100) ?? true
+      const result = await runtime.redirects.list({ pagination,
         ...(selectedScope ? { scopeId: selectedScope.id } : {}),
         ...(params.get('query') ? { query: params.get('query')! } : {}),
         ...(status ? { statusCode: Number(status) as 301 | 302 } : {}),
         ...(origin ? { origin: origin as 'manual' | 'automatic' } : {}),
         ...(enabled ? { enabled: enabled === 'true' } : {}), ...(sort ? { sort: sort as 'source-asc' | 'source-desc' | 'updated-asc' | 'updated-desc' } : {}),
-      })
-      return context.json({ contractVersion: 1, ...result, page, limit })
+      }, currentActor()?.id)
+      return context.json({ contractVersion: 1, ...result })
     } catch (error) { return handleError(context, error) }
   })
 

@@ -222,25 +222,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           }
         ],
         "responses": {
@@ -13760,28 +13748,20 @@
           "contractVersion": {
             "const": 1
           },
-          "items": {
+          "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RedirectRule"
             }
           },
-          "total": {
-            "type": "integer"
-          },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           }
         },
         "required": [
           "contractVersion",
-          "items",
-          "total",
-          "page",
-          "limit"
+          "results",
+          "pagination"
         ],
         "additionalProperties": false
       },

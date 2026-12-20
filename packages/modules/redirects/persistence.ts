@@ -12,7 +12,7 @@ export interface RedirectDatabaseOperations {
   findGraphTarget(scopeId: string, sourcePath: string): Promise<Pick<RedirectRecord, 'id' | 'destinationPath' | 'enabled'> | null>
   findById(id: string): Promise<RedirectRecord | null>
   resolve(scopeKey: string, sourcePath: string): Promise<{ readonly scopeFound: boolean; readonly redirect: Pick<RedirectRecord, 'destinationPath' | 'statusCode'> | null }>
-  list(input: RedirectListQuery): Promise<{ readonly items: readonly RedirectRecord[]; readonly total: number }>
+  list(input: Omit<RedirectListQuery, 'pagination'> & { readonly window: import('aonida/database/postgres/pagination').WindowRequest }): Promise<import('@aonida/sdk/contracts').Paginated<RedirectRecord, import('@aonida/sdk/contracts').PaginationInput>>
   create(input: RedirectRecordInput): Promise<RedirectRecord>
   update(id: string, input: RedirectRecordInput, expectedUpdatedAt?: string): Promise<RedirectRecord | null>
   delete(id: string): Promise<boolean>
@@ -61,6 +61,5 @@ export interface RedirectListQuery {
   readonly origin?: 'manual' | 'automatic'
   readonly enabled?: boolean
   readonly sort?: 'source-asc' | 'source-desc' | 'updated-asc' | 'updated-desc'
-  readonly page: number
-  readonly limit: number
+  readonly pagination?: import('@aonida/sdk/contracts').PaginationInput
 }

@@ -1218,14 +1218,14 @@ export class DashboardClient {
   }
 
   listRedirects(input: { page: number; limit: number; scopeKey?: string; query?: string; statusCode?: 301 | 302; origin?: 'manual' | 'automatic'; enabled?: boolean; sort?: string }, signal?: AbortSignal) {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     for (const key of ['scopeKey', 'query', 'statusCode', 'origin', 'enabled', 'sort'] as const) {
       const value = input[key]
       if (value !== undefined && value !== '') params.set(key, String(value))
     }
-    return this.#request(`/management/v1/redirects?${params}`, signal, (value): value is { contractVersion: 1; items: DashboardRedirectRule[]; total: number; page: number; limit: number } =>
-      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.items) && value.items.every(isDashboardRedirectRule) &&
-      Number.isInteger(value.total) && Number.isInteger(value.page) && Number.isInteger(value.limit))
+    return this.#request(`/management/v1/redirects?${params}`, signal, (value): value is { contractVersion: 1; results: DashboardRedirectRule[]; pagination: import('@aonida/sdk/contracts').PaginationResult<{ total: true }> } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.results) && value.results.every(isDashboardRedirectRule) &&
+      isPaginationResult(value.pagination) && isRecord(value.pagination) && value.pagination.mode === 'page' && !!value.pagination.total)
   }
 
   createRedirect(input: DashboardRedirectInput): Promise<{ contractVersion: 1; redirect: DashboardRedirectRule }> {
