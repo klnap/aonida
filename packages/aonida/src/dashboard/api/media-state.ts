@@ -50,13 +50,13 @@ export function mediaViewExpression(state: MediaViewState, collection: string | 
 }
 
 export function mediaCatalogOptions(client: DashboardClient, state: MediaViewState, models: readonly string[], allowedKinds?: readonly MediaKind[]) {
-  const collection = state.collection && models.includes(state.collection) ? state.collection : undefined
+  const collection = state.collection
   const kind = state.kind && (!allowedKinds || allowedKinds.includes(state.kind)) ? state.kind : undefined
   const { from, to, minBytes, maxBytes } = state
   const invalidRange = invalidMediaFilterRange(state)
   const input = {
     ...(state.tags ? { tags:state.tags } : {}),
-    models: collection ? [collection] : models,
+    model: collection === undefined ? models : [collection],
     ...(state.filterExpression?.length ? { filterExpression: state.filterExpression } : {}),
     ...(kind ? { kinds: [kind] } : allowedKinds ? { kinds: allowedKinds } : {}),
     page: state.page ?? 1, limit: mediaPageSize,
@@ -69,7 +69,7 @@ export function mediaCatalogOptions(client: DashboardClient, state: MediaViewSta
     queryKey: [...mediaQueryKey, input] as const,
     queryFn: ({ signal }) => client.mediaCatalog(input, signal),
     staleTime: 20_000,
-    enabled: !invalidRange && models.length > 0,
+    enabled: !invalidRange && models.length > 0 && (collection === undefined || models.includes(collection)),
   }) }
 }
 export function normalizeMediaView(raw: Record<string, unknown>): MediaViewState {

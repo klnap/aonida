@@ -134,7 +134,7 @@ export function authorizeAccess(actor: TrustedActor, rule: OperationAccess | und
   if (rule.allLocales && access.locales !== '*') return deny('This operation spans locales and needs a credential with all locales.')
   if (rule.model && (!context.model || !allowsModel(context.model))) return deny('The credential does not include this model.')
   if (rule.mediaModels && access.models !== '*') {
-    if (!context.models?.length || !context.models.every(allowsModel)) return deny('Name the permitted collections in the models filter.')
+    if (!context.models?.length || !context.models.every(allowsModel)) return deny('Name the permitted collections in the model filter.')
   }
   if (rule.locale && access.locales !== '*' && (!context.locale || !allowsLocale(context.locale))) return deny('Name a locale the credential includes.')
   if (rule.locales && access.locales !== '*' && !(context.locales?.length === 2 && context.locales.every(allowsLocale))) return deny('Both locales must be included in the credential.')

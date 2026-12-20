@@ -35,7 +35,7 @@ export interface MediaCatalogQuery {
   /** Trusted server context; never parsed from URL or request body. */
   readonly context?: import('../content/types.js').OperationContext
   readonly filterExpression?: FilterExpression
-  readonly models?: readonly string[]
+  readonly model?: string | readonly string[]
   readonly kinds?: readonly MediaKind[]
   readonly search?: string
   readonly sort?: MediaSort

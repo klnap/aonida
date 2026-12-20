@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Search model selector
+
+- [Application search](aonida/search.md) and Media catalog queries accept one `model` name or a nonempty readonly list. Omitting it preserves the caller's authorized defaults. Duplicate names collapse. Empty, unknown and obsolete plural selectors fail closed. Model registration and credential scopes retain `models`.
+- Dashboard and Management use comma-separated IDs in a single `model` parameter. Media CLI and MCP follow the updated contract. Public Content and SDK searches retain one model per named query. Ranking, projection and migrations are unchanged.
+- Verified 28 PostgreSQL cases across App documents, Dashboard discovery, Media and Native Tags. Chromium covered scoped results and tag isolation through the Dashboard client and exercised the palette. Type and transport tests cover literal inference, readonly tuples, HTTP, SDK, CLI and MCP.
+
 ## Stage 15.6.4.B–F · PostgreSQL search
 
 [Search guide](aonida/search.md) · [Migration ownership](aonida/migrations.md)

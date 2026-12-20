@@ -155,7 +155,7 @@ export interface SearchGrant {
 }
 export interface ApplicationSearchInput<Name extends string = string> {
   readonly query: string
-  readonly models?: readonly Name[]
+  readonly model?: Name | readonly Name[]
   readonly stage?: 'draft' | 'published'
   readonly locale?: string
   readonly limit?: number

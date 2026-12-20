@@ -164,7 +164,12 @@ test(
     library(async ({ media, options, upload, storage }) => {
       const z = await upload('zebra.png', 'Zebra')
       const a = await upload('ant.png', 'Ant')
-      const list = (input) => media.list({ models: ['asset'], ...input }, options)
+      const list = (input) => media.list({ model: ['asset'], ...input }, options)
+      const single = await media.list({ model: 'asset', search: 'ant' }, options)
+      expect(await list({ search: 'ant' })).toEqual(single)
+      expect(await list({ model: ['asset', 'asset'], search: 'ant' })).toEqual(single)
+      for (const invalid of [{ model: [] }, { model: 'missing' }, { models: ['asset'] }])
+        await expect(media.list(invalid, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       expect(await list({ sort: 'filename', limit: 1, page: 2 })).toMatchObject({
         total: 2,
         docs: [{ ...z, filename: 'zebra.png' }],
@@ -255,7 +260,7 @@ test(
       await sql`UPDATE aonida_media.media SET created_at=now()-interval '2 hours' WHERE state='staged'`
       expect((await media.reconcile({}, options)).cleaned).toHaveLength(1)
       expect(await storage.adapter.stat(original.key)).toBeNull()
-      expect((await media.list({ models: ['asset'] }, options)).total).toBe(0)
+      expect((await media.list({ model: ['asset'] }, options)).total).toBe(0)
       storage.calls.clear()
       const intact = await upload('available.png', 'Available')
       const missing = await upload('gone.png', 'Missing')
@@ -274,7 +279,7 @@ test(
       expect(await media.stat(intact, options)).toMatchObject({ size: bytes.length })
       const retry = await media.reconcile({}, options)
       expect(retry.issues.map((issue) => issue.id)).not.toContain(intact.id)
-      expect((await media.list({ models: ['asset'] }, options)).total).toBe(2)
+      expect((await media.list({ model: ['asset'] }, options)).total).toBe(2)
     }),
   60000,
 )
@@ -367,6 +372,7 @@ test(
       const client = new DashboardClient(origin + '/api/admin', fetch)
       const { id, model } = await upload('press.png', 'Press')
       const base = origin + '/api/admin/management/v1/media'
+      expect((await fetch(base + '?models=asset')).status).toBe(400)
       const resource = base + '/' + model + '/' + id
       expect(await client.getAssetMetadata(model, id)).toMatchObject({
         filename: 'press.png',
@@ -377,7 +383,7 @@ test(
         (await client.listAssets(model, { page: 1, search: 'Press', kind: 'image' })).docs,
       ).toMatchObject([{ document: { id } }])
       const query = {
-        models: [model],
+        model: [model],
         kinds: ['image'],
         minBytes: bytes.length,
         maxBytes: bytes.length,
@@ -391,7 +397,7 @@ test(
       for (const patch of [
         { kinds: ['bogus'] },
         { sort: 'unknown' },
-        { models: [''] },
+        { model: [''] },
         { page: -1 },
         { limit: 101 },
       ])
@@ -819,7 +825,7 @@ test(
       })
       const recovered = await media.reconcile({}, options)
       expect(recovered.issues).toEqual([{ storage: 'local', id: orphan, status: 'orphan' }])
-      expect((await media.list({ models: ['asset'] }, options)).docs).toMatchObject([
+      expect((await media.list({ model: ['asset'] }, options)).docs).toMatchObject([
         { ...asset, filename: 'restored.png' },
       ])
       expect(await media.stat(rendition, options)).toMatchObject({ filename: 'preview.png' })
@@ -999,10 +1005,10 @@ test('Management pages media and redacted references consistently with the authe
         [1, first],
         [2, second],
       ]) {
-        const catalog = await read(base + '?sort=filename&models=asset&limit=1&page=' + page)
+        const catalog = await read(base + '?sort=filename&model=asset&limit=1&page=' + page)
         expect(catalog).toMatchObject({ contractVersion: 1, result: { total: 2, docs: [asset] } })
         expect(catalog.result).toEqual(
-          await client.mediaCatalog({ models: ['asset'], sort: 'filename', limit: 1, page }),
+          await client.mediaCatalog({ model: ['asset'], sort: 'filename', limit: 1, page }),
         )
         const result = await read(usage + '?limit=1&page=' + page)
         expect(result).toMatchObject({

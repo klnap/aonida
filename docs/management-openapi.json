@@ -7673,13 +7673,13 @@
             "description": "JSON organizational TagFilter."
           },
           {
-            "name": "models",
+            "name": "model",
             "in": "query",
             "required": false,
             "schema": {
               "type": "string"
             },
-            "description": "Comma-separated upload model IDs."
+            "description": "One upload model ID or up to 100 comma-separated IDs."
           },
           {
             "name": "kinds",

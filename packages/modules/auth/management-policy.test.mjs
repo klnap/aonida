@@ -133,7 +133,7 @@ const matrix = [
     '/editorial-calendar?model=post',
     ['documents:read', 'publication:schedule-manage', 'model.post:read'],
   ],
-  ['GET', '/media?models=photo', media],
+  ['GET', '/media?model=photo', media],
   ['GET', '/media/photo/a/metadata', media],
   ['GET', '/media/photo/a/file', media],
   [
@@ -166,6 +166,7 @@ test.each(matrix)(
 
 test('localized scope, model kind, catalog and field selection cannot expand grants', async () => {
   const grants = [...new Set(matrix.flatMap((row) => row[2]))]
+  expect(await role('GET', '/media?model=photo,photo', grants)).toBe(true)
   for (const path of [
     '/models/home/singleton',
     '/models/home/singleton?locale=fr',
@@ -174,8 +175,8 @@ test('localized scope, model kind, catalog and field selection cannot expand gra
     '/models/home/documents?locale=pl',
     '/models/post/documents/a/impact?operation=purge',
     '/media',
-    '/media?models=photo,photo',
-    '/media?models=photo,post',
+    '/media?models=photo',
+    '/media?model=photo,post',
 
     '/trash',
     '/unknown',
@@ -275,8 +276,8 @@ test('secret keys must select readable collections and cannot traverse denied fi
     ['/trash?model=home', false],
     ['/trash?model=post', true],
     ['/media', false],
-    ['/media?models=photo', true],
-    ['/media?models=photo,post', false],
+    ['/media?model=photo', true],
+    ['/media?model=photo,post', false],
     ['/models/post/documents?fields=title&sort=-title', true],
     ['/models/post/documents?fields=secret', false],
     ['/models/post/documents?where=bad', false],
@@ -292,7 +293,7 @@ test('secret keys must select readable collections and cannot traverse denied fi
   ]) {
     expect(await allowed(actor, path), path).toBe(ok)
   }
-  expect(await allowed(credential('photo', false), '/media?models=photo')).toBe(false)
+  expect(await allowed(credential('photo', false), '/media?model=photo')).toBe(false)
   expect(await allowed(credential('post', false), '/trash?model=post')).toBe(false)
 })
 

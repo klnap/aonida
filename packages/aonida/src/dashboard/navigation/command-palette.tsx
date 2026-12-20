@@ -112,8 +112,8 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
     ...staticGroups.filter(group => group.rows.length).map(({ id, label, icon }) => ({ id, label, icon })),
   ]
   const selectedArea = areas.find(option => option.id === area) ?? areas[0]!
-  const scope = selectedArea.id
-  const contentSearch = props.open && props.searchEnabled && [...term].length >= 2 && /[\p{L}\p{N}]/u.test(term) &&
+  const scope = area
+  const contentSearch = selectedArea.id === area && props.open && props.searchEnabled && [...term].length >= 2 && /[\p{L}\p{N}]/u.test(term) &&
     (scope === 'all' || scope === 'media' || scope.startsWith('model:'))
   const activeTerm = contentSearch && term === debounced ? debounced : ''
 
@@ -123,9 +123,10 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
     return () => clearTimeout(timeout)
   }, [term, props.open])
 
+  const target = scope.startsWith('model:') ? { model: scope.slice(6) } : { scope: scope === 'media' ? 'media' as const : 'all' as const }
   const search = useQuery({
-    queryKey: ['dashboard', 'global-search', props.searchScope, stage, locale, allLocales, scope, activeTerm],
-    queryFn: ({ signal }) => client.searchDashboard({ q: activeTerm, stage, allLocales, scope, ...(locale ? { locale } : {}) }, signal),
+    queryKey: ['dashboard', 'global-search', props.searchScope, stage, locale, allLocales, target, activeTerm],
+    queryFn: ({ signal }) => client.searchDashboard({ q: activeTerm, stage, allLocales, ...target, ...(locale ? { locale } : {}) }, signal),
     enabled: Boolean(activeTerm),
     retry: false,
     refetchOnWindowFocus: false,

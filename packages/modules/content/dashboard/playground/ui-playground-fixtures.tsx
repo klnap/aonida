@@ -150,7 +150,8 @@ class FixtureDashboardClient extends DashboardClient {
     return { document, translations: [] }
   }
 
-  override async mediaCatalog({ models, kinds, search = '', sort, page = 1, limit = 24, from, to, minBytes, maxBytes, filterExpression }: MediaCatalogQuery): Promise<MediaCatalogPage> {
+  override async mediaCatalog({ model, kinds, search = '', sort, page = 1, limit = 24, from, to, minBytes, maxBytes, filterExpression }: MediaCatalogQuery): Promise<MediaCatalogPage> {
+    const models = typeof model === 'string' ? [model] : model
     const groups = filterGroups(filterExpression ?? [])
     const matchesExpression = (asset: MediaCatalogEntry) => !groups.length || groups.some(group => group.every(condition => {
       const comparison = mediaFilterComparison(condition)
@@ -166,7 +167,7 @@ class FixtureDashboardClient extends DashboardClient {
         (comparison.lt === undefined || value < (comparison.lt as string | number)) &&
         (comparison.lte === undefined || value <= (comparison.lte as string | number))
     }))
-    const docs = this.assets.filter(asset => matchesExpression(asset) && (!models?.length || models.includes(asset.model)) &&
+    const docs = this.assets.filter(asset => matchesExpression(asset) && (!models || models.includes(asset.model)) &&
       (!kinds?.length || (asset.kind !== null && kinds.includes(asset.kind))) &&
       asset.filename.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) &&
       (!from || asset.createdAt >= from) && (!to || asset.createdAt <= to) &&

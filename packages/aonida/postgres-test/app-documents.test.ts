@@ -160,7 +160,15 @@ test('App document calls share a verified session and roll back with their opera
       const reader = await host.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: session } }))
       if (reader.status !== 'ok') throw new Error(reader.status)
       const access = { actor: reader.actor }
-      const hits = await host.app.api.search({ query: 'blue', models: [model] }, access)
+      const hits = await host.app.api.search({ query: 'blue', model }, access)
+      for (const selected of [[model], [model, model], [model, 'notice']] as const)
+        expect(await host.app.api.search({ query: 'blue', model: selected }, access)).toEqual(hits)
+      expect((await host.app.api.search({ query: 'blue', model: 'notice' }, access)).results).toEqual([])
+      expect((await host.app.api.search({ query: 'blue', model: 'notice' }, options)).results).toEqual([])
+      expect((await host.app.api.search({ query: 'blue', model: ['notice', model] }, options)).results).toEqual(hits.results)
+      for (const invalid of [{ model: [] }, { model: '' }, { model: null }, { model: [model, 1] }, { model: [model, 'unknown'] },
+        { model: Array(513).fill(model) }, { models: [model] }, { model, models: [model] }])
+        await expect(host.app.api.search({ query: 'blue', ...invalid } as never, options)).rejects.toMatchObject({ code: 'QUERY_VALIDATION_ERROR' })
       expect(hits.results).toEqual([{ model, id: created.id, title: 'Blue', kind: 'document' }])
       expect((await host.app.api.search({ query: 'example.pdf' }, access)).results).toEqual([])
       await expect(host.app.api.execute(checkCatalog, {}, access)).resolves.toBe(true)
@@ -171,13 +179,16 @@ test('App document calls share a verified session and roll back with their opera
       })
       await expect(host.app.api.execute(collision, {}, access)).rejects.toMatchObject({ code: 'OPERATION_NOT_FOUND' })
       await expect(host.app.media.delete(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
-      await expect(host.app.media.list({ models: ['asset'] }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.media.list({ model: ['asset'] }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.media.reconcile({}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.media.upload({ file }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       expect((await host.app.api.find({ model }, access)).docs[0]?.title).toBe('Blue')
       expect((await host.app.api.find({ model, select: { title: true } }, access)).docs).toEqual([data])
       await expect(host.app.api.create({ model, data }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       const notice = await host.app.api.create({ model: 'notice', data: { title: 'First' } }, options)
+      const restricted = { query: 'First', model: [model, 'notice'] } as const
+      expect((await host.app.api.search(restricted, options)).results).toMatchObject([{ model: 'notice', id: notice.id }])
+      expect(await host.app.api.search(restricted, access)).toEqual({ results: [], truncated: false })
       const target = { model: 'notice', id: notice.id }
       const history = Operation({
         name: 'catalog.history', access: { permission: 'documents:read' }, input: z.object({}),

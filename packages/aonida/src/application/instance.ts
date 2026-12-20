@@ -1,4 +1,5 @@
 import type { AnyWorkflow, Workflows } from '../../../modules/workflows/contracts.js'
+import { searchModels } from '../models/identity.js'
 import { selectDocuments, type DocumentMethods } from './document-api.js'
 import { isDeepStrictEqual } from 'node:util'
 import { isOperationError, OperationError, ValidationError, validationIssuesFrom } from '../errors.js'
@@ -471,7 +472,12 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
           return services.media.upload({ model: target.id, data, context, filename: file.name, contentType: file.type, body: file.stream() })
         })
       },
-      list: (input = {}, options) => mediaCall(options, 'listMedia', input.models ?? [], context => services.media.list({ ...input, context })),
+      list: async (input = {}, options) => {
+        const models = searchModels(input, 100)
+        if (models === null) throw new OperationError('INVALID_OPERATION', 'Invalid media collections.', { errorReason: 'mediaCollectionUnavailable' })
+        const query = { ...input, ...(models ? { model: models } : {}) }
+        return mediaCall(options, 'listMedia', models ?? [], context => services.media.list({ ...query, context }))
+      },
       listVisual: (input, options) => mediaCall(options, 'listMedia', [input.model], context => services.media.listVisual({ ...input, context })),
       get: (input, options) => mediaCall(options, 'downloadMediaFile', [input.model], context => services.media.get({ ...input, context })),
       stat: (input, options) => mediaCall(options, 'getMediaMetadata', [input.model], context => services.media.stat({ ...input, context })),

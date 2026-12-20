@@ -14,7 +14,7 @@ import { inspectStoredAudioVideo } from './inspect.js'
 import { allowsPublicMedia, resolvePublicMediaUrl } from '../content/public/media-delivery.js'
 import { enqueuePublicMediaChange } from '../content/public/outbox.js'
 import { OperationError } from "aonida/errors"
-import { createDocumentId, isDocumentId } from 'aonida/models/identity'
+import { createDocumentId, isDocumentId, searchModels } from 'aonida/models/identity'
 import type { CompiledSchema } from "aonida/models/schema"
 import type { JsonValue } from 'aonida/models'
 import type { ContentAPIOptions } from '../content/public/types.js'
@@ -316,7 +316,9 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     cancelUploadTransfer,
     async list(input = {}) {
       validateTagFilter(input.tags, input.context)
-      const requestedModels = input.models ?? schema.models.filter(model => model.upload).map(model => model.id)
+      const selected = searchModels(input, 100)
+      if (selected === null) throw new OperationError('INVALID_OPERATION', 'Invalid media collections.', { errorReason: 'mediaCollectionUnavailable' })
+      const requestedModels = selected ?? schema.models.filter(model => model.upload).map(model => model.id)
       for (const id of requestedModels) modelFor(id)
       const recordWhereByModel: { model: string; where?: import("../../aonida/src/database/types.js").DatabasePredicate }[] = []
       const modelsToQuery = requestedModels.filter(id => {
@@ -348,7 +350,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       if (!modelsToQuery.length) return { docs: [], total: 0, page, limit }
       return queryMedia().listCatalog({
         ...input, ...(filterExpression?.length ? { filterExpression } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), page, limit,
-        models: [...new Set(modelsToQuery)], recordWhereByModel,
+        models: modelsToQuery, recordWhereByModel,
         searchFields: new Map(modelsToQuery.map(id => [id, metadataFields(id, input.context)])),
       })
     },

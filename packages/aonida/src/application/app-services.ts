@@ -27,6 +27,7 @@ import type { ContentReleaseAPI } from "../../../modules/content/publication/con
 import type { AccessManagementAPI } from "../../../modules/auth/access-management.js"
 import { createMediaAPI } from "../../../modules/media/api.js"
 import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
+import { searchModels } from '../models/identity.js'
 import type { ApplicationSearchInput } from '../../../modules/content/search.js'
 import { administrativeFields, createContentSearch } from "../../../modules/content/search.js"
 import type { ContentSearchInput, ContentSearchResult } from "../../../modules/content/search.js"
@@ -350,12 +351,12 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     if (!actor || current.transaction) throw new OperationError('RECORD_ACCESS_DENIED', 'Search requires an authenticated actor outside a document transaction.')
     if (actor.type === 'user' && !actor.superAdmin && !actor.permissions.includes('documents:read'))
       throw new OperationError('RECORD_ACCESS_DENIED', 'Document search requires read access.')
-    if (input.models !== undefined && (!Array.isArray(input.models) || !input.models.length || input.models.length > 512 ||
-      input.models.some(name => typeof name !== 'string' || !schema.models.some(model => model.id === name))))
+    const models = searchModels(input, 512)
+    if (models === null || models?.some(name => !schema.models.some(model => model.id === name)))
       throw new OperationError('QUERY_VALIDATION_ERROR', 'Select registered models for search.')
     const stage = input.stage ?? 'draft'
     const grants = schema.models.flatMap(model => {
-      if (!model.adminSearch || (input.models && !input.models.includes(model.id))) return []
+      if (!model.adminSearch || (models && !models.includes(model.id))) return []
       const privileged = actor.type === 'user' && actor.superAdmin
       // Per-document predicates require the native candidate relation supplied by find.
       if (!privileged && (model.access?.read !== undefined || model.upload || model.singleton)) return []

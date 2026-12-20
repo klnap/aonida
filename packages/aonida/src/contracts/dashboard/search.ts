@@ -2,7 +2,8 @@ export interface DashboardSearchInput {
   readonly q: string
   readonly locale?: string
   readonly allLocales?: boolean
-  readonly scope?: string
+  readonly scope?: 'all' | 'media'
+  readonly model?: string | readonly string[]
   readonly stage: 'draft' | 'published'
 }
 

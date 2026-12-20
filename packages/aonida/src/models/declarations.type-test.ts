@@ -132,11 +132,23 @@ async function documents() {
   await app.api.find({ model: 'product', sort: ['status'] })
   // @ts-expect-error exact decimals have string operands
   await app.api.find({ model: 'product', where: { 'details.weight': { eq: 2.4 } } })
-  const matches = await app.api.search({ models: ['product'], query: 'blue' })
+  const single = await app.api.search({ model: 'product', query: 'blue' })
+  const singleModel: 'product' | undefined = single.results[0]?.model
+  const selected = ['article', 'product'] as const
+  const multiple = await app.api.search({ model: selected, query: 'blue' })
+  const selectedModel: 'article' | 'product' | undefined = multiple.results[0]?.model
+  const all = await app.api.search({ query: 'blue' })
+  const allModel: 'article' | 'product' | undefined = all.results[0]?.model
+  void [singleModel, selectedModel, allModel]
+  const matches = await app.api.search({ model: ['product'], query: 'blue' })
   const hitModel: 'product' | undefined = matches.results[0]?.model
   void hitModel
   // @ts-expect-error global search can only select registered models
-  await app.api.search({ models: ['unregistered'], query: 'blue' })
+  await app.api.search({ model: ['unregistered'], query: 'blue' })
+  // @ts-expect-error a single identifier must also be registered
+  await app.api.search({ model: 'unregistered', query: 'blue' })
+  // @ts-expect-error the plural selector is not a search option
+  await app.api.search({ models: ['product'], query: 'blue' })
   // @ts-expect-error callers cannot elevate their search scope
   await app.api.search({ query: 'blue', scope: 'admin' })
   // @ts-expect-error internal ranking scores are not an application contract

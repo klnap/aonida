@@ -145,3 +145,7 @@ test('date and exact numeric filters validate every member without truncation or
       expect(() => plan({ where: where([valid, value]) })).toThrow(expect.objectContaining(invalid))
   }
 })
+
+test('public search rejects plural selectors even alongside a valid target', () => {
+  expect(() => plan({ search: 'design', models: ['topics'] })).toThrow('Unknown query option')
+})

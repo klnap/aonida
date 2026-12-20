@@ -46,12 +46,18 @@ const options = { actor }
 const page = await app.api.find({
   model: 'article', search: 'architecture', locale: 'en', page: 1, limit: 20,
 }, options)
+const all = await app.api.search({ query: 'architecture' }, options)
+const articlesOnly = await app.api.search({ model: 'article', query: 'architecture' }, options)
 const hits = await app.api.search({
-  models: ['article', 'author'], query: 'architecture', locale: 'en', limit: 10,
+  model: ['article', 'author'], query: 'architecture', locale: 'en', limit: 10,
 }, options)
 ```
 
-Use the registered names in your application. Omit models to consider all eligible models. Managed lists combine search with where, tags, selection, stage and page options. Explicit sort wins. The Management API collection GET accepts `search`. Global application search defaults to draft, returns `results` and `truncated`, and accepts limits from 1 to 50. Hits carry kind, model, id, an authorized title or identity fallback, and an optional locale. Use it outside document transactions. The server derives access from the current actor. No client flag grants administrator access.
+Use `model` for one registered name or a nonempty readonly array of up to 512 names. A single name and a one-element array are equivalent. Repeated names count once in results. Omit `model` to search all eligible authorized models. An explicit selection only narrows access. Selecting only inaccessible models yields no hits. Empty arrays, unknown identifiers and the old `models` search option are rejected. Keep `Config({ models: [...] })` for registration.
+
+Dashboard search and the Media catalog use the same selector. HTTP clients send one query parameter, for example `model=article,author`. For Management Media, pass up to 100 upload models with `?model=asset,photo` or `bun run aonida management media list --model asset,photo`. Restricted Media callers must still name permitted upload collections.
+
+Managed lists combine search with where, tags, selection, stage and page options. Explicit sort wins. The Management API collection GET accepts `search`. Global application search defaults to draft, returns `results` and `truncated`, and accepts limits from 1 to 50. Hits carry kind, model, id, an authorized title or identity fallback, and an optional locale. Use it outside document transactions. The server derives access from the current actor. No client flag grants administrator access.
 
 Use the [generated SDK](interfaces.md) with a public client. The Content API accepts `search` on collection queries and uses the existing composite envelope for multiple models. Each named result has independent ordering and pagination.
 

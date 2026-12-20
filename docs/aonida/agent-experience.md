@@ -23,7 +23,7 @@ Local MCP uses the running Management API. Configure a stdio client with the pro
 
 Resolve relationship targets with a small, authorized document list. Use full IDs and preserve the declared cardinality. Read back the saved references. If the target is missing or inaccessible, stop and confirm it with the operator.
 
-For Media, use `aonida_list_media` with an explicit `models` array of authorized upload models. A field-restricted Secret Key needs read access to every asset field for the list. Use `aonida_get_media` for file metadata. Binary upload and download use `bun run aonida management media` commands.
+For Media, use `aonida_list_media` with `model` set to an authorized upload model ID or a nonempty array of such IDs. A field-restricted Secret Key needs read access to every asset field for the list. Use `aonida_get_media` for file metadata. Binary upload and download use `bun run aonida management media` commands.
 
 To edit asset fields, first read the asset with `aonida_get_document` under an authorized document grant. Pass `document.updatedAt` as `expectedUpdatedAt` to `aonida_update_media_metadata` with the model, ID and approved data. File creation time cannot substitute for this value. On conflict, re-read and review the change.
 
