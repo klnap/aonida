@@ -1021,10 +1021,11 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
           {rail && <div className="hidden h-full shrink-0 md:flex group-data-[collapsible=icon]:hidden">{rail}</div>}
           <ScrollArea className="flex-1" viewportProps={{ render: <nav aria-label={t('navigation.primary')} /> }}
             contentClassName="flex min-w-0 flex-col gap-1.5 p-3 group-data-[collapsible=icon]:px-2">
-            <InjectionZone name="navigation.before" />
-            {orderedNavigation}
-            <TagNavigation />
-            {rows.length > customizableRows.length && <NavigationTree rows={rows.slice(customizableRows.length)} expanded={expanded} onToggle={onToggle} />}
+            <TagNavigation expanded={expanded} onToggle={onToggle}>
+              <InjectionZone name="navigation.before" />
+              {orderedNavigation}
+              {rows.length > customizableRows.length && <NavigationTree rows={rows.slice(customizableRows.length)} expanded={expanded} onToggle={onToggle} />}
+            </TagNavigation>
           </ScrollArea>
         </div>
       </SidebarContent>

@@ -95,7 +95,10 @@ or lifecycle switches are needed. Use these tags for internal organization.
 Keep business categories, public taxonomies and author-supplied tag fields in
 your schema. Cache invalidation tags are separate dependency keys.
 
-Expand **Tags** in the Dashboard to search, create, edit or move tags. Select a
+Switch the Dashboard sidebar between **Browse** and **Tags** without leaving
+the editor. Navigation preferences remember the tab and expanded branches
+for this workspace and account. Use the chevron to expand a branch or search
+by path. Parents and children are independently selectable. Select a
 tag to open a filtered Collection or Media Library, or check a specific Singleton.
 Browsing includes descendants by default. Use **Resource tags** on an existing
 resource, the row menu or a selection to assign or remove tags. The optional
@@ -103,6 +106,18 @@ Tags column batches a page of assignments. The catalog loads on demand in
 pages of 500 and the browser builds its tree locally. There is no startup count
 fan-out or polling. Browsing uses the existing per-model lists. Clear tag
 filters before using hierarchy view or content transfer.
+
+The plus button creates a root tag. The row menu creates a child, edits the
+name or description, changes color, moves, merges or deletes a tag according
+to your grants. Creating requires `tags:create`. Changing color requires
+`tags:update`. Every TagIllustration starts independently in gray
+(`#64748b`). Choose a preset or enter a custom opaque color. **Apply** updates
+only the local create or edit form until you submit it. In **Change color**,
+Apply saves a changed value directly. Cancel, Escape and outside dismissal
+discard the picker draft. The Dashboard normalizes shorthand to six digits.
+The API accepts six hexadecimal digits prefixed by # and stores lowercase.
+The Dashboard checks for intervening edits before a metadata update. This
+check and the write are separate requests, so simultaneous saves can race.
 
 ### Permissions
 

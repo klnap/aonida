@@ -1,5 +1,26 @@
 # Feature Completion Ledger
 
+## Stage 15.6.2.A · Tag navigation and shared ColorPicker
+
+The [Dashboard picker](aonida/dashboard-design.md#colorpicker) uses a lazy
+React Aria editor in the shared popover. [Native Tags](aonida/authorization-publication.md#native-organizational-tags)
+use the existing permissions, catalog, assignments and lowercase hex storage.
+The sidebar reuses navigation preferences and the Medusa TagIllustration.
+
+In local Chromium with two tags and disposable PostgreSQL 18, opening Tags
+required one catalog request. Opening the picker, dragging, editing channels,
+canceling and applying an unchanged color each required zero API requests.
+A changed color required three tag requests (snapshot read, one update,
+catalog refresh). These counts exclude static chunks and unrelated session
+traffic. The snapshot check cannot prevent concurrent changes between the
+read and write. No migration or public API change was needed.
+
+Light and dark Chromium checks included independent child colors, reload,
+restricted controls, conflicts, assignments, unsaved text, keyboard and
+focus behavior, touch activation and narrow picker placement. Full assistive
+technology and production qualification remain open, including historical F8.
+Deployment and public release remain blocked.
+
 ## Stage 15.6.2 · Native Tags
 
 [Commands, access and lifecycle](aonida/authorization-publication.md#native-organizational-tags)

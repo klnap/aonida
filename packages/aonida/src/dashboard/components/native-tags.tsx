@@ -1,4 +1,9 @@
-import { useMemo, useState } from 'react'
+import { TagIllustration, Plus, ChevronDownMini, ChevronRightMini, EllipsisHorizontal } from '../../icons.js'
+import { useSidebar } from './ui/sidebar.js'
+import { Tabs } from './ui/tabs.js'
+import { DropdownMenu } from './ui/dropdown-menu.js'
+import { ColorPicker } from './ui/color-picker.js'
+import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
@@ -48,11 +53,24 @@ function useCatalog(enabled: boolean) {
 }
 type Item = Tag & { path: string }
 
-function useChange() {
+class StaleTag extends Error {}
+
+function useChange(snapshot?: Tag) {
   const client = useDashboardClient()
   const cache = useQueryClient()
   return useMutation({
-    mutationFn: (command: TagCommand) => client.tags(command),
+    mutationFn: async (command: TagCommand) => {
+      // Updates replace all metadata. Recheck the snapshot before submitting the form.
+      if (command.action === 'update' && snapshot) {
+        const [current] = (await client.tags({action:'read',id:snapshot.id})).tags
+        if (!current || current.updatedAt !== snapshot.updatedAt || current.color !== snapshot.color ||
+          current.name !== snapshot.name || current.description !== snapshot.description) throw new StaleTag()
+      }
+      return client.tags(command)
+    },
+    onError: async (_,command) => {
+      if (command.action === 'update') await cache.invalidateQueries({queryKey:[...tagKey,'catalog']})
+    },
     onSuccess: async (result, command) => {
       if ('documentIds' in command) {
         const assignmentKey = [...tagKey,'assigned',command.model,command.locale,command.documentIds]
@@ -74,6 +92,7 @@ function useChange() {
 
 function Feedback({ change }: { change: ReturnType<typeof useChange> }) {
   const { t } = useTranslation('dashboard')
+  if (change.error instanceof StaleTag) return <p role="alert">{t('nativeTags.stale')}</p>
   const code = change.error instanceof DashboardRequestError ? change.error.code : undefined
   return change.isError ? <p role="alert" className="text-ui-fg-error">{code === 'UNIQUE_CONFLICT' ? t('nativeTags.conflict') :
     code === 'INVALID_OPERATION' ? t('nativeTags.invalid') : code === 'RECORD_ACCESS_DENIED' ? t('nativeTags.denied') : t('nativeTags.error')}</p>
@@ -81,7 +100,7 @@ function Feedback({ change }: { change: ReturnType<typeof useChange> }) {
 }
 
 function Swatch({ tag }: { tag: Tag }) {
-  return <span aria-hidden className="inline-block size-2.5 shrink-0 rounded-full" style={{ backgroundColor:tag.color }} />
+  return <span aria-hidden className="inline-block size-2.5 shrink-0 rounded-full border border-ui-border-strong" style={{ backgroundColor:tag.color }} />
 }
 
 function Choices({ tags, ids, set, assigned = [] }: { tags: Item[]; ids: readonly string[]; set(ids: string[]): void; assigned?: string[] }) {
@@ -167,6 +186,7 @@ function Assignments({ model, documentIds, locale }: Scope) {
   const catalog = useCatalog(true)
   const change = useChange()
   const access = useTagAccess()
+  const [creating, setCreating] = useState(false)
   const [ids,set] = useState<string[]>([])
   const scope = { model,documentIds,...(locale ? { locale } : {}) }
   const query = useQuery({ queryKey:[...tagKey,'assigned',model,locale,documentIds], queryFn:() => client.tags({ action:'assigned',...scope }) })
@@ -185,70 +205,131 @@ function Assignments({ model, documentIds, locale }: Scope) {
       {access.write('assign') && <Button disabled={!ids.length || change.isPending} onClick={() => run('assign')}>{t('nativeTags.assign')}</Button>}
       {access.write('remove') && <Button variant="secondary" disabled={!ids.length || change.isPending} onClick={() => run('remove')}>{t('nativeTags.remove')}</Button>}
     </div>
-    {access.write('create') && <details><summary className="cursor-pointer">{t('nativeTags.create')}</summary>
-      <Manage tag={undefined} tags={catalog.data} close={() => {}} /></details>}
+    {access.write('create') && <div>
+      <Button variant="secondary" aria-expanded={creating} onClick={() => setCreating(!creating)}>{t('nativeTags.create')}</Button>
+      {creating && <Manage tag={undefined} tags={catalog.data} close={() => setCreating(false)} />}
+    </div>}
     <Feedback change={change} />
   </div>
 }
 
-export function TagNavigation() {
+type NavigationProps = {
+  children: React.ReactNode
+  expanded: Readonly<Record<string,boolean>>
+  onToggle(id:string, open:boolean):void
+}
+
+export function TagNavigation({children,expanded,onToggle}: NavigationProps) {
   const { t } = useTranslation('dashboard')
   const access = useTagAccess()
-  const [expanded,expand] = useState(false)
+  const sidebar = useSidebar()
+  if (!access.read || (!sidebar.isMobile && sidebar.state === "collapsed")) return children
+  return <Tabs className="min-w-0 flex-col" value={expanded['tags:panel'] ? 'tags' : 'browse'} onValueChange={value => onToggle('tags:panel',value === 'tags')}>
+    <Tabs.List aria-label={t('navigation.primary')} className="h-8 w-full">
+      <Tabs.Trigger value="browse">{t('nativeTags.primary')}</Tabs.Trigger>
+      <Tabs.Trigger value="tags">{t('nativeTags.title')}</Tabs.Trigger>
+    </Tabs.List>
+    <Tabs.Content value="browse"><div className="grid gap-1.5">{children}</div></Tabs.Content>
+    <Tabs.Content value="tags"><TagTree expanded={expanded} onToggle={onToggle} /></Tabs.Content>
+  </Tabs>
+}
+
+function preview(color:string) {
+  // The illustration has two solid blue fills underneath its gradient layers.
+  return <TagIllustration aria-hidden className="size-5 shrink-0 [&_g>path:first-child]:fill-current [&>path]:stroke-ui-fg-base [&>path]:stroke-opacity-40" style={{color}} />
+}
+
+function TagTree({expanded,onToggle}: Omit<NavigationProps,'children'>) {
+  const { t } = useTranslation('dashboard')
+  const access = useTagAccess()
   const [selected,select] = useState<string>()
+  const returnTo = useRef<HTMLButtonElement | null>(null)
+  const [panel,show] = useState<{tag?:Item; mode:string}>()
   const [search,find] = useState('')
-  const catalog = useCatalog(access.read && expanded)
-  const children = useMemo(() => {
-    const groups = new Map<string | null, Item[]>()
+  const catalog = useCatalog(true)
+  const groups = useMemo(() => {
+    const children = new Map<string | null, Item[]>()
     for (const tag of catalog.data ?? []) {
-      const group = groups.get(tag.parentId) ?? []
+      const group = children.get(tag.parentId) ?? []
       group.push(tag)
-      groups.set(tag.parentId,group)
+      children.set(tag.parentId,group)
     }
-    return groups
+    return children
   },[catalog.data])
-  if (!access.read) return null
-  const button = (tag: Item) => <Button variant="ghost" size="sm" className="min-w-0 max-w-full" aria-pressed={selected === tag.id}
-    onClick={() => select(tag.id)}><Swatch tag={tag}/><span className="truncate" title={tag.path}>{search ? tag.path : tag.name}</span></Button>
-  function branch(id: string | null): React.ReactNode {
-    return children.get(id)?.map(tag => children.has(tag.id)
-      ? <details key={tag.id}><summary className="cursor-pointer truncate">{button(tag)}</summary><div className="ps-3">{branch(tag.id)}</div></details>
-      : <div key={tag.id}>{button(tag)}</div>)
+  const actions = [
+    ['create','create',t('nativeTags.child')], ['update','update',t('nativeTags.rename')],
+    ['update','color',t('nativeTags.changeColor')], ['update','description',t('nativeTags.editDescription')],
+    ['move','move',t('nativeTags.move')], ['merge','target',t('nativeTags.into')], ['delete','delete',t('nativeTags.delete')],
+  ] as const
+  function row(tag:Item) {
+    const key = 'tags:branch:'+tag.id
+    const branch = !search && groups.has(tag.id)
+    const open = !!expanded[key]
+    const Chevron = open ? ChevronDownMini : ChevronRightMini
+    const menu = actions.filter(([permission,mode]) => access.write(permission) && !(mode === 'target' && groups.has(tag.id)))
+    return <li key={tag.id}>
+      <div className="flex items-center rounded-md hover:bg-ui-bg-base-hover data-[active=true]:bg-ui-bg-base-pressed" data-active={selected === tag.id}>
+        {branch ? <Button variant="ghost" size="sm" className="w-6 px-0" aria-label={t('nativeTags.toggle',{name:tag.name})}
+          aria-expanded={open} onClick={() => onToggle(key,!open)}><Chevron /></Button> : !search && <span className="w-6 shrink-0" />}
+        <Button variant="ghost" size="sm" className="min-w-0 flex-1 justify-start px-1 aria-pressed:font-semibold" aria-pressed={selected === tag.id}
+          onClick={event => {returnTo.current = event.currentTarget; select(tag.id); show({tag,mode:'browse'})}}>{preview(tag.color)}<span className="truncate" title={tag.path}>{search ? tag.path : tag.name}</span></Button>
+        {!!menu.length && <DropdownMenu>
+          <DropdownMenu.Trigger asChild><Button onFocus={event => { returnTo.current = event.currentTarget }} size="sm" variant="ghost" className="w-7 px-0" aria-label={t('nativeTags.actions',{name:tag.name})}><EllipsisHorizontal /></Button></DropdownMenu.Trigger>
+          <DropdownMenu.Content align="start">
+            {menu.map(([,mode,label]) => <DropdownMenu.Item key={mode} onSelect={() => show({tag,mode})}>{label}</DropdownMenu.Item>)}
+          </DropdownMenu.Content>
+        </DropdownMenu>}
+      </div>
+      {branch && open && <ul className="ps-3">{groups.get(tag.id)?.map(row)}</ul>}
+    </li>
   }
-  const tag = catalog.data?.find(item => item.id === selected)
-  return <section className="grid min-w-0 gap-1 group-data-[collapsible=icon]:hidden">
-    <Button variant="ghost" aria-expanded={expanded} onClick={() => expand(!expanded)}>{expanded ? '−' : '+'} {t('nativeTags.title')}</Button>
-    {expanded && <>
-      {access.write('create') && <Button variant="secondary" size="sm" onClick={() => select('new')}>{t('nativeTags.create')}</Button>}
-      <Input aria-label={t('nativeTags.search')} placeholder={t('nativeTags.search')} value={search} onChange={event => find(event.target.value)} />
-      {catalog.error ? <p role="alert">{t('nativeTags.failed')}</p> : !catalog.data ? <p role="status">{t('nativeTags.loading')}</p>
-        : !catalog.data.length ? <p>{t('nativeTags.empty')}</p> : search ? catalog.data.filter(tag => tag.path.toLowerCase().includes(search.toLowerCase())).map(tag => <div key={tag.id}>{button(tag)}</div>) : branch(null)}
-    </>}
-    <Dialog open={selected === 'new' || Boolean(tag)} onOpenChange={open => { if (!open) select(undefined) }}>
-      <DialogContent><DialogHeader><DialogTitle>{tag?.path ?? t('nativeTags.create')}</DialogTitle></DialogHeader>
-        <DialogBody>{catalog.data && (tag || selected === 'new') && <Manage key={selected} tag={tag} tags={catalog.data} close={() => select(undefined)} />}</DialogBody>
+  const visible = search ? catalog.data?.filter(tag => tag.path.toLowerCase().includes(search.toLowerCase())) : groups.get(null)
+  return <section className="grid min-w-0 grid-cols-1 gap-1 overflow-x-auto">
+    <Input aria-label={t('nativeTags.search')} placeholder={t('nativeTags.search')} value={search} onChange={event => find(event.target.value)} />
+    <div className="flex items-center justify-between text-xs font-medium text-ui-fg-subtle">{t('nativeTags.title')}
+      {access.write('create') && <Button variant="ghost" size="sm" aria-label={t('nativeTags.create')} onClick={event => {returnTo.current=event.currentTarget; show({mode:'create'})}}><Plus /></Button>}
+    </div>
+    {catalog.error ? <p role="alert">{t('nativeTags.failed')}</p> : !catalog.data ? <p role="status">{t('nativeTags.loading')}</p>
+      : !visible?.length ? <p>{t(search ? 'nativeTags.noResults':'nativeTags.empty')}</p> : <ul>{visible.map(row)}</ul>}
+    <Dialog open={!!panel} onOpenChange={open => { if (!open) show(undefined) }}>
+      <DialogContent finalFocus={() => returnTo.current}><DialogHeader><DialogTitle>{panel?.tag?.path ?? t('nativeTags.create')}</DialogTitle></DialogHeader>
+        <DialogBody>{catalog.data && panel && <Manage initial={panel.mode} tag={panel.tag} tags={catalog.data} close={() => show(undefined)} />}</DialogBody>
       </DialogContent>
     </Dialog>
   </section>
 }
 
-function Manage({ tag,tags,close }: { tag: Item | undefined; tags: Item[]; close(): void }) {
+function Manage({ tag,tags,close,initial }: { initial?:string; tag: Item | undefined; tags: Item[]; close(): void }) {
   const { t } = useTranslation('dashboard')
   const access = useTagAccess()
-  const change = useChange()
+  const change = useChange(tag)
   const data = useBootstrap().data
-  const [mode,setMode] = useState(tag ? 'browse' : 'create')
-  const [parent,move] = useState(tag?.parentId ?? '')
+  const [mode,setMode] = useState(initial ?? (tag ? 'browse' : 'create'))
+  const [parent,move] = useState(mode === 'create' ? tag?.id ?? '' : mode === 'target' ? '' : tag?.parentId ?? '')
+  const [color,setColor] = useState(mode === 'create' ? '#64748b' : tag?.color ?? '#64748b')
+  const editing = mode === 'description' || mode === 'update'
   const [sources,choose] = useState<string[]>([])
   const [descendants,include] = useState(true)
   const [deletion,decide] = useState<'branch'|'promote'>()
   const run = (command: TagCommand) => change.mutate(command,{ onSuccess:close })
-  const options = tags.filter(item => item.id !== tag?.id).map(item => <option key={item.id} value={item.id}>{item.path}</option>)
+  const options = tags.filter(item => mode === 'create' || item.id !== tag?.id).map(item => <option key={item.id} value={item.id}>{item.path}</option>)
   const filter = { ids:tag ? [tag.id] : [], includeDescendants:descendants }
   return <div className="grid gap-3">
-    {tag && <div className="flex flex-wrap gap-1">
+    {tag && mode === 'color' && <ColorPicker label={t('nativeTags.color')} defaultOpen renderPreview={preview} value={tag.color}
+      disabled={change.isPending || change.isError} onCancel={close} onCommit={value => {
+        if (value === tag.color) return close()
+        run({action:'update',id:tag.id,name:tag.name,description:tag.description,color:value})
+      }} />}
+    {mode === 'target' && tag && <>
+      <p>{t('nativeTags.mergeWarning')}</p>
+      <select className={control} aria-label={t('nativeTags.into')} value={parent} onChange={event => move(event.target.value)}>
+        <option value="">{t('nativeTags.into')}</option>{options}
+      </select>
+      <Button disabled={!parent || change.isPending} onClick={() => run({action:'merge',ids:[tag.id],targetId:parent})}>{t('nativeTags.into')}</Button>
+    </>}
+    {tag && mode === 'browse' && <div className="flex flex-wrap gap-1">
       {access.assignments && <Button variant="secondary" onClick={() => setMode('browse')}>{t('nativeTags.browse')}</Button>}
-      {access.write('create') && <Button variant="secondary" onClick={() => setMode('create')}>{t('nativeTags.child')}</Button>}
+      {access.write('create') && <Button variant="secondary" onClick={() => { move(tag.id); setColor('#64748b'); setMode('create') }}>{t('nativeTags.child')}</Button>}
       {access.write('update') && <Button variant="secondary" onClick={() => setMode('update')}>{t('nativeTags.edit')}</Button>}
       {access.write('move') && <Button variant="secondary" onClick={() => setMode('move')}>{t('nativeTags.move')}</Button>}
       {access.write('merge') && <Button variant="secondary" onClick={() => setMode('merge')}>{t('nativeTags.merge')}</Button>}
@@ -265,16 +346,18 @@ function Manage({ tag,tags,close }: { tag: Item | undefined; tags: Item[]; close
           : <Link key={model.id} className="text-ui-fg-interactive" to={dashboardRoutes.model} params={{ model:model.id }} search={{ tags:filter,stage:'draft' }} onClick={close}>{model.label}</Link>)}
       </>}
     </>}
-    {(mode === 'create' || mode === 'update') && <form key={mode} className="grid gap-3" onSubmit={event => {
+    {(mode === 'create' || editing) && <form key={mode} className="grid gap-3" onSubmit={event => {
       event.preventDefault()
       const fields = new FormData(event.currentTarget)
-      const metadata = { name:String(fields.get('name')), color:String(fields.get('color')), description:String(fields.get('description')) || null }
-      run(mode === 'update' && tag ? { action:'update',id:tag.id,...metadata } : { action:'create',parentId:tag?.id ?? null,...metadata })
+      const metadata = { name:String(fields.get('name')), color, description:String(fields.get('description')) || null }
+      run(editing && tag ? { action:'update',id:tag.id,...metadata } : { action:'create',parentId:parent || null,...metadata })
     }}>
-      <label>{t('nativeTags.name')}<Input required name="name" maxLength={100} defaultValue={mode === 'update' ? tag?.name : ''} /></label>
-      <label>{t('nativeTags.color')}<input className="ms-2" name="color" type="color" defaultValue={mode === 'update' ? tag?.color : '#4263eb'} /></label>
-      <label>{t('nativeTags.description')}<textarea className={control} name="description" maxLength={1000} defaultValue={mode === 'update' ? tag?.description ?? '' : ''} /></label>
-      <Button type="submit" disabled={change.isPending}>{mode === 'create' ? t('nativeTags.create') : t('common.actions.save')}</Button>
+      <label>{t('nativeTags.name')}<Input required name="name" maxLength={100} defaultValue={editing ? tag?.name : ''} /></label>
+      <label>{t('nativeTags.description')}<textarea autoFocus={mode === 'description'} className={control} name="description" maxLength={1000} defaultValue={editing ? tag?.description ?? '' : ''} /></label>
+      {!editing && <label>{t('nativeTags.parent')}<select className={control} value={parent} onChange={event => move(event.target.value)}><option value="">{t('nativeTags.root')}</option>{options}</select></label>}
+      <div className="flex items-center justify-between">{t('nativeTags.color')}<ColorPicker label={t('nativeTags.color')} value={color} onCommit={setColor} renderPreview={preview} /></div>
+      <Button type="button" variant="secondary" onClick={close}>{t('common.actions.cancel')}</Button>
+      <Button type="submit" disabled={change.isPending || change.error instanceof StaleTag}>{mode === 'create' ? t('nativeTags.create') : t('common.actions.save')}</Button>
     </form>}
     {mode === 'move' && tag && <>
       <label>{t('nativeTags.parent')}<select className={control} value={parent} onChange={event => move(event.target.value)}><option value="">{t('nativeTags.root')}</option>{options}</select></label>
