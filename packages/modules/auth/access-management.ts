@@ -103,18 +103,38 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     if (input.permissions.some(id => permissions.get(id)?.protected)) throw new OperationError('INVALID_OPERATION', 'Protected permissions cannot be assigned to an ordinary role.')
     return { name, description, permissions: [...input.permissions].sort() }
   }
+  // The registry belongs to this App and is immutable. Cache only the pure grant
+  // calculation. Membership, profile, account and grant evidence are always read live.
+  const definitions = permissions.all()
+  const administratorGrants = Object.freeze(definitions.map(entry => entry.id))
+  const assignable = new Set(definitions.filter(entry => !entry.protected).map(entry => entry.id))
   const validRole = (role: AccessRoleRecord): AccessRoleRecord => ({
     ...role,
-    permissions: role.permissions.filter(id => permissions.has(id) && !permissions.get(id)?.protected),
+    permissions: role.permissions.filter(id => assignable.has(id)),
   })
+  const snapshots = new Map<string, readonly string[]>()
+  function compileGrants(roles: readonly AccessRoleRecord[]) {
+    // Exact contents also distinguish restored or recreated roles at a reused version.
+    // No identity, team or session data is retained. Oversized projections bypass reuse.
+    const key = roles.length <= 64 && roles.every(role => role.permissions.length <= 256)
+      ? JSON.stringify(roles.map(role => [role.id, role.version, role.permissions])) : undefined
+    const reusable = key !== undefined && key.length <= 8192
+    const prior = reusable ? snapshots.get(key) : undefined
+    if (prior) return prior
+    const grants = Object.freeze([...new Set(roles.flatMap(role => role.permissions))].sort())
+    if (reusable) {
+      if (snapshots.size >= 128) snapshots.delete(snapshots.keys().next().value!)
+      snapshots.set(key, grants)
+    }
+    return grants
+  }
   const effectiveAccess = <T extends AccessUserState>(state: T): Omit<T, 'roles'> & { readonly roles: readonly AccessRoleRecord[]; readonly directRoles: readonly AccessRoleRecord[]; readonly permissions: readonly string[] } => {
     const directRoles = state.roles.map(validRole)
     const effectiveRoleAssignments = state.effectiveRoleAssignments.map(assignment => ({ ...assignment, role: validRole(assignment.role) }))
     const roles = [...new Map(effectiveRoleAssignments.map(assignment => [assignment.role.id, assignment.role])).values()]
     if (state.status !== 'active') return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: [] }
-    if (state.superAdmin) return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: permissions.all().map(entry => entry.id) }
-    const grants = new Set(effectiveRoleAssignments.flatMap(assignment => assignment.role.permissions))
-    return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: [...grants].sort() }
+    if (state.superAdmin) return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: administratorGrants }
+    return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: compileGrants(effectiveRoleAssignments.map(assignment => assignment.role)) }
   }
   const resolveUser = async (userId: string, reader = requireStore() as Pick<AccessControlDatabaseOperations, 'getUserAuthorization'>): Promise<EffectiveUserAccess | null> => {
     const state = await reader.getUserAuthorization(userId)

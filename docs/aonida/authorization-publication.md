@@ -6,6 +6,17 @@ Native IAM and the owning module authorize document and administrative operation
 
 Publishing is enabled per model with `lifecycle: { drafts: true, revisions: true }`. Writes use the existing lifecycle, version checks, and transaction behavior. Public Content API reads return the published representation by default and honor configured model and field grants. Draft access requires an explicitly authorized server-side grant.
 
+## Static permissions and revocation
+
+PostgreSQL supplies current account status, administrator status, direct roles, inherited roles and team membership in one statement for an ordinary access lookup. Checks that need write-time serialization keep their transaction and row locks. A request that already passed admission can finish a read using that identity. Individual session revocation checks both owner and session ID in one deletion.
+
+Each App compiles its permission registry once. It can reuse up to 128 immutable permission unions across identical sets of role IDs, versions and exact allowed permission lists. Large inputs bypass reuse. A change to membership or a role changes the inputs visible to subsequent reads. Even a restored role with a reused version must match the permission list. A cache entry cannot authenticate a session or authorize a resource on its own. This optimization needs no shared cache or expiry timer.
+
+### Use Cases
+
+- When an editor leaves a team, remove the membership and check direct roles and other teams for overlapping grants. A subsequent access lookup includes only remaining sources.
+- When a module restricts edits to a document owner, evaluate that condition for the current document on each operation. A shared role can grant editing capability while the ownership check denies a specific edit.
+
 ## Revision history
 
 Use `findRevisions` with the document ID and the selected locale. Omit the locale for a non-localized model. Use `findRevision` to read a revision by ID. A localized snapshot contains shared values and values for that locale in one object. Ordered relationships contain identifiers. Resolving those identifiers today does not recover the historical contents of the targets.
