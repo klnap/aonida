@@ -72,7 +72,7 @@ function indexed(exercise) {
       expect(total).toBe(6)
       expect(await advance()).toEqual({ ready: true, rows: 0 })
     }
-    await exercise({ api, sql, first, second, draft, editor, query, prepare, backfill, locale })
+    await exercise({ api, sql, url, schema, first, second, draft, editor, query, prepare, backfill, locale })
   })
 }
 test(
@@ -149,3 +149,20 @@ test(
     }),
   60000,
 )
+
+test('model rebuild resumes bounded batches and preserves a newer title', () =>
+  indexed(async ({ url, schema, prepare, backfill, query, api, second, locale }) => {
+    const { postgresSearchStatus } = await import('../src/database/postgres/search-provisioning.js')
+    expect(await postgresSearchStatus({ url, schema })).toMatchObject({ prepared: false })
+    await prepare()
+    await backfill()
+    await preparePostgresSearch({ url, schema }, { model })
+    await backfillPostgresSearch({ url, schema }, 1)
+    expect(await postgresSearchStatus({ url, schema })).toMatchObject({ ready: false, model })
+    const changed = await api.update({ model, locale, id: second.id, expectedVersion: second.version, data: { title: 'Kraków' } })
+    await api.publish({ model, locale, id: second.id, expectedVersion: changed.version, includeShared: true })
+    await preparePostgresSearch({ url, schema }, { model })
+    for (let i = 0; i < 10; i++) if ((await backfillPostgresSearch({ url, schema }, 2)).ready) break
+    expect((await query('krakow')).items).toEqual([{ id: second.id }])
+    expect((await query('Bakery')).items).toEqual([])
+  }), 30000)

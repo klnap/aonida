@@ -225,3 +225,18 @@ test('translation exclusions are boolean and explicit scalar opt-in cannot send 
   for (const value of [1, 'false', null]) fails(() => schema('text', value))
   fails(() => schema('number', true))
 })
+
+test('editorial discovery is independent of public search and never infers sensitive fields', () => {
+  const fields = ['title', 'notes', 'passwordHash', 'apiSecret', 'otpSecret', 'recoveryCodes'].map(text)
+  const model = { ...story, fields, search: false }
+  const [admin] = compile({}, model).models
+  expect(admin.search).toBeUndefined()
+  expect(admin.adminSearch.fields.map(field => field.path)).toEqual(['title', 'notes'])
+  const [restricted] = compile({}, { ...model, admin: { search: { exclude: ['notes'] } } }).models
+  expect(restricted.adminSearch.fields.map(field => field.path)).toEqual(['title'])
+  const [disabled] = compile({}, { ...story, admin: { search: false } }).models
+  expect(disabled.search.titleField).toBe('title')
+  expect(disabled.adminSearch).toBeUndefined()
+  for (const exclude of [['unknown'], ['title', 'title'], 'title', false])
+    fails(() => compile({}, { ...story, admin: { search: { exclude } } }), 'INVALID_MODEL')
+})

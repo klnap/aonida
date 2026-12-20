@@ -30,6 +30,8 @@ const commands = [
   'migration:rollback <owner> <name>  Reverse the latest reviewed owner migration.',
   'migration:recover <name>  Apply one reviewed out-of-order migration by exact immutable name.',
   'references:reindex <model>  Verify live targets and rebuild the dependency index atomically.',
+  'search:status       Report PostgreSQL search projection readiness.',
+  'search:reindex [--model id]  Prepare or resume bounded PostgreSQL search indexing.',
   'doctor              Check configured application and runtime readiness (--json supported).',
   'outbox:process      Process one delivery batch from the configured Outbox.',
   'outbox:worker       Run a persistent PostgreSQL-backed Outbox worker.',
@@ -44,13 +46,14 @@ const source = resolve(root, 'app.config.ts')
 const state = resolve(root, '.aonida')
 const built = resolve(state, 'build')
 const argv = process.argv.slice(2)
+if (argv[0] === 'search' && ['status', 'reindex'].includes(argv[1] ?? '')) argv.splice(0, 2, 'search:' + argv[1])
 const resultFile = process.env.AONIDA_CLI_RESULT
 delete process.env.AONIDA_CLI_RESULT
 let phase: 'configuration' | 'startup' | 'dashboard' = 'configuration'
 const watchWorker = argv[0] === '__dev-worker'
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
-const jsonCommands = new Set(['config:validate', 'app:info', 'references:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonCommands = new Set(['config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -94,7 +97,13 @@ async function run(): Promise<number> {
   const localPreview = command === 'dev' && argument === '--built'
   if ((command === 'migration:create' || command === 'types:generate') && argument?.startsWith('-')) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
   const acceptsArgument = command === 'auth:reset-password' || command === 'references:reindex' || command === 'migration:create' || command === 'migration:recover' || command === 'types:generate' || command === 'jobs:process' || localPreview
-  if (command === 'migration:rollback' ? (!argument || extra.length !== 1) : (extra.length || argument && !acceptsArgument)) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
+  const searchModel = command === 'search:reindex' && extra.length === 1 && argument === '--model' ? extra[0] : undefined
+  if ((command === 'search:status' && (argument || extra.length)) || (command === 'search:reindex' && ((argument !== undefined || extra.length) && !searchModel))) {
+    throw commandFailure('Use search:status or search:reindex [--model model-id].')
+  }
+  if (command === 'migration:rollback' ? (!argument || extra.length !== 1) :
+      command === 'search:reindex' ? false :
+        (extra.length || argument && !acceptsArgument)) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
   if (command === 'dev' && process.env.NODE_ENV === 'production') throw commandFailure('aonida dev requires a development environment.')
   if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
   if (watchWorker) await recordDevelopment({ phase })
@@ -202,6 +211,32 @@ async function run(): Promise<number> {
       present(result, 'Verified references')
       return 0
     } finally { await host.close() }
+  }
+  if (command === 'search:status' || command === 'search:reindex') {
+    const schema = compileAppSchema(config)
+    if (searchModel && !schema.models.some(model => model.id === searchModel)) {
+      throw commandFailure(`Model "${searchModel}" is not registered.`)
+    }
+    const options = migrationOptions(config, root)
+    const { postgresSearchStatus, preparePostgresSearch, backfillPostgresSearch } = await import('./database/postgres/search-provisioning.js')
+    if (command === 'search:status') {
+      present(await postgresSearchStatus({ url: options.url, schema }), 'Search status')
+      return 0
+    }
+    const current = await postgresSearchStatus({ url: options.url, schema })
+    if (!current.prepared || current.ready || current.model !== searchModel) {
+      await preparePostgresSearch({ url: options.url, schema }, { rebuild: true, ...(searchModel ? { model: searchModel } : {}) })
+    }
+    let rows = 0
+    for (;;) {
+      const progress = await backfillPostgresSearch({ url: options.url, schema }, 500)
+      rows += progress.rows
+      if (progress.ready) {
+        present({ ready: true, rows }, 'Search reindex')
+        return 0
+      }
+      if (!jsonOutput) p.log.info(`${progress.source} · ${rows} rows processed`)
+    }
   }
   if (command === 'doctor') {
     const schema = compileAppSchema(config)
