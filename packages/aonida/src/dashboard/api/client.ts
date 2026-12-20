@@ -1057,11 +1057,12 @@ export class DashboardClient {
     return this.#request(`/models/${encodeURIComponent(model)}/assets?${query}`, signal, isAssetPage)
   }
 
-  tags(command: import('aonida/contracts/dashboard').TagCommand): Promise<import('aonida/contracts/dashboard').TagResult> {
+  tags<const C extends import('aonida/contracts/dashboard').TagCommand>(command: C): Promise<import('aonida/contracts/dashboard').TagResponse<C>> {
+    const validTag = (tag: unknown) => isRecord(tag) && typeof tag.id === 'string' && typeof tag.name === 'string' && typeof tag.color === 'string'
     return this.#mutation('/management/v1/tags', 'POST', command,
-      (value): value is import('aonida/contracts/dashboard').TagResult => isRecord(value) && value.contractVersion === 1 &&
-        Array.isArray(value.tags) && value.tags.every(tag => isRecord(tag) && typeof tag.id === 'string' && typeof tag.name === 'string' && typeof tag.color === 'string') &&
-        isRecord(value.assignments) && typeof value.total === 'number' && typeof value.changed === 'number')
+      (value): value is import('aonida/contracts/dashboard').TagResponse<C> => isRecord(value) && value.contractVersion === 1 &&
+        (command.action === 'list' ? Array.isArray(value.results) && value.results.every(validTag) && isPaginationResult(value.pagination)
+          : Array.isArray(value.tags) && value.tags.every(validTag) && isRecord(value.assignments) && typeof value.total === 'number' && typeof value.changed === 'number'))
   }
 
   async mediaCatalog(input: MediaCatalogQuery, signal?: AbortSignal): Promise<MediaCatalogPage> {

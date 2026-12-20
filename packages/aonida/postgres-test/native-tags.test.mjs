@@ -107,7 +107,7 @@ test('competing moves, duplicates and promotions retain a valid hierarchy', asyn
     await request('tags','POST',{ action:'delete',id:c.id,mode:'promote' },409)
     expect((await client.tags({ action:'read',id:nested.id })).tags[0].parentId).toBe(c.id)
     await client.tags({ action:'delete',id:c.id,mode:'branch' })
-    expect((await client.tags({ action:'list' })).total).toBe(3)
+    expect((await client.tags({ action:'list', pagination: { total: true } })).pagination.total.items).toBe(3)
     const outer = await create('Same')
     const inner = await create('Same',outer.id)
     await client.tags({ action:'delete',id:outer.id,mode:'promote' })

@@ -2554,7 +2554,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const actor = currentActor()
       const term = params.get('q')?.trim()
       const tags = !selected && scope === 'all' && term && /[\p{L}\p{N}]/u.test(term) && actor?.type === 'user' && (actor.superAdmin || actor.permissions.includes('tags:read'))
-        ? (await runtime.tags({ action: 'list', search: term, limit: 5 }, actor, 'studio')).tags.map(({ id, name }) => ({ id, name })) : undefined
+        ? (await runtime.tags({ action: 'list', search: term, pagination: { limit: Math.min(5, runtime.config.pagination?.maxLimit ?? 5) } }, actor, 'studio')).results.map(({ id, name }) => ({ id, name })) : undefined
       return context.json({ ...result, ...(tags?.length ? { tags } : {}), results: result.results.map(hit => ({
         kind: hit.kind, model: hit.model, id: hit.id, title: hit.title, collection: models.get(hit.model)!.label,
         singleton: hit.kind === 'singleton', stage, ...(hit.locale ? { locale: hit.locale } : {}),

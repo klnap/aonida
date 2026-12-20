@@ -1,3 +1,5 @@
+import { normalizePagination } from './pagination.js'
+import type { TagResponse } from 'aonida/contracts/dashboard'
 import { safeOperation } from 'aonida/database/postgres/result'
 import { z } from 'zod'
 import type { TagCommand, TagResult } from 'aonida/contracts/dashboard'
@@ -24,7 +26,7 @@ const documentId = z.string().max(90).refine(isDocumentId)
 const scope = { model: z.string().min(1).max(128), locale: z.string().min(1).max(64).optional() }
 const resources = { ...scope, documentIds: z.array(documentId).min(1).max(100) }
 export const tagCommandSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('list'), search: text(100).optional(), page: z.number().int().min(1).max(100000).optional(), limit: z.number().int().min(1).max(500).optional() }),
+  z.strictObject({ action: z.literal('list'), search: text(100).optional(), pagination: z.unknown().optional() }),
   z.strictObject({ action: z.literal('read'), id }),
   z.strictObject({ action: z.literal('create'), ...metadata, parentId: id.nullable().optional() }),
   z.strictObject({ action: z.literal('update'), ...metadata, id }),
@@ -40,8 +42,9 @@ function denied(): never {
   throw new OperationError('RECORD_ACCESS_DENIED', 'Tag operation or resource unavailable.')
 }
 
-export function createTags(api: LocalAPI, models: readonly CompiledModel[], access: AccessManagementAPI) {
-  return async (input: TagCommand, identity: TrustedActor, source: 'studio' | 'local-api' = 'local-api'): Promise<TagResult> => {
+export function createTags(api: LocalAPI, models: readonly CompiledModel[], access: AccessManagementAPI,
+  options?: { pagination?: import('@aonida/sdk/contracts').PaginationConfig; cursorSecret?: string }) {
+  async function execute(input: TagCommand, identity: TrustedActor, source: 'studio' | 'local-api' = 'local-api') {
     const parsed = tagCommandSchema.safeParse(input)
     if (!parsed.success) throw new OperationError('INVALID_OPERATION', 'Invalid tag command, identifier or metadata.')
     const command = parsed.data as TagCommand
@@ -75,8 +78,14 @@ export function createTags(api: LocalAPI, models: readonly CompiledModel[], acce
         return result
       }
       requireGrant('tags:read')
+      if (command.action === 'list') {
+        const plan = normalizePagination(command.pagination, options?.pagination, 500)
+        if (plan.page > 100000) throw new OperationError('INVALID_PAGINATION', 'Tag page exceeds the allowed range.')
+        const window = { plan, secret: options?.cursorSecret, binding: { operation: 'tags', actor, search: command.search } }
+        return store.list(window, command.search)
+      }
       if (!('model' in command)) {
-        if (command.action !== 'list' && command.action !== 'read') requireGrant(`tags:${command.action}`, true)
+        if (command.action !== 'read') requireGrant(`tags:${command.action}`, true)
         return record(await safeOperation('manage organizational tags', () => store.manage(command)))
       }
       requireGrant('tags:assignments-read')
@@ -104,6 +113,8 @@ export function createTags(api: LocalAPI, models: readonly CompiledModel[], acce
       return record(await store.assignments(command, documents))
     })
   }
+  return <const C extends TagCommand>(input: C, identity: TrustedActor, source?: 'studio' | 'local-api') =>
+    execute(input, identity, source) as Promise<TagResponse<C>>
 }
 
 const filterSchema = z.strictObject({

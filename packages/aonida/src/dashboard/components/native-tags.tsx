@@ -47,10 +47,13 @@ function useCatalog(enabled: boolean) {
   return useQuery({
     queryKey: [...tagKey, 'catalog'], enabled, staleTime: 0,
     queryFn: async () => {
-      const first = await client.tags({ action:'list', limit:500 })
-      const tags = [...first.tags]
-      for (let page = 2; page <= Math.ceil(first.total/500); page++)
-        tags.push(...(await client.tags({ action:'list', limit:500, page })).tags)
+      const tags: Tag[] = []
+      let page: number | null = 1
+      while (page !== null) {
+        const batch: import('@aonida/sdk/contracts').Paginated<Tag, { page: number }> = await client.tags({ action: 'list', pagination: { page } })
+        tags.push(...batch.results)
+        page = batch.pagination.nav.pages.next
+      }
       return tagPaths(tags)
     },
   })

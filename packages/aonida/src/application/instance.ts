@@ -116,7 +116,7 @@ export interface AppAPI {
   findOne(input: DocumentInput<'findOne'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['findOne']>
   search(input: GroupSearchInput, options?: DocumentOptions): Promise<GroupSearchResult>
   search(input: ApplicationSearchInput, options?: DocumentOptions): Promise<ApplicationSearchResult>
-  tags(command: import('../contracts/dashboard/tags.js').TagCommand, options?: DocumentOptions): Promise<import('../contracts/dashboard/tags.js').TagResult>
+  tags<const C extends import('../contracts/dashboard/tags.js').TagCommand>(command: C, options?: DocumentOptions): Promise<import('../contracts/dashboard/tags.js').TagResponse<C>>
   find(input: DocumentInput<'find'> & { readonly select?: Readonly<Record<string, true>> }, options?: DocumentOptions): ReturnType<LocalTransactionAPI['find']>
   create(input: DocumentInput<'create'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['create']>
   execute<Input, Output>(operation: Operation<Input, Output>, input: NoInfer<Input>, options?: { readonly actor?: unknown; readonly locale?: string }): Promise<Output>

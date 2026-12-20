@@ -476,7 +476,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     jobs: asFunction(buildJobs).singleton(),
     mediaRuntime: asFunction(() => createMediaAPI(schema, api, storage, withTransaction, database, contentOptions, config.media?.serverProcessor, config.providers?.upload)).singleton(),
     hierarchy: asFunction(({ database, api, schema }) => createHierarchyAPI(database, api, schema.models)).singleton(),
-    tags: asFunction(({ api, schema, accessManagement }) => createTags(api, schema.models, accessManagement)).singleton(),
+    tags: asFunction(({ api, schema, accessManagement }) => createTags(api, schema.models, accessManagement, contentOptions)).singleton(),
   }).cradle
   // Register and validate all native job definitions before admitting work.
   const jobs = domain.jobs

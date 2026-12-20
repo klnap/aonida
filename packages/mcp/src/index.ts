@@ -112,7 +112,7 @@ const tools: readonly Tool[] = [
 
   { name: 'aonida_list_tags', title: 'List organizational tags', kind: 'read',
     description: 'Browse or search organizational tags without resource counts.',
-    input: object({ search: str, page: int(1,100000), limit: int(1,500) }),
+    input: object({ search: str, pagination }),
     run: send('POST', () => `${api}/tags`, args => ({ ...args, action:'list' })) },
   { name: 'aonida_tags', title: 'Manage organizational tags', kind: 'destructive',
     description: 'List, create, edit, move, merge or delete tags, or inspect and change resource assignments. Confirm destructive changes first.',
