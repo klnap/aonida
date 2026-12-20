@@ -6,6 +6,12 @@ To exclude additional values, set `authentication.blockedPasswordSha256` to an a
 
 No ranked password data ships with the framework. Previously screened values can now pass unless another check rejects them. Existing hashes are unchanged. [OWASP ASVS 5.0.0 V6.2.4](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/docs_en/OWASP_Application_Security_Verification_Standard_5.0.0_en.csv) remains unmet by default. A deployment claiming that control must independently demonstrate screening against at least the 3,000 most common passwords eligible under its policy. A breach lookup alone does not establish that ranking.
 
+## Credential upgrade
+
+New passwords use Argon2id v19 with 19 MiB, two passes, one lane, independent 16-byte salts and 32-byte output. The input is Base64 of the exact UTF-16LE code units. Store the complete PHC string. Include the matching `@node-rs/argon2` native binary for the operating system, CPU and libc in the final Bun or Node deployment. Each loaded module admits two jobs and sixteen waiting callers. Budget at least 38 MiB for two active jobs plus runtime overhead. Saturation can make sign-in temporarily unavailable.
+
+The schema keeps existing identities, relationships and credential columns. Stop previous writers and make a protected backup. Existing sessions require a fresh sign-in. Retire outstanding old challenges and request new ones. For old scrypt credentials, arrange [operator resets](cli-and-diagnostics.md#local-account-recovery) or set `authentication.legacyPasswordUntil` to a fixed UTC ISO deadline no more than 30 days ahead. With no deadline, both old formats are disabled. Before the cutoff require users to change their passwords. Sign-in alone does not rewrite a password. Check the remaining count without selecting hashes. Do not roll back to an older verifier after new passwords have been written.
+
 ## Deployment evidence
 
 Keep three [ASVS 5.0.0](https://github.com/OWASP/ASVS/tree/v5.0.0_release) decisions separate.

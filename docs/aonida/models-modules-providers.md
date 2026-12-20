@@ -222,7 +222,7 @@ App composition accepts declarations and provider instances; importing module or
 
 The optional import/export module owns JSON, CSV and XLSX import and export, plus its background jobs. Register `importExportModule` in `modules`. Background operations require the native PostgreSQL job store and explicitly private, durable `providers.storage.private`; without it, bounded synchronous operations remain available and background operations are not advertised.
 
-Authentication is the native `auth` module. Better Auth is composed internally by that module; projects configure authentication policy through `authentication` and should not register a separate authentication provider. `app.auth` exposes the application authentication boundary, while IAM operations remain permission-checked through the Admin API and module operations.
+Authentication is the native `auth` module. Configure [browser sessions and access](authorization-publication.md#authentication-and-session-management) through `authentication`. The module owns human and machine credentials. `app.auth` exposes the application authentication boundary, while IAM operations remain permission-checked through the Admin API and module operations.
 
 `app.notifications` owns persistent in-app notifications. Notification email is not currently a registered delivery channel. `app.email.send(...)` performs synchronous provider delivery and resolves with the provider's acceptance result; it does not enqueue mail. Queue delivery must be explicitly scheduled by the calling feature, and a missing email adapter uses a development sink rather than blocking unrelated application startup.
 
