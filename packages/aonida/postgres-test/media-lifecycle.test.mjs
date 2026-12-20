@@ -158,6 +158,22 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
   })
 }
 
+test('media pickers traverse a bounded catalog and reject changed filters', () =>
+  library(async ({ media, options, upload }) => {
+    const a = await upload('ant.png', 'Ant')
+    const z = await upload('zebra.png', 'Zebra')
+    const list = (cursor, search) => media.list({ model: 'asset', sort: 'filename', search,
+      pagination: { mode: 'cursor', limit: 1, ...cursor } }, options)
+    const first = await list({})
+    expect(first.results[0].id).toBe(a.id)
+    expect(first.pagination.total).toBeUndefined()
+    const after = first.pagination.nav.cursors.next
+    const next = await list({ after })
+    expect(next.results[0].id).toBe(z.id)
+    expect((await list({ before: next.pagination.nav.cursors.prev })).results).toEqual(first.results)
+    await expect(list({ after }, 'Zebra')).rejects.toMatchObject({ code: 'INVALID_CURSOR' })
+  }, undefined, [], { cursorSecret: crypto.randomUUID() }), 60000)
+
 test(
   'catalog filtering, range reads and deletion keep original and rendition identities separate',
   () =>
@@ -188,8 +204,8 @@ test(
       expect((await list({ maxBytes: bytes.length - 1 })).pagination.total.items).toBe(0)
       expect((await list({ kinds: ['video'] })).pagination.total.items).toBe(0)
       expect(await media.listVisual({ model: 'asset', search: 'Zebra' }, options)).toMatchObject({
-        hasNext: false,
-        docs: [{ document: { id: z.id, title: 'Zebra' } }],
+        pagination: { nav: { has: { next: false } } },
+        results: [{ document: { id: z.id, title: 'Zebra' } }],
       })
       expect((await media.usage(a, options)).docs).toEqual([])
       for (const pagination of [{ limit: 101 }, { page: 0 }])
@@ -380,7 +396,7 @@ test(
         height: 1,
       })
       expect(
-        (await client.listAssets(model, { page: 1, search: 'Press', kind: 'image' })).docs,
+        (await client.listAssets(model, { pagination: { page: 1 }, search: 'Press', kind: 'image' })).results,
       ).toMatchObject([{ document: { id } }])
       const query = {
         model: [model],

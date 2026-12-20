@@ -23,7 +23,7 @@ import type { MediaObjectRecord } from './persistence.js'
 import type { RunLocalTransaction } from '../content/local-api.js'
 import type { LocalAPI, LocalDocument } from '../content/types.js'
 import { compileWhere } from '../content/query.js'
-import { normalizePagination } from '../content/pagination.js'
+import { normalizePagination, pageMetadata } from '../content/pagination.js'
 import { resolveRecordAccessRule, recordAccessContext } from "../auth/record-access.js"
 import type { StorageAdapter, StorageObjectMetadata } from "aonida/storage"
 import { SANITY_UPLOAD_PROTOCOL_VERSION, signSanityUploadTicket, verifyFinalizableSanityUploadContext, verifySanityUploadTicket } from './protocol/sanity-upload.js'
@@ -51,9 +51,9 @@ export interface MediaAPI {
   list(input?: import('./catalog.js').MediaCatalogQuery): Promise<import('./catalog.js').MediaCatalogPage>
   usage(input: import('./catalog.js').MediaIdentity & { readonly page?: number; readonly limit?: number; readonly context?: import('../content/types.js').OperationContext }): Promise<import('./catalog.js').MediaUsagePage>
   deleteMany(input: readonly import('./catalog.js').MediaIdentity[], context?: import('../content/types.js').OperationContext): Promise<readonly import('./catalog.js').MediaDeleteResult[]>
-  listVisual(input: { readonly model: string; readonly page?: number; readonly search?: string; readonly kind?: 'image' | 'video'; readonly context?: import('../content/types.js').OperationContext }): Promise<{
-    readonly docs: readonly { readonly document: import('../content/types.js').LocalDocument; readonly metadata: MediaMetadata }[]
-    readonly hasNext: boolean
+  listVisual(input: { readonly model: string; readonly pagination?: import('@aonida/sdk/contracts').PaginationInput; readonly search?: string; readonly kind?: 'image' | 'video'; readonly context?: import('../content/types.js').OperationContext }): Promise<{
+    readonly results: readonly { readonly document: import('../content/types.js').LocalDocument; readonly metadata: MediaMetadata }[]
+    readonly pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>
   }>
   delete(input: { readonly model: string; readonly id: string; readonly context?: import('../content/types.js').OperationContext }): Promise<boolean>
   reconcile(input?: { readonly stagedGraceMs?: number }): Promise<MediaReconcileReport>
@@ -499,26 +499,27 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     },
     async listVisual(input) {
       const { model } = modelFor(input.model)
-      const page = input.page ?? 1
-      if (!Number.isSafeInteger(page) || page < 1 || page > 10000 || (input.search?.length ?? 0) > 200) {
+      const plan = normalizePagination(input.pagination, contentOptions?.pagination, 12)
+      if (plan.page > 10000 || (input.search?.length ?? 0) > 200) {
         throw new OperationError('INVALID_OPERATION', 'Invalid asset search.', { errorReason: 'mediaSearchInvalid' })
       }
       const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context }))
-      if (access === false) return { docs: [], hasNext: false }
+      if (access === false) return { results: [], pagination: pageMetadata(plan, 0, { total: 0, prev: false, next: false }) }
       const where = typeof access === 'boolean' ? undefined : compileWhere(model, access)
-      const limit = 12
-      const ids = await database?.documents.media?.findVisualAssetIds({
-        model: model.id, limit: limit + 1, offset: (page - 1) * limit,
+      const searchFields = metadataFields(model.id, input.context)
+      const { results: ids, pagination } = await queryMedia().findVisualAssetIds({
+        model: model.id, window: { plan, secret: contentOptions?.cursorSecret,
+          binding: ['visual-assets', model.id, input.kind, input.search, searchFields, where, input.context?.actor, input.context?.authorization] },
         ...(where ? { where } : {}),
-        searchFields: metadataFields(model.id, input.context),
+        searchFields,
         ...(input.search ? { search: input.search } : {}),
         ...(input.kind ? { kind: input.kind } : {}),
-      }) ?? []
-      const docs = await Promise.all(ids.slice(0, limit).map(async id => {
+      })
+      const docs = await Promise.all(ids.map(async id => {
         const [document, metadata] = await Promise.all([assertDocument(model.id, id, input.context), stat(model.id, id, undefined, input.context)])
         return document && metadata ? { document, metadata } : null
       }))
-      return { docs: docs.filter(entry => entry !== null), hasNext: ids.length > limit }
+      return { results: docs.filter(entry => entry !== null), pagination }
     },
     async delete(input) {
       const { model } = modelFor(input.model)

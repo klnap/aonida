@@ -537,6 +537,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           module.permissions?.some(permission => actor.permissions.includes(permission.id))).map(module => module.name),
     } : {}),
       ...(runtime.importExportBackground ? { backgroundContentTransfer: true } : {}),
+      ...(runtime.config.contentAPI?.cursorSecret ? { cursorAvailable: true } : {}),
       mutationsAllowed: options.allowLocalMutations === true,
       ...(options.allowLocalMutations === true && runtime.translation.status().available &&
         authorizeHumanPermissions(actor, ['translation:generate', 'documents:read', 'documents:write']).allowed ? { translationAvailable: true } : {}),
@@ -3145,16 +3146,16 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.upload) return errorResponse(context, 400, 'UPLOAD_DISABLED', 'This model does not accept uploads.')
-      const query = new URL(context.req.url).searchParams
-      const page = Number(query.get('page') ?? '1')
+      const query = requireSearch(context.req.url, ['q', 'kind', 'pagination'])
+      const pagination = readPaginationParameter(query, runtime.config.pagination, 12) ?? true
       const q = (query.get('q') ?? '').trim()
       const kind = query.get('kind')
-      if (!Number.isSafeInteger(page) || page < 1 || page > 10000 || q.length > 200 ||
+      if (q.length > 200 ||
         (kind !== null && kind !== 'image' && kind !== 'video')) {
         return errorResponse(context, 400, 'INVALID_QUERY', 'Invalid asset search.')
       }
-      const result = await runtime.media.listVisual({ model: model.id, page, search: q, ...(kind ? { kind } : {}), context: dashboardContext })
-      return context.json({ ...result, docs: result.docs.map(item => ({ ...item, metadata: dashboardMediaMetadata(item.metadata) })) })
+      const result = await runtime.media.listVisual({ model: model.id, pagination, search: q, ...(kind ? { kind } : {}), context: dashboardContext })
+      return context.json({ ...result, results: result.results.map(item => ({ ...item, metadata: dashboardMediaMetadata(item.metadata) })) })
     } catch (error) { return handleError(context, error) }
   })
 

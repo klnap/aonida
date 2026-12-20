@@ -66,6 +66,11 @@ test('media picker clamps navigation to permitted collections and kinds and incl
       sort: 'bad',
     }),
   ).toEqual({})
+  const picker = mediaCatalogOptions(client, { ...state, collection: 'photos' }, ['photos'], ['image'], { after: 'next' })
+  await picker.options.queryFn({ signal })
+  expect(client.mediaCatalog).toHaveBeenLastCalledWith(expect.objectContaining({
+    pagination: { mode: 'cursor', limit: 24, after: 'next' },
+  }), signal)
   expect(mediaCatalogOptions(client, state, []).options.enabled).toBe(false)
   for (const change of [{ minBytes: 101 }, { to: '2024-02-01' }])
     expect(mediaCatalogOptions(client, { ...state, collection: 'photos', ...change }, ['photos']).options.enabled).toBe(

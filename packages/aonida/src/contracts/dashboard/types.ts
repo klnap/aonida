@@ -292,6 +292,7 @@ export interface DashboardBootstrap {
   readonly dashboardModules?: readonly string[]
   readonly jobs?: readonly { readonly name: string; readonly adminInput: boolean }[]
   readonly recoveryIdentity?: string
+  readonly cursorAvailable?: boolean
   readonly mutationsAllowed?: boolean
   readonly permanentDeletionAllowed?: boolean
   /** A translation adapter is configured and local mutations are allowed. Reveals nothing else about the adapter. */

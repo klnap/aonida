@@ -65,6 +65,6 @@ export interface DatabaseMediaOperations {
   listRenditions(input: DocumentReference): Promise<readonly MediaRenditionRecord[]>
   listAllRenditions(): Promise<readonly MediaRenditionRecord[]>
   removeRendition(input: DocumentReference & { readonly renditionId: string }): Promise<void>
-  findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; searchFields: readonly string[]; where?: DatabasePredicate; limit: number; offset: number }): Promise<readonly string[]>
+  findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; searchFields: readonly string[]; where?: DatabasePredicate; window: import('aonida/database/postgres/pagination').WindowRequest }): Promise<import('@aonida/sdk/contracts').Paginated<string, import('@aonida/sdk/contracts').PaginationInput>>
   listAssets(): Promise<readonly DocumentReference[]>
 }

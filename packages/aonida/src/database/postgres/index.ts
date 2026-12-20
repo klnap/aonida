@@ -100,7 +100,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     singletonConstraints: true,
   }
   const localization = postgresLocalization(observeQueries(db, options.onQuery), models)
-  const documents = makeOperations(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
+  const documents = makeOperations(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))), undefined, readWindow)
   const hierarchy = postgresHierarchy(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
   const ordering = postgresOrderable(observeQueries(db, options.onQuery), models,
     callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery), events => outbox
@@ -264,12 +264,13 @@ function observeQueries(executor: Executor, onQuery?: () => void): Executor {
 }
 
 function makeOperations(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, atomic: RunAtomic,
-  appendOutbox: (events: readonly OutboxEvent[]) => Promise<void> = () => Promise.resolve()): DatabaseConnectionContext {
+  appendOutbox: (events: readonly OutboxEvent[]) => Promise<void> = () => Promise.resolve(),
+  readWindow: RunAtomic = operation => operation(executor)): DatabaseConnectionContext {
   const localization = postgresLocalization(executor, models)
   return {
     ...postgresDocuments(executor, models, atomic, localization, {
       localization: tx => postgresLocalization(tx, models),
-      media: (tx, readData) => postgresMedia(tx, models, readData, tagPredicate),
+      media: (tx, readData) => postgresMedia(tx, models, readData, tagPredicate, tx === executor ? readWindow : operation => operation(tx)),
       lockAssignments, removeRankings, removeLocaleRanking, commentCounts, purgeComments, releaseUsesRevision,
       validateAssignments: validateAssignmentsAfterMove,
       validatePaths: validatePostgresPaths,

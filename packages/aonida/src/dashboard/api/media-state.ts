@@ -49,7 +49,7 @@ export function mediaViewExpression(state: MediaViewState, collection: string | 
   return prependFilterConditions(fixed, state.filterExpression ?? [])
 }
 
-export function mediaCatalogOptions(client: DashboardClient, state: MediaViewState, models: readonly string[], allowedKinds?: readonly MediaKind[]) {
+export function mediaCatalogOptions(client: DashboardClient, state: MediaViewState, models: readonly string[], allowedKinds?: readonly MediaKind[], cursor?: { after?: string; before?: string }) {
   const collection = state.collection
   const kind = state.kind && (!allowedKinds || allowedKinds.includes(state.kind)) ? state.kind : undefined
   const { from, to, minBytes, maxBytes } = state
@@ -59,7 +59,7 @@ export function mediaCatalogOptions(client: DashboardClient, state: MediaViewSta
     model: collection === undefined ? models : [collection],
     ...(state.filterExpression?.length ? { filterExpression: state.filterExpression } : {}),
     ...(kind ? { kinds: [kind] } : allowedKinds ? { kinds: allowedKinds } : {}),
-    pagination: { mode: 'page' as const, page: state.page ?? 1, limit: mediaPageSize, total: true },
+    pagination: cursor ? { mode: 'cursor' as const, limit: mediaPageSize, ...cursor } : { mode: 'page' as const, page: state.page ?? 1, limit: mediaPageSize, total: true },
     ...(state.sort ? { sort: state.sort } : {}), ...(state.q ? { search: state.q } : {}),
     ...(from ? { from: new Date(from).toISOString() } : {}),
     ...(to ? { to: new Date(Date.parse(to) + 86_400_000).toISOString() } : {}),

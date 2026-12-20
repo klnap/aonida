@@ -90,8 +90,14 @@ export function MediaWorkspace(props: Props) {
   const page = state.page ?? 1
   const kinds = mediaKinds.filter(kind => !allowedKinds || allowedKinds.includes(kind))
   const selectedKind = state.kind && kinds.includes(state.kind) ? state.kind : undefined
-  const { invalidRange, options } = mediaCatalogOptions(client, state, models.map(model => model.id), allowedKinds)
+  const cursorMode = !library && bootstrap.cursorAvailable === true
+  const modelIds = models.map(model => model.id)
+  const scope = JSON.stringify([bootstrap.workspaceIdentity, state, modelIds, allowedKinds])
+  const [boundary, setBoundary] = useState<{ scope: string; cursor: { after?: string; before?: string } }>()
+  const cursor = cursorMode ? (boundary?.scope === scope ? boundary.cursor : {}) : undefined
+  const { invalidRange, options } = mediaCatalogOptions(client, state, modelIds, allowedKinds, cursor)
   const query = useQuery({ ...options, placeholderData: (previous, previousQuery) => {
+    if (cursorMode) return undefined
     const old = previousQuery?.queryKey[2]
     if (!options.enabled || !old || old.model.some(model => !options.queryKey[2].model.includes(model))) return undefined
     if (allowedKinds && (!old.kinds || old.kinds.some(kind => !allowedKinds.includes(kind)))) return undefined
@@ -100,12 +106,13 @@ export function MediaWorkspace(props: Props) {
   const catalog = isUnavailableResource(query.error) ? undefined : query.data
   const docs = catalog?.results ?? []
   const info = catalog?.pagination && catalog.pagination.mode === 'page' ? catalog.pagination : undefined
+  const cursors = catalog?.pagination && catalog.pagination.mode === 'cursor' ? catalog.pagination.nav.cursors : undefined
   const total = info?.total?.items ?? 0
   const maxPage = Math.max(1, Math.ceil(total / limit))
   const rowsCurrent = Boolean(catalog) && !query.isError && !query.isPlaceholderData && !invalidRange
   useEffect(() => {
-    if (rowsCurrent && page > maxPage) onStateChange({ ...state, page: maxPage }, true)
-  }, [maxPage, onStateChange, page, rowsCurrent, state])
+    if (info && rowsCurrent && page > maxPage) onStateChange({ ...state, page: maxPage }, true)
+  }, [info, maxPage, onStateChange, page, rowsCurrent, state])
 
   function update<K extends keyof MediaViewState>(key: K, value?: MediaViewState[K]) {
     const next = { ...state }
@@ -266,7 +273,12 @@ export function MediaWorkspace(props: Props) {
               state.view === 'grid' ? <div className="grid grid-cols-[repeat(auto-fill,minmax(min(126px,100%),1fr))] gap-2 md:grid-cols-[repeat(auto-fill,minmax(min(150px,100%),1fr))]">{docs.map(asset => tile(asset))}</div> :
               <MediaGalleryLayout assets={docs}>{asset => tile(asset, true)}</MediaGalleryLayout>}
           </>}
-        {catalog && !invalidRange && (table ? <DataTable.PaginationFooter
+        {catalog && !invalidRange && (cursors ? <div className="flex items-center justify-end gap-2 py-2.5">
+          <IconButton type="button" size="small" variant="default" aria-label={t('media.previousPage')} disabled={!cursors.prev || !rowsCurrent}
+            onClick={() => cursors.prev && setBoundary({ scope, cursor: { before: cursors.prev } })}><Icon icon={icons.control.left} /></IconButton>
+          <IconButton type="button" size="small" variant="default" aria-label={t('media.nextPage')} disabled={!cursors.next || !rowsCurrent}
+            onClick={() => cursors.next && setBoundary({ scope, cursor: { after: cursors.next } })}><Icon icon={icons.control.right} /></IconButton>
+        </div> : table ? <DataTable.PaginationFooter
           results={docs.length ? t('media.assetRange', { from: info?.range.from, to: info?.range.to, count: total }) : t('media.assetCount', { count: total })}
           pages={t('media.page', { page: info?.page ?? page, total: maxPage })} prev={t('collections.table.pagination.previous')} next={t('collections.table.pagination.next')}
           canPrevious={page > 1 && rowsCurrent} canNext={page < maxPage && rowsCurrent} onPrevious={() => update('page', page - 1)} onNext={() => update('page', page + 1)} />

@@ -1051,8 +1051,8 @@ export class DashboardClient {
     throw lastError
   }
 
-  listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('aonida/contracts/dashboard').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
-    const query = new URLSearchParams({ page: String(params.page), q: params.search })
+  listAssets(model: string, params: { pagination?: Pagination; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<import('@aonida/sdk/contracts').Paginated<{ document: import('aonida/contracts/dashboard').DashboardDocument; metadata: DashboardMediaMetadata }, Pagination>> {
+    const query = new URLSearchParams({ pagination: JSON.stringify(params.pagination ?? true), q: params.search })
     if (params.kind) query.set('kind', params.kind)
     return this.#request(`/models/${encodeURIComponent(model)}/assets?${query}`, signal, isAssetPage)
   }
@@ -1687,9 +1687,9 @@ function isEditorialFeed(value: unknown): value is { entries: readonly Editorial
     (row.status === undefined || row.status === 'draft' || row.status === 'modified' || row.status === 'published'))
 }
 
-function isAssetPage(value: unknown): value is { docs: { document: import('aonida/contracts/dashboard').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean } {
-  return isRecord(value) && typeof value.hasNext === 'boolean' && Array.isArray(value.docs) &&
-    value.docs.every(item => isRecord(item) && isDocument(item.document) && isMediaMetadata(item.metadata))
+function isAssetPage(value: unknown): value is import('@aonida/sdk/contracts').Paginated<{ document: import('aonida/contracts/dashboard').DashboardDocument; metadata: DashboardMediaMetadata }, Pagination> {
+  return isRecord(value) && isPaginationResult(value.pagination) && Array.isArray(value.results) &&
+    value.results.every(item => isRecord(item) && isDocument(item.document) && isMediaMetadata(item.metadata))
 }
 
 function isMediaCatalog(value: unknown): value is MediaCatalogPage {
