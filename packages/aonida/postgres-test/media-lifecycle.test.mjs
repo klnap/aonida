@@ -8,7 +8,7 @@ import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost } from '../src/application/instance.js'
-import { defineModel, text, media as mediaField, group, richText } from '../src/models/declarations.js'
+import { Model, text, media as mediaField, group, richText } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
@@ -63,7 +63,7 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
-      defineModel({
+      Model.collection({
         name: 'asset',
         localization: 'none',
         upload: {
@@ -829,7 +829,7 @@ test(
 )
 
 test('asset usage redacts restricted paths and counts only authorized owners before pagination', () => {
-  const gallery = defineModel({
+  const gallery = Model.collection({
     name: 'gallery',
     localization: 'none',
     access: { read: { title: { eq: 'Visible' } } },
@@ -839,7 +839,7 @@ test('asset usage redacts restricted paths and counts only authorized owners bef
       info: group({ fields: { internal: mediaField({ trackChanges: false }) } }),
     },
   })
-  const localized = defineModel({
+  const localized = Model.collection({
     name: 'localizedGallery',
     localization: 'field',
     access: { read: { title: { eq: 'Visible' } } },
@@ -895,7 +895,7 @@ test('public delivery requires a ready asset and approved URL without exposing s
     to: 'asset',
     content: { public: true, media: ['id', 'url', 'width', 'height', 'alt'] },
   })
-  const catalog = defineModel({
+  const catalog = Model.collection({
     name: model,
     localization: 'none',
     content: { public: true },
@@ -970,7 +970,7 @@ test('public delivery requires a ready asset and approved URL without exposing s
 }, 60000)
 
 test('Management pages media and redacted references consistently with the authenticated Dashboard', () => {
-  const gallery = defineModel({
+  const gallery = Model.collection({
     name: 'gallery',
     localization: 'none',
     fields: { title: text(), photo: mediaField(), internal: mediaField({ trackChanges: false }) },
@@ -1130,7 +1130,7 @@ test(
 )
 
 test('withdrawal retains rich content and media identifiers independently of newer draft links', () => {
-  const story = defineModel({
+  const story = Model.collection({
     name: 'story',
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },

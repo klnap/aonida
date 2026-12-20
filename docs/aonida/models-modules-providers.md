@@ -1,28 +1,74 @@
 # Models, modules, and providers
 
-Declare each model with `defineModel()` and register it in `app.config.ts` or a module. Use a singular camelCase name. The filename convention is `article.many.ts` or `homepage.single.ts`. Only the declaration determines cardinality. Set `single: true` for one logical document across locales.
+Use `Model.collection()` for a collection and `Model.singleton()` for one logical document across locales. Prefer singular camelCase names. Existing IDs such as `articles` and `site-settings` keep their spelling. File suffixes such as `.many.ts` and `.single.ts` are optional. Import each model explicitly and register it once, either in the application's `models` or through a module.
+
+## Application configuration
+
+This complete `app.config.ts` uses one registry for both kinds. Split the declarations into files and import them directly as the project grows.
+
+```ts
+import { Config, Model, Module } from 'aonida'
+import { boolean, group, reference, richText, text } from 'aonida/fields'
+
+const author = Model.collection({ name: 'author', fields: { name: text({ required: true }) } })
+const article = Model.collection({
+  name: 'article',
+  localization: 'field',
+  lifecycle: { drafts: true, revisions: true },
+  access: { delete: false },
+  fields: {
+    title: text({ required: true, localized: true }),
+    body: richText(),
+    featured: boolean({ defaultValue: false, localized: false }),
+    author: reference('author', { required: true }),
+    related: reference('article', { many: true }),
+    seo: group({ fields: { description: text() } }),
+  },
+})
+const homepage = Model.singleton({
+  name: 'homepage',
+  lifecycle: { actions: { delete: false } },
+  fields: { title: text(), lead: reference('article') },
+})
+const editorial = [author, article] as const
+export const review = Module({
+  name: 'review',
+  blocks: [{ id: 'notice', fields: { message: text() } }],
+  extensions: [{ model: 'article', fields: { reviewed: boolean() } }],
+})
+export default Config({
+  database: { url: process.env.DATABASE_URL! },
+  models: [...editorial, homepage],
+  modules: [review],
+})
+```
+
+Field keys supply names and declaration order. Use the same keyed form in groups, array items, blocks and module extensions. Keep ordered alternatives and table columns as lists. A reference takes a target ID or a nonempty tuple of targets, then optional settings. String IDs support circular relationships. The registry checks target existence when the application compiles.
+
+Keep inferred declarations and use `as const` for grouped registrations. Passing the result of `Config` to `createApp` preserves model names, field selections, nested input types and registered module APIs. A broad `Model[]` annotation discards literal information. The example shares the featured flag across locales. The article access rule denies deletion and the homepage lifecycle disables the action itself. See [authorization and publication](authorization-publication.md) for those independent checks.
 
 New IDs use the snake_case model prefix. Set `idPrefix: 'prd'` to override it. Use distinct prefixes of 1–63 lowercase letters with optional internal underscores. Existing IDs stay unchanged. A change to a model name or field key needs a reviewed migration. Keep the existing registration until data, references and historical snapshots have been reconciled.
 
 ## Module-owned field types
 
-Use `defineField` to register a **type** in the module's `fields`. Use the type name in the model's keyed field declaration. For example, a venue can share its code across locales while translating its title and linking to the starter's article model.
+Use `FieldType` to register a **type** in the module's `fields`. Use the type name in the model's keyed field declaration. For example, a venue can share its code across locales while translating its title and linking to the starter's article model.
 
 ```ts
-import { defineField, defineModel, defineModule, reference, text } from 'aonida'
+import { FieldType, Model, Module } from 'aonida'
+import { reference, text } from 'aonida/fields'
 import { z } from 'zod'
 
-const venueCode = defineField({ type: 'venueCode', dataType: 'string', referenceFree: true })
-const venue = defineModel({
+const venueCode = FieldType({ type: 'venueCode', dataType: 'string', referenceFree: true })
+const venue = Model.collection({
   name: 'venue',
   fields: {
     title: text({ required: true }),
     code: { type: 'venueCode', localized: false, rules: z.string().regex(/^V[0-9]+$/) },
-    story: reference({ to: 'article' }),
+    story: reference('article'),
   },
 })
 
-export const catalog = defineModule({ name: 'catalog', fields: [venueCode], models: [venue] })
+export const catalog = Module({ name: 'catalog', fields: [venueCode], models: [venue] })
 ```
 
 Register `catalog` in the application's `modules` and keep `article` registered. Only declare `referenceFree: true` for values that never contain document references. Review and apply the generated migration before editing the model. For a custom Dashboard editor, register the same type in the browser extension's `fields` array with its `component`. The server still validates submitted values.
@@ -32,10 +78,11 @@ Register `catalog` in the application's `modules` and keep `article` registered.
 Use Zod 4 schemas for field rules, cross-field model rules, Operations, Events, and Jobs. A field's `required` flag remains a model semantic: it is enforced by publication and other completeness checks, while drafts can be saved incomplete. Field rules validate values supplied for that field; model rules validate the assembled document. For rules that should run while a draft is incomplete, model schema keys must allow omission (for example with `.optional()`), while field `required` and publication checks continue to enforce completeness. Localized rules run against the selected locale without materializing fallback values.
 
 ```ts
-import { defineModel, text, integer } from 'aonida'
+import { Model } from 'aonida'
+import { text, integer } from 'aonida/fields'
 import { z } from 'zod'
 
-const article = defineModel({
+const article = Model.collection({
   name: 'article',
   fields: {
     title: text({ required: true, rules: z.string().min(3) }),
@@ -58,10 +105,10 @@ Rules validate the original value; parsed output is discarded and is never writt
 A CMS can omit `modules`. Import definitions directly from a local file, a workspace or an installed npm package. Named exports can share one package. Importing still requires the package to exist, even for a disabled registration. A name in a dependency list does not import, install or enable its implementation.
 
 ```ts
-import { createApp, defineConfig, defineModule } from 'aonida'
+import { createApp, Config, Module } from 'aonida'
 import { z } from 'zod'
 
-export const inventory = defineModule({
+export const inventory = Module({
   name: 'inventory',
   title: 'Inventory',
   description: 'Stock limits',
@@ -80,7 +127,7 @@ type Peers = {
   inventory: { available(units: number): boolean }
   calendar: { open(): Promise<boolean> }
 }
-export const loans = defineModule<Peers>()({
+export const loans = Module<Peers>()({
   name: 'loans',
   modules: { required: ['inventory'], optional: ['calendar'] },
   api: ({ modules }) => ({
@@ -91,11 +138,11 @@ export const loans = defineModule<Peers>()({
   }),
 })
 
-const payments = defineModule({
+const payments = Module({
   name: 'payments',
   options: z.strictObject({ apiKey: z.string().min(1) }),
 })
-const config = defineConfig({
+const config = Config({
   database: { url: process.env.DATABASE_URL! },
   modules: [loans, inventory({ limit: 12 }), payments({ enabled: false })],
 })
@@ -116,7 +163,7 @@ Use a unique camelCase name. Metadata strings other than the name are optional. 
 
 Required edges determine initialization order. Missing or disabled requirements, duplicate names or edges, self-dependencies and required cycles fail startup. Optional edges apply at runtime only. This permits mutual optional dependencies and a required edge with an optional return edge. During startup only already initialized direct requirements can be looked up. Call public methods after startup. Optional lookups during setup fail explicitly, even if registration order happens to put the target first.
 
-Each App has a distinct registry. Keep the inferred config type for autocomplete. A module uses `defineModule<Peers>()` for independently compiled peer contracts. A name without a supplied peer contract gives `unknown`. Check the contract against its implementation in integration tests. Only direct dependencies are visible, including through the module's `app.modules` and operation's `ctx.app.modules`. Undeclared access throws even for `has`. These boundaries prevent accidental coupling in trusted code. They cannot isolate arbitrary JavaScript or prevent direct imports.
+Each App has a distinct registry. Keep the inferred config type for autocomplete. A module uses `Module<Peers>()` for independently compiled peer contracts. A name without a supplied peer contract gives `unknown`. Check the contract against its implementation in integration tests. Only direct dependencies are visible, including through the module's `app.modules` and operation's `ctx.app.modules`. Undeclared access throws even for `has`. These boundaries prevent accidental coupling in trusted code. They cannot isolate arbitrary JavaScript or prevent direct imports.
 
 - `get(name)` returns a ready facade synchronously or throws. Even a contributions-only module has a frozen empty facade.
 - `has(name)` checks the ready registry without constructing private services. Dynamic activation can change between App instances.
@@ -138,10 +185,10 @@ Stop and drain all previous web and worker instances before changing ownership o
 ### Registered Operations
 
 ```ts
-import { defineModule, defineOperation } from 'aonida'
+import { Module, Operation } from 'aonida'
 import { z } from 'zod'
 
-const lookup = defineOperation({
+const lookup = Operation({
   name: 'catalog.lookup',
   input: z.object({ id: z.string() }),
   output: z.object({ id: z.string() }),
@@ -149,14 +196,14 @@ const lookup = defineOperation({
   run: ({ input }) => ({ id: input.id }),
 })
 
-const catalog = defineModule({ name: 'catalog', operations: [lookup] })
+const catalog = Module({ name: 'catalog', operations: [lookup] })
 ```
 
 Execute the registered operation with `await app.api.execute('catalog.lookup', input, { actor })`. Named execution uses the same Zod input validation, Actor checks, authorization, transaction propagation, output validation, and error handling as passing `lookup` directly. An output schema is optional; when supplied, a mismatch fails the operation before commit and returns a safe `INVALID_OPERATION_OUTPUT` error without exposing the invalid value. With a concrete module registry, the literal name infers the input and result. A dynamic string returns `Promise<unknown>`. Pass the Operation object to retain inference when the registry has been widened. Registration does not create an HTTP route or grant authorization.
 
 
 
-Select adapters in the optional `providers` object in `defineConfig`.
+Select adapters in the optional `providers` object in `Config`.
 
 | Provider | Configuration |
 | --- | --- |
@@ -169,7 +216,7 @@ Provider credentials stay in server configuration. PostgreSQL owns native job st
 
 Identity and Access Management owns access policy and role resolution, Content owns document operations and publication, Media owns assets and references, Jobs owns execution records and scheduling, Notifications owns the inbox, Comments owns discussions, and Localization owns project language policy and translation. Ordering, taxonomy, and redirects each own their records and operations. PostgreSQL composition supplies the same connection and transaction to module repositories.
 
-Use `author: reference({ to: 'author' })`, `categories: reference({ to: 'category', many: true })` or `destination: reference({ to: ['article', 'page'] })`. Register every target. Requiredness governs absence. Managed Content operations check assigned targets transactionally. Resolve incoming dependencies before removing a target. For legacy weak edges, inventory missing targets by document, locale, stage and field path. Restore, reassign or explicitly detach each unresolved value before changing the declaration. Retain historical snapshots and verify both draft and published content. Run `aonida references:reindex <model> --json` after remediation. It verifies live links in batches and rolls back the rebuild on failure. Legacy weak metadata remains available for diagnosis and no longer exempts a live reference from integrity checks.
+Use `author: reference('author')`, `categories: reference('category', { many: true })` or `destination: reference(['article', 'page'])`. Register every target. Requiredness governs absence. Managed Content operations check assigned targets transactionally. Resolve incoming dependencies before removing a target. For legacy weak edges, inventory missing targets by document, locale, stage and field path. Restore, reassign or explicitly detach each unresolved value before changing the declaration. Retain historical snapshots and verify both draft and published content. Run `aonida references:reindex <model> --json` after remediation. It verifies live links in batches and rolls back the rebuild on failure. Legacy weak metadata remains available for diagnosis and no longer exempts a live reference from integrity checks.
 
 App composition accepts declarations and provider instances; importing module or provider declarations does not activate unrelated application resources. App supplies the supported built-in defaults for a normal consumer application.
 
@@ -189,14 +236,14 @@ Existing media and renditions retain their stored provider IDs and object keys. 
 
 ## Managed Media
 
-Register an upload model, for example `defineModel({ name: 'asset', upload: true, localization: 'none', fields: { title: text() } })`. Declare `cover: media()` or `images: media({ many: true })`. With multiple upload models specify `to: 'asset'`. The single value is a managed usage and the ordered form uses rows with an `asset` usage. Inside an authorized execution use `await app.media.upload({ file })`. At the request boundary supply the authenticated Actor as the second argument `{ actor }`. Pass `model` when the destination is ambiguous. Use the same Actor options for reads and deletes. Role-authorized list calls must specify the upload models in `models`. The Local API reserves reconciliation, direct transfer lifecycle and server-side rendition processing for authenticated Super Admins. These native maintenance operations do not carry a record-scoped context.
+Register an upload model, for example `Model.collection({ name: 'asset', upload: true, localization: 'none', fields: { title: text() } })`. Declare `cover: media()` or `images: media({ many: true })`. With multiple upload models specify `to: 'asset'`. The single value is a managed usage and the ordered form uses rows with an `asset` usage. Inside an authorized execution use `await app.media.upload({ file })`. At the request boundary supply the authenticated Actor as the second argument `{ actor }`. Pass `model` when the destination is ambiguous. Use the same Actor options for reads and deletes. Role-authorized list calls must specify the upload models in `models`. The Local API reserves reconciliation, direct transfer lifecycle and server-side rendition processing for authenticated Super Admins. These native maintenance operations do not carry a record-scoped context.
 
 ## Raw storage
 
 Use `providers: { storage: localStorage() }` for one store. For separate destinations, assign stable provider IDs and distinct directories.
 
 ```ts
-const config = defineConfig({
+const config = Config({
   database: { url: env.DATABASE_URL! },
   providers: {
     storage: {

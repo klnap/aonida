@@ -1,6 +1,6 @@
 import { normalizeModule, validModuleName, moduleMetadata } from './module-definition.js'
 import { validDate, validDateTime } from './validation.js'
-import { defineWorkflow, type AnyWorkflow } from '../../../modules/workflows/contracts.js'
+import { Workflow, type AnyWorkflow } from '../../../modules/workflows/contracts.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { normalizeDashboardText } from "./i18n.js"
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from './exact-number.js'
@@ -118,9 +118,9 @@ export class ModuleRegistry {
         fail('INVALID_CONFIG', `Module "${module.name}" subscriptions must be an array of per-app setup functions.`)
       }
       for (const workflow of module.workflows ?? []) {
-        try { defineWorkflow(workflow) } catch { fail('INVALID_CONFIG', 'Invalid workflow declaration.') }
+        try { Workflow(workflow) } catch { fail('INVALID_CONFIG', 'Invalid workflow declaration.') }
         if (this.#workflows.has(workflow.name) || !Object.isFrozen(workflow))
-          fail('INVALID_CONFIG', 'Register each workflow once with defineWorkflow().')
+          fail('INVALID_CONFIG', 'Register each workflow once with Workflow().')
         this.#workflows.set(workflow.name, workflow)
       }
       if (module.operations !== undefined && !Array.isArray(module.operations)) {

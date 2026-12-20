@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
-import { defineEvent, defineOperation } from '../application/instance.js'
+import { Event, Operation } from '../application/instance.js'
 import { ModuleRegistry, resolveModules } from './registry.js'
 
-const operation = defineOperation({
+const operation = Operation({
   name: 'catalog.lookup',
   input: z.object({ id: z.string() }),
   access: { permission: 'documents:read' },
@@ -18,7 +18,7 @@ describe('module composition', () => {
   })
 
   test('rejects duplicate operation names before application initialization', () => {
-    const duplicate = defineOperation({ ...operation, name: 'catalog.lookup' })
+    const duplicate = Operation({ ...operation, name: 'catalog.lookup' })
     expect(() => new ModuleRegistry(resolveModules([
       { name: 'catalog', operations: [operation] },
       { name: 'search', operations: [duplicate] },
@@ -62,7 +62,7 @@ test('resolves optional edges only at runtime, including mixed cycles', () => {
 })
 
 test('rejects duplicate event ownership and obsolete module options', () => {
-  const event = defineEvent({ name: 'catalog.productCreated', schema: z.object({ id: z.string() }) })
+  const event = Event({ name: 'catalog.productCreated', schema: z.object({ id: z.string() }) })
   expect(() => new ModuleRegistry([{ name: 'catalog', events: [event] }, { name: 'search', events: [event] }])).toThrow(/duplicate event/)
   expect(() => resolveModules([{ name: 'catalog', subscriptions: {} } as never])).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG' }))
   expect(() => resolveModules([{ name: 'catalog', requires: [] } as never])).toThrow(/modules.required/)

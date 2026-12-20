@@ -2,10 +2,10 @@ import { expect, test, vi } from 'vite-plus/test'
 import { z } from 'zod'
 import { authority, manifest, type Services, type Transaction } from './execution.js'
 import { Blocked, Incompatible, type Run } from './journal.js'
-import { defineWorkflow } from './contracts.js'
+import { Workflow } from './contracts.js'
 
 const permission = 'documents:read'
-const flow = defineWorkflow({ name: 'probe.read',version: 1,access: { permission },input: z.string(),
+const flow = Workflow({ name: 'probe.read',version: 1,access: { permission },input: z.string(),
   async run({ input }) { return input } })
 
 test('deferred authority intersects roles and permissions and checks expiration on both sides of IAM',async () => {
@@ -47,7 +47,7 @@ test('deferred authority intersects roles and permissions and checks expiration 
 
 test('machine profiles require an exact workflow principal and current permission',async () => {
   const access = { permissions: [permission],models: [],locales: [] }
-  const definition = defineWorkflow({ ...flow,system: { access,scheduleInput: 'value' } })
+  const definition = Workflow({ ...flow,system: { access,scheduleInput: 'value' } })
   const services = { modules: { ordered: [],getWorkflow: () => definition } } as unknown as Services
   const grant: Run['grant'] = { expires: Date.now()+60000,principal: 'workflow:other',roles: [],permissions: [] }
   const run = { name: flow.name,version: 1,manifest: manifest(services),grant } as Run
@@ -57,7 +57,7 @@ test('machine profiles require an exact workflow principal and current permissio
   const { actor } = await check()
   expect(actor).toEqual({ type: 'machine',id: grant.principal,name: flow.name,access })
   expect(Object.isFrozen(actor)).toBe(true)
-  const denied = defineWorkflow({ ...definition,access: { permission: 'documents:write' } })
+  const denied = Workflow({ ...definition,access: { permission: 'documents:write' } })
   await expect(authority({ modules: { ordered: [],getWorkflow: () => denied } } as unknown as Services,
     {} as Transaction,run)).rejects.toThrow(Blocked)
 })

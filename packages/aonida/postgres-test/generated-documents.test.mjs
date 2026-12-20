@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import {
-  defineModel,
+  Model,
   group,
   number,
   computed,
@@ -15,7 +15,7 @@ const double = (path) => ({
   expression: { op: 'add', left: ref(path), right: ref(path) },
 })
 const model = 'estimates'
-const estimates = defineModel({
+const estimates = Model.collection({
   name: model,
   localization: 'none',
   fields: {
@@ -79,7 +79,7 @@ test(
   30000,
 )
 
-const catalog = defineModel({
+const catalog = Model.collection({
   name: 'offers',
   localization: 'field',
   lifecycle: { drafts: true, revisions: true },
@@ -169,14 +169,14 @@ test(
 )
 
 test('generated documents still block deleting live dependencies and report retained historical references after unlinking', () => {
-  const orders = defineModel({
+  const orders = Model.collection({
     name: 'quotes',
     lifecycle: { drafts: true, revisions: true },
     localization: 'none',
     fields: {
       count: number({}),
       amount: generated(double('count')),
-      offer: reference({ to: 'offers' }),
+      offer: reference('offers'),
     },
   })
   return customScenario([catalog, orders], async ({ services: { api } }) => {

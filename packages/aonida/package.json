@@ -12,6 +12,10 @@
       "types": "./dist/packages/aonida/src/index.d.ts",
       "import": "./dist/packages/aonida/src/index.js"
     },
+    "./fields": {
+      "types": "./dist/packages/aonida/src/fields.d.ts",
+      "import": "./dist/packages/aonida/src/fields.js"
+    },
     "./testing": {
       "types": "./dist/packages/aonida/src/testing/index.d.ts",
       "import": "./dist/packages/aonida/src/testing/index.js"

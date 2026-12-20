@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { request } from 'node:https'
-import { createApp, defineOperation } from 'aonida'
+import { createApp, Operation } from 'aonida'
 import { z } from 'zod'
 import config from './.aonida/build/app.config.js'
 
@@ -89,7 +89,7 @@ try {
   const identity = await app.auth.authenticate(new Request(origin, { headers: { cookie: data.cookie } }))
   assert.equal(identity.status, 'ok')
   const access = { actor: identity.actor }
-  const op = run => app.api.execute(defineOperation({
+  const op = run => app.api.execute(Operation({
     name: 'trial.edit', access: { permission: 'documents:write' }, input: z.object({}),
     run: ({ ctx }) => run(ctx.documents),
   }), {}, access)

@@ -2,8 +2,8 @@ import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { compileAppSchema } from '../src/application/app-services.js'
-import { createAppHost, defineOperation, defineEvent } from '../src/application/instance.js'
-import { defineModel, text } from '../src/models/declarations.js'
+import { createAppHost, Operation, Event } from '../src/application/instance.js'
+import { Model, text } from '../src/models/declarations.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
@@ -13,14 +13,14 @@ import {
   playgroundMigrations,
   withDatabase,
 } from '../../../tooling/testing/postgres/support.js'
-import { defineModule } from '../src/models/types.js'
+import { Module } from '../src/models/types.js'
 
 test('scoped APIs retain authority and transaction, dormant durable subscriptions resume exactly once', async () => {
   await withDatabase(async (url) => {
     await migrate({ url, folder: playgroundMigrations })
     const model = 'reservation'
     const models = [
-      defineModel({
+      Model.collection({
         name: model,
         localization: 'field',
         fields: { title: text({ localized: true }) },
@@ -38,9 +38,9 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       await orm.close()
     }
     const delivered: string[] = []
-    const event = defineEvent({ name: 'inventory.reserved', durable: true, schema: z.string() })
+    const event = Event({ name: 'inventory.reserved', durable: true, schema: z.string() })
     const access = { permission: 'documents:read' } as const
-    const reserve = defineOperation({
+    const reserve = Operation({
       name: 'inventory.reserve',
       access,
       input: z.string(),
@@ -52,13 +52,13 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
         return doc.id
       },
     })
-    const inventory = defineModule({
+    const inventory = Module({
       name: 'inventory',
       events: [event],
       operations: [reserve],
       api: ({ app }) => ({ reserve: (title: string) => app.api.execute(reserve, title) }),
     })
-    const issue = defineOperation({
+    const issue = Operation({
       name: 'loans.issue',
       access,
       input: z.boolean(),
@@ -72,19 +72,19 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
         return id
       },
     })
-    const loans = defineModule({
+    const loans = Module({
       name: 'loans',
       modules: { required: ['inventory'] },
       operations: [issue],
     })
     const grant = 'notices:send'
-    const send = defineOperation({
+    const send = Operation({
       name: 'notices.send',
       access: { permission: grant },
       input: z.string(),
       run: () => true,
     })
-    const notifications = defineModule({
+    const notifications = Module({
       name: 'notifications',
       operations: [send],
       permissions: [

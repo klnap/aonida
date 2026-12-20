@@ -1,7 +1,8 @@
-import { defineModel, text } from 'aonida'
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
 import { z } from 'zod'
 
-export const order = defineModel({
+export const order = Model.collection({
   name: 'order',
   label: 'Orders',
   localization: 'none',

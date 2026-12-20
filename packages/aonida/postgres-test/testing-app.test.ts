@@ -5,7 +5,7 @@ import { Client } from 'pg'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { defineEvent, defineOperation } from '../src/application/instance.js'
+import { Event, Operation } from '../src/application/instance.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { aonidaRepositoryRoot, playgroundAdminUrl, playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
@@ -13,11 +13,11 @@ describe('createTestApp', () => {
   test('uses the real PostgreSQL lifecycle and isolates application fakes', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
-      const protectedOperation = defineOperation({
+      const protectedOperation = Operation({
         name: 'testing.protected', input: z.object({}), access: { permission: 'documents:read' },
         run: () => 'must not run',
       })
-      const event = defineEvent({ name: 'testing.completed', schema: z.object({ id: z.string() }) })
+      const event = Event({ name: 'testing.completed', schema: z.object({ id: z.string() }) })
       const config = {
         models: [],
         modules: [{ name: 'testingOperations', events: [event], operations: [protectedOperation] }],

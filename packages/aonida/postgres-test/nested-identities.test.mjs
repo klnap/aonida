@@ -2,7 +2,7 @@ import { expect, test } from 'vite-plus/test'
 import {
   array,
   blocks,
-  defineModel,
+  Model,
   group,
   text,
   userReference,
@@ -10,7 +10,7 @@ import {
 import { customScenario } from './testing/management.mjs'
 
 const model = 'briefs'
-const briefs = defineModel({
+const briefs = Model.collection({
   name: model,
   lifecycle: { drafts: true, revisions: true },
   localization: 'none',

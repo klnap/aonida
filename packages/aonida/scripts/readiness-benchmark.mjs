@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Client } from 'pg'
-import { createApp, defineJob, defineModule } from 'aonida'
+import { createApp, Job, Module } from 'aonida'
 import { migrate, migrateOwner } from 'aonida/database/postgres'
 
 const admin = new URL(process.env.AONIDA_TEST_POSTGRES_ADMIN_URL)
@@ -18,13 +18,13 @@ const folder = await mkdtemp(join(import.meta.dirname, '.readiness-'))
 const jobProbe = process.argv.includes('--job')
 const started = Promise.withResolvers()
 const release = Promise.withResolvers()
-const modules = jobProbe ? [defineModule({
-  id: 'job-test',
-  jobs: [defineJob({
+const modules = jobProbe ? [Module({
+  name: 'jobTest',
+  jobs: [Job({
     name: 'test.probe', input: { parse(value) { return value } },
     async run() { started.resolve(); await release.promise; return null },
   })],
-})] : Array.from({ length: 6 }, (_, index) => defineModule({ id: 'feature-' + index, migrations: 'feature-' + index }))
+})] : Array.from({ length: 6 }, (_, index) => Module({ name: 'feature' + index, migrations: 'feature-' + index }))
 const config = { models: [], modules, database: { url, migrations: folder }, logger() {},
   authentication: { baseURL: 'https://example.test', secret: randomUUID() } }
 const stats = async () => (await observer.query('SELECT numbackends, sessions, xact_commit FROM pg_stat_database WHERE datname=$1', [name])).rows[0]
@@ -42,7 +42,7 @@ try {
     await mkdir(join(path, 'orm'), { recursive: true })
     await writeFile(join(path, 'orm/Migration20261213000000.js'), `import { Migration } from 'aonida/migrations'
       export class Initial extends Migration { up() { this.addSql('CREATE TABLE settings (id text PRIMARY KEY)') } }`)
-    await migrateOwner({ url, folder: path, owner: 'module:' + module.id })
+    await migrateOwner({ url, folder: path, owner: 'module:' + module.name })
   }
   console.log(process.version, 'after migration', await stats())
   const start = performance.now()

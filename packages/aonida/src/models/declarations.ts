@@ -44,7 +44,7 @@ export const generated = configured<Fields.ComputedField>()('generated')
 export const externalReference = scalar<Fields.ExternalReferenceField>()('externalReference')
 export const userReference = scalar<Omit<Fields.UserReferenceField, 'relationTo' | 'weak' | 'hasMany'>>()('userReference')
 export const rating = scalar<Fields.RatingField>()('rating')
-export const checkbox = scalar<Fields.CheckboxField>()('checkbox')
+export const boolean = scalar<Fields.CheckboxField>()('checkbox')
 export const select = scalar<Fields.SelectField>()('select')
 export const radioGroup = scalar<Fields.RadioGroupField>()('radioGroup')
 export const segmentedControl = scalar<Fields.SegmentedControlField>()('segmentedControl')
@@ -88,11 +88,14 @@ type ReferenceDefinition<T extends Reference> = Omit<T, 'to' | 'many'> &
     : { readonly type: 'polymorphicRelationship'; readonly targets: T['to'] }) &
   (T extends { many: true } ? { readonly hasMany: true } : { readonly hasMany?: boolean })
 
-export function reference<const T extends Reference>(options: Exact<T, Reference>): ReferenceDefinition<T>
-export function reference(options: Reference) {
-  const { to, many, ...rest } = options
+type ReferenceOptions = Omit<Reference, 'to'>
+export function reference<const Target extends Reference['to'], const T extends ReferenceOptions = {}>(
+  to: Target, options?: Exact<T, ReferenceOptions>,
+): ReferenceDefinition<T & { readonly to: Target }>
+export function reference(to: Reference['to'], options: ReferenceOptions = {}) {
+  const { many, ...rest } = options
   const targets = typeof to === 'string' ? [to] : to
-  if (['weak', 'strong', 'cascade', 'restrict', 'onDelete', 'relationTo', 'hasMany'].some(key => key in options) || !Array.isArray(targets) || !targets.length || targets.some(target => typeof target !== 'string' || !target.trim()) || new Set(targets).size !== targets.length)
+  if (['to', 'weak', 'strong', 'cascade', 'restrict', 'onDelete', 'relationTo', 'hasMany'].some(key => key in options) || !Array.isArray(targets) || !targets.length || targets.some(target => typeof target !== 'string' || !target.trim()) || new Set(targets).size !== targets.length)
     throw new OperationError('INVALID_FIELD', 'Specify distinct non-empty reference targets and omit weak.')
   if (typeof to !== 'string' && (rest.inverse || rest.assignment || rest.filter))
     throw new OperationError('INVALID_FIELD', 'Inverse, assignment and filter require a single target model.')
@@ -103,13 +106,15 @@ export function reference(options: Reference) {
   }
 }
 
-type FieldMap = Readonly<Record<string, Declaration>>
+export type FieldMap = Readonly<Record<string, Declaration>>
 type NamedField<F> = F extends Field ? F : F & Field
-type NamedFields<F extends FieldMap> = readonly {
+export type NamedFields<F extends FieldMap> = readonly {
   [K in keyof F]: NamedField<Omit<F[K], 'dashboard' | 'name'> & { readonly name: K }>
 }[keyof F][]
 
-function normalizeFields<F extends FieldMap>(fields: F, owner: string): NamedFields<F> {
+export function normalizeFields<F extends FieldMap>(fields: F, owner: string): NamedFields<F> {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields))
+    throw new OperationError('INVALID_FIELD', 'Declare fields as a keyed object.')
   return Object.entries(fields).map(([key, field]) => {
     if (!/^[a-z][a-zA-Z0-9]*$/.test(key) || !field || typeof field !== 'object' ||
         ['name', 'admin', 'weak', 'strong', 'cascade', 'restrict', 'onDelete'].some(option => option in field))
@@ -130,7 +135,7 @@ function composite<K extends 'group' | 'array'>(type: K) {
 export const group = composite('group')
 export const array = composite('array')
 
-type BlockInput = Omit<Fields.Block, 'fields'> & { readonly fields: FieldMap }
+export type BlockInput = Omit<Fields.Block, 'fields'> & { readonly fields: FieldMap }
 type Blocks = Omit<Options<Fields.BlocksField>, 'blocks'> & { readonly blocks: readonly (BlockInput | string)[] }
 type NormalizedBlock<B> = B extends BlockInput ? Omit<B, 'fields'> & { readonly fields: NamedFields<B['fields']> } : B
 export function blocks<const T extends Blocks>(options: Exact<T, Blocks>): Omit<T, 'blocks'> & {
@@ -188,27 +193,35 @@ function normalizeDashboard({ layout, ...rest }: ModelDashboardConfig): ModelAdm
 
 type ModelOptions = Omit<BaseModel, 'id' | 'fields' | 'admin'> & {
   readonly name: string
-  readonly single?: boolean
   readonly upload?: boolean | Fields.UploadOptions
   readonly dashboard?: ModelDashboardConfig
   readonly fields: Readonly<Record<string, Declaration>>
 }
 
-export function defineModel<const T extends ModelOptions>(options: Exact<T, ModelOptions>) {
-  const { name, fields, single, dashboard, ...rest } = options
-  if (typeof name !== 'string' || !/^[a-z][a-zA-Z0-9]*$/.test(name))
-    throw new OperationError('INVALID_MODEL', 'Use a camelCase model name.')
-  if (['id', 'admin', 'singleton'].some(key => key in options))
-    throw new OperationError('INVALID_MODEL', 'Use name, dashboard and single in model declarations.')
-  checkKeys<ModelOptions>(options, 'model.' + name, { name: true, single: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, rules: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
-  return {
-    ...rest, name: options.name as T['name'], id: options.name as T['name'],
-    singleton: (single ?? false) as T extends { single: infer S } ? S : false,
-    ...(dashboard && { admin: normalizeDashboard(dashboard) }),
-    fields: normalizeFields<T['fields']>(fields, name),
+export type Model = Fields.Model
+export const Model = Object.freeze({ collection: declareModel(false), singleton: declareModel(true) })
+
+function declareModel<S extends boolean>(singleton: S) {
+  type Shape = S extends true ? Omit<ModelOptions, 'upload' | 'hierarchy' | 'orderable'> : ModelOptions
+  return <const T extends ModelOptions>(options: Exact<T, Shape>) => {
+    const { name, fields, dashboard, ...rest } = options
+    // Existing kebab-case identifiers must retain their stored paths and prefixes.
+    if (typeof name !== 'string' || !/^(?:[a-z][a-zA-Z0-9]*|[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+)$/.test(name))
+      throw new OperationError('INVALID_MODEL', 'Use a camelCase model name.')
+    if (singleton && ['upload', 'hierarchy', 'orderable'].some(key => key in options))
+      throw new OperationError('INVALID_MODEL', 'Only collections support uploads, hierarchy and ordering.')
+    if (['id', 'admin', 'singleton'].some(key => key in options))
+      throw new OperationError('INVALID_MODEL', 'Use name and dashboard in model declarations.')
+    checkKeys<ModelOptions>(options, 'model.' + name, { name: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, rules: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+    return {
+      ...rest, name: options.name as T['name'], id: options.name as T['name'],
+      singleton,
+      ...(dashboard && { admin: normalizeDashboard(dashboard) }),
+      fields: normalizeFields<T['fields']>(fields, name),
+    }
   }
 }
 
-export function defineField<const T extends FieldTypeDefinition>(definition: Exact<T, FieldTypeDefinition>): T {
+export function FieldType<const T extends FieldTypeDefinition>(definition: Exact<T, FieldTypeDefinition>): T {
   return definition
 }

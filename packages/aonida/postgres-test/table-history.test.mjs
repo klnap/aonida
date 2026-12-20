@@ -1,10 +1,10 @@
 import { expect, test } from 'vite-plus/test'
-import { defineModel, table } from '../src/models/declarations.js'
+import { Model, table } from '../src/models/declarations.js'
 import { createTableColumnId, createTableRowId } from '../src/models/identity.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'comparisons'
-const comparisons = defineModel({
+const comparisons = Model.collection({
   name: model,
   localization: 'none',
   lifecycle: { drafts: true, revisions: true },

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { defineJob, JobError } from '../jobs/jobs.js'
+import { Job, JobError } from '../jobs/jobs.js'
 import type { JsonValue } from 'aonida/models'
 import type { DatabaseTransaction } from 'aonida/database'
 import type { NotificationEmailDelivery, NotificationEmailEnqueueInput, NotificationEmailJobInput, NotificationEmailRecipient } from './types.js'
@@ -16,7 +16,7 @@ const jobInput = z.object({
 /** Durable, one-recipient-at-a-time email delivery using the application's shared Email Service. */
 export function createNotificationEmailJob(registry: NotificationRegistry,
   resolveRecipient: (userId: string, category: string) => Promise<NotificationEmailRecipient | null>) {
-  return defineJob({
+  return Job({
     name: jobName,
     input: jobInput,
     maxAttempts: 5,

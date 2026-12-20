@@ -1,4 +1,4 @@
-import { defineDashboardExtension, type DashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
+import { DashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
 import { icons as dashboardIcons } from 'aonida/dashboard/components/icons.js'
 import { NotificationInboxPage, NotificationBell } from './notifications/notifications.js'
 const pages = [
@@ -7,7 +7,7 @@ const pages = [
 
 
 
-const extension: DashboardExtension = defineDashboardExtension({
+const extension: DashboardExtension = DashboardExtension({
   id: 'notifications',
   pages,
   views: { NotificationBell },

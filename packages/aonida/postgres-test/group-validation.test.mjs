@@ -1,14 +1,13 @@
 import { expect, test } from 'vite-plus/test'
 import { z } from 'zod'
-import { defineModel, group, text } from '../src/models/declarations.js'
+import { Model, group, text } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'leaflets'
 function declaration(single = false, access) {
-  return defineModel({
+  return (single ? Model.singleton : Model.collection)({
     name: model,
     ...(access ? { access } : {}),
-    ...(single ? { single: true } : {}),
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
     fields: {
@@ -145,7 +144,7 @@ test('unexpected validation failures block publication without exposing the caus
   const rules = z.object({ title: z.string() }).superRefine(() => {
     if (unavailable) throw new Error('private validation detail')
   })
-  const item = defineModel({
+  const item = Model.collection({
     name: 'bulletins',
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },

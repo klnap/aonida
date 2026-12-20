@@ -1,5 +1,15 @@
 # Feature Completion Ledger
 
+## Stage 15.6.3.G · Public declarations
+
+[Authoring and registration](aonida/models-modules-providers.md#application-configuration) · [Module Services](aonida/models-modules-providers.md#application-modules)
+
+- `defineConfig` → `Config`, `defineModel` → `Model.collection` or `Model.singleton` (formerly `single: true`), `defineModule` → `Module`, `defineField` → `FieldType`. The latter declares a custom field type. `defineOperation`, `defineEvent`, `defineJob`, `defineNotification`, `defineStep` and `defineWorkflow` lose the `define` prefix. Dashboard declarations move from `defineDashboardExtension`, `defineWidget` and `defineInjectionZone` to `DashboardExtension`, `Widget` and `InjectionZoneName`. The last declares an identifier and leaves the existing React component `InjectionZone` intact.
+- Move field factory imports to `aonida/fields`. Use `boolean()` for the stored `checkbox` discriminator and `reference(target, options)` instead of `reference({ to: target, ...options })`. Other factory names are unchanged. Module blocks and model extensions now use the same keyed fields as models and nested declarations. Ordered table columns, registered field types and block alternatives remain lists.
+- The Playground's logical schema and PostgreSQL mapping match the pre-migration snapshot, including legacy identifiers. No migration or planner changes. Historical qualification, F8 and production restrictions remain in effect.
+- Local offline CI passed 1,107 tests in 181 files. Installed Bun consumers emitted declarations in NodeNext and Bundler modes, including the starter, guide and independently exported modules. The editor contract and instruction checks passed. Focused PostgreSQL 18 runs covered 138 distinct tests in 27 files after correcting stale imports. Chromium verified Dashboard navigation and direct access with the extension enabled and disabled.
+- A disposable database provisioned from the pre-change Playground schema produced zero candidate migrations. Replaying the historical Playground migrations separately exposed an existing `assets` view marker mismatch (`837f001e` versus `67aef398` on a fresh baseline). Both schemas trigger the same protective refusal on that history. Reconcile it separately before generating further Playground migrations.
+
 ## Stage 15.6.3.B–F · Application modules and service resolution
 
 [Public module guide](aonida/models-modules-providers.md#application-modules) · [Internal ownership](architecture/foundation.md#application-composition-and-module-lifetimes)
@@ -1549,7 +1559,7 @@ Restored strict MikroORM subclass discovery. A lookalike with matching methods i
 
 **NO-GO for 0.1.0.** This entry supersedes the recovery checkpoint for changed contracts and verification only. The architecture, PostgreSQL installation, migration histories and application data remain in place. Work continues on `chore/ownership-based-testing` at `a3ed473019d6d0b98f881184ee23a12b9fba6c06`. Nothing staged. The working tree includes 129 modified, 736 deleted and 839 individual untracked files, including the pre-existing consolidation. Preserve untracked source as well as tracked changes. No commit, release or deployment.
 
-### Current contract
+### Contract at this checkpoint (superseded by Stage 15.6.3.G)
 
 - Use `defineConfig` and `createApp` from `aonida`. Register keyed `defineModel` declarations once, standalone or on a `defineModule`. Use stable `name`, instance `id`, display `label`, `single`, `dashboard`, field factories and `defineField` for custom types. `models/declarations.ts` lowers groups, arrays, inline blocks, exact numerics, tables, references and Media into the existing compiler. Layout regions feed the existing Dashboard rows. Full document TypeIDs and owner IDs are preserved.
 - Use `modules.required` and `modules.optional`. The registry rejects obsolete dependency keys, missing required modules, conflicting registrations and cycles. Setup and subscriptions are instance-local with reverse disposal. Operations and Jobs use `run({ input, app, ctx })`. Operations share the Actor and transaction. A Job receives an attempt context with cancellation and progress. A Job without a result persists null. Event contracts use `schema` in `events`, listeners use `payload` in `subscriptions`. Durable delivery stays on the transactional Outbox.

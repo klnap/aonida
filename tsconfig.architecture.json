@@ -27,6 +27,7 @@
       "@aonida/cli": [
         "./packages/cli/src/index.ts"
       ],
+      "aonida/fields": ["./packages/aonida/src/fields.ts"],
       "aonida": [
         "./packages/aonida/src/index.ts"
       ],

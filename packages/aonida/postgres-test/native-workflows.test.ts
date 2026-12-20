@@ -1,15 +1,16 @@
 import { test, expect } from 'vite-plus/test'
 import { z } from 'zod'
-import { defineModel, text, defineEvent, defineModule, defineOperation, defineWorkflow, defineStep, WorkflowRetry } from '../src/index.js'
+import { Model, Event, Module, Operation, Workflow, Step, WorkflowRetry } from '../src/index.js'
+import { text } from '../src/fields.js'
 import { access, fixture, login, persisted, processReady } from './testing/workflows.js'
 
 test('idempotent admission, fenced Job continuations, validated replay and definition pinning', async () => {
   const calls: string[] = []
-  const draft = defineOperation({ name: 'articles.draft', input: z.string(), output: z.string(), workflow: 'transactional', access,
+  const draft = Operation({ name: 'articles.draft', input: z.string(), output: z.string(), workflow: 'transactional', access,
     run({ input,ctx }) { calls.push(ctx.actor.id); return input.trim() } })
-  const flow = defineWorkflow({ name: 'articles.import', input: z.string(), version: 1, access,
+  const flow = Workflow({ name: 'articles.import', input: z.string(), version: 1, access,
     async run({ step,input }) { return step.run('draft',draft,input) } })
-  const feature = defineModule({ name: 'articles',operations: [draft],workflows: [flow] })
+  const feature = Module({ name: 'articles',operations: [draft],workflows: [flow] })
   await fixture(feature,async ({ app,actor,sql,reopen }) => {
     const options = { actor,idempotencyKey: 'news' }
     const [id,duplicate] = await Promise.all([app.workflows.start(flow,' news ',options),app.workflows.start(flow.name,' news ',options)])
@@ -27,7 +28,7 @@ test('idempotent admission, fenced Job continuations, validated replay and defin
     expect(await fresh.app.workflows.get(id,fresh)).toMatchObject({ status: 'succeeded',output: 'news',attempts: 1 })
     expect(calls).toEqual([actor.id])
     const next = await fresh.app.workflows.start(flow,'new',fresh)
-    const changed = await reopen({ ...feature, workflows: [defineWorkflow({ ...flow,version: 2 })] })
+    const changed = await reopen({ ...feature, workflows: [Workflow({ ...flow,version: 2 })] })
     await processReady(changed.app)
     expect(await changed.app.workflows.get(next,changed)).toMatchObject({ status: 'failed',code: 'INCOMPATIBLE' })
     expect(calls).toHaveLength(1)
@@ -36,9 +37,9 @@ test('idempotent admission, fenced Job continuations, validated replay and defin
 
 test('ambiguous effects stop until audited resolution and idempotent retries reuse the key', async () => {
   const calls: string[] = []
-  const flow = (mode: 'external'|'idempotent') => defineWorkflow({ name: 'payments.' + mode, version: 1, access, input: z.string(),
+  const flow = (mode: 'external'|'idempotent') => Workflow({ name: 'payments.' + mode, version: 1, access, input: z.string(),
     async run({ step,input }) {
-      return step.run('pay',defineStep({ name: 'payments.charge',mode,input: z.string(),output: z.number(),
+      return step.run('pay',Step({ name: 'payments.charge',mode,input: z.string(),output: z.number(),
         async run({ key }) {
           calls.push(key)
           if (mode === 'external' || calls.length === 2) throw new WorkflowRetry()
@@ -73,9 +74,9 @@ test('ambiguous effects stop until audited resolution and idempotent retries reu
 test('nested provisioning joins parallel effects and resumes reverse compensation after a conflict', async () => {
   const calls: string[] = []
   let conflict = true
-  const reserve = defineOperation({ name: 'order.reserve', workflow: 'transactional', input: z.string(),access,
+  const reserve = Operation({ name: 'order.reserve', workflow: 'transactional', input: z.string(),access,
     run({ input }) { calls.push('reserve:' + input); return { id: input, version: 1 } } })
-  const release = defineOperation({ name: 'order.release', workflow: 'transactional',
+  const release = Operation({ name: 'order.release', workflow: 'transactional',
     input: z.object({ id: z.string(), version: z.number().transform(n => n + 1) }),access,
     run({ input }) {
       if (input.version !== 2) throw Error('Release input was transformed twice')
@@ -84,7 +85,7 @@ test('nested provisioning joins parallel effects and resumes reverse compensatio
       return input.version
     } })
   const undo = { compensate: release, prepare: (result: { id: string; version: number }) => result }
-  const provision = defineWorkflow({ name: 'tenant.provision',version: 1,input: z.boolean(),access,
+  const provision = Workflow({ name: 'tenant.provision',version: 1,input: z.boolean(),access,
     async run({ input,step }) {
       const tenant = await step.run('tenant',reserve,'tenant',undo)
       const [storage,seat] = await step.parallel('resources',[
@@ -97,7 +98,7 @@ test('nested provisioning joins parallel effects and resumes reverse compensatio
       ])
       return [tenant.id,storage.id,seat]
     } })
-  const order = defineWorkflow({ name: 'order.fulfil', version: 1, input: z.boolean(),access,
+  const order = Workflow({ name: 'order.fulfil', version: 1, input: z.boolean(),access,
     async run({ step,input }) {
       await step.run('stock',reserve,'stock',undo)
       return step.workflow('child',provision,input)
@@ -120,8 +121,8 @@ test('nested provisioning joins parallel effects and resumes reverse compensatio
 },60000)
 
 test('returns correlate early and late events, release the worker, sleep, time out and cancel', async () => {
-  const received = defineEvent({ name: 'returns.received',durable: true,schema: z.object({ token: z.string() }) })
-  const flow = defineWorkflow({ name: 'returns.process',version: 1,access,input: z.string(),
+  const received = Event({ name: 'returns.received',durable: true,schema: z.object({ token: z.string() }) })
+  const flow = Workflow({ name: 'returns.process',version: 1,access,input: z.string(),
     signals: [{ event: received,field: 'token' }],
     async run({ input,step }) {
       const outcome = await step.waitForEvent('receipt',received,{ field: 'token',equals: input,timeoutMs: input === 'expire' ? 10 : 60000 })
@@ -129,7 +130,7 @@ test('returns correlate early and late events, release the worker, sleep, time o
       await step.sleep('backoff',5)
       return outcome.payload.token
     } })
-  const feature = defineModule({ name: 'returns',events: [received],workflows: [flow] })
+  const feature = Module({ name: 'returns',events: [received],workflows: [flow] })
   await fixture(feature,async ({ app,actor,reopen,sql }) => {
     await app.events.emit(received,{ token: 'early' })
     expect(await app.processOutbox()).toMatchObject({ accepted: 1 })
@@ -154,8 +155,8 @@ test('returns correlate early and late events, release the worker, sleep, time o
 },60000)
 
 test('explicit system profiles start from a durable subscription and a recurring Job', async () => {
-  const event = defineEvent({ name: 'catalog.sync', durable: true, schema: z.string() })
-  const sync = defineWorkflow({ name: 'catalog.import',version: 1,input: z.string(),access,
+  const event = Event({ name: 'catalog.sync', durable: true, schema: z.string() })
+  const sync = Workflow({ name: 'catalog.import',version: 1,input: z.string(),access,
     system: { access: { permissions: [access.permission],models: [],locales: [] }, event,scheduleInput: 'schedule' },
     async run({ input }) { return input.toUpperCase() } })
   await fixture({ name: 'catalog',events: [event],workflows: [sync] },async ({ app,sql }) => {
@@ -172,15 +173,15 @@ test('explicit system profiles start from a durable subscription and a recurring
 test('current IAM intersects the start ceiling across nested calls, control requests and revocation', async () => {
   const calls: string[] = []
   const readAccess = { permission: 'teams:read' } as const
-  const restricted = defineOperation({ name: 'team.extra', workflow: 'transactional', input: z.string(),access,
+  const restricted = Operation({ name: 'team.extra', workflow: 'transactional', input: z.string(),access,
     run() { calls.push('escaped'); return 'unexpected' } })
-  const read = defineOperation({ name: 'team.read', workflow: 'transactional', input: z.string(),access: readAccess,
+  const read = Operation({ name: 'team.read', workflow: 'transactional', input: z.string(),access: readAccess,
     async run({ input,app,ctx }) {
       if (input === 'nested') return app.api.execute(restricted,input)
       calls.push(ctx.actor.id)
       return input
     } })
-  const flow = defineWorkflow({ name: 'team.process', version: 1,input: z.string(),access: readAccess,
+  const flow = Workflow({ name: 'team.process', version: 1,input: z.string(),access: readAccess,
     async run({ input,step }) { return step.run('read',read,input) } })
   await fixture({ name: 'team', operations: [restricted,read],workflows: [flow] }, async ({ host,actor: owner,app }) => {
     const iam = host.services.accessManagement
@@ -211,22 +212,22 @@ test('current IAM intersects the start ceiling across nested calls, control requ
 },60000)
 
 test('CMS draft import and conditional product publication use real managed document Operations', async () => {
-  const models = ['article','product'].map(name => defineModel({ name, localization: 'none',lifecycle: { drafts: true, revisions: true },fields: { title: text() } }))
+  const models = ['article','product'].map(name => Model.collection({ name, localization: 'none',lifecycle: { drafts: true, revisions: true },fields: { title: text() } }))
   const data = z.object({ title: z.string() })
   const saved = z.object({ id: z.string(),version: z.number() })
-  const draft = (model: string) => defineOperation({ name: model + '.draft',workflow: 'transactional',access,input: data,output: saved,
+  const draft = (model: string) => Operation({ name: model + '.draft',workflow: 'transactional',access,input: data,output: saved,
     async run({ ctx,input }) {
       const row = await ctx.documents.create({ model,data: input })
       return { id: row.id,version: row.version! }
     } })
   const article = draft('article'), product = draft('product')
-  const publish = defineOperation({ name: 'product.publish',workflow: 'transactional',access,input: saved,
+  const publish = Operation({ name: 'product.publish',workflow: 'transactional',access,input: saved,
     async run({ ctx,input }) {
       return (await ctx.documents.publish({ model: 'product',id: input.id,expectedVersion: input.version })).id
     } })
-  const articles = defineWorkflow({ name: 'article.import',version: 1,access,input: data,
+  const articles = Workflow({ name: 'article.import',version: 1,access,input: data,
     async run({ input,step }) { return step.run('draft',article,input) } })
-  const products = defineWorkflow({ name: 'product.sync',version: 1,access,
+  const products = Workflow({ name: 'product.sync',version: 1,access,
     input: z.array(z.object({ sku: z.string(),title: z.string(),publish: z.boolean() })),
     async run({ input,step }) {
       const ids = []
@@ -249,13 +250,13 @@ test('CMS draft import and conditional product publication use real managed docu
 
 test('timeouts require reconciliation, validation precedes entry, and terminal delivery can be repaired', async () => {
   let calls = 0
-  const send = defineStep({ name: 'supplier.send',mode: 'external',input: z.string().min(1),output: z.string(),timeoutMs: 20,
+  const send = Step({ name: 'supplier.send',mode: 'external',input: z.string().min(1),output: z.string(),timeoutMs: 20,
     async run({ signal }) {
       calls++
       await new Promise<void>(resolve => signal.addEventListener('abort',() => resolve(),{ once: true }))
       return 'late'
     } })
-  const flow = defineWorkflow({ name: 'supplier.post',version: 1,access,input: z.string(),
+  const flow = Workflow({ name: 'supplier.post',version: 1,access,input: z.string(),
     async run({ step,input }) { return step.run('send',send,input) } })
   await fixture({ name: 'supplier',workflows: [flow] },async ({ app,actor,sql,host }) => {
     expect((await host.services.diagnostics()).checks).toContainEqual(expect.objectContaining({ capability: 'workflows',status: 'healthy' }))
@@ -282,7 +283,7 @@ test('timeouts require reconciliation, validation precedes entry, and terminal d
 test('worker shutdown reaches the transactional Operation and leaves its occurrence recoverable', async () => {
   const controller = new AbortController()
   let calls = 0
-  const write = defineOperation({ name: 'sync.write', input: z.string(), access, workflow: 'transactional',
+  const write = Operation({ name: 'sync.write', input: z.string(), access, workflow: 'transactional',
     async run({ ctx,input }) {
       if (++calls === 1) {
         expect(ctx.signal).toBeInstanceOf(AbortSignal)
@@ -291,7 +292,7 @@ test('worker shutdown reaches the transactional Operation and leaves its occurre
       }
       return input
     } })
-  const flow = defineWorkflow({ name: 'sync.import', input: z.string(), version: 1, access,
+  const flow = Workflow({ name: 'sync.import', input: z.string(), version: 1, access,
     async run({ step,input }) { return step.run('write',write,input) } })
   await fixture({ name: 'sync', operations: [write], workflows: [flow] }, async ({ app,actor,sql }) => {
     const id = await app.workflows.start(flow,'text',{ actor })
@@ -307,12 +308,12 @@ test('worker shutdown reaches the transactional Operation and leaves its occurre
 
 test('cancellation during an idempotent retry delay preserves the uncertain provider receipt', async () => {
   const accepted = new Set<string>()
-  const charge = defineStep({ name: 'billing.charge',mode: 'idempotent',input: z.string(),output: z.string(),
+  const charge = Step({ name: 'billing.charge',mode: 'idempotent',input: z.string(),output: z.string(),
     async run({ key }) {
       accepted.add(key)
       throw new WorkflowRetry()
     } })
-  const flow = defineWorkflow({ name: 'billing.collect',version: 1,input: z.string(),access,
+  const flow = Workflow({ name: 'billing.collect',version: 1,input: z.string(),access,
     async run({ step,input }) { return step.run('charge',charge,input) } })
   await fixture({ name: 'billing',workflows: [flow] },async ({ app,actor }) => {
     const id = await app.workflows.start(flow,'invoice',{ actor })
@@ -331,14 +332,14 @@ test('cancellation during an idempotent retry delay preserves the uncertain prov
 test('interrupted deliveries cannot invoke a transactional occurrence a fourth time', async () => {
   let controller = new AbortController()
   let calls = 0
-  const write = defineOperation({ name: 'sync.write',input: z.string(),access,workflow: 'transactional',
+  const write = Operation({ name: 'sync.write',input: z.string(),access,workflow: 'transactional',
     async run({ ctx,input }) {
       calls++
       controller.abort()
       ctx.signal!.throwIfAborted()
       return input
     } })
-  const flow = defineWorkflow({ name: 'sync.import',version: 1,input: z.string(),access,
+  const flow = Workflow({ name: 'sync.import',version: 1,input: z.string(),access,
     async run({ step,input }) { return step.run('write',write,input) } })
   await fixture({ name: 'sync',operations: [write],workflows: [flow] },async ({ app,actor,sql }) => {
     const id = await app.workflows.start(flow,'text',{ actor })
@@ -357,9 +358,9 @@ test('interrupted deliveries cannot invoke a transactional occurrence a fourth t
 
 test('reconciliation binds both decisions to the inspected provider invocation', async () => {
   let calls = 0
-  const send = defineStep({ name: 'supplier.send',mode: 'external',input: z.string(),output: z.string(),
+  const send = Step({ name: 'supplier.send',mode: 'external',input: z.string(),output: z.string(),
     async run() { calls++; throw Error('response lost') } })
-  const flow = defineWorkflow({ name: 'supplier.order',version: 1,access,input: z.string(),
+  const flow = Workflow({ name: 'supplier.order',version: 1,access,input: z.string(),
     async run({ step,input }) { return step.run('send',send,input) } })
   await fixture({ name: 'supplier',workflows: [flow] },async ({ app,actor,sql }) => {
     const id = await app.workflows.start(flow,'order',{ actor })
@@ -394,15 +395,15 @@ test('reconciliation binds both decisions to the inspected provider invocation',
 },60000)
 
 test('checkpoint locks serialize IAM revocation with local effects', async () => {
-  const event = defineEvent({ name: 'audit.saved',durable: true,schema: z.string() })
+  const event = Event({ name: 'audit.saved',durable: true,schema: z.string() })
   let beforeCheckpoint: (() => Promise<void>) | undefined
-  const write = defineOperation({ name: 'audit.write',workflow: 'transactional',access,input: z.string(),
+  const write = Operation({ name: 'audit.write',workflow: 'transactional',access,input: z.string(),
     async run({ input,app }) {
       await app.events.emit(event,input)
       await beforeCheckpoint?.()
       return input
     } })
-  const flow = defineWorkflow({ name: 'audit.record',version: 1,input: z.string(),access,
+  const flow = Workflow({ name: 'audit.record',version: 1,input: z.string(),access,
     async run({ input,step }) {
       const result = await step.run('save',write,input,{ compensate: write,prepare: () => 'release' })
       if (input === 'undo') throw Error('release required')
@@ -530,10 +531,10 @@ test('checkpoint locks serialize IAM revocation with local effects', async () =>
 },60000)
 
 test('completed waits and prior receipts stay separate from the failed action outcome', async () => {
-  const ready = defineEvent({ name: 'audit.ready',durable: true,schema: z.object({ token: z.string() }) })
-  const write = defineOperation({ name: 'audit.write',workflow: 'transactional',access,input: z.string(),
+  const ready = Event({ name: 'audit.ready',durable: true,schema: z.object({ token: z.string() }) })
+  const write = Operation({ name: 'audit.write',workflow: 'transactional',access,input: z.string(),
     run({ input }) { if (input === 'fail') throw Error('rollback'); return input } })
-  const flow = defineWorkflow({ name: 'audit.check',version: 1,input: z.string(),access,
+  const flow = Workflow({ name: 'audit.check',version: 1,input: z.string(),access,
     signals: [{ event: ready,field: 'token' }],
     async run({ input,step }) {
       if (input === 'timer') await step.sleep('timer',1)
@@ -569,18 +570,18 @@ test('completed waits and prior receipts stay separate from the failed action ou
 
 test('parallel failure selection survives restart, reconciliation and reversed local settlement', async () => {
   let release!: () => void, barrier!: Promise<void>, first = ''
-  const restricted = defineOperation({ name: 'review.restricted',access: { permission: 'documents:write' },
+  const restricted = Operation({ name: 'review.restricted',access: { permission: 'documents:write' },
     workflow: 'transactional',input: z.string(),run() { return 'unexpected' } })
-  const local = defineOperation({ name: 'review.local',access,workflow: 'transactional',input: z.string(),
+  const local = Operation({ name: 'review.local',access,workflow: 'transactional',input: z.string(),
     async run({ input,app }) {
       if (first !== input) await barrier
       if (input === 'deny') return app.api.execute(restricted,input)
       if (input === 'retry') throw new WorkflowRetry()
       throw Error('rejected')
     } })
-  const provider = defineStep({ name: 'review.provider',mode: 'external',input: z.string(),output: z.string(),
+  const provider = Step({ name: 'review.provider',mode: 'external',input: z.string(),output: z.string(),
     async run() { throw Error('response lost') } })
-  const flow = defineWorkflow({ name: 'review.flow',version: 1,input: z.array(z.string()),access,
+  const flow = Workflow({ name: 'review.flow',version: 1,input: z.array(z.string()),access,
     async run({ step,input }) {
       return step.parallel('fork',[
         b => b.run('left',local,input[0]!), b => b.run('right',local,input[1]!),
@@ -653,14 +654,14 @@ test('parallel failure selection survives restart, reconciliation and reversed l
 
 test('partial reconciliation preserves the forward failure through cancellation and cleanup retry', async () => {
   let conflict = true, calls = 0
-  const effect = defineOperation({ name: 'stock.change',access,workflow: 'transactional',input: z.string(),
+  const effect = Operation({ name: 'stock.change',access,workflow: 'transactional',input: z.string(),
     run({ input }) {
       if (input === 'reject' || input === 'release' && conflict) throw Error('version conflict')
       return input
     } })
-  const provider = defineStep({ name: 'stock.notify',mode: 'external',input: z.string(),output: z.string(),
+  const provider = Step({ name: 'stock.notify',mode: 'external',input: z.string(),output: z.string(),
     async run() { calls++; throw Error('response lost') } })
-  const flow = defineWorkflow({ name: 'stock.reserve',version: 1,input: z.string(),access,
+  const flow = Workflow({ name: 'stock.reserve',version: 1,input: z.string(),access,
     async run({ step,input }) {
       await step.run('hold',effect,input,{ compensate: effect,prepare: () => 'release' })
       return step.parallel('fork',[
@@ -713,9 +714,9 @@ test('partial reconciliation preserves the forward failure through cancellation 
 
 test('reconciliation validates the admitted calls before advancing a completed parallel sibling',async () => {
   const calls: string[] = []
-  const send = defineStep({ name: 'supplier.send',mode: 'external',input: z.string(),output: z.string(),
+  const send = Step({ name: 'supplier.send',mode: 'external',input: z.string(),output: z.string(),
     async run({ input }) { calls.push(input); throw Error('lost response') } })
-  const flow = defineWorkflow({ name: 'supplier.batch',version: 1,input: z.string(),access,
+  const flow = Workflow({ name: 'supplier.batch',version: 1,input: z.string(),access,
     async run({ step,input }) {
       return step.parallel('batch',[
         async b => {

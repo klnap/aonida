@@ -1,6 +1,7 @@
-import { defineModel, mediaFraming, reference, text } from 'aonida'
+import { Model } from 'aonida'
+import { mediaFraming, reference, text } from 'aonida/fields'
 
-export const Assets = defineModel({
+export const Assets = Model.collection({
   name: 'assets',
   labels: { singular: 'Asset', plural: 'Assets' },
   localization: 'none',
@@ -10,7 +11,7 @@ export const Assets = defineModel({
     name: text({ required: true }),
     alt: text({ label: 'Alternative text' }),
     framing: mediaFraming({ label: 'Default framing', defaultValue: {} }),
-    poster: reference({ to: 'assets', label: 'Video poster' }),
+    poster: reference('assets', { label: 'Video poster' }),
     posterFraming: mediaFraming({ label: 'Poster framing', defaultValue: {} }),
   },
 })

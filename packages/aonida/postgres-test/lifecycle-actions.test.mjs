@@ -1,11 +1,11 @@
 import { createAppHost } from '../src/application/instance.js'
 import { aonidaRepositoryRoot, playgroundMigrations } from '../../../tooling/testing/postgres/support.js'
 import { test, expect } from 'vite-plus/test'
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 
 const disabled = action => ({ code: 'LIFECYCLE_ACTION_DISABLED', params: { action } })
-const model = (name, actions, options = {}) => defineModel({
+const model = (name, actions, { single, ...options } = {}) => (single ? Model.singleton : Model.collection)({
   name, localization: 'none', fields: { title: text() },
   lifecycle: { drafts: true, revisions: true, actions }, ...options,
 })

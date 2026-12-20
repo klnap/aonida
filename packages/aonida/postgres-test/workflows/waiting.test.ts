@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import { expect, test } from 'vite-plus/test'
 import type { Steps } from './contracts.js'
-import { defineEvent, defineJob, type App } from 'aonida'
+import { Event, Job, type App } from 'aonida'
 import { migrate } from 'aonida/database/postgres'
 import { z } from 'zod'
 import { createAppHost } from '../../dist/packages/aonida/src/application/instance.js'
@@ -26,8 +26,8 @@ test('returns survive early Outbox delivery, restart, duplicate, cancellation an
       END $$;
       CREATE TRIGGER probe_arm AFTER INSERT ON aonida_jobs.cms_job_execution
         FOR EACH ROW EXECUTE FUNCTION probe_arm();`)
-    const received = defineEvent({ name: 'returns.received', durable: true, schema: z.object({ id: z.string() }) })
-    const requested = defineEvent({ name: 'returns.requested', durable: true, schema: z.object({ id: z.string() }) })
+    const received = Event({ name: 'returns.received', durable: true, schema: z.object({ id: z.string() }) })
+    const requested = Event({ name: 'returns.requested', durable: true, schema: z.object({ id: z.string() }) })
     const eventSql = `INSERT INTO probe_wait VALUES ($1,'early',$2)
       ON CONFLICT (id) DO UPDATE SET state='received', event=excluded.event
       WHERE probe_wait.state='waiting' RETURNING state`
@@ -62,18 +62,18 @@ test('returns survive early Outbox delivery, restart, duplicate, cancellation an
       }
     }
     const turns: string[] = []
-    const resume = defineJob({
+    const resume = Job({
       name: 'returns.resume', input: z.object({}),
       async run({ app }) { turns.push(await turn(app)) },
     })
-    const timer = defineJob({
+    const timer = Job({
       name: 'returns.timer', input: z.object({ id: z.string() }),
       async run({ input, app }) {
         await sql.unsafe(timeoutSql, [input.id])
         if (input.id === 'cooldown') await app.jobs.enqueue(resume.name, {}, { idempotencyKey: 'sleep:cooldown' })
       },
     })
-    const start = defineJob({
+    const start = Job({
       name: 'returns.start', input: z.object({ cause: z.enum(['event', 'schedule']), event: z.string().optional() }),
       async run({ input, ctx }) {
         await sql`INSERT INTO probe_start VALUES (${input.event ?? ctx.executionId}, ${input.cause}) ON CONFLICT DO NOTHING`

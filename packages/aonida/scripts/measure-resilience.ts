@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { Client } from 'pg'
 import { z } from 'zod'
-import { createApp, defineOperation, defineWorkflow, localStorage } from 'aonida'
+import { createApp, Module, Operation, Workflow, localStorage } from 'aonida'
 import { createTestDatabase } from 'aonida/testing'
 
 const adminUrl = process.env.AONIDA_TEST_POSTGRES_ADMIN_URL
@@ -16,9 +16,9 @@ assert(['127.0.0.1', '[::1]'].includes(target.hostname) && ['/postgres', '/templ
 assert(!target.search && !target.hash)
 const migrations = resolve('apps/playground/migrations')
 const access = { permission: 'documents:read' } as const
-const echo = defineOperation({ name: 'probe.echo', workflow: 'transactional', access, input: z.number(),
+const echo = Operation({ name: 'probe.echo', workflow: 'transactional', access, input: z.number(),
   run: ({ input }) => input })
-const flow = defineWorkflow({ name: 'probe.roundTrip', version: 1, input: z.number(), access,
+const flow = Workflow({ name: 'probe.roundTrip', version: 1, input: z.number(), access,
   system: { access: { permissions: [access.permission], models: [], locales: [] }, scheduleInput: 42 },
   async run({ input, step }) { return step.run('echo', echo, input) } })
 
@@ -37,7 +37,7 @@ try {
       const app = await createApp({
         models: [], database: { url: fixture.url, migrations }, logger: () => {},
         providers: { storage: { default: localStorage({ directory }) } },
-        modules: [{ name: 'probe', operations: [echo], workflows: [flow] }],
+        modules: [Module({ name: 'probe', operations: [echo], workflows: [flow] })],
       }, { production: false })
       try {
         assert(await app.ready())

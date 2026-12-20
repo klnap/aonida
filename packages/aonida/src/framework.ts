@@ -26,25 +26,17 @@ export type { ContentAPIOptions, ContentFieldAccess, ContentFilterOperator, Cont
 export type { ContentSearchInput, ContentSearchResult, ContentSearchHit, ModelSearch, SearchGrant, SearchWeight } from "../../modules/content/search.js"
 export { searchFilename } from "../../modules/content/search.js"
 export { validateValue as validateContentFieldValue } from "../../modules/content/validation.js"
-export {
-  defineModel, defineField, identifier, primitiveList, dictionary, slug, union, computed, generated,
-  externalReference, userReference, integer, text, textarea, richText, reference, media, group, array,
-  blocks, email, telephone, url, color, icon, code, markdown, number, percentage, slider, rating,
-  checkbox, select, radioGroup, segmentedControl, buttonGroup, cardSelect, multiSelect, checkboxGroup,
-  alignment, tags, country, language, locale, currency, timezone, time, duration, dateRange,
-  dateTimeRange, timeRange, geolocation, address, bigInteger, decimal, money, numberRange, decimalRange,
-  date, datetime, link, json, mediaFraming, table,
-} from './models/declarations.js'
+export { Model, FieldType } from './models/declarations.js'
 export type { ModelDashboardConfig, Reference } from './models/declarations.js'
 export type { LocalDocument as Document } from '../../modules/content/types.js'
 export type { TrustedActor as Actor } from './contracts/actor.js'
-export { defineJob, JobError } from "../../modules/jobs/jobs.js"
-export type { JobAttempt, JobBatch, JobChain, JobDefinition as Job, JobEnqueueOptions, JobExecution, JobHandlerContext, JobInputSchema, JobProgress, JobRecurrence, JobSchedule, JobScheduleInput, JobTransactionAPI, JobsAPI, JobStatus } from "../../modules/jobs/jobs.js"
+export { Job, JobError } from "../../modules/jobs/jobs.js"
+export type { JobAttempt, JobBatch, JobChain, JobEnqueueOptions, JobExecution, JobHandlerContext, JobInputSchema, JobProgress, JobRecurrence, JobSchedule, JobScheduleInput, JobTransactionAPI, JobsAPI, JobStatus } from "../../modules/jobs/jobs.js"
 export type { PublicationSchedule, PublicationScheduleAPI, PublicationScheduleInput } from "../../modules/content/publication/publication-scheduling.js"
 export type { PublicationScheduleStatus } from './database/types.js'
 export type { ContentRelease, ContentReleaseAPI, ContentReleaseInput } from "../../modules/content/publication/content-releases.js"
 export type { ContentReleaseExecutionRecord, ContentReleaseStatus, StoredContentRelease, StoredContentReleaseEntry } from './database/types.js'
-export type { AddressField, AdminTabConfig as DashboardTabConfig, AlignmentField, AssetUsageField, BigIntegerField, Block, BlockIcon, ButtonGroupField, CardSelectField, CheckboxField, CheckboxGroupField, CodeField, ColorField, CollectionColumnConfig as ModelColumnConfig, ComputationExpression, ComputationResultType, ComputedField, CountryField, CurrencyField, DateField, DateRangeField, DateTimeRangeField, DecimalField, DecimalRangeField, DictionaryField, DurationField, DynamicOptionsSource, EmailField, ExactRoundingMode, ExternalReferenceField, Field, FieldAdminConfig as FieldDashboardConfig, FieldTypeDefinition, FieldValueValidationContext, GeolocationField, IconField, IntegerField, JsonValue, LanguageField, LifecycleOperation, LocalizationMode, LocaleField, LocaleMetadata, MarkdownField, MoneyField, MultiSelectField, NumberField, NumberRangeField, OptionField, PercentageField, PolymorphicRelationshipField, PrimitiveListField, PublicationCompleteness, RelationshipFilter, LogicalDataType, MediaFramingField, Model, ModelExtension, Module, ModuleSetupContext, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RadioGroupField, RatingField, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectField, SelectOption, SegmentedControlField, SliderField, SlugField, TagsField, TableColumnField, TableColumnType, TableField, TelephoneField, TimeField, TimeRangeField, TimezoneField, URLField, UnionField, UserReferenceField, UploadOptions } from "./models/types.js"
+export type { AddressField, AdminTabConfig as DashboardTabConfig, AlignmentField, AssetUsageField, BigIntegerField, Block, BlockIcon, ButtonGroupField, CardSelectField, CheckboxField, CheckboxGroupField, CodeField, ColorField, CollectionColumnConfig as ModelColumnConfig, ComputationExpression, ComputationResultType, ComputedField, CountryField, CurrencyField, DateField, DateRangeField, DateTimeRangeField, DecimalField, DecimalRangeField, DictionaryField, DurationField, DynamicOptionsSource, EmailField, ExactRoundingMode, ExternalReferenceField, Field, FieldAdminConfig as FieldDashboardConfig, FieldTypeDefinition, FieldValueValidationContext, GeolocationField, IconField, IntegerField, JsonValue, LanguageField, LifecycleOperation, LocalizationMode, LocaleField, LocaleMetadata, MarkdownField, MoneyField, MultiSelectField, NumberField, NumberRangeField, OptionField, PercentageField, PolymorphicRelationshipField, PrimitiveListField, PublicationCompleteness, RelationshipFilter, LogicalDataType, MediaFramingField, ModelExtension, ModuleSetupContext, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RadioGroupField, RatingField, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectField, SelectOption, SegmentedControlField, SliderField, SlugField, TagsField, TableColumnField, TableColumnType, TableField, TelephoneField, TimeField, TimeRangeField, TimezoneField, URLField, UnionField, UserReferenceField, UploadOptions } from "./models/types.js"
 export type { Media, MediaUploadInput } from './application/instance.js'
 export type { StorageAPI as Storage } from './providers/storage/types.js'
 export type { MediaReconcileReport } from "../../modules/media/api.js"
@@ -65,7 +57,7 @@ export type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, Red
 export { normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey, MAX_REDIRECT_CHAIN_HOPS } from "../../modules/redirects/redirects.js"
 export type { RedirectAPI, RedirectResolveResult, RedirectScopeAPI } from "../../modules/redirects/redirects.js"
 export type { RedirectPathOptions, RedirectModelPathOptions, RedirectsConfiguration } from "../../modules/redirects/redirects.js"
-export { defineNotification } from "../../modules/notifications/index.js"
+export { Notification } from "../../modules/notifications/index.js"
 export type { NotificationAPI } from "../../modules/notifications/index.js"
 export type { NotificationChannel, NotificationDefinition, NotificationPage, NotificationPreference, NotificationQuery, NotificationRecord, NotificationResource, NotificationSendInput, NotificationTypeInfo } from "../../modules/notifications/index.js"
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './database/types.js'
@@ -97,7 +89,7 @@ export type { PresetLibrary, PresetStore, PublicQueryField, PublicQuerySchema } 
 export type { IdentifierField } from "./models/types.js"
 export { canReadLocalComputation } from "../../modules/content/computation.js"
 
-export { defineModule } from './models/types.js'
+export { Module } from './models/types.js'
 export type { UploadTransport } from "../../modules/media/upload-transport.js"
 
 export type { Tag, TagCommand, TagFilter, TagResult } from './contracts/dashboard/tags.js'

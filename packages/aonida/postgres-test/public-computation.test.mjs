@@ -1,12 +1,12 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
-import { defineModel, text, computed, reference } from '../src/models/declarations.js'
+import { Model, text, computed, reference } from '../src/models/declarations.js'
 
 const content = { public: true }
 const field = (path) => ({ op: 'field', path })
 const label = (...values) =>
   computed({ content, resultType: 'string', expression: { op: 'concat', values } })
-const writer = defineModel({
+const writer = Model.collection({
   name: 'contributor',
   localization: 'none',
   content,
@@ -18,13 +18,13 @@ const writer = defineModel({
     display: label({ op: 'literal', value: 'By ', valueType: 'string' }, field('full')),
   },
 })
-const post = defineModel({
+const post = Model.collection({
   name: 'column',
   localization: 'none',
   content,
   fields: {
-    lead: reference({ to: 'contributor', content }),
-    team: reference({ to: 'contributor', many: true, content }),
+    lead: reference('contributor', { content }),
+    team: reference('contributor', { many: true, content }),
   },
 })
 test(

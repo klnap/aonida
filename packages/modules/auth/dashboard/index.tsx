@@ -1,4 +1,4 @@
-import { defineDashboardExtension, type DashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
+import { DashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
 import { icons as dashboardIcons } from 'aonida/dashboard/components/icons.js'
 import { AccountSettings } from './account/account-settings.js'
 import { AccessManagement } from './access/access-management.js'
@@ -15,7 +15,7 @@ const pages = [
 
 
 
-const extension: DashboardExtension = defineDashboardExtension({
+const extension: DashboardExtension = DashboardExtension({
   id: 'auth',
   pages,
   views: { AuthenticationFlow, OAuthConsent },

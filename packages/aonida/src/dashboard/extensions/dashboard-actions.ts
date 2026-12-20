@@ -248,17 +248,17 @@ export function registerDashboardExtensions(extensions: readonly DashboardExtens
   return extensions
 }
 
-export function defineDashboardExtension<const Extension extends DashboardExtension>(extension: Extension): Extension {
+export function DashboardExtension<const Extension extends DashboardExtension>(extension: Extension): Extension {
   return extension
 }
 
-export function defineWidget<const Zone extends DashboardInjectionZoneName>(
+export function Widget<const Zone extends DashboardInjectionZoneName>(
   widget: DashboardWidget<DashboardInjectionContextFor<Zone>> & { readonly zone: Zone },
 ): DashboardWidget<DashboardInjectionContextFor<Zone>> & { readonly zone: Zone } {
   return widget
 }
 
-export function defineInjectionZone<const Name extends string>(name: Name): Name {
+export function InjectionZoneName<const Name extends string>(name: Name): Name {
   return name
 }
 

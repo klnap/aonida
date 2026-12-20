@@ -5,9 +5,10 @@ import assert from 'node:assert/strict'
 
 const file = resolve('packages/aonida/consumer-test/virtual-consumer.mts')
 const source = `
-import { defineModel, text } from 'aonida'
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
 import { createClient } from '@aonida/sdk'
-const article = defineModel({ name: 'article', fields: { title: text({ required: true }) } })
+const article = Model.collection({ name: 'article', fields: { title: text({ required: true }) } })
 const modelName = article.name
 const required = article.fields[0]!.required
 const client = createClient({ url: 'https://example.test' })

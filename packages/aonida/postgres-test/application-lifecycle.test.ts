@@ -4,8 +4,8 @@ import { createAppServices } from 'aonida/internal'
 import { postgres } from '../src/database/postgres/index.js'
 import { startApp } from '../src/application/index.js'
 import { createAppHost } from '../src/application/instance.js'
-import { defineEvent } from '../src/application/instance.js'
-import { defineJob } from '../../modules/jobs/jobs.js'
+import { Event } from '../src/application/instance.js'
+import { Job } from '../../modules/jobs/jobs.js'
 import { createAdminAPI } from '../src/api/admin-api.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { aonidaRepositoryRoot, playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -15,7 +15,7 @@ describe('managed application lifecycle', () => {
   test('exposes durable batch and chain execution through the application queue facade', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
-      const job = defineJob({ name: 'test.queueFacade', input: z.object({ step: z.number() }), maxAttempts: 1,
+      const job = Job({ name: 'test.queueFacade', input: z.object({ step: z.number() }), maxAttempts: 1,
         async run({ input }) { return { step: input.step } },
       })
       const managed = await createAppHost({
@@ -44,7 +44,7 @@ describe('managed application lifecycle', () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
       const calls: string[] = []
-      const event = defineEvent({ name: 'test.module.ready', schema: z.object({}) })
+      const event = Event({ name: 'test.module.ready', schema: z.object({}) })
       const managed = await createAppHost({
         models: [],
         modules: [
@@ -113,7 +113,7 @@ describe('managed application lifecycle', () => {
       const attempts: string[] = []
       let started!: () => void
       const start = new Promise<void>(resolve => { started = resolve })
-      const job = defineJob({
+      const job = Job({
         name: 'test.interruption', input: z.object({}), maxAttempts: 2, timeoutMs: 5000,
         async run({ ctx: { idempotencyKey, signal, attempt } }) {
           attempts.push(idempotencyKey)
@@ -273,9 +273,9 @@ describe('managed application lifecycle', () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
       const observed: string[] = []
-      const event = defineEvent({ name: 'team.requested', schema: z.string() })
+      const event = Event({ name: 'team.requested', schema: z.string() })
       let canRead: (userId: string) => Promise<boolean>
-      const job = defineJob({
+      const job = Job({
         name: 'team.read', input: z.string(), maxAttempts: 1,
         authorize: ({ actor }) => canRead(actor.id),
         async run({ input }) { observed.push(input) },
@@ -357,7 +357,7 @@ test('failed setup cancels and drains admitted work before disposing dependencie
   await withDatabase(async url => {
     await migrate({ url, folder: playgroundMigrations })
     const calls: string[] = []
-    const event = defineEvent({ name: 'startup.check', schema: z.object({}) })
+    const event = Event({ name: 'startup.check', schema: z.object({}) })
     let started!: () => void
     const admitted = new Promise<void>(resolve => { started = resolve })
     await expect(createAppHost({

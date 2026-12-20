@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vite-plus/test'
-import { defineJob } from './jobs.js'
+import { Job } from './jobs.js'
 import { createJobsAPI } from './jobs-runtime.js'
 import type { Logger } from 'aonida/logging'
 import type { DatabaseAdapter } from "aonida/database"
@@ -8,7 +8,7 @@ const logger: Logger = () => undefined
 
 describe('Jobs API without a durable store', () => {
   test('keeps composition optional and rejects dispatch with QUEUE_NOT_CONFIGURED', async () => {
-    const job = defineJob({
+    const job = Job({
       name: 'test.noStore',
       input: { parse(value: unknown) { return value as { value: string } } },
       async run() { return { ok: true } },
@@ -23,7 +23,7 @@ test('calculates schedule dates from a fixed clock and validates before storing'
   const createSchedule = vi.fn(async (input: { id: string; nextRunAt: string }) => ({
     id: input.id, nextRunAt: input.nextRunAt,
   }))
-  const job = defineJob({
+  const job = Job({
     name: 'test.schedule',
     input: { parse(value: unknown) {
       if (typeof value !== 'string') throw new TypeError('Expected a string')
@@ -64,7 +64,7 @@ test('calculates schedule dates from a fixed clock and validates before storing'
 test('shutdown cannot turn an independent handler failure into permission to retry', async () => {
   const shutdown = new AbortController()
   const fail = vi.fn(async (_failure: unknown) => true)
-  const job = defineJob({
+  const job = Job({
     name: 'test.provider', input: { parse: () => null },
     async run() {
       shutdown.abort()
@@ -84,7 +84,7 @@ test('shutdown cannot turn an independent handler failure into permission to ret
 test('short jobs persist one completion update without disabling progress throttling or lease fencing', async () => {
   const events: number[] = []
   const complete = vi.fn(async () => true)
-  const job = defineJob({
+  const job = Job({
     name: 'test.progress', input: { parse: () => null },
     async run({ ctx }) {
       for (const percent of [0, 25, 50, 100, 100, 100]) await ctx.reportProgress({ percent })

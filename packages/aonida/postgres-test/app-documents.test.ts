@@ -1,10 +1,10 @@
 import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
-import { defineJob } from '../../modules/jobs/jobs.js'
+import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
 import { compileAppSchema } from '../src/application/app-services.js'
-import { createAppHost, defineOperation, defineEvent } from '../src/application/instance.js'
-import { defineModel, text } from '../src/models/declarations.js'
+import { createAppHost, Operation, Event } from '../src/application/instance.js'
+import { Model, text } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
@@ -16,26 +16,26 @@ test('App document calls share a verified session and roll back with their opera
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
-      defineModel({ name: 'productVariant', localization: 'none', fields: { title: text() } }),
-      defineModel({ name: 'bulletin', localization: 'field', lifecycle: { drafts: true, revisions: true }, fields: { title: text({ localized: true }) } }),
-      defineModel({ name: 'notice', localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() } }),
-      defineModel({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } }),
+      Model.collection({ name: 'productVariant', localization: 'none', fields: { title: text() } }),
+      Model.collection({ name: 'bulletin', localization: 'field', lifecycle: { drafts: true, revisions: true }, fields: { title: text({ localized: true }) } }),
+      Model.collection({ name: 'notice', localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() } }),
+      Model.collection({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } }),
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
     const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema), pool: { min: 0, max: 2 } })
     try { await orm.schema.create() } finally { await orm.close() }
     const baseURL = 'http://127.0.0.1:4178'
-    const updated = defineEvent({ name: 'catalog.updated', durable: true, schema: z.object({ id: z.string() }) })
+    const updated = Event({ name: 'catalog.updated', durable: true, schema: z.object({ id: z.string() }) })
     const delivered: string[] = []
     const attempts: string[] = []
     const external: string[] = []
-    const checkCatalog = defineOperation({
+    const checkCatalog = Operation({
       name: 'catalog.checkAccess', input: z.object({}), access: { permission: 'catalog:checkAccess' },
       run: () => true,
     })
     const reactions: string[] = []
     const ran: string[] = []
-    const audit = defineJob({
+    const audit = Job({
       name: 'catalog.audit', input: z.object({ id: z.string() }),
       async authorize({ actor }): Promise<boolean> {
         return host.services.accessManagement.canUser(actor.id, 'catalog:checkAccess')
@@ -93,7 +93,7 @@ test('App document calls share a verified session and roll back with their opera
       expect((await host.app.api.find({ model, where: {}, sort: [], select: { title: true } }, options)).docs).toEqual([data])
       await expect(host.app.api.find({ model, select: { missing: true } }, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       expect(created.id).toMatch(/^product_variant_/)
-      const rollback = defineOperation({
+      const rollback = Operation({
         name: 'catalog.rollback', access: { permission: 'documents:read' }, input: z.object({}),
         async run({ app }) {
           const nested = await app.api.create({ model, data })
@@ -103,7 +103,7 @@ test('App document calls share a verified session and roll back with their opera
         },
       })
       await expect(host.app.api.execute(rollback, {}, options)).rejects.toMatchObject({ code: 'OPERATION_FAILED', operation: 'catalog.rollback', cause: expect.objectContaining({ message: 'rollback probe' }) })
-      const invalid = defineOperation({
+      const invalid = Operation({
         name: 'catalog.invalid', access: { permission: 'documents:read' }, input: z.object({}), output: z.string().min(1),
         async run({ app }) {
           const nested = await app.api.create({ model, data })
@@ -111,7 +111,7 @@ test('App document calls share a verified session and roll back with their opera
           return ''
         },
       })
-      const outer = defineOperation({
+      const outer = Operation({
         name: 'catalog.outer', access: { permission: 'documents:read' }, input: z.object({}),
         async run({ app }) {
           await expect(app.api.execute(invalid, {})).rejects.toMatchObject({ code: 'INVALID_OPERATION_OUTPUT' })
@@ -119,7 +119,7 @@ test('App document calls share a verified session and roll back with their opera
         },
       })
       await expect(host.app.api.execute(outer, {}, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION_OUTPUT' })
-      const commit = defineOperation({
+      const commit = Operation({
         name: 'catalog.commit', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ app }) => app.events.emit(updated, { id: created.id }),
       })
@@ -156,7 +156,7 @@ test('App document calls share a verified session and roll back with their opera
       const access = { actor: reader.actor }
       await expect(host.app.api.execute(checkCatalog, {}, access)).resolves.toBe(true)
       await expect(host.app.api.execute('catalog.checkAccess', {}, access)).resolves.toBe(true)
-      const collision = defineOperation({
+      const collision = Operation({
         name: checkCatalog.name, input: z.object({}), access: { permission: 'documents:read' },
         run: () => 'different contract',
       })
@@ -170,14 +170,14 @@ test('App document calls share a verified session and roll back with their opera
       await expect(host.app.api.create({ model, data }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       const notice = await host.app.api.create({ model: 'notice', data: { title: 'First' } }, options)
       const target = { model: 'notice', id: notice.id }
-      const history = defineOperation({
+      const history = Operation({
         name: 'catalog.history', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ ctx }) => ctx.documents.findRevisions(target),
       })
       await expect(host.app.api.execute(history, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       const bulletin = await host.services.api.create({ model: 'bulletin', locale: 'en', data: { title: 'News' } })
       const translation = { model: 'bulletin', id: bulletin.id, locale: 'pl' }
-      const translate = defineOperation({
+      const translate = Operation({
         name: 'catalog.translateBulletin', access: { permission: 'documents:read' }, input: z.object({}),
         run: async ({ ctx }) => {
           const identity = { model: translation.model, id: translation.id }
@@ -211,7 +211,7 @@ test('App document calls share a verified session and roll back with their opera
       expect((await host.services.api.findById({ ...translation, locale: 'en', stage: 'published' }))?.title).toBe('News')
       const revisions = await host.app.api.execute(history, {}, access)
       const revisionId = revisions.docs[0]!.id
-      const restore = defineOperation({
+      const restore = Operation({
         name: 'catalog.restore', access: { permission: 'documents:read' }, input: z.object({}),
         async run({ ctx }) {
           const saved = await ctx.documents.update({ ...target, data: { title: 'Second' }, expectedVersion: notice.version! })
@@ -220,19 +220,19 @@ test('App document calls share a verified session and roll back with their opera
       })
       const restored = await host.app.api.execute(restore, {}, access)
       expect(restored.title).toBe('First')
-      const trash = defineOperation({
+      const trash = Operation({
         name: 'catalog.trash', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ ctx }) => ctx.documents.delete({ ...target, expectedVersion: restored.version! }),
       })
       await expect(host.app.api.execute(trash, {}, access)).resolves.toBe(true)
       const receipt = (await host.services.api.listTrash({ model: 'notice' })).entries[0]!
-      const recover = defineOperation({
+      const recover = Operation({
         name: 'catalog.recover', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ ctx }) => ctx.documents.restoreTrash({ ...target, trashedAt: receipt.trashedAt, expectedVersion: receipt.version! }),
       })
       await expect(host.app.api.execute(recover, {}, access)).resolves.toBe(true)
       expect((await host.app.api.find({ model: 'notice' }, access)).docs[0]?.title).toBe('First')
-      const inspect = defineOperation({
+      const inspect = Operation({
         name: 'catalog.inspectNotice', access: { permission: 'documents:read' }, input: z.object({}),
         run: async ({ ctx }) => ({
           revision: await ctx.documents.findRevision({ ...target, revisionId }),
@@ -242,7 +242,7 @@ test('App document calls share a verified session and roll back with their opera
       const inspected = await host.app.api.execute(inspect, {}, access)
       expect(inspected.revision?.id).toBe(revisionId)
       expect(inspected.lifecycle).toHaveLength(1)
-      const publishNotice = defineOperation({
+      const publishNotice = Operation({
         name: 'catalog.publishNotice', access: { permission: 'documents:read' }, input: z.object({}),
         run: async ({ ctx }) => {
           const draft = await ctx.documents.findById(target)
@@ -252,7 +252,7 @@ test('App document calls share a verified session and roll back with their opera
       const published = await host.app.api.execute(publishNotice, {}, access)
       expect(published.title).toBe('First')
       expect((await host.services.api.findById({ ...target, stage: 'published' }))?.title).toBe('First')
-      const withdraw = defineOperation({
+      const withdraw = Operation({
         name: 'catalog.withdrawNotice', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ ctx }) => ctx.documents.unpublish({ ...target, expectedVersion: published.version! }),
       })
@@ -284,7 +284,7 @@ test('App document calls share a verified session and roll back with their opera
 test('failed or cancelled server processing preserves the original and creates no rendition', async () => {
   await withDatabase(async url => {
     await migrate({ url, folder: playgroundMigrations })
-    const models = [defineModel({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } })]
+    const models = [Model.collection({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } })]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
     const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema), pool: { min: 0, max: 2 } })
     try { await orm.schema.create() } finally { await orm.close() }

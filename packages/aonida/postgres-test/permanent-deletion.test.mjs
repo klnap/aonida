@@ -1,9 +1,9 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 
 const model = 'memos'
-const memos = defineModel({
+const memos = Model.collection({
   name: model,
   localization: 'none',
   lifecycle: { drafts: true, revisions: true },

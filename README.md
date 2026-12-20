@@ -42,12 +42,12 @@ Open the Dashboard at the local address reported by the CLI and complete protect
 The generated project has one primary configuration, `app.config.ts`:
 
 ```ts
-import { defineConfig } from 'aonida'
+import { Config } from 'aonida'
 import { env } from './src/env.server.js'
 import { article } from './src/models/article.many.js'
 import { page } from './src/models/page.many.js'
 
-export default defineConfig({
+export default Config({
   database: { url: env.DATABASE_URL! },
   models: [article, page],
 })
@@ -56,10 +56,11 @@ export default defineConfig({
 The starter already registers `src/models/article.many.ts`. For example, to add Rich Text while retaining the starter’s public fields, update that file as follows. Review the resulting schema migration before applying it.
 
 ```ts
-import { defineModel, text, textarea, richText } from 'aonida'
+import { Model } from 'aonida'
+import { text, textarea, richText } from 'aonida/fields'
 import { z } from 'zod'
 
-export const article = defineModel({
+export const article = Model.collection({
   name: 'article',
   labels: { singular: 'Article', plural: 'Articles' },
   lifecycle: { drafts: true, revisions: true },
@@ -72,7 +73,7 @@ export const article = defineModel({
 })
 ```
 
-Use `single: true` for one logical document across locales. See [models and modules](docs/aonida/models-modules-providers.md) for references, validation and extensions. Existing installations must keep their persisted model names until a reviewed migration preserves their data and references.
+Use `Model.singleton()` for one logical document across locales. See [models and modules](docs/aonida/models-modules-providers.md) for references, validation and extensions. Existing installations must keep their persisted model names until a reviewed migration preserves their data and references.
 
 ## Transactional email
 
@@ -81,10 +82,10 @@ The runtime exposes one provider-independent Email Service. Without an adapter i
 Use the SMTP provider when the project needs mail delivery.
 
 ```ts
-import { defineConfig } from 'aonida'
+import { Config } from 'aonida'
 import { smtpAdapter } from 'aonida/email/smtp'
 
-export default defineConfig({
+export default Config({
   database: { url: process.env.DATABASE_URL! },
   models: [],
   providers: {
@@ -138,9 +139,9 @@ export default { pages, extensions } satisfies DashboardConfig
 Set `dashboard: { entry: './src/dashboard/index.tsx' }` in `app.config.ts`. Add the server-side module to `modules` with a name matching the extension ID and its interface translations.
 
 ```ts
-import { defineModule } from 'aonida'
+import { Module } from 'aonida'
 
-export const example = defineModule({
+export const example = Module({
   name: 'example',
   dashboardTranslations: { en: { navigation: { reference: 'Editorial reference' } } },
 })
@@ -163,7 +164,7 @@ dashboard: {
 }
 ```
 
-Application storage and translation adapters implement the exported `StorageAdapter` and `TranslationAdapter` contracts. Consumer code exports `defineConfig({...})` from `app.config.ts`, creates one `App` with `createApp(config)`, and uses the `app` passed to trusted operation handlers. Each operation receives an `AppContext` with transaction-bound document services and the framework-verified actor.
+Application storage and translation adapters implement the exported `StorageAdapter` and `TranslationAdapter` contracts. Consumer code exports `Config({...})` from `app.config.ts`, creates one `App` with `createApp(config)`, and uses the `app` passed to trusted operation handlers. Each operation receives an `AppContext` with transaction-bound document services and the framework-verified actor.
 
 In **Settings → Localization**, pick a language preset or enter a custom BCP 47 code. aonida suggests a display name and a local Circle Flag. Administrators can change or clear the flag independently of the content locale. The workspace locale and publication perspective are separate controls.
 
@@ -193,7 +194,7 @@ Set `BETTER_AUTH_SECRET` and `AUTH_BASE_URL` to the production secret and public
 
 To deliver cache invalidations, configure the source, stable target names, and signed webhook dispatcher in `delivery.outbox`. The HTTP app can run queued deliveries as a lifecycle-owned task. PostgreSQL owns claims and retries. The `bun run aonida outbox:process` command remains available for a standalone batch.
 
-Trusted application modules can register typed background handlers with `defineJob`. Use `bun run aonida jobs:process [limit]` for one bounded PostgreSQL batch or `bun run aonida jobs:worker` for a persistent worker. Serverless deployments should call `app.processJobs()` from an authenticated provider-triggered endpoint. See [Jobs and scheduling](docs/jobs.md) for retry, recurrence, cancellation, BullMQ integration, and delivery guarantees.
+Trusted application modules can register typed background handlers with `Job`. Use `bun run aonida jobs:process [limit]` for one bounded PostgreSQL batch or `bun run aonida jobs:worker` for a persistent worker. Serverless deployments should call `app.processJobs()` from an authenticated provider-triggered endpoint. See [Jobs and scheduling](docs/jobs.md) for retry, recurrence, cancellation, BullMQ integration, and delivery guarantees.
 
 Scheduled publication, unpublication, and publication windows use the existing publication lifecycle and Native Jobs. See [Publication scheduling](docs/publication-scheduling.md) for review binding, transaction behavior, downtime semantics, and current limits.
 
@@ -235,7 +236,7 @@ The repository Web example requests the Playground illustration field. Its `cont
 
 ## Package entrypoints
 
-Install `aonida` for the application, native modules, provider adapters, CLI, MCP server, Dashboard, and shared UI. Use the root entrypoint for `createApp`, models, modules, and `defineConfig`; use explicit subpaths for browser-safe or optional integrations:
+Install `aonida` for the application, native modules, provider adapters, CLI, MCP server, Dashboard, and shared UI. Use the root entrypoint for `createApp`, models, modules, and `Config`; use explicit subpaths for browser-safe or optional integrations:
 
 | Import | Purpose |
 | --- | --- |

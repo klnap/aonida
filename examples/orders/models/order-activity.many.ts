@@ -1,11 +1,12 @@
-import { defineModel, reference, text } from 'aonida'
+import { Model } from 'aonida'
+import { reference, text } from 'aonida/fields'
 
-export const orderActivity = defineModel({
+export const orderActivity = Model.collection({
   name: 'orderActivity',
   label: 'Order activity',
   localization: 'none',
   fields: {
-    order: reference({ to: 'order', required: true }),
+    order: reference('order', { required: true }),
     message: text({ required: true }),
   },
   access: {

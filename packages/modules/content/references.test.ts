@@ -5,15 +5,15 @@ import type { CompiledModel } from 'aonida/models/schema'
 
 describe('logical model references', () => {
   test('normalizes scalar and polymorphic reference targets', () => {
-    expect(reference({ to: 'author' })).toEqual({ type: 'relationship', relationTo: 'author' })
-    expect(reference({ to: ['article', 'page'], many: true })).toEqual({
+    expect(reference('author')).toEqual({ type: 'relationship', relationTo: 'author' })
+    expect(reference(['article', 'page'], { many: true })).toEqual({
       type: 'polymorphicRelationship', targets: ['article', 'page'], hasMany: true,
     })
   })
 
   test('rejects empty and duplicate targets', () => {
-    expect(() => reference({ to: '' })).toThrowError(expect.objectContaining({ code: 'INVALID_FIELD' }))
-    expect(() => reference({ to: ['article', 'article'] })).toThrowError(expect.objectContaining({ code: 'INVALID_FIELD' }))
+    expect(() => reference('')).toThrowError(expect.objectContaining({ code: 'INVALID_FIELD' }))
+    expect(() => reference(['article', 'article'])).toThrowError(expect.objectContaining({ code: 'INVALID_FIELD' }))
   })
 
   test('the authoritative traversal reports strong and weak identifiers with their integrity strength', () => {

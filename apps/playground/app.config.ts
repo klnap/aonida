@@ -1,4 +1,4 @@
-import { defineConfig } from 'aonida'
+import { Config } from 'aonida'
 import { smtpAdapter } from 'aonida/email/smtp'
 import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 import type { WebhookDispatchInput } from '@klnap/cache-invalidation/webhooks'
@@ -53,7 +53,7 @@ for (const name of ['DASHBOARD_NAVIGATION', 'DASHBOARD_HOME']) {
   if (value !== undefined) process.env[`PUBLIC_${name}`] ??= value
 }
 
-export default defineConfig({
+export default Config({
   ...config,
   database: { url: migration.url },
   ...(verificationMailpit ? { providers: {

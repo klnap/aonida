@@ -8,6 +8,6 @@ export type {
 } from './types.js'
 
 /** Module helper for a serializable notification contract. The app validates every field at registration and send. */
-export function defineNotification<T>(definition: import('./types.js').NotificationDefinition<T>): import('./types.js').NotificationDefinition<T> {
+export function Notification<T>(definition: import('./types.js').NotificationDefinition<T>): import('./types.js').NotificationDefinition<T> {
   return definition
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
-import { defineJob } from '../../modules/jobs/jobs.js'
+import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
 
 function exercise(name, work) {
@@ -8,7 +8,7 @@ function exercise(name, work) {
     name,
     async () => {
       const runs = []
-      const report = defineJob({
+      const report = Job({
         name: 'reports.publish',
         input: z.object({ label: z.string() }),
         dashboard: { input: true },
@@ -19,7 +19,7 @@ function exercise(name, work) {
           return { done: true }
         },
       })
-      const hidden = defineJob({
+      const hidden = Job({
         name: 'reports.internal',
         input: z.object({ label: z.string() }),
         manualRetry: false,

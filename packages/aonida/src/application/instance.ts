@@ -48,7 +48,8 @@ export type InputParser<Input = unknown> = import('zod').ZodType<Input>
 export interface AppEvent<Input> { readonly durable?: boolean; readonly name: string; readonly schema: InputParser<Input> }
 export interface AppEventContext<Input> { readonly correlationId?: string; readonly eventId?: string; readonly signal?: AbortSignal; readonly payload: Input; readonly app: App; readonly actor?: TrustedActor }
 
-export function defineEvent<const Name extends string, Parser extends InputParser<unknown>>(event: { readonly name: Name; readonly durable?: boolean; readonly schema: Parser }): AppEvent<ReturnType<Parser['parse']>> & { readonly name: Name } {
+export type Event<Input> = AppEvent<Input>
+export function Event<const Name extends string, Parser extends InputParser<unknown>>(event: { readonly name: Name; readonly durable?: boolean; readonly schema: Parser }): AppEvent<ReturnType<Parser['parse']>> & { readonly name: Name } {
   if (typeof event.schema?.parse !== 'function' || 'input' in event) throw new TypeError('Declare an event with a Zod schema.')
   if (!/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(event.name)) throw new TypeError('Event names must be stable dotted identifiers.')
   return Object.freeze({ name: event.name, schema: event.schema, ...(event.durable && { durable: true }) }) as AppEvent<ReturnType<Parser['parse']>> & { readonly name: Name }
@@ -66,7 +67,7 @@ export interface Operation<Input, Output> {
   run(args: { readonly input: Input; readonly app: App; readonly ctx: AppContext }): Promise<Output> | Output
 }
 
-export function defineOperation<Parser extends InputParser<unknown>, Output, const Name extends string = string>(operation: {
+export function Operation<Parser extends InputParser<unknown>, Output, const Name extends string = string>(operation: {
   readonly name: Name
   readonly workflow?: 'transactional'
   readonly revision?: string

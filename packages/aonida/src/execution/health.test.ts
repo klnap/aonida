@@ -7,7 +7,7 @@ describe('shared runtime diagnostics', () => {
     const message = 'Declare a positive workflow version and explicit durable access.'
     const error = new TypeError(message)
     expect(diagnosticFromError(error, process.cwd())).toMatchObject({
-      code: 'APPLICATION_ERROR', message, remediation: expect.stringContaining('defineWorkflow'),
+      code: 'APPLICATION_ERROR', message, remediation: expect.stringContaining('Workflow'),
     })
     expect(diagnosticFromError(error).message).not.toContain(message)
     expect(JSON.stringify(diagnosticFromError(new TypeError(message + ' submitted-value'), process.cwd()))).not.toContain('submitted-value')
@@ -126,7 +126,7 @@ describe('shared runtime diagnostics', () => {
 
   test('keeps actionable project source locations and omits framework dependency paths', () => {
     const error = new Error('Invalid model declaration')
-    error.stack = 'Error: Invalid model declaration\n    at defineConfig (/project/app.config.ts:12:9)\n    at load (/project/node_modules/aonida/dist/config.js:2:1)'
+    error.stack = 'Error: Invalid model declaration\n    at Config (/project/app.config.ts:12:9)\n    at load (/project/node_modules/aonida/dist/config.js:2:1)'
     expect(diagnosticFromError(error, '/project').location).toEqual({ file: 'app.config.ts', line: 12, column: 9 })
   })
 })

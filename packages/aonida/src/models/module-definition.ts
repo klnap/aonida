@@ -1,5 +1,6 @@
 import type { ZodObject, input, output } from 'zod'
-import type { Module, ModuleServiceContext } from './types.js'
+import type { Module as ModuleContract, ModuleServiceContext } from './types.js'
+import { normalizeFields, type BlockInput, type FieldMap, type NamedFields } from './declarations.js'
 import { ConfigurationError } from '../errors.js'
 
 const brand = Symbol.for('aonida.module.v1')
@@ -7,10 +8,22 @@ type Schema = ZodObject | undefined
 type Options<S extends Schema> = S extends ZodObject ? output<S> : object
 type Input<S extends Schema> = S extends ZodObject ? input<S> : object
 type Base = Omit<
-  Module,
-  'options' | 'enabled' | 'services' | 'setup' | 'api' | '__requiresConfiguration'
->
-type Edges = NonNullable<Module['modules']>
+  ModuleContract,
+  'options' | 'enabled' | 'services' | 'setup' | 'api' | '__requiresConfiguration' | 'blocks' | 'extensions'
+> & {
+  readonly blocks?: readonly BlockInput[]
+  readonly extensions?: readonly { readonly model: string; readonly fields: FieldMap }[]
+}
+type Contribution<T> = T extends { readonly fields: infer F extends FieldMap }
+  ? Omit<T, 'fields'> & { readonly fields: NamedFields<F> }
+  : never
+type Contributions<T> = T extends readonly (infer Entry)[] ? readonly Contribution<Entry>[] : never
+type Descriptor<D> = {
+  [K in keyof D as K extends keyof Base ? K : never]: K extends 'blocks' | 'extensions'
+    ? Contributions<D[K]>
+    : D[K]
+}
+type Edges = NonNullable<ModuleContract['modules']>
 type Context<S extends Schema, P extends object, M extends Edges> = ModuleServiceContext<
   Readonly<Options<S>>,
   {
@@ -21,7 +34,7 @@ type Tools<C, F> = C & { readonly services: Readonly<F> }
 // Keep the declaration structural so an independently published definition
 // can be emitted without referencing a package-private unique symbol.
 type Registered<D, A> = D & {
-  readonly api?: (context: Parameters<NonNullable<Module['api']>>[0]) => A
+  readonly api?: (context: Parameters<NonNullable<ModuleContract['api']>>[0]) => A
 }
 export type ModuleAPIOf<D> = D extends { readonly enabled: false }
   ? never
@@ -51,9 +64,9 @@ type Author<P extends object> = <
       options?: S
       services?: { [K in keyof F]: (context: Context<S, P, M>) => F[K] }
       api?: (context: Tools<Context<S, P, M>, F>) => A
-      setup?: (context: Tools<Context<S, P, M>, F>) => ReturnType<NonNullable<Module['setup']>>
+      setup?: (context: Tools<Context<S, P, M>, F>) => ReturnType<NonNullable<ModuleContract['setup']>>
     },
-) => Callable<Pick<D, Extract<keyof D, keyof Base>> & { readonly name: N }, S, A>
+) => Callable<Descriptor<D> & { readonly name: N }, S, A>
 
 export function validModuleName(name: unknown): name is string {
   return (
@@ -85,7 +98,7 @@ function immutable(value: unknown): unknown {
   )
 }
 
-export function moduleMetadata(module: Module) {
+export function moduleMetadata(module: Pick<ModuleContract, 'name' | 'title' | 'description' | 'version' | 'license' | 'author'>) {
   const values: Record<string, unknown> = {}
   for (const key of ['title', 'description', 'version', 'license', 'author'] as const) {
     const value = module[key]
@@ -108,7 +121,14 @@ function declareModule(source: Base & { options?: ZodObject }) {
     throw new TypeError(
       'Use a non-reserved camelCase module name and modules.required or modules.optional.',
     )
-  const { options: schema, ...rest } = source
+  const { options: schema, blocks, extensions, ...definition } = source
+  const rest = {
+    ...definition,
+    ...(blocks && { blocks: blocks.map(block => ({ ...block, fields: normalizeFields(block.fields, block.id) })) }),
+    ...(extensions && { extensions: extensions.map(extension => ({
+      ...extension, fields: normalizeFields(extension.fields, extension.model),
+    })) }),
+  }
   if (
     'services' in rest &&
     (!rest.services ||
@@ -194,13 +214,13 @@ function declareModule(source: Base & { options?: ZodObject }) {
   return Object.freeze(configure)
 }
 
-export const defineModule = ((source?: Base) =>
+export const Module = ((source?: Base) =>
   source === undefined ? declareModule : declareModule(source)) as unknown as Author<object> &
   (<Peers extends object>() => Author<Peers>)
 
-export function normalizeModule(module: Module): Module {
+export function normalizeModule(module: ModuleContract): ModuleContract {
   if (typeof module !== 'function') return module
   if (!Object.hasOwn(module, brand) || Reflect.get(module, brand) !== module)
-    throw new ConfigurationError('Register a module created by defineModule().')
-  return (module as () => Module)()
+    throw new ConfigurationError('Register a module created by Module().')
+  return (module as () => ModuleContract)()
 }

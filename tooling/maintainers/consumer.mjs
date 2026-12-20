@@ -13,7 +13,7 @@ const run = promisify(execFile)
 const root = await mkdtemp(join(tmpdir(), 'aonida-consumers-'))
 const packages = new Map()
 const requests = new Set()
-const publicNames = new Set()
+const publicNames = new Set(['@t3-oss/env-core'])
 for (const [, name] of (await readFile('bun.lock', 'utf8')).matchAll(
   /\["([^"\s]+)@\d[^"\s]*", "",/g,
 ))
@@ -141,6 +141,9 @@ try {
             .version,
           zod: JSON.parse(await readFile('packages/aonida/node_modules/zod/package.json', 'utf8'))
             .version,
+          '@t3-oss/env-core': JSON.parse(
+            await readFile('packages/create-aonida/starter/package.json', 'utf8'),
+          ).dependencies['@t3-oss/env-core'],
           'create-aonida': 'candidate',
           '@aonida/sdk': 'latest',
           aonida: packages.get('aonida').manifest.version,
@@ -208,7 +211,15 @@ try {
       [
         '--input-type=module',
         '-e',
-        `import {createClient} from '@aonida/sdk'; import {createApp} from 'aonida'; if(typeof createApp!=='function'||typeof createClient!=='function') process.exit(1)`,
+        `import {createClient} from '@aonida/sdk'; import * as root from 'aonida'
+        import * as fields from 'aonida/fields'
+        import assert from 'node:assert/strict'
+        for (const key of ['defineConfig','defineModule','defineModel','defineField','defineJob','defineEvent','defineOperation','defineNotification','defineStep','defineWorkflow','checkbox',...Object.keys(fields)])
+          assert.equal(key in root, false, key)
+        assert.equal('checkbox' in fields, false)
+        assert.equal(fields.boolean().type, 'checkbox')
+        assert.deepEqual(Object.keys(root.Model).sort(), ['collection','singleton'])
+        if(typeof root.createApp!=='function'||typeof createClient!=='function') process.exit(1)`,
       ],
       options,
     )
@@ -223,7 +234,7 @@ createClient({})
     )
     const config = join(cwd, 'app.config.ts')
     const source = await readFile(new URL('./fixtures/blog.ts.txt', import.meta.url), 'utf8')
-    await writeFile(config, source.replace("to: 'author'", "to: 'unknown'"))
+    await writeFile(config, source.replace("reference('author')", "reference('unknown')"))
     await assert.rejects(
       run(cli, ['config:validate', '--json'], options),
       (error) =>
@@ -256,6 +267,9 @@ createClient({})
     )
     await writeFile(join(cwd, 'testing.mts'), example)
     const modules = await readFile(join(docs, 'models-modules-providers.md'), 'utf8')
+    const configuration = modules.split('## Application configuration')[1]?.match(/```ts\r?\n([^]*?)\r?\n```/)?.[1]
+    assert.ok(configuration)
+    await writeFile(join(cwd, 'configuration.mts'), configuration)
     const moduleExample = modules
       .split('## Application modules')[1]
       ?.match(/```ts\r?\n([^]*?)\r?\n```/)?.[1]
@@ -304,6 +318,8 @@ createClient({})
           'app.config.ts',
           'query.mts',
           'testing.mts',
+          'starter/app.config.ts',
+          'configuration.mts',
           'module-example.mts',
           'module-contracts.mts',
         ],

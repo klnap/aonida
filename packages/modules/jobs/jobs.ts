@@ -2,7 +2,7 @@ import type { JsonValue } from 'aonida/models'
 import { ValidationError, validationIssuesFrom } from "aonida/errors"
 
 /** Defines a trusted background handler. Definitions contain server code and must never be supplied by an editor. */
-export function defineJob<Input, Result = JsonValue, const Name extends string = string>(
+export function Job<Input, Result = JsonValue, const Name extends string = string>(
   definition: JobDefinition<Input, Result> & { readonly name: Name },
 ) {
   // These durable native names predate dotted camelCase and identify existing queued work.
@@ -42,6 +42,7 @@ export interface JobHandlerContext {
   reportProgress(progress: JobProgress): Promise<void>
 }
 
+export type Job<Input = unknown, Result = JsonValue | void> = JobDefinition<Input, Result>
 export interface JobDefinition<Input = unknown, Result = JsonValue | void> {
   readonly name: string
   readonly input: JobInputSchema<Input>

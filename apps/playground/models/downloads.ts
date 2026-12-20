@@ -1,6 +1,7 @@
-import { defineModel, text } from 'aonida'
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
 
-export const Downloads = defineModel({
+export const Downloads = Model.collection({
   name: 'downloads',
   labels: { singular: 'Download', plural: 'Downloads' },
   localization: 'none',

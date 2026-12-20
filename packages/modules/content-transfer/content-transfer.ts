@@ -1,6 +1,6 @@
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { createHash } from 'node:crypto'
-import { defineJob, JobError } from '../jobs/jobs.js'
+import { Job, JobError } from '../jobs/jobs.js'
 import { z } from 'zod'
 import { validDate, validDateTime } from 'aonida/models/validation'
 import { OperationError } from 'aonida/errors'
@@ -576,7 +576,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     importInput,
     exportInput,
   ]) as z.ZodType<TransferImportJobInput | TransferExportJobInput>
-  const importJob = defineJob<TransferImportJobInput, JsonValue>({
+  const importJob = Job<TransferImportJobInput, JsonValue>({
     name: 'content-transfer.import', input: importInput as z.ZodType<TransferImportJobInput>,
     maxAttempts: 1, manualRetry: false, timeoutMs: 60 * 60 * 1000,
     async authorize({ input, actor }) {
@@ -624,7 +624,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       }
     },
   })
-  const exportJob = defineJob<TransferExportJobInput, JsonValue>({
+  const exportJob = Job<TransferExportJobInput, JsonValue>({
     name: 'content-transfer.export', input: exportInput as z.ZodType<TransferExportJobInput>,
     maxAttempts: 1, manualRetry: false, timeoutMs: 60 * 60 * 1000,
     async authorize({ input, actor }) {

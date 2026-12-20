@@ -1,7 +1,8 @@
-import { array, blocks, checkbox, defineModel, group, link, media, reference, richText, text, textarea } from 'aonida'
+import { Model } from 'aonida'
+import { array, blocks, boolean, group, link, media, reference, richText, text, textarea } from 'aonida/fields'
 import { Hero } from '@aonida/example-module'
 
-export const Articles = defineModel({
+export const Articles = Model.collection({
   name: 'articles',
   content: { public: true },
   labels: { singular: 'Article', plural: 'Articles' },
@@ -39,10 +40,10 @@ export const Articles = defineModel({
       content: { public: true },
     }),
     illustration: media({ to: 'assets' }),
-    featured: checkbox({ localized: false, defaultValue: false }),
+    featured: boolean({ localized: false, defaultValue: false }),
     externalId: text({ localized: false }),
-    category: reference({ to: 'categories', localized: false, content: { public: true } }),
-    relatedArticles: reference({ to: 'articles', many: true, localized: false, content: { public: true } }),
+    category: reference('categories', { localized: false, content: { public: true } }),
+    relatedArticles: reference('articles', { many: true, localized: false, content: { public: true } }),
     seo: group({
       content: { public: true },
       fields: {

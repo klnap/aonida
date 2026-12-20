@@ -84,7 +84,7 @@ function describeFailure(error: unknown, root?: string): DiagnosticCheck {
   const remediation = storageField ? 'Use the same localization setting for the container and its children, then regenerate and review the migration.'
     : code === 'UNSUPPORTED_FIELD_STORAGE' ? 'Check the field storage shape against the PostgreSQL adapter before generating a migration.'
     : selectField ? 'Use option objects with non-empty labels and unique non-empty values, then rerun config:validate.'
-    : workflow ? 'Check defineWorkflow and defineStep declarations, then rerun config:validate.'
+    : workflow ? 'Check Workflow and Step declarations, then rerun config:validate.'
     : code === 'IMPORT_FAILED' ? 'Check import paths, file casing and installed package exports.'
     : code === 'SOURCE_SYNTAX_ERROR' ? 'Correct the syntax and rerun config:validate.'
     : code === 'ADDRESS_IN_USE' ? 'Check PORT and the existing process before starting another instance.'

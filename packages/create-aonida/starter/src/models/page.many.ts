@@ -1,6 +1,7 @@
-import { defineModel, text, richText } from 'aonida'
+import { Model } from 'aonida'
+import { text, richText } from 'aonida/fields'
 
-export const page = defineModel({
+export const page = Model.collection({
   name: 'page',
   labels: { singular: 'Page', plural: 'Pages' },
   lifecycle: { drafts: true, revisions: true },

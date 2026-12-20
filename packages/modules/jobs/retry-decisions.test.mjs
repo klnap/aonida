@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test'
-import { defineJob } from './jobs.js'
+import { Job } from './jobs.js'
 import { createJobsAPI } from './jobs-runtime.js'
 
 const name = 'reports.issue'
@@ -19,7 +19,7 @@ function runtime({
     input: { private: true },
     scheduledAt: '2026-01-01T00:00:00.000Z',
   }
-  const job = defineJob({
+  const job = Job({
     name,
     input: { parse: (x) => x },
     ...(manualRetry === undefined ? {} : { manualRetry }),

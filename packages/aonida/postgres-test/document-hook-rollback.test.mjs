@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
-import { defineJob } from '../../modules/jobs/jobs.js'
+import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
 
 const model = 'categories'
@@ -58,7 +58,7 @@ test('hook replacements compose before validation and rejected updates preserve 
 
 test('a failed after-delete hook rolls back trash, version and both transaction-bound jobs', () => {
   const delivered = []
-  const job = defineJob({
+  const job = Job({
     name: 'index.removal',
     input: z.object({ id: z.string(), phase: z.string() }),
     async run({ input }) {

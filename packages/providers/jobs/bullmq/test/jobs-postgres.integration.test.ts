@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { createBullMQRunner, migrateBullMQPostgres } from '../src/index.js'
-import { defineJob } from 'aonida'
+import { Job } from 'aonida'
 import { postgres, migrate } from 'aonida/database/postgres'
 import { playgroundMigrations, withDatabase } from '../../../../../tooling/testing/postgres/support.js'
 
@@ -22,7 +22,7 @@ describe('optional BullMQ runner', () => {
       expect(await migrateBullMQPostgres(bullmqConnection)).toBe(schemaVersion)
       let started!: () => void
       const running = new Promise<void>(resolve => { started = resolve })
-      const job = defineJob({
+      const job = Job({
         name: 'adapter.bullmqPostgresCheck',
         maxAttempts: 2,
         input: z.object({ id: z.string() }),
@@ -63,7 +63,7 @@ describe('optional BullMQ runner', () => {
   test.skipIf(!redisUrl)('uses BullMQ wakeups while PostgreSQL owns native execution state', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
-      const job = defineJob({
+      const job = Job({
         name: 'adapter.bullmqCheck',
         maxAttempts: 1,
         input: z.object({ id: z.string() }),

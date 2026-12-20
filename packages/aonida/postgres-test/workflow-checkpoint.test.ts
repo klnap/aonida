@@ -1,7 +1,7 @@
 import { test, expect } from 'vite-plus/test'
 import { z } from 'zod'
-import { createAppHost, defineEvent, defineOperation } from '../src/application/instance.js'
-import { defineWorkflow } from '../../modules/workflows/contracts.js'
+import { createAppHost, Event, Operation } from '../src/application/instance.js'
+import { Workflow } from '../../modules/workflows/contracts.js'
 import { local, manifest, transaction } from '../../modules/workflows/execution.js'
 import type { Run } from '../../modules/workflows/journal.js'
 import { migrate } from '../src/database/postgres/index.js'
@@ -11,12 +11,12 @@ test('nested authorized effects and undo data roll back on failed checkpoint and
   await withDatabase(async (url,sql) => {
     await migrate({ url, folder: migrations })
     const access = { permission: 'documents:read' } as const
-    const event = defineEvent({ name: 'order.created', durable: true, schema: z.string() })
-    const child = defineOperation({ name: 'order.create', workflow: 'transactional', input: z.string(), access,
+    const event = Event({ name: 'order.created', durable: true, schema: z.string() })
+    const child = Operation({ name: 'order.create', workflow: 'transactional', input: z.string(), access,
       async run({ input,app }) { await app.events.emit(event,input); return input } })
-    const reserve = defineOperation({ name: 'order.reserve', workflow: 'transactional', input: z.string(), access, output: z.string().min(1),
+    const reserve = Operation({ name: 'order.reserve', workflow: 'transactional', input: z.string(), access, output: z.string().min(1),
       async run({ input,app }) { return app.api.execute(child,input) } })
-    const flow = defineWorkflow({ name: 'order.submit', version: 1, input: z.string(), access,
+    const flow = Workflow({ name: 'order.submit', version: 1, input: z.string(), access,
       system: { access: { permissions: [access.permission], models: [], locales: [] }, scheduleInput: 'ok' },
       async run({ step,input }) { return step.run('reserve',reserve,input) } })
     const host = await createAppHost({ models: [], database: { url,migrations },

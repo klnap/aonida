@@ -1,11 +1,11 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
-import { defineModel, number, text } from '../src/models/declarations.js'
+import { Model, number, text } from '../src/models/declarations.js'
 import { OperationError } from 'aonida/errors'
 const model = 'cards'
 // Exercise the migration-only rank field on a legacy collection.
 const cards = {
-  ...defineModel({
+  ...Model.collection({
     name: model,
     localization: 'none',
     lifecycle: { drafts: true, revisions: true },

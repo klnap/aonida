@@ -1,19 +1,19 @@
-import { defineModule } from './types.js'
+import { Module } from './types.js'
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { compileAppSchema } from '../application/app-services.js'
 import { ValidationError } from '../errors.js'
-import { defineJob, parseJobInput } from '../../../modules/jobs/jobs.js'
+import { Job, parseJobInput } from '../../../modules/jobs/jobs.js'
 import { validateRules } from './validation.js'
 
 describe('Zod-backed model rules', () => {
   test('uses the same structured validation contract for inferred Zod job input', () => {
-    const job = defineJob({
+    const job = Job({
       name: 'validation.check',
       input: z.object({ count: z.number().int().positive() }),
       run: async ({ input }) => ({ count: input.count }),
     })
-    const registered = defineModule({ name: 'validation', jobs: [job] })
+    const registered = Module({ name: 'validation', jobs: [job] })
     expect(registered.jobs[0].input.parse({ count: 2 }).count).toBe(2)
     expect(parseJobInput(job, { count: 2 })).toEqual({ count: 2 })
     try { parseJobInput(job, { count: 0 }); throw new Error('Expected invalid job input.') }

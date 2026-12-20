@@ -1,19 +1,19 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario, scenario } from './testing/management.mjs'
 import {
-  defineModel,
+  Model,
   text,
   number,
   integer,
   percentage,
   rating,
   duration,
-  checkbox,
+  boolean,
   slider,
 } from '../src/models/declarations.js'
 
 const model = 'scores'
-const scores = defineModel({
+const scores = Model.collection({
   name: model,
   localization: 'none',
   fields: {
@@ -24,7 +24,7 @@ const scores = defineModel({
     stars: rating({}),
     elapsed: duration({ unit: 'minutes' }),
     level: slider({ min: 0, max: 10, step: 1 }),
-    enabled: checkbox({}),
+    enabled: boolean({}),
   },
 })
 const path = '/api/admin/models/scores/documents'

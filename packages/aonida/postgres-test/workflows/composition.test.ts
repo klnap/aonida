@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { defineModule, ModuleRegistry } from 'aonida'
+import { Module, ModuleRegistry } from 'aonida'
 import { resolveModules } from '../../dist/packages/aonida/src/models/registry.js'
 import { actions, articles, products } from './catalog.js'
 import type { Contribution } from './contracts.js'
@@ -20,14 +20,14 @@ function compose(input: readonly Contribution[]) {
 }
 
 test('workflow registrations follow native dependency order and stay local to one App', () => {
-  const cms = { ...defineModule({ name: 'cms', operations: actions }), workflows: [articles] }
-  const shop = { ...defineModule({ name: 'shop', modules: { required: ['cms'] } }), workflows: [products] }
+  const cms = { ...Module({ name: 'cms', operations: actions }), workflows: [articles] }
+  const shop = { ...Module({ name: 'shop', modules: { required: ['cms'] } }), workflows: [products] }
   const full = compose([shop, cms])
   expect(full.names).toEqual(['articles.import', 'products.import'])
   expect(full.registry.getOperation('product.publish')?.name).toBe('product.publish')
   expect(full.resolve('products.import')).toBe(products)
   expect(compose([cms]).resolve('products.import')).toBeUndefined()
-  expect(compose([defineModule({ name: 'simple' })]).names).toEqual([])
+  expect(compose([Module({ name: 'simple' })]).names).toEqual([])
   expect(() => compose([shop])).toThrow(expect.objectContaining({ code: 'MISSING_DEPENDENCY' }))
   expect(() => compose([cms, { ...shop, workflows: [{ ...articles, version: 2 }] }])).toThrow('duplicate active workflow')
 })

@@ -1,23 +1,23 @@
 import { expect, test } from 'vite-plus/test'
-import { defineModel, text, reference } from '../src/models/declarations.js'
+import { Model, text, reference } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'topics'
-const topics = defineModel({
+const topics = Model.collection({
   name: model,
   hierarchy: true,
   localization: 'document',
   lifecycle: { drafts: true, revisions: true },
   fields: { title: text({}) },
 })
-const articles = defineModel({
+const articles = Model.collection({
   name: 'stories',
   localization: 'document',
   lifecycle: { drafts: true, revisions: true },
   fields: {
     title: text({}),
-    primary: reference({ to: model, inverse: 'featured' }),
-    topics: reference({ to: model, many: true, inverse: 'tagged' }),
+    primary: reference(model, { inverse: 'featured' }),
+    topics: reference(model, { many: true, inverse: 'tagged' }),
   },
 })
 function tree(name, exercise) {

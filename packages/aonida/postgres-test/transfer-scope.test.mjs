@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 import { importExportModule } from '../../modules/content-transfer/module.js'
 import { scenario } from './testing/management.mjs'
 
@@ -11,7 +11,7 @@ const config = { mode: 'create' }
 
 test('a model-scoped import applies only the rows accepted for that collection', () => {
   const models = ['notices', 'bulletins'].map((name) =>
-    defineModel({ name, localization: 'none', fields: { title: text() } }),
+    Model.collection({ name, localization: 'none', fields: { title: text() } }),
   )
   return scenario(
     async ({ services, dashboard }) => {
@@ -73,7 +73,7 @@ test(
 
 test('nonlocalized updates persist the previewed row and reject invalid neighbors', () => {
   const models = [
-    defineModel({ name: 'notices', localization: 'none', fields: { title: text(), note: text() } }),
+    Model.collection({ name: 'notices', localization: 'none', fields: { title: text(), note: text() } }),
   ]
   return scenario(
     async ({ services: { api }, dashboard }) => {
@@ -143,7 +143,7 @@ test(
 
 test('document-localized imports never discard misplaced data and update only selected variants', () => {
   const model = 'notices'
-  const models = [defineModel({ name: model, localization: 'document', fields: { title: text() } })]
+  const models = [Model.collection({ name: model, localization: 'document', fields: { title: text() } })]
   return scenario(
     async ({ services: { api }, dashboard }) => {
       const client = await dashboard()

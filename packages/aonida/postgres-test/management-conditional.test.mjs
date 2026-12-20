@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { defineModel, text } from '../src/models/declarations.js'
+import { Model, text } from '../src/models/declarations.js'
 import { customScenario, scenario } from './testing/management.mjs'
 
 test('Management checks the draft revision under lock and authenticates before If-Match', async () => {
@@ -64,7 +64,7 @@ test('conditional edits require draft read access and unsupported mutations reje
 
 test('direct saves require parent versions independently of history', async () => {
   const models = ['tracked', 'plain'].map((name) =>
-    defineModel({
+    Model.collection({
       name,
       localization: 'none',
       ...(name === 'tracked' ? { lifecycle: { revisions: true } } : {}),
@@ -101,7 +101,7 @@ test('direct saves require parent versions independently of history', async () =
 
 test('granular edits require continuous evidence and preserve unrelated changes', async () => {
   const model = 'mergeproof'
-  await customScenario([defineModel({ name: model, localization: 'none',
+  await customScenario([Model.collection({ name: model, localization: 'none',
     fields: { title: text(), caption: text() } })], async ({ services: { api } }) => {
     const { id } = await api.create({ model, data: { title: 'Initial', caption: 'Before' } })
     const edit = (expectedVersion, data) => api.update({ model, id, expectedVersion, data, mergeDisjoint: true })
@@ -118,7 +118,7 @@ test('granular edits require continuous evidence and preserve unrelated changes'
 
 test('leases guard every writer and fence expired editors, including same-account tabs', async () => {
   const model = 'leaseproof'
-  await customScenario([defineModel({ name: model, localization: 'none',
+  await customScenario([Model.collection({ name: model, localization: 'none',
     fields: { title: text(), caption: text() } })], async ({ services: { api }, sql, request }) => {
     const { id } = await api.create({ model, data: { title: 'Initial' } })
     const path = '/api/admin/models/' + model + '/documents/' + id

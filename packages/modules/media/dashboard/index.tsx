@@ -5,7 +5,7 @@ import { GalleryItem } from './media/gallery-item.js'
 import { MediaPlayer } from '../ui/index.js'
 import { asUsage } from './media/media-preview.js'
 import { defaultUsage } from './media/media-usage.js'
-import { defineDashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
+import { DashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
 import { MediaDetailRoute, MediaLibraryRoute } from './media/media-route.js'
 import { lazy } from 'react'
 import type { ReactNode } from 'react'
@@ -16,7 +16,7 @@ function MediaProvider({ children }: { children: ReactNode }) {
   return <MediaEditorContext.Provider value={MediaEditor}>{children}</MediaEditorContext.Provider>
 }
 
-export default defineDashboardExtension({
+export default DashboardExtension({
   id: 'media',
   modelContributions: { 'media': { AssetPicker, AssetUsageControl, AssetUsagePreview, GalleryItem, MediaEditor, MediaPlayer, asUsage, defaultUsage } },
   provider: MediaProvider,

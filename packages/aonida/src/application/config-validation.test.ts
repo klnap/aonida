@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vite-plus/test'
-import { defineConfig, requireProductionLogin } from './config.js'
+import { Config, requireProductionLogin } from './config.js'
 import { compileAppSchema } from './app-services.js'
 import type { StorageAdapter } from '../providers/storage/types.js'
 
@@ -17,19 +17,19 @@ describe('application schema configuration validation', () => {
   test('production login rejects a single factor and requires independent recovery approval', () => {
     const database = { url: 'postgres://cms@127.0.0.1/cms' }
     for (const authentication of [{}, { requireEmailCode: false }, { emailOtp: true }]) {
-      expect(() => requireProductionLogin(defineConfig({ database, authentication }))).toThrow('authentication.requireEmailCode')
+      expect(() => requireProductionLogin(Config({ database, authentication }))).toThrow('authentication.requireEmailCode')
     }
     const providers = { email: { name: 'capture', delivers: true, defaultFrom: 'test@example.test', async send() { return { accepted: true } } } }
     const authentication = { requireEmailCode: true, async authorizePasswordRecovery() { return false } }
-    expect(() => defineConfig({ database, authentication })).toThrow('Combined login')
-    expect(() => defineConfig({ database, providers, authentication: { requireEmailCode: true } })).toThrow('Combined login')
-    expect(() => requireProductionLogin(defineConfig({ database, providers, authentication }))).not.toThrow()
+    expect(() => Config({ database, authentication })).toThrow('Combined login')
+    expect(() => Config({ database, providers, authentication: { requireEmailCode: true } })).toThrow('Combined login')
+    expect(() => requireProductionLogin(Config({ database, providers, authentication }))).not.toThrow()
   })
 
   test('accepts explicit anonymous access policy and rejects invalid technical options', () => {
     const database = { url: 'postgres://cms@127.0.0.1/cms' }
     for (const anonymous of [false, true]) {
-      expect(defineConfig({ database, contentAPI: { anonymous } }).contentAPI.anonymous).toBe(anonymous)
+      expect(Config({ database, contentAPI: { anonymous } }).contentAPI.anonymous).toBe(anonymous)
     }
     for (const options of [
       { contentAPI: { anonymous: 'false' } },
@@ -38,14 +38,14 @@ describe('application schema configuration validation', () => {
       { administration: { readOnly: 1 } },
       { authentication: { emailOtp: 'false' } },
       { database: { ...database, migrations: ' ' } },
-    ]) expect(() => defineConfig({ database, ...options } as never)).toThrow(/INVALID_CONFIG/)
+    ]) expect(() => Config({ database, ...options } as never)).toThrow(/INVALID_CONFIG/)
   })
 
   test('validates the database URL and complete model schema while loading the application config', () => {
-    expect(() => defineConfig({ database: { url: 'postgres://cms@127.0.0.1/cms' }, models: [] })).not.toThrow()
-    expect(() => defineConfig({ database: { url: 'mysql://127.0.0.1/cms' }, models: [] }))
+    expect(() => Config({ database: { url: 'postgres://cms@127.0.0.1/cms' }, models: [] })).not.toThrow()
+    expect(() => Config({ database: { url: 'mysql://127.0.0.1/cms' }, models: [] }))
       .toThrow('database.url must use postgres:// or postgresql://')
-    expect(() => defineConfig({ database: { url: 'postgres://cms@127.0.0.1/cms' }, models: [
+    expect(() => Config({ database: { url: 'postgres://cms@127.0.0.1/cms' }, models: [
       { id: 'articles', fields: [{ name: 'body', type: 'not-registered' }] },
     ] as never })) .toThrow('Unknown field type')
   })
@@ -93,12 +93,12 @@ test('rejects malformed screening, legacy deadlines and proxy names before start
     trustedProxyHeader: ['', 'client ip', 'client:ip', 'client\naddress', null],
   })) {
     for (const value of values) {
-      const load = () => defineConfig({ database, authentication: { [key]: value } } as never)
+      const load = () => Config({ database, authentication: { [key]: value } } as never)
       expect(load).toThrow(key)
       expect(load).not.toThrow(sentinel)
     }
   }
-  expect(() => defineConfig({ database, authentication: {
+  expect(() => Config({ database, authentication: {
     blockedPasswordSha256: ['0'.repeat(64)], legacyPasswordUntil: '2024-02-29T12:00:00.001Z', trustedProxyHeader: 'X-Client-IP',
   } })).not.toThrow()
 })

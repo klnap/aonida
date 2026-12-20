@@ -1,13 +1,14 @@
-import { defineModel, defineOperation, text } from 'aonida'
+import { Model, Operation } from 'aonida'
+import { text } from 'aonida/fields'
 import { z } from 'zod'
-import { defineStep, defineWorkflow } from './contracts.ts'
+import { Step, Workflow } from './contracts.ts'
 
 export const access = { permission: 'documents:read' } as const
 const item = z.object({ title: z.string().min(1) })
 const saved = z.object({ id: z.string(), version: z.number() })
 export const catalog = ['article', 'product'].map(name =>
-  defineModel({ name, localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() } }))
-const create = (model: string) => defineOperation({
+  Model.collection({ name, localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() } }))
+const create = (model: string) => Operation({
   name: model + '.draft', access, input: item, output: saved,
   async run({ ctx, input }) {
     const row = await ctx.documents.create({ model, data: input })
@@ -15,7 +16,7 @@ const create = (model: string) => defineOperation({
   },
 })
 const draft = create('article'), product = create('product')
-const publish = defineOperation({
+const publish = Operation({
   name: 'product.publish', access, input: saved, output: z.string(),
   async run({ ctx, input }) {
     const published = await ctx.documents.publish({ model: 'product', id: input.id, expectedVersion: input.version })
@@ -23,18 +24,18 @@ const publish = defineOperation({
   },
 })
 export const actions = [draft, product, publish]
-const fetchArticle = defineStep({
+const fetchArticle = Step({
   name: 'article.fetch', mode: 'idempotent', input: z.string(), output: item,
   async run({ input }) { return { title: input.trim() } },
 })
-export const articles = defineWorkflow({
+export const articles = Workflow({
   name: 'articles.import', version: 1, access, input: z.string(),
   async run({ input, step }) {
     const data = await step.run('fetch', fetchArticle, input)
     return step.run('draft', draft, data)
   },
 })
-export const products = defineWorkflow({
+export const products = Workflow({
   name: 'products.import', version: 1, access,
   input: z.array(z.object({ sku: z.string(), title: z.string(), publish: z.boolean() })),
   async run({ input, step }) {

@@ -1,10 +1,10 @@
 import { expect, test } from 'vite-plus/test'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { scenario, customScenario } from './testing/management.mjs'
-import { defineModel, text, group, array } from '../src/models/declarations.js'
+import { Model, text, group, array } from '../src/models/declarations.js'
 
 const model = 'reports'
-const reports = defineModel({
+const reports = Model.collection({
   name: model,
   localization: 'none',
   lifecycle: { drafts: true, revisions: true },
@@ -238,7 +238,7 @@ async function invite({ request, login, anonymous, deliveries, password }, base,
   return { editor, grant }
 }
 test('media metadata requires both media and model writes even with global document access', async () => {
-  const asset = defineModel({
+  const asset = Model.collection({
     name: 'asset',
     localization: 'none',
     upload: { mimeTypes: ['image/png'] },

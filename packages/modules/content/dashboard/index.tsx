@@ -13,7 +13,7 @@ import { revisionChanges } from './revision-review.js'
 import { revisionScopes } from './revision-review.js'
 import { revisionValue } from './revision-review.js'
 import { workspaceValues } from './revision-review.js'
-import { defineDashboardExtension, type DashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
+import { DashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
 import { icons as dashboardIcons } from 'aonida/dashboard/components/icons.js'
 import { ContentHealthRoute, TrashRoute } from './content-integrity-routes.js'
 import { PublicationSchedulesSettings } from './publication-schedules-settings.js'
@@ -45,7 +45,7 @@ function ContentProvider({ children }: { children: ReactNode }) {
   </RichTextFeatureLoaderContext.Provider>
 }
 
-const extension: DashboardExtension = defineDashboardExtension({
+const extension: DashboardExtension = DashboardExtension({
   id: 'content',
   modelContributions: { 'content': { DocumentHistory, PublicationScheduleModal, diffContent, ConflictResolution, DocumentJsonModal, IntegrityDrawer, RemovalImpactDrawer, RevisionChangeList, RevisionValue, RichTextFieldEditor, RichTextReadOnly, integrityFieldKey, revisionChanges, revisionScopes, revisionValue, workspaceValues } },
   provider: ContentProvider,

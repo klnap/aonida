@@ -1,59 +1,56 @@
-import {
-  defineConfig, defineEvent, defineField, defineJob, defineModel, defineModule, integer, reference, text, richText,
-  createApp, localStorage,
-  array, blocks, decimal, defineOperation, group, media, table,
-} from 'aonida'
-import type { App, Model } from 'aonida'
+import { Config, Event, FieldType, Job, Model, Module, createApp, localStorage, Operation } from 'aonida'
+import { boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
+import type { App } from 'aonida'
 import { createClient, pagination } from '@aonida/sdk'
 import { z } from 'zod'
 
-const article = defineModel({
+const article = Model.collection({
   name: 'article',
   lifecycle: { actions: { create: false, delete: false, duplicate: true, update: true } },
   fields: {
     title: text({ required: true }),
     rank: integer({ min: 0 }),
     body: richText(),
-    destination: reference({ to: ['article', 'page'], many: true }),
+    destination: reference(['article', 'page'], { many: true }),
   },
 })
 const name: 'article' = article.name
-const models: readonly Model[] = [article, defineModel({ name: 'homepage', single: true, lifecycle: { actions: { unpublish: false } }, fields: { title: text() } })]
+const models: readonly Model[] = [article, Model.singleton({ name: 'homepage', lifecycle: { actions: { unpublish: false } }, fields: { title: text() } })]
 void [name, models]
 // @ts-expect-error lifecycle actions are static booleans
-defineModel({ name: 'badAction', fields: { title: text() }, lifecycle: { actions: { delete: () => false } } })
+Model.collection({ name: 'badAction', fields: { title: text() }, lifecycle: { actions: { delete: () => false } } })
 // @ts-expect-error singleton actions do not coerce strings
-defineModel({ name: 'badSingle', single: true, fields: { title: text() }, lifecycle: { actions: { create: 'false' } } })
+Model.singleton({ name: 'badSingle', fields: { title: text() }, lifecycle: { actions: { create: 'false' } } })
 // @ts-expect-error read is an access control concern
-defineModel({ name: 'badRead', fields: { title: text() }, lifecycle: { actions: { read: true } } })
+Model.collection({ name: 'badRead', fields: { title: text() }, lifecycle: { actions: { read: true } } })
 // @ts-expect-error unknown option
 text({ required: true, requred: true })
 // @ts-expect-error incompatible numeric option
 integer({ min: 'one' })
 // @ts-expect-error reference targets must be nonempty
-reference({ to: [] })
+reference([])
 // @ts-expect-error legacy weak edges are not declarations
-reference({ to: 'page', weak: true })
+reference('page', { weak: true })
 // @ts-expect-error redundant model identity
-defineModel({ name: 'article', id: 'article', fields: {} })
+Model.collection({ name: 'article', id: 'article', fields: {} })
 
-const catalog = defineModule({ name: 'catalog', models: [article], modules: { optional: ['media'] } })
-const config = defineConfig({ database: { url: 'postgres://localhost/example' }, modules: [catalog] })
+const catalog = Module({ name: 'catalog', models: [article], modules: { optional: ['media'] } })
+const config = Config({ database: { url: 'postgres://localhost/example' }, modules: [catalog] })
 const moduleName: 'catalog' = config.modules[0].name
 void moduleName
 // @ts-expect-error obsolete dependency key
-defineModule({ name: 'catalog', dependencies: [] })
+Module({ name: 'catalog', dependencies: [] })
 // @ts-expect-error typo in configuration
-defineConfig({ database: { url: 'postgres://localhost/example' }, moduels: [] })
+Config({ database: { url: 'postgres://localhost/example' }, moduels: [] })
 // @ts-expect-error obsolete target key
-reference({ to: 'author', relationTo: 'author' })
-const targets: readonly ['article', 'page'] = reference({ to: ['article', 'page'] }).targets
+reference('author', { relationTo: 'author' })
+const targets: readonly ['article', 'page'] = reference(['article', 'page']).targets
 const required: true = text({ required: true }).required
 void [targets, required]
 
 const input = z.object({ id: z.string() })
-const eventName: 'article.opened' = defineEvent({ name: 'article.opened', schema: input }).name
-const jobName: 'article.index' = defineJob({
+const eventName: 'article.opened' = Event({ name: 'article.opened', schema: input }).name
+const jobName: 'article.index' = Job({
   name: 'article.index', input,
   async run({ input }) {
     const id: string = input.id
@@ -62,10 +59,10 @@ const jobName: 'article.index' = defineJob({
 }).name
 void [eventName, jobName]
 // @ts-expect-error positional events were removed
-defineEvent('article.opened', input)
+Event('article.opened', input)
 
 async function namedStorage() {
-  const app = await createApp(defineConfig({
+  const app = await createApp(Config({
     database: { url: 'postgres://localhost/example' },
     providers: { storage: { default: localStorage(), backups: localStorage({ id: 'backups' }) } },
   }))
@@ -75,37 +72,37 @@ async function namedStorage() {
 }
 void namedStorage
 
-const product = defineModel({
+const product = Model.collection({
   name: 'product', label: 'Products',
   fields: {
-    title: text({ required: true }), price: integer(), category: reference({ to: 'category' }),
+    title: text({ required: true }), price: integer(), category: reference('category'),
     images: media({ many: true }), cover: media(), specs: table(),
     details: group({ fields: { weight: decimal({ scale: 2 }) } }),
     lines: array({ fields: { title: text() } }),
     body: blocks({ blocks: [{ id: 'hero', fields: { heading: text() } }] }),
   },
 })
-const productCreated = defineEvent({ name: 'catalog.productCreated', schema: input })
-const createProduct = defineOperation({
+const productCreated = Event({ name: 'catalog.productCreated', schema: input })
+const createProduct = Operation({
   name: 'catalog.createProduct', input: z.object({ title: z.string() }),
   access: { permission: 'catalog:createProduct' },
   run: ({ input, app }) => app.api.create({ model: 'product', data: input }),
 })
 const operationName: 'catalog.createProduct' = createProduct.name
-const syncProducts = defineJob({
+const syncProducts = Job({
   name: 'catalog.syncProducts', input,
   async run({ input, app, ctx }) {
     await app.storage.exists(input.id)
     return { attempt: ctx.attempt }
   },
 })
-const products = defineModule({
+const products = Module({
   name: 'products', modules: { required: ['catalog'] }, models: [product], operations: [createProduct],
   events: [productCreated], subscriptions: [app => app.events.on(productCreated, ({ payload }) => { void payload.id })],
-  jobs: [syncProducts, defineJob({ name: 'catalog.refresh', input, async run({ ctx }) { ctx.signal.throwIfAborted() } })],
+  jobs: [syncProducts, Job({ name: 'catalog.refresh', input, async run({ ctx }) { ctx.signal.throwIfAborted() } })],
 })
 async function documents() {
-  const app = await createApp(defineConfig({ database: config.database, modules: [products, catalog] }))
+  const app = await createApp(Config({ database: config.database, modules: [products, catalog] }))
   const named = await app.api.execute('catalog.createProduct', { title: 'Ready' })
   const createdId: string = named.id
   // @ts-expect-error a registered operation requires its declared input
@@ -158,21 +155,21 @@ async function documents() {
 }
 void [documents, operationName]
 // @ts-expect-error id is not a module declaration name
-defineModule({ id: 'catalog' })
+Module({ id: 'catalog' })
 // @ts-expect-error event contracts use schema
-defineEvent({ name: 'catalog.created', input })
+Event({ name: 'catalog.created', input })
 // @ts-expect-error deletion policies are not a field option
-reference({ to: 'product', onDelete: 'cascade' })
+reference('product', { onDelete: 'cascade' })
 
 async function registeredExtensions() {
-  const item = defineModel({ name: 'item', fields: { score: { type: 'customScore' }, body: blocks({ blocks: ['notice'] }) } })
-  const extras = defineModule({
+  const item = Model.collection({ name: 'item', fields: { score: { type: 'customScore' }, body: blocks({ blocks: ['notice'] }) } })
+  const extras = Module({
     name: 'extras',
-    fields: [defineField({ type: 'customScore', dataType: 'number', referenceFree: true })],
-    blocks: [{ id: 'notice', fields: [{ name: 'heading', type: 'text' }] }],
-    extensions: [{ model: 'item', fields: [{ name: 'featured', type: 'checkbox' }] }],
+    fields: [FieldType({ type: 'customScore', dataType: 'number', referenceFree: true })],
+    blocks: [{ id: 'notice', fields: { heading: text() } }],
+    extensions: [{ model: 'item', fields: { featured: boolean() } }],
   })
-  const app = await createApp(defineConfig({ database: config.database, models: [item], modules: [extras] }))
+  const app = await createApp(Config({ database: config.database, models: [item], modules: [extras] }))
   const row = await app.api.create({ model: 'item', data: { score: 2, featured: true, body: [{ type: 'notice', heading: 'Title' }] } })
   const score: number | null | undefined = row.score
   const heading: string | null | undefined = row.body?.[0]?.heading
@@ -197,13 +194,13 @@ async function consumerResultContracts(app: Awaited<ReturnType<typeof createApp<
 
 function extensionContracts() {
   const operationOutput = z.object({ id: z.string() })
-  const operation = defineOperation({
+  const operation = Operation({
     name: 'catalog.lookup', input, output: operationOutput, access: { permission: 'human' },
     async run({ input }) { return { id: input.id } },
   })
   const name: 'catalog.lookup' = operation.name
   void name
-  defineOperation({
+  Operation({
     name: 'catalog.invalidLookup', input, output: operationOutput, access: { permission: 'human' },
     // @ts-expect-error a declared string result cannot be replaced by a number
     async run() { return { id: 1 } },
@@ -233,3 +230,21 @@ async function sdkConsumer() {
   void [limit, total, articles]
 }
 void sdkConsumer
+
+const homepage = Model.singleton({ name: 'homepage', fields: { featured: boolean({ defaultValue: false }) } })
+const editorial = [article] as const
+const registered = Config({ database: config.database, models: [...editorial, homepage] })
+const collectionKind: false = registered.models[0].singleton
+const singletonKind: true = registered.models[1].singleton
+const fieldName: 'featured' = homepage.fields[0]!.name
+const initial: false = homepage.fields[0]!.defaultValue
+const target: 'author' = reference('author', { required: true }).relationTo
+void [collectionKind, singletonKind, fieldName, initial, target]
+// @ts-expect-error cardinality is selected by the declaration
+Model.collection({ name: 'article', single: true, fields: {} })
+// @ts-expect-error only collections support uploads
+Model.singleton({ name: 'homepage', upload: true, fields: {} })
+// @ts-expect-error declare the target once
+reference('author', { to: 'page' })
+// @ts-expect-error module contributions use keyed fields
+Module({ name: 'extra', extensions: [{ model: 'article', fields: [{ name: 'title', type: 'text' }] }] })

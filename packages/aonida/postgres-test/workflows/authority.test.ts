@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from 'vite-plus/test'
-import { authorizeAccess, defineJob, defineModule, defineOperation, type Actor } from 'aonida'
+import { authorizeAccess, Job, Module, Operation, type Actor } from 'aonida'
 import { z } from 'zod'
 import { actorOperationContext } from '../../dist/packages/modules/auth/operation-context.js'
 import { login } from './checkpoint.js'
@@ -8,20 +8,20 @@ import { fixture } from './fixture.js'
 
 test('admission, inspection and deferred Operations require distinct current authority', async () => {
   const calls: string[] = []
-  const read = defineOperation({
+  const read = Operation({
     name: 'team.read', input: z.string(), access: { permission: 'teams:read' },
     run({ input, ctx }) { calls.push(input); return ctx.actor.type },
   })
-  const extra = defineOperation({
+  const extra = Operation({
     name: 'team.extra', input: z.string(), access: { permission: 'documents:read' },
     run() { throw new Error('must never enter') },
   })
-  const nested = defineOperation({
+  const nested = Operation({
     name: 'team.nested', input: z.string(), access: read.access,
     run: ({ app, input }) => app.api.execute(extra, input),
   })
   let resume!: (intent: string) => Promise<string>
-  const delivery = defineJob({
+  const delivery = Job({
     name: 'team.resume', input: z.object({ intent: z.string() }),
     async run({ input, app }) {
       // The delivery runs as system. No authenticated Operation actor is inherited.
@@ -29,7 +29,7 @@ test('admission, inspection and deferred Operations require distinct current aut
       return resume(input.intent)
     },
   })
-  const team = defineModule({ name: 'team', modules: { required: ['stock'] }, operations: [read, extra, nested], jobs: [delivery] })
+  const team = Module({ name: 'team', modules: { required: ['stock'] }, operations: [read, extra, nested], jobs: [delivery] })
   await fixture(async ({ host, sql, actor: owner }) => {
     const { accessManagement: iam, api, execution } = host.services
     const ownerId = owner.id.replace(/^user:/, '')

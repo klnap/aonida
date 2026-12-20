@@ -10,7 +10,9 @@ export interface Step<I, O> {
   readonly timeoutMs?: number
   run(args: { input: I; key: string; signal: AbortSignal }): Promise<O>
 }
-export interface Workflow<N extends string, I, O> {
+// Keep the contextual signature separate from the callable value for output inference.
+export type Workflow<N extends string, I, O> = WorkflowDefinition<N, I, O>
+interface WorkflowDefinition<N extends string, I, O> {
   readonly name: N
   readonly version: number
   /** Pin closure, parser and dependency changes that cannot be inferred from function source. */
@@ -70,7 +72,7 @@ function validate(definition: AnyWorkflow | Step<any,any>) {
     definition.revision !== undefined && (typeof definition.revision !== 'string' || !definition.revision.length || definition.revision.length > 120))
     throw new TypeError('Expected a stable dotted name, schemas and handler.')
 }
-export function defineStep<I,O>(step: Step<I,O>): Step<I,O> {
+export function Step<I,O>(step: Step<I,O>): Step<I,O> {
   validate(step)
   if (!['external','idempotent'].includes(step.mode) || !step.output ||
     step.timeoutMs !== undefined && (!Number.isSafeInteger(step.timeoutMs) || step.timeoutMs < 1 || step.timeoutMs > 60000))
@@ -87,7 +89,7 @@ function frozenData<T>(value: T): T {
   freeze(copy)
   return copy
 }
-export function defineWorkflow<const N extends string,I,O>(workflow: Workflow<N,I,O>): Workflow<N,I,O> {
+export function Workflow<const N extends string,I,O>(workflow: WorkflowDefinition<N,I,O>): WorkflowDefinition<N,I,O> {
   validate(workflow)
   const system = workflow.system
   const scopes = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string' && item.length)

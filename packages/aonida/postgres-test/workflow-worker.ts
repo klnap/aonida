@@ -1,4 +1,4 @@
-import { createApp, defineEvent, defineOperation, defineWorkflow } from 'aonida'
+import { createApp, Event, Operation, Workflow } from 'aonida'
 import { z } from 'zod'
 
 process.once('message', async ({ url,migrations,phase }: { url: string; migrations: string; phase: string }) => {
@@ -8,14 +8,14 @@ process.once('message', async ({ url,migrations,phase }: { url: string; migratio
     process.send!(phase)
     await new Promise<never>(() => {})
   }
-  const created = defineEvent({ name: 'items.created', durable: true, schema: z.string() })
-  const insert = defineOperation({ name: 'items.insert',access,input: z.string(),output: z.string(),workflow: 'transactional',
+  const created = Event({ name: 'items.created', durable: true, schema: z.string() })
+  const insert = Operation({ name: 'items.insert',access,input: z.string(),output: z.string(),workflow: 'transactional',
     async run({ input,app }) {
       await app.events.emit(created,input)
       if (phase === 'before') await pause()
       return input
     } })
-  const flow = defineWorkflow({ name: 'catalog.sync',version: 1,input: z.string(),access,
+  const flow = Workflow({ name: 'catalog.sync',version: 1,input: z.string(),access,
     system: { access: { permissions: [access.permission],models: [],locales: [] },scheduleInput: 'hat' },
     async run({ input,step }) { return step.run('publish',insert,input.toUpperCase()) } })
   const app = await createApp({ models: [],database: { url,migrations },
