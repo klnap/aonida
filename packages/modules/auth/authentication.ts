@@ -494,7 +494,8 @@ export function createAuthentication(options: AuthenticationOptions) {
         EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id) AS granted
         FROM auth.session s LEFT JOIN auth.cms_users u ON u.user_id = s."userId"
         WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > clock_timestamp()
-          AND s."createdAt" <= clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()`,
+          AND s."updatedAt" BETWEEN s."createdAt" AND clock_timestamp()
+            AND s."updatedAt" + interval '1 hour' > clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()`,
       [session.session.id, session.user.id, lifetime])
       if (!live.rowCount) return denied('unauthenticated')
       if (live.rows[0].status !== 'active') return denied('forbidden')
@@ -655,7 +656,8 @@ export function createAuthentication(options: AuthenticationOptions) {
       const { rows } = await pool.query<{
         id: string; createdAt: Date; expiresAt: Date; ipAddress: string | null; userAgent: string | null
       }>(`SELECT id, "createdAt", "expiresAt", "ipAddress", "userAgent" FROM auth.session
-        WHERE "userId" = $1 AND "expiresAt" > clock_timestamp() AND "createdAt" <= clock_timestamp()
+        WHERE "userId" = $1 AND "expiresAt" > clock_timestamp() AND "updatedAt" BETWEEN "createdAt" AND clock_timestamp()
+          AND "updatedAt" + interval '1 hour' > clock_timestamp()
           AND "createdAt" + $2 * interval '1 second' > clock_timestamp()
         ORDER BY "createdAt" DESC, id LIMIT 100`, [userId, lifetime])
       return rows.map(row => ({ ...row, createdAt: row.createdAt.toISOString(), expiresAt: row.expiresAt.toISOString() }))
@@ -698,7 +700,8 @@ export function createAuthentication(options: AuthenticationOptions) {
         const current = await pool.query(`SELECT 1 FROM "session" s
           JOIN auth.cms_users u ON u.user_id = s."userId" AND u.status = 'active'
           WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > clock_timestamp()
-            AND s."createdAt" <= clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()
+            AND s."updatedAt" BETWEEN s."createdAt" AND clock_timestamp()
+            AND s."updatedAt" + interval '1 hour' > clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()
             AND (($4::boolean AND EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id))
               OR (NOT $4::boolean AND NOT EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id)))`, [sessionId, userId, lifetime, trusted.superAdmin])
         if (!current.rowCount) return undefined

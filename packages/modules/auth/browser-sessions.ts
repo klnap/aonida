@@ -71,6 +71,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
   const sessionName = prefix + 'session_token'
   const challengeName = prefix + 'login_challenge'
   const origin = new URL(options.baseURL).origin
+  const trustedOrigins = new Set(options.trustedOrigins)
   const digest = (purpose: string, value: string) => createHmac('sha256', secret).update(purpose).update('\0').update(value).digest('base64url')
   const sessionDigest = (value: string) => 'v3_' + digest('browser-session', value)
   const credential = (headers: Headers) => {
@@ -94,7 +95,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     } finally { client.release() }
   }
 
-  const live = `s.token = $1 AND s."createdAt" <= clock_timestamp()
+  const live = `s.token = $1 AND s."updatedAt" BETWEEN s."createdAt" AND clock_timestamp()
     AND s."expiresAt" > clock_timestamp() AND s."updatedAt" + interval '1 hour' > clock_timestamp()
     AND s."createdAt" + $2 * interval '1 second' > clock_timestamp()`
   async function read(headers: Headers, activity = false, client: Pool | PoolClient = pool, lock = false) {
@@ -135,7 +136,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     const id = random()
     const result = await client.query(`INSERT INTO auth.session (id, "userId", token, "createdAt", "updatedAt", "expiresAt", "ipAddress", "userAgent")
       SELECT $1,$2,$3,started,t,least(t + interval '1 hour', started + $4 * interval '1 second'),$5,$6
-      FROM (SELECT clock_timestamp() AS t, coalesce($7::timestamptz, clock_timestamp()) AS started) times
+      FROM (SELECT t, coalesce($7::timestamptz, t) AS started FROM (SELECT clock_timestamp() AS t) instant) times
       WHERE started + $4 * interval '1 second' > t`,
     [id, user.id, sessionDigest(token), lifetime, address ?? null, headers.get('user-agent')?.slice(0, 512) ?? null, prior?.createdAt ?? null])
     if (result.rowCount !== 1) throw new Error('Session admission expired.')
@@ -170,7 +171,8 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     return true
   }
 
-  const purpose = options.requireEmailCode ? 'email-verification' : 'sign-in'
+  const requireEmailCode = options.requireEmailCode === true
+  const purpose = requireEmailCode ? 'email-verification' : 'sign-in'
   const challengeId = (userId: string, reset: boolean) => (reset ? 'recovery:' : 'mailbox:') + userId
   async function retire(client: PoolClient, user: Account) {
     await client.query(`DELETE FROM auth.verification WHERE identifier IN ($1,$2,$3,$4)
@@ -256,7 +258,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
   async function login(headers: Headers, email: string, input: Record<string, unknown>, otpOnly: boolean, address?: string) {
     const binding = cookie(headers, challengeName)
     const code = otpOnly ? input.otp : headers.get('x-aonida-login-code')
-    const combined = options.requireEmailCode || otpOnly
+    const combined = requireEmailCode || otpOnly
     if (combined && (!valid(binding) || typeof code !== 'string' || !/^\d{8}$/.test(code))) return failure()
     const initial = await account(email)
     if (!otpOnly) {
@@ -281,7 +283,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     const headers = request.headers
     const site = headers.get('sec-fetch-site')
     const source = headers.get('origin')
-    if (source && source !== origin && !options.trustedOrigins.includes(source)) return failure(403, 'ORIGIN_REJECTED')
+    if (source && source !== origin && !trustedOrigins.has(source)) return failure(403, 'ORIGIN_REJECTED')
     if (request.method === 'GET') {
       const session = await read(headers, path === '/get-session' && site === 'same-origin' && headers.get('x-aonida-activity') === '1')
       if (!session || session.status !== 'active') return path === '/get-session' ? json(null) : failure()
@@ -290,12 +292,13 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
           user: { id: session.userId, name: session.name, email: session.email } })
       }
       const result = await pool.query(`SELECT id, id AS token, "createdAt", "expiresAt", "userAgent", "ipAddress" FROM auth.session
-        WHERE "userId" = $1 AND "expiresAt" > clock_timestamp() AND "createdAt" <= clock_timestamp()
+        WHERE "userId" = $1 AND "expiresAt" > clock_timestamp() AND "updatedAt" BETWEEN "createdAt" AND clock_timestamp()
+        AND "updatedAt" + interval '1 hour' > clock_timestamp()
         AND "createdAt" + $2 * interval '1 second' > clock_timestamp()
         ORDER BY (id = $3) DESC, "createdAt" DESC, id LIMIT 100`, [session.userId, lifetime, session.id])
       return json(result.rows)
     }
-    if (!source || (site && site !== 'same-origin' && site !== 'none' && !options.trustedOrigins.includes(source))) return failure(403, 'ORIGIN_REJECTED')
+    if (!source || (site && site !== 'same-origin' && site !== 'none' && !trustedOrigins.has(source))) return failure(403, 'ORIGIN_REJECTED')
     if (path === '/sign-out') {
       const token = credential(headers)
       if (token) await pool.query('DELETE FROM auth.session WHERE token = $1', [token])

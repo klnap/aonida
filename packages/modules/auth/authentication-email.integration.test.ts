@@ -561,6 +561,17 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
       const responses = await Promise.all([touch(first), touch(second), touch(first)])
       expect(responses.map(response => response.status)).toEqual([200, 200, 200])
       expect(await sql`SELECT at FROM touches`).toHaveLength(1)
+      const admitted = await first.humanActor(request(cookie))
+      if (admitted.status !== 'ok') throw new Error('Expected authenticated session')
+      for (const offset of ['-61 minutes', '5 minutes']) {
+        await sql`UPDATE auth.session SET "createdAt" = now() - interval '2 hours',
+          "updatedAt" = now() + ${offset}::interval, "expiresAt" = now() + interval '30 minutes'`
+        expect(await (await touch(second)).json()).toBeNull()
+        expect(await first.currentActor(admitted.actor)).toBeUndefined()
+        expect(await second.listUserSessions(String(row!.userId))).toEqual([])
+      }
+      await sql`UPDATE auth.session SET "updatedAt" = now()`
+      expect((await second.sessionIdentity(request(cookie))).status).toBe('ok')
       await first.revokeUserSessions(String(row!.userId))
       expect(await (await touch(second)).json()).toBeNull()
       expect((await second.sessionIdentity(request(cookie))).status).toBe('unauthenticated')

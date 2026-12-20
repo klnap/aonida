@@ -15,8 +15,9 @@ export function fieldLeases(db: Executor): LeaseStore {
     async verify(editor) {
       const [row] = await db.execute(sql`SELECT 1 FROM auth.session s JOIN auth.cms_users u ON u.user_id = s."userId" AND u.status = 'active'
         WHERE s.id = ${editor.sessionId} AND s."userId" = ${editor.userId}
-          AND s."createdAt" <= clock_timestamp() AND s."expiresAt" > clock_timestamp()
-          AND s."createdAt" + interval '1 day' > clock_timestamp()
+          AND s."updatedAt" BETWEEN s."createdAt" AND clock_timestamp()
+          AND s."updatedAt" + interval '1 hour' > clock_timestamp() AND s."expiresAt" > clock_timestamp()
+          AND s."createdAt" + interval '24 hours' > clock_timestamp()
           ${editor.administrator ? sql`AND EXISTS (SELECT FROM auth.cms_administrators a WHERE a.user_id = u.user_id FOR SHARE)` : sql``}
           FOR SHARE OF s, u`)
       if (!row) conflict()
