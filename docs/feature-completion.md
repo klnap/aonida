@@ -1,9 +1,27 @@
 # Feature Completion Ledger
 
+## Stage 15.6.5 · Unified pagination
+
+[Pagination use cases, examples and migration](aonida/pagination.md)
+
+| Surface | Execution and consumer behavior |
+| --- | --- |
+| Content, Local API and SDK | Numbered, cursor and bounded disabled lists. Direct search and shared lazy item and page iteration. |
+| Search | Global ranking before slicing. Public and local grouped queries accept per-model windows. Continue one group by sending only that model. The Dashboard palette navigates a global window within its selected scope. |
+| Management and Dashboard | Collections, revisions, trash, activity, jobs, releases, publication schedules, users, invitations, team membership, redirects and the tag catalog use shared metadata. Management responses also retain their contract version and operation-specific data. |
+| Media and relationships | Numbered library and cursor-capable pickers. Missing cursor configuration keeps numbered navigation available. Visual assets use the shared window before document hydration. |
+| MCP | List documents, revisions, trash, tags and media carry the pagination argument through Management. |
+
+Single reads, schema and role definitions, permission catalogs, bounded candidate suggestions, security session actions, comment threads, workflow transitions and media dependency reports retain their domain contracts. Assigned tag columns fetch the necessary labels and ancestors. The hierarchical editor still assembles the tag tree. Tag mutations and assignment reads keep their command-specific responses. The Dashboard palette uses scoped global results. Independent grouped navigation is available through the APIs. Outbox failure diagnostics and reference inspection retain their own paging controls.
+
+PostgreSQL qualification covered nullable mixed ordering, microsecond timestamps, exact decimal and bigint values, deleted boundaries, return from empty windows, mutation during traversal, scoped grants, global ranking and isolated group continuation. Existing cache eligibility applies to complete responses. No separate cross-page count cache was added.
+
+In the 100,000-row local profile, a 20-row deep cursor scanned 21 entries from the primary key boundary and probed one entry in the opposite direction. Warm medians were about 1.9 ms for the deep cursor, 10.4 ms for the deep numbered page, 1.1 ms for page one without a total and 5.4 ms with a total. A nullable sort without a matching index was slower. These are local observations. F8 and production qualification for sustained writes, concurrent backfills and wide multilingual collections remain open.
+
 ## Search model selector
 
 - [Application search](aonida/search.md) and Media catalog queries accept one `model` name or a nonempty readonly list. Omitting it preserves the caller's authorized defaults. Duplicate names collapse. Empty, unknown and obsolete plural selectors fail closed. Model registration and credential scopes retain `models`.
-- Dashboard and Management use comma-separated IDs in a single `model` parameter. Media CLI and MCP follow the updated contract. Public Content and SDK searches retain one model per named query. Ranking, projection and migrations are unchanged.
+- Dashboard and Management use comma-separated IDs in a single `model` parameter. Media CLI and MCP follow the updated contract. Named composite queries retain one model per query. Direct search also accepts multiple models. Ranking, projection and migrations are unchanged.
 - Verified 28 PostgreSQL cases across App documents, Dashboard discovery, Media and Native Tags. Chromium covered scoped results and tag isolation through the Dashboard client and exercised the palette. Type and transport tests cover literal inference, readonly tuples, HTTP, SDK, CLI and MCP.
 
 ## Stage 15.6.4.B–F · PostgreSQL search

@@ -126,3 +126,20 @@ Record completion separately when the next token is null. Persist a checkpoint o
 Pass trusted actor options separately, for example `app.api.find({ model: 'article', pagination: { limit: 20 } }, { actor })`. Use `app.api.findById`, `app.api.findOne`, `app.api.count`, `app.api.search` and `app.api.paginate` in the same execution context. Local global discovery returns authorized editorial summaries. Public queries use Content grants and the published representation when available.
 
 Move top-level page and limit into `pagination`. Replace list-level `docs` or `items` with `results` and `pageInfo` with `pagination`. Request `total: true` explicitly before reading `total.items` or numbered `total.pages`. Use `nav.has.prev` and `nav.has.next` instead of inferring availability from batch length. Restart old cursors after upgrading. Single-resource reads, named composite responses and domain-specific reports such as media usage retain their own shapes.
+
+### Management and Dashboard migration
+
+For Management GET requests, encode the pagination value as JSON in the single `pagination` query parameter. Keep filters and sort outside it. The Management envelope retains `contractVersion`. For example, a user table can request an exact total for the second page.
+
+```ts
+const params = new URLSearchParams({
+  pagination: JSON.stringify({ page: 2, limit: 20, total: true }),
+})
+const response = await fetch('/api/admin/management/v1/access/users?' + params, { signal })
+if (!response.ok) throw new Error('User lookup failed')
+const { results, pagination } = await response.json()
+```
+
+The same migration applies to teams, invitations, redirect rules, releases and scheduled publications. The Native Tags list command takes `{ action: 'list', pagination: { limit: 20 } }`. Read its `results` and `pagination`. Tag edits and assignment commands keep their mutation or assignment payloads. Revision history and other operations that include a named listing keep the surrounding operation data.
+
+The Dashboard uses numbered collection and library pages. Search and pickers use server cursors where configured. A cursor belongs to the authorized query that created it. After changing the actor, filters, model selection, stage, locale or ordering, begin again without a cursor. Changing only the page size, total preference or representation does not require restarting.
