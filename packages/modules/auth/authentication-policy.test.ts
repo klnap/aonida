@@ -5,7 +5,8 @@ import type { DelegatedActor, HumanActor } from 'aonida/contracts/actor'
 
 // Only the provider verdicts and persistence are synthetic. No listener or database is started.
 const query = vi.fn()
-const getSession = vi.fn()
+const browserRequest = () => new Request(baseURL, { headers: { cookie: 'tbd.session_token=' + 'a'.repeat(43) } })
+const active = { status: 'active', id: 'verified', userId: 'editor', name: 'Editor', email: 'editor@example.test' }
 const verifyApiKey = vi.fn()
 const createApiKey = vi.fn()
 vi.mock('pg', () => ({ Pool: class {
@@ -13,7 +14,7 @@ vi.mock('pg', () => ({ Pool: class {
   on() {}
   async end() {}
 } }))
-vi.mock('better-auth', () => ({ betterAuth: () => ({ api: { getSession, verifyApiKey, createApiKey } }) }))
+vi.mock('better-auth', () => ({ betterAuth: () => ({ api: { verifyApiKey, createApiKey } }) }))
 vi.mock('@better-auth/oauth-provider', () => ({ verifyOAuthQueryParams: async () => true }))
 
 const baseURL = 'https://editor.example.test'
@@ -30,7 +31,6 @@ beforeEach(() => {
   query.mockReset()
   verifyApiKey.mockReset()
   createApiKey.mockReset()
-  getSession.mockReset()
 })
 
 test('Remote MCP requires a same-origin resource and explicit valid permission bounds', () => {
@@ -67,7 +67,6 @@ test('malformed machine input stops before verification, session resolution or s
       expect(await auth.actor(request)).toEqual({ status: 'unauthenticated' })
     }
     expect(verifyApiKey).not.toHaveBeenCalled()
-    expect(getSession).not.toHaveBeenCalled()
     expect(query).not.toHaveBeenCalled()
   } finally { await auth.close() }
 })
@@ -75,12 +74,9 @@ test('malformed machine input stops before verification, session resolution or s
 test('a provider verdict requires current administrator authority before establishing a session actor', async () => {
   const auth = createAuthentication(options)
   try {
-    getSession.mockResolvedValue({ headers: new Headers(), response: {
-      session: { id: 'session' }, user: { id: 'editor', name: administrator.name, email: administrator.email },
-    } })
-    query.mockResolvedValueOnce({ rowCount: 1, rows: [{ status: 'active', granted: false }] }).mockResolvedValueOnce({ rowCount: 1, rows: [{ status: 'active', granted: true }] })
-    expect(await auth.actor(new Request(baseURL))).toEqual({ status: 'forbidden' })
-    const result = await auth.actor(new Request(baseURL))
+    query.mockResolvedValueOnce({ rowCount: 1, rows: [{ ...active, id: 'session', granted: false }] }).mockResolvedValueOnce({ rowCount: 1, rows: [{ ...active, id: 'session', granted: true }] })
+    expect(await auth.actor(browserRequest())).toEqual({ status: 'forbidden' })
+    const result = await auth.actor(browserRequest())
     if (result.status !== 'ok') throw new Error('Expected a verified session')
     expect(auth.sessionId(result.actor)).toBe('session')
     expect(authorizeAccess(result.actor, { permission: 'human' }, {})).toEqual({ allowed: true })
@@ -147,22 +143,19 @@ test('identity coalesces per request while role refresh revokes stale authority'
   const logger = vi.fn()
   const auth = createAuthentication({ ...options, resolveUserAccess, logger })
   logger.mockClear()
-  const request = new Request(baseURL)
+  const request = browserRequest()
   const key = new Request(baseURL, { headers: { 'x-api-key': crypto.randomUUID() } })
   try {
     expect(await auth.sessionIdentity(key)).toEqual({ status: 'unauthenticated' })
     expect(await auth.roleActor(key)).toEqual({ status: 'forbidden' })
-    expect(getSession).not.toHaveBeenCalled()
-    getSession.mockResolvedValue({ headers: new Headers({ 'set-cookie': 'renewed=yes' }), response: {
-      session: { id: 'verified' }, user: { id: 'editor', name: 'Editor', email: administrator.email, superAdmin: true },
-    } })
-    query.mockResolvedValue({ rowCount: 1, rows: [{ status: 'active' }] })
+    expect(query).not.toHaveBeenCalled()
+    query.mockResolvedValue({ rowCount: 1, rows: [active] })
     const identity = await Promise.all([auth.sessionIdentity(request), auth.sessionIdentity(request)])
-    expect(getSession).toHaveBeenCalledTimes(1)
-    expect(identity[0]).toEqual({ status: 'ok', sessionId: 'verified', user: { id: 'editor', name: 'Editor', email: administrator.email }, setCookies: ['renewed=yes'] })
+    expect(query).toHaveBeenCalledTimes(1)
+    expect(identity[0]).toEqual({ status: 'ok', sessionId: 'verified', user: { id: 'editor', name: 'Editor', email: administrator.email }, setCookies: [] })
     expect(identity[1]).toEqual(identity[0])
     query.mockResolvedValueOnce({ rowCount: 1, rows: [{ status: 'inactive' }] })
-    expect(await auth.sessionIdentity(new Request(baseURL))).toEqual({ status: 'forbidden' })
+    expect(await auth.sessionIdentity(browserRequest())).toEqual({ status: 'forbidden' })
     const access = { status: 'active', superAdmin: false, permissions: ['documents:read'], roles: [{ id: 'reader' }] }
     resolveUserAccess.mockResolvedValue(access)
     const result = await auth.roleActor(request)
@@ -181,7 +174,7 @@ test('identity coalesces per request while role refresh revokes stale authority'
     resolveUserAccess.mockRejectedValueOnce(Error('private provider details'))
     expect(await auth.roleActor(request)).toEqual({ status: 'unavailable' })
     query.mockRejectedValueOnce(Object.assign(Error('private database details'), { code: '42P01' }))
-    expect(await auth.sessionIdentity(new Request(baseURL))).toEqual({ status: 'unavailable' })
+    expect(await auth.sessionIdentity(browserRequest())).toEqual({ status: 'unavailable' })
     expect(logger.mock.calls.flat()).toEqual([
       { level: 'error', component: 'authentication', event: 'role-actor.failed', code: 'AUTH_UNAVAILABLE' },
       { level: 'error', component: 'authentication', event: 'identity.failed', code: 'AUTH_SCHEMA_MISSING' },
@@ -276,7 +269,8 @@ test('key verification failures and issuer loss never fall back to a session', a
     expect(await auth.actor(machineRequest())).toEqual({ status: 'unavailable' })
     verifyApiKey.mockRejectedValue(new Error('unavailable'))
     expect(await auth.actor(machineRequest())).toEqual({ status: 'unavailable' })
-    expect(getSession).not.toHaveBeenCalled()
+    expect(query).toHaveBeenCalledTimes(2)
+    expect(query.mock.calls.every(([statement]) => statement.includes('cms_administrators') && !statement.includes('auth.session'))).toBe(true)
   } finally { await auth.close() }
 })
 
@@ -332,24 +326,19 @@ test('machine revalidation replaces grants from storage and stops trusting a rev
 })
 
 test('compatible accessors share one immutable proof and retry failures across credential changes', async () => {
-  const request = new Request(baseURL)
+  const request = browserRequest()
   const auth = createAuthentication(options)
   try {
-    getSession.mockResolvedValue({ headers: new Headers(), response: {
-      session: { id: 'verified' }, user: { id: 'editor', name: 'Editor', email: administrator.email },
-    } })
-    query.mockRejectedValueOnce(Error('transient')).mockResolvedValue({ rowCount: 1, rows: [{ status: 'active', granted: true }] })
+    query.mockRejectedValueOnce(Error('transient')).mockResolvedValue({ rowCount: 1, rows: [{ ...active, id: 'session', granted: true }] })
     expect((await auth.sessionIdentity(request)).status).toBe('unavailable')
     const [identity, human, actor] = await Promise.all([auth.sessionIdentity(request), auth.humanActor(request), auth.actor(request)])
     expect([identity.status, human.status, actor.status]).toEqual(['ok', 'ok', 'ok'])
     expect(identity.status === 'ok' && Object.isFrozen(identity.user)).toBe(true)
-    expect(getSession).toHaveBeenCalledTimes(2)
     expect(query).toHaveBeenCalledTimes(2)
     request.headers.set('cookie', 'changed=yes')
-    getSession.mockResolvedValue({ response: null })
     expect((await auth.actor(request)).status).toBe('unauthenticated')
     request.headers.set('x-api-key', 'invalid')
     expect((await auth.humanActor(request)).status).toBe('unauthenticated')
-    expect(getSession).toHaveBeenCalledTimes(3)
+    expect(query).toHaveBeenCalledTimes(2)
   } finally { await auth.close() }
 })

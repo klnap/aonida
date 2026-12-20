@@ -578,3 +578,35 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
     } finally { await Promise.all([first.close(), second.close()]) }
   })
 }, 30000)
+
+test('development OAuth registration accepts only a live Aonida browser session', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    const auth = createAuthentication({
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: false,
+      secret: crypto.randomUUID(), logger: () => {}, remote: { resource: origin + '/mcp' },
+    })
+    const email = 'owner@example.test'
+    const password = crypto.randomUUID()
+    try {
+      await auth.provisionSuperAdmin({ name: 'Owner', email, password })
+      const login = await auth.handle(new Request(origin + '/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
+      }), '127.0.0.1')
+      expect(login.status).toBe(200)
+      const cookie = login.headers.getSetCookie()[0]!.split(';')[0]!
+      const register = () => auth.remote!.registerApplication(new Headers({ cookie, origin }), {
+        name: 'Reader', redirectUris: ['https://reader.example.test/return'],
+      })
+      await register()
+      expect(await sql`SELECT id FROM auth."oauthClient"`).toHaveLength(1)
+      const logout = await auth.handle(new Request(origin + '/api/auth/sign-out', {
+        method: 'POST', headers: { origin, cookie },
+      }), '127.0.0.1')
+      expect(logout.status).toBe(200)
+      await expect(register()).rejects.toThrow()
+      expect(await sql`SELECT id FROM auth."oauthClient"`).toHaveLength(1)
+    } finally { await auth.close() }
+  })
+}, 30000)

@@ -6,7 +6,7 @@ See the [Stage 10 assessment](docs/architecture/security-assurance.md) for the t
 
 ## Identity and authorization
 
-- Better Auth is the authentication implementation for the native Auth module. PostgreSQL sessions, credential records, revocation, invitation state, user status, and administrator grants are authoritative.
+- Aonida handles browser authentication. Better Auth supplies machine credentials, optional development OAuth, legacy password verification and optional breach checks. PostgreSQL sessions, credential records, revocation, invitation state, user status, and administrator grants are authoritative.
 - Provision the first Super Admin in a trusted development environment before production startup. Production exposes neither the setup form nor its API routes, even with a configured setup token. General public signup remains disabled.
 - Development setup requires an operator token by default. The writable repository Playground opts into token-free setup on HTTP 127.0.0.1 with a loopback peer when no token is configured. Anyone with local access could claim an uninitialized Playground. Use only on a trusted single-user machine and never proxy or forward this port.
 - Application APIs accept Actors established by authentication or framework-owned system execution. Caller-supplied identity, permission arrays, role names, audit fields, or missing identity never imply administrator authority.
@@ -15,13 +15,13 @@ See the [Stage 10 assessment](docs/architecture/security-assurance.md) for the t
 
 ## Authenticated human sessions
 
-The server ends a browser session at the earlier of **60 minutes without accepted activity** and **24 hours from full authentication**. The idle limit reduces exposure on unattended devices. The absolute deadline forces fresh proof even during continuous use. Standard installations use a 256-bit opaque cookie. PostgreSQL holds its keyed SHA-256 digest. The token fields returned by browser account endpoints identify session rows and carry no login authority. The optional development Remote MCP integration still uses provider cookies. Cookie lifetime, client clocks and timers never grant access. Password-change rotation carries forward the original authentication time. An expired session requires a fresh sign-in, including the mailbox code in production.
+The server ends a browser session at the earlier of **60 minutes without accepted activity** and **24 hours from full authentication**. The idle limit reduces exposure on unattended devices. The absolute deadline forces fresh proof even during continuous use. Standard installations use a 256-bit opaque cookie. PostgreSQL holds its keyed SHA-256 digest. The token fields returned by browser account endpoints identify session rows and carry no login authority. The development Remote MCP adapter translates a validated session into an internal provider reference. It strips incoming provider cookies and keeps that reference off the browser wire. Cookie lifetime, client clocks and timers never grant access. Password-change rotation carries forward the original authentication time. An expired session requires a fresh sign-in, including the mailbox code in production.
 
 The Dashboard reports trusted pointer presses, keystrokes, input and wheel events in a visible document at most once per ten seconds. The existing same-origin session read carries an explicit activity header. The server uses receipt time and accepts no client timestamp. Ordinary reads, automatic refresh, presence, polling and background tasks do not renew access. A user gesture is a client signal, not proof of human presence against a client controlling the session. The last accepted interaction may precede the final keystroke. A disconnected browser cannot renew offline.
 
 The Dashboard checks for expiration passively every minute while mounted. Suspended tabs may learn of expiry later. Existing authorized local draft recovery remains limited to eligible documents and the same identity and browser. It is not a backup. Reauthenticate and reconcile server state before repeating an uncertain operation.
 
-Before rollout stop older writers and follow the session and grant cutover below. Pre-policy browser sessions are retired when presented and cannot be renewed. Expect existing users to sign in again. Concurrent sessions have independent deadlines. This policy adds no concurrency limit. Machine credentials and OAuth grants retain their separate expiry and revocation rules.
+Before rollout stop older writers and follow the session and grant cutover below. Pre-policy browser cookies are rejected and cannot be renewed. Expect existing users to sign in again. Concurrent sessions have independent deadlines. This policy adds no concurrency limit. Machine credentials and OAuth grants retain their separate expiry and revocation rules.
 
 ## Persistence and execution
 

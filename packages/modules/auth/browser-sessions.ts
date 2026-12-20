@@ -10,6 +10,7 @@ interface SessionOptions {
   lifetime: number
   password: ReturnType<typeof createPasswordCodec>
   blocked: (password: string) => Promise<boolean>
+  resume: ((query: string) => Promise<string | undefined>) | undefined
   minLength: number
 }
 
@@ -66,7 +67,7 @@ async function bodyOf(request: Request): Promise<Record<string, unknown> | undef
   finally { reader.releaseLock() }
 }
 
-export function browserSessions({ options, pool, secret, lifetime, password, blocked, minLength }: SessionOptions) {
+export function browserSessions({ options, pool, secret, lifetime, password, blocked, minLength, resume }: SessionOptions) {
   const prefix = options.production ? '__Host-tbd.' : 'tbd.'
   const sessionName = prefix + 'session_token'
   const challengeName = prefix + 'login_challenge'
@@ -124,7 +125,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     return result.rows[0]
   }
 
-  async function create(client: PoolClient, user: Account, headers: Headers, address?: string, prior?: Session) {
+  async function create(client: PoolClient, user: Account, headers: Headers, address?: string, prior?: Session, url?: string) {
     // Bound retirement on admission. The owner lock is held, and busy rows are
     // left for later. Validation always checks the deadlines independently.
     await client.query(`DELETE FROM auth.session WHERE id IN (
@@ -141,7 +142,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     [id, user.id, sessionDigest(token), lifetime, address ?? null, headers.get('user-agent')?.slice(0, 512) ?? null, prior?.createdAt ?? null])
     if (result.rowCount !== 1) throw new Error('Session admission expired.')
     // The Dashboard token property is a management handle, never a browser credential.
-    return issue(json({ token: id, user: { id: user.id, name: user.name, email: user.email } }), sessionName, token, lifetime)
+    return issue(json({ ...(url ? { redirect: true, url } : {}), token: id, user: { id: user.id, name: user.name, email: user.email } }), sessionName, token, lifetime)
   }
 
   async function limit(path: string, address: string, identifier: string) {
@@ -256,6 +257,8 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
   }
 
   async function login(headers: Headers, email: string, input: Record<string, unknown>, otpOnly: boolean, address?: string) {
+    const url = resume && typeof input.oauth_query === 'string' ? await resume(input.oauth_query) : undefined
+    if (resume && input.oauth_query && !url) return failure(400, 'INVALID_REQUEST')
     const binding = cookie(headers, challengeName)
     const code = otpOnly ? input.otp : headers.get('x-aonida-login-code')
     const combined = requireEmailCode || otpOnly
@@ -275,7 +278,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
         await client.query(`DELETE FROM auth.account WHERE "userId" = $1 AND "providerId" = 'credential'`, [user.id])
         await client.query('UPDATE auth."user" SET "emailVerified" = true, "updatedAt" = clock_timestamp() WHERE id = $1', [user.id])
       }
-      return create(client, user, headers, address)
+      return create(client, user, headers, address, undefined, url)
     })
   }
 
@@ -352,6 +355,11 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
   }
   return {
     read,
+    async providerSession(headers: Headers) {
+      const snapshot = new Headers(headers)
+      const row = await read(snapshot)
+      return row?.status === 'active' ? credential(snapshot) : undefined
+    },
     async handle(request: Request, path: string, address?: string) {
       try { return await handle(request, path, address) }
       catch {
