@@ -1,3 +1,4 @@
+import { applicationPool } from '../src/database/postgres/owned-pool.js'
 import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { Job } from '../../modules/jobs/jobs.js'
@@ -67,6 +68,15 @@ test('App document calls share a verified session and roll back with their opera
       authentication: { baseURL, secret: 'foundation-document-test-secret-32-characters' },
     }, { root: aonidaRepositoryRoot, production: false })
     try {
+      const pool = await applicationPool(host.services.database)
+      if (!pool) throw new Error('Missing application PostgreSQL pool')
+      let acquired = 0
+      const record = () => { acquired++ }
+      pool.on('acquire', record)
+      try {
+        expect((await host.authentication.status()).schema).toBe('available')
+        expect(acquired).toBe(1)
+      } finally { pool.off('acquire', record) }
       const credentials = { email: 'owner@example.test', password: 'a-secure-owner-password-2026' }
       await host.authentication.provisionSuperAdmin({ name: 'Owner', ...credentials })
       const response = await host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {

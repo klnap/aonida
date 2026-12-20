@@ -1,3 +1,4 @@
+import { applicationPool } from '../database/postgres/owned-pool.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { bounded } from '../execution/health.js'
 import { OperationError } from '../errors.js'
@@ -72,7 +73,7 @@ export async function createAppResources(
       logger,
       email: createAuthenticationEmailService(services.email, config.authentication?.email),
       ...(config.remoteMcp ? { remote: config.remoteMcp } : {}),
-    })
+    }, config.remoteMcp ? undefined : await applicationPool(services.database))
     const [ready, authStatus, migration] = await Promise.all([
       services.ready(), authentication.status(), services.database?.operations?.migrationStatus(),
     ])

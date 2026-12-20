@@ -27,9 +27,8 @@ import type { MachineAccess, Permission, PublishableModelGrant, SecretFieldGrant
  * host and this module's transactional email service, which delegates delivery to the application email provider. Nothing here is imported
  * by Core, the public Content API or browser bundles.
  *
- * Persistence: Better Auth's `pg` pool is separate from the application PostgreSQL client, because Better
- * Auth's Kysely dialect needs a `pg` pool. It is owned by this module (at most 3 connections), selects the
- * `auth` schema only for its own connections through `search_path`, and is closed by `close()`.
+ * The application owns the shared pool. Standalone callers and the optional development OAuth
+ * provider use a module-owned pool with an isolated search path.
  */
 export interface AuthenticationOptions {
   readonly databaseUrl: string
@@ -226,7 +225,7 @@ function parseSecretFieldGrants(raw: unknown): SecretFieldGrant[] | undefined {
 }
 function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return undefined } }
 
-export function createAuthentication(options: AuthenticationOptions) {
+export function createAuthentication(options: AuthenticationOptions, applicationPool?: Pool) {
   // Actor identity belongs to this Authentication instance. A structural object supplied by a caller is never
   // promoted into the trusted set, and frozen actors cannot have their authority changed after verification.
   const trustedActors = new WeakSet<object>()
@@ -271,12 +270,13 @@ export function createAuthentication(options: AuthenticationOptions) {
   }
   const remote = options.remote ? validateRemote(options.remote, base, options.production) : undefined
   const connection = { connectionString: options.databaseUrl, connectionTimeoutMillis: 10_000, options: '-c search_path=auth' }
-  const pool = new Pool({ ...connection, max: 3 })
+  const owned = applicationPool && !remote ? undefined : new Pool({ ...connection, max: 3 })
+  const pool = owned ?? applicationPool!
   // Consent decisions must leave the provider's own database connections available.
   const decisions = remote ? new Pool({ ...connection, max: 2 }) : undefined
   // pg evicts disconnected idle clients. Without a listener its pool error would
   // become an uncaught process exception before the next request can reconnect.
-  for (const database of [pool, decisions]) database?.on('error', () => options.logger({ level: 'error', component: 'authentication',
+  for (const database of [owned, decisions]) database?.on('error', () => options.logger({ level: 'error', component: 'authentication',
     event: 'database.connection_lost', code: 'DATABASE_CONNECTION_LOST' }))
   const dashboardPath = options.dashboardPath ?? '/dashboard'
   const recoveryEnabled = !requireEmailCode && options.email?.deliveryAvailable === true && options.passwordRecovery !== false
@@ -504,13 +504,13 @@ export function createAuthentication(options: AuthenticationOptions) {
         throw new ProvisioningError('INVALID', `Use valid names and a password of ${minPasswordLength} to 128 characters.`)
       }
       if (await blockedPassword(input.password)) throw new ProvisioningError('INVALID', chooseAnother)
-      const existing = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
+      const existing = await pool.query('SELECT id FROM auth."user" WHERE lower(email) = $1 LIMIT 1', [email])
       if (existing.rows[0]?.id) return String(existing.rows[0].id)
       try {
         return await insertAccount(pool, `${firstName} ${lastName}`, email, await passwordCodec.hash(input.password))
       } catch {
         // A concurrent valid invitation acceptance may have created the same identity.
-        const raced = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
+        const raced = await pool.query('SELECT id FROM auth."user" WHERE lower(email) = $1 LIMIT 1', [email])
         if (raced.rows[0]?.id) return String(raced.rows[0].id)
         options.logger({ level: 'error', component: 'authentication', event: 'invitation.account.failed', code: 'INVITATION_ACCOUNT_FAILED' })
         throw new ProvisioningError('UNAVAILABLE', 'The invited account could not be established. Retry the invitation link.')
@@ -536,7 +536,7 @@ export function createAuthentication(options: AuthenticationOptions) {
           AND "updatedAt" + interval '1 hour' > clock_timestamp()
           AND "createdAt" + $2 * interval '1 second' > clock_timestamp()
         ORDER BY "createdAt" DESC, id LIMIT 100`, [userId, lifetime])
-      return rows.map(row => ({ ...row, createdAt: row.createdAt.toISOString(), expiresAt: row.expiresAt.toISOString() }))
+      return rows.map(row => ({ ...row, createdAt: new Date(row.createdAt).toISOString(), expiresAt: new Date(row.expiresAt).toISOString() }))
     },
     /** Check ownership and consume the same row atomically. */
     async revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
@@ -573,7 +573,7 @@ export function createAuthentication(options: AuthenticationOptions) {
         const sessionId = actorSessions.get(trusted)
         if (!sessionId) return undefined
         const userId = trusted.id.replace(/^user:/, '')
-        const current = await pool.query(`SELECT 1 FROM "session" s
+        const current = await pool.query(`SELECT 1 FROM auth."session" s
           JOIN auth.cms_users u ON u.user_id = s."userId" AND u.status = 'active'
           WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > clock_timestamp()
             AND s."updatedAt" BETWEEN s."createdAt" AND clock_timestamp()
@@ -591,7 +591,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (trusted.type === 'machine') {
         const keyId = trusted.id.replace(/^key:/, '')
         const { rows } = await pool.query(`SELECT k."referenceId", k.name, k.permissions, k.metadata
-          FROM apikey k JOIN auth.cms_administrators a ON a.user_id = k."referenceId"
+          FROM auth.apikey k JOIN auth.cms_administrators a ON a.user_id = k."referenceId"
           JOIN auth.cms_users u ON u.user_id = a.user_id AND u.status = 'active'
           WHERE k.id = $1 AND k.enabled = true AND (k."expiresAt" IS NULL OR k."expiresAt" > now())`, [keyId])
         const row = rows[0]
@@ -670,9 +670,9 @@ export function createAuthentication(options: AuthenticationOptions) {
       try {
         // A single snapshot verifies SELECT access to every required table, even when empty.
         const result = await pool.query(`SELECT
-          EXISTS (SELECT 1 FROM "user"), EXISTS (SELECT 1 FROM "session"),
-          EXISTS (SELECT 1 FROM "account"), EXISTS (SELECT 1 FROM "verification"),
-          EXISTS (SELECT 1 FROM rate_limit),
+          EXISTS (SELECT 1 FROM auth."user"), EXISTS (SELECT 1 FROM auth."session"),
+          EXISTS (SELECT 1 FROM auth."account"), EXISTS (SELECT 1 FROM auth."verification"),
+          EXISTS (SELECT 1 FROM auth.rate_limit),
           ${remote ? `EXISTS (SELECT 1 FROM "oauthClient"), EXISTS (SELECT 1 FROM "oauthConsent"),
             EXISTS (SELECT 1 FROM mcp_grant), EXISTS (SELECT 1 FROM jwks),` : ''}
           EXISTS (SELECT 1 FROM auth.cms_administrators) AS provisioned`)
@@ -685,8 +685,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     },
     /**
      * Creates the Super Admin. `beforeAccount` runs under the same lock and may initialize the project
-     * first. Steps commit separately, so this is recoverable, not atomic: a failure after the user exists but
-     * before the grant leaves an orphan user with no access, and a retry with the same email replaces it.
+     * first. Project initialization commits separately. The user, password, grant and profile commit together.
      * Only one Super Admin can ever exist (guarded by a lock and a unique index).
      */
     async provisionSuperAdmin(input: Provisioning, beforeAccount?: () => Promise<void>): Promise<void> {
@@ -751,7 +750,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (kind === 'secret' && input.contentGrants !== undefined) throw new RangeError('Content API field grants belong to Publishable Keys.')
       if (kind === 'publishable' && input.fieldGrants !== undefined) throw new RangeError('Secret field grants belong to Secret Keys.')
       if (kind === 'secret' && input.fieldGrants === undefined) throw new RangeError('Secret Keys require an explicit field permission matrix.')
-      const existing = await pool.query('SELECT count(*)::int AS count FROM apikey WHERE enabled = true AND ("expiresAt" IS NULL OR "expiresAt" > now())')
+      const existing = await pool.query('SELECT count(*)::int AS count FROM auth.apikey WHERE enabled = true AND ("expiresAt" IS NULL OR "expiresAt" > now())')
       if (Number(existing.rows[0]?.count) >= 200) throw new RangeError('Too many active credentials. Revoke unused keys first.')
       const grants: Record<string, string[]> = {}
       for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
@@ -765,15 +764,15 @@ export function createAuthentication(options: AuthenticationOptions) {
     async listCredentials(): Promise<readonly ManagementCredential[]> {
       const { rows } = await pool.query(`SELECT k.id, k.name, k.start, k.enabled, k."expiresAt", k."createdAt", k."lastRequest", k.permissions, k.metadata,
         u.id AS "issuerId", u.name AS "issuerName", u.email AS "issuerEmail"
-        FROM apikey k LEFT JOIN "user" u ON u.id = k."referenceId" ORDER BY k."createdAt" DESC LIMIT 200`)
+        FROM auth.apikey k LEFT JOIN auth."user" u ON u.id = k."referenceId" ORDER BY k."createdAt" DESC LIMIT 200`)
       const now = Date.now()
       return rows.map((row): ManagementCredential => {
         const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
-        const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : null
+        const expiresAt = row.expiresAt == null ? null : new Date(row.expiresAt)
         return {
           id: String(row.id), kind: metadata?.kind === 'publishable' ? 'publishable' : 'secret', name: typeof row.name === 'string' ? row.name : 'credential', prefix: typeof row.start === 'string' ? row.start : null,
           status: row.enabled === false ? 'revoked' : expiresAt && expiresAt.getTime() <= now ? 'expired' : 'active',
-          createdAt: (row.createdAt as Date).toISOString(), expiresAt: expiresAt?.toISOString() ?? null, lastUsedAt: row.lastRequest instanceof Date ? row.lastRequest.toISOString() : null,
+          createdAt: new Date(row.createdAt).toISOString(), expiresAt: expiresAt?.toISOString() ?? null, lastUsedAt: row.lastRequest == null ? null : new Date(row.lastRequest).toISOString(),
           issuer: row.issuerId ? { id: String(row.issuerId), name: String(row.issuerName), email: String(row.issuerEmail) } : null,
           permissions: parsePermissions(row.permissions, availablePermissions), models: parseScope(metadata?.models), locales: parseScope(metadata?.locales),
           ...(metadata?.kind === 'publishable' ? { contentGrants: parseContentGrants(metadata.contentGrants) } : {}),
@@ -792,7 +791,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     },
     async updateCredential(id: string, input: Omit<CredentialInput, 'kind'>): Promise<boolean | 'busy'> {
       return withCredentialMutationLock(id, async client => {
-        const { rows } = await client.query('SELECT "referenceId", metadata, enabled, "expiresAt" FROM apikey WHERE id = $1', [id])
+        const { rows } = await client.query('SELECT "referenceId", metadata, enabled, "expiresAt" FROM auth.apikey WHERE id = $1', [id])
         const row = rows[0]
         const owner = row?.referenceId as string | undefined
         if (!owner) return false
@@ -822,7 +821,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     },
     async rotateCredential(id: string): Promise<{ readonly id: string; readonly secret: string } | undefined | 'busy'> {
       return withCredentialMutationLock(id, async client => {
-        const { rows } = await client.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM apikey WHERE id = $1 AND enabled = true', [id])
+        const { rows } = await client.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM auth.apikey WHERE id = $1 AND enabled = true', [id])
         const row = rows[0]
         if (!row?.referenceId) return undefined
         const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
@@ -882,7 +881,7 @@ export function createAuthentication(options: AuthenticationOptions) {
         throw new Error('Account recovery could not be confirmed. Reconcile the account before retrying.')
       } finally { client.release() }
     },
-    async close(): Promise<void> { await Promise.all([pool.end(), decisions?.end()]) },
+    async close(): Promise<void> { await Promise.all([owned?.end(), decisions?.end()]) },
   }
 }
 
@@ -1044,7 +1043,7 @@ function createRemote(context: { providerHeaders(input: Headers): Promise<Header
       g."userId", g.permissions, g.models, g.locales, g."offlineAccess", g."createdAt" AS "grantedAt", u.name AS "userName", u.email AS "userEmail"
     FROM "oauthClient" oc
     LEFT JOIN mcp_grant g ON g."clientId" = oc."clientId" AND EXISTS (SELECT 1 FROM "oauthConsent" c WHERE c."userId" = g."userId" AND c."clientId" = g."clientId")
-    LEFT JOIN "user" u ON u.id = g."userId"`
+    LEFT JOIN auth."user" u ON u.id = g."userId"`
 
   return {
     resource: remote.resource,

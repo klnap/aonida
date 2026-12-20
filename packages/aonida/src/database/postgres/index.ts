@@ -1,3 +1,4 @@
+import { bindPool } from './owned-pool.js'
 import { readSnapshot } from './snapshot.js'
 import { versionReader } from './content-cache.js'
 import { postgresWorkflows } from '../../../../modules/workflows/postgres/store.js'
@@ -64,7 +65,11 @@ export function postgresDatabase(options: PostgresOptions): DatabaseAdapterConfi
     async initialize(schema) {
       const physical = compilePostgresSchema(schema)
       const orm = await createOrm({ url: options.url, ...(options.maxConnections !== undefined ? { maxConnections: options.maxConnections } : {}), ...(options.connectTimeoutSeconds !== undefined ? { connectTimeoutSeconds: options.connectTimeoutSeconds } : {}) })
-      try { return createAdapter(options, schema, physical, orm) }
+      try {
+        const adapter = createAdapter(options, schema, physical, orm)
+        bindPool(adapter, () => orm.em.getConnection().getNativeClient())
+        return adapter
+      }
       catch (error) {
         await orm.close().catch(() => undefined)
         throw error

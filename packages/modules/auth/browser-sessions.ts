@@ -114,7 +114,8 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
       EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.id) AS granted
       FROM auth.session s JOIN auth."user" u ON u.id = s."userId"
       JOIN auth.cms_users c ON c.user_id = u.id WHERE ${live} ${lock ? 'FOR UPDATE OF s' : ''}`, values)
-    return result.rows[0]
+    const row = result.rows[0]
+    return row && { ...row, createdAt: new Date(row.createdAt), expiresAt: new Date(row.expiresAt) }
   }
 
   async function account(email: string, client: Pool | PoolClient = pool, lock = false) {
@@ -299,7 +300,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
         AND "updatedAt" + interval '1 hour' > clock_timestamp()
         AND "createdAt" + $2 * interval '1 second' > clock_timestamp()
         ORDER BY (id = $3) DESC, "createdAt" DESC, id LIMIT 100`, [session.userId, lifetime, session.id])
-      return json(result.rows)
+      return json(result.rows.map(row => ({ ...row, createdAt: new Date(row.createdAt), expiresAt: new Date(row.expiresAt) })))
     }
     if (!source || (site && site !== 'same-origin' && site !== 'none' && !trustedOrigins.has(source))) return failure(403, 'ORIGIN_REJECTED')
     if (path === '/sign-out') {
