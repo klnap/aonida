@@ -1,3 +1,4 @@
+import { normalizePagination } from 'aonida/internal'
 import { randomUUID } from 'node:crypto'
 import { expect, test } from 'vite-plus/test'
 import { authorizeAccess, Job, Module, Operation, type Actor } from 'aonida'
@@ -80,7 +81,7 @@ test('admission, inspection and deferred Operations require distinct current aut
     expect(await host.app.jobs.get(queued.id)).toMatchObject({ result: 'delegated' })
     await iam.assignRoles({ actorId: ownerId, userId, roleIds: [] })
     for (const action of ['retry', 'compensate', 'event']) await expect(resume(action)).rejects.toThrow('resume denied')
-    const [user] = (await iam.listUsers({ query: email, page: 1, limit: 1 })).users
+    const [user] = (await iam.listUsers({ query: email, window: { plan: normalizePagination({ limit: 1, total: true }), binding: {}, secret: undefined } })).results
     await iam.setUserStatus({ actorId: ownerId, userId, status: 'inactive', expectedVersion: user!.version })
     await expect(resume('retry')).rejects.toThrow('inactive or missing')
     await sql`UPDATE probe_grant SET initiator=${'user:' + randomUUID()}`

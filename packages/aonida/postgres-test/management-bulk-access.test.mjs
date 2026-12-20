@@ -81,7 +81,7 @@ test(
         remove: [original],
       }
       const teams = async (id) =>
-        (await request('access/users/' + id + '/teams')).teams.map((t) => t.id)
+        (await request('access/users/' + id + '/teams')).results.map((t) => t.id)
       for (const [invalid, status] of [
         [{ userId: alice, teamId: crypto.randomUUID() }, 404],
         [{ userId: crypto.randomUUID(), teamId: old }, 404],
@@ -97,7 +97,7 @@ test(
         expect(await teams(id)).toEqual([next])
         expect((await access(id)).permissions).toContain('documents:write')
       }
-      expect((await request('access/teams/' + old + '/members')).total).toBe(0)
+      expect((await request('access/teams/' + old + '/members?pagination={"total":true}')).pagination.total.items).toBe(0)
     }),
   120000,
 )
@@ -249,11 +249,11 @@ test(
       })
       await request(bulkRoles, 'PUT', { userIds: [bob], addRoleIds: [writer], removeRoleIds: [] })
       const teams = 'access/roles/' + writer + '/teams'
-      expect(await request(teams + '?q=REGION&limit=1&page=2')).toMatchObject({
-        total: 2,
-        teams: [{ id: ids[0], memberCount: 1 }],
+      expect(await request(teams + '?q=REGION&pagination={"total":true,"page":2,"limit":1}')).toMatchObject({
+        pagination: { total: { items: 2 } },
+        results: [{ id: ids[0], memberCount: 1 }],
       })
-      expect(await request(teams + '?page=3&limit=1')).toMatchObject({ total: 2, teams: [] })
+      expect(await request(teams + '?pagination={"total":true,"page":3,"limit":1}')).toMatchObject({ pagination: { total: { items: 2 } }, results: [] })
       const users = 'access/users?roleId=' + writer
       for (const [filters, expected] of [
         ['&roleAssignment=direct', [bob]],
@@ -262,9 +262,9 @@ test(
         ['&teamId=' + ids[1], [alice]],
         ['&roleAssignment=direct&teamId=' + ids[0], []],
       ]) {
-        const page = await request(users + filters)
-        expect(page.total).toBe(expected.length)
-        expect(page.users.map((u) => u.userId)).toEqual(expected)
+        const page = await request(users + filters + '&pagination={"total":true}')
+        expect(page.pagination.total.items).toBe(expected.length)
+        expect(page.results.map((u) => u.userId)).toEqual(expected)
       }
       await request(users + '&withoutTeams=true&teamId=' + ids[0], 'GET', undefined, 400)
     }),
@@ -289,17 +289,17 @@ test(
       ).rejects.toMatchObject({ status: 409 })
       const page = { page: 1, limit: 10 }
       const filter = { ...page, query: '& Edit' }
-      expect(await client.listAccessTeams(filter)).toMatchObject({ total: 1, teams: [current] })
+      expect(await client.listAccessTeams(filter)).toMatchObject({ pagination: { total: { items: 1 } }, results: [current] })
       await client.changeAccessTeamRoles(current.id, { addRoleIds: [writer], removeRoleIds: [] })
       await client.changeAccessUserTeams(alice, { addTeamIds: [current.id], removeTeamIds: [] })
       expect(
         await client.listAccessTeamMembers(current.id, { ...page, query: 'ALICE' }),
-      ).toMatchObject({ total: 1, members: [{ userId: alice }] })
+      ).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ userId: alice }] })
       for (const result of [
         await client.listAccessUserTeams(alice, filter),
         await client.listAccessRoleTeams(writer, filter),
       ]) {
-        expect(result).toMatchObject({ total: 1, teams: [{ id: current.id, memberCount: 1 }] })
+        expect(result).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ id: current.id, memberCount: 1 }] })
       }
       const users = {
         ...page,
@@ -309,17 +309,17 @@ test(
         status: 'active',
       }
       expect(await client.listAccessUsers({ ...users, teamId: current.id })).toMatchObject({
-        total: 1,
-        users: [{ userId: alice }],
+        pagination: { total: { items: 1 } },
+        results: [{ userId: alice }],
       })
       await client.changeAccessTeamMembers(current.id, { addUserIds: [], removeUserIds: [alice] })
-      expect(await client.listAccessUsers(users)).toMatchObject({ total: 0, users: [] })
+      expect(await client.listAccessUsers(users)).toMatchObject({ pagination: { total: { items: 0 } }, results: [] })
       expect(
         await client.listAccessUsers({ ...page, query: 'Alice', withoutTeams: true }),
-      ).toMatchObject({ total: 1, users: [{ userId: alice }] })
+      ).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ userId: alice }] })
       await client.changeAccessTeamRoles(current.id, { addRoleIds: [], removeRoleIds: [writer] })
       await client.deleteAccessTeam(current.id)
-      expect(await client.listAccessTeams(filter)).toMatchObject({ total: 0, teams: [] })
+      expect(await client.listAccessTeams(filter)).toMatchObject({ pagination: { total: { items: 0 } }, results: [] })
     }),
   60000,
 )
@@ -345,21 +345,21 @@ test(
       const token = deliveries.at(-1).token
       const inspect = (value) => services.accessManagement.inspectInvitation(value)
       expect(await inspect(token)).toMatchObject({ id: first.id })
-      expect(await client.listAccessInvitations()).toMatchObject({ total: 1, invitations: [first] })
+      expect(await client.listAccessInvitations()).toMatchObject({ pagination: { total: { items: 1 } }, results: [first] })
       await client.revokeAccessInvitation(first.id)
       expect(await inspect(token)).toBeNull()
-      expect(await client.listAccessInvitations()).toMatchObject({ total: 0, invitations: [] })
+      expect(await client.listAccessInvitations()).toMatchObject({ pagination: { total: { items: 0 } }, results: [] })
       const second = await client.createAccessInvitation(input)
       await expect(client.revokeAccessInvitation(first.id)).rejects.toMatchObject({ status: 400 })
       expect(await inspect(token)).toBeNull()
       expect(await inspect(deliveries.at(-1).token)).toMatchObject({ id: second.id })
       expect(await client.listAccessInvitations('revoked')).toMatchObject({
-        total: 1,
-        invitations: [{ id: first.id, status: 'revoked' }],
+        pagination: { total: { items: 1 } },
+        results: [{ id: first.id, status: 'revoked' }],
       })
       expect(await client.listAccessInvitations()).toMatchObject({
-        total: 1,
-        invitations: [second],
+        pagination: { total: { items: 1 } },
+        results: [second],
       })
     }),
   60000,

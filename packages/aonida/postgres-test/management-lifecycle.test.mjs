@@ -16,7 +16,7 @@ test(
         })
         expect(invalid.error.code).toBe('ORIGIN_REJECTED')
         await request(teams, 'POST', { name: 'Injected', actorId: 'other' }, 400)
-        expect((await request(teams)).total).toBe(0)
+        expect((await request(teams + '?pagination={"total":true}')).pagination.total.items).toBe(0)
         const { role } = await request(roles, 'POST', { name: 'Reader', permissions }, 201)
         const { team } = await request(teams, 'POST', { name: 'Desk' }, 201)
         const t = teams + '/' + team.id,
@@ -28,13 +28,13 @@ test(
         }
         expect((await request(t, 'PUT', change)).team.version).toBe(team.version + 1)
         await request(t, 'PUT', { ...change, name: 'Stale' }, 409)
-        expect(await request(teams + '?q=News&limit=1')).toMatchObject({
-          total: 1,
-          teams: [{ id: team.id, name: 'News Desk' }],
+        expect(await request(teams + '?q=News&pagination={"limit":1,"total":true}')).toMatchObject({
+          pagination: { total: { items: 1 } },
+          results: [{ id: team.id, name: 'News Desk' }],
         })
         await request(t + '/roles', 'PUT', { addRoleIds: [role.id], removeRoleIds: [] })
         expect((await request(t + '/roles')).roles).toMatchObject([{ id: role.id }])
-        expect((await request(r + '/teams')).teams).toMatchObject([{ id: team.id }])
+        expect((await request(r + '/teams')).results).toMatchObject([{ id: team.id }])
         const email = 'member@example.test'
         const { invitation } = await request(
           'access/invitations',
@@ -56,14 +56,14 @@ test(
         })
         const member = await login(email)
         await member(roles, 'GET', undefined, 403)
-        expect(await request(t + '/members?q=member')).toMatchObject({
-          total: 1,
-          members: [{ userId, email }],
+        expect(await request(t + '/members?q=member&pagination={"total":true}')).toMatchObject({
+          pagination: { total: { items: 1 } },
+          results: [{ userId, email }],
         })
         const matching = (assignment) =>
-          request(users + '?roleId=' + role.id + '&roleAssignment=' + assignment)
-        expect((await matching('direct')).total).toBe(0)
-        expect((await matching('effective')).users).toMatchObject([
+          request(users + '?roleId=' + role.id + '&roleAssignment=' + assignment + '&pagination={"total":true}')
+        expect((await matching('direct')).pagination.total.items).toBe(0)
+        expect((await matching('effective')).results).toMatchObject([
           { userId, permissions: expect.arrayContaining(permissions) },
         ])
         const doc = await services.api.create({
@@ -85,7 +85,7 @@ test(
         await request(r, 'PUT', upgrade, 409)
         expect((await member(path)).document).toMatchObject({ name: 'Markets', id: doc.id })
         await request(t + '/members', 'PUT', { addUserIds: [], removeUserIds: [userId] })
-        expect((await matching('effective')).total).toBe(0)
+        expect((await matching('effective')).pagination.total.items).toBe(0)
         await member(path, 'GET', undefined, 403)
         await request(users + '/' + userId + '/teams', 'PUT', {
           addTeamIds: [team.id],
@@ -97,7 +97,7 @@ test(
         await request(t + '/members', 'PUT', { addUserIds: [], removeUserIds: [userId] })
         expect((await request(t, 'DELETE')).deleted).toBe(true)
         expect((await request(r, 'DELETE')).deleted).toBe(true)
-        expect((await request(teams)).total).toBe(0)
+        expect((await request(teams + '?pagination={"total":true}')).pagination.total.items).toBe(0)
         expect((await request(roles)).roles.map((item) => item.id)).not.toContain(role.id)
       },
     ),
@@ -120,10 +120,10 @@ test(
       expect(deliveries).toHaveLength(1)
       expect(JSON.stringify(failed)).not.toContain('private mail provider')
       expect(JSON.stringify(failed)).not.toContain(deliveries[0].token)
-      expect((await request(path + '?status=pending')).total).toBe(0)
-      expect(await request(path + '?status=revoked')).toMatchObject({
-        total: 1,
-        invitations: [{ email: input.email }],
+      expect((await request(path + '?status=pending&pagination={"total":true}')).pagination.total.items).toBe(0)
+      expect(await request(path + '?status=revoked&pagination={"total":true}')).toMatchObject({
+        pagination: { total: { items: 1 } },
+        results: [{ email: input.email }],
       })
       const { invitation } = await request(
         path,
@@ -132,9 +132,9 @@ test(
         201,
       )
       expect((await request(path + '/' + invitation.id, 'DELETE')).revoked).toBe(true)
-      const list = await request(path + '?status=revoked&limit=1&page=2')
-      expect(list).toMatchObject({ total: 2, page: 2, limit: 1 })
-      expect(list.invitations).toHaveLength(1)
+      const list = await request(path + '?status=revoked&pagination={"total":true,"limit":1,"page":2}')
+      expect(list).toMatchObject({ pagination: { total: { items: 2 }, page: 2, limit: 1 } })
+      expect(list.results).toHaveLength(1)
       for (const mail of deliveries) expect(JSON.stringify(list)).not.toContain(mail.token)
       for (const bad of [
         'invitations?status=unknown',
@@ -521,9 +521,9 @@ test(
       })
       const member = await login(email, true)
       const page = { page: 1, limit: 10 }
-      const read = async () => (await client.listAccessUsers({ ...page, query: email })).users[0]
+      const read = async () => (await client.listAccessUsers({ ...page, query: email })).results[0]
       await client.changeUserMemberships({ add: [{ userId, teamId: team.id }], remove: [] })
-      expect((await client.listAccessTeamMembers(team.id, page)).members).toMatchObject([
+      expect((await client.listAccessTeamMembers(team.id, page)).results).toMatchObject([
         { userId, email },
       ])
       await client.changeUsersDirectRoles({

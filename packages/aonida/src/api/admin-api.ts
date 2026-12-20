@@ -604,19 +604,25 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try { return context.json({ contractVersion: 1, members: await runtime.accessManagement.roleMembers(context.req.param('id')) }) }
     catch (error) { return handleError(context, error) }
   })
+  function accessWindow(url: string, filters: readonly string[] = ['q']) {
+    const { pathname } = new URL(url)
+    const searchParams = requireSearch(url, ['pagination', ...filters])
+    const pagination = readPaginationParameter(searchParams, runtime.config.pagination, 100)
+    searchParams.delete('pagination')
+    return { plan: normalizePagination(pagination, runtime.config.pagination, 100),
+      secret: runtime.config.contentAPI?.cursorSecret, binding: { pathname, actor: currentActor(), filters: Object.fromEntries(searchParams) } }
+  }
   app.get('/api/admin/management/v1/access/roles/:id/teams', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url)
       const query = context.req.query('q')
-      const result = await runtime.accessManagement.listRoleTeams({ roleId: context.req.param('id'), ...(query ? { query } : {}), page, limit })
-      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessRoleTeamsResponse)
+      const result = await runtime.accessManagement.listRoleTeams({ roleId: context.req.param('id'), ...(query ? { query } : {}), window })
+      return context.json({ contractVersion: 1, ...result } satisfies ManagementAccessRoleTeamsResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/access/users', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url, ['q', 'roleId', 'roleAssignment', 'teamId', 'withoutTeams', 'status'])
       const query = context.req.query('q')
       const roleId = context.req.query('roleId')
       const roleAssignment = context.req.query('roleAssignment')
@@ -629,10 +635,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const result = await runtime.accessManagement.listUsers({
         ...(query ? { query } : {}),
         ...(status ? { status } : {}),
-        ...(roleId ? { roleId } : {}), page, limit,
+        ...(roleId ? { roleId } : {}), window,
         ...(roleAssignment ? { roleAssignment } : {}), ...(teamId ? { teamId } : {}), ...(withoutTeams === 'true' ? { withoutTeams: true } : {}),
       })
-      return context.json({ contractVersion: 1, users: result.users, profileFields: runtime.accessManagement.userFields.map(projectField), total: result.total, page, limit })
+      return context.json({ contractVersion: 1, ...result, profileFields: runtime.accessManagement.userFields.map(projectField) })
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/identity-directory/users', async context => {
@@ -650,11 +656,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
   app.get('/api/admin/management/v1/access/teams', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url)
       const query = context.req.query('q')
-      const result = await runtime.accessManagement.listTeams({ ...(query ? { query } : {}), page, limit })
-      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamListResponse)
+      const result = await runtime.accessManagement.listTeams({ ...(query ? { query } : {}), window })
+      return context.json({ contractVersion: 1, ...result } satisfies ManagementAccessTeamListResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.post('/api/admin/management/v1/access/teams', async context => {
@@ -680,11 +685,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
   app.get('/api/admin/management/v1/access/teams/:id/members', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url)
       const query = context.req.query('q')
-      const result = await runtime.accessManagement.listTeamMembers({ teamId: context.req.param('id'), ...(query ? { query } : {}), page, limit })
-      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamMembersResponse)
+      const result = await runtime.accessManagement.listTeamMembers({ teamId: context.req.param('id'), ...(query ? { query } : {}), window })
+      return context.json({ contractVersion: 1, ...result } satisfies ManagementAccessTeamMembersResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.put('/api/admin/management/v1/access/teams/:id/members', async context => {
@@ -726,11 +730,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
   app.get('/api/admin/management/v1/access/users/:userId/teams', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url)
       const query = context.req.query('q')
-      const result = await runtime.accessManagement.listUserTeams({ userId: context.req.param('userId'), ...(query ? { query } : {}), page, limit })
-      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamListResponse)
+      const result = await runtime.accessManagement.listUserTeams({ userId: context.req.param('userId'), ...(query ? { query } : {}), window })
+      return context.json({ contractVersion: 1, ...result } satisfies ManagementAccessTeamListResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.put('/api/admin/management/v1/access/users/:userId/teams', async context => {
@@ -743,12 +746,11 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
   app.get('/api/admin/management/v1/access/invitations', async context => {
     try {
-      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
-      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const window = accessWindow(context.req.url, ['status'])
       const status = context.req.query('status')
       if (status !== undefined && !['pending', 'accepted', 'expired', 'revoked'].includes(status)) throw new OperationError('INVALID_OPERATION', 'Invitation status filter is invalid.')
-      const result = await runtime.accessManagement.listInvitations({ page, limit, ...(status ? { status: status as 'pending' | 'accepted' | 'expired' | 'revoked' } : {}) })
-      return context.json({ contractVersion: 1, ...result, page, limit })
+      const result = await runtime.accessManagement.listInvitations({ window, ...(status ? { status: status as 'pending' | 'accepted' | 'expired' | 'revoked' } : {}) })
+      return context.json({ contractVersion: 1, ...result })
     } catch (error) { return handleError(context, error) }
   })
   app.post('/api/admin/management/v1/access/invitations', async context => {

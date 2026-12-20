@@ -1513,26 +1513,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           }
         ],
         "responses": {
@@ -1862,26 +1849,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           }
         ],
         "responses": {
@@ -2042,26 +2016,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           }
         ],
         "responses": {
@@ -2364,26 +2325,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           }
         ],
         "responses": {
@@ -2815,26 +2763,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           }
         ],
         "responses": {
@@ -2982,26 +2917,13 @@
             }
           },
           {
-            "name": "page",
+            "name": "pagination",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000000,
-              "default": 1
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
+              "type": "string"
+            },
+            "description": "JSON boolean or pagination object. Use page and limit for numbered results, or mode cursor with after or before. Set total to true for an exact count."
           }
         ],
         "responses": {
@@ -12377,28 +12299,20 @@
           "contractVersion": {
             "const": 1
           },
-          "teams": {
+          "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AccessTeam"
             }
           },
-          "total": {
-            "type": "integer"
-          },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           }
         },
         "required": [
           "contractVersion",
-          "teams",
-          "total",
-          "page",
-          "limit"
+          "results",
+          "pagination"
         ],
         "additionalProperties": false
       },
@@ -12798,35 +12712,27 @@
           "contractVersion": {
             "const": 1
           },
-          "users": {
+          "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AccessUser"
             }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           },
           "profileFields": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AccessProfileField"
             }
-          },
-          "total": {
-            "type": "integer"
-          },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
           }
         },
         "required": [
           "contractVersion",
-          "users",
-          "profileFields",
-          "total",
-          "page",
-          "limit"
+          "results",
+          "pagination",
+          "profileFields"
         ],
         "additionalProperties": false
       },
@@ -12950,28 +12856,20 @@
           "contractVersion": {
             "const": 1
           },
-          "teams": {
+          "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AccessTeam"
             }
           },
-          "total": {
-            "type": "integer"
-          },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           }
         },
         "required": [
           "contractVersion",
-          "teams",
-          "total",
-          "page",
-          "limit"
+          "results",
+          "pagination"
         ],
         "additionalProperties": false
       },
@@ -13017,28 +12915,20 @@
           "contractVersion": {
             "const": 1
           },
-          "members": {
+          "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AccessTeamMember"
             }
           },
-          "total": {
-            "type": "integer"
-          },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           }
         },
         "required": [
           "contractVersion",
-          "members",
-          "total",
-          "page",
-          "limit"
+          "results",
+          "pagination"
         ],
         "additionalProperties": false
       },
@@ -13176,28 +13066,20 @@
           "contractVersion": {
             "const": 1
           },
-          "invitations": {
+          "results": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AccessInvitation"
             }
           },
-          "total": {
-            "type": "integer"
-          },
-          "page": {
-            "type": "integer"
-          },
-          "limit": {
-            "type": "integer"
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
           }
         },
         "required": [
           "contractVersion",
-          "invitations",
-          "total",
-          "page",
-          "limit"
+          "results",
+          "pagination"
         ],
         "additionalProperties": false
       },

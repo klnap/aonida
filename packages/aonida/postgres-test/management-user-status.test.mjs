@@ -26,7 +26,7 @@ async function join({ anonymous, request, password, deliveries, login }) {
     201,
   )
   expect(accepted).toEqual({ accepted: true })
-  const { users } = await request('access/users?q=staff')
+  const { results: users } = await request('access/users?q=staff')
   expect(users).toHaveLength(1)
   return { target: users[0], member: await login(email, true) }
 }

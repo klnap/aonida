@@ -1,3 +1,4 @@
+import { normalizePagination } from 'aonida/internal'
 import { describe, expect, test } from 'vite-plus/test'
 import type { AccessControlDatabaseOperations, DatabaseAdapter } from "aonida/database"
 import { createAccessManagementAPI } from './access-management.js'
@@ -18,18 +19,18 @@ const store = {
   async updateRole() { return roles[0]! },
   async deleteRole() { return 'deleted' as const },
   async listRoleMembers() { return [] },
-  async listUsers() { return { users: [
+  async listUsers() { return { results: [
     { userId: 'editor', email: 'editor@example.test', name: 'Editor', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, superAdmin: false, roles, teamMemberships: [], effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
     { userId: 'inactive', email: 'inactive@example.test', name: 'Inactive', firstName: 'Test', lastName: 'User', profile: {}, status: 'inactive' as const, superAdmin: false, roles, teamMemberships: [], effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
     { userId: 'owner', email: 'owner@example.test', name: 'Super Admin', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, superAdmin: true, roles, teamMemberships: [], effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
     { userId: 'inherited', email: 'inherited@example.test', name: 'Inherited', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, superAdmin: false, roles: [], teamMemberships: [{ id: 'team-marketing', name: 'Marketing' }], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }], version: 1, createdAt: '', updatedAt: '' },
-  ], total: 3 } },
+  ], pagination: false as const } },
   async getUserProfile(id: string) {
     if (id === 'missing') return null
     return { userId: id, email: `${id}@example.test`, name: id, firstName: 'Test', lastName: 'User', profile: {}, status: id === 'inactive' ? 'inactive' as const : 'active' as const, superAdmin: id === 'owner', roles: [], teamMemberships: [], effectiveRoleAssignments: [], version: 1, createdAt: '', updatedAt: '' }
   },
   async listEligibleUsers() { return [{ id: 'editor', name: 'Editor', email: 'editor@example.test' }] },
-  async listInvitations() { return { invitations: [], total: 0 } },
+  async listInvitations() { return { results: [], pagination: false as const } },
   async createInvitation(input: { id: string; email: string; roleIds: readonly string[]; teamIds: readonly string[]; tokenDigest: Uint8Array; expiresAt: string; actorId: string }) {
     lastInvitationInput = input
     return { id: input.id, email: input.email, roleIds: input.roleIds, teamIds: input.teamIds, status: 'pending' as const, expiresAt: input.expiresAt, createdAt: '', createdBy: input.actorId, acceptedAt: null }
@@ -51,14 +52,14 @@ const store = {
   async replaceUserRoles() { return 'updated' as const },
   async changeUserRoleAssignments() { return 'updated' as const },
   async changeUserMemberships() { return 'updated' as const },
-  async listTeams() { return { teams: [], total: 0 } },
+  async listTeams() { return { results: [], pagination: false as const } },
   async createTeam(input: { id: string; name: string; description: string }) { return { ...input, memberCount: 0, version: 1, createdAt: '', updatedAt: '' } },
   async updateTeam() { return 'not-found' as const },
   async deleteTeam() { return 'not-found' as const },
-  async listTeamMembers() { return { members: [], total: 0 } },
+  async listTeamMembers() { return { results: [], pagination: false as const } },
   async listTeamCandidates() { return [] },
   async listTeamRoles() { return [] },
-  async listRoleTeams() { return { teams: [], total: 0 } },
+  async listRoleTeams() { return { results: [], pagination: false as const } },
   async changeTeamRoles() { return 'updated' as const },
   async changeTeamMembers() { return 'updated' as const },
   async listUserTeams() { return 'user-not-found' as const },
@@ -78,15 +79,15 @@ describe('native access management', () => {
   })
 
   test('lists effective grants from the already-loaded user and role snapshot', async () => {
-    const result = await api.listUsers({ page: 1, limit: 20 })
-    expect(result.users[0]).toMatchObject({ userId: 'editor', email: 'editor@example.test', status: 'active' })
-    expect(result.users[0]?.permissions).toContain('documents:write')
-    expect(result.users[0]?.permissions).not.toContain('unknown:grant')
-    expect(result.users[0]?.roles[0]?.permissions).not.toContain('unknown:grant')
-    expect(result.users[1]?.permissions).toEqual([])
-    expect(result.users[1]?.roles[0]?.permissions).not.toContain('unknown:grant')
-    expect(result.users[2]?.permissions).toEqual(api.permissions.all().map(permission => permission.id))
-    expect(result.users[3]).toMatchObject({ roles: [], effectiveRoleAssignments: [{ role: { id: 'editor' }, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }], permissions: ['documents:read', 'documents:write'] })
+    const result = await api.listUsers({ window: { plan: normalizePagination({ limit: 20, total: true }), binding: {}, secret: undefined } })
+    expect(result.results[0]).toMatchObject({ userId: 'editor', email: 'editor@example.test', status: 'active' })
+    expect(result.results[0]?.permissions).toContain('documents:write')
+    expect(result.results[0]?.permissions).not.toContain('unknown:grant')
+    expect(result.results[0]?.roles[0]?.permissions).not.toContain('unknown:grant')
+    expect(result.results[1]?.permissions).toEqual([])
+    expect(result.results[1]?.roles[0]?.permissions).not.toContain('unknown:grant')
+    expect(result.results[2]?.permissions).toEqual(api.permissions.all().map(permission => permission.id))
+    expect(result.results[3]).toMatchObject({ roles: [], effectiveRoleAssignments: [{ role: { id: 'editor' }, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }], permissions: ['documents:read', 'documents:write'] })
   })
 
   test('inactive and missing identities receive no authority', async () => {
@@ -125,7 +126,7 @@ describe('native access management', () => {
   test('teams are registered capabilities and team management validates assignments', async () => {
     expect(api.permissions.get('teams:read')).toMatchObject({ resource: 'teams', action: 'read', group: 'access' })
     expect(api.permissions.get('teams:write')).toMatchObject({ resource: 'teams', action: 'write', group: 'access' })
-    expect(await api.listTeams({ page: 1, limit: 10 })).toEqual({ teams: [], total: 0 })
+    expect(await api.listTeams({ window: { plan: normalizePagination({ limit: 10, total: true }), binding: {}, secret: undefined } })).toEqual({ results: [], pagination: false as const })
     expect(await api.createTeam({ name: '  Editorial  ' })).toMatchObject({ name: 'Editorial', description: '', memberCount: 0 })
     await expect(api.createTeam({ name: '  ' })).rejects.toThrow('Team names must contain')
     await expect(api.changeTeamMembers({ teamId: 'team-one', addUserIds: ['user-one'], removeUserIds: ['user-one'], actorId: 'editor' })).rejects.toThrow('without duplicates')

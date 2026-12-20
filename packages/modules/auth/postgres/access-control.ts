@@ -1,3 +1,4 @@
+import { databaseWindow } from 'aonida/database/postgres/pagination'
 import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessRoleMember, AccessRoleRecord, AccessTeamMember, AccessTeamRecord, AccessTeamReference, AccessUserRecord, AccessUserRoleAssignment } from 'aonida/database'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Database } from 'aonida/database/postgres'
@@ -224,7 +225,6 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
     async listUsers(query) {
-      if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid user list bounds.')
       return db.transaction(async tx => {
         const conditions = [sql`true`]
         if (query.status) conditions.push(sql`c.status = ${query.status}`)
@@ -240,18 +240,23 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
           conditions.push(sql`(u.email ILIKE ${pattern} OR u.name ILIKE ${pattern} OR c.first_name ILIKE ${pattern} OR c.last_name ILIKE ${pattern})`)
         }
         const where = sql.join(conditions, sql` AND `)
-        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM auth."user" u
-          JOIN auth.cms_users c ON c.user_id = u.id WHERE ${where}`)
-        const rows = await tx.execute(sql`SELECT u.id AS user_id, u.email, u.name, c.first_name, c.last_name, c.profile, c.status,
+        const { rows, pagination } = await databaseWindow(tx, {
+          ...query.window, select: sql`u.id AS user_id, u.email, u.name, c.first_name, c.last_name, c.profile, c.status,
           c.version, c.created_at, c.updated_at,
-          EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
-          FROM auth."user" u JOIN auth.cms_users c ON c.user_id = u.id WHERE ${where}
-          ORDER BY lower(c.last_name), lower(c.first_name), lower(u.email), u.id
-          LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
+          EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"`,
+          from: sql`FROM auth."user" u
+          JOIN auth.cms_users c ON c.user_id = u.id WHERE ${where}`,
+          order: [
+            { expression: sql`lower(c.last_name)`, direction: 'asc', nullable: false },
+            { expression: sql`lower(c.first_name)`, direction: 'asc', nullable: false },
+            { expression: sql`lower(u.email)`, direction: 'asc', nullable: false },
+            { expression: sql`u.id`, direction: 'asc', nullable: false },
+          ],
+        })
         const userIds = rows.map(row => String(row.user_id))
         const assigned = await rolesFor(tx, userIds)
         const memberships = await teamsFor(tx, userIds)
-        return { users: rows.map(row => user(row, assigned.get(String(row.user_id)) ?? [], memberships.get(String(row.user_id)) ?? [])), total: Number(count?.total ?? 0) }
+        return { results: rows.map(row => user(row, assigned.get(String(row.user_id)) ?? [], memberships.get(String(row.user_id)) ?? [])), pagination }
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
     async listEligibleUsers(query) {
@@ -264,16 +269,19 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
       return rows.map(row => ({ id: String(row.id), name: String(row.name), email: String(row.email) }))
     },
     async listInvitations(query) {
-      if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid invitation list bounds.')
-      const state = query.status === 'pending' ? sql`status = 'pending' AND expires_at > clock_timestamp()`
-        : query.status === 'expired' ? sql`status = 'expired' OR (status = 'pending' AND expires_at <= clock_timestamp())`
+      const state = query.status === 'pending' ? sql`status = 'pending' AND expires_at > transaction_timestamp()`
+        : query.status === 'expired' ? sql`status = 'expired' OR (status = 'pending' AND expires_at <= transaction_timestamp())`
         : query.status === undefined ? sql`true` : sql`status = ${query.status}`
       return db.transaction(async tx => {
-        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM auth.cms_invitations WHERE ${state}`)
-        const rows = await tx.execute(sql`SELECT id, email, role_ids, team_ids, status, expires_at, created_at, created_by, accepted_at
-          FROM auth.cms_invitations WHERE ${state}
-          ORDER BY created_at DESC, id LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
-        return { invitations: rows.map(invitation), total: Number(count?.total ?? 0) }
+        const { rows, pagination } = await databaseWindow(tx, {
+          ...query.window, select: sql`id, email, role_ids, team_ids, status, expires_at, created_at, created_by, accepted_at`,
+          from: sql`FROM auth.cms_invitations WHERE ${state}`,
+          order: [
+            { expression: sql`created_at`, direction: 'desc', nullable: false },
+            { expression: sql`id`, direction: 'asc', nullable: false },
+          ],
+        })
+        return { results: rows.map(invitation), pagination }
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
     async createInvitation(input) {
@@ -444,14 +452,18 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
       }, { isolationLevel: 'repeatable read' })
     },
     async listTeams(query) {
-      if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid team list bounds.')
       return db.transaction(async tx => {
         const where = teamWhere(query)
-        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM auth.cms_teams t WHERE ${where}`)
-        const rows = await tx.execute(sql`SELECT t.id, t.name, t.description, t.version, t.created_at, t.updated_at,
-          (SELECT count(*)::int FROM auth.cms_team_members tm WHERE tm.team_id = t.id) AS member_count
-          FROM auth.cms_teams t WHERE ${where} ORDER BY lower(t.name), t.id LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
-        return { teams: rows.map(team), total: Number(count?.total ?? 0) }
+        const { rows, pagination } = await databaseWindow(tx, {
+          ...query.window, select: sql`t.id, t.name, t.description, t.version, t.created_at, t.updated_at,
+          (SELECT count(*)::int FROM auth.cms_team_members tm WHERE tm.team_id = t.id) AS member_count`,
+          from: sql`FROM auth.cms_teams t WHERE ${where}`,
+          order: [
+            { expression: sql`lower(t.name)`, direction: 'asc', nullable: false },
+            { expression: sql`t.id`, direction: 'asc', nullable: false },
+          ],
+        })
+        return { results: rows.map(team), pagination }
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
     async createTeam(input) {
@@ -485,17 +497,20 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
       })
     },
     async listTeamMembers(query) {
-      if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid team member list bounds.')
       return db.transaction(async tx => {
         const search = query.query?.trim()
         const pattern = search ? `%${search}%` : null
         const where = sql`tm.team_id = ${query.teamId} AND (${search ?? null}::text IS NULL OR u.email ILIKE ${pattern} OR u.name ILIKE ${pattern} OR c.first_name ILIKE ${pattern} OR c.last_name ILIKE ${pattern})`
-        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM auth.cms_team_members tm
-          JOIN auth.cms_users c ON c.user_id = tm.user_id JOIN auth."user" u ON u.id = tm.user_id WHERE ${where}`)
-        const rows = await tx.execute(sql`SELECT u.id AS user_id, u.name, u.email, c.status FROM auth.cms_team_members tm
-          JOIN auth.cms_users c ON c.user_id = tm.user_id JOIN auth."user" u ON u.id = tm.user_id WHERE ${where}
-          ORDER BY lower(u.name), u.id LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
-        return { members: rows.map(teamMember), total: Number(count?.total ?? 0) }
+        const { rows, pagination } = await databaseWindow(tx, {
+          ...query.window, select: sql`u.id AS user_id, u.name, u.email, c.status`,
+          from: sql`FROM auth.cms_team_members tm
+          JOIN auth.cms_users c ON c.user_id = tm.user_id JOIN auth."user" u ON u.id = tm.user_id WHERE ${where}`,
+          order: [
+            { expression: sql`lower(u.name)`, direction: 'asc', nullable: false },
+            { expression: sql`u.id`, direction: 'asc', nullable: false },
+          ],
+        })
+        return { results: rows.map(teamMember), pagination }
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
     async listTeamCandidates(input) {
@@ -526,13 +541,17 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         const search = query.query?.trim()
         if (search) { const pattern = `%${search}%`; conditions.push(sql`(t.name ILIKE ${pattern} OR t.description ILIKE ${pattern})`) }
         const where = sql.join(conditions, sql` AND `)
-        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM auth.cms_team_roles tr
-          JOIN auth.cms_teams t ON t.id = tr.team_id WHERE ${where}`)
-        const rows = await tx.execute(sql`SELECT t.id, t.name, t.description, t.version, t.created_at, t.updated_at,
-          (SELECT count(*)::int FROM auth.cms_team_members tm WHERE tm.team_id = t.id) AS member_count
-          FROM auth.cms_team_roles tr JOIN auth.cms_teams t ON t.id = tr.team_id WHERE ${where}
-          ORDER BY lower(t.name), t.id LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
-        return { teams: rows.map(team), total: Number(count?.total ?? 0) }
+        const { rows, pagination } = await databaseWindow(tx, {
+          ...query.window, select: sql`t.id, t.name, t.description, t.version, t.created_at, t.updated_at,
+          (SELECT count(*)::int FROM auth.cms_team_members tm WHERE tm.team_id = t.id) AS member_count`,
+          from: sql`FROM auth.cms_team_roles tr
+          JOIN auth.cms_teams t ON t.id = tr.team_id WHERE ${where}`,
+          order: [
+            { expression: sql`lower(t.name)`, direction: 'asc', nullable: false },
+            { expression: sql`t.id`, direction: 'asc', nullable: false },
+          ],
+        })
+        return { results: rows.map(team), pagination }
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
     async changeTeamRoles(input) {
@@ -575,16 +594,20 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
       }, { isolationLevel: 'repeatable read' })
     },
     async listUserTeams(query) {
-      if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid user team list bounds.')
       return db.transaction(async tx => {
         const [user] = await tx.execute(sql`SELECT 1 FROM auth.cms_users WHERE user_id = ${query.userId}`)
         if (!user) return 'user-not-found'
         const where = teamWhere({ ...query, userId: query.userId })
-        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM auth.cms_teams t WHERE ${where}`)
-        const rows = await tx.execute(sql`SELECT t.id, t.name, t.description, t.version, t.created_at, t.updated_at,
-          (SELECT count(*)::int FROM auth.cms_team_members tm WHERE tm.team_id = t.id) AS member_count
-          FROM auth.cms_teams t WHERE ${where} ORDER BY lower(t.name), t.id LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
-        return { teams: rows.map(team), total: Number(count?.total ?? 0) }
+        const { rows, pagination } = await databaseWindow(tx, {
+          ...query.window, select: sql`t.id, t.name, t.description, t.version, t.created_at, t.updated_at,
+          (SELECT count(*)::int FROM auth.cms_team_members tm WHERE tm.team_id = t.id) AS member_count`,
+          from: sql`FROM auth.cms_teams t WHERE ${where}`,
+          order: [
+            { expression: sql`lower(t.name)`, direction: 'asc', nullable: false },
+            { expression: sql`t.id`, direction: 'asc', nullable: false },
+          ],
+        })
+        return { results: rows.map(team), pagination }
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
     async changeUserTeams(input) {

@@ -1,3 +1,4 @@
+import type { Paginated, PaginationInput } from '@aonida/sdk/contracts'
 import type { DatabaseAdapter } from "aonida/database"
 import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessRoleTeamListQuery, AccessTeamListQuery, AccessTeamMemberListQuery, AccessTeamRecord, AccessTeamMembershipResult, AccessTeamMember, AccessTeamRoleChangeResult, AccessUserTeamAssignment, AccessUserTeamListQuery, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser } from './persistence.js'
 import type { JsonValue } from 'aonida/models'
@@ -45,13 +46,13 @@ export interface AccessManagementAPI {
   updateRole(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly actorId: string }): Promise<AccessRoleRecord>
   deleteRole(input: { readonly id: string; readonly actorId: string }): Promise<void>
   roleMembers(id: string): Promise<readonly { readonly id: string; readonly name: string; readonly email: string }[]>
-  listUsers(query: AccessUserListQuery): Promise<{ readonly users: readonly EffectiveAccessUserRecord[]; readonly total: number }>
+  listUsers(query: AccessUserListQuery): Promise<Paginated<EffectiveAccessUserRecord, PaginationInput>>
   getOwnProfile(userId: string): Promise<AccessUserRecord | null>
   updateOwnProfile(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord>
   /** Bounded active-recipient directory. Exposes only identity fields and rechecks status on every call. */
   lookupActiveUsers(input?: { readonly query?: string; readonly limit?: number }): Promise<readonly ActiveAccessUser[]>
   isEligibleRecipient(userId: string): Promise<boolean>
-  listInvitations(query: { readonly page?: number; readonly limit?: number; readonly status?: AccessInvitationStatus }): Promise<{ readonly invitations: readonly AccessInvitationRecord[]; readonly total: number }>
+  listInvitations(query: { readonly window: import('aonida/database/postgres/pagination').WindowRequest; readonly status?: AccessInvitationStatus }): Promise<Paginated<AccessInvitationRecord, PaginationInput>>
   createInvitation(input: { readonly email: string; readonly roleIds?: readonly string[]; readonly teamIds?: readonly string[]; readonly expiresInDays: number; readonly actorId: string }): Promise<{ readonly invitation: AccessInvitationRecord; readonly token: string }>
   inspectInvitation(token: string): Promise<AccessInvitationRecord | null>
   revokeInvitation(input: { readonly id: string; readonly actorId: string }): Promise<void>
@@ -60,18 +61,18 @@ export interface AccessManagementAPI {
   setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord>
   assignRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<void>
   changeUserRoleAssignments(input: { readonly userIds: readonly string[]; readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[]; readonly actorId: string }): Promise<void>
-  listTeams(query: AccessTeamListQuery): Promise<{ readonly teams: readonly AccessTeamRecord[]; readonly total: number }>
+  listTeams(query: AccessTeamListQuery): Promise<Paginated<AccessTeamRecord, PaginationInput>>
   createTeam(input: { readonly name: string; readonly description?: string }): Promise<AccessTeamRecord>
   updateTeam(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description?: string }): Promise<AccessTeamRecord>
   deleteTeam(id: string): Promise<void>
-  listTeamMembers(query: AccessTeamMemberListQuery): Promise<{ readonly members: readonly AccessTeamMember[]; readonly total: number }>
+  listTeamMembers(query: AccessTeamMemberListQuery): Promise<Paginated<AccessTeamMember, PaginationInput>>
   listTeamCandidates(input?: { readonly query?: string; readonly limit?: number }): Promise<readonly AccessTeamMember[]>
   listTeamRoles(teamId: string): Promise<readonly AccessRoleRecord[]>
   listAssignableTeamRoles(actorId: string): Promise<readonly AccessRoleRecord[]>
-  listRoleTeams(query: AccessRoleTeamListQuery): Promise<{ readonly teams: readonly AccessTeamRecord[]; readonly total: number }>
+  listRoleTeams(query: AccessRoleTeamListQuery): Promise<Paginated<AccessTeamRecord, PaginationInput>>
   changeTeamRoles(input: { readonly teamId: string; readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[]; readonly actorId: string }): Promise<void>
   changeTeamMembers(input: { readonly teamId: string; readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[]; readonly actorId: string }): Promise<void>
-  listUserTeams(query: AccessUserTeamListQuery): Promise<{ readonly teams: readonly AccessTeamRecord[]; readonly total: number }>
+  listUserTeams(query: AccessUserTeamListQuery): Promise<Paginated<AccessTeamRecord, PaginationInput>>
   changeUserTeams(input: { readonly userId: string; readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[]; readonly actorId: string }): Promise<void>
   changeUserMemberships(input: { readonly add: readonly AccessUserTeamAssignment[]; readonly remove: readonly AccessUserTeamAssignment[]; readonly actorId: string }): Promise<void>
 }
@@ -163,19 +164,19 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       return requireStore().listRoleMembers(id)
     },
     listUsers(query) {
-      const { page = 1, limit = 20 } = query
+      const { page, limit } = query.window.plan
       if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new OperationError('INVALID_OPERATION', 'User pagination is invalid.')
       if (query.query !== undefined && (typeof query.query !== 'string' || query.query.length > 120)) throw new OperationError('INVALID_OPERATION', 'User search text may contain at most 120 characters.')
       if (query.status !== undefined && query.status !== 'active' && query.status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'User status filter is invalid.')
       if (query.roleAssignment !== undefined && query.roleAssignment !== 'direct' && query.roleAssignment !== 'effective') throw new OperationError('INVALID_OPERATION', 'Role assignment filter is invalid.')
       if (query.teamId !== undefined) validateIdentity(query.teamId, 'team')
       if (query.withoutTeams !== undefined && typeof query.withoutTeams !== 'boolean' || query.withoutTeams && query.teamId) throw new OperationError('INVALID_OPERATION', 'Choose either a team filter or users without teams.')
-      return requireStore().listUsers({ ...query, page, limit }).then(result => ({
-        users: result.users.map(user => {
+      return requireStore().listUsers({ ...query }).then(result => ({
+        results: result.results.map(user => {
           const access = effectiveAccess(user)
           return { ...user, roles: access.directRoles, effectiveRoleAssignments: access.effectiveRoleAssignments, permissions: access.permissions }
         }),
-        total: result.total,
+        pagination: result.pagination,
       }))
     },
     async getOwnProfile(userId) {
@@ -208,9 +209,9 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       return user?.status === 'active'
     },
     async listInvitations(query) {
-      const { page = 1, limit = 20 } = query
+      const { page, limit } = query.window.plan
       if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || query.status !== undefined && !['pending', 'accepted', 'expired', 'revoked'].includes(query.status)) throw new OperationError('INVALID_OPERATION', 'Invitation pagination or status filter is invalid.')
-      return requireStore().listInvitations({ page, limit, ...(query.status === undefined ? {} : { status: query.status }) })
+      return requireStore().listInvitations({ window: query.window, ...(query.status === undefined ? {} : { status: query.status }) })
     },
     async createInvitation(input) {
       await requireOwner(input.actorId)
@@ -297,9 +298,9 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (result === 'protected-super-admin') throw new OperationError('INVALID_OPERATION', 'The protected Super Admin identity cannot receive direct role assignments.')
     },
     listTeams(query) {
-      const { page = 1, limit = 20 } = query
+      const { page, limit } = query.window.plan
       validateTeamList(page, limit, query.query)
-      return requireStore().listTeams({ ...query, page, limit })
+      return requireStore().listTeams({ ...query })
     },
     async createTeam(input) {
       const value = validateTeam(input)
@@ -322,9 +323,9 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (result === 'pending-invitation') throw new OperationError('INVALID_OPERATION', 'This team is assigned to a pending invitation. Revoke or update the invitation before deleting the team.')
     },
     listTeamMembers(query) {
-      const { page = 1, limit = 20 } = query
+      const { page, limit } = query.window.plan
       validateTeamList(page, limit, query.query)
-      return requireStore().listTeamMembers({ ...query, teamId: validateIdentity(query.teamId, 'team'), page, limit })
+      return requireStore().listTeamMembers({ ...query, teamId: validateIdentity(query.teamId, 'team') })
     },
     listTeamCandidates(input = {}) {
       const { limit = 50 } = input
@@ -347,9 +348,9 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
         .map(validRole).filter(role => role.permissions.every(permission => delegable.has(permission)))
     },
     async listRoleTeams(query) {
-      const { page = 1, limit = 20 } = query
+      const { page, limit } = query.window.plan
       validateTeamList(page, limit, query.query)
-      const result = await requireStore().listRoleTeams({ ...query, roleId: validateIdentity(query.roleId, 'role'), page, limit })
+      const result = await requireStore().listRoleTeams({ ...query, roleId: validateIdentity(query.roleId, 'role') })
       if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such role.')
       return result
     },
@@ -378,9 +379,9 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       handleMembershipResult(result)
     },
     async listUserTeams(query) {
-      const { page = 1, limit = 20 } = query
+      const { page, limit } = query.window.plan
       validateTeamList(page, limit, query.query)
-      const result = await requireStore().listUserTeams({ ...query, userId: validateIdentity(query.userId, 'user'), page, limit })
+      const result = await requireStore().listUserTeams({ ...query, userId: validateIdentity(query.userId, 'user') })
       if (result === 'user-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
       return result
     },

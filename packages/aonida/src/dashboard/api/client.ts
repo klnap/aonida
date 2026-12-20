@@ -349,7 +349,7 @@ export class DashboardClient {
   }
 
   listAccessUsers(input: { query?: string; status?: 'active' | 'inactive'; roleId?: string; roleAssignment?: 'direct' | 'effective'; teamId?: string; withoutTeams?: boolean; page: number; limit: number }, signal?: AbortSignal): Promise<AccessUserList> {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     if (input.query) params.set('q', input.query)
     if (input.status) params.set('status', input.status)
     if (input.roleId) params.set('roleId', input.roleId)
@@ -369,7 +369,7 @@ export class DashboardClient {
       isRecord(value) && value.contractVersion === 1 && Array.isArray(value.roles) && value.roles.every(isAccessRole)).then(result => result.roles)
   }
   listAccessTeams(input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     if (input.query) params.set('q', input.query)
     return this.#request(`/management/v1/access/teams?${params}`, signal, isAccessTeamList)
   }
@@ -386,7 +386,7 @@ export class DashboardClient {
       (value): value is { contractVersion: 1; deleted: true; id: string } => isRecord(value) && value.contractVersion === 1 && value.deleted === true && value.id === id).then(() => {})
   }
   listAccessTeamMembers(id: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamMemberList> {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     if (input.query) params.set('q', input.query)
     return this.#request(`/management/v1/access/teams/${encodeURIComponent(id)}/members?${params}`, signal, isAccessTeamMemberList)
   }
@@ -413,12 +413,12 @@ export class DashboardClient {
       (value): value is { contractVersion: 1; teamId: string; updated: true } => isRecord(value) && value.contractVersion === 1 && value.teamId === id && value.updated === true).then(() => {})
   }
   listAccessRoleTeams(id: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     if (input.query) params.set('q', input.query)
     return this.#request(`/management/v1/access/roles/${encodeURIComponent(id)}/teams?${params}`, signal, isAccessTeamList)
   }
   listAccessUserTeams(userId: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
-    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    const params = new URLSearchParams({ pagination: JSON.stringify({ page: input.page, limit: input.limit, total: true }) })
     if (input.query) params.set('q', input.query)
     return this.#request(`/management/v1/access/users/${encodeURIComponent(userId)}/teams?${params}`, signal, isAccessTeamList)
   }
@@ -462,8 +462,8 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}`, 'PUT', input,
       (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user) && value.user.userId === userId).then(result => result.user)
   }
-  listAccessInvitations(status: AccessInvitation['status'] = 'pending', signal?: AbortSignal): Promise<AccessInvitationList> {
-    const params = new URLSearchParams({ status, page: '1', limit: '100' })
+  listAccessInvitations(status: AccessInvitation['status'] = 'pending', signal?: AbortSignal, page = 1): Promise<AccessInvitationList> {
+    const params = new URLSearchParams({ status, pagination: JSON.stringify({ page, limit: 50, total: true }) })
     return this.#request(`/management/v1/access/invitations?${params}`, signal, isAccessInvitationList)
   }
   createAccessInvitation(input: { email: string; roleIds?: readonly string[]; teamIds?: readonly string[]; expiresInDays: number }): Promise<AccessInvitation> {
@@ -1299,14 +1299,14 @@ export class DashboardClient {
 interface AccessRole { id: string; name: string; description: string; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
 interface AccessTeam { id: string; name: string; description: string; memberCount: number; version: number; createdAt: string; updatedAt: string }
 interface AccessTeamMember { userId: string; name: string; email: string; status: 'active' | 'inactive' }
-interface AccessTeamList { contractVersion: 1; teams: readonly AccessTeam[]; total: number; page: number; limit: number }
-interface AccessTeamMemberList { contractVersion: 1; members: readonly AccessTeamMember[]; total: number; page: number; limit: number }
+type AccessTeamList = { contractVersion: 1; } & import('@aonida/sdk/contracts').Paginated<AccessTeam, { total: true }>
+type AccessTeamMemberList = { contractVersion: 1; } & import('@aonida/sdk/contracts').Paginated<AccessTeamMember, { total: true }>
 interface AccessUserRoleAssignment { role: AccessRole; direct: boolean; teams: readonly { id: string; name: string }[] }
 interface AccessUser { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; status: 'active' | 'inactive'; superAdmin: boolean; roles: readonly AccessRole[]; teamMemberships: readonly {id:string;name:string}[]; effectiveRoleAssignments: readonly AccessUserRoleAssignment[]; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
 interface AccountProfile { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; version: number }
-interface AccessUserList { contractVersion: 1; users: readonly AccessUser[]; profileFields: readonly DashboardField[]; total: number; page: number; limit: number }
+type AccessUserList = { contractVersion: 1; profileFields: readonly DashboardField[]; } & import('@aonida/sdk/contracts').Paginated<AccessUser, { total: true }>
 interface AccessInvitation { id: string; email: string; roleIds: readonly string[]; teamIds: readonly string[]; status: 'pending' | 'accepted' | 'expired' | 'revoked'; expiresAt: string; createdAt: string; createdBy: string | null; acceptedAt: string | null }
-interface AccessInvitationList { contractVersion: 1; invitations: readonly AccessInvitation[]; total: number; page: number; limit: number }
+type AccessInvitationList = { contractVersion: 1; } & import('@aonida/sdk/contracts').Paginated<AccessInvitation, { total: true }>
 interface AccessUserSession { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }
 function isAccessUserSession(value: unknown): value is AccessUserSession {
   return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.expiresAt) && (value.ipAddress === null || isString(value.ipAddress)) && (value.userAgent === null || isString(value.userAgent))
@@ -1316,7 +1316,7 @@ function isAccessInvitation(value: unknown): value is AccessInvitation {
     ['pending', 'accepted', 'expired', 'revoked'].includes(String(value.status)) && isString(value.expiresAt) && isString(value.createdAt) && (value.createdBy === null || isString(value.createdBy)) && (value.acceptedAt === null || isString(value.acceptedAt))
 }
 function isAccessInvitationList(value: unknown): value is AccessInvitationList {
-  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.invitations) && value.invitations.every(isAccessInvitation) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.results) && value.results.every(isAccessInvitation) && isPaginationResult(value.pagination) && isRecord(value.pagination) && value.pagination.mode === 'page' && !!value.pagination.total
 }
 interface AccessPermission { id: string; resource: string; action: string; label: string | Record<string, string>; group: string; protected?: boolean }
 function isAccessPermission(value: unknown): value is AccessPermission {
@@ -1334,10 +1334,10 @@ function isAccessTeamMember(value: unknown): value is AccessTeamMember {
   return isRecord(value) && isString(value.userId) && isString(value.name) && isString(value.email) && (value.status === 'active' || value.status === 'inactive')
 }
 function isAccessTeamList(value: unknown): value is AccessTeamList {
-  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.teams) && value.teams.every(isAccessTeam) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.results) && value.results.every(isAccessTeam) && isPaginationResult(value.pagination) && isRecord(value.pagination) && value.pagination.mode === 'page' && !!value.pagination.total
 }
 function isAccessTeamMemberList(value: unknown): value is AccessTeamMemberList {
-  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.members) && value.members.every(isAccessTeamMember) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.results) && value.results.every(isAccessTeamMember) && isPaginationResult(value.pagination) && isRecord(value.pagination) && value.pagination.mode === 'page' && !!value.pagination.total
 }
 function isAccessUser(value: unknown): value is AccessUser {
   return isRecord(value) && isString(value.userId) && isString(value.email) && isString(value.name) && isString(value.firstName) && isString(value.lastName) &&
@@ -1351,8 +1351,8 @@ function isAccountProfile(value: unknown): value is AccountProfile {
     isString(value.firstName) && isString(value.lastName) && isRecord(value.profile) && Number.isSafeInteger(value.version) && Number(value.version) > 0
 }
 function isAccessUserList(value: unknown): value is AccessUserList {
-  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) && value.users.every(isAccessUser) &&
-    Array.isArray(value.profileFields) && value.profileFields.every(isDashboardField) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.results) && value.results.every(isAccessUser) &&
+    Array.isArray(value.profileFields) && value.profileFields.every(isDashboardField) && isPaginationResult(value.pagination) && isRecord(value.pagination) && value.pagination.mode === 'page' && !!value.pagination.total
 }
 function isIdentityDirectory(value: unknown): value is { contractVersion: 1; users: readonly DashboardIdentityOption[] } {
   return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) &&

@@ -117,7 +117,7 @@ export interface ManagementAccessUserRoleAssignment {
   readonly direct: boolean
   readonly teams: readonly ManagementAccessTeamReference[]
 }
-export interface ManagementAccessUserListResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessUser[]; readonly profileFields: readonly DashboardField[]; readonly total: number; readonly page: number; readonly limit: number }
+export type ManagementAccessUserListResponse = { readonly contractVersion: 1; readonly profileFields: readonly DashboardField[]; } & import('@aonida/sdk/contracts').Paginated<ManagementAccessUser, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementIdentityDirectoryResponse {
   readonly contractVersion: 1
   readonly users: readonly { readonly id: string; readonly name: string }[]
@@ -132,16 +132,16 @@ export interface ManagementAccessTeam {
   readonly updatedAt: string
 }
 export interface ManagementAccessTeamMember { readonly userId: string; readonly name: string; readonly email: string; readonly status: 'active' | 'inactive' }
-export interface ManagementAccessTeamListResponse { readonly contractVersion: 1; readonly teams: readonly ManagementAccessTeam[]; readonly total: number; readonly page: number; readonly limit: number }
+export type ManagementAccessTeamListResponse = { readonly contractVersion: 1; } & import('@aonida/sdk/contracts').Paginated<ManagementAccessTeam, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementAccessTeamResponse { readonly contractVersion: 1; readonly team: ManagementAccessTeam }
 export interface ManagementAccessTeamDeleteResponse { readonly contractVersion: 1; readonly deleted: true; readonly id: string }
-export interface ManagementAccessTeamMembersResponse { readonly contractVersion: 1; readonly members: readonly ManagementAccessTeamMember[]; readonly total: number; readonly page: number; readonly limit: number }
+export type ManagementAccessTeamMembersResponse = { readonly contractVersion: 1; } & import('@aonida/sdk/contracts').Paginated<ManagementAccessTeamMember, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementAccessTeamCandidatesResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessTeamMember[] }
 export interface ManagementAccessTeamMembersChangeResponse { readonly contractVersion: 1; readonly teamId: string; readonly updated: true }
 export interface ManagementAccessTeamRolesResponse { readonly contractVersion: 1; readonly teamId: string; readonly roles: readonly ManagementAccessRole[] }
 export interface ManagementAccessAssignableTeamRolesResponse { readonly contractVersion: 1; readonly roles: readonly ManagementAccessRole[] }
 export interface ManagementAccessTeamRolesChangeResponse { readonly contractVersion: 1; readonly teamId: string; readonly updated: true }
-export interface ManagementAccessRoleTeamsResponse { readonly contractVersion: 1; readonly teams: readonly ManagementAccessTeam[]; readonly total: number; readonly page: number; readonly limit: number }
+export type ManagementAccessRoleTeamsResponse = { readonly contractVersion: 1; } & import('@aonida/sdk/contracts').Paginated<ManagementAccessTeam, import('@aonida/sdk/contracts').PaginationInput>
 export interface ManagementAccessUserTeamsChangeResponse { readonly contractVersion: 1; readonly userId: string; readonly updated: true }
 export interface ManagementAccessBulkChangeResponse { readonly contractVersion: 1; readonly updated: true }
 export interface ManagementAccessUserResponse { readonly contractVersion: 1; readonly user: ManagementAccessUser }
