@@ -19,6 +19,26 @@ try {
       })
       assert.equal(post.status(), 200)
       mention = await post.json()
+      for (const id of [process.env.ORDER_EDIT, process.env.ORDER_CONFLICT]) {
+        await page.goto(origin + '/dashboard/order/' + id)
+        const timeline = page.getByRole('region', { name: 'Order timeline' })
+        const ship = timeline.getByRole('button', { name: 'Ship order' })
+        await ship.waitFor({ timeout: 12000 })
+        const number = page.getByRole('textbox', { name: /number/i })
+        const competing = id === process.env.ORDER_CONFLICT
+        if (competing) {
+          const changed = await page.request.patch(origin + '/api/admin/management/v1/models/order/documents/' + id, {
+            headers: { origin }, data: { expectedVersion: 1, data: { number: 'Updated elsewhere' } },
+          })
+          assert.equal(changed.status(), 200, (await changed.json()).error?.code)
+        }
+        await number.fill('Unsaved number', { timeout: 5000 })
+        await ship.click()
+        await timeline.getByText(competing ? /Order changed/ : /Shipment confirmed/).waitFor({ timeout: 8000 })
+        await timeline.getByText(competing ? /No activity yet/ : /Order shipped/).waitFor({ timeout: 8000 })
+        assert.equal(await number.inputValue(), 'Unsaved number')
+      }
+      console.log('Verified unsaved editor data after a shipment and a concurrent edit.')
       await page.close()
       continue
     }

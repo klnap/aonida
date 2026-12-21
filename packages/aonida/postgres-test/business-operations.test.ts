@@ -48,7 +48,6 @@ test('operation grants, atomic history, retry, contention and independent budget
         if (!current) throw new OperationError('BUSINESS_CONFLICT', 'Missing stock')
         await update()
         checkpoint('change')
-        await pause?.()
         const peer = app.modules.get('warehouse') as { allocate(id: string): Promise<void> }
         await peer.allocate(id)
         checkpoint('allocation')
@@ -58,6 +57,8 @@ test('operation grants, atomic history, retry, contention and independent budget
         checkpoint('job')
         await app.events.emit(event, id)
         checkpoint('event')
+        // The observer must see none of these writes even after the last registration.
+        await pause?.()
         return { id }
       },
     })
@@ -136,12 +137,20 @@ test('operation grants, atomic history, retry, contention and independent budget
       expect(await deliveries()).toHaveLength(2)
       expect(await jobs()).toHaveLength(2)
       expect(await allocations()).toHaveLength(2)
+      const nestedBudget = Operation({ name: 'stock.nestedBudget', access, input: z.string(),
+        run: ({ app }) => app.rateLimit.consume({ key: 'nested', limit: 1, window: 60 }) })
+      await expect(app.api.execute(nestedBudget, id, { actor })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       const consume = () => app.rateLimit.consume({ key: 'test', limit: 3, window: 1 })
       const calls = await Promise.all(Array.from({ length: 10 }, consume))
       expect(calls.filter(item => item.allowed)).toHaveLength(3)
       expect(calls.find(item => !item.allowed)?.retryAfter).toBe(1)
       await new Promise(resolve => setTimeout(resolve, 1100))
       expect((await consume()).allowed).toBe(true)
+      await sql`ALTER TABLE public.rate_limit RENAME TO offline_budget`
+      try {
+        await expect(consume()).rejects.toMatchObject({ code: 'LIMIT_UNAVAILABLE' })
+        await expect(race()).rejects.toMatchObject({ code: 'LIMIT_UNAVAILABLE' })
+      } finally { await sql`ALTER TABLE public.offline_budget RENAME TO rate_limit` }
     } finally { await host.close() }
   })
 }, 30000)

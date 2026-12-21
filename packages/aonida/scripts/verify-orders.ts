@@ -175,6 +175,9 @@ await withDatabase(async (url, sql) => {
         } finally { await disabled.close() }
         console.log('Verified receipt replay across App lifetimes and disabled module denial.')
         assert.equal((await post(reader.cookie, intent.idempotencyKey)).status, 403)
+        const differentActor = await post(owner.cookie, intent.idempotencyKey)
+        assert.equal(differentActor.status, 409)
+        assert.equal((await differentActor.json()).error.code, 'BUSINESS_CONFLICT')
         assert.equal((await post(writer.cookie, crypto.randomUUID())).status, 409)
         const history = await sql`SELECT actor_id, version_after, correlation_id FROM public.operation_logs WHERE action='business.orders.orders.ship_order.shipped'`
         assert.equal(history.length, 1)
@@ -194,7 +197,12 @@ await withDatabase(async (url, sql) => {
         assert.equal((await app.api.find({ model: 'orderActivity', pagination: { total: true } }, access)).results.length, 2)
         console.log('Verified ordinary shipment, denied access, transaction rollback, duplicate rejection and durable delivery.')
         if (process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE) {
-          await run(['node', join(import.meta.dir, 'dashboard/orders.mjs')], { ...env, ORDER_ID: other.id, ORDER_READER: reader.id, ORDER_SESSIONS: JSON.stringify({ owner: owner.cookie, writer: writer.cookie, reader: reader.cookie }) })
+          const edit = await seed('ORD-4')
+          const conflict = await seed('ORD-5')
+          await run(['node', join(import.meta.dir, 'dashboard/orders.mjs')], {
+            ...env, ORDER_ID: other.id, ORDER_EDIT: edit.id, ORDER_CONFLICT: conflict.id, ORDER_READER: reader.id,
+            ORDER_SESSIONS: JSON.stringify({ owner: owner.cookie, writer: writer.cookie, reader: reader.cookie }),
+          })
         }
         await request(management + 'users/' + writer.id + '/roles', { roleIds: [] }, admin, 'PUT')
         await assert.rejects(app.api.execute(shipOrder, input, intent), { code: 'RECORD_ACCESS_DENIED' })
