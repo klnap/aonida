@@ -44,11 +44,11 @@ function denied(): never {
 
 export function createTags(api: LocalAPI, models: readonly CompiledModel[], access: AccessManagementAPI,
   options?: { pagination?: import('@aonida/sdk/contracts').PaginationConfig; cursorSecret?: string }) {
-  async function execute(input: TagCommand, identity: TrustedActor, source: 'studio' | 'local-api' = 'local-api') {
+  async function execute(input: TagCommand, identity: TrustedActor, source: 'studio' | 'local-api' = 'local-api', run: LocalAPI['transaction'] = api.transaction) {
     const parsed = tagCommandSchema.safeParse(input)
     if (!parsed.success) throw new OperationError('INVALID_OPERATION', 'Invalid tag command, identifier or metadata.')
     const command = parsed.data as TagCommand
-    return api.transaction(async (tx, connection) => {
+    return run(async (tx, connection) => {
       const store = connection.tags
       if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Tag storage unavailable.')
       let actor = identity
@@ -113,8 +113,8 @@ export function createTags(api: LocalAPI, models: readonly CompiledModel[], acce
       return record(await store.assignments(command, documents))
     })
   }
-  return <const C extends TagCommand>(input: C, identity: TrustedActor, source?: 'studio' | 'local-api') =>
-    execute(input, identity, source) as Promise<TagResponse<C>>
+  return <const C extends TagCommand>(input: C, identity: TrustedActor, source?: 'studio' | 'local-api', run?: LocalAPI['transaction']) =>
+    execute(input, identity, source, run) as Promise<TagResponse<C>>
 }
 
 const filterSchema = z.strictObject({

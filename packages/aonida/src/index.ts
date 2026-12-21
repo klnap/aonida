@@ -28,3 +28,4 @@ export type { Steps, RunId, WorkflowSnapshot, Workflows } from '../../modules/wo
 
 export type { ModuleResolver, ModuleServiceContext } from './models/types.js'
 export { occurrences, isOpenAt } from './models/calendar.js'
+export type { Tags } from './application/tags.js'

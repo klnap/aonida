@@ -98,13 +98,46 @@ test('App document calls share a verified session and roll back with their opera
       const model = 'productVariant'
       const data = { title: 'Blue' }
       const created = await host.app.api.create({ model, data }, options)
-      const { tags: [tag] } = await host.app.api.tags({ action: 'create', name: 'New', color: '#123abc' }, options)
-      await expect(host.app.api.tags({ action: 'list' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
-      await host.app.api.tags({ action: 'assign', model, documentIds: [created.id], ids: [tag!.id] }, options)
+      const { tags, withRequest } = host.app
+      const request = new Request(baseURL, { headers: { cookie } })
+      const tag = await tags.create({ data: { name: 'New', color: '#123abc' } }, options)
+      await expect(tags.find()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(withRequest(new Request(baseURL), () => true)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const scope = { model, documentIds: [created.id] }
+      const change = { ...scope, ids: [tag.id] }
+      let verifiedInvisible = false
+      const assign = Operation({
+        name: 'catalog.mark', input: z.object({ rollback: z.boolean() }), access: { permission: 'documents:read' },
+        async run({ app, input }) {
+          if (!input.rollback) {
+            await app.tags.remove(change)
+            return
+          }
+          await app.tags.assign(change)
+          expect((await app.tags.assigned(scope)).assignments[created.id]).toEqual([tag.id])
+          expect(await sql`select * from aonida_tag_assignments where document_id = ${created.id}`).toEqual([])
+          verifiedInvisible = true
+          throw Error('abort assignment')
+        },
+      })
+      await withRequest(request, async () => {
+        await expect(host.app.api.execute(assign, { rollback: true })).rejects.toMatchObject({ code: 'OPERATION_FAILED' })
+        expect(verifiedInvisible).toBe(true)
+        expect((await tags.assigned(scope)).assignments[created.id]).toEqual([])
+        await withRequest(request, () => tags.assign(change))
+        expect(await tags.findById({ id: tag.id })).toEqual(tag)
+        await expect(tags.replace({ model, documentId: created.id, ids: [], expectedIds: [] }))
+          .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+        await expect(withRequest(new Request(baseURL), () => true)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      })
+      await host.app.api.execute(assign, { rollback: false }, options)
+      expect((await tags.assigned(scope, options)).assignments[created.id]).toEqual([])
+      await tags.assign(change, options)
+      await expect(tags.assigned(scope)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.search({ query: 'Blue' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       expect((await host.app.api.search({ query: 'example.pdf' }, options)).results).toMatchObject([{ model: 'asset', data: { id: uploaded.document.id } }])
-      expect((await host.app.api.find({ pagination: { total: true }, model, search: 'blue', tags: { ids: [tag!.id] } }, options)).pagination.total.items).toBe(1)
-      expect((await host.app.api.find({ pagination: { total: true }, model, tags: { ids: [tag!.id] } }, options)).pagination.total.items).toBe(1)
+      expect((await host.app.api.find({ pagination: { total: true }, model, search: 'blue', tags: { ids: [tag.id] } }, options)).pagination.total.items).toBe(1)
+      expect((await host.app.api.find({ pagination: { total: true }, model, tags: { ids: [tag.id] } }, options)).pagination.total.items).toBe(1)
       expect((await host.app.api.find({ pagination: { total: true }, model, where: {}, sort: [], select: { title: true } }, options)).results).toEqual([data])
       await expect(host.app.api.find({ pagination: { total: true }, model, select: { missing: true } }, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       expect(created.id).toMatch(/^product_variant_/)
@@ -177,6 +210,15 @@ test('App document calls share a verified session and roll back with their opera
       const reader = await host.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: session } }))
       if (reader.status !== 'ok') throw new Error(reader.status)
       const access = { actor: reader.actor }
+      const readerRequest = new Request(baseURL, { headers: { cookie: session } })
+      await Promise.all([
+        withRequest(request, async () => expect((await tags.assigned(scope)).assignments[created.id]).toEqual([tag.id])),
+        withRequest(readerRequest, async () => {
+          expect((await host.app.api.find({ model })).results[0]?.id).toBe(created.id)
+          await expect(tags.remove(change)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+          await expect(tags.remove(change, options)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+        }),
+      ])
       const sequence = host.app.api.paginate({ model, pagination: { mode: 'cursor', limit: 1 } }, access)
       const seen = []
       for await (const row of sequence) seen.push(row.id)

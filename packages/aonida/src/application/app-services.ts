@@ -141,6 +141,8 @@ export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from "../../.
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from "../../../modules/media/framing.js"
 
 interface AppExecution {
+  readonly request?: Request
+  readonly tagTransaction?: LocalAPI['transaction']
   readonly locale?: string
   readonly workflow?: true
   readonly signal?: AbortSignal
