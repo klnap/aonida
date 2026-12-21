@@ -4,7 +4,7 @@ import { modelInPerspective } from '../workspace/workspace-access.js'
 import { useTranslation } from 'react-i18next'
 import { localizeDashboardSchema } from '../i18n/schema.js'
 import { createContext, useCallback, useContext } from 'react'
-import { QueryClient, queryOptions, useQuery } from '@tanstack/react-query'
+import { QueryClient, queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { TranslationFilter } from '@aonida/modules/browser'
 import { DashboardClient } from './client.js'
 import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from '../workspace/locale-scope.js'
@@ -193,4 +193,13 @@ export function refreshWorkspaceSearch(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: ['dashboard', 'global-search'] }),
     queryClient.invalidateQueries({ queryKey: ['dashboard', 'search-references'] }),
   ])
+}
+
+/** Invalidate affected views without replacing the open form or its optimistic version. */
+export function useInvalidateDocument() {
+  const queries = useQueryClient()
+  return useCallback((model: string, id: string) => Promise.all([
+    queries.invalidateQueries({ queryKey: ['dashboard', 'document', model, id], refetchType: 'none' }),
+    queries.invalidateQueries({ queryKey: ['dashboard', 'collection', model] }),
+  ]), [queries])
 }

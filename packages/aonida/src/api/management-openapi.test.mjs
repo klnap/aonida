@@ -299,3 +299,37 @@ test('field-restricted inspection is denied before cross-model data is loaded', 
   expect(inspectDependencies).not.toHaveBeenCalled()
   expect(previewImpact).not.toHaveBeenCalled()
 })
+
+test('registered Management schemas describe the wire envelope without server metadata', async () => {
+  const { ModuleRegistry } = await import('../models/registry.js')
+  const { z } = await import('zod')
+  const item = {
+    name: 'stock.reserve', management: true, idempotent: true, authorizeReplay: () => true,
+    access: { permission: 'human' }, rateLimit: { limit: 5, window: 10 },
+    input: z.strictObject({ quantity: z.string().transform(Number) }).meta({ internal: 'private-value' }),
+    output: z.object({ id: z.string() }), run: () => ({ id: 'one' }),
+  }
+  const register = (...operations) => new ModuleRegistry([{ name: 'stock', operations }])
+  expect(() => register(item, item)).toThrow(/registered more than once/)
+  for (const output of [undefined, z.unknown(), z.object({ data: z.any() }), z.looseObject({ id: z.string() })])
+    expect(() => register({ ...item, output })).toThrow()
+  const registry = register(item, { ...item, name: 'stock.hidden', management: false })
+  const document = JSON.parse(JSON.stringify(managementOpenApi(registry.management)))
+  expect(JSON.stringify(document)).not.toContain('private-value')
+  expect(document.paths[prefix + '/operations/stock.hidden']).toBeUndefined()
+  const { post } = document.paths[prefix + '/operations/stock.reserve']
+  expect(post.security).toEqual([{ sessionCookie: [] }])
+  expect(post.parameters[0]).toMatchObject({ name: 'Idempotency-Key', required: true })
+  expect(post.responses[429].headers['Retry-After']).toBeDefined()
+  expect(post['x-rate-limit']).toEqual({ limit: 5, windowSeconds: 10 })
+  const ajv = new Ajv2020({ strict: false })
+  const accept = ajv.compile(post.requestBody.content['application/json'].schema)
+  expect(accept({ contractVersion: 1, input: { quantity: '2' } })).toBe(true)
+  expect(accept({ contractVersion: 1, input: { quantity: 2 } })).toBe(false)
+  expect(accept({ input: { quantity: '2' } })).toBe(false)
+  expect(accept({ contractVersion: 1, input: { quantity: '2' }, actor: 'admin' })).toBe(false)
+  const result = ajv.compile(post.responses[200].content['application/json'].schema)
+  expect(result({ contractVersion: 1, result: { id: 'one' } })).toBe(true)
+  expect(result({ contractVersion: 1, result: { id: 'one', extra: true } })).toBe(false)
+  if (!validate(document)) throw Error(JSON.stringify(validate.errors.slice(0, 3)))
+})

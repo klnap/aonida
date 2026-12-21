@@ -53,6 +53,7 @@ export async function startApp(config: AppConfig, options: AppServerOptions) {
     const app = createAdminAPI(services, {
       authentication: auth,
       runRequest: appInstance.runRequest,
+      execute: appInstance.app.api.execute,
       origin,
       production: options.production,
       allowLocalMutations: allowWrites,
