@@ -470,3 +470,20 @@ With no default country, supply an international number beginning with +. Never 
 Allowed types are mobile, fixedLine, fixedLineOrMobile, tollFree, premiumRate, sharedCost, voip, personalNumber, pager, uan and voicemail. An ambiguous classification matches only fixedLineOrMobile. Non-geographic numbers can pass without a country allowlist. Country restrictions require an identified country.
 
 Before migrating an installation, audit existing values and potential canonical duplicates. Resolve national numbers using trusted country data and review invalid values individually. Existing rows are not rewritten on read or unrelated scalar PATCH. Resubmitted values, including complete nested rows and publication candidates, must pass the new checks. Backfill explicitly before relying on canonical uniqueness.
+
+## Converting units
+
+### Example Usage
+
+A storefront can show both metric and imperial weights without changing the product record.
+
+```ts
+import { convert } from 'aonida/units'
+
+const pounds = convert('10', 'kg', 'lb', { precision: 2 }) // '22.05'
+const fahrenheit = convert('0', '°C', '°F') // '32'
+```
+
+Supply a decimal string up to 128 characters. Conversion uses rational arithmetic and rounds the final output half-even to at most 32 fractional digits by default. Choose 0–100 places with precision. Output omits insignificant trailing zeros. Radians use a fixed 50-decimal approximation of pi. Unit names are case-sensitive. Use gal-US or gal-imp for gallons, oz for ordinary ounces and ozt for troy ounces. B is a byte, bit is a bit, and KiB differs from kB. Torque and energy remain distinct even when their dimensions coincide. Packaging requires a product-specific conversion policy.
+
+Conversion references include [NIST SP 811 Appendix B](https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8) and [NIST binary prefixes](https://physics.nist.gov/cuu/Units/binary.html).
