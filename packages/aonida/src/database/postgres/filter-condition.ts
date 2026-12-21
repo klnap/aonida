@@ -1,7 +1,7 @@
 import { OperationError } from '../../errors.js'
 import type { DatabasePredicateCondition } from 'aonida/database'
 import { sql } from './orm/index.js'
-import type { SQL } from './orm/index.js'
+import type { SQL } from './orm/sql.js'
 
 export function filterConditionSql(column: SQL, operator: DatabasePredicateCondition['operator'], value: DatabasePredicateCondition['value'] | Buffer | (Buffer | null)[]): SQL {
   if (operator === 'isNull') return value === true ? sql`${column} IS NULL` : sql`${column} IS NOT NULL`

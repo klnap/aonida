@@ -14,7 +14,7 @@ import { planReferencePairs, recordTable } from './reference-pairs.js'
 import { buildEntitySchemas } from './entities.js'
 import type { PostgresSchema } from './schema.js'
 import { sql } from './orm/index.js'
-import type { Database } from './orm/index.js'
+import type { Database } from './types.js'
 import { databaseOf, ormContextName } from './orm/index.js'
 import { hierarchyRootStatements } from "../../../../modules/taxonomy/postgres/hierarchy-schema.js"
 import { orderableRootStatements } from "../../../../modules/ordering/postgres/orderable-schema.js"
@@ -171,7 +171,7 @@ export interface MigrateOptions {
   readonly recoverOutOfOrder?: readonly string[]
 }
 
-export interface MigrateResult { readonly native?: Awaited<ReturnType<typeof migrateNative>>; readonly adopted: readonly string[]; readonly applied: readonly string[] }
+export interface MigrateResult { readonly native?: { owner: string; schema: string; applied: string[] }[]; readonly adopted: readonly string[]; readonly applied: readonly string[] }
 
 /**
  * Explicit, application-run migration. Nothing in the application services calls this.
