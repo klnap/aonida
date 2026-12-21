@@ -221,7 +221,8 @@ export interface DashboardModelAdmin {
   readonly tabs?: readonly { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText; readonly fields: readonly string[] }[]
   readonly columns?: readonly { readonly field: string; readonly label?: string; readonly dashboardText?: DashboardDisplayText; readonly visible?: boolean; readonly width?: 'compact' | 'standard' | 'wide'; readonly thumbnail?: string }[]
   readonly layout?: readonly (
-    | { readonly type: 'row'; readonly aside?: true; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
+    | { readonly type: 'preview' | 'statistic' | 'badge' | 'progress'; readonly id: string; readonly field: string; readonly label: LocalizedDashboardText }
+    | { readonly type: 'row'; readonly legend?: LocalizedDashboardText; readonly collapsible?: boolean; readonly aside?: true; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
     | { readonly type: 'heading'; readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText }
     | { readonly type: 'divider'; readonly id: string }
     | { readonly type: 'notice'; readonly id: string; readonly title: string; readonly body: string; readonly dashboardText?: { readonly title: LocalizedDashboardText; readonly body: LocalizedDashboardText }; readonly tone?: 'info' | 'warning' | 'success' }

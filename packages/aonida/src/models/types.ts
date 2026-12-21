@@ -85,7 +85,8 @@ export interface ModelAdminConfig {
 }
 
 export type FormLayoutElement =
-  | { readonly type: 'row'; readonly aside?: true; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
+  | { readonly type: 'preview' | 'statistic' | 'badge' | 'progress'; readonly id: string; readonly field: string; readonly label: LocalizedDashboardText }
+  | { readonly type: 'row'; readonly legend?: LocalizedDashboardText; readonly collapsible?: boolean; readonly aside?: true; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
   | { readonly type: 'heading'; readonly id: string; readonly label: LocalizedDashboardText; readonly description?: LocalizedDashboardText }
   | { readonly type: 'divider'; readonly id: string }
   | { readonly type: 'notice'; readonly id: string; readonly title: LocalizedDashboardText; readonly body: LocalizedDashboardText; readonly tone?: 'info' | 'warning' | 'success' }

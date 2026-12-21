@@ -7,6 +7,11 @@ const origin = 'http://127.0.0.1:4178'
 const models = [
   Model.collection({
     name: 'managed',
+    dashboard: { layout: { primary: [
+      { type: 'row', fields: ['title'], legend: 'Copy', collapsible: true },
+      { type: 'preview', id: 'title-preview', label: 'Title preview', field: 'title' },
+      'phone', 'weight', 'country', 'city',
+    ] } },
     localization: 'none',
     fields: {
       title: text(),
@@ -68,6 +73,10 @@ test.runIf(tools)(
           })
 
           await page.goto(origin + '/dashboard/managed/' + id)
+          const summary = page.locator('summary').filter({ hasText: 'Copy' })
+          await summary.click()
+          expect(await page.locator('output[aria-label="Title preview"]').textContent()).toBe('Fixture')
+          await summary.click()
           await page.locator('input[type=tel]').waitFor()
           await page.locator('input[inputmode=decimal]').waitFor()
           expect(calls.filter((s) => s.endsWith('field-options'))).toHaveLength(0)

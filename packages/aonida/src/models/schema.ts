@@ -730,9 +730,12 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
     const assigned = new Set<string>()
     for (const [index, element] of admin.layout.entries()) {
       const path = `${model.id}.admin.layout[${index}]`
-      if (!element || typeof element !== 'object' || Array.isArray(element) || !['row', 'heading', 'divider', 'notice', 'extension'].includes(element.type)) fail('INVALID_MODEL', `${path}.type is unsupported.`)
+      if (!element || typeof element !== 'object' || Array.isArray(element) || !['row', 'heading', 'divider', 'notice', 'extension', 'preview', 'statistic', 'badge', 'progress'].includes(element.type)) fail('INVALID_MODEL', `${path}.type is unsupported.`)
       if (element.type === 'row') {
-        if (Object.keys(element).some(key => !['type', 'fields', 'columns', 'aside'].includes(key)) || element.aside !== undefined && element.aside !== true || !Array.isArray(element.fields) || element.fields.length < 1 || element.fields.length > 4 || element.columns !== undefined && element.columns !== element.fields.length) fail('INVALID_MODEL', `${path} must arrange one to four root fields into matching columns.`)
+        if (element.legend !== undefined) normalizeDashboardText(element.legend, path + '.legend')
+        if (element.collapsible !== undefined && (typeof element.collapsible !== 'boolean' || element.legend === undefined))
+          fail('INVALID_MODEL', path + ' requires a legend for collapsible rows.')
+        if (Object.keys(element).some(key => !['type', 'fields', 'columns', 'aside', 'legend', 'collapsible'].includes(key)) || element.aside !== undefined && element.aside !== true || !Array.isArray(element.fields) || element.fields.length < 1 || element.fields.length > 4 || element.columns !== undefined && element.columns !== element.fields.length) fail('INVALID_MODEL', `${path} must arrange one to four root fields into matching columns.`)
         for (const name of element.fields) {
           const field = known.get(name)
           if (!field || (element.fields.length > 1 && ['group', 'array', 'blocks'].includes(field.type)) || assigned.has(name)) fail('INVALID_MODEL', `${path} references an unknown, structural, or repeated root field "${name}".`)
@@ -741,6 +744,17 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       } else {
         if (typeof element.id !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(element.id) || elementIds.has(element.id)) fail('INVALID_MODEL', `${path}.id must be unique and path-safe.`)
         elementIds.add(element.id)
+        if ('field' in element && ['preview', 'statistic', 'badge', 'progress'].includes(element.type)) {
+          const source = known.get(element.field)
+          if (Object.keys(element).some(key => !['type', 'id', 'label', 'field'].includes(key)) ||
+              !source || source.sensitive || source.admin?.condition || !['number', 'string', 'boolean', 'decimal', 'bigInteger'].includes(source.dataType) ||
+              element.type === 'progress' && source.type !== 'percentage' ||
+              element.type === 'statistic' && !['number', 'decimal', 'bigInteger'].includes(source.dataType))
+            fail('INVALID_MODEL', path + ' requires a compatible visible scalar field.')
+          normalizeDashboardText(element.label, path + '.label')
+          continue
+        }
+        if (['preview', 'statistic', 'badge', 'progress'].includes(element.type)) fail('INVALID_MODEL', path + ' requires a field.')
         const allowed = element.type === 'heading' ? ['type', 'id', 'label', 'description'] : element.type === 'divider' ? ['type', 'id'] : element.type === 'notice' ? ['type', 'id', 'title', 'body', 'tone'] : ['type', 'id', 'extension', 'props']
         if (Object.keys(element).some(key => !allowed.includes(key))) fail('INVALID_MODEL', `${path} contains an unsupported property.`)
         if (element.type === 'heading') { normalizeDashboardText(element.label, `${path}.label`); if (element.description !== undefined) normalizeDashboardText(element.description, `${path}.description`) }
@@ -811,7 +825,10 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       ...(tab.description === undefined ? {} : { description: normalizeDashboardText(tab.description, `${model.id}.admin.tabs[${index}].description`) }),
       fields: [...tab.fields],
     })) } : {}),
-    ...(admin.layout ? { layout: admin.layout.map((element, index) => element.type === 'heading' ? ({ ...element, label: normalizeDashboardText(element.label, `${model.id}.admin.layout[${index}].label`), ...(element.description === undefined ? {} : { description: normalizeDashboardText(element.description, `${model.id}.admin.layout[${index}].description`) }) }) : element.type === 'notice' ? ({ ...element, title: normalizeDashboardText(element.title, `${model.id}.admin.layout[${index}].title`), body: normalizeDashboardText(element.body, `${model.id}.admin.layout[${index}].body`) }) : ({ ...element })) } : {}),
+    ...(admin.layout ? { layout: admin.layout.map((element, index) =>
+      element.type === 'row' && element.legend !== undefined ? { ...element, legend: normalizeDashboardText(element.legend, model.id + '.layout.legend') }
+      : 'field' in element && 'label' in element ? { ...element, label: normalizeDashboardText(element.label, model.id + '.layout.label') }
+      : element.type === 'heading' ? ({ ...element, label: normalizeDashboardText(element.label, `${model.id}.admin.layout[${index}].label`), ...(element.description === undefined ? {} : { description: normalizeDashboardText(element.description, `${model.id}.admin.layout[${index}].description`) }) }) : element.type === 'notice' ? ({ ...element, title: normalizeDashboardText(element.title, `${model.id}.admin.layout[${index}].title`), body: normalizeDashboardText(element.body, `${model.id}.admin.layout[${index}].body`) }) : ({ ...element })) } : {}),
     ...(admin.columns ? { columns: admin.columns.map((column, index) => ({
       field: column.field,
       ...(column.label === undefined ? {} : { label: normalizeDashboardText(column.label, `${model.id}.admin.columns[${index}].label`) }),

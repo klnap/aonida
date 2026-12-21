@@ -800,3 +800,30 @@ A contextual source returns up to 500 distinct nonblank strings or labeled choic
 The callback receives a frozen document and parent, path, model ID, actor, locale, optional cancellation signal and optional app with just the public module resolver. Module-owned declarations use their owner's dependency view. Outside an active host execution, or in shared block definitions, app may be absent. Use the same restrictions as for contextual validation. A declaration callback is trusted server code and must apply actor and locale permissions. Do not return private record data or perform remote calls under a mutation lock.
 
 The Dashboard loads choices when the user opens a contextual select with all dependencies available. Search runs locally over this bounded list. After activation the list refreshes when a dependency changes, without clearing the current selection. The Dashboard sends only positional scalar values for declared dependencies, each string limited to 512 characters. At lookup time use `parent` for sibling paths in repeated rows and `document` for root dependencies. At save time the server validates against the effective candidate. The lookup is private to authenticated editors and does not expose a callback or accept a custom query.
+
+### Example Usage — live form summaries
+
+An editor can collapse the copy section and still review the current headline.
+Use a row legend for a fieldset and add `collapsible` for a disclosure.
+The controls read form values and keep the inputs mounted, including unsaved edits.
+
+```ts
+import { Model } from 'aonida'
+import { text, percentage } from 'aonida/fields'
+
+export const campaigns = Model.collection({
+  name: 'campaigns',
+  fields: { headline: text(), completion: percentage() },
+  dashboard: { layout: { primary: [
+    { type: 'row', legend: 'Copy', collapsible: true, fields: ['headline'] },
+    { type: 'preview', id: 'summary', label: 'Headline', field: 'headline' },
+    'completion',
+    { type: 'progress', id: 'done', label: 'Complete', field: 'completion' },
+  ] } },
+})
+```
+
+Only `headline` and `completion` enter the document. Use `badge` for a short
+scalar or `statistic` for a numeric value. Progress requires a percentage.
+Summaries exclude sensitive and conditionally visible fields. They do not
+grant read access, compute aggregates or add schema columns.

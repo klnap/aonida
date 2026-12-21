@@ -207,6 +207,18 @@ function SchemaFieldTabs({ model, active, onChange, errors, renderField }: {
   return <SchemaTabs model={model} tabs={tabs} active={active} onChange={onChange} errors={errors} renderField={renderField} />
 }
 
+function PresentationValue({ name, label, type }: { name: string; label: string; type: 'preview' | 'statistic' | 'badge' | 'progress' }) {
+  const { control } = useFormContext()
+  const value = useWatch({ control, name })
+  if (value == null || !['string', 'number', 'boolean'].includes(typeof value)) return null
+  return <div className="grid min-w-0 gap-1">
+    <Text size="small" className="text-ui-fg-subtle">{label}</Text>
+    {type === 'progress' ? <progress aria-label={label} max={100} value={Number(value)} className="w-full" /> :
+      type === 'badge' ? <Badge>{String(value)}</Badge> :
+      <output aria-label={label} className={type === 'statistic' ? 'text-xl font-medium tabular-nums' : 'whitespace-pre-wrap wrap-anywhere'}>{String(value)}</output>}
+  </div>
+}
+
 function FormFieldLayout({ model, fields, renderField }: { model: DashboardModel; fields: readonly DashboardField[]; renderField(field: DashboardField): ReactNode }) {
   const { i18n } = useTranslation('dashboard')
   const extensions = useContext(DashboardExtensionsContext)
@@ -218,9 +230,20 @@ function FormFieldLayout({ model, fields, renderField }: { model: DashboardModel
       if (element.type === 'row') {
         const columns = element.columns ?? element.fields.length as 2 | 3 | 4
         const className = element.fields.length === 1 ? 'grid-cols-1' : columns === 4 ? '@md:grid-cols-2 @3xl:grid-cols-4' : columns === 3 ? '@2xl:grid-cols-3' : '@md:grid-cols-2'
-        return <div key={`row:${element.fields.join(':')}`} className={`grid min-w-0 items-start gap-3 ${className}`}>
+        const key = 'row:' + element.fields.join(':')
+        const row = <div key={key} className={`grid min-w-0 items-start gap-3 ${className}`}>
           {element.fields.map(name => { const field = fields.find(candidate => candidate.name === name); return field ? <Fragment key={field.path}>{renderField(field)}</Fragment> : null })}
         </div>
+        const legend = resolveDashboardText(element.legend, i18n.language)
+        if (!legend) return row
+        return element.collapsible
+          ? <details key={key} open className="min-w-0"><summary className="mb-2 cursor-pointer font-medium">{legend}</summary>{row}</details>
+          : <fieldset key={key} className="min-w-0"><legend className="mb-2 font-medium">{legend}</legend>{row}</fieldset>
+      }
+      if ('field' in element) {
+        const source = fields.find(field => field.name === element.field && !field.sensitive)
+        return source ? <PresentationValue key={element.id} name={source.name} type={element.type}
+          label={resolveDashboardText(element.label, i18n.language) ?? element.id} /> : null
       }
       if (element.type === 'heading') return <section key={element.id} className="grid gap-1" aria-labelledby={`form-layout-${element.id}`}>
         <Heading id={`form-layout-${element.id}`} level="h3">{resolveDashboardText(element.dashboardText?.label, i18n.language) ?? element.label}</Heading>

@@ -74,3 +74,22 @@ test('layout compilation prevents ambiguous storage paths, duplicate assignments
   expect(compiled.admin).toMatchObject({ tabs, columns })
   expect(compiled.fields.map((field) => field.path)).toEqual(['title', 'summary', 'meta'])
 })
+
+test('fieldset and live output layouts never add stored fields or expose protected values', () => {
+  const values = [...fields, { name: 'completion', type: 'percentage' }, { ...text('internal'), sensitive: true }]
+  const preview = { type: 'preview', id: 'preview', label: 'Preview', field: 'title' }
+  const layout = [
+    { ...row('title', 'summary'), legend: 'Copy', collapsible: true },
+    preview,
+    { type: 'progress', id: 'progress', label: 'Complete', field: 'completion' },
+    { type: 'statistic', id: 'score', label: 'Score', field: 'completion' },
+    { type: 'badge', id: 'badge', label: 'Label', field: 'title' },
+  ]
+  const result = compile({ layout }, { fields: values })
+  expect(result.fields.map(field => field.name)).toEqual(values.map(field => field.name))
+  expect(result.admin.layout).toHaveLength(5)
+  for (const bad of [{ ...preview, field: 'internal' }, { ...preview, field: 'meta' }, { ...preview, type: 'progress' },
+    { ...preview, type: 'statistic' }, { ...preview, field: 'unknown' }, { ...row('title'), collapsible: true }]) {
+    expect(() => compile({ layout: [bad] }, { fields: values })).toThrow(invalid)
+  }
+})

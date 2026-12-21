@@ -1588,7 +1588,8 @@ function isDashboardAdmin(value: unknown): boolean {
       (column.thumbnail === undefined || isString(column.thumbnail)) &&
       (column.width === undefined || column.width === 'compact' || column.width === 'standard' || column.width === 'wide'))) &&
     (value.layout === undefined || Array.isArray(value.layout) && value.layout.every(element => isRecord(element) &&
-      (element.type === 'row' && (element.aside === undefined || element.aside === true) && Array.isArray(element.fields) && element.fields.length >= 1 && element.fields.length <= 4 && element.fields.every(isString) ||
+      (['preview', 'statistic', 'badge', 'progress'].includes(String(element.type)) && isString(element.id) && isString(element.field) && isLocalizedText(element.label) ||
+       element.type === 'row' && (element.legend === undefined || isLocalizedText(element.legend)) && (element.collapsible === undefined || typeof element.collapsible === 'boolean') && (element.aside === undefined || element.aside === true) && Array.isArray(element.fields) && element.fields.length >= 1 && element.fields.length <= 4 && element.fields.every(isString) ||
        element.type === 'heading' && isString(element.id) && isString(element.label) && (element.description === undefined || isString(element.description)) ||
        element.type === 'divider' && isString(element.id) ||
        element.type === 'notice' && isString(element.id) && isString(element.title) && isString(element.body) ||
