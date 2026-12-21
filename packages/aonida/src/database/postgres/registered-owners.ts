@@ -161,14 +161,16 @@ export function modelOwner(schema: CompiledSchema, id: string) {
 async function storageConflict(db: Database, schema: CompiledSchema, physical: PostgresSchema) {
   const [inventory] = await db.execute(sql`SELECT to_regclass('public.aonida_storage_owners') AS installed`)
   if (!inventory.installed) return
-  const rows = await db.execute(sql`SELECT c.relname AS identity, o.owner FROM pg_class c
+  const rows = await db.execute(sql`SELECT c.relname AS identity, o.owner, m.owner AS model FROM pg_class c
     LEFT JOIN public.aonida_storage_owners o ON o.identity=c.relname AND o.kind='relation'
+    LEFT JOIN public.aonida_storage_owners m ON m.identity=c.relname AND m.kind='model'
     WHERE c.relnamespace='public'::regnamespace`)
-  const claims = new Map(rows.map(row => [row.identity, row.owner]))
+  const claims = new Map(rows.map(row => [row.identity, row]))
   for (const model of physical.models) {
     const expected = modelOwner(schema, model.model.id) ?? 'application'
     for (const name of [model.document.name, model.localized?.name, model.revisionTable, ...model.relations.map(link => link.name)]) {
-      if (name && claims.has(name) && claims.get(name) !== expected)
+      const claim = name && claims.get(name)
+      if (claim && (claim.owner !== expected || claim.model && claim.model !== model.model.id))
         return 'Reconcile conflicting owner storage before planning migrations: ' + name
     }
   }

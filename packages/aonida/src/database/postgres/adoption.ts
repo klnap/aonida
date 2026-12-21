@@ -87,6 +87,9 @@ export async function adoptOwner(schema: CompiledSchema, entry: OwnerMigrationOp
     const verify = async (tx: Database) => {
       requireMatch((await readMigrationStatus(tx, root)).state === 'up-to-date' &&
         equal((await history(tx)).slice(0, plan.application.length), plan.application), 'Application history mismatch.')
+      const identities = await tx.execute(sql`SELECT identity,owner FROM public.aonida_storage_owners WHERE kind='model'`)
+      requireMatch(mapping.every(([id, table]) => !identities.some(item => item.identity === table && item.owner !== id)),
+        'Existing application model identity differs from the package.')
       const source = await tx.execute(sql`SELECT kind,identity FROM public.aonida_storage_owners WHERE owner='application'`)
       requireMatch(baseline.objects.every(item => source.some(row => row.kind === item.kind && row.identity === item.identity)),
         'Expected application-owned objects.')

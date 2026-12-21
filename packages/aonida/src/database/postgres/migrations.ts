@@ -1,4 +1,4 @@
-import { claimsTable, declaredStorage, inventorySql, ownerBoundarySql } from './owner-migrations.js'
+import { claimsTable, declaredStorage, recordModelIdentities, inventorySql, ownerBoundarySql } from './owner-migrations.js'
 import { physicalIdentifier } from './schema.js'
 import { consolidate, sharedStorage, nativeStatuses, migrateNative, nativeBaseline, nativeMigrations } from './native-owners.js'
 import { createHash } from 'node:crypto'
@@ -289,6 +289,8 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
         const objects = await db.execute(sql.raw(inventorySql))
         for (const item of objects) if (!inventory.some(row => row.kind === item.kind && row.identity === item.identity))
           await db.execute(sql`INSERT INTO public.aonida_storage_owners VALUES (${item.kind}, ${item.identity}, 'application')`)
+        for (const entry of manifest.future) if (changes.includes(entry.name))
+          await recordModelIdentities(db, entry.class, 'application')
       }
       const invalid = (await nativeStatuses(db, options.hierarchy === true)).find(item => item.state !== 'up-to-date')
       if (invalid) throw new MigrationHistoryError('Invalid shared storage for ' + invalid.owner)
@@ -541,6 +543,9 @@ export async function createMigration(options: CreateMigrationOptions): Promise<
 
 export async function writeMigration(options: CreateMigrationOptions, up: readonly string[]): Promise<string | undefined> {
   if (!up.length) return undefined
+  const created = declaredStorage([...up], 'public')
+  const identities = Object.fromEntries(options.schema.models.filter(entry => created.has('relation:' + entry.document.name))
+    .map(entry => [entry.document.name, entry.model.id]))
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
   const name = `Migration${stamp}${options.name ? `_${options.name.replace(/[^A-Za-z0-9]+/g, '_')}` : ''}`
   const lines = (statements: readonly string[]) => statements.map(statement => `    this.addSql(${JSON.stringify(`${statement};`)})`).join('\n')
@@ -550,6 +555,7 @@ export async function writeMigration(options: CreateMigrationOptions, up: readon
 
 /** Generated from the compiled schema. Review it before applying. Migrations are forward-only: undo a change with a new migration. */
 export class ${name} extends Migration {
+  static readonly storageIdentities = ${JSON.stringify(identities)}
   override up(): void {
 ${lines(up)}
   }

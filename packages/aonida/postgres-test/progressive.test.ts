@@ -23,6 +23,9 @@ test('M01–07, M25, M27 reorganize through the public API without DDL or extra 
       await migrate({ url, folder })
       expect(await createRegisteredMigrations(compileAppSchema(root), { url, folder })).toHaveLength(1)
       await migrate({ url, folder })
+      const replacement = Model.collection({ name: 'other', tableName: 'products', localization: 'none', fields: { title: text() } })
+      await expect(createRegisteredMigrations(compileAppSchema({ models: [replacement] }), { url, folder }))
+        .rejects.toThrow('conflicting owner storage')
       await sql`CREATE TABLE ddl_trace (command text)`
       await sql`CREATE FUNCTION trace_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$
         BEGIN INSERT INTO ddl_trace VALUES (tg_tag); END $$`
@@ -34,6 +37,7 @@ test('M01–07, M25, M27 reorganize through the public API without DDL or extra 
       for (const config of [root, { models: [], modules: [local('catalog'), other] },
         { models: [], modules: [other, local('catalog')] }, { models: [], modules: [local('shop')] }, root]) {
         const schema = compileAppSchema(config)
+        expect(await migrate({ url, folder })).toEqual({ adopted: [], applied: [] })
         expect(await createRegisteredMigrations(schema, { url, folder })).toEqual([])
         let queries = 0
         const services = await createAppServices({ ...config, database: postgres({ url, migrations: { folder }, onQuery: () => queries++ }) })
@@ -69,8 +73,9 @@ test('M08–11, M15–18 package baseline, incompatible catalog, adoption, repla
       await migrate({ url, folder })
       const [path] = await createRegisteredMigrations(schema, { url, folder, module: 'catalog' })
       const source = await readFile(path!, 'utf8')
-      await writeFile(path!, source.replace('override up()', `async adopt() {
+      await writeFile(path!, source.replace('override up()', () => `async adopt() {
         this.addSql("UPDATE products SET title = upper(title)")
+        this.addSql("DO $$ BEGIN IF EXISTS (SELECT FROM products WHERE title='BLOCKED') THEN RAISE EXCEPTION 'blocked title'; END IF; END $$")
       }
       override up()`))
       await migrateRegisteredOwners(schema, { url, folder })
@@ -90,6 +95,12 @@ test('M08–11, M15–18 package baseline, incompatible catalog, adoption, repla
       await sql`ALTER TABLE products ALTER COLUMN title DROP DEFAULT`
       expect(await adoptOwner(schema, entry, folder, 'dry-run')).toMatchObject({ state: 'compatible' })
       expect(await sql`SELECT title FROM products`).toEqual([{ title: 'blue' }])
+      await sql`UPDATE products SET title='blocked'`
+      await expect(adoptOwner(schema, entry, folder, 'apply')).rejects.toThrow('blocked title')
+      expect(await sql`SELECT title FROM products`).toEqual([{ title: 'blocked' }])
+      expect(await sql`SELECT owner FROM aonida_storage_owners WHERE kind='relation' AND identity='products'`)
+        .toEqual([{ owner: 'application' }])
+      await sql`UPDATE products SET title='blue'`
       await adoptOwner(schema, entry, folder, 'apply')
       expect(await adoptOwner(schema, entry, folder, 'apply')).toMatchObject({ state: 'already-adopted' })
       expect(await sql`SELECT * FROM mikro_orm_migrations ORDER BY id`).toEqual(history)
@@ -131,6 +142,10 @@ test('M24 move a verified registered history and owned sequence by OID', async (
       await sql.unsafe('INSERT INTO ' + ns + '.mikro_orm_migrations(name) VALUES ($1)', [migration])
       await sql.unsafe("INSERT INTO " + ns + ".inventory_stock(label) VALUES ('kept')")
       const before = await sql.unsafe('SELECT tableoid,id,label FROM ' + ns + '.inventory_stock')
+      await sql.unsafe('CREATE TABLE ' + ns + '.unrelated(id integer)')
+      await expect(migrateRegisteredOwners(schema, { url, folder })).rejects.toThrow('undeclared')
+      expect(await sql.unsafe('SELECT tableoid,id,label FROM ' + ns + '.inventory_stock')).toEqual(before)
+      await sql.unsafe('ALTER TABLE ' + ns + '.unrelated SET SCHEMA public')
       await migrateRegisteredOwners(schema, { url, folder })
       expect(await sql`SELECT tableoid,id,label FROM public.inventory_stock`).toEqual(before)
       expect(await sql`INSERT INTO inventory_stock(label) VALUES ('new') RETURNING id`).toEqual([{ id: 2 }])

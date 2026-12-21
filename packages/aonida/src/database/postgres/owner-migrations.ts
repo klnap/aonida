@@ -46,6 +46,20 @@ export const inventorySql = `SELECT 'relation' AS kind, c.relname::text AS ident
   UNION ALL SELECT 'type', t.typname, t.oid FROM pg_type t
     WHERE t.typnamespace='public'::regnamespace AND t.typrelid=0 AND t.typtype IN ('e','d')`
 
+// A retained application table cannot become a different public model just
+// because both declarations use the application's migration ledger.
+export async function recordModelIdentities(db: Database, migration: MigrationClass, owner: string) {
+  const identities = (migration as { storageIdentities?: Record<string, string> }).storageIdentities
+  for (const [table, model] of Object.entries(identities ?? {})) {
+    const [claim] = await db.execute(sql`SELECT r.owner, m.owner AS model FROM public.aonida_storage_owners r
+      LEFT JOIN public.aonida_storage_owners m ON m.kind='model' AND m.identity=r.identity
+      WHERE r.kind='relation' AND r.identity=${table}`)
+    if (claim?.owner !== owner || claim.model && claim.model !== model)
+      throw new OwnerMigrationError('Review model identity for ' + table)
+    if (!claim.model) await db.execute(sql`INSERT INTO public.aonida_storage_owners VALUES ('model',${table},${model})`)
+  }
+}
+
 function owned(owner: string) {
   return `managed AS (SELECT i.* FROM (${inventorySql}) i JOIN public.aonida_storage_owners o USING(kind,identity)
     WHERE o.owner='${owner}')`
@@ -228,6 +242,8 @@ function guardedMigration(entry: OwnerMigration, schema: string, adopt?: Adoptio
       if (before !== await snapshot()) throw violation('migration changed database structure outside owner ' + ownerSchema)
       await this.execute(`DELETE FROM public.aonida_storage_owners o WHERE owner=? AND kind IN ('relation','type','routine') AND NOT EXISTS
         (SELECT FROM (${inventorySql}) i WHERE (o.kind,o.identity)=(i.kind,i.identity))`, [ownerSchema])
+      if (direction === 'up')
+        await recordModelIdentities(databaseOf(this.getEntityManager() as EntityManager), MigrationType, ownerSchema)
       if ((await this.execute(ownerDependencySql(ownerSchema))).length)
         throw violation('cross-owner PostgreSQL dependency detected for ' + ownerSchema)
     }
