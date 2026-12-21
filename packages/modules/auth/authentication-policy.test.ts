@@ -14,9 +14,15 @@ vi.mock('pg', () => ({ Pool: class {
   on() {}
   async end() {}
 } }))
-vi.mock('better-auth', () => ({ betterAuth: () => ({ api: {} }) }))
+vi.mock('./development-oauth.js', async importOriginal => {
+  const { developmentOAuth } = await importOriginal<typeof import('./development-oauth.js')>()
+  return { developmentOAuth: () => ({
+    ...developmentOAuth(),
+    betterAuth: () => ({ api: {} }),
+    verifyOAuthQueryParams: async () => true,
+  }) }
+})
 vi.mock('./machine-keys.js', () => ({ machineKeys: () => ({ verify: verifyApiKey, issue: createApiKey }) }))
-vi.mock('@better-auth/oauth-provider', () => ({ verifyOAuthQueryParams: async () => true }))
 
 const baseURL = 'https://editor.example.test'
 const resource = baseURL + '/mcp'

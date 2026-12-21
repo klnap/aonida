@@ -3,13 +3,8 @@ import { browserSessions } from './browser-sessions.js'
 import { createPasswordCodec, passwordScreen } from './password.js'
 import { createHash, randomBytes } from 'node:crypto'
 import { machineKeys } from './machine-keys.js'
-import { mcp, requireMcpAuth } from '@better-auth/mcp'
-import { verifyOAuthQueryParams } from '@better-auth/oauth-provider'
-import { APIError, createAuthMiddleware } from 'better-auth/api'
-import { betterAuth } from 'better-auth'
+import { developmentOAuth } from './development-oauth.js'
 import type { BetterAuthOptions } from 'better-auth'
-import { jwt } from 'better-auth/plugins'
-import { makeSignature } from 'better-auth/crypto'
 import { Pool, type PoolClient } from 'pg'
 import { isPermission, permissions as knownPermissions } from './authorization.js'
 import { OperationError } from 'aonida/errors'
@@ -271,6 +266,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     secret = 'aonida:password-and-code:v1:' + secret
   }
   const remote = options.remote ? validateRemote(options.remote, base, options.production) : undefined
+  const oauth = remote ? developmentOAuth() : undefined
   const connection = { connectionString: options.databaseUrl, connectionTimeoutMillis: 10_000, options: '-c search_path=auth' }
   const owned = applicationPool && !remote ? undefined : new Pool({ ...connection, max: 3 })
   const pool = owned ?? applicationPool!
@@ -284,8 +280,8 @@ export function createAuthentication(options: AuthenticationOptions, application
   const recoveryEnabled = !requireEmailCode && options.email?.deliveryAvailable === true && options.passwordRecovery !== false
   const otpEnabled = options.email?.deliveryAvailable === true && options.emailOtp === true
   const browser = browserSessions({ options, pool, secret, lifetime, password: passwordCodec, blocked: blockedPassword, minLength: minPasswordLength,
-    resume: remote ? async query => {
-      if (!await verifyOAuthQueryParams(query, secret)) return
+    resume: oauth ? async query => {
+      if (!await oauth.verifyOAuthQueryParams(query, secret)) return
       // Resume at the local provider after a fresh password check. It validates
       // the client, redirect URI and PKCE again and always requires consent.
       const params = new URLSearchParams(query)
@@ -319,17 +315,17 @@ export function createAuthentication(options: AuthenticationOptions, application
     const headers = new Headers(input)
     headers.delete('cookie')
     const token = await browser.providerSession(input)
-    if (token) {
-      const signed = token + '.' + await makeSignature(token, shared.secret)
+    if (oauth && token) {
+      const signed = token + '.' + await oauth.makeSignature(token, shared.secret)
       headers.set('cookie', shared.advanced.cookiePrefix + '.session_token=' + encodeURIComponent(signed))
     }
     return headers
   }
   const keys = machineKeys(pool)
-  const auth = remote ? betterAuth({
+  const auth = oauth && remote ? oauth.betterAuth({
     ...shared,
     hooks: {
-      before: createAuthMiddleware(async ctx => {
+      before: oauth.createAuthMiddleware(async ctx => {
         if (remote && ctx.path === '/oauth2/token' && ctx.body?.grant_type === 'refresh_token') {
           // Better Auth rotates expiresAt but carries the original authTime forward.
           // Match its default SHA-256 token storage. Missing legacy anchors fail closed.
@@ -338,11 +334,11 @@ export function createAuthentication(options: AuthenticationOptions, application
           const live = digest && await pool.query(`SELECT 1 FROM "oauthRefreshToken"
             WHERE token = $1 AND "authTime" <= clock_timestamp()
               AND "authTime" + $2 * interval '1 second' > clock_timestamp()`, [digest, remote.refreshTokenDays * 86_400])
-          if (!live || !live.rowCount) throw new APIError('BAD_REQUEST', { error: 'invalid_grant', error_description: 'Authorize the application again.' })
+          if (!live || !live.rowCount) throw new oauth.APIError('BAD_REQUEST', { error: 'invalid_grant', error_description: 'Authorize the application again.' })
         }
       }),
     },
-    plugins: remotePlugins(remote, dashboardPath, pool),
+    plugins: remotePlugins(oauth, remote, dashboardPath, pool),
     rateLimit: {
       enabled: true, storage: 'database', modelName: 'rate_limit', window: 60, max: 60,
       customRules: {
@@ -472,7 +468,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     return forwarded || socketAddress
   }
 
-  const remoteMcp = remote && decisions ? createRemote({ auth, pool, decisions, providerHeaders, secret, remote, logger: options.logger, base, registerActor }) : undefined
+  const remoteMcp = remote && decisions && oauth ? createRemote({ oauth, auth, pool, decisions, providerHeaders, secret, remote, logger: options.logger, base, registerActor }) : undefined
   async function withCredentialMutationLock<T>(id: string, operation: (client: PoolClient) => Promise<T>): Promise<T | 'busy'> {
     const client = await pool.connect()
     try {
@@ -941,8 +937,8 @@ function validateRemote(remote: RemoteMcpOptions, base: URL, production: boolean
  * metadata transport is not established on Bun), so no discovery document advertises them. Session JWTs and ID tokens
  * are not issued for this purpose: the `/token` route is disabled and `openid` is not offered.
  */
-function remotePlugins(remote: ValidatedRemote | undefined, dashboardPath: string, pool: Pool): never[] {
-  if (!remote) return []
+type OAuth = ReturnType<typeof developmentOAuth>
+function remotePlugins({ jwt, mcp }: OAuth, remote: ValidatedRemote, dashboardPath: string, pool: Pool): never[] {
   const administrator = async (userId: string | undefined) => userId !== undefined && Boolean((await pool.query(`SELECT 1 FROM auth.cms_administrators a JOIN auth.cms_users u ON u.user_id = a.user_id
     WHERE a.user_id = $1 AND u.status = 'active'`, [userId])).rowCount)
   return [
@@ -972,12 +968,13 @@ interface RemoteApi {
   oauth2Consent(input: { headers: Headers; body: { accept: boolean; scope?: string; oauth_query: string } }): Promise<{ url?: string }>
   createOAuthClient(input: { headers: Headers; body: Record<string, unknown> }): Promise<{ client_id: string }>
 }
-type RemoteAuth = Parameters<typeof requireMcpAuth>[0] & { handler(request: Request): Promise<Response>; api: RemoteApi }
+type RemoteAuth = Parameters<OAuth['requireMcpAuth']>[0] & { handler(request: Request): Promise<Response>; api: RemoteApi }
 
 const mcpLimiter = attemptLimiter(600, 60_000)
 
-function createRemote(context: { providerHeaders(input: Headers): Promise<Headers>; auth: unknown; pool: Pool; decisions: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerActor<T extends TrustedActor>(actor: T): T }) {
+function createRemote(context: { oauth: OAuth; providerHeaders(input: Headers): Promise<Headers>; auth: unknown; pool: Pool; decisions: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerActor<T extends TrustedActor>(actor: T): T }) {
   const { pool, remote, secret, logger } = context
+  const { APIError, verifyOAuthQueryParams, requireMcpAuth } = context.oauth
   const auth = context.auth as RemoteAuth
   const resourcePath = remote.url.pathname.replace(/\/$/, '')
   const protectedResourcePath = `/.well-known/oauth-protected-resource${resourcePath}`

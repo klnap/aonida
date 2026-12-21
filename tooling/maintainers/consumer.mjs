@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
-import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
@@ -156,6 +156,9 @@ try {
     if (manager === 'pnpm') args.push('--store-dir', join(home, 'store'))
     await run(manager, args, options)
     assert.deepEqual(requests, new Set(packages.keys()))
+    // Check nested and isolated layouts too. Optional OAuth must require an explicit install.
+    const tree = await readdir(join(cwd, 'node_modules'), { recursive: true })
+    assert.deepEqual(tree.filter(path => /(?:^|[\\/])(?:better-auth|@better-auth[\\/][^\\/]+)[\\/]package\.json$/.test(path)), [])
     for (const [name, { manifest }] of packages) {
       const installed = JSON.parse(
         await readFile(join(cwd, 'node_modules', name, 'package.json'), 'utf8'),
