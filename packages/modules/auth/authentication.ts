@@ -921,7 +921,7 @@ function validateRemote(remote: RemoteMcpOptions, base: URL, production: boolean
   try { url = new URL(remote.resource) } catch { throw new Error('Remote MCP requires an absolute resource URL.') }
   if (url.origin !== base.origin) throw new Error('The Remote MCP resource must be on the same origin as the authentication base URL.')
   if (url.pathname === '/' || url.search || url.hash || url.username || url.password) throw new Error('The Remote MCP resource must be a path such as /mcp, without query, fragment or credentials.')
-  if (production && url.protocol !== 'https:') throw new Error('Production Remote MCP requires an https resource.')
+  if (production) throw new Error('Remote MCP is available only in development.')
   const permissions = remote.permissions ?? knownPermissions.filter(permission => permission !== 'configuration:write')
   if (!permissions.length || new Set(permissions).size !== permissions.length || permissions.some(permission => !isPermission(permission))) throw new Error('Remote MCP permissions must be a non-empty list of known, unique permissions.')
   const accessTokenSeconds = remote.accessTokenSeconds ?? 900

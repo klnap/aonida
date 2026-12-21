@@ -41,6 +41,7 @@ beforeEach(() => {
 })
 
 test('Remote MCP requires a same-origin resource and explicit valid permission bounds', () => {
+  expect(() => createAuthentication({ ...options, secret: crypto.randomUUID(), production: true })).toThrow('only in development')
   expect(() => createAuthentication({ ...options, remote: { resource: 'https://other.example.test/mcp' } })).toThrow('same origin')
   expect(() => createAuthentication({ ...options, remote: { resource, permissions: [] } })).toThrow('non-empty')
   expect(() => createAuthentication({ ...options, remote: { resource, accessTokenSeconds: 0 } })).toThrow('60 to 3600')
