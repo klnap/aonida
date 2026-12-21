@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { MikroORM } from '@mikro-orm/postgresql'
 import { compileAppSchema, type Actor, type Module } from 'aonida'
-import { migrate } from 'aonida/database/postgres'
+import { diffSchema, migrate } from 'aonida/database/postgres'
 import { compilePostgresSchema } from '../../dist/packages/aonida/src/database/postgres/schema.js'
-import { buildEntitySchemas } from '../../dist/packages/aonida/src/database/postgres/entities.js'
 import { withDatabase, playgroundMigrations, type TestSQL } from '../../../../tooling/testing/postgres/support.js'
 import { login, models, open, type Config, type Host } from './checkpoint.js'
 
@@ -11,8 +9,8 @@ export function fixture(run: (context: { host: Host; actor: Actor; sql: TestSQL;
   return withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const schema = compilePostgresSchema(compileAppSchema({ models }))
-    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema), pool: { min: 0, max: 2 } })
-    try { await orm.schema.create() } finally { await orm.close() }
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     // Test instrumentation, scoped to this disposable database. A real adapter
     // would execute these writes directly through the transaction's executor.
     await sql.unsafe(`
