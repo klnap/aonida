@@ -1,5 +1,6 @@
 import { protection } from '../encryption.js'
 import { asFunction, asValue } from 'awilix'
+import { rateLimiter } from './rate-limit.js'
 import { createModuleLifecycle } from './module-lifecycle.js'
 import { createServiceContainer } from './service-container.js'
 import { createTags } from '../../../modules/content/tags.js'
@@ -146,11 +147,13 @@ interface AppExecution {
   readonly context: OperationContext
   readonly actor?: TrustedActor
   readonly transaction?: LocalTransactionAPI
+  readonly receipts?: import('../database/types.js').DatabaseTransaction['receipts']
   readonly outbox?: import('../../../modules/content/public/outbox.js').TransactionalOutbox
   readonly isActive?: () => boolean
 }
 
 export interface AppServices {
+  readonly protection: import('../encryption.js').Protection | undefined
   readonly staticJSON?: ReturnType<typeof createContentCache>['staticJSON']
   readonly cache: ApplicationCache
   readonly moduleLifecycle: ReturnType<typeof createModuleLifecycle>
@@ -227,6 +230,8 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   validateTranslationConfig(config.providers?.translation, config.translation)
   const orderedModules = resolveModules(config.modules)
   // Validate named operation contributions before opening database connections.
+  if (!encryption?.stableIndex && orderedModules.some(module => module.operations?.some(op => op.idempotent)))
+    throw new OperationError('INVALID_CONFIG', 'Idempotent operations require encryption with stable index material.')
   const moduleRegistry = new ModuleRegistry(orderedModules, config.modules?.filter(module => module.enabled === false))
   const jobNames = new Set<string>()
   for (const job of orderedModules.flatMap(module => module.jobs ?? [])) {
@@ -361,7 +366,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const scopes = cache ?? applicationCaching()
   const restricted = () => execution.entered() || transactionActive()
   const moduleLifecycle = createModuleLifecycle(root, config.modules?.filter(module => module.enabled === false).map(module => module.name),
-    owner => scopes.scope('module:' + owner, restricted))
+    owner => scopes.scope('module:' + owner, restricted), owner => rateLimiter(database, config.encryption?.namespace, 'module:' + owner))
   const contentOptions = { ...config.contentAPI, pagination: paginationLimits(config.pagination) }
   const content = createContentAPI(schema, database?.content, contentOptions, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
   const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects, contentOptions) : undefined
@@ -519,6 +524,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     moduleLifecycle,
     fieldRuntime,
     ...(cache && { staticJSON: cache.staticJSON }),
+    protection: compiled.encryption,
     cache: scopes.scope('application', restricted),
     config: normalized,
     execution,

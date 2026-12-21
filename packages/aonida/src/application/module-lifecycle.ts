@@ -12,6 +12,7 @@ export function createModuleLifecycle(
   root: ReturnType<typeof createServiceContainer> = createServiceContainer(),
   disabled: readonly string[] = [],
   cacheFor?: (owner: string) => App['cache'],
+  limitFor?: (owner: string) => App['rateLimit'],
 ) {
   const disposers: Dispose[][] = []
   const facades = new Map<string, object>()
@@ -103,6 +104,7 @@ export function createModuleLifecycle(
     // Never let an owner replace a resolver by registering an operation or event handler.
     return Object.freeze({
       ...host,
+      rateLimit: limitFor?.(owner.name) ?? host.rateLimit,
       cache: cacheFor?.(owner.name) ?? host.cache,
       close: workerOnly,
       processJobs: workerOnly,

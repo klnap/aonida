@@ -8,7 +8,7 @@ export type EncryptionConfig = {
   { readonly key?: never; readonly activeKey: string; readonly keys: Readonly<Record<string, string>> })
 
 export type Protection = ReturnType<typeof protection>
-type Purpose = 'field' | 'cache'
+type Purpose = 'field' | 'cache' | 'receipt'
 const invalid = (): never => { throw new OperationError('INVALID_CONFIG', 'Supply encryption.key or activeKey and keys with canonical base64-encoded 32-byte random secrets. Keep indexKey stable across rotation.') }
 const failed = (): never => { throw new OperationError('DATABASE_OPERATION_ERROR', 'Protected payload unavailable. Check format, size, context and retained keys.') }
 const maximum = 16 * 1024 * 1024
@@ -34,7 +34,7 @@ export function protection(options: EncryptionConfig) {
     Buffer.from(hkdfSync('sha256', material(secret), 'aonida/v1/' + namespace, purpose, 32))
   const ring = new Map(Object.entries(keys).map(([id, value]) => {
     if (!identifier(id)) return invalid()
-    return [id, { field: derive(value, 'field'), cache: derive(value, 'cache') }]
+    return [id, { field: derive(value, 'field'), cache: derive(value, 'cache'), receipt: derive(value, 'receipt') }]
   }))
   const index = derive('indexKey' in options ? options.indexKey! : single ? keys.default! : keys[active]!, 'exact')
   const digest = (context: readonly unknown[], value: unknown) =>

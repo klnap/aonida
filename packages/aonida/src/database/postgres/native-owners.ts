@@ -1,4 +1,5 @@
 import { moveTable, moveHistory, moveProviders, nativeHistory } from './shared-storage.js'
+import { receiptSchema } from './receipts.js'
 import { workflowSchemaStatements } from '../../../../modules/workflows/postgres/schema.js'
 import { Migration, type Migrator } from '@mikro-orm/migrations'
 import type { EntityManager } from '@mikro-orm/postgresql'
@@ -18,6 +19,7 @@ interface NativeOwner {
 
 // Frozen adoption contract. Column lists verify legacy identities before moving any relation.
 const owners: NativeOwner[] = [
+  { id: 'operations', schema: 'aonida_operations', tables: { operation_receipts: 'id payload expires_at' } },
   { id: 'auth', schema: 'auth', tables: {
     cms_administrators: 'user_id origin granted_at',
     cms_users: 'user_id first_name last_name status profile version created_at updated_at',
@@ -102,7 +104,7 @@ export const nativeMigrations: { name: string; class: new (...args: ConstructorP
   name: 'Native0001_' + id,
   class: class extends Migration {
     override async up() {
-      const create = id === 'workflows' ? workflowSchemaStatements : id === 'ordering' ? orderableSchemaStatements : id === 'hierarchy' ? hierarchySchemaStatements : undefined
+      const create = id === 'operations' ? receiptSchema : id === 'workflows' ? workflowSchemaStatements : id === 'ordering' ? orderableSchemaStatements : id === 'hierarchy' ? hierarchySchemaStatements : undefined
       if (create && !(await this.execute(`SELECT to_regclass('public.${Object.keys(tables)[0]}') AS source`))[0]?.source) {
         this.addSql(`SET LOCAL search_path TO "${schema}", public`)
         for (const statement of create) this.addSql(statement)
@@ -276,7 +278,7 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
     const status = compareHistory(historyFor(id), history?.names ?? [])
     const expected = status.applied ? schema : 'public'
     const missing = installed.length !== Object.keys(tables).length
-    const canCreate = !status.applied && !installed.length && (id === 'hierarchy' || id === 'ordering' || id === 'workflows')
+    const canCreate = !status.applied && !installed.length && (id === 'operations' || id === 'hierarchy' || id === 'ordering' || id === 'workflows')
     const invalidTable = (table: string, migration: number, columns: string[]) => {
       const matches = rows.filter(r => r.relname === table)
       return (status.applied ?? 0) >= migration
@@ -291,7 +293,7 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
       invalidTable('field_leases', 3, ['model', 'document_id', 'path', 'user_id', 'session_id', 'client_id', 'fence', 'expires_at']))
     const invalidAvatar = id === 'auth' && installed.some(r => r.relname === 'cms_users' &&
       r.columns.includes('avatar') !== ((status.applied ?? 0) >= 2))
-    const conflict = (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || id === 'workflows' && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
+    const conflict = (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || (id === 'workflows' || id === 'operations') && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
         r.relkind === 'r' && (!status.applied || !r.foreign_edge)))

@@ -116,6 +116,7 @@ export interface FieldBase<TType extends string = string> {
   readonly validate?: import('./validation.js').FieldValidation<TType>
   readonly localized?: boolean
   readonly defaultValue?: TType extends 'computed' | 'generated' | 'array' | 'blocks' ? never : JsonValue | FieldInitializer
+  readonly access?: { readonly write: { readonly operations: readonly string[] } }
   readonly immutable?: TType extends 'computed' | 'generated' ? never : boolean
   /** Copies an unset value from a sibling field at create time; dynamic expressions are not evaluated. */
   readonly defaultFrom?: string

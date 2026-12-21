@@ -61,6 +61,7 @@ export interface CompiledField {
   readonly admin?: import('./types.js').FieldAdminConfig
   readonly defaultValue?: import('./types.js').JsonValue
   readonly initialize?: import('./types.js').FieldInitializer
+  readonly writeOperations?: readonly string[]
   readonly immutable?: true
   readonly defaultFrom?: string
   readonly min?: number
@@ -279,6 +280,13 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
   }
   const prefixes = new Map<string, string>()
   for (const model of compiledModels) {
+    const domain = config.modules?.find(module => module.models?.some(item => item.id === model.id))
+    for (const field of model.fields) for (const name of field.writeOperations ?? []) {
+      const declaration = (domain?.models ?? config.models).find(item => item.id === model.id)
+      if (!declaration?.fields.some(item => item.name === field.name && item.access?.write.operations.includes(name)) ||
+          !(domain ? [domain] : config.modules)?.some(module => module.operations?.some(op => op.name === name)))
+        fail('INVALID_FIELD', `Register operation "${name}" with the owner of "${model.id}.${field.name}".`)
+    }
     const owner = prefixes.get(model.idPrefix)
     if (owner) fail('INVALID_MODEL', `Models "${owner}" and "${model.id}" share document prefix "${model.idPrefix}". Set a distinct idPrefix.`)
     prefixes.set(model.idPrefix, model.id)
@@ -562,6 +570,13 @@ function compileField(
   if (activeFields.has(field)) fail('INVALID_FIELD', `Circular field definition in model "${modelId}" at "${parentPath}.${field.name}".`)
   activeFields.add(field)
   const path = parentPath ? `${parentPath}.${field.name}` : field.name
+  if (field.access !== undefined) {
+    const names = field.access?.write?.operations
+    if (parentPath || !Array.isArray(names) || !names.length || new Set(names).size !== names.length ||
+        Object.keys(field.access).some(k => k !== 'write') || Object.keys(field.access.write).some(k => k !== 'operations') ||
+        typeof field.defaultValue === 'function' || field.defaultFrom || ['generated','computed','identifier'].includes(field.type))
+      fail('INVALID_FIELD', 'Declare access.write.operations on a stored root field with a static default or no default. Protect the whole composite at ' + modelId + '.' + path)
+  }
   if (field.sensitive && parentPath) fail('INVALID_FIELD', 'Sensitive fields must be declared at the document root.')
   if (field.type === 'identifier' && parentPath) fail('INVALID_FIELD', `Identifier "${modelId}.${path}" must be a root document field.`)
   const localized = field.type === 'identifier' ? false : field.localized ?? inheritedLocalization
@@ -619,7 +634,8 @@ function compileField(
     unique: field.type === 'identifier' || field.unique === true,
     ...(field.type === 'identifier' && 'from' in field && typeof field.from === 'string' ? { identifierFrom: field.from } : {}),
     ...(field.type === 'identifier' && 'previousName' in field && typeof field.previousName === 'string' ? { previousName: field.previousName } : {}),
-    ...(field.admin?.readOnly === true ? { readOnly: true } : {}),
+    ...(field.access ? { writeOperations: Object.freeze([...field.access.write.operations]) } : {}),
+    ...(field.access || field.admin?.readOnly === true ? { readOnly: true } : {}),
     ...(isGroupField(field) && imageMapConfig in field ? { imageMap: (field as GroupField & { [imageMapConfig]: ImageMapConfig })[imageMapConfig] } : {}),
     ...(field.encrypted !== undefined && { encrypted: field.encrypted }),
     ...(field.sensitive && { sensitive: true as const }),

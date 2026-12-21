@@ -13,6 +13,7 @@ import { fail, isValidOperationMessage, OperationError } from '../errors.js'
 import type { ArrayField, Block, BlocksField, AppDefinition, Field, FieldTypeDefinition, FieldValueValidationContext, GroupField, JsonValue, Model, Module, RelationshipField, SelectField } from './types.js'
 import { defaultDocumentIdPrefix, validateDocumentIdPrefix } from './identity.js'
 import type { OperationMessage } from '../errors.js'
+import { registry, toJSONSchema } from 'zod'
 import type { Operation } from '../application/instance.js'
 
 const reservedFields = new Set(['id', 'parent_id', 'locale', 'locale_id', 'created_at', 'updated_at', 'document_id', 'singleton_key', 'published_at', '_status'])
@@ -97,6 +98,19 @@ export class FieldRegistry {
   }
 }
 
+// Only contract structure belongs in Management discovery. Omit Zod metadata,
+// example values and default data. Reject opaque or open result subtrees.
+function publicSchema(schema: InputSchema, io: 'input' | 'output') {
+  return toJSONSchema(schema, { io, metadata: registry(), cycles: 'throw', override({ jsonSchema }) {
+    for (const key of ['description', 'examples', 'default', 'title', '$id']) delete jsonSchema[key]
+    if (jsonSchema.$ref || io === 'output' && (
+      !jsonSchema.type && !jsonSchema.enum && !Object.hasOwn(jsonSchema, 'const') && !jsonSchema.anyOf && !jsonSchema.oneOf ||
+      jsonSchema.type === 'object' && jsonSchema.additionalProperties !== false
+    )) throw new Error('Unsupported Management schema.')
+  } })
+}
+type InputSchema = Operation<unknown, unknown>['input']
+
 export class ModuleRegistry {
   readonly #modules = new Map<string, Module>()
   readonly #workflows = new Map<string, AnyWorkflow>()
@@ -145,12 +159,31 @@ export class ModuleRegistry {
         if (operation.workflow !== undefined && operation.workflow !== 'transactional' ||
           operation.revision !== undefined && (typeof operation.revision !== 'string' || !operation.revision || operation.revision.length > 120))
           fail('INVALID_CONFIG', 'Invalid Operation workflow classification or revision.')
-        checkKeys(operation, operation.name, { workflow: true, revision: true, name: true, input: true, output: true, access: true, run: true })
+        const budget = operation.rateLimit
+        if (operation.management !== undefined && typeof operation.management !== 'boolean' ||
+          operation.idempotent !== undefined && typeof operation.idempotent !== 'boolean' ||
+          (operation.idempotent || operation.management) && !operation.output ||
+          operation.idempotent && typeof operation.authorizeReplay !== 'function' ||
+          budget !== undefined && (!budget || !Number.isSafeInteger(budget.limit) || budget.limit < 1 || budget.limit > 1000000 ||
+            !Number.isSafeInteger(budget.window) || budget.window < 1 || budget.window > 86400))
+          fail('INVALID_CONFIG', `Check output, authorizeReplay and rate limit for "${operation.name}".`)
+        checkKeys(operation, operation.name, { management: true, idempotent: true, authorizeReplay: true, rateLimit: true, workflow: true, revision: true, name: true, input: true, output: true, access: true, run: true })
         if (this.#operations.has(operation.name)) fail('DUPLICATE_OPERATION', `Application operation "${operation.name}" is registered more than once.`)
         const access = Object.freeze({ ...operation.access,
           ...(operation.access.additionalPermissions ? { additionalPermissions: Object.freeze([...operation.access.additionalPermissions]) } : {}),
         })
-        this.#operations.set(operation.name, { declaration: operation, snapshot: Object.freeze({ ...operation, access }) })
+        const snapshot = Object.freeze({ ...operation, access, ...(budget && { rateLimit: Object.freeze({ ...budget }) }) })
+        if (operation.management) {
+          try {
+            const input = publicSchema(operation.input, 'input')
+            const output = publicSchema(operation.output!, 'output')
+            if (!output.type || output.type === 'object' && output.additionalProperties !== false) throw new Error()
+            this.management.set(operation.name, { input, output, operation: snapshot })
+          } catch {
+            fail('INVALID_CONFIG', `Management operation "${operation.name}" needs representable JSON schemas and an explicit, closed output type.`)
+          }
+        }
+        this.#operations.set(operation.name, { declaration: operation, snapshot })
       }
       this.#modules.set(module.name, module)
     }
@@ -159,6 +192,7 @@ export class ModuleRegistry {
     const module = this.#modules.get(id)
     return module ? cloneModule(module) : undefined
   }
+  readonly management = new Map<string, { input: object; output: object; operation: Operation<any, any> }>()
   getOperation(request: string | Operation<any, any>): Operation<any, any> | undefined {
     if (typeof request === 'string') return this.#operations.get(request)?.snapshot
     const registered = this.#operations.get(request.name)
@@ -466,7 +500,7 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 }
 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
-  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'trackChanges', 'encrypted', 'sensitive', 'content', 'admin']
+  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'access', 'trackChanges', 'encrypted', 'sensitive', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength'],
     textarea: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength', 'minRows', 'maxRows'],

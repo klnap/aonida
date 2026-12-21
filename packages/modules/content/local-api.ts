@@ -27,6 +27,7 @@ import { normalizePagination, pageMetadata } from './pagination.js'
 import { measurementOutput, compileSort, compileWhere, includesMissingLocale, validateFindInput } from './query.js'
 import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../auth/record-access.js"
 import { mergePublication } from './snapshot.js'
+import { enforceControlledWrite, isBusinessActivity } from './controlled.js'
 import { diffContent, equalContent } from './diff.js'
 import { fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from './localization.js'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization/localization.js'
@@ -559,7 +560,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const operationId = input.context?.operationId ?? createOperationId()
     const context = { ...input.context, operationId, correlationId: input.context?.correlationId ?? operationId }
     if (context.action !== undefined && (!/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/.test(context.action) || context.action.length > 160)) throw new OperationError('INVALID_OPERATION', 'Operation context action must be a namespaced identifier of at most 160 characters.')
-    if (context.action === purgeAction) throw new OperationError('INVALID_OPERATION', 'This operation action is reserved.')
+    if (context.action === purgeAction || context.action?.startsWith('business.')) throw new OperationError('INVALID_OPERATION', 'This operation action is reserved.')
     if (context.action && !['content.create', 'content.createLocale', 'content.update', 'content.autosave', 'content.delete', 'content.deleteLocale'].includes(action)) throw new OperationError('INVALID_OPERATION', 'Custom operation actions are supported only for create, update and delete operations.')
     if (model.upload && action === 'content.create') {
       const object = input.id ? await db.media?.findObject({ model: model.id, id: input.id }) : null
@@ -598,6 +599,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!resourceId) return result
     const deleting = action.endsWith('.delete') || action.endsWith('.deleteLocale')
     const afterDocument = action === 'content.delete' ? null : await read(resourceId)
+    if (afterDocument) enforceControlledWrite(model, input, before, afterDocument, action === 'content.createLocale')
     if (afterDocument && ['content.create', 'content.createLocale', 'content.update', 'content.autosave', 'content.restoreRevision'].includes(action)) {
       await validateNativeUserReferences(model.fields,
         before ? contentData(model, before) : {}, contentData(model, afterDocument), db)
@@ -1270,7 +1272,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   const recordActivity = (input: RecordActivityInput, connection?: DatabaseTransaction, queue?: AfterCommit[]): Promise<ActivityRecord> => runMutation(async db => {
-    if (input.action === purgeAction) throw new OperationError('INVALID_OPERATION', 'This operation action is reserved.')
+    if (input.action === purgeAction || input.action.startsWith('business.') && !isBusinessActivity(input)) throw new OperationError('INVALID_OPERATION', 'This operation action is reserved.')
     if (!/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/.test(input.action) || input.action.length > 160) throw new OperationError('INVALID_OPERATION', 'Activity action must be a namespaced identifier of at most 160 characters.')
     if (!input.resource.type.trim() || input.resource.type.length > 120 || !input.resource.id.trim() || input.resource.id.length > 240) throw new OperationError('INVALID_OPERATION', 'Activity resource type and ID must be non-empty and bounded.')
     if (input.resource.model !== undefined && (!input.resource.model.trim() || input.resource.model.length > 120)) throw new OperationError('INVALID_OPERATION', 'Activity resource model must be non-empty and bounded.')

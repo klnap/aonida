@@ -48,6 +48,7 @@ export interface DatabaseConnectionContext extends DatabaseOperations {
 
 export interface DatabaseTransaction extends DatabaseConnectionContext {
   readonly tags?: ReturnType<typeof import('../../../modules/content/postgres/tags.js').postgresTags>
+  readonly receipts?: ReturnType<typeof import('./postgres/receipts.js').postgresReceipts>
   readonly workflows?: import('../../../modules/workflows/postgres/store.js').WorkflowStore
   readonly jobs?: Pick<JobsDatabaseOperations, 'enqueue' | 'requestCancel' | 'fence'>
   readonly importExportArtifacts?: ImportExportArtifactDatabaseOperations

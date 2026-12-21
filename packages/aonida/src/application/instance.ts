@@ -1,3 +1,6 @@
+import { bindControlledWrite, businessActivity } from '../../../modules/content/controlled.js'
+import { rateLimiter, BudgetExceeded, type Budget } from './rate-limit.js'
+import { executeBusinessOperation } from './business.js'
 import { iteratePages, type PaginationIterationOptions, type PaginationIterator, type IterationMode } from '@aonida/sdk'
 import type { PaginationInput } from '@aonida/sdk/contracts'
 import { normalizePagination } from '../../../modules/content/pagination.js'
@@ -47,6 +50,9 @@ export interface AppContext {
   readonly user?: Readonly<{ id: string; name: string; email: string }>
   readonly actor: TrustedActor
   readonly locale?: string
+  readonly history: {
+    append(entry: { resource: { model: string; id: string }; action: string }): Promise<void>
+  }
   readonly documents: BoundService<Omit<LocalTransactionAPI, 'participate' | 'hasRecordAccess'>>
 }
 
@@ -61,19 +67,26 @@ export function Event<const Name extends string, Parser extends InputParser<unkn
   return Object.freeze({ name: event.name, schema: event.schema, ...(event.durable && { durable: true }) }) as AppEvent<ReturnType<Parser['parse']>> & { readonly name: Name }
 }
 
-export interface Operation<Input, Output> {
+interface OperationPolicy<Input, Output> {
+  readonly management?: boolean
+  readonly rateLimit?: Budget
+  readonly idempotent?: boolean
+  authorizeReplay?(args: { input: Input; result: Output; actor: TrustedActor; documents: Pick<AppContext['documents'], 'findById'> }): Promise<boolean> | boolean
+}
+
+export interface Operation<Input, Output, Raw = unknown> extends OperationPolicy<Input, Output> {
   /** All effects, including hooks and nested Operations, participate in the local transaction. */
   readonly workflow?: 'transactional'
   readonly revision?: string
   readonly name: string
-  readonly input: InputParser<Input>
+  readonly input: import('zod').ZodType<Input, Raw>
   /** Optional runtime contract for the value returned by the handler. Invalid output fails the operation transaction. */
   readonly output?: InputParser<Output>
   readonly access: OperationAccess
   run(args: { readonly input: Input; readonly app: App; readonly ctx: AppContext }): Promise<Output> | Output
 }
 
-export function Operation<Parser extends InputParser<unknown>, Output, const Name extends string = string>(operation: {
+export function Operation<Parser extends InputParser<unknown>, Output, const Name extends string = string>(operation: OperationPolicy<ReturnType<Parser['parse']>, NoInfer<Output>> & {
   readonly name: Name
   readonly workflow?: 'transactional'
   readonly revision?: string
@@ -81,12 +94,12 @@ export function Operation<Parser extends InputParser<unknown>, Output, const Nam
   readonly output?: InputParser<Output>
   readonly access: OperationAccess
   readonly run: (args: { readonly input: ReturnType<Parser['parse']>; readonly app: App; readonly ctx: AppContext }) => Promise<Output> | Output
-}): Operation<ReturnType<Parser['parse']>, Output> & { readonly name: Name } {
+}): Operation<ReturnType<Parser['parse']>, Output, Parser['_input']> & { readonly name: Name; readonly input: Parser } {
   if (!/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(operation.name)) throw new TypeError('Operation names must be stable dotted identifiers.')
   const access = Object.freeze({ ...operation.access,
     ...(operation.access.additionalPermissions ? { additionalPermissions: Object.freeze([...operation.access.additionalPermissions]) } : {}),
   })
-  return Object.freeze({ ...operation, access }) as Operation<ReturnType<Parser['parse']>, Output> & { readonly name: Name }
+  return Object.freeze({ ...operation, access }) as Operation<ReturnType<Parser['parse']>, Output, Parser['_input']> & { readonly name: Name; readonly input: Parser }
 }
 
 /** Execute and validate an operation result without exposing potentially sensitive output values in validation errors. */
@@ -105,6 +118,9 @@ export async function invokeOperation<Input, Output>(operation: Operation<Input,
   catch (cause) { throw new OperationError('INVALID_OPERATION_OUTPUT', `Operation "${operation.name}" returned a value that does not match its output schema.`, { cause, operation: operation.name }) }
 }
 
+// A parser may transform the wire value before the handler receives it.
+type RequestInput<Input, Raw> = unknown extends Raw ? Input : Raw
+type ExecutionOptions = { readonly actor?: unknown; readonly locale?: string; readonly idempotencyKey?: string }
 type DocumentOptions = { readonly actor?: unknown }
 type DocumentInput<K extends 'find' | 'create' | 'count' | 'findOne' | 'findById'> = Omit<Parameters<AppContext['documents'][K]>[0], K extends 'create' ? 'id' : never>
 export interface AppAPI {
@@ -120,9 +136,9 @@ export interface AppAPI {
   tags<const C extends import('../contracts/dashboard/tags.js').TagCommand>(command: C, options?: DocumentOptions): Promise<import('../contracts/dashboard/tags.js').TagResponse<C>>
   find(input: DocumentInput<'find'> & { readonly select?: Readonly<Record<string, true>> }, options?: DocumentOptions): ReturnType<LocalTransactionAPI['find']>
   create(input: DocumentInput<'create'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['create']>
-  execute<Input, Output>(operation: Operation<Input, Output>, input: NoInfer<Input>, options?: { readonly actor?: unknown; readonly locale?: string }): Promise<Output>
+  execute<Input, Output, Raw = unknown>(operation: Operation<Input, Output, Raw>, input: NoInfer<RequestInput<Input, Raw>>, options?: ExecutionOptions): Promise<Output>
   /** Named operations are resolved from validated module contributions; dynamic results are intentionally unknown. */
-  execute(operationName: string, input: unknown, options?: { readonly actor?: unknown; readonly locale?: string }): Promise<unknown>
+  execute(operationName: string, input: unknown, options?: ExecutionOptions): Promise<unknown>
 }
 
 export interface AppAuth {
@@ -155,6 +171,7 @@ export type Media = {
 }
 
 export interface App {
+  readonly rateLimit: ReturnType<typeof rateLimiter>
   readonly cache: import('../providers/cache/application.js').ApplicationCache
   readonly modules: ModuleResolver<Record<string, unknown>>
   readonly api: AppAPI
@@ -216,14 +233,14 @@ type ConfiguredJobs<J extends { name: string; input: unknown }> = [J] extends [n
   }
 type ModuleOperation<M> = M extends { readonly operations: readonly (infer O)[] } ? O : never
 type RegisteredOperation<C> = C extends { readonly modules: readonly (infer M)[] } ? ModuleOperation<M> : never
-type NamedExecution<O> = O extends Operation<infer Input, infer Output>
-  ? { name: O['name']; input: Input; output: Output } : never
+type NamedExecution<O> = O extends Operation<infer Input, infer Output, infer Raw>
+  ? { name: O['name']; input: RequestInput<Input, Raw>; output: Output } : never
 type ConfiguredExecution<C, Call extends { name: string; input: unknown; output: unknown } = NamedExecution<RegisteredOperation<C>>> =
   [Call] extends [never] ? Pick<AppAPI, 'execute'> : string extends Call['name'] ? Pick<AppAPI, 'execute'> : {
-    execute<Input, Output>(operation: Operation<Input, Output>, input: NoInfer<Input>, options?: DocumentOptions & { locale?: string }): Promise<Output>
+    execute<Input, Output, Raw = unknown>(operation: Operation<Input, Output, Raw>, input: NoInfer<RequestInput<Input, Raw>>, options?: ExecutionOptions): Promise<Output>
     execute<const N extends string>(name: N & (string extends N ? unknown : Call['name']),
       input: string extends N ? unknown : Extract<Call, { name: NoInfer<N> }>['input'],
-      options?: DocumentOptions & { locale?: string }): Promise<string extends N ? unknown : Extract<Call, { name: N }>['output']>
+      options?: ExecutionOptions): Promise<string extends N ? unknown : Extract<Call, { name: N }>['output']>
   }
 type ModuleWorkflow<M> = M extends { readonly workflows: readonly (infer W extends AnyWorkflow)[] } ? W : never
 type RegisteredWorkflow<C> = C extends { readonly modules: readonly (infer M)[] } ? ModuleWorkflow<M> : never
@@ -286,9 +303,9 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     return inActorScope(actor, source, current => work(current), correlationId)
   }
 
-  function execute<Input, Output>(operation: Operation<Input, Output>, rawInput: unknown, execution?: { readonly actor?: unknown; readonly locale?: string }): Promise<Output>
-  function execute(operationName: string, rawInput: unknown, execution?: { readonly actor?: unknown; readonly locale?: string }): Promise<unknown>
-  function execute(operationOrName: Operation<any, any> | string, rawInput: unknown, execution: { readonly actor?: unknown; readonly locale?: string } = {}): Promise<any> {
+  function execute<Input, Output>(operation: Operation<Input, Output>, rawInput: unknown, execution?: ExecutionOptions): Promise<Output>
+  function execute(operationName: string, rawInput: unknown, execution?: ExecutionOptions): Promise<unknown>
+  function execute(operationOrName: Operation<any, any> | string, rawInput: unknown, execution: ExecutionOptions = {}): Promise<any> {
     const active = services.execution.current()
     const actorInput = execution.actor ?? active?.actor
     if (!actorInput) return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required to execute this operation.'))
@@ -306,40 +323,61 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         ...(first ? { validation: { path: first.path, reason: 'invalid', literalMessage: first.message } } : {}),
       }))
     }
-    return runAuthorized(execution, ctx => {
-      const decision = authorizeAccess(ctx.actor, operation.access, operationAccessContext(input, execution.locale ?? active?.locale))
-      if (!decision.allowed) throw new OperationError('RECORD_ACCESS_DENIED', decision.reason)
-      const owner = modules.operationOwner(operation.name)
+    const owner = services.modules.getOperation(operation.name) === operation ? modules.operationOwner(operation.name) : undefined
+    if ((operation.rateLimit || operation.idempotent || operation.management) && !owner)
+      return Promise.reject(new OperationError('INVALID_OPERATION', 'Register this business operation in a module.'))
+    const authorize = (actor: TrustedActor) => {
+      const decision = authorizeAccess(actor, operation.access, operationAccessContext(input, execution.locale ?? active?.locale))
+      if (!decision.allowed || actor.type === 'machine' && actor.kind === 'publishable')
+        throw new OperationError('RECORD_ACCESS_DENIED', decision.allowed ? 'Publishable credentials cannot execute operations.' : decision.reason)
+    }
+    const admit = operation.rateLimit ? async (actor: TrustedActor) => {
+      authorize(actor)
+      const budget = await rateLimiter(services.database, config.encryption?.namespace, 'operation:' + owner + ':' + operation.name)
+        .consume({ ...operation.rateLimit!, key: actor.type + ':' + actor.id })
+      if (!budget.allowed) throw new BudgetExceeded(budget.retryAfter)
+    } : undefined
+    return runAuthorized(execution, async base => {
+      authorize(base.actor)
+      const parent = services.execution.current()!
+      const scope = { ...parent, ...(base.locale && { locale: base.locale }) }
       const app = owner ? modules.view(owner) : application
-      return invokeOperation(operation, { input, app, ctx: owner ? Object.freeze({ ...ctx, app }) : ctx })
-    })
+      return services.execution.run(scope, async () => {
+        const live = () => services.execution.current() === scope && !!parent.isActive?.()
+        const ctx = Object.freeze({ ...makeContext(parent.transaction!, parent.context, base.actor, base.locale, live, owner, operation.name), app })
+        return executeBusinessOperation(operation, ctx, owner, input, execution.idempotencyKey, services.protection,
+          parent.receipts, operation.idempotent ? authentication.sessionId(base.actor) : undefined, () => invokeOperation(operation, { input, app, ctx }))
+      })
+    }, false, admit)
   }
 
-  function runAuthorized<T>(execution: DocumentOptions & { readonly locale?: string }, work: (ctx: AppContext) => Promise<T>, readOnly = false): Promise<T> {
+  function runAuthorized<T>(execution: DocumentOptions & { readonly locale?: string }, work: (ctx: AppContext) => Promise<T>, readOnly = false, admit?: (actor: TrustedActor) => Promise<void>): Promise<T> {
     const active = services.execution.current()
     const actorInput = execution.actor ?? active?.actor
     if (!actorInput || (active && !active.actor)) return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required.'))
     if (active && execution.actor !== undefined && execution.actor !== active.actor)
       return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'Nested operations cannot switch actors.'))
     if (active?.transaction && active.actor) {
+      if (admit) return Promise.reject(new OperationError('INVALID_OPERATION', 'Rate limited operations must start outside a transaction.'))
       const ctx = makeContext(active.transaction, active.context, active.actor, execution.locale ?? active.locale, active.isActive ?? (() => false))
       return active.transaction.participate(() => work(ctx))
     }
     const source = active?.context.source === 'studio' ? 'studio' : 'local-api'
     return track(() => inActorScope(actorInput, source, async (actor, context) => {
+      if (admit) await admit(actor)
       let contextActive = true
       try {
         const run = readOnly ? services.readDocuments : services.api.transaction
         return await run(async (transaction, database) => {
           const ctx = makeContext(transaction, context, actor, execution.locale, () => contextActive)
-          return services.execution.run({ actor, context, ...(execution.locale && { locale: execution.locale }), transaction, ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
+          return services.execution.run({ actor, context, ...(execution.locale && { locale: execution.locale }), transaction, ...(database.receipts && { receipts: database.receipts }), ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
             transaction.participate(() => work(ctx)))
         })
       } finally { contextActive = false }
     }))
   }
 
-  function makeContext(transaction: LocalTransactionAPI, operationContext: OperationContext, actor: TrustedActor, locale: string | undefined, isActive: () => boolean): AppContext {
+  function makeContext(transaction: LocalTransactionAPI, operationContext: OperationContext, actor: TrustedActor, locale: string | undefined, isActive: () => boolean, owner?: string, operation?: string): AppContext {
     const { participate, hasRecordAccess: _hasRecordAccess, ...transactionServices } = transaction
     const documents = Object.freeze(Object.fromEntries(Object.entries(transactionServices).map(([name, method]) => [
       name, (input: unknown) => {
@@ -347,7 +385,9 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         return participate(async () => {
           if (!input || typeof input !== 'object' || Array.isArray(input)) throw new OperationError('INVALID_OPERATION', 'A document service input must be an object.')
           const bound = { ...input, ...(locale ? { locale: (input as { locale?: string }).locale ?? locale } : {}), context: operationContext }
-          const project = authorizeApplicationDocument(name as keyof typeof transactionServices, bound, actor, services.schema.models)
+          if (owner && operation && (name === 'create' || name === 'update') && 'data' in bound && bound.data && typeof bound.data === 'object')
+            bindControlledWrite(bound, operation, Object.keys(bound.data), isActive, actor.type === 'user' && !actor.superAdmin)
+          const project = authorizeApplicationDocument(name as keyof typeof transactionServices, bound, actor, services.schema.models, owner ? operation : undefined)
           const result = await Reflect.apply(method, transaction, [bound])
           return project ? project(result) : result
         })
@@ -363,6 +403,18 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       ...(user ? { user } : {}), actor,
       ...(locale ? { locale } : {}),
       documents,
+      history: Object.freeze({
+        async append({ resource, action }: Parameters<AppContext['history']['append']>[0]) {
+          if (!owner || !operation || !isActive() || typeof action !== 'string' || !/^[a-z][a-z0-9_]{0,31}$/.test(action))
+            throw new OperationError('INVALID_OPERATION', 'Use a registered operation and a bounded action identifier.')
+          const { model, id } = resource
+          const record = await documents.findById({ model, id })
+          if (!record || !isActive()) throw new OperationError('RECORD_ACCESS_DENIED', 'History requires a visible resource.')
+          const label = ('business.' + owner + '.' + operation + '.' + action).replace(/[A-Z]/g, c => '_' + c.toLowerCase())
+          await transaction.recordActivity(businessActivity({ action: label, resource: { type: 'document', model, id }, context: operationContext,
+            ...(locale && { locale }), ...(record.version !== undefined && { versionAfter: record.version }) }))
+        },
+      }),
     })
     return ctx
   }
@@ -497,6 +549,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     }))
   }
   const publicApp: App = Object.freeze<App>({
+    rateLimit: rateLimiter(services.database, config.encryption?.namespace, 'application'),
     cache: services.cache,
     modules: modules.resolver,
     api: Object.freeze<AppAPI>({
