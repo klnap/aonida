@@ -128,9 +128,11 @@ test('owner-staged conversion survives interruption and rotation leaves editoria
   try { expect(await app.api.findById({ model, id: ids[1] })).toMatchObject({ notes: secret + '1' }) } finally { await app.close() }
   const disclose = { path: 'notes', direction: 'disclose' }
   const reverse = transitionMarker(model, disclose)
-  await sql.unsafe('alter table contract add notes text, add ' + reverse + ' boolean not null default true')
+  await sql.unsafe('alter table contract add notes numeric, add ' + reverse + ' boolean not null default true')
   await sql.unsafe('alter table contract_revisions add ' + reverse + ' boolean not null default true')
   const restore = { ...options, encryption, convert: disclose }
+  await expect(maintainEncryption(restore)).rejects.toThrow(/logical column/)
+  await sql`alter table contract alter column notes type text`
   await maintainEncryption({ ...restore, apply: false })
   expect(await sql`select notes from contract where notes is not null`).toHaveLength(0)
   await maintainEncryption(restore)
@@ -228,4 +230,37 @@ test('singleton payload retains numeric strings, dates and array order', () => w
     expect(await app.api.findById({ model, id: result.id })).toMatchObject(data)
     expect(JSON.stringify(await sql`select * from policy`)).not.toContain(secret)
   } finally { await app.close() }
+}), 60000)
+
+test('inline draft bases, copies and indexed equality survive key retirement', () => withDatabase(async (url, sql) => {
+  const model = 'brief'
+  const models = [Model.collection({ name: model, localization: 'none', encrypted: true,
+    lifecycle: { drafts: true, revisions: false }, fields: { title: text({ index: true }), notes: text() } })]
+  const setup = { models, encryption: { key } }
+  const app = await fixture(url, setup)
+  let original, copy
+  try {
+    const data = { title: secret, notes: '' }
+    original = await app.api.create({ model, data })
+    const ref = { model, id: original.id }
+    await app.api.publish({ ...ref, expectedVersion: 1 })
+    await app.api.update({ ...ref, data: { title: secret + '2' }, expectedVersion: 2 })
+    copy = await app.api.create({ model, data, duplicate: true })
+    const revisions = await sql`select snapshot, base_snapshot from brief_revisions`
+    expect(revisions).toHaveLength(2)
+    expect(revisions.some(row => row.base_snapshot?.title)).toBe(true)
+    expect(JSON.stringify(revisions)).not.toContain(secret)
+  } finally { await app.close() }
+  const encryption = { indexKey: key, activeKey: 'next', keys: { default: key, next: randomBytes(32).toString('base64') } }
+  const schema = compileAppSchema({ models, encryption })
+  await maintainEncryption({ model, schema, url, encryption, rotate: true, apply: true })
+  const current = { ...encryption, keys: { next: encryption.keys.next } }
+  expect((await maintainEncryption({ model, schema, url, encryption: current })).previous).toBe(0)
+  const next = await createAppServices({ models, encryption: current, database: postgres({ url }) })
+  try {
+    const matches = () => next.api.find({ model, where: { title: { in: [secret] } } })
+    expect((await matches()).results).toMatchObject([{ id: copy.id, notes: '' }])
+    await next.api.discardDraft({ model, id: original.id, expectedVersion: 3 })
+    expect((await matches()).results).toHaveLength(2)
+  } finally { await next.close() }
 }), 60000)

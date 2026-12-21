@@ -3958,7 +3958,7 @@ function projectSchema(schema: CompiledSchema, project: Awaited<ReturnType<AppSe
 
 function projectModel(model: CompiledModel, models: readonly CompiledModel[], project?: Awaited<ReturnType<AppServices['project']['get']>>): DashboardModel {
   const titleField = model.fields.find(field => !field.encrypted && !field.sensitive && field.name === model.search?.titleField) ?? model.fields.find(field => !field.encrypted && !field.sensitive && ['title', 'name', 'label'].includes(field.name) && field.type !== 'group' && field.type !== 'array' && field.type !== 'blocks' && field.dataType === 'string')
-    ?? model.fields.find(field => field.type !== 'group' && field.type !== 'array' && field.type !== 'blocks' && field.dataType === 'string')
+    ?? model.fields.find(field => !field.sensitive && !field.encrypted && field.type !== 'group' && field.type !== 'array' && field.type !== 'blocks' && field.dataType === 'string')
   const inverseRelations = models.flatMap(source => source.fields.flatMap(field =>
     field.relationTo === model.id && field.inverse ? [{ name: field.inverse, model: source.id, field: field.name }] : []))
   return {

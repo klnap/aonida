@@ -30,8 +30,8 @@ export function sealField(model: PostgresModelSchema, column: PhysicalColumn, do
 }
 
 export function openField(model: PostgresModelSchema, column: PhysicalColumn, document: string, locale: string | undefined, raw: unknown) {
-  const bytes = Buffer.isBuffer(raw) ? raw : typeof raw === 'string' && raw.length <= 33554656 &&
-    /^\\x(?:[\da-f]{2})+$/.test(raw) ? Buffer.from(raw.slice(2), 'hex') : malformed()
+  const bytes = Buffer.isBuffer(raw) ? raw : typeof raw === 'string' && raw.length <= 33554656 && raw.length % 2 === 0 &&
+    /^\\x[\da-f]+$/.test(raw) ? Buffer.from(raw.slice(2), 'hex') : malformed()
   const size = column.indexed || model.model.publishing ? 32 : 0
   const tag = bytes.subarray(0, size)
   const aad = context(model, column, document, locale)

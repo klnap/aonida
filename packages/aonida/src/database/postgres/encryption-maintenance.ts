@@ -2,7 +2,7 @@ import { Client, escapeIdentifier as q } from 'pg'
 import { createHash } from 'node:crypto'
 import { protection, type EncryptionConfig } from '../../encryption.js'
 import { OperationError } from '../../errors.js'
-import type { CompiledSchema } from '../../models/schema.js'
+import type { CompiledField, CompiledSchema } from '../../models/schema.js'
 import type { JsonValue } from '../../models/types.js'
 import { compilePostgresSchema, physicalIdentifier, type PostgresModelSchema } from './schema.js'
 import { exactToken, openField, sealField, transformSnapshot } from './protected-value.js'
@@ -16,6 +16,23 @@ export function transitionMarker(model: string, change: Conversion) {
 }
 
 function reject(message: string): never { throw new OperationError('DATABASE_MIGRATION_ERROR', message) }
+
+function logicalType(fields: readonly CompiledField[], path: readonly string[]): string {
+  const field = fields.find(f => f.name === path[0])
+  if (!field) return reject('Unknown conversion path.')
+  if (path.length > 1) return logicalType(field.fields ?? [], path.slice(1))
+  switch (field.dataType) {
+    case 'string': return 'text'
+    case 'number': return 'double precision'
+    case 'boolean': return 'boolean'
+    case 'date': return 'date'
+    case 'datetime': return 'timestamp with time zone'
+    case 'bigInteger': return `numeric(${field.precision ?? 1000},0)`
+    case 'decimal': return `numeric(${field.precision ?? 38},${field.scale ?? 18})`
+    case 'json': case 'array': case 'blocks': case 'richText': return 'jsonb'
+    default: return reject('Unsupported conversion type.')
+  }
+}
 
 // Only trusted owner migrations can stage or retire columns. The maintenance
 // process has no DDL privileges and never changes migration history.
@@ -57,7 +74,7 @@ export async function maintainEncryption(options: Options) {
     for (const name of names) {
       const table = tables.find(t => t.name === name)
       const columns = table?.columns.filter(c => c.encrypted) ?? []
-      const catalog = await db.query('SELECT attname, attnotnull, atttypid::regtype::text AS type FROM pg_attribute WHERE attrelid=to_regclass($1) AND attnum>0 AND NOT attisdropped', ['public.' + name])
+      const catalog = await db.query('SELECT attname, attnotnull, atttypid::regtype::text AS type, format_type(atttypid, atttypmod) AS shape FROM pg_attribute WHERE attrelid=to_regclass($1) AND attnum>0 AND NOT attisdropped', ['public.' + name])
       const types = new Map(catalog.rows.map(c => [String(c.attname), String(c.type)]))
       if (marker && (types.get(marker) !== 'boolean' || !catalog.rows.find(c => c.attname === marker)?.attnotnull)) return reject('Stage the NOT NULL boolean transition marker in the owning migration first.')
       const plain = change && physicalIdentifier(change.path.split('.').map(physicalIdentifier).join('_'))
@@ -67,7 +84,7 @@ export async function maintainEncryption(options: Options) {
       const select = fields.map(q)
       if (table && plain) {
         const type = types.get(plain)
-        if (!type || !['text','numeric','double precision','date','boolean','timestamp with time zone','jsonb','integer'].includes(type))
+        if (!type || catalog.rows.find(c => c.attname === plain)?.shape !== logicalType(entry.model.fields, change!.path.split('.')))
           return reject('Check the staged logical column and its PostgreSQL type.')
         if (type === 'timestamp with time zone') {
           // A JS Date would silently truncate PostgreSQL microseconds.
@@ -117,7 +134,11 @@ export async function maintainEncryption(options: Options) {
               const opened = openField(model, column, id, locale, raw)
               visit(opened.id)
               if (lookup && !exactToken(model, lookup, opened.value).equals(row[lookup.name])) return reject('Exact index verification failed.')
-              if (change && plain) assignments.set(plain, types.get(plain) === 'jsonb' ? JSON.stringify(opened.value) : opened.value)
+              if (change && plain) {
+                if (types.get(plain) === 'timestamp with time zone' && /\.\d{6}\d*[1-9]/.test(String(opened.value)))
+                  return reject('Review timestamps exceeding PostgreSQL microsecond precision before disclosure.')
+                assignments.set(plain, types.get(plain) === 'jsonb' ? JSON.stringify(opened.value) : opened.value)
+              }
               if (options.rotate && opened.id !== keys.active) {
                 const sealed = sealField(model, column, id, locale, opened.value)
                 openField(model, column, id, locale, sealed)
