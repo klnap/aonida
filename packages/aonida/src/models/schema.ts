@@ -173,7 +173,6 @@ export interface CompiledSchema {
 /** Compile JSON-backed IAM profile fields with the same registered Field Engine definitions used by content models. */
 export function compileAccessUserFields(fields: readonly Field[], fieldTypes: FieldRegistry, blocks: BlockRegistry): readonly CompiledField[] {
   if (!Array.isArray(fields)) fail('INVALID_CONFIG', 'accessManagement.userFields must be an array.')
-  if (fields.some(field => field.encrypted)) fail('INVALID_CONFIG', 'User profiles do not support field encryption.')
   const modelId = 'access-user-profile'
   const names = new Set<string>()
   for (const field of fields) {
@@ -189,6 +188,7 @@ export function compileAccessUserFields(fields: readonly Field[], fieldTypes: Fi
 }
 
 function assertProfileFieldStorage(field: Field, blocks: BlockRegistry, active: Set<string>): void {
+  if (field.encrypted) fail('INVALID_CONFIG', 'User profiles do not support field encryption.')
   if (field.type === 'relationship' || field.type === 'assetUsage' || field.type === 'identifier') {
     fail('INVALID_FIELD', `User profile field "${field.name}" uses ${field.type}, which requires native relational or document persistence.`)
   }
@@ -893,7 +893,7 @@ function validateFieldDefaults(fields: readonly CompiledField[], modelId: string
   for (const field of fields) if (field.source && byName.get(field.source)?.sensitive) fail('INVALID_FIELD', 'Sensitive fields cannot supply slugs.')
   for (const field of fields) if (field.defaultFrom) {
     const source = byName.get(field.defaultFrom)
-    if (!source || source.sensitive || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
+    if (!source || source.sensitive || source.encrypted || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
     const visited = new Set([field.name])
     let current: CompiledField | undefined = source
     while (current?.defaultFrom) {
@@ -904,7 +904,7 @@ function validateFieldDefaults(fields: readonly CompiledField[], modelId: string
   }
   for (const field of fields) if (field.optionsFrom) {
     const source = byName.get(field.optionsFrom.field)
-    if (!source || source.sensitive || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType)) fail('INVALID_FIELD', `optionsFrom at "${modelId}.${field.path}" must name a same-scope scalar sibling.`)
+    if (!source || source.sensitive || source.encrypted || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType)) fail('INVALID_FIELD', `optionsFrom at "${modelId}.${field.path}" must name a same-scope scalar sibling.`)
   }
   for (const field of fields) {
     if (field.fields) validateFieldDefaults(field.fields, modelId)
@@ -920,7 +920,7 @@ function validateFieldConditions(fields: readonly CompiledField[], rootFields: r
     for (const key of field.dependsOn ?? (field.optionsFrom ? [field.optionsFrom.field] : [])) {
       const root = key.startsWith('$root.')
       const source = resolveConditionDefinition(root ? rootFields : fields, (root ? key.slice(6) : key).split('.'))
-      if (!source || source.sensitive || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType))
+      if (!source || source.sensitive || source.encrypted || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType))
         fail('INVALID_FIELD', 'Invalid choice dependency at ' + modelId + '.' + field.path)
       dependencies.add(source)
     }

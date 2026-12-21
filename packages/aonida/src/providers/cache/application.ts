@@ -84,9 +84,12 @@ export function applicationCaching(runtime?: Runtime) {
   type Flight = { result: Promise<Result | undefined>; stop(): void }
   const flights = new Map<string, Flight>()
   let closed = false
+  const physicalLimit = runtime?.physicalLimit ?? runtime?.bytes ?? 0
   function encode(key: string, value: unknown) {
     const raw = JSON.stringify(value)
-    return runtime!.encrypted ? runtime!.codec.encode(raw, value => runtime!.sign(key, value)) : runtime!.sign(key, raw) + raw
+    if (Buffer.byteLength(raw) + 43 > runtime!.bytes) return
+    try { return runtime!.encrypted ? runtime!.codec.encode(raw, value => runtime!.sign(key, value)) : runtime!.sign(key, raw) + raw }
+    catch { metrics.ttlAborted++; return }
   }
   function decode<T>(key: string, raw?: Stored): T | undefined {
     if (raw === undefined) return
@@ -108,7 +111,7 @@ export function applicationCaching(runtime?: Runtime) {
     async function change(ids?: string[]) {
       if (!allowed()) { metrics.ttlBypasses++; return false }
       for (let i = 0; i < 8; i++) {
-        const previous = await runtime!.access(store => store.get(journalKey, (runtime!.physicalLimit ?? runtime!.bytes)))
+        const previous = await runtime!.access(store => store.get(journalKey, physicalLimit))
         if (!previous) break
         let journal = decode<Journal>(journalKey, previous.value)
         if (!journal && runtime!.encrypted && previous.value !== undefined) break
@@ -117,13 +120,13 @@ export function applicationCaching(runtime?: Runtime) {
         else {
           journal.sequence++
           for (const id of ids) journal.changes[id] = journal.sequence
-          if (Object.keys(journal.changes).length > 128 || Buffer.byteLength(encode(journalKey, journal)) > (runtime!.physicalLimit ?? runtime!.bytes)) {
+          if (Object.keys(journal.changes).length > 128 || Buffer.byteLength(JSON.stringify(journal)) + 43 > runtime!.bytes) {
             journal = fresh()
             metrics.ttlRotations++
           }
         }
         const raw = encode(journalKey, journal)
-        if (raw.length > (runtime!.physicalLimit ?? runtime!.bytes)) break
+        if (!raw || raw.length > physicalLimit) break
         const write = await runtime!.access(store => store.replace?.(journalKey, previous.value, raw, day) ?? Promise.resolve(false))
         if (!write) break
         if (write.value) { metrics.ttlInvalidations++; return true }
@@ -137,18 +140,18 @@ export function applicationCaching(runtime?: Runtime) {
       // Read the expected payload before its fence. A successful newer fill
       // changes the expected bytes and makes a late CAS fail.
       const pair = await runtime!.access(async store => store.pair
-        ? store.pair(key, journalKey, (runtime!.physicalLimit ?? runtime!.bytes))
-        : [await store.get(key, (runtime!.physicalLimit ?? runtime!.bytes)), await store.get(journalKey, (runtime!.physicalLimit ?? runtime!.bytes))] as const)
+        ? store.pair(key, journalKey, physicalLimit)
+        : [await store.get(key, physicalLimit), await store.get(journalKey, physicalLimit)] as const)
       if (!pair) return
       const [previous, metadata] = pair.value
       let journal = decode<Journal>(journalKey, metadata)
       if (!journal && initialize && (!runtime!.encrypted || metadata === undefined)) {
         const initial = fresh()
         const raw = encode(journalKey, initial)
-        if (raw.length > (runtime!.physicalLimit ?? runtime!.bytes)) return
+        if (!raw || raw.length > physicalLimit) return
         const created = await runtime!.access(store => store.replace?.(journalKey, metadata, raw, day) ?? Promise.resolve(false))
         if (!created) return
-        journal = created.value ? initial : decode<Journal>(journalKey, (await runtime!.access(s => s.get(journalKey, (runtime!.physicalLimit ?? runtime!.bytes))))?.value)
+        journal = created.value ? initial : decode<Journal>(journalKey, (await runtime!.access(s => s.get(journalKey, physicalLimit)))?.value)
       }
       if (!journal) return
       const entry = decode<Entry>(key, previous)
@@ -175,7 +178,7 @@ export function applicationCaching(runtime?: Runtime) {
       try {
         const result = serialize(value, runtime!.bytes)
         if (result !== undefined) return result
-        if (typeof value === 'string' && Buffer.byteLength(value) > (runtime!.physicalLimit ?? runtime!.bytes)) metrics.ttlOversized++
+        if (typeof value === 'string' && Buffer.byteLength(value) > runtime!.bytes) metrics.ttlOversized++
       } catch { /* Unsupported data cannot fail a business calculation. */ }
       metrics.ttlRejected++
     }
@@ -185,7 +188,9 @@ export function applicationCaching(runtime?: Runtime) {
         JSON.stringify(state.hit.tags) === JSON.stringify(deps)) return true
       const body = JSON.stringify({ data, ttl, generation: version, tags: deps, expires: Date.now() + ttl, nonce: randomUUID() })
       if (Buffer.byteLength(body) + 43 > runtime!.bytes) { metrics.ttlOversized++; return false }
-      const raw = runtime!.codec.encode(body, value => runtime!.sign(state.key, value))
+      let raw: Stored
+      try { raw = runtime!.codec.encode(body, value => runtime!.sign(state.key, value)) }
+      catch { metrics.ttlAborted++; return false }
       const result = await runtime!.access(s => s.replace?.(state.key, state.previous, raw, ttl) ?? Promise.resolve(false))
       if (result?.value) metrics.ttlFills++
       else metrics.ttlAborted++
@@ -246,8 +251,8 @@ export function applicationCaching(runtime?: Runtime) {
           // It never locks the key or blocks a calculation on another replica.
           if (!state.hit) {
             const witness = encode(state.key, { nonce: randomUUID() })
-            const marked = await runtime!.access(s => s.replace?.(state.key, state.previous, witness, 30_000) ?? Promise.resolve(false))
-            if (!marked?.value) {
+            const marked = witness && await runtime!.access(s => s.replace?.(state.key, state.previous, witness, 30_000) ?? Promise.resolve(false))
+            if (!marked || !marked.value) {
               metrics.ttlAborted++
               const value = await load()
               pending.resolve({ value })

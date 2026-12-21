@@ -1,3 +1,4 @@
+export type { EncryptionConfig } from './encryption.js'
 export type { ValidationContext } from './models/validation.js'
 export * from './framework.js'
 export type { ApplicationCache, CacheWriteOptions, RememberOptions } from './providers/cache/application.js'

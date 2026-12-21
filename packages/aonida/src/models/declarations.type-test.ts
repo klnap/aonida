@@ -409,3 +409,23 @@ const editorialTitle = text({
   }),
 })
 void [requiredSku, editorialTitle]
+
+import { email, telephone } from 'aonida/fields'
+const customer = Model.collection({
+  name: 'customer',
+  encrypted: true,
+  fields: {
+    firstName: text(),
+    lastName: text(),
+    email: email({ required: true, unique: true }),
+    phone: telephone(),
+    internalNotes: text({ sensitive: true }),
+    publicName: text({ encrypted: false }),
+  },
+})
+Config({ models: [customer], encryption: { key: process.env.AONIDA_ENCRYPTION_KEY! } })
+Config({ models: [customer], encryption: {
+  activeKey: 'next',
+  keys: { default: process.env.OLD_KEY!, next: process.env.NEW_KEY! },
+  indexKey: process.env.OLD_KEY!,
+} })

@@ -328,7 +328,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       return safeOperation('update document', () => atomic(async transaction => {
         assertTypeId(input.id, 'doc')
         const model = getModel(models, input.model)
-        const row = await updateDocument(domains, transaction, models, model, model.document, 'document', input.id, undefined, input.data)
+        const row = await updateDocument(domains, transaction, models, model, model.document, 'document', input.id, undefined, input.data, undefined, input.current)
         return storedDocument(transaction, input.model, model, model.document, row)
       }))
     },
@@ -361,7 +361,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const table = getLocalizedTable(model)
         const registry = domains.localization(transaction)
         await assertLocaleAllowed(registry, model.model, input.locale)
-        const row = await updateDocument(domains, transaction, models, model, table, 'localized', input.id, input.locale, input.data)
+        const row = await updateDocument(domains, transaction, models, model, table, 'localized', input.id, input.locale, input.data, undefined, input.current)
         return storedLocalized(transaction, input.model, model, table, row)
       }))
     },
@@ -828,24 +828,27 @@ async function insertDocument(domains: DocumentDomains, executor: Executor, mode
   return row
 }
 
-async function updateDocument(domains: DocumentDomains, executor: Executor, models: ModelMap, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, locale: string | undefined, data: DocumentData, publishedAt?: string): Promise<Record<string, unknown>> {
+async function updateDocument(domains: DocumentDomains, executor: Executor, models: ModelMap, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, locale: string | undefined, data: DocumentData, publishedAt?: string, currentRecord?: StoredDocument | StoredLocalizedDocument): Promise<Record<string, unknown>> {
   if (scope === 'document') await assertIdentifiersAvailable(executor, getModel(models, model.model.id), id, data)
   const flattened = flattenDocumentData(model.model.fields, data, scope)
   let columns = table.columns.filter(column => column.fieldPath && flattened.values.has(pathKey(column.fieldPath)))
   let document = id
   if (columns.some(c => c.encrypted)) {
-    const row = firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier(table.name)} WHERE id = ${id} FOR UPDATE`))
-    if (!row || locale && row.locale !== locale) throw new OperationError('DATABASE_OPERATION_ERROR', 'Missing protected record.')
-    document = String(row.parent_id ?? id)
+    // A normal PATCH already read the locked logical record. Publication
+    // compares against the stored publication instead of the incoming draft.
+    const row = currentRecord ? undefined : firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier(table.name)} WHERE id = ${id} FOR UPDATE`))
+    if (row === null || row && locale && row.locale !== locale) throw new OperationError('DATABASE_OPERATION_ERROR', 'Missing protected record.')
+    document = currentRecord && 'parentId' in currentRecord ? currentRecord.parentId : String(row?.parent_id ?? id)
     const unchanged = new Set<string>()
     for (const column of columns) if (column.encrypted) {
-      const raw = row[column.name]
+      const raw = row?.[column.name]
       const path = pathKey(column.fieldPath!)
-      const current = raw == null ? null : openField(model, column, document, locale, raw).value
+      const current = currentRecord ? column.fieldPath!.reduce<unknown>((value, part) => isRecord(value) ? value[part] : undefined, currentRecord.data)
+        : raw == null ? null : openField(model, column, document, locale, raw).value
       if (equalContent(current, flattened.values.get(path))) unchanged.add(path)
     }
     columns = columns.filter(c => !unchanged.has(pathKey(c.fieldPath!)))
-    if (!publishedAt && !columns.length && !flattened.relations.size) return row
+    if (row && !publishedAt && !columns.length && !flattened.relations.size) return row
   }
   const relationChanges = [...flattened.relations.keys()]
   if (!publishedAt && columns.length === 0 && relationChanges.length === 0) {

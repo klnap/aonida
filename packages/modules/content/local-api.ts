@@ -837,8 +837,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       } else await save(locale, current)
     }
     if (!model.publishing) {
-      if (Object.keys(split.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: split.document })
-      if (locale && Object.keys(split.locale).length) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument!.id, locale, data: split.locale })
+      if (Object.keys(split.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: split.document, ...(model.encryptedPaths && { current: current.document }) })
+      if (locale && Object.keys(split.locale).length) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument!.id, locale, data: split.locale, ...(model.encryptedPaths && { current: current.localeDocument! }) })
     }
     const updated: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })

@@ -87,7 +87,7 @@ export function socialLink({ hosts = networks, ...options }: Common & { hosts?: 
   })(options)
 }
 
-export function signature(options: Omit<Common, 'trackChanges' | 'encrypted' | 'sensitive'> = {}) {
+export function signature(options: Omit<Common, 'trackChanges' | 'sensitive'> = {}) {
   const axis = z.number().min(0).max(1)
   return json({ ...options, trackChanges: false, sensitive: true, validate: z.strictObject({
     strokes: z.array(z.array(z.tuple([axis, axis])).min(2).max(512)).min(1).max(64),

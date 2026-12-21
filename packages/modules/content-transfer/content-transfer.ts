@@ -496,10 +496,14 @@ async function selectTransferDocuments(api: LocalAPI, model: string, input: { lo
   return documents
 }
 
-export function createImportExportBackgroundAPI(transfer: ImportExportAPI, options: TransferJobOptions): {
+export function createImportExportBackgroundAPI(transfer: ImportExportAPI, options: TransferJobOptions, protectedModels: ReadonlySet<string>): {
   readonly api: ImportExportBackgroundAPI
   readonly jobs: readonly (JobDefinition<TransferImportJobInput, JsonValue> | JobDefinition<TransferExportJobInput, JsonValue>)[]
 } {
+  function requireArtifactSupport(model: string) {
+    if (protectedModels.has(model)) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY',
+      'Protected models require synchronous transfer. Background artifacts are not encrypted.')
+  }
   const maxBytes = defaults.maxBytes
   const maxOutputBytes = 32 * 1024 * 1024
   const retentionMs = 7 * 24 * 60 * 60 * 1000
@@ -581,11 +585,12 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     name: 'content-transfer.import', input: importInput as z.ZodType<TransferImportJobInput>,
     maxAttempts: 1, manualRetry: false, timeoutMs: 60 * 60 * 1000,
     async authorize({ input, actor }) {
-      if (actor.id !== input.ownerId) return false
+      if (actor.id !== input.ownerId || protectedModels.has(input.model)) return false
       try { await options.authorize(actor.id, input.model, input.config.locale, 'draft', 'import'); return true }
       catch { return false }
     },
     async run({ input, ctx: { actor, signal, reportProgress } }) {
+      requireArtifactSupport(input.model)
       if (actor.id !== input.ownerId) throw new OperationError('TRANSFER_ACCESS_DENIED', 'This transfer belongs to another initiating user.')
       const artifact = await options.artifacts.get({ jobId: input.jobId, ownerId: input.ownerId, purpose: 'input' })
       if (!artifact || artifact.id !== input.artifactId || artifact.expiresAt <= new Date().toISOString()) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact has expired or is unavailable.')
@@ -629,15 +634,17 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
     name: 'content-transfer.export', input: exportInput as z.ZodType<TransferExportJobInput>,
     maxAttempts: 1, manualRetry: false, timeoutMs: 60 * 60 * 1000,
     async authorize({ input, actor }) {
-      if (actor.id !== input.ownerId) return false
+      if (actor.id !== input.ownerId || protectedModels.has(input.model)) return false
       try { await options.authorize(actor.id, input.model, input.request.locale, input.request.stage ?? 'draft', 'export', transferQueryFields(input.request)); return true }
       catch { return false }
     },
     async run({ input, ctx: { actor, signal, reportProgress, executionId } }) {
+      requireArtifactSupport(input.model)
       if (actor.id !== input.ownerId) throw new OperationError('TRANSFER_ACCESS_DENIED', 'This transfer belongs to another initiating user.')
       signal.throwIfAborted()
       const authorization = await options.authorize(input.ownerId, input.model, input.request.locale, input.request.stage ?? 'draft', 'export', transferQueryFields(input.request))
       await reportProgress({ percent: 5, phase: 'authorizing' })
+      requireArtifactSupport(input.request.model)
       const exported = await transfer.exportFile({ ...input.request, authorization })
       signal.throwIfAborted()
       const storage = options.storage
@@ -664,6 +671,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
   })
   const api: ImportExportBackgroundAPI = {
     async enqueueImport(input) {
+      requireArtifactSupport(input.model)
       await input.authorization.assertModel({ model: input.model, ...(input.locale ? { locale: input.locale } : {}), operation: 'write' })
       if (input.bytes.byteLength > maxBytes) throw new RangeError(`Transfer input exceeds the ${maxBytes}-byte limit.`)
       const inputSha256 = createHash('sha256').update(input.bytes).digest('hex')
@@ -735,7 +743,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       const storedJob = await options.databaseJobs.get(jobId)
       if (!storedJob || storedJob.status !== 'succeeded' || storedJob.actorType !== 'user' || storedJob.actorId !== ownerId || storedJob.name !== 'content-transfer.export') return null
       const parsed = inputSchema.parse(storedJob.input)
-      if (parsed.operation !== 'export') return null
+      if (parsed.operation !== 'export' || protectedModels.has(parsed.request.model)) return null
       const artifact = await options.artifacts.get({ jobId, ownerId, purpose: 'output' })
       if (!artifact || artifact.expiresAt <= new Date().toISOString()) return null
       const storage = storageFor(artifact.storageId)
@@ -753,6 +761,7 @@ export function createImportExportBackgroundAPI(transfer: ImportExportAPI, optio
       return { body: streamBytes(oldBytes), count: current.count, size: oldBytes.byteLength, filename: artifact.filename, contentType: artifact.contentType }
     },
     async enqueueExport(input) {
+      requireArtifactSupport(input.request.model)
       await input.authorization.assertModel({ model: input.request.model, ...(input.request.locale ? { locale: input.request.locale } : {}), operation: 'read' })
       const jobId = crypto.randomUUID()
       return options.jobs().enqueue('content-transfer.export', {

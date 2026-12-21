@@ -126,3 +126,42 @@ test('owner-staged conversion survives interruption and rotation leaves editoria
   const app = await createAppServices({ ...define(true), encryption: { ...encryption, keys: { next: encryption.keys.next } }, database: postgres({ url }) })
   try { expect(await app.api.findById({ model, id: ids[1] })).toMatchObject({ notes: secret + '1' }) } finally { await app.close() }
 }), 60000)
+
+test('module relocation, rollback, access and non-public history stay independent of key selection', () => withDatabase(async (url, sql) => {
+  const definition = Model.collection({ name: 'agreement', localization: 'none',
+    lifecycle: { drafts: false, revisions: true },
+    fields: { title: text({ encrypted: true }), secret: text({ encrypted: true, sensitive: true }),
+      account: text(), contact: email({ encrypted: true }) },
+    indexes: [{ fields: ['account','contact'], unique: true }],
+    access: { read: { account: { eq: 'allowed' } }, revision: { account: { eq: 'allowed' } } } })
+  const setup = { models: [definition], encryption: { key } }
+  const first = await fixture(url, setup)
+  const model = 'agreement'
+  const data = { title: secret, secret: 'private-marker', account: 'allowed', contact: 'me@example.org' }
+  let record
+  try {
+    await expect(first.api.transaction(async api => {
+      await api.create({ model, data })
+      throw Error('abort')
+    })).rejects.toThrow()
+    expect(await sql`select * from agreement`).toHaveLength(0)
+    expect(await sql`select * from agreement_revisions`).toHaveLength(0)
+    record = await first.api.create({ model, data })
+    await expect(first.api.create({ model, data })).rejects.toMatchObject({ code: 'UNIQUE_CONFLICT' })
+    await first.api.create({ model, data: { ...data, account: 'denied' } })
+  } finally { await first.close() }
+  const next = await createAppServices({ models: [], modules: [{ name: 'contracts', models: [definition] }],
+    encryption: { key }, database: postgres({ url }) })
+  try {
+    const ref = { model, id: record.id }
+    expect((await next.api.find({ model, where: { contact: { eq: data.contact } } })).results).toMatchObject([{ id: record.id }])
+    const revision = (await next.api.findRevisions(ref)).results[0]
+    const detail = await next.api.findRevision({ ...ref, revisionId: revision.id })
+    expect(detail.snapshot.title).toBe(secret)
+    expect(detail.snapshot).not.toHaveProperty('secret')
+    await expect(next.api.find({ model, where: { secret: { eq: 'private-marker' } } })).rejects.toThrow()
+    const changed = await next.api.update({ ...ref, data: { title: 'replacement' }, expectedVersion: record.version })
+    const restored = await next.api.restoreRevision({ ...ref, revisionId: revision.id, expectedVersion: changed.version })
+    expect(restored.title).toBe(secret)
+  } finally { await next.close() }
+}), 60000)

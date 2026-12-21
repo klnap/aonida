@@ -151,10 +151,10 @@ export interface DocumentDatabaseOperations {
   getDocument(input: DocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocument | null>
   /** Lock the logical record for policy-checked mutations in the active transaction. */
   lockDocument?(input: DocumentReference): Promise<void>
-  updateDocument(input: DocumentReference & { readonly data: DocumentData }): Promise<StoredDocument>
+  updateDocument(input: DocumentReference & { readonly data: DocumentData; readonly current?: StoredDocument }): Promise<StoredDocument>
   createLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly id: string; readonly locale: string; readonly data: DocumentData }): Promise<StoredLocalizedDocument>
   getLocalizedDocument(input: LocalizedDocumentReference): Promise<StoredLocalizedDocument | null>
-  updateLocalizedDocument(input: LocalizedDocumentReference & { readonly data: DocumentData }): Promise<StoredLocalizedDocument>
+  updateLocalizedDocument(input: LocalizedDocumentReference & { readonly data: DocumentData; readonly current?: StoredLocalizedDocument }): Promise<StoredLocalizedDocument>
   getDocumentWithLocale(input: LocalizedDocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
   getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
   findDocuments(input: {
