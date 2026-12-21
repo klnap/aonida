@@ -87,3 +87,42 @@ test('locale and document identity bind protected values, including revisions', 
     await expect(api.findById({ ...record, locale: 'en', stage: 'published' })).rejects.toThrow()
   } finally { await app.close() }
 }), 60000)
+
+import { maintainEncryption, transitionMarker } from '../src/database/postgres/encryption-maintenance.js'
+
+test('owner-staged conversion survives interruption and rotation leaves editorial versions intact', () => withDatabase(async (url, sql) => {
+  const define = encrypted => ({ models: [Model.collection({ name: 'contract', localization: 'none',
+    lifecycle: { drafts: true, revisions: true }, fields: { notes: text({ encrypted }) } })], encryption: { key } })
+  const original = await fixture(url, define(false))
+  const model = 'contract'
+  const ids = []
+  try {
+    for (let i = 0; i < 3; i++) {
+      const row = await original.api.create({ model, data: { notes: secret + i } })
+      await original.api.publish({ model, id: row.id, expectedVersion: row.version })
+      ids.push(row.id)
+    }
+  } finally { await original.close() }
+  const convert = { path: 'notes', direction: 'protect' }
+  const marker = transitionMarker(model, convert)
+  await sql.unsafe('alter table contract add notes_sealed bytea, add ' + marker + ' boolean not null default true')
+  await sql.unsafe('alter table contract_revisions add ' + marker + ' boolean not null default true')
+  const schema = compileAppSchema(define(true))
+  const options = { url, model, schema, encryption: { key }, convert, batch: 1, apply: true }
+  await expect(maintainEncryption({ ...options, progress() { throw Error('Stop') } })).rejects.toThrow()
+  expect((await sql`select * from contract where notes_sealed is not null`)).toHaveLength(1)
+  await maintainEncryption(options)
+  expect(JSON.stringify(await sql`select changes from operation_logs where resource_model='contract'`)).not.toContain(secret)
+  expect((await maintainEncryption(options)).changed).toBe(0)
+  await sql.unsafe('alter table contract drop notes, drop ' + marker)
+  await sql.unsafe('alter table contract_revisions drop ' + marker)
+  const encryption = { indexKey: key, activeKey: 'next', keys: { default: key, next: randomBytes(32).toString('base64') } }
+  const rotation = { url, schema, model, encryption, rotate: true }
+  const before = await sql`select id,version,updated_at from contract order by id`
+  expect((await maintainEncryption(rotation)).previous).toBeGreaterThan(3)
+  await maintainEncryption({ ...rotation, apply: true })
+  expect((await maintainEncryption(rotation)).previous).toBe(0)
+  expect(await sql`select id,version,updated_at from contract order by id`).toEqual(before)
+  const app = await createAppServices({ ...define(true), encryption: { ...encryption, keys: { next: encryption.keys.next } }, database: postgres({ url }) })
+  try { expect(await app.api.findById({ model, id: ids[1] })).toMatchObject({ notes: secret + '1' }) } finally { await app.close() }
+}), 60000)

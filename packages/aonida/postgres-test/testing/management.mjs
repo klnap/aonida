@@ -35,6 +35,7 @@ export async function scenario(
   providers,
   {
     models = [Categories],
+    encryption,
     translationDrift,
     queryPlayground = false,
     discovery = false,
@@ -47,13 +48,13 @@ export async function scenario(
     await migrate({ url, folder: playgroundMigrations })
     const additions = models.filter((model) => model !== Categories)
     if (additions.length) {
-      const schema = compilePostgresSchema(compileAppSchema({ models: additions }))
+      const schema = compilePostgresSchema(compileAppSchema({ models: additions, encryption }))
       const plan = await diffSchema({ url, schema })
       await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     }
     const host = await createAppHost(
       {
-        models,
+        models, encryption,
         ...(contentAPI ? { contentAPI } : {}),
         ...(accessManagement ? { accessManagement } : {}),
         modules,

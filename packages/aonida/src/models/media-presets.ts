@@ -31,14 +31,14 @@ export function mediaPolicy(input: unknown): MediaPolicy {
     throw new OperationError('INVALID_FIELD', 'Media minimum exceeds maximum.')
   return p
 }
-type Common = Pick<AssetUsageField, 'required' | 'localized' | 'immutable' | 'label' | 'description' | 'trackChanges'> & { to?: string }
+type Common = Pick<AssetUsageField, 'required' | 'localized' | 'immutable' | 'label' | 'description' | 'encrypted' | 'trackChanges'> & { to?: string }
 type Options<K> = Partial<Omit<Extract<MediaPolicy, { kind: K }>, 'kind'>> & Common
 function preset<K extends MediaPolicy['kind']>(kind: K) {
-  return ({ required, localized, immutable, label, description, trackChanges, to, ...constraints }: Options<K> = {}) =>
+  return ({ required, localized, immutable, label, description, encrypted, trackChanges, to, ...constraints }: Options<K> = {}) =>
     media({ ...(to !== undefined && { to }), ...(required !== undefined && { required }),
       ...(localized !== undefined && { localized }), ...(immutable !== undefined && { immutable }),
       ...(label !== undefined && { label }), ...(description !== undefined && { description }),
-      ...(trackChanges !== undefined && { trackChanges }), usage: mediaPolicy({ ...constraints, kind }) })
+      ...(encrypted !== undefined && { encrypted }), ...(trackChanges !== undefined && { trackChanges }), usage: mediaPolicy({ ...constraints, kind }) })
 }
 export const image = preset('image')
 export const video = preset('video')

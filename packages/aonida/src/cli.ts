@@ -12,12 +12,17 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ReferenceProjectionError } from './database/postgres/reference-pairs.js'
 import { createRegisteredMigrations, migrateRegisteredOwners, registeredOwners } from './database/postgres/registered-owners.js'
-import { randomUUID } from 'node:crypto'
+import { protection } from './encryption.js'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { agentRulesCurrent, InvalidAgentMarkers, UnsafeAgentFile, updateAgentRules } from './application/agent-rules.js'
 import * as p from '@clack/prompts'
 import { collectDiagnostics, diagnosticCheck, diagnosticFromError } from './execution/health.js'
 
 const commands = [
+  'encryption:key:generate <new-file>  Write a new random key to an exclusive private file.',
+  'encryption:verify <model>  Authenticate stored values and check exact indexes.',
+  'encryption:rotate <model> [--apply]  Check or rewrap retained key versions.',
+  'encryption:convert <model> <path> <protect|disclose> [--apply]  Convert staged storage.',
   'dev [--built]       Run the development Dashboard and API.',
   'build               Build the Dashboard and server configuration.',
   'start               Start the built application behind an HTTPS reverse proxy.',
@@ -25,7 +30,7 @@ const commands = [
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
   'app:info            Inspect configured models, modules, and provider capabilities.',
   'models              List compiled models.',
-  'models:inspect <model> [--storage|--indexes|--relationships|--database]  Inspect compiled storage.',
+  'models:inspect <model> [--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
   'models:audit        Check all configured models against PostgreSQL.',
   'migration:adopt <module> [--dry-run|--baseline]  Transfer reviewed application storage.',
   'migration:create [name] [--module id]  Generate a migration against the configured database.',
@@ -57,7 +62,7 @@ let phase: 'configuration' | 'startup' | 'dashboard' = 'configuration'
 const watchWorker = argv[0] === '__dev-worker'
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
-const jsonCommands = new Set(['models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonCommands = new Set(['encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -95,6 +100,12 @@ async function run(): Promise<number> {
     p.log.success('Updated the managed aonida section in AGENTS.md.')
     return 0
   }
+  if (command === 'encryption:key:generate') {
+    if (!argument || extra.length || argument.startsWith('-')) throw commandFailure('Specify a new private key file outside the repository.')
+    try { writeFileSync(argument, randomBytes(32).toString('base64'), { flag: 'wx', mode: 0o600 }) }
+    catch { throw commandFailure('Could not create an exclusive key file. Choose a new path in a private directory.') }
+    return 0
+  }
   if (command === 'management') return (await import('@aonida/cli')).runManagementCLI(argv.slice(1))
   if (!commands.some(line => line.startsWith(`${command} `))) return (await import('@aonida/cli')).runManagementCLI(argv)
 
@@ -107,7 +118,11 @@ async function run(): Promise<number> {
   }
   const moduleName = command === 'migration:status' && argument === '--module' && extra.length === 1 ? extra[0]
     : command === 'migration:create' && extra.length === 2 && extra[0] === '--module' ? extra[1] : undefined
-  if (command === 'models:inspect' ? !argument || extra.length > 1 || extra.length === 1 && !['--storage','--indexes','--relationships','--database'].includes(extra[0]!) :
+  const maintenance = command === 'encryption:rotate' || command === 'encryption:convert' || command === 'encryption:verify'
+  if (maintenance ? !argument || (command === 'encryption:convert' ?
+      !extra[0] || !['protect','disclose'].includes(extra[1] ?? '') || extra.length > 3 || extra.length === 3 && extra[2] !== '--apply' :
+      extra.length > 0 && (command !== 'encryption:rotate' || extra.length !== 1 || extra[0] !== '--apply')) :
+      command === 'models:inspect' ? !argument || extra.length > 1 || extra.length === 1 && !['--storage','--encryption','--indexes','--relationships','--database'].includes(extra[0]!) :
       command === 'migration:adopt' ? !argument || extra.length > 1 || extra.length === 1 && !['--dry-run','--baseline'].includes(extra[0]!) :
       moduleName ? false :
       command === 'migration:rollback' ? (!argument || extra.length !== 1) :
@@ -156,6 +171,16 @@ async function run(): Promise<number> {
       p.log.success('Password replaced and sessions revoked.')
       return 0
     } finally { await resources.close() }
+  }
+  if (maintenance && argument) {
+    if (!config.encryption) throw commandFailure('Encryption configuration is required.')
+    const { maintainEncryption } = await import('./database/postgres/encryption-maintenance.js')
+    const report = await maintainEncryption({ url: migrationOptions(config, root).url, schema: compileAppSchema(config),
+      encryption: config.encryption, model: argument, rotate: command === 'encryption:rotate', apply: extra.at(-1) === '--apply',
+      ...(command === 'encryption:convert' && { convert: { path: extra[0]!, direction: extra[1] as 'protect' | 'disclose' } }),
+      progress: rows => { if (!jsonOutput) process.stderr.write('Checked ' + rows + ' records\n') } })
+    present(report, 'Encryption')
+    return 0
   }
   if (command === 'config:validate') {
     const schema = compileAppSchema(config)
@@ -272,8 +297,8 @@ async function run(): Promise<number> {
   if (command === 'doctor') {
     const schema = compileAppSchema(config)
     const migration = migrationOptions(config, root)
-    const database = await postgres({ url: migration.url, migrations: { folder: migration.folder },
-      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema)
+    const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder },
+      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema, config.encryption && protection(config.encryption))
     try {
       const email = config.providers?.email
       const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
@@ -325,7 +350,7 @@ async function run(): Promise<number> {
   if (command === 'migration:status' || command === 'migration:create') {
     const migration = migrationOptions(config, root)
     const schema = compileAppSchema(config)
-    const database = await postgres({ url: migration.url, migrations: { folder: migration.folder } }).initialize(command === 'migration:create' ? { ...schema, owners: [], retainedOwners: [...(schema.owners ?? []), ...(schema.retainedOwners ?? [])] } : schema)
+    const database = await postgres({ url: migration.url, maintenance: true, migrations: { folder: migration.folder } }).initialize(command === 'migration:create' ? { ...schema, owners: [], retainedOwners: [...(schema.owners ?? []), ...(schema.retainedOwners ?? [])] } : schema, config.encryption && protection(config.encryption))
     let status
     try { status = await database.operations!.migrationStatus() }
     finally { await database.close() }
