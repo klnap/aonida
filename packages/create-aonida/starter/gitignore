@@ -1,5 +1,8 @@
 node_modules/
 .aonida/
+cache.db
+cache.db-*
+cache.db.*
 .env
 .env.*
 !.env.example

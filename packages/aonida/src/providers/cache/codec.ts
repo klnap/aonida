@@ -97,13 +97,13 @@ export function cacheCodec(enabled: boolean, limit: number, available = native ?
 
 // Keep third-party stores and direct provider.open() calls on the text contract.
 const binary = Symbol.for('aonida.cache.binary.v1')
-type Binding = { enabled: boolean; text: () => CacheStore; open(): CacheStore<Stored> }
+type Binding = { localSecret?: () => string; enabled: boolean; text: () => CacheStore; open(): CacheStore<Stored> }
 export function binaryBinding(open: (() => CacheStore) & { [binary]?: Binding }) {
   // A decorator of the public open function must still receive its calls.
   const binding = open[binary]
   return binding?.text === open ? binding : undefined
 }
-export function binaryStore(compression: boolean | undefined, open: () => CacheStore<Stored>) {
+export function binaryStore(compression: boolean | undefined, open: () => CacheStore<Stored>, localSecret?: () => string) {
   if (compression !== undefined && typeof compression !== 'boolean')
     throw new OperationError('INVALID_CONFIG', 'Cache compression must be a boolean.')
   const text = (): CacheStore => {
@@ -116,6 +116,6 @@ export function binaryStore(compression: boolean | undefined, open: () => CacheS
         return [plain(a), plain(b)]
       } }
   }
-  Object.defineProperty(text, binary, { value: { enabled: compression !== false, text, open } })
+  Object.defineProperty(text, binary, { value: { enabled: compression !== false, text, open, localSecret } })
   return text
 }

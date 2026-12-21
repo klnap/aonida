@@ -1,6 +1,7 @@
 export * from './framework.js'
 export type { ApplicationCache, CacheWriteOptions, RememberOptions } from './providers/cache/application.js'
 export { redisCache } from './providers/cache/redis.js'
+export { sqliteCache } from './providers/cache/sqlite.js'
 export { memoryCache } from './providers/cache/memory.js'
 export { postgresCache, preparePostgresCache } from './providers/cache/postgres.js'
 export type { ContentCacheOptions, ContentCacheProvider, ContentCacheStore, ContentCacheStats } from '../../modules/content/public/cache.js'
