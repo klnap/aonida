@@ -158,6 +158,22 @@ await withDatabase(async (url, sql) => {
         const result = await app.api.execute(shipOrder, input, intent)
         assert.deepEqual((await response.json()).result, result)
         assert.equal((await post(writer.cookie, intent.idempotencyKey)).status, 200)
+        // Recreate the application from the installed package and the same credential.
+        const reopened = await createApp({ ...config, authentication: { baseURL, secret } }, { root: folder, production: false })
+        try {
+          const identity = await reopened.auth.authenticate(new Request(baseURL, { headers: { cookie: writer.cookie } }))
+          assert.equal(identity.status, 'ok')
+          assert.deepEqual(await reopened.api.execute(shipOrder.name, input, { actor: identity.actor, idempotencyKey: intent.idempotencyKey }), result)
+        } finally { await reopened.close() }
+        const disabled = await createApp({ ...config, modules: [{ ...config.modules[0], enabled: false }],
+          authentication: { baseURL, secret } }, { root: folder, production: false })
+        try {
+          const identity = await disabled.auth.authenticate(new Request(baseURL, { headers: { cookie: owner.cookie } }))
+          assert.equal(identity.status, 'ok')
+          await assert.rejects(disabled.api.execute(shipOrder, input, { actor: identity.actor, idempotencyKey: intent.idempotencyKey }),
+            { code: 'OPERATION_NOT_FOUND' })
+        } finally { await disabled.close() }
+        console.log('Verified receipt replay across App lifetimes and disabled module denial.')
         assert.equal((await post(reader.cookie, intent.idempotencyKey)).status, 403)
         assert.equal((await post(writer.cookie, crypto.randomUUID())).status, 409)
         const history = await sql`SELECT actor_id, version_after, correlation_id FROM public.operation_logs WHERE action='business.orders.orders.ship_order.shipped'`
