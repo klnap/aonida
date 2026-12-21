@@ -150,6 +150,7 @@ interface AppExecution {
 }
 
 export interface AppServices {
+  readonly staticJSON?: ReturnType<typeof createContentCache>['staticJSON']
   readonly cache: ApplicationCache
   readonly moduleLifecycle: ReturnType<typeof createModuleLifecycle>
   /** @internal Execution shared by managed operations, HTTP adapters and the background runner. */
@@ -490,6 +491,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const jobs = domain.jobs
   return {
     moduleLifecycle,
+    ...(cache && { staticJSON: cache.staticJSON }),
     cache: scopes.scope('application', restricted),
     config: normalized,
     execution,

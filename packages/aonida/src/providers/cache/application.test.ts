@@ -170,3 +170,17 @@ test('after deletion a replacement flight owns its witness even when the stale l
     expect(await cache.get('item')).toBe('new')
   } finally { await coordinator.close() }
 })
+
+test('immutable build output stays local, bounded and scoped to the coordinator lifetime', async () => {
+  const open = vi.fn(memoryCache().open)
+  const { coordinator } = fixture({ open })
+  const render = vi.fn(() => '{}')
+  coordinator.staticJSON('management-openapi', () => 'x'.repeat(524289))
+  expect(coordinator.staticJSON('management-openapi', render)).toBe('{}')
+  expect(coordinator.staticJSON('management-openapi', render)).toBe('{}')
+  expect(render).toHaveBeenCalledTimes(1)
+  expect(open).not.toHaveBeenCalled()
+  expect(coordinator.stats()).toMatchObject({ staticHits: 1, staticBytes: 2 })
+  await coordinator.close()
+  expect(coordinator.stats().staticBytes).toBe(0)
+})

@@ -558,7 +558,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     await next()
   })
 
-  app.get('/api/admin/management/v1/openapi.json', context => context.json(managementOpenApi()))
+  app.get('/api/admin/management/v1/openapi.json', context => {
+    const render = () => JSON.stringify(managementOpenApi())
+    return context.body(runtime.staticJSON?.('management-openapi', render) ?? render(), 200, {
+      'Content-Type': 'application/json',
+    })
+  })
 
   app.get('/api/admin/management/v1/access/permissions', context => context.json({ contractVersion: 1, permissions: runtime.permissions.all() }))
   app.get('/api/admin/management/v1/account/profile', async context => {
@@ -1067,9 +1072,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const [{ cache, ...components }, status] = await Promise.all([runtime.diagnostics(), authentication.status()])
       // Management v1 has a closed components object. Keep optional runtime counters in checks.
-      const cacheChecks = cache ? [diagnosticCheck('content-cache', 'unknown',
-        'Process totals. ' + Object.entries(cache).map(([name, value]) =>
-          name + '=' + (Number.isInteger(value) ? value : value.toFixed(2))).join(' '))] : []
+      const cacheChecks = cache ? ['content-cache', 'application-cache'].map(capability => diagnosticCheck(capability, 'unknown',
+        'Process totals. ' + Object.entries(cache)
+          .filter(([name]) => /^(ttl|static)/.test(name) === (capability === 'application-cache')).map(([name, value]) =>
+          name + '=' + (Number.isInteger(value) ? value : value.toFixed(2))).join(' '))) : []
       const authenticationCheck = diagnosticCheck('authentication',
         status.schema !== 'available' ? 'unavailable' : status.superAdmin === 'provisioned' ? 'healthy' : 'misconfigured',
         status.schema !== 'available' ? 'Authentication schema is unavailable.' : status.superAdmin === 'provisioned' ? 'Authentication is ready and a protected administrator is provisioned.' : 'Authentication is ready; protected administrator setup is incomplete.',

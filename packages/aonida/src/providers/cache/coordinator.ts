@@ -61,12 +61,13 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
   const secret = identity?.secret ?? randomBytes(32)
   const sign = (key: string, value: string) => createHmac('sha256', secret).update(key).update(':').update(value).digest('base64url')
   const { representation } = policy
-  const counters = { hits: 0, misses: 0, bypasses: 0, coalesced: 0, invalidations: 0, providerErrors: 0, providerTimeouts: 0,
+  const counters = { staticHits: 0, staticBytes: 0, hits: 0, misses: 0, bypasses: 0, coalesced: 0, invalidations: 0, providerErrors: 0, providerTimeouts: 0,
     rejected: 0, attempts: 0, aborted: 0, mismatches: 0, conflicts: 0, incomparable: 0, newer: 0, suspectedRollback: 0,
     corrupt: 0, oversized: 0, versionBypasses: 0, validations: 0, validationMs: 0, lookupMs: 0, populationMs: 0, fills: 0 }
   const flights = new Map<string, Promise<string | undefined>>()
   const observed = new Map<string, string>()
   let store: CacheStore | undefined
+  let specification: string | undefined
   let pending = 0
   let closed = false
   let retryAfter = 0
@@ -115,6 +116,21 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
   }
   return {
     scope: application.scope,
+    // This representation depends only on the loaded build. Keep one immutable
+    // string locally without moving a large static contract through a remote store.
+    staticJSON(_name: 'management-openapi', render: () => string): string {
+      if (specification !== undefined) {
+        counters.staticHits++
+        return specification
+      }
+      const result = render()
+      const size = Buffer.byteLength(result)
+      if (!closed && size <= 512 * 1024) {
+        specification = result
+        counters.staticBytes = size
+      }
+      return result
+    },
     stats() {
       const stats = { ...counters, ...application.stats(), pending }
       try {
@@ -128,6 +144,8 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     async close() {
       if (closed) return
       closed = true
+      specification = undefined
+      counters.staticBytes = 0
       application.close()
       flights.clear()
       observed.clear()
