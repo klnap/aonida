@@ -1833,7 +1833,7 @@ function isFieldIssue(value: unknown): value is import('@aonida/modules/browser'
 }
 
 function isIntegrityIssue(value: unknown): value is IntegrityIssue {
-  return isFieldIssue(value) && 'severity' in value && (value.severity === 'blocking' || value.severity === 'warning')
+  return isFieldIssue(value) && 'severity' in value && (value.severity === 'blocking' || value.severity === 'warning' || value.severity === 'info')
 }
 
 function isPurgeHistory(value: unknown): value is NonNullable<ImpactResult['permanentDeletion']> {

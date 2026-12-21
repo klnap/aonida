@@ -355,7 +355,10 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
 
   const { api, withTransaction, readDocuments } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
-  }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined)
+  }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined, () => {
+    const current = execution.current()
+    return { actor: current?.context.actor, signal: current?.signal }
+  })
   const search = createContentSearch(schema, database?.search, database?.localization, contentOptions)
   const authorizedSearch: AppServices['authorizedSearch'] = async (input, options) => {
     const current = execution.current()

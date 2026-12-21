@@ -692,3 +692,24 @@ Scalar presets use text storage and editors with existing localization, index an
 - ipAddress validates IPv4 or IPv6 without zone identifiers. domain expects a fully qualified name and hostname allows a single label. uuid, semver and mimeType check their respective formats. cron parses five space-separated fields in UTC using the existing cron-parser package. It does not create a job.
 - socialLink accepts canonical HTTPS profile paths without parameters on github.com, www.linkedin.com, www.instagram.com and x.com. Restrict hosts with a subset of those names. No network request is made.
 - colorPalette stores 1–64 hex colors with six or eight digits and a leading #. gradient stores an angle from 0 to 360 and 2–32 ordered stops with color and position from 0 to 1. signature stores 1–64 graphical strokes, each with 2–512 normalized [x,y] pairs. These JSON presets use the standard JSON editor. A graphical signature provides no legal or cryptographic signing guarantee.
+
+## Advisory validation
+
+### Example Usage
+
+An editor can save a long headline and review a localized warning before publication.
+
+```ts
+import { text } from 'aonida/fields'
+
+const seoTitle = text({
+  validate: ({ schema, warning, info }) => schema.superRefine(value => {
+    if (value.length > 60) warning('Long title', { key: 'modules.catalog.longTitle', params: { limit: 60 } })
+    if (!value.includes(' ')) info('Review the headline')
+  }),
+})
+```
+
+Both helpers are available to field and model factories. They do not add Zod issues. Quality inspection evaluates validators on saved values with publication requirements. It returns up to 50 advisory findings per candidate with stable row paths. Use a static message and optional module translation descriptor. Never interpolate protected values into messages or parameters. Review requires read access to the candidate fields. No requests are issued while typing.
+
+The actor contains type and id, with unknown and null as fallbacks. The stage is draft for working changes to publishing models and published for final checks and direct writes. A signal is supplied where execution has a cancellation signal. Pass it to cancellable work. Validators run sequentially within the existing mutation scope. Avoid remote calls while locks are held.

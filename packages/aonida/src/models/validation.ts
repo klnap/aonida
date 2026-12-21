@@ -2,7 +2,7 @@ export { canonicalTelephone } from './telephone.js'
 import { conditionValue, evaluateCondition } from '../contracts/dashboard/field-condition.js'
 import { z } from 'zod'
 import type { JsonValue } from '../contracts/wire-types.js'
-import { ValidationError, validationIssuesFrom } from '../errors.js'
+import { ValidationError, validationIssuesFrom, isValidOperationMessage, type OperationMessage } from '../errors.js'
 import type { ValidationIssue } from '../errors.js'
 
 import type { CompiledField, CompiledModel } from './schema.js'
@@ -23,7 +23,19 @@ interface CandidateContext {
   readonly previousDocument: DocumentData | undefined
 }
 
+type Actor = { readonly type: 'user' | 'system' | 'integration' | 'unknown'; readonly id?: string | null }
+type Advisory = { path: string; severity: 'warning' | 'info'; message: string; presentation?: OperationMessage }
+export interface ValidationRuntime {
+  readonly actor?: Actor | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly report?: (advice: Advisory) => void
+}
 interface ValidationContext extends CandidateContext {
+  readonly warning: (message: string, presentation?: OperationMessage) => void
+  readonly info: (message: string, presentation?: OperationMessage) => void
+  readonly signal: AbortSignal | undefined
+  readonly actor: { readonly type: Actor['type']; readonly id: string | null }
+  readonly stage: 'published' | 'draft'
   readonly z: typeof z
   readonly document: DocumentData
 }
@@ -102,16 +114,30 @@ function resolveSchema(factory: () => z.ZodType): z.ZodType {
 
 /** One sequential pass per effective candidate. No speculative synchronous parse of async refinements. */
 export async function validateCandidate(model: CompiledModel, data: DocumentData, operation: CandidateContext['operation'],
-  locale?: string, previousDocument?: DocumentData): Promise<void> {
+  locale?: string, previousDocument?: DocumentData, runtime: ValidationRuntime = {}): Promise<void> {
   const fields = validators(model.fields)
   if (!fields.length && !model.validate) return
   const draft = operation !== 'publish'
+  runtime.signal?.throwIfAborted()
+  let reported = 0
+  function feedback(path: string) {
+    const report = (severity: Advisory['severity']) => (message: string, presentation?: OperationMessage) => {
+      if (!runtime.report || reported >= 50 || typeof message !== 'string' || !message.trim() || message.length > 500) return
+      reported++
+      runtime.report({ path, severity, message, ...(presentation && isValidOperationMessage(presentation) &&
+        { presentation: { key: presentation.key, ...(presentation.params && { params: { ...presentation.params } }) } }) })
+    }
+    return { warning: report('warning'), info: report('info') }
+  }
   let context: ValidationContext | undefined
-  const snapshot = () => context ??= { z, model: model.id, operation, locale,
+  const snapshot = () => context ??= { z, model: model.id, operation, locale, signal: runtime.signal,
+    stage: draft && model.publishing ? 'draft' : 'published', ...feedback('document'),
+    actor: Object.freeze({ type: runtime.actor?.type ?? 'unknown', id: runtime.actor?.id ?? null }),
     document: immutableSnapshot(data), previousDocument: previousDocument && immutableSnapshot(previousDocument) }
 
   async function visit(plan: readonly CompiledField[], parent: DocumentData, prefix: string) {
     for (const field of plan) {
+      runtime.signal?.throwIfAborted()
       const path = prefix + '.' + field.name
       const value = Object.hasOwn(parent, field.name) ? parent[field.name] : undefined
       const requirement = field.requiredWhen
@@ -131,7 +157,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
       const validate = field.validate
       if (validate && (value !== undefined || typeof validate === 'function' && (!draft || !model.publishing))) {
         const schema = typeof validate === 'function'
-          ? resolveSchema(() => validate({ ...snapshot(), schema: nativeSchema(field), path,
+          ? resolveSchema(() => validate({ ...snapshot(), ...feedback(path), schema: nativeSchema(field), path,
             parent: parent === data ? snapshot().document : immutableSnapshot(parent), value: immutableSnapshot(value) }))
           : validate
         await parseCandidate(schema, value, path, false)
@@ -152,10 +178,12 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
     }
   }
   if (fields.length) await visit(fields, data, 'document')
+  runtime.signal?.throwIfAborted()
   const validate = model.validate
   if (validate) {
     const schema = typeof validate === 'function' ? resolveSchema(() => validate({ ...snapshot(), schema: documentSchema })) : validate
     await parseCandidate(schema, data, 'document', draft)
+    runtime.signal?.throwIfAborted()
   }
 }
 

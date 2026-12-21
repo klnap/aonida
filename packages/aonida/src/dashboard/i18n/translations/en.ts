@@ -2722,6 +2722,7 @@ export const en = {
       incomingUnknown: 'Incoming reference safety couldn’t be confirmed.',
     },
     warning: 'Warning',
+    info: 'Information',
     translation: 'Translation',
     affectedLocales: 'Affected locales: {{locales}}',
     pagination: 'Page {{page, number}} of {{total, number}}',

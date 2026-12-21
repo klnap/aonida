@@ -2993,7 +2993,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const search = params.get('q')?.trim() ?? ''
       if (search.length > 200 || search && !model.titleField) throw new OperationError('QUERY_VALIDATION_ERROR', 'Search requires a configured title field and at most 200 characters.')
       const severity = params.get('severity')
-      if (severity !== null && severity !== 'blocking' && severity !== 'warning') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown issue severity.')
+      if (severity !== null && severity !== 'blocking' && severity !== 'warning' && severity !== 'info') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown issue severity.')
       const result = await runtime.api.find({ model: model.id, stage, pagination: { mode: 'page', page: plan.page, limit: plan.limit, total: true }, ...(locale ? { locale } : {}), ...(allLocales ? { allLocales } : {}),
         ...(search && model.titleField ? { where: { [model.titleField]: { contains: search } } } : {}), context: dashboardContext })
       const rows: { id: string; title: string; issues: readonly IntegrityIssue[]; unavailable?: true }[] = []

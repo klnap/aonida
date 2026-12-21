@@ -143,3 +143,19 @@ test('runs nested async refinements in order with root, row and previous values'
   })
   expect(calls).toEqual(['document.items[0].code', 'document.items[1].code'])
 })
+
+test('bounds advisory messages and honors cancellation before a factory runs', async () => {
+  const advice: string[] = []
+  const model = compileAppSchema({ models: [{ id: 'notice', fields: [{ type: 'text', name: 'title' }],
+    validate: ({ schema, info }) => schema.superRefine(() => {
+      for (let i = 0; i < 80; i++) info(String(i))
+    }),
+  }] }).models[0]!
+  const controller = new AbortController()
+  const runtime = { signal: controller.signal, report: (item: { message: string }) => advice.push(item.message) }
+  await validateCandidate(model, { title: 'Post' }, 'create', undefined, undefined, runtime)
+  expect(advice).toHaveLength(50)
+  controller.abort()
+  await expect(validateCandidate(model, { title: 'Post' }, 'create', undefined, undefined, runtime)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(advice).toHaveLength(50)
+})
