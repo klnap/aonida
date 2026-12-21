@@ -108,6 +108,7 @@ const CodeFieldControl = lazy(() => import('../fields/code-field-control.js').th
 const JsonFieldEditor = lazy(() => import('../fields/json-field-editor.js').then(module => ({ default: module.JsonFieldEditor })))
 const MeasurementFieldControl = lazy(() => import('../fields/measurement-field-control.js').then(module => ({ default: module.MeasurementFieldControl })))
 const TelephoneFieldControl = lazy(() => import('../fields/telephone-field-control.js').then(module => ({ default: module.TelephoneFieldControl })))
+const ImageMapFieldControl = lazy(() => import('../fields/image-map-editor.js').then(module => ({ default: module.ImageMapFieldControl })))
 
 type EditorTab = { id: string; label: string; description?: string; fields: readonly DashboardField[] }
 const ActiveEditorTab = createContext(true)
@@ -2844,6 +2845,10 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       </summary>
       <div className="grid min-w-0 gap-1 border-s border-ui-border-base ps-3">
         {field.description && <Text size="xsmall" id={`${controlId}-description`} className="text-ui-fg-subtle">{field.description}</Text>}
+        {field.imageMap && field.fields?.some(child => child.name === 'source') && field.fields.some(child => child.name === 'markers') &&
+          <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+            <ImageMapFieldControl client={client} field={field} disabled={disabled || field.fields.some(child => child.readOnly)} />
+          </Suspense>}
         {renderAdminFields((field.fields ?? []).map(child => ({ ...child, name: `${field.name}.${child.name}`, path: `${field.path}.${child.name}` })), child => <FieldRenderer key={child.path}
           field={child} historyPath={field.fields?.find(original => original.name === child.name.slice(child.name.lastIndexOf('.') + 1))?.path ?? child.path}
           disabled={disabled} modelId={modelId} client={client} locale={locale} localeMetadata={localeMetadata} onFieldHistory={onFieldHistory} comments={comments} />, 'h4')}

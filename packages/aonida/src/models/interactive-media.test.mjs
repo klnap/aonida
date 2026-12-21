@@ -24,6 +24,7 @@ test('image map metadata and geometry share stable rows and reference traversal'
     }) } }),
   ] })
   const model = schema.models.find(item => item.id === 'scene')
+  expect(model.fields.find(field => field.name === 'photo').imageMap).toEqual({ shapes: ['polygon', 'rectangle'] })
   const product = 'product_01m9qxh9chen8t6p536wzprsvs'
   const source = { model: 'upload', assetId: 'upload_01m9qxh9chen8t6p536wzprsvs' }
   const input = geometry => ({ photo: { source, markers: [{

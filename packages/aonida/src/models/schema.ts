@@ -1,3 +1,4 @@
+import { imageMapConfig, type ImageMapConfig } from './image-map-config.js'
 import { mediaPolicy, type MediaPolicy } from './media-presets.js'
 import { compileMeasurement, type MeasurementConfig } from './measurement.js'
 import { telephoneOptions } from './telephone.js'
@@ -63,6 +64,7 @@ export interface CompiledField {
   readonly step?: number
   readonly precision?: number
   readonly normalize?: (value: string) => string
+  readonly imageMap?: ImageMapConfig
   readonly measurement?: MeasurementConfig
   readonly telephone?: import('./telephone.js').TelephoneOptions
   readonly minLength?: number
@@ -598,6 +600,7 @@ function compileField(
     ...(field.type === 'identifier' && 'from' in field && typeof field.from === 'string' ? { identifierFrom: field.from } : {}),
     ...(field.type === 'identifier' && 'previousName' in field && typeof field.previousName === 'string' ? { previousName: field.previousName } : {}),
     ...(field.admin?.readOnly === true ? { readOnly: true } : {}),
+    ...(isGroupField(field) && imageMapConfig in field ? { imageMap: (field as GroupField & { [imageMapConfig]: ImageMapConfig })[imageMapConfig] } : {}),
     ...(field.sensitive && { sensitive: true as const }),
     trackChanges: !field.sensitive && field.trackChanges !== false,
     ...(field.content !== undefined ? { content: {

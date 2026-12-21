@@ -1,3 +1,4 @@
+import { imageMapConfig } from './image-map-config.js'
 import { z } from 'zod'
 import { OperationError } from '../errors.js'
 import { array, group, json, type FieldMap } from './declarations.js'
@@ -60,11 +61,11 @@ const geometry = z.discriminatedUnion('type', [
 export function imageMap<const F extends FieldMap>({ shapes: choices = shapes, fields, to, ...options }:
   Common & { fields: F; shapes?: readonly typeof shapes[number][]; to?: string }) {
   const allowed = subset(choices, shapes)
-  return group({ ...options, fields: {
+  return Object.assign(group({ ...options, fields: {
     source: image({ required: true, ...(to !== undefined && { to }) }),
     markers: array({ maxRows: 500, fields: {
       geometry: json({ required: true, validate: geometry.refine(value => allowed.has(value.type), 'Shape unavailable.') }),
       metadata: group({ fields, required: true }),
     } }),
-  } })
+  } }), { [imageMapConfig]: { shapes: [...allowed] } })
 }

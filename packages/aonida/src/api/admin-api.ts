@@ -4078,6 +4078,7 @@ function projectField(field: CompiledField): DashboardField {
     required: field.required,
     trackChanges: field.trackChanges,
     ...(field.sensitive && { sensitive: true as const }),
+    ...(field.imageMap ? { imageMap: field.imageMap } : {}),
     ...(field.measurement ? { measurement: {
       ...field.measurement, precision: field.precision ?? 32,
     } } : {}),
