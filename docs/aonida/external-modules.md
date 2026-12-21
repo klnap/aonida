@@ -176,6 +176,8 @@ export default Config({
 3. At each site register the installed module and run `aonida migrate` and `aonida migration:status --json`. Use the matching framework version. The registered runner resolves the generated logical exact identifiers against local index material. Keep the generated static mappings intact. Do not execute template SQL manually.
 4. For an additive upgrade apply the old package first in the author fixture. Generate and ship a new migration. Verify clean replay, upgrade, unique conflicts and an empty second diff. Never edit a deployed migration.
 
+During review, check that each quoted placeholder such as `"@exact:0"` refers to an entry in the migration's zero-based `exactIdentifiers` array. The registered runner rejects missing entries and malformed slot numbers. If a shipped file is damaged, recover the original artifact before retrying.
+
 Existing physical lookup columns stay bound to the installation. Historical literal SQL and adoption baselines remain specific to their original binding. Preserve the index key during field key rotation and retain old decryption keys. A different lookup binding requires a separate offline rebuild with uniqueness verification. Automatic blind-index rotation is unsupported.
 
 ## Authenticated integrations and Native Tags
@@ -223,7 +225,9 @@ export function startCampaign(app: App, request: Request, documentIds: string[])
 }
 ```
 
-Migrate Local API command calls to `app.tags`. `find` returns a page. `findById({ id })`, `create`, `update({ id, data })` and `move({ id, parentId })` return the tag directly. Supply name and color together for metadata updates and include the description to retain it. Use a null parent to move to the root. `merge({ ids, targetId })`, `delete({ id, mode: 'promote' })` or `mode: 'branch'` and assignment operations return command results. The [Management wire format and limits](authorization-publication.md#commands-and-filters) are unchanged.
+Replace `app.api.tags({ action: 'list', pagination }, options)` with `app.tags.find({ pagination }, options)`. Both return a page. For assignments, replace `app.api.tags({ action: 'assign', ...input }, options)` with `app.tags.assign(input, options)`. Omit `options` inside an authenticated request to inherit its actor.
+
+`findById({ id })`, `create`, `update({ id, data })` and `move({ id, parentId })` return the tag directly. Supply name and color together for metadata updates and include the description to retain it. Use a null parent to move to the root. `merge({ ids, targetId })`, `delete({ id, mode: 'promote' })` or `mode: 'branch'` and assignment operations return command results. The [Management wire format and limits](authorization-publication.md#commands-and-filters) are unchanged.
 
 Use `assigned` with the resource scope to read `assignments[documentId]`. Pass those IDs as `expectedIds` to single-document `replace`. Reconcile a stale set before submitting again. Bulk `assign` and `remove` are idempotent. These four methods can join an authorized writable document transaction. Locks and grants still apply. Keep catalog changes and hierarchy maintenance outside it. Read-only and workflow transactions cannot enlist tag writes.
 
