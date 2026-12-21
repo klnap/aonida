@@ -13,7 +13,8 @@ import { sql } from 'aonida/database/postgres/orm/sql'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
 import type { PhysicalColumn, PhysicalRelation, PhysicalTable, PostgresModelSchema } from 'aonida/database/postgres'
-import { firstRow, isRecord, rowsOf, safeOperation, timestampValue } from 'aonida/database/postgres/result'
+import { equalContent } from '../diff.js'
+import { openField, sealField, transformSnapshot, exactToken, firstRow, isRecord, rowsOf, safeOperation, timestampValue } from 'aonida/database/postgres/result'
 import { editorialFeedMaxLimit, editorialFeedModes } from "aonida/database"
 import type {
   CompiledField, DatabaseConnectionContext, DatabaseOperations, DatabasePredicate, DatabasePredicateCondition, DatabaseSort,
@@ -80,7 +81,8 @@ function trashRecordPredicateExpression(predicate: DatabasePredicate, model: Pos
         ? 'updated_at'
         : table.columns.find(candidate => candidate.fieldPath?.join('.') === fieldPath)?.name
   if (!column) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization field "${fieldPath}".`)
-  return filterConditionSql(sql`${sql.identifier(predicate.localized ? 'localized_candidate' : 'candidate')}.${sql.identifier(column)}`, predicate.operator, predicate.value)
+  return protectedCondition(model, predicate, predicate.localized ? 'localized_candidate' : 'candidate') ??
+    filterConditionSql(sql`${sql.identifier(predicate.localized ? 'localized_candidate' : 'candidate')}.${sql.identifier(column)}`, predicate.operator, predicate.value)
 }
 
 export function postgresDocuments(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, atomic: RunAtomic,
@@ -212,7 +214,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           const matches = [sql`strpos(lower(document_id), lower(${term})) > 0`]
           for (const source of models.values()) {
             if (source.model.upload || source.model.singleton || input.model && input.model !== source.model.id) continue
-            const field = source.model.fields.find(candidate => ['title', 'name', 'label'].includes(candidate.name) && candidate.dataType === 'string' && candidate.trackChanges)
+            const field = source.model.fields.find(candidate => ['title', 'name', 'label'].includes(candidate.name) && candidate.dataType === 'string' && !candidate.encrypted && candidate.trackChanges)
             const table = field?.localized ? source.localized : source.document
             const column = table?.columns.find(candidate => candidate.fieldPath?.length === 1 && candidate.fieldPath[0] === field?.name)
             if (!table || !column) continue
@@ -271,7 +273,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           const exclude = input.excludeDocument ? sql`AND document_id <> ${input.excludeDocument}` : sql``
           const result = await executor.execute(sql`SELECT * FROM ${sql.identifier(table)} WHERE TRUE ${after} ${exclude}
             ORDER BY id LIMIT ${input.limit}`)
-          return rowsOf(result).map(row => revisionRow({ ...row, model: input.model }))
+          return rowsOf(result).map(row => revisionRow(getModel(models, input.model), { ...row, model: input.model }))
         },
         async removeEditorialData(input) {
           const table = getModel(models, input.model).revisionTable
@@ -326,7 +328,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       return safeOperation('update document', () => atomic(async transaction => {
         assertTypeId(input.id, 'doc')
         const model = getModel(models, input.model)
-        const row = await updateDocument(domains, transaction, models, model, model.document, 'document', input.id, undefined, input.data)
+        const row = await updateDocument(domains, transaction, models, model, model.document, 'document', input.id, undefined, input.data, undefined, input.current)
         return storedDocument(transaction, input.model, model, model.document, row)
       }))
     },
@@ -359,7 +361,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const table = getLocalizedTable(model)
         const registry = domains.localization(transaction)
         await assertLocaleAllowed(registry, model.model, input.locale)
-        const row = await updateDocument(domains, transaction, models, model, table, 'localized', input.id, input.locale, input.data)
+        const row = await updateDocument(domains, transaction, models, model, table, 'localized', input.id, input.locale, input.data, undefined, input.current)
         return storedLocalized(transaction, input.model, model, table, row)
       }))
     },
@@ -539,8 +541,8 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           WHERE d.document_id = ${input.id} AND d.status = 'draft' AND d.base_version > 0
             AND ${input.locale ? sql`d.locale = ${input.locale}` : sql`d.locale IS NULL`}`))
         if (!row) return null
-        const base = normalizeReturnedValue(row.base)
-        const draft = normalizeReturnedValue(row.draft)
+        const base = normalizeReturnedValue(transformSnapshot(getModel(models, input.model), input.id, input.locale, row.base, 'open'))
+        const draft = normalizeReturnedValue(transformSnapshot(getModel(models, input.model), input.id, input.locale, row.draft, 'open'))
         if (!isRecord(base) || !isRecord(draft)) throw new OperationError('CONCURRENCY_CONFLICT', 'The original publication is unavailable.')
         return { base, draft }
       })
@@ -624,14 +626,19 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
             for (const relation of model.relations) if (relation.sourceTable === source.name) fill(relation.path, [])
           }
         }
-        const snapshot = JSON.stringify(payload)
+        const snapshot = JSON.stringify(transformSnapshot(model, input.documentId, input.locale, payload, 'seal'))
         const identity = sql`document_id = ${input.documentId} AND ${locale ? sql`locale = ${locale}` : sql`locale IS NULL`}`
         if (model.localized && (input.operation === 'createLocale' || !input.locale && input.status === 'draft')) {
           await transaction.execute(sql`DELETE FROM ${table} WHERE document_id = ${input.documentId} AND locale IS NULL AND status = 'draft'`)
         }
         const status = input.operation === 'unpublish' && !firstRow(await transaction.execute(
           sql`SELECT 1 FROM ${table} WHERE ${identity} AND status = 'draft'`)) ? 'draft' : input.status
-        const matching = input.operation === 'publish' ? sql`AND snapshot = ${snapshot}::jsonb` : sql``
+        let matching = input.operation === 'publish' ? sql`AND snapshot = ${snapshot}::jsonb` : sql``
+        if (input.operation === 'publish' && model.protection) {
+          const draft = firstRow(await transaction.execute(sql`SELECT id, snapshot FROM ${table} WHERE ${identity} AND status = 'draft' FOR UPDATE`))
+          matching = draft && equalContent(transformSnapshot(model, input.documentId, input.locale, draft.snapshot, 'open'), payload)
+            ? sql`AND id = ${draft.id}` : sql`AND false`
+        }
         const history = model.model.lifecycle.revisions
         const media = hasUploads ? domains.media(transaction, extractData) : undefined
         if (!history) {
@@ -642,7 +649,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           if (removed.length) await media?.removeRevisionReferences(removed.map(row => String(row.id)))
           if (status !== 'draft') return
           const prior = removed[0]
-          const base = prior ? prior.base_snapshot : input.base
+          const base = prior ? prior.base_snapshot : transformSnapshot(model, input.documentId, input.locale, input.base, 'seal')
           const version = prior ? Number(prior.base_version) : base ? input.version - 1 : 0
           await transaction.execute(sql`INSERT INTO ${table}
             (id, document_id, status, locale, operation, operation_id, version, snapshot, created_at, base_version, base_snapshot)
@@ -696,7 +703,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           select: input.includeSnapshot ? sql`*` : sql`id, document_id, locale, operation, operation_id, version, created_at`,
           from: sql`FROM ${sql.identifier(model.revisionTable)} WHERE ${where}`,
         })
-        return { docs: rows.map(row => input.includeSnapshot ? revisionRow({ ...row, model: input.model }) : revisionMetadata({ ...row, model: input.model })),
+        return { docs: rows.map(row => input.includeSnapshot ? revisionRow(model, { ...row, model: input.model }) : revisionMetadata({ ...row, model: input.model })),
           pagination, totalDocs: pagination && pagination.total ? pagination.total.items : rows.length }
       })
     },
@@ -705,7 +712,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const model = getModel(models, input.model)
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         const row = firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier(model.revisionTable)} WHERE ${sql.identifier('document_id')} = ${input.id} AND ${sql.identifier('id')} = ${input.revisionId} LIMIT 1`))
-        return row ? revisionRow({ ...row, model: input.model }) : null
+        return row ? revisionRow(model, { ...row, model: input.model }) : null
       })
     },
     async deleteRevisions(input) {
@@ -812,7 +819,7 @@ async function insertDocument(domains: DocumentDomains, executor: Executor, mode
   const columns = table.columns.filter(column => column.fieldPath && (model.model.publishing || flattened.values.has(pathKey(column.fieldPath))))
   const names = ['id', ...(parentId !== undefined ? ['parent_id'] : []), ...(locale !== undefined ? ['locale'] : []), ...columns.map(column => column.name)]
   const values: SQL[] = [sql`${id}`, ...(parentId !== undefined ? [sql`${parentId}`] : []), ...(locale !== undefined ? [sql`${locale}`] : [])]
-  for (const column of columns) values.push(model.model.publishing ? sql`NULL` : databaseParameter(flattened.values.get(pathKey(column.fieldPath!))!, column))
+  for (const column of columns) values.push(model.model.publishing ? sql`NULL` : databaseParameter(flattened.values.get(pathKey(column.fieldPath!))!, column, model, parentId ?? id, locale))
   const query = sql`INSERT INTO ${sql.identifier(table.name)} (${sql.join(names.map(name => sql.identifier(name)), sql`, `)}) VALUES (${sql.join(values, sql`, `)}) RETURNING *`
   const row = firstRow(await executor.execute(query))
   if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', `Insert into "${table.name}" returned no row.`)
@@ -821,10 +828,28 @@ async function insertDocument(domains: DocumentDomains, executor: Executor, mode
   return row
 }
 
-async function updateDocument(domains: DocumentDomains, executor: Executor, models: ModelMap, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, locale: string | undefined, data: DocumentData, publishedAt?: string): Promise<Record<string, unknown>> {
+async function updateDocument(domains: DocumentDomains, executor: Executor, models: ModelMap, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, locale: string | undefined, data: DocumentData, publishedAt?: string, currentRecord?: StoredDocument | StoredLocalizedDocument): Promise<Record<string, unknown>> {
   if (scope === 'document') await assertIdentifiersAvailable(executor, getModel(models, model.model.id), id, data)
   const flattened = flattenDocumentData(model.model.fields, data, scope)
-  const columns = table.columns.filter(column => column.fieldPath && flattened.values.has(pathKey(column.fieldPath)))
+  let columns = table.columns.filter(column => column.fieldPath && flattened.values.has(pathKey(column.fieldPath)))
+  let document = id
+  if (columns.some(c => c.encrypted)) {
+    // A normal PATCH already read the locked logical record. Publication
+    // compares against the stored publication instead of the incoming draft.
+    const row = currentRecord ? undefined : firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier(table.name)} WHERE id = ${id} FOR UPDATE`))
+    if (row === null || row && locale && row.locale !== locale) throw new OperationError('DATABASE_OPERATION_ERROR', 'Missing protected record.')
+    document = currentRecord && 'parentId' in currentRecord ? currentRecord.parentId : String(row?.parent_id ?? id)
+    const unchanged = new Set<string>()
+    for (const column of columns) if (column.encrypted) {
+      const raw = row?.[column.name]
+      const path = pathKey(column.fieldPath!)
+      const current = currentRecord ? column.fieldPath!.reduce<unknown>((value, part) => isRecord(value) ? value[part] : undefined, currentRecord.data)
+        : raw == null ? null : openField(model, column, document, locale, raw).value
+      if (equalContent(current, flattened.values.get(path))) unchanged.add(path)
+    }
+    columns = columns.filter(c => !unchanged.has(pathKey(c.fieldPath!)))
+    if (row && !publishedAt && !columns.length && !flattened.relations.size) return row
+  }
   const relationChanges = [...flattened.relations.keys()]
   if (!publishedAt && columns.length === 0 && relationChanges.length === 0) {
     const row = locale ? await selectLocalized(executor, table, id, locale) : await selectOne(executor, table, id)
@@ -832,7 +857,7 @@ async function updateDocument(domains: DocumentDomains, executor: Executor, mode
     return row
   }
   const values = columns.map(column => ({
-    column: sql.identifier(column.name), value: databaseParameter(flattened.values.get(pathKey(column.fieldPath!))!, column),
+    column: sql.identifier(column.name), value: databaseParameter(flattened.values.get(pathKey(column.fieldPath!))!, column, model, document, locale),
   }))
   const assignments = values.map(({ column, value }) => sql`${column} = ${value}`)
   if (publishedAt) assignments.push(sql`published_at = ${publishedAt}`)
@@ -1228,8 +1253,9 @@ function rowJson(table: PhysicalTable, alias: string): SQL {
 
 function differencesBetweenStages(model: PostgresModelSchema, table: PhysicalTable, draftAlias: string, publishedAlias: string): SQL {
   const draft = sql.identifier(draftAlias), published = sql.identifier(publishedAlias)
-  const columns = table.columns.flatMap(column => column.fieldPath
-    ? [sql`${draft}.${sql.identifier(column.name)} IS DISTINCT FROM ${published}.${sql.identifier(column.name)}`] : [])
+  const columns = table.columns.flatMap(column => column.encrypted
+    ? [sql`substring(${draft}.${sql.identifier(column.name)} from 1 for 32) IS DISTINCT FROM substring(${published}.${sql.identifier(column.name)} from 1 for 32)`]
+    : column.fieldPath ? [sql`${draft}.${sql.identifier(column.name)} IS DISTINCT FROM ${published}.${sql.identifier(column.name)}`] : [])
   const relations = model.relations.flatMap(relation => relation.sourceTable === table.name ? [
     sql`((${draft}.__draft_links -> ${relation.field.path}::text) IS NOT NULL AND (${draft}.__draft_links -> ${relation.field.path}::text)
       IS DISTINCT FROM to_jsonb(ARRAY(SELECT target_id FROM ${sql.identifier(relation.name)} WHERE source_id = ${published}.id ORDER BY position)))`,
@@ -1277,8 +1303,23 @@ function predicateSql(predicate: DatabasePredicate, model: PostgresModelSchema,
   return conditionSql(predicate, model)
 }
 
+function protectedCondition(model: PostgresModelSchema, condition: DatabasePredicateCondition, alias: string) {
+  if (!model.protection) return
+  const table = condition.localized ? model.localized : model.document
+  const columns = table?.columns.filter(c => c.fieldPath?.join('.') === condition.path.join('.'))
+  if (!columns?.some(c => c.encrypted)) return
+  const { operator, value } = condition
+  if (operator === 'isNull') return
+  const lookup = columns.find(c => c.lookup)
+  if (!lookup || !['eq','ne','in','notIn'].includes(operator)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Encrypted fields support indexed equality only.')
+  const token = (input: unknown) => input === null ? null : exactToken(model, lookup, input)
+  const operand = Array.isArray(value) ? value.map(token) : token(value)
+  return filterConditionSql(sql`${sql.identifier(alias)}.${sql.identifier(lookup.name)}`, operator, operand)
+}
+
 function conditionSql(condition: DatabasePredicateCondition, model: PostgresModelSchema): SQL {
-  return filterConditionSql(queryColumn(model, condition.path, condition.localized), condition.operator, condition.value)
+  const exact = protectedCondition(model, condition, condition.localized ? 'l' : 'p')
+  return exact ?? filterConditionSql(queryColumn(model, condition.path, condition.localized), condition.operator, condition.value)
 }
 
 function queryColumn(model: PostgresModelSchema, path: readonly string[], localized: boolean): SQL {
@@ -1322,9 +1363,11 @@ async function storedResult(executor: Executor, modelName: string, model: Postgr
 async function extractData(executor: Executor, model: PostgresModelSchema, table: PhysicalTable, row: Record<string, unknown>, relationValues?: RelationValues): Promise<DocumentData> {
   const output: Record<string, JsonValue> = {}
   for (const column of table.columns) {
-    if (!column.fieldPath || column.measurementBase) continue
+    if (!column.fieldPath || column.measurementBase || column.lookup) continue
     const value = row[column.name]
-    if (value !== undefined) setPath(output, column.fieldPath, normalizeReturnedValue(value))
+    if (value !== undefined) setPath(output, column.fieldPath, column.encrypted && value !== null
+      ? openField(model, column, String(row.parent_id ?? row.id), row.locale == null ? undefined : String(row.locale), value).value
+      : normalizeReturnedValue(value))
   }
   for (const relation of model.relations) {
     if (relation.sourceTable !== table.name) continue
@@ -1488,9 +1531,10 @@ function isJsonDatabaseValue(value: unknown, active = new Set<object>()): value 
   return valid
 }
 
-function databaseParameter(value: JsonValue, column: PhysicalColumn): SQL {
+function databaseParameter(value: JsonValue, column: PhysicalColumn, model: PostgresModelSchema, document: string, locale: string | undefined): SQL {
   // A missing value must satisfy IS NULL in writable views. Keep nested JSON nulls intact.
   if (value === null) return sql`NULL`
+  if (column.encrypted || column.lookup) return sql`${sealField(model, column, document, locale, value)}::bytea`
   if (column.measurementBase) return sql`${measurementKey(value, column.measurementBase)}::numeric`
   return column.dataType === 'jsonb' ? sql`${JSON.stringify(value)}::jsonb` : sql`${value}`
 }
@@ -1533,8 +1577,8 @@ function revisionMetadata(row: Record<string, unknown>): Omit<import('aonida/dat
   }
 }
 
-function revisionRow(row: Record<string, unknown>): import('aonida/database').RevisionRecord {
-  const snapshot = normalizeReturnedValue(row.snapshot)
+function revisionRow(model: PostgresModelSchema, row: Record<string, unknown>): import('aonida/database').RevisionRecord {
+  const snapshot = normalizeReturnedValue(transformSnapshot(model, String(row.document_id), row.locale == null ? undefined : String(row.locale), row.snapshot, 'open'))
   if (!isRecord(snapshot)) throw new OperationError('DATABASE_OPERATION_ERROR', 'Revision snapshot is not a JSON object.')
   return { ...revisionMetadata(row), snapshot }
 }

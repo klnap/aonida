@@ -3,7 +3,7 @@ import { decimal, group, measurement, select } from './declarations.js'
 import { unitFamily, type Unit } from './unit-conversion.js'
 import type { GroupField } from './types.js'
 
-type Common = Pick<GroupField, 'required' | 'label' | 'description' | 'localized' | 'immutable' | 'trackChanges'>
+type Common = Pick<GroupField, 'required' | 'label' | 'description' | 'localized' | 'immutable' | 'encrypted' | 'trackChanges'>
 type Dimensions = Common & { unit: Unit; units?: readonly Unit[]; axes?: readonly string[]; precision?: number }
 type Quantity = Common & { units: readonly string[]; defaultUnit: string; min?: number; max?: number }
 

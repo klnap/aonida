@@ -7,7 +7,7 @@ import type { TextField } from './types.js'
 const load = createRequire(import.meta.url)
 let validator: typeof import('validator') | undefined
 const formats = () => validator ??= load('validator') as typeof import('validator')
-type Common = Pick<TextField, 'required' | 'localized' | 'immutable' | 'label' | 'description' | 'trackChanges' | 'sensitive'>
+type Common = Pick<TextField, 'required' | 'localized' | 'immutable' | 'label' | 'description' | 'trackChanges' | 'encrypted' | 'sensitive'>
 type Scalar = Common & Pick<TextField, 'index' | 'unique' | 'trim' | 'case' | 'unicode'>
 
 function format(name: string, maximum: number, accepts: (value: string) => boolean) {

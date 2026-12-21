@@ -34,7 +34,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export function storedValue(bytes: Buffer) {
   if (!bytes.length) return
-  return bytes[signature] === 0xff || bytes[signature] === 0xfe ? bytes : utf8.decode(bytes)
+  return bytes[signature] === 0xfd || bytes[signature] === 0xff || bytes[signature] === 0xfe ? bytes : utf8.decode(bytes)
 }
 
 // A signed envelope begins with its ASCII signature, then JSON or a
@@ -118,4 +118,41 @@ export function binaryStore(compression: boolean | undefined, open: () => CacheS
   }
   Object.defineProperty(text, binary, { value: { enabled: compression !== false, text, open, localSecret } })
   return text
+}
+
+// Keep the existing provider MAC inside the authenticated frame. Its slot-specific
+// signer also binds the outer envelope to the deployment and physical key.
+export function encryptedCodec(codec: ReturnType<typeof cacheCodec>, keys: import('../../encryption.js').Protection, binary: boolean, limit: number): ReturnType<typeof cacheCodec> {
+  const marker = Buffer.from([0xfd])
+  return {
+    metrics: codec.metrics,
+    encode(body, sign) {
+      const inner = codec.encode(body, sign)
+      const frame = keys.seal('cache', [sign('cache:v1')], Buffer.from(inner))
+      if (!binary) return 'e1.' + frame.toString('base64url')
+      // Preserve the binary discriminator at the offset used by Redis and SQLite.
+      return Buffer.concat([frame.subarray(0, signature), marker, frame.subarray(signature)])
+    },
+    decode(raw, sign) {
+      try {
+        if (Buffer.byteLength(raw) > encodedLimit(limit, binary)) return null
+        let frame: Buffer
+        if (typeof raw === 'string') {
+          if (!raw.startsWith('e1.')) return null
+          frame = Buffer.from(raw.slice(3), 'base64url')
+          if (frame.toString('base64url') !== raw.slice(3)) return null
+        } else {
+          if (raw[signature] !== 0xfd) return null
+          frame = Buffer.concat([raw.subarray(0, signature), raw.subarray(signature + 1)])
+        }
+        const { bytes } = keys.open('cache', [sign('cache:v1')], frame)
+        const inner = storedValue(bytes)
+        return inner && codec.decode(inner, sign)
+      } catch { return null }
+    },
+  }
+}
+
+export function encodedLimit(limit: number, binary: boolean) {
+  return binary ? limit + 79 : 3 + Math.ceil((limit + 78) * 4 / 3)
 }

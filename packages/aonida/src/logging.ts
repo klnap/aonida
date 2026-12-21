@@ -20,7 +20,7 @@ export function jsonLogger(write: (line: string) => void = line => { process.std
     const fields: Record<string, string | number | boolean> = Object.create(null)
     try {
       for (const key of Object.keys(entry).slice(0, 64)) {
-        if (!/^[\w.-]{1,80}$/.test(key) || /password|token|secret|credential|api.?key|authorization|cookie|payload|sql|stack|database.?url/i.test(key)) continue
+        if (!/^[\w.-]{1,80}$/.test(key) || /password|token|secret|credential|encryption|^keys?$|index.?key|api.?key|authorization|cookie|payload|sql|stack|database.?url/i.test(key)) continue
         if (key === 'frames' && process.env.NODE_ENV !== 'development') continue
         const value = Object.getOwnPropertyDescriptor(entry, key)?.value
         if (typeof value === 'string') fields[key] = value.slice(0, 2048)

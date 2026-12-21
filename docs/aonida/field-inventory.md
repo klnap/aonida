@@ -1,5 +1,7 @@
 # Native field inventory
 
+See [encryption and data protection](encryption.md) for protected field, index, cache and migration rules.
+
 This snapshot covers the 99 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
 
 All 99 runtime exports are distinct factories. The original 62 declarations gained one native measurement declaration, two quantity and dimension helpers, five calendar presets, five media presets, two interactive media presets, one GeoJSON preset and 21 business presets. No utility, alias or type-only export contributes to this count. Conversion helpers live in `aonida/units` and schedule evaluation in `aonida`. The inventory test compares each row with the runtime namespace.

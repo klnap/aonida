@@ -44,7 +44,7 @@ export function compileModelSearch(model: Model, fields: readonly CompiledField[
     for (const field of children) {
       const path = prefix ? `${prefix}.${field.name}` : field.name
       known.add(path)
-      if (!field.trackChanges || /password|passwd|secret|credential|token|apiKey|accessKey|privateKey|storageKey|databaseUrl|internalUrl|sessionId|recoveryCode|backupCode|otp|encryptionKey|authHash|signingKey|keyMaterial|connectionString|passphrase|sessionKey|refreshKey|salt$|hash$/i.test(field.name.replace(/[_-]/g, ''))) continue
+      if (field.encrypted && field.type !== "group" || !field.trackChanges || /password|passwd|secret|credential|token|apiKey|accessKey|privateKey|storageKey|databaseUrl|internalUrl|sessionId|recoveryCode|backupCode|otp|encryptionKey|authHash|signingKey|keyMaterial|connectionString|passphrase|sessionKey|refreshKey|salt$|hash$/i.test(field.name.replace(/[_-]/g, ''))) continue
       if (administrative && field.admin?.condition) continue
       const next = [...steps, { field: field.name }]
       if (field.type === 'group') visit(field.fields ?? [], path, next)

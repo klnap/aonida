@@ -135,12 +135,20 @@ export async function registeredStatus(base: MigrationStatus, schema: CompiledSc
       JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid
       WHERE (n.nspname='public' OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$')
         AND c.relkind IN ('r','p','v') AND a.attnum>0 AND NOT a.attisdropped
-        AND a.attname IN ('id','published_at','base_snapshot','base_version')`)
+        AND (a.attname IN ('id','published_at','base_snapshot','base_version') OR
+          a.atttypid = 'bytea'::regtype OR starts_with(a.attname, 'aonida_transition_'))`)
     const columns = new Set(attributes.map(row => [row.nspname, row.relname, row.attname].join('.')))
     for (const model of physical.models) {
       const owner = modelOwner(schema, model.model.id)
       const namespace = owner ? migrationOwnerSchema(owner) : 'public'
       const has = (table: string, field: string) => columns.has([namespace, table, field].join('.'))
+      for (const table of [model.document, model.localized, model.revisionTable && { name: model.revisionTable, columns: [] }]) {
+        if (!table) continue
+        if (attributes.some(row => row.nspname === namespace && row.relname === table.name &&
+          !['id','published_at','base_snapshot','base_version'].includes(row.attname) &&
+          !table.columns.some(c => (c.encrypted || c.lookup) && c.name === row.attname)))
+          return { ...base, owners, state: 'incompatible', detail: 'Complete protected storage migration for ' + model.model.id + '.' }
+      }
       if (has(model.document.name, 'id') && lifecycleMismatch(model, has))
         return { ...base, owners, state: 'incompatible', detail: 'Review lifecycle transition for ' + model.model.id + ' before starting.' }
     }

@@ -10,7 +10,7 @@ import { compareDecimals, normalizeBigInteger, normalizeDecimal } from 'aonida/m
 
 const operators = new Set<QueryOperator>(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'notIn', 'contains', 'notContains', 'startsWith', 'endsWith', 'containsInsensitive', 'isNull'])
 const ordered = new Set<QueryOperator>(['gt', 'gte', 'lt', 'lte'])
-type QueryableField = Pick<CompiledField, 'resolveOptions' | 'measurement' | 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max' | 'precision' | 'scale' | 'roundingMode' | 'minValue' | 'maxValue'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
+type QueryableField = Pick<CompiledField, 'encrypted' | 'exact' | 'resolveOptions' | 'measurement' | 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max' | 'precision' | 'scale' | 'roundingMode' | 'minValue' | 'maxValue'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
 
 export function compileWhere(model: CompiledModel, where?: Where, stage?: FindInput['stage']): DatabasePredicate | undefined {
   if (where === undefined) return undefined
@@ -88,6 +88,7 @@ export function compileSort(model: CompiledModel, sort?: string | readonly strin
     const nulls = value.endsWith(':nulls-first') ? 'first' : value.endsWith(':nulls-last') ? 'last' : undefined
     const name = value.replace(/^-/, '').replace(/:nulls-(first|last)$/, '')
     const field = resolveQueryableField(model, name)
+    if ('encrypted' in field && field.encrypted) throw queryError('Cannot sort encrypted fields.')
     result.push({ path: field.path ? field.path.split('.') : [name], localized: field.localized ?? false, direction, ...(nulls ? { nulls } : {}) })
   }
   if (!result.some(entry => entry.path.length === 1 && entry.path[0] === 'id')) result.push({ path: ['id'], localized: false, direction: 'asc' })
@@ -137,6 +138,7 @@ function findField(fields: readonly CompiledField[], path: string): CompiledFiel
 }
 
 function validateOperator(field: QueryableField, operator: QueryOperator, value: unknown, path: string): void {
+  if ('encrypted' in field && field.encrypted && operator !== 'isNull' && (!field.exact || !['eq','ne','in','notIn'].includes(operator))) throw queryError('Encrypted equality requires index or unique. Range and text matching are unavailable.')
   if (operator === 'isNull') {
     if (typeof value !== 'boolean') throw queryError(`${path} expects a boolean`)
     return

@@ -17,7 +17,7 @@ type PropertyOptions = Record<string, unknown>
 type EntityReference = (name: string) => () => EntitySchema
 
 const columnTypes: Record<PhysicalColumn['dataType'], string> = {
-  text: 'text', doublePrecision: 'double precision', numeric: 'numeric', boolean: 'boolean', date: 'date', timestamp: 'timestamptz', jsonb: 'jsonb', smallint: 'smallint', integer: 'int',
+  bytea: 'bytea', text: 'text', doublePrecision: 'double precision', numeric: 'numeric', boolean: 'boolean', date: 'date', timestamp: 'timestamptz', jsonb: 'jsonb', smallint: 'smallint', integer: 'int',
 }
 const notNullColumns = new Set(['id', 'parent_id', 'locale', 'created_at', 'updated_at', 'version', 'singleton_key'])
 
@@ -43,7 +43,7 @@ function property(column: PhysicalColumn, table: string, target: string | undefi
       foreignKeyName: foreignKeyName(table, column.name, target), index: false,
     }
   }
-  return { type: column.dataType === 'boolean' ? 'boolean' : column.dataType === 'jsonb' ? 'json' : column.dataType === 'timestamp' ? 'Date' : ['doublePrecision', 'smallint', 'integer'].includes(column.dataType) ? 'number' : 'string', ...common }
+  return { type: column.dataType === 'bytea' ? 'Buffer' : column.dataType === 'boolean' ? 'boolean' : column.dataType === 'jsonb' ? 'json' : column.dataType === 'timestamp' ? 'Date' : ['doublePrecision', 'smallint', 'integer'].includes(column.dataType) ? 'number' : 'string', ...common }
 }
 
 function modelTable(table: PhysicalTable, singleton: boolean, parentTable: string | undefined, ref: EntityReference, views: ReadonlyMap<string, ReadonlySet<string>>, pageOrder = false): EntitySchema {

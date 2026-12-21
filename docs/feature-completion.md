@@ -1,5 +1,15 @@
 # Feature Completion Ledger
 
+## Stage 15.6.7.E · Encryption and data protection
+
+[Example Usage, security boundaries and operations](aonida/encryption.md) · [Field inventory](aonida/field-inventory.md) · [Owner migrations](aonida/migrations.md)
+
+- Implemented inherited protection for collection and singleton payloads, native authenticated PostgreSQL values and revision snapshots, opt-in keyed equality for supported indexes, protected cache payloads and journals, inspection, key generation, staged conversion, verification and rewrapping. Existing sensitive restrictions remain separate. The capability table covers all 99 named helpers. Runtime tests sample representative families.
+- Verified on disposable PostgreSQL 18.7 with fixtures covering raw primary, localized and historical storage, activity redaction, search cleanup, locale binding, concurrent uniqueness, composite isolation, authorization, tampering, rollback, restoration, interrupted conversion, explicit disclosure, rotation and model relocation. A six-file regression selection passed 66 tests. Subsequent targeted checks covered inline draft bases, discard, duplicate data, lookup after key retirement and refusal of mismatched disclosure types. Review also removed a protected title fallback in Dashboard metadata. Tested the coordinator with Memory, PostgreSQL, SQLite, Redis and Valkey. Node and Bun exchanged protected field and compressed cache frames. A focused Chromium scenario exercised a protected phone editor. Local checks included 1,219 offline tests, 21 migration tests, Bun, npm, pnpm and Yarn consumers, OpenAPI comparison and dependency audit. Overlapping selections are not additive.
+- A local API sample used 24 timed calls per operation after warmup. Plain, protected and indexed variants used 11 statements for creation with history, one for retrieval and lists, and 17 for each PATCH. Review found and removed a redundant PATCH read. Median 20-row list times were 2.77, 3.26 and 3.20 ms. The corresponding p95 values were 5.32, 10.11 and 4.05 ms. The sample was sequential with concurrent host work. It does not establish a sustained throughput or latency guarantee.
+- Unsupported operations include protected full-text and partial search, ordering, direct public SQL projection and protected background transfer files. Use a distinct approved display field and authorized synchronous transfer. Conversion requires reviewed owner DDL and drained writers. Exact-column identifiers depend on stable index material. Verify package replay and recovery in each target environment. Custom events, backups and legacy artifacts require operator review.
+- Codex reviewed the changes and failure paths. This is representative engineering verification. It supplies no independent security certification. Historical F8 remains open. Deployment, production Remote MCP and public release remain NO-GO.
+
 ## Stage 15.6.7.D · Progressive modularization and PostgreSQL migration architecture
 
 [Example and package author guide](aonida/progressive-modularization.md) · [Upgrade and recovery](aonida/migrations.md) · [CLI](aonida/cli-and-diagnostics.md)

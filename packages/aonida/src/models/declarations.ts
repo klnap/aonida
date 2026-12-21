@@ -98,7 +98,7 @@ export const decimalRange = scalar<Fields.DecimalRangeField>()('decimalRange')
 export const date = scalar<Fields.DateField>()('date')
 export const datetime = scalar<Fields.DateField>()('datetime')
 type SimpleLink = Omit<Options<Fields.LinkField>, 'types' | 'models'>
-type AdvancedLink = Pick<SimpleLink, 'localized' | 'immutable' | 'description' | 'required' | 'trackChanges'> & {
+type AdvancedLink = Pick<SimpleLink, 'localized' | 'immutable' | 'description' | 'required' | 'encrypted' | 'trackChanges'> & {
   readonly types: readonly Fields.LinkKind[]
   readonly models?: readonly string[]
   readonly label?: boolean
@@ -136,7 +136,7 @@ type ReferenceDefinition<T extends Reference> = Omit<T, 'to' | 'many'> &
   (T extends { many: true } ? { readonly hasMany: true } : { readonly hasMany?: boolean })
 
 type ReferenceOptions = Omit<Reference, 'to'>
-type AssociationOptions<F extends FieldMap> = Pick<ReferenceOptions, 'label' | 'description' | 'localized' | 'required' | 'immutable' | 'trackChanges'> & {
+type AssociationOptions<F extends FieldMap> = Pick<ReferenceOptions, 'label' | 'description' | 'localized' | 'required' | 'immutable' | 'encrypted' | 'trackChanges'> & {
   readonly many: true
   readonly fields: F
   readonly minItems?: number
@@ -145,7 +145,7 @@ type AssociationOptions<F extends FieldMap> = Pick<ReferenceOptions, 'label' | '
 function association<const F extends FieldMap>(to: string, options: AssociationOptions<F>) {
   const { many, fields, minItems, maxItems, ...rest } = options
   if (many !== true || typeof to !== 'string' || !to.trim() || !fields || !Object.keys(fields).length ||
-      Object.keys(rest).some(key => !['label', 'description', 'localized', 'required', 'immutable', 'trackChanges'].includes(key)))
+      Object.keys(rest).some(key => !['label', 'description', 'localized', 'required', 'immutable', 'encrypted', 'trackChanges'].includes(key)))
     throw new OperationError('INVALID_FIELD', 'Association fields require many: true, one target, and nonempty metadata. Use a separate model for inverse or assignment rules.')
   return array({ ...rest, uniqueBy: 'target', ...(minItems !== undefined && { minRows: minItems }),
     ...(maxItems !== undefined && { maxRows: maxItems }), fields: {
@@ -287,7 +287,7 @@ function declareModel<S extends boolean>(singleton: S) {
     if (['id', 'admin', 'singleton'].some(key => key in options))
       throw new OperationError('INVALID_MODEL', 'Use name and dashboard in model declarations.')
     if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
-    checkKeys<ModelOptions>(options, 'model.' + name, { name: true, upload: true, dashboard: true, fields: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+    checkKeys<ModelOptions>(options, 'model.' + name, { encrypted: true, name: true, upload: true, dashboard: true, fields: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
     return {
       ...rest, name: options.name as T['name'], id: options.name as T['name'],
       singleton,

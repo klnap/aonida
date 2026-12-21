@@ -3,7 +3,7 @@ import type { SQL } from './orm/sql.js'
 import type { PhysicalTable, PostgresModelSchema } from './schema.js'
 
 type Stage = 'draft' | 'published' | undefined
-const types = { text: 'text', doublePrecision: 'double precision', numeric: 'numeric', boolean: 'boolean',
+const types = { bytea: 'bytea', text: 'text', doublePrecision: 'double precision', numeric: 'numeric', boolean: 'boolean',
   date: 'date', timestamp: 'timestamptz', integer: 'integer', smallint: 'smallint' }
 
 export function documentSource(model: PostgresModelSchema, locale?: string, stage?: Stage, fields?: ReadonlySet<string>): SQL {
@@ -27,12 +27,15 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
     if (!column.fieldPath) return sql`r.${key}`
     const path = sql`ARRAY[${sql.join(column.fieldPath.map(part => sql`${part}`), sql`, `)}]::text[]`
     const value = sql`d.snapshot #> ${path}`
-    const proposed = column.measurementBase ? sql`CASE ${value} ->> 'unit' ${sql.join(
+    const prefix = (alias: string) => sql`substring((${sql.identifier(alias)}.snapshot #>> ${path})::bytea from 1 for 32)`
+    const proposed = column.lookup ? prefix('d') : column.measurementBase ? sql`CASE ${value} ->> 'unit' ${sql.join(
       Object.entries(column.measurementBase.factors).map(([unit, factor]) =>
         sql`WHEN ${unit} THEN (((${value} ->> 'value')::numeric * ${factor.multiplier}::numeric + ${factor.offset}::numeric) * 1e32::numeric)`),
       sql` `)} END` : column.dataType === 'jsonb' ? sql`NULLIF(${value}, 'null'::jsonb)`
       : sql`(d.snapshot #>> ${path})::${sql.raw(types[column.dataType])}`
-    const changed = localized ? sql`TRUE` : sql`(r.published_at IS NULL OR b.id IS NULL OR ${value} IS DISTINCT FROM (b.snapshot #> ${path}))`
+    const changed = localized ? sql`TRUE` : column.encrypted || column.lookup
+      ? sql`(r.published_at IS NULL OR b.id IS NULL OR ${prefix('d')} IS DISTINCT FROM ${prefix('b')})`
+      : sql`(r.published_at IS NULL OR b.id IS NULL OR ${value} IS DISTINCT FROM (b.snapshot #> ${path}))`
     return sql`CASE WHEN d.id IS NOT NULL AND ${changed} THEN ${proposed} ELSE r.${key} END AS ${key}`
   })
   const select = localized

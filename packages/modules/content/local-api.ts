@@ -664,7 +664,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         ...(locale ? { locale } : {}), scope: locale ? 'localized' : model.localization === 'none' ? 'document' : 'shared',
         ...(beforeVersion !== undefined ? { versionBefore: beforeVersion } : {}),
         ...(afterVersion !== undefined ? { versionAfter: afterVersion } : {}),
-        changedFields: [...changedFields].sort(), changes,
+        changedFields: [...changedFields].sort(), changes: redactOperationChanges(changes, model.encryptedPaths ?? []),
         revisionReferences, createdAt: new Date().toISOString(),
       })
     }
@@ -837,8 +837,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       } else await save(locale, current)
     }
     if (!model.publishing) {
-      if (Object.keys(split.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: split.document })
-      if (locale && Object.keys(split.locale).length) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument!.id, locale, data: split.locale })
+      if (Object.keys(split.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: split.document, ...(model.encryptedPaths && { current: current.document }) })
+      if (locale && Object.keys(split.locale).length) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument!.id, locale, data: split.locale, ...(model.encryptedPaths && { current: current.localeDocument! }) })
     }
     const updated: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
@@ -1931,7 +1931,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         } })
       const entries = result.entries.slice(0, size).map(entry => {
         const definition = modelMap.get(entry.sourceModel)
-        const titleField = definition?.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string' && field.trackChanges)
+        const titleField = definition?.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string' && !field.encrypted && field.trackChanges)
         return titleField && canReadComputedDependency(definition!, titleField, input.context) ? entry : { ...entry, sourceTitle: entry.sourceId }
       })
       return { entries, complete: result.complete || result.entries.length > size, unsupported: result.unsupported, hasMore: result.entries.length > size }
@@ -1986,7 +1986,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
           const definition = modelMap.get(ref.model)
           const version = target && definition ? referenceProjections(definition, target, input.stage, localeCodes)
             .find(item => definition.localization === 'none' || item.locale === locale) : undefined
-        const titleField = definition?.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string' && field.trackChanges)
+        const titleField = definition?.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string' && !field.encrypted && field.trackChanges)
         const title = version && definition && titleField && canReadComputedDependency(definition, titleField, input.context)
           ? documentTitle(definition, overlayFields(version.shared, version.localized, definition.fields), ref.id) : undefined
         resolved.set(ref, { ...ref, available, ...(title ? { targetTitle: title } : {}) })

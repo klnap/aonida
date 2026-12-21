@@ -451,7 +451,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
   const titleField = model.titleField ?? 'id'
   const configuredColumns = useMemo(() => new Map((model.admin?.columns ?? []).map(column => [column.field, column])), [model.admin?.columns])
   const fields = useMemo(() => {
-    const available = model.fields.filter(field => !field.sensitive && !field.admin?.condition)
+    const available = model.fields.filter(field => !field.sensitive && !field.encrypted && !field.admin?.condition)
     const scalar = available.filter(field =>
       ['text', 'textarea', 'identifier', 'number', 'checkbox', 'select', 'date', 'datetime'].includes(field.type))
     const media = available.filter(field => field.type === 'assetUsage')

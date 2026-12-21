@@ -5,7 +5,7 @@ import type { JSONField, JsonValue } from './types.js'
 
 const kinds = ['Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'] as const
 type Geometry = typeof kinds[number]
-type Options = Pick<JSONField, 'required' | 'localized' | 'immutable' | 'trackChanges' | 'label' | 'description'> & {
+type Options = Pick<JSONField, 'required' | 'localized' | 'immutable' | 'encrypted' | 'trackChanges' | 'label' | 'description'> & {
   geometry?: readonly Geometry[]
   maxBytes?: number
   maxPositions?: number

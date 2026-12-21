@@ -1,5 +1,7 @@
 # CLI and application diagnostics
 
+See [encryption and data protection](encryption.md) for protected field, index, cache and migration rules.
+
 The framework executable is `aonida`. Human-readable command output and prompts use Clack across framework and Management commands; add `--json` to supported operational commands for compact machine output without presentation artifacts. Commands return non-zero status on errors, and `doctor` returns `1` when a check is unavailable, misconfigured, or degraded. Unknown means the current process has no safe evidence and does not by itself fail Doctor.
 
 Run these commands with the project-local executable, for example `bun run aonida migration:create initial`. Use `--help` or `-h` alone after a framework command to see usage without loading the project. The two generators accept one optional positional argument, a name for `migration:create` or an output path for `types:generate`. Neither accepts `--json`. Use an explicit relative path such as `./-types.ts` for a filename starting with a dash.

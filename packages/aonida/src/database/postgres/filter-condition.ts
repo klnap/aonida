@@ -3,7 +3,7 @@ import type { DatabasePredicateCondition } from 'aonida/database'
 import { sql } from './orm/index.js'
 import type { SQL } from './orm/index.js'
 
-export function filterConditionSql(column: SQL, operator: DatabasePredicateCondition['operator'], value: DatabasePredicateCondition['value']): SQL {
+export function filterConditionSql(column: SQL, operator: DatabasePredicateCondition['operator'], value: DatabasePredicateCondition['value'] | Buffer | (Buffer | null)[]): SQL {
   if (operator === 'isNull') return value === true ? sql`${column} IS NULL` : sql`${column} IS NOT NULL`
   if (operator === 'contains') return sql`POSITION(${value as string} IN ${column}) > 0`
   if (operator === 'notContains') return sql`POSITION(${value as string} IN ${column}) = 0`

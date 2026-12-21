@@ -1,3 +1,4 @@
+import { transitionMarker } from './encryption-maintenance.js'
 import type { CompiledSchema } from '../index.js'
 import { fieldCatalog } from '../../application/cli-discovery.js'
 import { compilePostgresSchema } from './schema.js'
@@ -24,7 +25,20 @@ export async function inspectModels(schema: CompiledSchema, modules: ReadonlyMap
     const indexes = buildEntitySchemas({ models: [item] }).flatMap(entity =>
       [...entity.meta.indexes, ...entity.meta.uniques].map(index => ({ table: entity.tableName, name: index.name,
         properties: index.properties, unique: entity.meta.uniques.includes(index) })))
+    function protectionFields(fields: typeof model.fields): unknown[] {
+      return fields.flatMap(field => {
+        const columns = [...document.columns, ...localized?.columns ?? []].filter(c => c.fieldPath?.join('.') === field.path)
+        const stored = columns.find(c => c.encrypted)
+        return [{ path: field.path, encrypted: !!field.encrypted, sensitive: !!field.sensitive,
+          source: field.encryptionSource ?? (field.encrypted === false ? 'field' : 'default'),
+          storage: columns.map(c => ({ column: c.name, type: c.dataType })),
+          lookup: field.exact ? 'exact' : null, unique: field.unique, search: model.search?.fields.some(s => s.path === field.path) ?? false,
+          ...(stored && { markers: ['protect','disclose'].map(direction => transitionMarker(model.id, { path: field.path, direction: direction as 'protect' | 'disclose' })) }) },
+          ...protectionFields(field.fields ?? []), ...(field.blocks ?? []).flatMap(block => protectionFields(block.fields))]
+      })
+    }
     return { name: model.id, type: model.singleton ? 'singleton' : 'collection', module: modules.get(model.id) ?? null,
+      ...(section === '--encryption' && { encryption: { default: !!model.encrypted, fields: protectionFields(model.fields) }, indexes }),
       migrationOwner: owner ?? 'application',
       ...(!section && { fields: fieldCatalog(model.fields), localization: model.localization }),
       ...(!section || section === '--storage' ? { storage } : {}),

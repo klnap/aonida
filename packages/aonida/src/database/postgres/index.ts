@@ -36,7 +36,7 @@ import { postgresMedia } from "../../../../modules/media/postgres/media.js"
 import { postgresHierarchy, lockAssignments, validateAssignmentsAfterMove, validatePostgresPaths } from "../../../../modules/taxonomy/postgres/hierarchy.js"
 import { postgresOrderable, removeRankings, removeLocaleRanking } from "../../../../modules/ordering/postgres/orderable.js"
 import type { CompiledSchema, DatabaseAdapter, DatabaseAdapterConfig, DatabaseCapabilities, DatabaseConnectionContext, DatabaseTransaction, OutboxEvent } from '../index.js'
-import { compilePostgresSchema } from './schema.js'
+import { physicalIdentifier, compilePostgresSchema } from './schema.js'
 import type { PostgresModelSchema } from './schema.js'
 import { postgresTags, tagPredicate } from '../../../../modules/content/postgres/tags.js'
 import { postgresDocuments, readEditorialFeed } from "../../../../modules/content/postgres/documents.js"
@@ -44,6 +44,7 @@ import { postgresLocalization } from "../../../../modules/localization/postgres/
 import { databaseError, firstRow, safeOperation } from './result.js'
 
 export interface PostgresOptions {
+  readonly maintenance?: boolean
   readonly url: string
   readonly outbox?: PostgresOutboxOptions
   readonly deliverEvent?: Parameters<typeof postgresOutbox>[2]
@@ -61,10 +62,40 @@ export function postgresDatabase(options: PostgresOptions): DatabaseAdapterConfi
   if (options.connectTimeoutSeconds !== undefined && (!Number.isFinite(options.connectTimeoutSeconds) || options.connectTimeoutSeconds <= 0)) throw new OperationError('DATABASE_ADAPTER_ERROR', 'connectTimeoutSeconds must be a positive number.')
   return {
     id: 'postgres',
-    async initialize(schema) {
+    async initialize(schema, encryption) {
       const physical = compilePostgresSchema(schema)
+      for (const entry of physical.models) if (entry.model.encryptedPaths) {
+        if (!encryption) throw new OperationError('INVALID_CONFIG', 'Encrypted models require encryption keys.')
+        Object.defineProperty(entry, 'protection', { value: encryption })
+      }
       const orm = await createOrm({ url: options.url, ...(options.maxConnections !== undefined ? { maxConnections: options.maxConnections } : {}), ...(options.connectTimeoutSeconds !== undefined ? { connectTimeoutSeconds: options.connectTimeoutSeconds } : {}) })
       try {
+        if (encryption && physical.models.some(m => m.model.encryptedPaths) && !options.maintenance) {
+          const db = databaseOf(orm.em)
+          const tables = physical.models.filter(m => m.model.encryptedPaths).flatMap(m => [m.document, ...m.localized ? [m.localized] : []])
+          const names = tables.map(t => t.name)
+          for (const entry of physical.models) if (entry.revisionTable && entry.model.encryptedPaths) names.push(entry.revisionTable)
+          const catalog = await db.execute(sql`SELECT c.relname, a.attname, a.atttypid = 'bytea'::regtype AS binary,
+            to_regclass('public.aonida_search_state') IS NOT NULL AS search
+            FROM pg_class c JOIN pg_attribute a ON c.oid=a.attrelid AND NOT a.attisdropped AND a.attnum>0
+            WHERE c.relnamespace='public'::regnamespace AND c.relname IN (${sql.join(names.map(name => sql`${name}`), sql`, `)})`)
+          if (catalog.some(c => c.attname.startsWith('aonida_transition_')))
+            throw new OperationError('DATABASE_MIGRATION_ERROR', 'Finish protected data conversion before startup.')
+          for (const table of tables) {
+            const columns = catalog.filter(c => c.relname === table.name)
+            if (columns.some(c => c.binary && !table.columns.some(t => (t.encrypted || t.lookup) && t.name === c.attname)) || table.columns.some(c => c.encrypted || c.lookup
+              ? !columns.some(stored => stored.attname === c.name && stored.binary) ||
+                columns.some(stored => stored.attname === physicalIdentifier(c.fieldPath!.map(physicalIdentifier).join('_')))
+              : false))
+              throw new OperationError('DATABASE_MIGRATION_ERROR', 'Finish protected column migrations and verify encryption.indexKey before startup.')
+          }
+          if (catalog[0]?.search) {
+            const { searchFingerprint } = await import('../../../../modules/content/postgres/search-schema.js')
+            const [state] = await db.execute(sql`SELECT fingerprint FROM public.aonida_search_state`)
+            if (state?.fingerprint !== searchFingerprint(physical))
+              throw new OperationError('DATABASE_MIGRATION_ERROR', 'Rebuild search projections with search:reindex before serving protected models.')
+          }
+        }
         const adapter = createAdapter(options, schema, physical, orm)
         bindPool(adapter, options.url, () => orm.em.getConnection().getNativeClient())
         return adapter

@@ -1416,6 +1416,7 @@ export const en = {
       pagination: 'Page {{page, number}} of {{total, number}}',
     },
     fields: {
+      encryptedValue: 'Encrypted in storage', sensitiveValue: 'Sensitive',
       conditionUnavailable: 'Unavailable for the current {{field}} value.',
       loadingContent: 'Loading page',
       loadingRichTextView: 'Loading rich text…',

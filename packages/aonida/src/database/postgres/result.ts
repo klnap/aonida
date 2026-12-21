@@ -37,3 +37,4 @@ export function timestampValue(value: unknown): string {
   }
   throw new OperationError('DATABASE_OPERATION_ERROR', 'PostgreSQL returned an invalid system timestamp.')
 }
+export { exactToken, openField, sealField, transformSnapshot } from './protected-value.js'

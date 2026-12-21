@@ -2,9 +2,12 @@ import { measurementKey } from '../../models/measurement.js'
 import { OperationError } from "../../errors.js"
 import type { CompiledField, CompiledModel, CompiledSchema } from 'aonida/database'
 
-export type PhysicalDataType = 'text' | 'doublePrecision' | 'numeric' | 'boolean' | 'date' | 'timestamp' | 'jsonb' | 'smallint' | 'integer'
+export type PhysicalDataType = 'bytea' | 'text' | 'doublePrecision' | 'numeric' | 'boolean' | 'date' | 'timestamp' | 'jsonb' | 'smallint' | 'integer'
 
 export interface PhysicalColumn {
+  readonly encrypted?: true
+  readonly lookup?: true
+  readonly indexed?: true
   readonly measurementBase?: import('../../models/measurement.js').MeasurementConfig
   readonly name: string
   readonly fieldPath?: readonly string[]
@@ -42,6 +45,7 @@ export interface PhysicalRelation {
 }
 
 export interface PostgresModelSchema {
+  readonly protection?: import('../../encryption.js').Protection
   readonly model: CompiledModel
   readonly document: PhysicalTable
   readonly localized?: PhysicalTable
@@ -104,6 +108,13 @@ function makeTable(model: CompiledModel, name: string, kind: 'document' | 'local
   }
   const names = new Set(columns.map(column => column.name))
   for (const field of model.fields) addFieldColumns(field, kind, [], columns, names, model.id)
+  for (const column of columns) if (column.lookup) {
+    if (!model.indexKeyId) throw new OperationError('INVALID_CONFIG', 'Compile indexed encryption with an application key.')
+    const name = physicalIdentifier(column.name + '_' + model.indexKeyId)
+    if (names.has(name)) throw new OperationError('PHYSICAL_NAME_COLLISION', 'Duplicate exact index column.')
+    names.add(name)
+    Object.assign(column, { name })
+  }
   columns.push({ name: 'created_at', dataType: 'timestamp', unique: false })
   columns.push({ name: 'updated_at', dataType: 'timestamp', unique: false })
   const indexes = (model.indexes ?? []).filter(index => index.localized === (kind === 'localized')).map(index => {
@@ -111,7 +122,7 @@ function makeTable(model: CompiledModel, name: string, kind: 'document' | 'local
       if (path === 'createdAt' || path === 'updatedAt') return physicalIdentifier(path)
       const column = columns.find(item => item.fieldPath?.join('.') === path)
       if (!column) throw new OperationError('UNSUPPORTED_FIELD_STORAGE', 'Index requires a scalar column on the same table.')
-      return column.name
+      return columns.find(item => item.lookup && item.fieldPath?.join('.') === path)?.name ?? column.name
     }
     const properties = index.fields.map(columnName)
     if (index.localized) properties.unshift('locale')
@@ -143,6 +154,19 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
   names.add(columnName)
   const type = field.type === 'relationship' ? 'text' : physicalDataType(field, modelId)
   const initial = field.defaultValue !== undefined ? field.defaultValue : inheritedDefault?.[field.name]
+  if (field.encrypted) {
+    const add = (suffix: string, lookup: boolean) => {
+      const name = physicalIdentifier(columnName + suffix)
+      if (names.has(name)) throw new OperationError('PHYSICAL_NAME_COLLISION', 'Duplicate encrypted column.')
+      names.add(name)
+      columns.push({ name, fieldPath: path, dataType: 'bytea', unique: lookup && field.unique,
+        ...(lookup ? { lookup: true as const } : { encrypted: true as const }),
+        ...(field.exact && { indexed: true as const }) })
+    }
+    add('_sealed', false)
+    if (field.exact) add('_exact', true)
+    return
+  }
   if (field.measurement) {
     const base = physicalIdentifier(columnName + '_base')
     if (names.has(base)) throw new OperationError('PHYSICAL_NAME_COLLISION', 'Duplicate measurement base column.')

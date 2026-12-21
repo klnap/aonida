@@ -5,7 +5,7 @@ import { array, group, json, type FieldMap } from './declarations.js'
 import { image } from './media-presets.js'
 import type { GroupField } from './types.js'
 
-type Common = Pick<GroupField, 'required' | 'localized' | 'label' | 'description' | 'trackChanges' | 'immutable'>
+type Common = Pick<GroupField, 'required' | 'localized' | 'label' | 'description' | 'encrypted' | 'trackChanges' | 'immutable'>
 const providers = ['youtube', 'vimeo', 'spotify', 'soundcloud', 'figma'] as const
 const embedValue = z.strictObject({ provider: z.enum(providers), url: z.string().max(2048) })
 

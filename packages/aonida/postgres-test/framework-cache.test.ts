@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,13 +28,14 @@ const providers = {
 }
 
 for (const [name, factory] of Object.entries(providers)) {
-  test.skipIf((name === 'redis' && !process.env.AONIDA_CACHE_REDIS_URL) || (name === 'valkey' && !process.env.AONIDA_CACHE_VALKEY_URL))(
-    name + ' caches JSON, isolates copies and fences late fills across invalidation', async () => {
+  for (const encrypted of [true, false]) test.skipIf((name === 'redis' && !process.env.AONIDA_CACHE_REDIS_URL) || (name === 'valkey' && !process.env.AONIDA_CACHE_VALKEY_URL))(
+    name + (encrypted ? ' encrypted' : '') + ' caches JSON, isolates copies and fences late fills across invalidation', async () => {
       await withDatabase(async url => {
         await migrate({ url, folder: playgroundMigrations })
         if (name === 'postgres') await preparePostgresCache(url)
         const provider = factory(url)
-        const start = () => createApp({ models: [], database: { url, migrations: playgroundMigrations }, providers: { cache: provider }, logger: () => {} })
+        const encryption = encrypted ? { key: randomBytes(32).toString('base64') } : undefined
+        const start = () => createApp({ ...(encryption && { encryption }), models: [], database: { url, migrations: playgroundMigrations }, providers: { cache: provider }, logger: () => {} })
         const first = await start()
         const second = await start()
         const a = first.cache

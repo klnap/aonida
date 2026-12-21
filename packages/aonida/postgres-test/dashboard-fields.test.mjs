@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { test, expect } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
 import { Model, text, telephone, measurement, select, multiSelect } from '../src/models/declarations.js'
@@ -19,7 +20,7 @@ const models = [
         dashboard: { condition: { and: [{ field: 'country', exists: true }, { not: { field: 'country', equals: 'DE' } }] } } }),
       summary: text({ dashboard: { readOnly: { field: 'country', equals: 'DE' } } }),
       extras: multiSelect({ options: () => ['Gift', 'Wrap'] }),
-      phone: telephone({ defaultCountry: 'PL', dashboard: { preferredCountries: ['PL', 'DE'] } }),
+      phone: telephone({ encrypted: true, defaultCountry: 'PL', dashboard: { preferredCountries: ['PL', 'DE'] } }),
       weight: measurement({ unit: 'kg', units: ['kg', 'lb'], precision: 3 }),
       country: select({ options: ['PL', 'DE'] }),
       city: select({
@@ -94,6 +95,7 @@ test.runIf(tools)(
           const weight = page.locator('input[inputmode=decimal]')
           expect(await weight.inputValue()).toBe('4.536')
           const phone = page.locator('input[type=tel]')
+          await page.getByText('Encrypted in storage', { exact: false }).first().waitFor()
           await phone.fill('512 345 678')
           await phone.press('Tab')
           const read = () => services.api.findById({ model: 'managed', id, stage: 'draft' })
@@ -132,7 +134,7 @@ test.runIf(tools)(
       undefined,
       undefined,
       undefined,
-      { models },
+      { models, encryption: { key: randomBytes(32).toString('base64') } },
     ),
   90000,
 )

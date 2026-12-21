@@ -466,7 +466,7 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 }
 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
-  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'trackChanges', 'sensitive', 'content', 'admin']
+  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'trackChanges', 'encrypted', 'sensitive', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength'],
     textarea: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength', 'minRows', 'maxRows'],
@@ -527,6 +527,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     validateCondition(field.required, path + '.' + field.name + '.required')
   if (field.immutable !== undefined && ['computed', 'generated'].includes(field.type)) fail('INVALID_FIELD', 'Derived fields cannot be immutable.')
   if (field.unique && ['group', 'array', 'blocks'].includes(field.type)) fail('INVALID_FIELD', `unique is not supported on structural field "${path}.${field.name}".`)
+  if (field.encrypted !== undefined && typeof field.encrypted !== 'boolean') fail('INVALID_FIELD', 'encrypted must be a boolean.')
   if (field.sensitive !== undefined && typeof field.sensitive !== 'boolean') fail('INVALID_FIELD', 'sensitive must be a boolean.')
   if (field.sensitive && (field.content?.public || field.trackChanges || field.defaultValue !== undefined && typeof field.defaultValue !== 'function' ||
     ['identifier', 'computed', 'generated', 'group', 'array', 'blocks', 'table', 'relationship', 'polymorphicRelationship', 'assetUsage', 'richText', 'link', 'userReference'].includes(field.type))) {

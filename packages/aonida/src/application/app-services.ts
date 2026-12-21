@@ -1,3 +1,4 @@
+import { protection } from '../encryption.js'
 import { asFunction, asValue } from 'awilix'
 import { createModuleLifecycle } from './module-lifecycle.js'
 import { createServiceContainer } from './service-container.js'
@@ -221,6 +222,7 @@ export interface AppServices {
 
 function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   validateConfig(config)
+  const encryption = config.encryption === undefined ? undefined : protection(config.encryption)
   if (config.providers?.cache !== undefined) cacheSettings(config.providers.cache)
   validateTranslationConfig(config.providers?.translation, config.translation)
   const orderedModules = resolveModules(config.modules)
@@ -264,6 +266,16 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   }
   validateModuleContributions(orderedModules, models)
   const schema = compileLogicalSchema({ ...config, modules: orderedModules, inactiveModules: config.modules?.filter(module => module.enabled === false) ?? [] }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
+  const protectedModels = [...schema.models, ...schema.retainedModels ?? []].filter(model => model.encryptedPaths)
+  if (protectedModels.length) {
+    if (!encryption) throw new OperationError('INVALID_CONFIG', 'Encrypted fields require Config.encryption.')
+    const indexed = (field: import('../models/schema.js').CompiledField): boolean =>
+      Boolean(field.exact || field.fields?.some(indexed))
+    for (const model of protectedModels)
+      Object.assign(model, { indexKeyId: encryption.indexId })
+    if (!encryption.stableIndex && protectedModels.some(model => model.publishing || model.fields.some(indexed)))
+      throw new OperationError('INVALID_CONFIG', 'Supply a stable encryption.indexKey for rotation with indexes or drafts.')
+  }
   for (const module of orderedModules) if (module.redirects !== undefined) {
     if (module.name !== 'redirects') throw new OperationError('INVALID_CONFIG', 'Redirects configuration must belong to the "redirects" module.')
     validateRedirectConfiguration(module.redirects, new Map(schema.models.map(model => [model.id, model])))
@@ -272,7 +284,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
     throw new OperationError('INVALID_CONFIG', 'Import/export implementations must belong to the "content-transfer" module.')
   }
   const userFields = compileAccessUserFields(config.accessManagement?.userFields ?? [], fields, blocks)
-  return { orderedModules, moduleRegistry, permissions, fields, blocks, richText, models, schema, userFields, notifications }
+  return { encryption, orderedModules, moduleRegistry, permissions, fields, blocks, richText, models, schema, userFields, notifications }
 }
 
 export function compileAppSchema(config: Omit<AppDefinition, 'database'>): CompiledSchema {
@@ -290,7 +302,7 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
       const correlationId = execution.current()?.context.correlationId
       config.logger?.(correlationId ? { ...entry, correlationId } : entry)
     })
-    database = config.database ? await config.database.initialize(compiled.schema) : undefined
+    database = config.database ? await config.database.initialize(compiled.schema, compiled.encryption) : undefined
     return await assembleAppServices(root, config, compiled, email, database, execution, getApp)
   } catch (error) {
     const cleanup = await Promise.allSettled([
@@ -341,7 +353,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const services = root.register({
     database: asValue(database),
     schema: asValue(schema),
-    cache: asFunction(() => provider && createContentCache(provider, schema))
+    cache: asFunction(() => provider && createContentCache(provider, schema, compiled.encryption))
       .singleton().disposer(cache => cache?.close()),
     ordering: asFunction(({ database, schema }) => createOrderingAPI(database, schema)).singleton(),
   })

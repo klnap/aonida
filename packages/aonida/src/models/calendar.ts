@@ -4,7 +4,7 @@ import { OperationError } from '../errors.js'
 import { json, text } from './declarations.js'
 import type { TextField } from './types.js'
 
-type Common = Pick<TextField, 'required' | 'localized' | 'label' | 'description' | 'immutable' | 'trackChanges'>
+type Common = Pick<TextField, 'required' | 'localized' | 'label' | 'description' | 'immutable' | 'encrypted' | 'trackChanges'>
 type Precision = 'year' | 'month' | 'day'
 interface PartialOptions extends Common {
   precision?: readonly Precision[]

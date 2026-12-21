@@ -16,7 +16,7 @@ export interface DraftRecovery {
 }
 
 export function recoveryField(field: DashboardField): boolean {
-  return field.trackChanges !== false && supported.has(field.type)
+  return !field.encrypted && !field.sensitive && field.trackChanges !== false && supported.has(field.type)
     && (field.fields?.every(recoveryField) ?? true)
     && (field.blocks?.every(block => block.fields.every(recoveryField)) ?? true)
 }

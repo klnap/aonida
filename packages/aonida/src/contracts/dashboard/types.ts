@@ -154,6 +154,7 @@ export interface DashboardField {
   readonly required: boolean
   readonly requiredWhen?: import('../../models/types.js').FieldCondition
   readonly trackChanges?: boolean
+  readonly encrypted?: true
   readonly sensitive?: true
   readonly publicContent?: { readonly public: boolean; readonly filter: boolean; readonly sort: boolean; readonly search: boolean }
   readonly unique?: boolean

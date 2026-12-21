@@ -1,3 +1,4 @@
+import { resolveEncryption } from './encryption.js'
 import { imageMapConfig, type ImageMapConfig } from './image-map-config.js'
 import { mediaPolicy, type MediaPolicy } from './media-presets.js'
 import { compileMeasurement, type MeasurementConfig } from './measurement.js'
@@ -21,6 +22,9 @@ import { validateComputationGraph } from "../../../modules/content/computation.j
 import type { StorageAdapter } from '../providers/storage/types.js'
 
 export interface CompiledField {
+  readonly encrypted?: boolean
+  readonly encryptionSource?: 'inherited' | 'field'
+  readonly exact?: true
   readonly resolveOptions?: import('./validation.js').OptionSource
   readonly dependsOn?: readonly string[]
   readonly linkTypes?: readonly import('./types.js').LinkKind[]
@@ -123,6 +127,9 @@ export interface CompiledBlock {
 }
 
 export interface CompiledModel {
+  readonly encrypted?: boolean
+  readonly indexKeyId?: string
+  readonly encryptedPaths?: readonly string[]
   readonly tableName?: string
   readonly indexes?: readonly CompiledIndex[]
   readonly access?: import("../../../modules/auth/record-access.js").ModelRecordAccess
@@ -181,6 +188,7 @@ export function compileAccessUserFields(fields: readonly Field[], fieldTypes: Fi
 }
 
 function assertProfileFieldStorage(field: Field, blocks: BlockRegistry, active: Set<string>): void {
+  if (field.encrypted) fail('INVALID_CONFIG', 'User profiles do not support field encryption.')
   if (field.type === 'relationship' || field.type === 'assetUsage' || field.type === 'identifier') {
     fail('INVALID_FIELD', `User profile field "${field.name}" uses ${field.type}, which requires native relational or document persistence.`)
   }
@@ -362,7 +370,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
       const target = compiledModels.find(candidate => candidate.id === field.relationTo)
       const targetField = target?.fields.find(candidate => candidate.name === field.filter!.targetField)
       const scalarTypes = new Set(['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'])
-      if (field.path.includes('.') || field.path.includes('[') || !source || source.sensitive || targetField?.sensitive || source.localized !== field.localized || !scalarTypes.has(source.dataType) || target && !targetField || targetField && (!scalarTypes.has(targetField.dataType) || source.dataType !== targetField.dataType)) {
+      if (field.path.includes('.') || field.path.includes('[') || !source || source.sensitive || source.encrypted || targetField?.encrypted || targetField?.sensitive || source.localized !== field.localized || !scalarTypes.has(source.dataType) || target && !targetField || targetField && (!scalarTypes.has(targetField.dataType) || source.dataType !== targetField.dataType)) {
         fail('INVALID_FIELD', `Relationship filter "${model.id}.${field.path}" must connect same-scope root scalar fields of the same type.`)
       }
     }
@@ -484,6 +492,7 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
       fail('INVALID_LOCALIZATION', `Invalid publication completeness policy for "${model.id}".`)
     }
     const compiledFields = model.fields.map(field => compileField(field, model.id, '', inherited, mode, fields, blocks, new Set(), new Set()))
+    const encryptedPaths = resolveEncryption(model, compiledFields)
     validateFieldConditions(compiledFields, compiledFields, model.id)
     const manualOrderField = 'manualOrderField' in model ? model.manualOrderField : undefined
     if (manualOrderField !== undefined && (!lifecycle.drafts || model.singleton ||
@@ -492,6 +501,8 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
     }
     const indexes = compileIndexes(model.id, compiledFields, model.indexes)
     const compiled: CompiledModel = {
+      ...(model.encrypted !== undefined && { encrypted: model.encrypted }),
+      ...(encryptedPaths.length && { encryptedPaths }),
       ...(indexes.length ? { indexes } : {}),
       id: model.id,
       ...(model.tableName !== undefined && { tableName: model.tableName }),
@@ -610,6 +621,7 @@ function compileField(
     ...(field.type === 'identifier' && 'previousName' in field && typeof field.previousName === 'string' ? { previousName: field.previousName } : {}),
     ...(field.admin?.readOnly === true ? { readOnly: true } : {}),
     ...(isGroupField(field) && imageMapConfig in field ? { imageMap: (field as GroupField & { [imageMapConfig]: ImageMapConfig })[imageMapConfig] } : {}),
+    ...(field.encrypted !== undefined && { encrypted: field.encrypted }),
     ...(field.sensitive && { sensitive: true as const }),
     trackChanges: !field.sensitive && field.trackChanges !== false,
     ...(field.content !== undefined ? { content: {
@@ -881,7 +893,7 @@ function validateFieldDefaults(fields: readonly CompiledField[], modelId: string
   for (const field of fields) if (field.source && byName.get(field.source)?.sensitive) fail('INVALID_FIELD', 'Sensitive fields cannot supply slugs.')
   for (const field of fields) if (field.defaultFrom) {
     const source = byName.get(field.defaultFrom)
-    if (!source || source.sensitive || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
+    if (!source || source.sensitive || source.encrypted || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
     const visited = new Set([field.name])
     let current: CompiledField | undefined = source
     while (current?.defaultFrom) {
@@ -892,7 +904,7 @@ function validateFieldDefaults(fields: readonly CompiledField[], modelId: string
   }
   for (const field of fields) if (field.optionsFrom) {
     const source = byName.get(field.optionsFrom.field)
-    if (!source || source.sensitive || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType)) fail('INVALID_FIELD', `optionsFrom at "${modelId}.${field.path}" must name a same-scope scalar sibling.`)
+    if (!source || source.sensitive || source.encrypted || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType)) fail('INVALID_FIELD', `optionsFrom at "${modelId}.${field.path}" must name a same-scope scalar sibling.`)
   }
   for (const field of fields) {
     if (field.fields) validateFieldDefaults(field.fields, modelId)
@@ -908,7 +920,7 @@ function validateFieldConditions(fields: readonly CompiledField[], rootFields: r
     for (const key of field.dependsOn ?? (field.optionsFrom ? [field.optionsFrom.field] : [])) {
       const root = key.startsWith('$root.')
       const source = resolveConditionDefinition(root ? rootFields : fields, (root ? key.slice(6) : key).split('.'))
-      if (!source || source.sensitive || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType))
+      if (!source || source.sensitive || source.encrypted || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType))
         fail('INVALID_FIELD', 'Invalid choice dependency at ' + modelId + '.' + field.path)
       dependencies.add(source)
     }

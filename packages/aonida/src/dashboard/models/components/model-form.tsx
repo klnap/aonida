@@ -2884,7 +2884,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     <FieldError id={`${controlId}-error`} className="col-span-full" reserveSpace>{error}</FieldError>
   </div>)
   if (field.type === 'array' || field.type === 'blocks') return <ArrayEditor field={field} disabled={disabled} modelId={modelId} client={client} locale={locale} localeMetadata={localeMetadata} onFieldHistory={onFieldHistory} showOptional={showOptional} headerStatus={headerStatus} actions={fieldActionProps} comments={comments} renderSurface={renderInFocus} />
-  const layout = (content: ReactNode, inlineControl = false) => <FieldLayout id={controlId} label={label}
+  const layout = (content: ReactNode, inlineControl = false) => <FieldLayout id={controlId} label={[label, field.encrypted && t('editor.fields.encryptedValue'), field.sensitive && t('editor.fields.sensitiveValue')].filter(Boolean).join(' · ')}
     required={field.required} showOptional={showOptional} description={field.description} shared={!field.localized}
     error={error} actions={fieldActions} inlineControl={inlineControl} status={headerStatus}
     labelAsText={!CustomEditor && ['assetUsage', 'table', 'rating', 'alignment', 'multiSelect', 'checkboxGroup', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type)}
@@ -3543,7 +3543,7 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
       addMediaTrigger.current?.focus()
       setMediaPicker({ epoch, files })
     } : undefined}>
-    <FieldLayout id={sectionId} label={label} labelAsText required={field.required} showOptional={showOptional}
+    <FieldLayout id={sectionId} label={field.encrypted ? [label, t('editor.fields.encryptedValue')].join(' · ') : label} labelAsText required={field.required} showOptional={showOptional}
       description={field.description} shared={!field.localized} error={error}
       status={<>{headerStatus}<Text as="span" size="xsmall" className="text-ui-fg-subtle">{field.minRows !== undefined ? t('editor.fields.array.minimumItems', { items: itemCount, min: field.minRows }) : itemCount}</Text></>}
       actions={<>

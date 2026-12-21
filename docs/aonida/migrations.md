@@ -1,5 +1,7 @@
 # PostgreSQL and migrations
 
+See [encryption and data protection](encryption.md) for protected field, index, cache and migration rules.
+
 PostgreSQL is the supported persistence foundation. On a new database, apply the framework migrations bundled with the installed package before generating application-model migrations. Then create and review application-owned migrations explicitly:
 
 ```sh
