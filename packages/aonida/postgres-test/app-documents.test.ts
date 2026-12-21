@@ -132,7 +132,17 @@ test('App document calls share a verified session and roll back with their opera
       })
       await host.app.api.execute(assign, { rollback: false }, options)
       expect((await tags.assigned(scope, options)).assignments[created.id]).toEqual([])
-      await tags.assign(change, options)
+      const replace = () => tags.replace({ model, documentId: created.id, ids: [tag.id], expectedIds: [] }, options)
+      const settled = await Promise.allSettled([replace(), replace()])
+      expect(settled.filter(item => item.status === 'fulfilled')).toHaveLength(1)
+      expect(settled.find(item => item.status === 'rejected')).toMatchObject({ reason: { code: 'CONCURRENCY_CONFLICT' } })
+      const later = Promise.withResolvers<void>()
+      let detached!: Promise<unknown>
+      await withRequest(request, () => {
+        detached = later.promise.then(() => tags.assigned(scope))
+      })
+      later.resolve()
+      await expect(detached).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(tags.assigned(scope)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.search({ query: 'Blue' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       expect((await host.app.api.search({ query: 'example.pdf' }, options)).results).toMatchObject([{ model: 'asset', data: { id: uploaded.document.id } }])
@@ -365,6 +375,8 @@ test('App document calls share a verified session and roll back with their opera
       await host.services.accessManagement.assignRoles({ userId, roleIds: [], actorId: owner!.id })
       await expect(host.app.media.stat(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.execute(checkCatalog, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await sql`UPDATE public.session SET "expiresAt"=now()-interval '1 minute' WHERE "userId"=${userId}`
+      await expect(withRequest(readerRequest, () => true)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(sequence[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.search({ query: 'Blue' }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.find({ pagination: { total: true }, model }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })

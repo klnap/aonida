@@ -117,15 +117,16 @@ export async function registeredStatus(base: MigrationStatus, schema: CompiledSc
           ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS columns, obj_description(c.oid,'pg_class') AS tag
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE (n.nspname='public' OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$') AND c.relname IN (${sql.join(tables)}) AND c.relkind IN ('r','p','v','m','f')`)
-      const missingColumn = [model.document, model.localized].some(table => {
-        if (!table) return false
+      let missingColumn = false
+      for (const table of [model.document, model.localized]) {
+        if (!table) continue
         const stored = rows.find(row => row.nspname === namespace && row.relname === table.name)
         // A pending additive upgrade must never rebind existing lookup data.
         if (stored && table.columns.some(column => column.lookup && !stored.columns.includes(column.name) &&
-          table.columns.some(sealed => sealed.encrypted && sealed.fieldPath === column.fieldPath && stored.columns.includes(sealed.name))))
+          table.columns.some(sealed => sealed.encrypted && sealed.fieldPath?.join('.') === column.fieldPath?.join('.') && stored.columns.includes(sealed.name))))
           state = 'incompatible'
-        return table.columns.some(column => !stored?.columns.includes(column.name))
-      })
+        missingColumn ||= table.columns.some(column => !stored?.columns.includes(column.name))
+      }
       if (applied === 0 && rows.length > 0 || rows.some(row => row.nspname !== namespace ||
           !['r', 'p'].includes(row.relkind) && !(row.relkind === 'v' && row.writable && String(row.tag).startsWith('model-pair:'))) ||
           (state === 'up-to-date' && (rows.length !== tables.length || missingColumn))) state = 'incompatible'

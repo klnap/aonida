@@ -130,3 +130,11 @@ test('extension requires model consent, a direct owner dependency and a new fiel
   expect(() => compile(['review'], ['catalog'], 'title')).toThrow(/conflicts/)
   expect(compile(['review'], ['catalog']).models[0]?.fields.map(field => field.name)).toEqual(['title', 'note'])
 })
+
+test('draft snapshots require the extension and active target to share a lifecycle', () => {
+  const review = Module({ name: 'review', extensions: [{ model: 'item', fields: { note: text() } }] })
+  const item = Model.collection({ name: 'item', allowExtensions: ['review'], lifecycle: { drafts: true, revisions: true },
+    fields: { title: text() } })
+  expect(() => compileAppSchema({ models: [item], modules: [review({ enabled: false })] })).toThrow(/draft and revision/)
+  expect(compileAppSchema({ models: [item], modules: [review] }).models[0]?.fields.map(field => field.name)).toEqual(['title', 'note'])
+})

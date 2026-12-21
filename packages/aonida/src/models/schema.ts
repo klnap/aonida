@@ -262,6 +262,12 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
   if (inactiveModules.length) {
     // Compile inactive model definitions and extensions in an isolated registry. These definitions are
     // used only for database diff planning, so they cannot become visible through the runtime ModelRegistry.
+    for (const module of inactiveModules) for (const extension of module.extensions ?? []) {
+      const target = compiledModels.find(model => model.id === extension.model)
+      if (target && (target.lifecycle.drafts || target.lifecycle.revisions)) {
+        fail('FIELD_EXTENSION_CONFLICT', `Keep "${module.name}" enabled with "${target.id}" to preserve draft and revision fields, or use a related model.`)
+      }
+    }
     const persistenceFields = new FieldRegistry()
     registerBuiltinFields(persistenceFields)
     const allModules = [...(config.modules ?? []), ...inactiveModules]
