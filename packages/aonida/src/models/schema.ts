@@ -44,6 +44,7 @@ export interface CompiledField {
   readonly index?: true
   readonly unique: boolean
   readonly readOnly?: boolean
+  readonly sensitive?: true
   readonly trackChanges: boolean
   readonly content?: import('../../../modules/content/public/types.js').ContentFieldAccess
   readonly label?: LocalizedDashboardText
@@ -327,7 +328,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
         fail('INVALID_FIELD', 'Unknown internal link model at ' + field.path)
       Object.assign(field, { linkUploads: compiledModels.filter(target => target.upload).map(target => target.id) })
     }
-    if (field.type === 'identifier' && !model.fields.some(source => source.name === field.identifierFrom && (source.type === 'text' || source.type === 'textarea'))) {
+    if (field.type === 'identifier' && !model.fields.some(source => source.name === field.identifierFrom && !source.sensitive && (source.type === 'text' || source.type === 'textarea'))) {
       fail('INVALID_FIELD', `Identifier "${model.id}.${field.path}" must derive from an existing root text or textarea field.`)
     }
     if (field.previousName && (model.fields.some(candidate => candidate.name === field.previousName) ||
@@ -358,7 +359,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
       const target = compiledModels.find(candidate => candidate.id === field.relationTo)
       const targetField = target?.fields.find(candidate => candidate.name === field.filter!.targetField)
       const scalarTypes = new Set(['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'])
-      if (field.path.includes('.') || field.path.includes('[') || !source || source.localized !== field.localized || !scalarTypes.has(source.dataType) || target && !targetField || targetField && (!scalarTypes.has(targetField.dataType) || source.dataType !== targetField.dataType)) {
+      if (field.path.includes('.') || field.path.includes('[') || !source || source.sensitive || targetField?.sensitive || source.localized !== field.localized || !scalarTypes.has(source.dataType) || target && !targetField || targetField && (!scalarTypes.has(targetField.dataType) || source.dataType !== targetField.dataType)) {
         fail('INVALID_FIELD', `Relationship filter "${model.id}.${field.path}" must connect same-scope root scalar fields of the same type.`)
       }
     }
@@ -539,6 +540,7 @@ function compileField(
   if (activeFields.has(field)) fail('INVALID_FIELD', `Circular field definition in model "${modelId}" at "${parentPath}.${field.name}".`)
   activeFields.add(field)
   const path = parentPath ? `${parentPath}.${field.name}` : field.name
+  if (field.sensitive && parentPath) fail('INVALID_FIELD', 'Sensitive fields must be declared at the document root.')
   if (field.type === 'identifier' && parentPath) fail('INVALID_FIELD', `Identifier "${modelId}.${path}" must be a root document field.`)
   const localized = field.type === 'identifier' ? false : field.localized ?? inheritedLocalization
   if (mode === 'none' && localized) fail('INVALID_LOCALIZATION', `Field "${modelId}.${path}" cannot be localized when model localization is "none".`)
@@ -596,7 +598,8 @@ function compileField(
     ...(field.type === 'identifier' && 'from' in field && typeof field.from === 'string' ? { identifierFrom: field.from } : {}),
     ...(field.type === 'identifier' && 'previousName' in field && typeof field.previousName === 'string' ? { previousName: field.previousName } : {}),
     ...(field.admin?.readOnly === true ? { readOnly: true } : {}),
-    trackChanges: field.trackChanges !== false,
+    ...(field.sensitive && { sensitive: true as const }),
+    trackChanges: !field.sensitive && field.trackChanges !== false,
     ...(field.content !== undefined ? { content: {
       ...field.content,
       ...(field.content.filter ? { filter: [...field.content.filter] } : {}),
@@ -781,6 +784,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       }
       const field = known.get(column.field)
       if (!field) fail('INVALID_MODEL', `${path}.field references unknown root field "${column.field}".`)
+      if (field.sensitive) fail('INVALID_MODEL', 'Sensitive fields cannot be collection columns.')
       if (columns.has(column.field)) fail('INVALID_MODEL', `${path}.field duplicates collection column "${column.field}".`)
       columns.add(column.field)
       if (!['text', 'textarea', 'identifier', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'duration', 'bigInteger', 'decimal', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
@@ -845,9 +849,10 @@ function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
 
 function validateFieldDefaults(fields: readonly CompiledField[], modelId: string): void {
   const byName = new Map(fields.map(field => [field.name, field]))
+  for (const field of fields) if (field.source && byName.get(field.source)?.sensitive) fail('INVALID_FIELD', 'Sensitive fields cannot supply slugs.')
   for (const field of fields) if (field.defaultFrom) {
     const source = byName.get(field.defaultFrom)
-    if (!source || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
+    if (!source || source.sensitive || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
     const visited = new Set([field.name])
     let current: CompiledField | undefined = source
     while (current?.defaultFrom) {
@@ -858,7 +863,7 @@ function validateFieldDefaults(fields: readonly CompiledField[], modelId: string
   }
   for (const field of fields) if (field.optionsFrom) {
     const source = byName.get(field.optionsFrom.field)
-    if (!source || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType)) fail('INVALID_FIELD', `optionsFrom at "${modelId}.${field.path}" must name a same-scope scalar sibling.`)
+    if (!source || source.sensitive || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType)) fail('INVALID_FIELD', `optionsFrom at "${modelId}.${field.path}" must name a same-scope scalar sibling.`)
   }
   for (const field of fields) {
     if (field.fields) validateFieldDefaults(field.fields, modelId)
@@ -874,7 +879,7 @@ function validateFieldConditions(fields: readonly CompiledField[], rootFields: r
     for (const key of field.dependsOn ?? (field.optionsFrom ? [field.optionsFrom.field] : [])) {
       const root = key.startsWith('$root.')
       const source = resolveConditionDefinition(root ? rootFields : fields, (root ? key.slice(6) : key).split('.'))
-      if (!source || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType))
+      if (!source || source.sensitive || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType))
         fail('INVALID_FIELD', 'Invalid choice dependency at ' + modelId + '.' + field.path)
       dependencies.add(source)
     }
@@ -891,6 +896,7 @@ function validateFieldConditions(fields: readonly CompiledField[], rootFields: r
           const siblings = parts.length ? resolveConditionDefinition(scope, parts)?.fields ?? [] : scope
           unknownDeclaration('INVALID_FIELD', `Condition at "${modelId}.${field.path}.admin.condition.field" references an unknown field or traverses a non-group field: "${condition.field}".`, `${modelId}.${field.path}.dashboard.condition.field`, leaf, siblings.map(item => item.name))
         }
+        if (source.sensitive) fail('INVALID_FIELD', 'Sensitive fields cannot control declarative conditions.')
         if (condition.contains !== undefined && source.dataType !== 'string' ||
             [condition.greaterThan, condition.greaterThanOrEqual, condition.lessThan, condition.lessThanOrEqual].some(item => item !== undefined) && source.dataType !== 'number')
           fail('INVALID_FIELD', `Condition on "${modelId}.${field.path}" is incompatible with "${source.path}".`)

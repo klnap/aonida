@@ -107,3 +107,26 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `colorPalette` | json | jsonb | preset | no / no | — |
 | `socialLink` | string | text | hosts | yes / yes | text |
 | `signature` | json | jsonb | preset | no / no | — |
+
+## Sensitive fields
+
+### Example Usage
+
+Keep an internal customer reference available to authorized document readers while excluding it from standard content transfer and revision inspection.
+
+```ts
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
+
+export const customer = Model.collection({
+  name: 'customer',
+  fields: {
+    name: text({ required: true }),
+    internalReference: text({ sensitive: true }),
+  },
+})
+```
+
+Use a private root leaf. Nested declarations, relationships, structural containers, literal defaults, public projection and explicit change tracking are rejected at initialization. Sensitive fields cannot supply declarative conditions, computed dependencies or dependent defaults. Filtering, sorting and transfer by these fields are unavailable. Candidate validation suppresses advisory messages for the entire model because callbacks can read sibling values.
+
+Storage remains plaintext. Configure read and write permissions separately. Restrict application callbacks and logs accordingly. Changing this flag does not erase historical exports or database snapshots.

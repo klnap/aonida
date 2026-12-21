@@ -97,7 +97,7 @@ function immutableSnapshot<T>(value: T): T {
   return copy
 }
 
-async function parseCandidate(schema: z.ZodType, input: unknown, path: string, allowMissing: boolean) {
+async function parseCandidate(schema: z.ZodType, input: unknown, path: string, allowMissing: boolean, redact: boolean) {
   let result
   try {
     result = await schema.safeParseAsync(input !== null && typeof input === 'object' ? structuredClone(input) : input)
@@ -106,6 +106,9 @@ async function parseCandidate(schema: z.ZodType, input: unknown, path: string, a
   }
   if (!result.success) {
     const error = validationError(result.error, undefined, path, allowMissing, input)
+    if (error && redact) throw new ValidationError('The supplied value does not satisfy its validation rules.', {
+      validation: { path, reason: 'invalid' }, validationIssues: [{ path, code: 'custom', message: 'Invalid value.' }],
+    })
     if (error) throw error
   }
 }
@@ -127,10 +130,11 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
   if (!fields.length && !model.validate) return
   const draft = operation !== 'publish'
   runtime.signal?.throwIfAborted()
+  const redact = model.fields.some(field => field.sensitive)
   let reported = 0
   function feedback(path: string) {
     const report = (severity: Advisory['severity']) => (message: string, presentation?: OperationMessage) => {
-      if (!runtime.report || reported >= 50 || typeof message !== 'string' || !message.trim() || message.length > 500) return
+      if (redact || !runtime.report || reported >= 50 || typeof message !== 'string' || !message.trim() || message.length > 500) return
       reported++
       runtime.report({ path, severity, message, ...(presentation && isValidOperationMessage(presentation) &&
         { presentation: { key: presentation.key, ...(presentation.params && { params: { ...presentation.params } }) } }) })
@@ -187,7 +191,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
           ? resolveSchema(() => validate({ ...snapshot(), app: appFor(field.path), ...feedback(path), schema: nativeSchema(field), path,
             parent: parent === data ? snapshot().document : immutableSnapshot(parent), value: immutableSnapshot(value) }))
           : validate
-        await parseCandidate(schema, value, path, false)
+        await parseCandidate(schema, value, path, false, redact)
       }
       if (field.type === 'group' && field.fields && record(value)) {
         await visit(validators(field.fields), value, path)
@@ -209,7 +213,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
   const validate = model.validate
   if (validate) {
     const schema = typeof validate === 'function' ? resolveSchema(() => validate({ ...snapshot(), app: appFor(), schema: documentSchema })) : validate
-    await parseCandidate(schema, data, 'document', draft)
+    await parseCandidate(schema, data, 'document', draft, redact)
     runtime.signal?.throwIfAborted()
   }
 }

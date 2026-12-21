@@ -153,6 +153,7 @@ export interface DashboardField {
   readonly localized: boolean
   readonly required: boolean
   readonly trackChanges?: boolean
+  readonly sensitive?: true
   readonly publicContent?: { readonly public: boolean; readonly filter: boolean; readonly sort: boolean; readonly search: boolean }
   readonly unique?: boolean
   readonly readOnly?: boolean

@@ -168,7 +168,7 @@ async function readWorksheet(sheet: Worksheet, worksheets: readonly string[], li
 }
 
 function suggestTransferMapping(model: CompiledModel, headers: readonly string[]): readonly ImportFieldMapping[] {
-  const paths = allFields(model.fields).filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly).map(field => field.path)
+  const paths = allFields(model.fields).filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly && !field.sensitive).map(field => field.path)
   const names = new Set(paths)
   return headers.map(column => ({ column, field: names.has(column) ? column : null }))
 }
@@ -189,7 +189,7 @@ function tabularToTransfer(model: CompiledModel, rows: readonly Readonly<Record<
     if (targets.has(mapping.field)) throw new TypeError(`Field "${mapping.field}" is mapped more than once.`)
     targets.add(mapping.field)
     const field = allFields(model.fields).find(candidate => candidate.path === mapping.field)
-    if (!field || field.type === 'computed' || field.type === 'generated' || field.readOnly) throw new TypeError(`Field "${mapping.field}" is not an eligible content field.`)
+    if (!field || field.type === 'computed' || field.type === 'generated' || field.readOnly || field.sensitive) throw new TypeError(`Field "${mapping.field}" is not an eligible content field.`)
   }
   const documents: ImportExportDocument[] = rows.map((row, index) => {
     const idValue = options.idColumn ? row[options.idColumn] : undefined
@@ -453,6 +453,7 @@ function assertWritableFields(fields: CompiledModel['fields'], values: Readonly<
     const path = prefix ? `${prefix}.${name}` : name
     if (!field && structuralKeys.includes(name)) continue
     if (!field) throw new TypeError(`Unknown content field "${path}".`)
+    if (field.sensitive) throw new TypeError("Sensitive fields cannot be imported.")
     if (field.type === 'computed' || field.type === 'generated' || field.readOnly) throw new TypeError(`Field "${path}" is read-only and cannot be imported.`)
     if (field.type === 'group' && isRecord(value)) assertWritableFields(field.fields ?? [], value as Record<string, JsonValue>, path)
     else if (field.type === 'array' && Array.isArray(value) && field.fields?.length) for (const [index, row] of value.entries()) {
@@ -860,15 +861,17 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
       const model = schema.models.find(candidate => candidate.id === input.model)
       if (!model || model.singleton || model.upload) throw new TypeError('Transfer export supports registered non-upload collections only.')
       await input.authorization.assertModel({ model: model.id, ...(input.locale ? { locale: input.locale } : {}), operation: 'read' })
+      rejectSensitivePaths(model, input.fields ?? [])
       const maxDocuments = Math.min(input.maxDocuments ?? 2_000, 2_000)
       const documents = await selectTransferDocuments(api, model.id, { stage: input.stage ?? 'draft', ...(input.ids ? { ids: input.ids } : {}), ...(input.locale ? { locale: input.locale } : {}), maxDocuments, authorization: input.authorization })
-      const fields = input.fields ?? model.fields.filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly).map(field => field.name)
+      const fields = input.fields ?? model.fields.filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly && !field.sensitive).map(field => field.name)
       await input.authorization.assertFields({ model: model.id, fields, ...(input.locale ? { locale: input.locale } : {}), operation: 'read' })
       return exportContent(model, documents, { ...(input.locale ? { locales: [input.locale] } : {}), fields, state: input.stage ?? 'draft' })
     },
     async exportFile(input) {
       const model = schema.models.find(candidate => candidate.id === input.model)
       if (!model || model.singleton || model.upload) throw new TypeError('Transfer export supports registered non-upload collections only.')
+      rejectSensitivePaths(model, [...input.fields ?? [], ...transferQueryFields(input)])
       const stage = input.stage ?? 'draft'
       await input.authorization.assertModel({ model: model.id, ...(input.locale ? { locale: input.locale } : {}), operation: 'read' })
       const maxDocuments = Math.min(input.maxDocuments ?? 2_000, 2_000)
@@ -889,8 +892,8 @@ export function createImportExportAPI(api: LocalAPI, schema: CompiledSchema, opt
       }
       const uniqueDocumentCount = new Set(documents.map(document => document.id)).size
       if (uniqueDocumentCount > maxDocuments) throw new RangeError(`Export contains more than ${maxDocuments} documents, above the transfer limit.`)
-      const selectedFields = input.fields ?? model.fields.filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly).map(field => field.name)
-      const eligible = new Set(allFields(model.fields).filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly).map(field => field.path))
+      const selectedFields = input.fields ?? model.fields.filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly && !field.sensitive).map(field => field.name)
+      const eligible = new Set(allFields(model.fields).filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly && !field.sensitive).map(field => field.path))
       for (const field of selectedFields) if (!eligible.has(field)) throw new TypeError(`Field "${field}" is not an eligible content field.`)
       await Promise.all((locales.length ? locales : [undefined]).map(locale => input.authorization.assertFields({ model: model.id, fields: selectedFields, ...(locale ? { locale } : {}), operation: 'read' })))
       const file = exportContent(model, documents, { ...(locales.length ? { locales } : {}), fields: selectedFields, state: stage })
@@ -1029,11 +1032,18 @@ export async function executeImport(api: LocalAPI, schema: CompiledSchema, file:
   return { total: file.documents.length, processed: outcomes.filter(item => item.outcome !== 'not-processed').length, created, updated, failed, unknown, cancelled, items: outcomes }
 }
 
+function rejectSensitivePaths(model: CompiledModel, paths: readonly string[]) {
+  if (model.fields.some(field => field.sensitive && paths.some(path => path.split('.')[0] === field.name))) {
+    throw new TypeError('Sensitive fields are unavailable for content export.')
+  }
+}
+
 export function exportContent(model: CompiledModel, documents: readonly LocalDocument[], options: { locales?: readonly string[]; fields?: readonly string[]; state?: 'draft' | 'published' } = {}): ImportExportFile {
+  rejectSensitivePaths(model, options.fields ?? [])
   const fields = options.fields ? new Set(options.fields) : undefined
   const tree = (definitions: CompiledModel['fields'], localized?: boolean, prefix = '', includeAll = !fields): CompiledModel['fields'] => definitions.flatMap(field => {
     const path = prefix ? `${prefix}.${field.name}` : field.name
-    if (field.type === 'computed' || field.type === 'generated' || field.readOnly) return []
+    if (field.sensitive || field.type === 'computed' || field.type === 'generated' || field.readOnly) return []
     const selected = includeAll || fields?.has(path) === true
     if (field.type === 'group') {
       const children = tree(field.fields ?? [], localized, path, selected)
@@ -1071,7 +1081,7 @@ function matchValue(model: CompiledModel, item: ImportExportDocument, data: Read
   const parts = path.split('.')
   if (parts.length !== 1) throw new Error('Matching currently supports top-level fields only.')
   const field = model.fields.find(candidate => candidate.name === parts[0])
-  if (!field?.unique || field.type === 'computed' || field.type === 'generated' || field.readOnly) throw new Error(`Field "${path}" is not an eligible unique matching field.`)
+  if (!field?.unique || field.type === 'computed' || field.type === 'generated' || field.readOnly || field.sensitive) throw new Error(`Field "${path}" is not an eligible unique matching field.`)
   const value = data[field.name]
   if (value === undefined || value === null || value === '') throw new Error(`Unique matching field "${path}" needs a non-empty value.`)
   if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') throw new Error(`Unique matching field "${path}" must be scalar.`)
