@@ -3,6 +3,7 @@ import { compilePostgresSchema } from './schema.js'
 import { createOrm, databaseOf, sql, type Database } from './orm/index.js'
 import { mkdir } from 'node:fs/promises'
 import { lifecycleMismatch, planSchema, writeMigration } from './migrations.js'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { CompiledSchema, MigrationStatus } from '../index.js'
 import { migrateOwner, migrationOwnerSchema, readOwnerStatuses, OwnerMigrationError } from './owner-migrations.js'
@@ -10,7 +11,7 @@ import type { PostgresSchema, PhysicalTable } from './schema.js'
 
 export function registeredOwners(schema: CompiledSchema, options: { url: string; folder: string }) {
   return (schema.owners ?? []).map(({ owner, directory }) => ({
-    owner, url: options.url, folder: join(options.folder, directory),
+    owner, url: options.url, folder: directory.startsWith('file:') ? fileURLToPath(directory) : join(options.folder, directory),
   }))
 }
 

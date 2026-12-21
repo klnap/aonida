@@ -64,7 +64,9 @@ export function compilePostgresSchema(schema: CompiledSchema, options: { readonl
     for (const table of ['media', 'media_reference', 'media_references', 'media_objects', 'media_renditions', 'media_index_state']) tableNames.add(table)
   }
   const base = logicalModels.map(model => {
-    const tableName = physicalIdentifier(model.id)
+    if (model.tableName !== undefined && (typeof model.tableName !== 'string' || !/^[a-z][a-z0-9_]{0,62}$/.test(model.tableName)))
+      throw new OperationError('PHYSICAL_NAME_COLLISION', 'Use a lowercase PostgreSQL tableName of at most 63 bytes for ' + model.id)
+    const tableName = model.tableName ?? physicalIdentifier(model.id)
     const localeName = model.localization === 'none' ? undefined : physicalIdentifier(`${tableName}_locales`)
     reserveTable(tableNames, tableName, model.id)
     if (localeName) reserveTable(tableNames, localeName, model.id)
@@ -195,7 +197,7 @@ export function physicalIdentifier(value: string): string {
 }
 
 function reserveTable(tables: Set<string>, name: string, model: string): void {
-  if (tables.has(name)) throw new OperationError('PHYSICAL_NAME_COLLISION', `Model or relation "${model}" maps to a table name already generated: "${name}".`)
+  if (/^(?:aonida_|cms_|mikro_orm_migrations|pg_|tbd_search)/.test(name) || tables.has(name)) throw new OperationError('PHYSICAL_NAME_COLLISION', `Model or relation "${model}" maps to a table name already generated: "${name}".`)
   tables.add(name)
 }
 

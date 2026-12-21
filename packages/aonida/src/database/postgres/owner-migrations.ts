@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { Client } from 'pg'
 import { Migration, Migrator } from '@mikro-orm/migrations'
 import { MikroORM } from '@mikro-orm/postgresql'
@@ -44,7 +45,7 @@ async function loadOwnerMigrations(folder: string): Promise<OwnerMigration[]> {
   for (const file of files.filter(name => /\.(ts|js)$/.test(name) && !name.endsWith('.d.ts')).sort()) {
     const name = basename(file, extname(file))
     if (result.some(entry => entry.name === name)) throw new OwnerMigrationError(`Duplicate owner migration "${name}".`)
-    const loaded = await import(resolve(folder, 'orm', file)) as Record<string, unknown>
+    const loaded = await import(pathToFileURL(resolve(folder, 'orm', file)).href) as Record<string, unknown>
     const migration = Object.values(loaded).find((value): value is MigrationClass =>
       typeof value === 'function' && value.prototype instanceof Migration)
     if (!migration) throw new OwnerMigrationError(`Owner migration ${file} does not export a MikroORM Migration class.`)

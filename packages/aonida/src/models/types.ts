@@ -520,9 +520,10 @@ export interface ModelIndex {
 }
 
 export interface BaseModel {
+  readonly tableName?: string
   readonly indexes?: readonly ModelIndex[]
-  /** Reviewed migration directory relative to the App migration root. */
-  readonly migrations?: string
+  /** Reviewed migration directory relative to the App migration root or package-local file URL. */
+  readonly migrations?: string | URL
   readonly id: string
   /** TypeID prefix for newly created documents. Defaults to the model ID in snake_case. */
   readonly idPrefix?: string
@@ -643,8 +644,8 @@ export interface QualityRule {
 }
 
 export interface Module {
-  /** Reviewed migration directory relative to the App migration root. */
-  readonly migrations?: string
+  /** Reviewed migration directory relative to the App migration root or package-local file URL. */
+  readonly migrations?: string | URL
   readonly name: string
   readonly title?: string
   readonly description?: string
