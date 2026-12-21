@@ -392,3 +392,9 @@ select({ dependsOn: ['country'], options: async ({ document, actor, signal }) =>
   actor.id && document.country === 'PL' && !signal?.aborted ? ['Warsaw'] : [] })
 // @ts-expect-error Static choices cannot register source dependencies.
 select({ dependsOn: ['country'], options: ['Warsaw'] })
+
+import { defineUnitFamily } from 'aonida/units'
+const reels = defineUnitFamily('film.v1', { frame: '1', reel: '2400' })
+Model.collection({ name: 'film', fields: { length: reels.measurement({ unit: 'frame', index: true }) } })
+// @ts-expect-error a unit must belong to this module family
+reels.measurement({ unit: 'kg' })

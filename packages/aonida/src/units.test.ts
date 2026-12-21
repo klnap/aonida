@@ -34,3 +34,15 @@ test('integer family scales compare affine and recurring units without division'
   expect(key(32n, '°F')).toBe(key(0n, '°C'))
   expect(key(36n, 'km/h')).toBe(key(10n, 'm/s'))
 })
+
+import { defineUnitFamily } from './units.js'
+test('versioned application units keep decimal ratios local to the definition', () => {
+  const tiles = defineUnitFamily('tiles.v1', { piece: '1', tray: '12', carton: '48' })
+  expect(tiles.convert('1.5', 'carton', 'tray')).toBe('6')
+  expect(tiles.convert('1', 'piece', 'tray', 4)).toBe('0.0833')
+  expect(tiles.unit('carton')).toBe('tiles.v1:carton')
+  for (const scale of ['0', '-1', '2e10', '1.0000000000000000001']) {
+    expect(() => defineUnitFamily('tiles.v1', { piece: '1', tray: scale })).toThrow()
+  }
+  expect(() => defineUnitFamily('tiles.v0', { piece: '1', tray: '2' })).toThrow()
+})

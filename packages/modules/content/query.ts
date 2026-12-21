@@ -1,5 +1,5 @@
 import { measurementKey } from 'aonida/models/measurement'
-import { convert, type Unit } from 'aonida/models/unit-conversion'
+import { convertWithFactors } from 'aonida/models/unit-conversion'
 import { isDocumentId } from 'aonida/models/identity'
 import { OperationError } from "aonida/errors"
 import type { CompiledField, CompiledModel } from "aonida/models/schema"
@@ -200,14 +200,14 @@ export function measurementOutput(model: CompiledModel, units: FindInput['units'
   const requests = Object.entries(units).map(([name, unit]) => {
     const field = model.fields.find(candidate => candidate.name === name)
     if (!field?.measurement?.units.includes(unit)) throw queryError('Unknown measurement or unsupported output unit.')
-    return { name, unit, precision: field.precision ?? 32 }
+    return { name, unit, factors: field.measurement.factors, precision: field.precision ?? 32 }
   })
   return (document: LocalDocument): LocalDocument => {
     const output = { ...document }
-    for (const { name, unit, precision } of requests) {
+    for (const { name, unit, factors, precision } of requests) {
       const current = document[name]
       if (isRecord(current) && typeof current.value === 'string' && typeof current.unit === 'string' && current.unit !== unit)
-        output[name] = { value: convert(current.value, current.unit as Unit, unit, { precision }), unit }
+        output[name] = { value: convertWithFactors(current.value, current.unit, unit, factors, precision), unit }
     }
     return output
   }

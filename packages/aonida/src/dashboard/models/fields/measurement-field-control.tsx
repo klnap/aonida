@@ -3,10 +3,10 @@ import type { ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Combobox } from '../../components/ui/combobox.js'
 import { Input } from '../../components/ui/input.js'
-import { convert, type Unit } from '../../../contracts/dashboard/unit-conversion.js'
+import { convertWithFactors, type MeasurementUnit as Unit, type Factors } from '../../../contracts/dashboard/unit-conversion.js'
 
 type Props = {
-  config: { unit: Unit; units: readonly Unit[]; precision: number }
+  config: { unit: Unit; units: readonly Unit[]; precision: number; factors: Factors }
   disabled: boolean
   value: unknown
   inputProps: Omit<ComponentProps<typeof Input>, 'value' | 'onChange' | 'onBlur' | 'disabled'>
@@ -45,7 +45,7 @@ export function MeasurementFieldControl({ config, disabled, value, inputProps, i
   let invalid = value != null && !original
   if (original && requested !== original.unit) {
     try {
-      display = convert(original.value, original.unit, requested, { precision: config.precision })
+      display = convertWithFactors(original.value, original.unit, requested, config.factors, config.precision)
     } catch {
       selected = original.unit
       invalid = true

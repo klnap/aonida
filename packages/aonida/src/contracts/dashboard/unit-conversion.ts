@@ -64,6 +64,10 @@ export function convert(input: string, from: Unit, to: Unit, options: { readonly
   const target = definition(to, family)
   const base = scale(add(decimal(input), source.offset), source.factor)
   const [n, d] = add(scale(base, [target.factor[1], target.factor[0]]), [-target.offset[0], target.offset[1]])
+  return roundedDecimal(n, d, precision)
+}
+
+function roundedDecimal(n: bigint, d: bigint, precision: number) {
   const magnitude = (n < 0n ? -n : n) * 10n ** BigInt(precision)
   let rounded = magnitude / d
   const twice = 2n * (magnitude % d)
@@ -91,4 +95,19 @@ export function unitFactors(unit: Unit) {
     multiplier: String(item.multiplier * (denominator / item.denominator)),
     offset: String(item.offset * (denominator / item.denominator)),
   }]))
+}
+
+export type CustomUnit = `${string}.v${number}:${string}`
+export type MeasurementUnit = Unit | CustomUnit
+export type Factors = Readonly<Record<string, { readonly multiplier: string; readonly offset: string }>>
+
+/** Use the exact same affine coefficients as indexed comparisons, including module-defined units. */
+export function convertWithFactors(value: string, from: string, to: string, factors: Factors, precision: number) {
+  if (!Number.isInteger(precision) || precision < 0 || precision > 100 ||
+      !Object.hasOwn(factors, from) || !Object.hasOwn(factors, to)) throw new RangeError('Unsupported measurement conversion.')
+  const source = factors[from]!
+  const target = factors[to]!
+  const [n, d] = decimal(value)
+  return roundedDecimal(n * BigInt(source.multiplier) + d * (BigInt(source.offset) - BigInt(target.offset)),
+    d * BigInt(target.multiplier), precision)
 }

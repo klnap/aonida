@@ -64,3 +64,20 @@ test('measurement cursors sort exact equivalent values by id and bind requested 
     const third = await page(second.pagination.nav.cursors.next)
     expect([first, second, third].map(result => result.results[0].id)).toEqual([...ids.slice(0, 2).sort(), ids[2]])
   }, [], undefined, undefined, undefined, { models: [config(false)], contentAPI: { cursorSecret: crypto.randomUUID() } }), 60000)
+
+import { defineUnitFamily } from '../src/units.js'
+test('module-defined units share canonical filtering and output without changing source values', () => {
+  const reels = defineUnitFamily('film.v1', { frame: '1', reel: '2400' })
+  const film = Model.collection({ name: 'film', localization: 'none', fields: {
+    length: reels.measurement({ unit: 'frame', precision: 3, min: 0, index: true }),
+  } })
+  return customScenario([film], async ({ services: { api } }) => {
+    const length = { value: '1.50', unit: reels.unit('reel') }
+    const row = await api.create({ model: 'film', data: { length } })
+    const frames = { value: '3600', unit: reels.unit('frame') }
+    const found = await api.find({ model: 'film', where: { length: { eq: frames } }, units: { length: reels.unit('frame') } })
+    expect(found.results.map(item => item.length)).toEqual([frames])
+    expect((await api.findById({ model: 'film', id: row.id })).length).toEqual(length)
+    await expect(api.find({ model: 'film', units: { length: 'film.v2:frame' } })).rejects.toMatchObject({ code: 'QUERY_VALIDATION_ERROR' })
+  })
+}, 60000)

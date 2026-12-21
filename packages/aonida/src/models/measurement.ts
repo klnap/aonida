@@ -1,10 +1,11 @@
+import { familyDefinition, customFactors } from './unit-family.js'
 import { fail } from '../errors.js'
-import { unitFactors, unitFamily, type Unit } from './unit-conversion.js'
+import { unitFactors, type MeasurementUnit } from './unit-conversion.js'
 import type { Field, MeasurementField } from './types.js'
 
 export interface MeasurementConfig {
-  readonly unit: Unit
-  readonly units: readonly Unit[]
+  readonly unit: MeasurementUnit
+  readonly units: readonly MeasurementUnit[]
   readonly factors: ReturnType<typeof unitFactors>
   readonly minimum?: string
   readonly maximum?: string
@@ -13,10 +14,11 @@ export interface MeasurementConfig {
 export function compileMeasurement(field: Field, path: string): MeasurementConfig {
   const { unit, units = [unit], min, max, precision } = field as MeasurementField
   try {
+    const family = familyDefinition in field ? field[familyDefinition] : undefined
+    const factors = family ? customFactors(family) : unitFactors(unit)
     if (min !== undefined && max !== undefined && min > max || typeof unit !== 'string' || !Array.isArray(units) || !units.includes(unit) ||
-        units.length !== new Set(units).size || units.some(item => typeof item !== 'string' || unitFamily(item as Unit) !== unitFamily(unit)) ||
+        units.length !== new Set(units).size || units.some(item => typeof item !== 'string' || !Object.hasOwn(factors, item)) ||
         precision !== undefined && (!Number.isInteger(precision) || precision < 0 || precision > 32)) throw new RangeError()
-    const factors = unitFactors(unit)
     const config = { unit, units: [...units], factors: Object.fromEntries(units.map(key => [key, factors[key]!])) }
     const bound = (value: number) => {
       if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) throw new RangeError()

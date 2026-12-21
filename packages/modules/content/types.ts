@@ -126,7 +126,7 @@ export interface TranslationReviewInput {
 }
 
 export interface FindInput {
-  readonly units?: Readonly<Record<string, import('aonida/models/unit-conversion').Unit>>
+  readonly units?: Readonly<Record<string, import('aonida/models/unit-conversion').MeasurementUnit>>
   readonly search?: string
   readonly tags?: import('aonida/contracts/dashboard').TagFilter
   readonly model: string
