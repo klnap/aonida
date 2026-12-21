@@ -27,7 +27,7 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `array` | array | jsonb | fields, minRows, maxRows, uniqueBy | yes / no | — |
 | `blocks` | blocks | jsonb | blocks, minRows, maxRows | no / no | — |
 | `email` | string | text | minLength, maxLength | no / no | admin |
-| `telephone` | string | text | minLength, maxLength | no / no | — |
+| `telephone` | string | text | minLength, maxLength, countries, defaultCountry, types, extension | no / no | — |
 | `url` | string | text | minLength, maxLength | no / no | admin |
 | `color` | string | text | alpha, palette | no / no | — |
 | `icon` | string | text | — | no / no | — |

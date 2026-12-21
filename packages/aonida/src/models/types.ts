@@ -149,7 +149,11 @@ export interface IdentifierField extends Omit<FieldBase<'identifier'>, 'localize
   readonly defaultValue?: never
 }
 export interface EmailField extends FieldBase<'email'> { readonly minLength?: number; readonly maxLength?: number }
-export interface TelephoneField extends FieldBase<'telephone'> { readonly minLength?: number; readonly maxLength?: number }
+export type TelephoneField = FieldBase<'telephone'> & import('./telephone.js').TelephoneOptions & {
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly admin?: FieldAdminConfig & import('./telephone.js').TelephonePresentation
+}
 export interface URLField extends FieldBase<'url'> { readonly minLength?: number; readonly maxLength?: number }
 export interface SlugField extends FieldBase<'slug'> {
   readonly source: string

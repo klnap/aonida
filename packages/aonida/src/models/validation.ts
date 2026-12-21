@@ -1,3 +1,4 @@
+export { canonicalTelephone } from './telephone.js'
 import { conditionValue, evaluateCondition } from '../contracts/dashboard/field-condition.js'
 import { z } from 'zod'
 import type { JsonValue } from '../contracts/wire-types.js'

@@ -4077,6 +4077,7 @@ function projectField(field: CompiledField): DashboardField {
     localized: field.localized,
     required: field.required,
     trackChanges: field.trackChanges,
+    ...(field.telephone ? { telephone: field.telephone } : {}),
     ...(field.content ? { publicContent: { public: field.content.public, filter: Boolean(field.content.filter?.length), sort: field.content.sort === true, search: field.content.search === true } } : {}),
     unique: field.unique,
     ...(field.readOnly ? { readOnly: true } : {}),

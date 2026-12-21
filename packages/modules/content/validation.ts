@@ -12,7 +12,7 @@ import { isRichTextRequiredValue, validateAndNormalizeRichText } from './rich-te
 import { normalizeMediaFraming } from '../media/framing.js'
 import { hasFlag } from 'country-flag-icons'
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from 'aonida/models/exact-number'
-import { validDate, validDateTime } from 'aonida/models/validation'
+import { canonicalTelephone, validDate, validDateTime } from 'aonida/models/validation'
 
 const protectedKeys = new Set(['id', 'localeId', 'locale', 'parentId', 'documentId', 'createdAt', 'updatedAt', 'singletonKey'])
 
@@ -178,6 +178,10 @@ export function validateValue(field: CompiledField, value: unknown, path: string
   }
   if (field.type === 'table') return validateTableValue(field, value, path, options)
 
+  if (field.type === 'telephone' && typeof value === 'string') {
+    value = canonicalTelephone(value, field.telephone)
+    if (value === undefined) throw invalid(path, 'expected a valid telephone number for an allowed country and number type', { reason: 'invalid' })
+  }
   switch (field.dataType) {
     case 'string':
       if (typeof value !== 'string') throw invalid(path, 'expected a string', { reason: 'expectedText' })
@@ -188,7 +192,6 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) && !choiceOptions(field, options).some(option => option.value === value)) throw invalid(path, 'value is not a configured choice', { reason: 'invalidOption' })
       if (field.type === 'alignment' && !['left', 'center', 'right', 'justify'].includes(value)) throw invalid(path, 'alignment must be left, center, right, or justify', { reason: 'invalid' })
       if (field.type === 'email' && value !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw invalid(path, 'expected a valid email address', { reason: 'invalid' })
-      if (field.type === 'telephone' && value !== '' && (!/^[+\d().\-\s]+$/.test(value) || value.replace(/\D/g, '').length < 3)) throw invalid(path, 'expected a valid telephone number', { reason: 'invalid' })
       if (field.type === 'url' && value !== '') {
         try { const url = new URL(value); if (!['http:', 'https:'].includes(url.protocol)) throw new Error() }
         catch { throw invalid(path, 'expected an absolute HTTP or HTTPS URL', { reason: 'invalid' }) }

@@ -1,3 +1,4 @@
+import { telephoneOptions } from './telephone.js'
 import { compileIndexes, type CompiledIndex } from './indexes.js'
 import { comparisons } from '../contracts/dashboard/field-condition.js'
 import { isTextField } from './text-field.js'
@@ -53,6 +54,7 @@ export interface CompiledField {
   readonly step?: number
   readonly precision?: number
   readonly normalize?: (value: string) => string
+  readonly telephone?: import('./telephone.js').TelephoneOptions
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
@@ -607,6 +609,7 @@ function compileField(
     ...('max' in field && field.max !== undefined ? { max: field.max } : {}),
     ...('step' in field && field.step !== undefined ? { step: field.step } : {}),
     ...('precision' in field && field.precision !== undefined ? { precision: field.precision } : field.type === 'bigInteger' ? { precision: 1000 } : field.type === 'decimal' || field.type === 'money' || field.type === 'decimalRange' ? { precision: 38 } : {}),
+    ...(field.type === 'telephone' ? { telephone: telephoneOptions(field, path) } : {}),
     ...('minLength' in field && field.minLength !== undefined ? { minLength: field.minLength } : {}),
     ...('maxLength' in field && field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
     ...('minRows' in field && field.minRows !== undefined ? { minRows: field.minRows } : {}),

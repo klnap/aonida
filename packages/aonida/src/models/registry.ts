@@ -1,3 +1,4 @@
+import { telephoneOptions } from './telephone.js'
 import { isTextField } from './text-field.js'
 import { paginationLimits } from '../../../modules/content/pagination.js'
 import { normalizeModule, validModuleName, moduleMetadata } from './module-definition.js'
@@ -470,7 +471,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     text: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength'],
     textarea: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength', 'minRows', 'maxRows'],
     identifier: ['from', 'previousName'],
-    email: ['minLength', 'maxLength'], telephone: ['minLength', 'maxLength'], url: ['minLength', 'maxLength'],
+    email: ['minLength', 'maxLength'], telephone: ['minLength', 'maxLength', 'countries', 'defaultCountry', 'types', 'extension'], url: ['minLength', 'maxLength'],
     slug: ['source', 'minLength', 'maxLength'], color: ['alpha', 'palette'], code: ['language'],
     externalReference: ['allowedHosts'], computed: ['resultType', 'expression', 'precision', 'scale', 'roundingMode'], generated: ['resultType', 'expression', 'precision', 'scale', 'roundingMode'],
     number: ['min', 'max', 'step', 'precision'], integer: ['min', 'max', 'step'], percentage: ['min', 'max', 'step', 'precision'], slider: ['min', 'max', 'step'], rating: ['max'],
@@ -517,6 +518,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (definition.dataType !== 'string') fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" is only supported for string fields.`)
     if (typeof field.pattern !== 'string' || !isSafeFieldPattern(field.pattern)) fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" must be a valid bounded pattern using literals, character classes, anchors, and at most one quantifier.`)
   }
+  if (field.type === 'telephone') telephoneOptions(field, path + '.' + field.name)
   if (field.admin !== undefined) validateFieldAdmin(field.admin, field.type, `${path}.${field.name}.admin`)
   for (const key of ['localized', 'unique', 'index', 'immutable'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
   if (field.required !== undefined && typeof field.required !== 'boolean' && typeof field.required !== 'function')
@@ -703,7 +705,7 @@ function validateTableColumnDefault(column: Field, path: string): void {
 
 function validateFieldAdmin(value: Field['admin'], fieldType: string, path: string): void {
   if (!isObject(value)) fail('INVALID_FIELD', `Admin presentation metadata at "${path}" must be an object.`)
-  for (const key of Object.keys(value)) if (!['order', 'section', 'condition', 'conditionDescription', 'currency', 'readOnly', 'hidden', 'translate'].includes(key)) {
+  for (const key of Object.keys(value)) if (!(fieldType === 'telephone' && ['preferredCountries', 'showFlags', 'format'].includes(key)) && !['order', 'section', 'condition', 'conditionDescription', 'currency', 'readOnly', 'hidden', 'translate'].includes(key)) {
     fail('INVALID_FIELD', `Admin presentation option "${key}" is not supported at "${path}".`)
   }
   if (value.currency !== undefined && (fieldType !== 'number' || typeof value.currency !== 'string' || !/^[A-Za-z]{3}$/.test(value.currency))) {

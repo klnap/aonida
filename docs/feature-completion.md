@@ -10,7 +10,8 @@
 - Added creation-only default callbacks, sibling dependency resolution and immutable value checks across updates, discard and revision restore. Verified 53 focused tests plus two policy tests and the consumer type project. Static table column defaults only.
 - Added bounded logical conditions, dependency checks, conditional requiredness and document form visibility and read-only evaluation. Framework and modules built, 65 focused tests passed. Browser verification remains open.
 - Added PostgreSQL scalar, compound, unique and null-predicate indexes. Verified additive schema convergence, concurrent inserts, localized keys, duplicate-data rollback and an indexed lookup on 10,000 rows. Destructive changes retain the reviewed migration requirement.
-- Remaining work includes async execution outside transaction locks, scoped services, advisory issues, sensitive fields, telephone, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
+- Strict international telephone normalization and restrictions use lazily loaded libphonenumber-js/max. Three focused parser/configuration tests and PostgreSQL canonical uniqueness and historical PATCH coverage passed.
+- Remaining work includes async execution outside transaction locks, scoped services, advisory issues, sensitive fields, telephone editor, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
 - Encryption and protected search remain outside this stage.
 
 ## Stage 15.6.7.B · SQLite cache provider

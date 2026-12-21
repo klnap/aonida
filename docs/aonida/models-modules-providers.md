@@ -446,3 +446,27 @@ Field-level `index: true` requests a B-tree. A unique field already supplies an 
 PostgreSQL permits multiple nulls in a unique key. Require every component for mandatory uniqueness. Constraints apply to physical rows, including retained rows. Publishing collections enforce them when writing the published table. Separate draft and historical snapshots do not reserve values.
 
 Generate and review the migration. Resolve any existing duplicate data explicitly before applying a unique constraint. Removal and renaming remain subject to the existing destructive migration ownership guard. Do not edit historical migrations.
+
+## International telephone numbers
+
+### Example Usage
+
+A customer directory can accept local Polish numbers while allowing international numbers from several markets.
+
+```ts
+import { telephone } from 'aonida/fields'
+
+export const businessPhone = () => telephone({
+  defaultCountry: 'PL',
+  countries: ['PL', 'DE', 'GB'],
+  types: ['mobile', 'fixedLine'],
+  extension: true,
+  unique: true,
+})
+```
+
+With no default country, supply an international number beginning with +. Never infer a country from the interface language. The server parses the entire input using libphonenumber-js/max and checks full numbering-plan validity. This establishes neither ownership nor reachability. National and international forms normalize to the same E.164 string. With extensions enabled, the additional suffix `;ext=003` preserves digits including leading zeros. Uniqueness compares the entire stored string, including that suffix. Empty optional strings remain empty.
+
+Allowed types are mobile, fixedLine, fixedLineOrMobile, tollFree, premiumRate, sharedCost, voip, personalNumber, pager, uan and voicemail. An ambiguous classification matches only fixedLineOrMobile. Non-geographic numbers can pass without a country allowlist. Country restrictions require an identified country.
+
+Before migrating an installation, audit existing values and potential canonical duplicates. Resolve national numbers using trusted country data and review invalid values individually. Existing rows are not rewritten on read or unrelated scalar PATCH. Resubmitted values, including complete nested rows and publication candidates, must pass the new checks. Backfill explicitly before relying on canonical uniqueness.
