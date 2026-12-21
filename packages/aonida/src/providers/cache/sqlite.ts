@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { OperationError } from '../../errors.js'
-import { binaryStore, storedValue, type Stored } from './codec.js'
+import { encodedLimit, binaryStore, storedValue, type Stored } from './codec.js'
 import { cacheSettings, type CacheOptions, type CacheProvider, type CacheStore } from './coordinator.js'
 
 type Options = CacheOptions & { path?: string; compression?: boolean } &
@@ -139,7 +139,7 @@ function configure(options: Options, root: string): CacheProvider {
     ...(namespace === undefined ? {} : { identity: () => ({ namespace, secret: secret! }) }),
     open: binaryStore(compression, () => {
       const db = connect(file, timeout)
-      try { return storage(db, file, namespace ?? 'local', bytes) }
+      try { return storage(db, file, namespace ?? 'local', encodedLimit(bytes, true)) }
       catch (error) { db.close(); throw error }
     }, namespace === undefined ? () => localSecret(file) : undefined),
   }

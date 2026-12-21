@@ -27,6 +27,8 @@ export interface ApplicationCache {
 interface Runtime {
   ttl: number
   bytes: number
+  physicalLimit?: number
+  encrypted?: boolean
   codec: ReturnType<typeof cacheCodec>
   sign(key: string, value: Stored): string
   available(): boolean
@@ -84,7 +86,7 @@ export function applicationCaching(runtime?: Runtime) {
   let closed = false
   function encode(key: string, value: unknown) {
     const raw = JSON.stringify(value)
-    return runtime!.sign(key, raw) + raw
+    return runtime!.encrypted ? runtime!.codec.encode(raw, value => runtime!.sign(key, value)) : runtime!.sign(key, raw) + raw
   }
   function decode<T>(key: string, raw?: Stored): T | undefined {
     if (raw === undefined) return
@@ -96,7 +98,7 @@ export function applicationCaching(runtime?: Runtime) {
     metrics.ttlCorrupt++
   }
   function scope(owner: string, restricted: () => boolean): ApplicationCache {
-    const prefix = runtime ? 'aonida:ttl:v1:' + runtime.sign('scope', owner) : ''
+    const prefix = runtime ? 'aonida:ttl:v1:' + runtime.sign(runtime.encrypted ? 'encrypted-scope' : 'scope', owner) : ''
     const journalKey = prefix + ':versions'
     const digest = (kind: string, name: string) => runtime!.sign(prefix + kind, name)
     const allowed = () => !closed && !!runtime?.available() && !restricted()
@@ -106,20 +108,22 @@ export function applicationCaching(runtime?: Runtime) {
     async function change(ids?: string[]) {
       if (!allowed()) { metrics.ttlBypasses++; return false }
       for (let i = 0; i < 8; i++) {
-        const previous = await runtime!.access(store => store.get(journalKey, runtime!.bytes))
+        const previous = await runtime!.access(store => store.get(journalKey, (runtime!.physicalLimit ?? runtime!.bytes)))
         if (!previous) break
-        let journal = decode<Journal>(journalKey, previous.value) ?? fresh()
+        let journal = decode<Journal>(journalKey, previous.value)
+        if (!journal && runtime!.encrypted && previous.value !== undefined) break
+        journal ??= fresh()
         if (!ids) journal = fresh()
         else {
           journal.sequence++
           for (const id of ids) journal.changes[id] = journal.sequence
-          if (Object.keys(journal.changes).length > 128 || Buffer.byteLength(encode(journalKey, journal)) > runtime!.bytes) {
+          if (Object.keys(journal.changes).length > 128 || Buffer.byteLength(encode(journalKey, journal)) > (runtime!.physicalLimit ?? runtime!.bytes)) {
             journal = fresh()
             metrics.ttlRotations++
           }
         }
         const raw = encode(journalKey, journal)
-        if (raw.length > runtime!.bytes) break
+        if (raw.length > (runtime!.physicalLimit ?? runtime!.bytes)) break
         const write = await runtime!.access(store => store.replace?.(journalKey, previous.value, raw, day) ?? Promise.resolve(false))
         if (!write) break
         if (write.value) { metrics.ttlInvalidations++; return true }
@@ -133,22 +137,22 @@ export function applicationCaching(runtime?: Runtime) {
       // Read the expected payload before its fence. A successful newer fill
       // changes the expected bytes and makes a late CAS fail.
       const pair = await runtime!.access(async store => store.pair
-        ? store.pair(key, journalKey, runtime!.bytes)
-        : [await store.get(key, runtime!.bytes), await store.get(journalKey, runtime!.bytes)] as const)
+        ? store.pair(key, journalKey, (runtime!.physicalLimit ?? runtime!.bytes))
+        : [await store.get(key, (runtime!.physicalLimit ?? runtime!.bytes)), await store.get(journalKey, (runtime!.physicalLimit ?? runtime!.bytes))] as const)
       if (!pair) return
       const [previous, metadata] = pair.value
       let journal = decode<Journal>(journalKey, metadata)
-      if (!journal && initialize) {
+      if (!journal && initialize && (!runtime!.encrypted || metadata === undefined)) {
         const initial = fresh()
         const raw = encode(journalKey, initial)
-        if (raw.length > runtime!.bytes) return
+        if (raw.length > (runtime!.physicalLimit ?? runtime!.bytes)) return
         const created = await runtime!.access(store => store.replace?.(journalKey, metadata, raw, day) ?? Promise.resolve(false))
         if (!created) return
-        journal = created.value ? initial : decode<Journal>(journalKey, (await runtime!.access(s => s.get(journalKey, runtime!.bytes)))?.value)
+        journal = created.value ? initial : decode<Journal>(journalKey, (await runtime!.access(s => s.get(journalKey, (runtime!.physicalLimit ?? runtime!.bytes))))?.value)
       }
       if (!journal) return
       const entry = decode<Entry>(key, previous)
-      if (!entry && Buffer.isBuffer(previous)) return
+      if (!entry && (Buffer.isBuffer(previous) || runtime!.encrypted && previous !== undefined)) return
       let hit: Entry | undefined
       if (entry?.data !== undefined) {
         if (entry.expires <= Date.now()) metrics.ttlExpired++
@@ -171,7 +175,7 @@ export function applicationCaching(runtime?: Runtime) {
       try {
         const result = serialize(value, runtime!.bytes)
         if (result !== undefined) return result
-        if (typeof value === 'string' && Buffer.byteLength(value) > runtime!.bytes) metrics.ttlOversized++
+        if (typeof value === 'string' && Buffer.byteLength(value) > (runtime!.physicalLimit ?? runtime!.bytes)) metrics.ttlOversized++
       } catch { /* Unsupported data cannot fail a business calculation. */ }
       metrics.ttlRejected++
     }

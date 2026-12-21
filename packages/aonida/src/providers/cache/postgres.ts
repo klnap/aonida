@@ -1,3 +1,4 @@
+import { encodedLimit } from './codec.js'
 import { createHash } from 'node:crypto'
 import { Pool } from 'pg'
 import { OperationError } from '../../errors.js'
@@ -24,7 +25,7 @@ export function withCachePool(provider: CacheProvider, connection: { url: string
 }
 
 export function postgresCache(options: CacheOptions & {
-  url: string; namespace: string; secret: string; maxEntries?: number
+  compression?: boolean; url: string; namespace: string; secret: string; maxEntries?: number
 }): CacheProvider {
   const { url, namespace, secret, maxEntries, ...limits } = options
   if (!URL.canParse(url) || !['postgres:', 'postgresql:'].includes(new URL(url).protocol))
@@ -84,6 +85,7 @@ export function postgresCache(options: CacheOptions & {
     }
   }
   bindings.set(provider, { url, open })
-  const { timeout, bytes } = cacheSettings(provider)
+  const { timeout, bytes: logical } = cacheSettings(provider)
+  const bytes = encodedLimit(logical, false)
   return provider
 }

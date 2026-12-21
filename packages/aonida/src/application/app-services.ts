@@ -1,3 +1,4 @@
+import { protection } from '../encryption.js'
 import { asFunction, asValue } from 'awilix'
 import { createModuleLifecycle } from './module-lifecycle.js'
 import { createServiceContainer } from './service-container.js'
@@ -221,6 +222,7 @@ export interface AppServices {
 
 function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   validateConfig(config)
+  const encryption = config.encryption === undefined ? undefined : protection(config.encryption)
   if (config.providers?.cache !== undefined) cacheSettings(config.providers.cache)
   validateTranslationConfig(config.providers?.translation, config.translation)
   const orderedModules = resolveModules(config.modules)
@@ -272,7 +274,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
     throw new OperationError('INVALID_CONFIG', 'Import/export implementations must belong to the "content-transfer" module.')
   }
   const userFields = compileAccessUserFields(config.accessManagement?.userFields ?? [], fields, blocks)
-  return { orderedModules, moduleRegistry, permissions, fields, blocks, richText, models, schema, userFields, notifications }
+  return { encryption, orderedModules, moduleRegistry, permissions, fields, blocks, richText, models, schema, userFields, notifications }
 }
 
 export function compileAppSchema(config: Omit<AppDefinition, 'database'>): CompiledSchema {
@@ -341,7 +343,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const services = root.register({
     database: asValue(database),
     schema: asValue(schema),
-    cache: asFunction(() => provider && createContentCache(provider, schema))
+    cache: asFunction(() => provider && createContentCache(provider, schema, compiled.encryption))
       .singleton().disposer(cache => cache?.close()),
     ordering: asFunction(({ database, schema }) => createOrderingAPI(database, schema)).singleton(),
   })

@@ -804,6 +804,7 @@ export interface LocaleMetadata {
 }
 
 export interface AppDefinition {
+  readonly encryption?: import('../encryption.js').EncryptionConfig
   readonly inactiveModules?: readonly Module[]
   readonly providers?: {
     readonly cache?: import("../providers/cache/coordinator.js").CacheProvider

@@ -1,4 +1,4 @@
-import { binaryBinding, cacheCodec, type Stored } from './codec.js'
+import { binaryBinding, cacheCodec, encryptedCodec, encodedLimit, type Stored } from './codec.js'
 import { applicationCaching } from './application.js'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { cacheEpoch, compareCacheVersions } from '../../database/cache-version.js'
@@ -28,6 +28,7 @@ export interface CacheOptions {
   readonly timeoutMs?: number
 }
 export interface CacheProvider extends CacheOptions {
+  readonly compression?: boolean
   readonly open: () => CacheStore
   /** Shared only by replicas in the same deployment. Otherwise each App gets a private key. */
   readonly identity?: () => { namespace: string; secret: string }
@@ -51,6 +52,7 @@ export function cacheSettings(provider: CacheProvider) {
 }
 
 export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
+  encryption?: import('../../encryption.js').Protection
   namespace: string
   representation: string
   dependencies(plan: Plan): string[] | undefined
@@ -75,7 +77,10 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     corrupt: 0, oversized: 0, versionBypasses: 0, validations: 0, validationMs: 0, lookupMs: 0, populationMs: 0, fills: 0 }
   const flights = new Map<string, Promise<string | undefined>>()
   const observed = new Map<string, string>()
-  const codec = cacheCodec(binding?.enabled ?? false, bytes)
+  const keys = policy.encryption
+  const plain = cacheCodec(binding?.enabled ?? Boolean(keys && provider.compression !== false), bytes)
+  const codec = keys ? encryptedCodec(plain, keys, !!binding, bytes) : plain
+  const physicalLimit = keys ? encodedLimit(bytes, !!binding) : bytes
   let store: CacheStore<Stored> | undefined
   let specification: string | undefined
   let pending = 0
@@ -104,7 +109,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     return result
   }
   const application = applicationCaching({
-    ttl, bytes, codec,
+    ttl, bytes, codec, physicalLimit, encrypted: !!keys,
     sign: (key, value) => sign(JSON.stringify(['application-v1', identity?.namespace, key]), value),
     available: () => !closed && retryAfter <= Date.now(),
     access: work => access(work, Date.now() + timeout),
@@ -183,7 +188,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
       if (!epoch) return bypass()
       const canonical = policy.identity(plan)
       const physical = 'aonida:' + policy.namespace + ':v2:' + epoch + ':' +
-        sign(identity?.namespace ?? '', fingerprintOf([representation, ids, canonical, partition]))
+        sign((keys ? 'encrypted:' : '') + (identity?.namespace ?? ''), fingerprintOf([representation, ids, canonical, partition]))
       const key = physical + ':' + before
       const validated = () => partition === undefined && onRepresentation?.(fingerprintOf([representation, ids, canonical, before]))
       const flight = flights.get(key)
@@ -210,7 +215,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
       flights.set(key, new Promise(resolve => { finish = resolve }))
       try {
         const start = performance.now()
-        const entry = await access(s => s.get(physical, bytes), deadline)
+        const entry = await access(s => s.get(physical, physicalLimit), deadline)
         counters.lookupMs += performance.now() - start
         check()
         if (!entry) return bypass()
