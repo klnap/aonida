@@ -324,3 +324,8 @@ export function planReferencePairs(schema: PostgresSchema, catalog: ReadonlyMap<
   }
   return { statements, views }
 }
+
+export function storageEdges(schema: PostgresSchema) {
+  const table = (name: string) => quote('public') + '.' + quote(name)
+  return edges(schema, table, table, schema, false)
+}

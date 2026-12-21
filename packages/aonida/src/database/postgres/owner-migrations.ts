@@ -5,7 +5,7 @@ import { basename, extname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Client } from 'pg'
 import { Migration, Migrator } from '@mikro-orm/migrations'
-import { MikroORM } from '@mikro-orm/postgresql'
+import { MikroORM, type EntityManager } from '@mikro-orm/postgresql'
 import { createOrm, databaseOf, ormContextName, sql, type Database } from './orm/index.js'
 import type { MigrationStatus } from 'aonida/database'
 
@@ -81,44 +81,46 @@ export async function loadOwnerMigrations(folder: string): Promise<OwnerMigratio
   return result
 }
 
-function ownerBoundarySql(schema: string): string {
+export function ownerBoundarySql(schema: string, selection?: string): string {
   const owner = schema.replaceAll("'", "''")
   const external = `left(n.nspname,3) <> 'pg_' AND n.nspname <> 'information_schema'`
+  const filter = selection ? 'EXISTS' : 'NOT EXISTS'
+  const source = selection ?? owned(owner)
   return `
-    WITH ${owned(owner)}, objects(kind, identity, definition) AS (
+    WITH ${source}, objects(kind, identity, definition) AS (
       -- Start the UNION with text. PostgreSQL's name type truncates qualified identities to 63 bytes.
       SELECT 'schema', n.nspname::text, n.nspowner::regrole::text || ':' || coalesce(n.nspacl::text,'') FROM pg_namespace n WHERE ${external}
       UNION ALL SELECT 'relation', n.nspname || '.' || c.relname,
-        c.oid::text || ':' || c.relrowsecurity::text || ':' || c.relkind::text || ':' || c.relowner::regrole::text || ':' || coalesce(c.relacl::text,'')
-        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND c.relkind IN ('r','p','v','m','f','S')
+        ${selection ? "''" : 'c.oid::text'} || ':' || c.relrowsecurity::text || ':' || c.relkind::text || ':' || c.relowner::regrole::text || ':' || coalesce(c.relacl::text,'')
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND c.relkind IN ('r','p','v','m','f','S')
       UNION ALL SELECT 'column', n.nspname || '.' || c.relname || '.' || a.attname,
-        format_type(a.atttypid,a.atttypmod) || ':' || a.attnotnull::text || ':' || coalesce(pg_get_expr(d.adbin,d.adrelid),'') || ':' || coalesce(a.attacl::text,'')
+        a.attnum::text || ':' || a.attidentity::text || ':' || a.attgenerated::text || ':' || a.attcollation::regcollation::text || ':' || format_type(a.atttypid,a.atttypmod) || ':' || a.attnotnull::text || ':' || coalesce(pg_get_expr(d.adbin,d.adrelid),'') || ':' || coalesce(a.attacl::text,'')
         FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
         LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
-        WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND a.attnum>0 AND NOT a.attisdropped AND c.relkind IN ('r','p','v','m','f')
+        WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND a.attnum>0 AND NOT a.attisdropped AND c.relkind IN ('r','p','v','m','f')
       UNION ALL SELECT 'constraint', n.nspname || '.' || c.relname || '.' || co.conname, pg_get_constraintdef(co.oid)
-        FROM pg_constraint co JOIN pg_class c ON c.oid=co.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
+        FROM pg_constraint co JOIN pg_class c ON c.oid=co.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
       UNION ALL SELECT 'domain_constraint', n.nspname || '.' || t.typname || '.' || co.conname, pg_get_constraintdef(co.oid)
-        FROM pg_constraint co JOIN pg_type t ON t.oid=co.contypid JOIN pg_namespace n ON n.oid=t.typnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='type' AND oid=t.oid)
+        FROM pg_constraint co JOIN pg_type t ON t.oid=co.contypid JOIN pg_namespace n ON n.oid=t.typnamespace WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='type' AND oid=t.oid)
       UNION ALL SELECT 'index', n.nspname || '.' || c.relname || '.' || i.relname, pg_get_indexdef(i.oid)
-        FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
-      UNION ALL SELECT 'sequence', n.nspname || '.' || c.relname, to_jsonb(seq)::text
+        FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
+      UNION ALL SELECT 'sequence', n.nspname || '.' || c.relname, (to_jsonb(seq)-'seqrelid')::text
         FROM pg_sequence seq JOIN pg_class c ON c.oid=seq.seqrelid JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
+        WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
       UNION ALL SELECT 'view', n.nspname || '.' || c.relname, pg_get_viewdef(c.oid,true)
-        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND c.relkind IN ('v','m')
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND c.relkind IN ('v','m')
       UNION ALL SELECT 'trigger', n.nspname || '.' || c.relname || '.' || t.tgname, t.tgenabled::text || pg_get_triggerdef(t.oid,true)
-        FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND NOT t.tgisinternal
+        FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND NOT t.tgisinternal
       UNION ALL SELECT 'routine', n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', pg_get_functiondef(p.oid) || ':' || coalesce(p.proacl::text,'')
-        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='routine' AND oid=p.oid) AND p.prokind IN ('f','p','w')
+        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='routine' AND oid=p.oid) AND p.prokind IN ('f','p','w')
       UNION ALL SELECT 'type', n.nspname || '.' || t.typname,
         t.typtype::text || ':' || coalesce(labels.enum_labels,'') || ':' || coalesce(t.typacl::text,'')
         FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
         LEFT JOIN LATERAL (SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder)::text AS enum_labels FROM pg_enum e WHERE e.enumtypid=t.oid) labels ON true
-        WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='type' AND oid=t.oid) AND t.typrelid=0 AND t.typtype IN ('e','d')
+        WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='type' AND oid=t.oid) AND t.typrelid=0 AND t.typtype IN ('e','d')
       UNION ALL SELECT 'policy', n.nspname || '.' || c.relname || '.' || p.polname,
         p.polcmd::text || ':' || p.polpermissive::text || ':' || coalesce(pg_get_expr(p.polqual,p.polrelid),'') || ':' || coalesce(pg_get_expr(p.polwithcheck,p.polrelid),'')
-        FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
+        FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND ${filter} (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
       UNION ALL SELECT 'event_trigger', e.evtname, e.evtevent || ':' || e.evtenabled::text || ':' || e.evtowner::regrole::text || ':' || coalesce(e.evttags::text,'')
         FROM pg_event_trigger e
       UNION ALL SELECT 'extension', e.extname, e.extversion || ':' || n.nspname || ':' || e.extowner::regrole::text
@@ -131,14 +133,16 @@ function ownerBoundarySql(schema: string): string {
         FROM pg_default_acl d JOIN pg_roles r ON r.oid=d.defaclrole LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
     )
     SELECT coalesce(jsonb_agg(jsonb_build_array(kind,identity,definition) ORDER BY kind COLLATE "C", identity COLLATE "C", definition COLLATE "C"),'[]'::jsonb)::text AS snapshot FROM objects
+    ${selection ? "WHERE kind NOT IN ('schema','role','role_membership','default_privilege','extension','event_trigger')" : ''}
   `
 }
 
 /** Catalog dependencies in either direction are prohibited across an owner boundary. */
-function ownerDependencySql(schema: string): string {
+export function ownerDependencySql(schema: string, selection?: string): string {
   const owner = schema.replaceAll("'", "''")
+  const source = selection ?? owned(owner)
   return `
-    WITH ${owned(owner)}, objects(classid,objid) AS (
+    WITH ${source}, objects(classid,objid) AS (
       SELECT 'pg_class'::regclass,oid FROM managed WHERE kind='relation'
       UNION ALL SELECT 'pg_proc'::regclass,oid FROM managed WHERE kind='routine'
       UNION ALL SELECT 'pg_type'::regclass,oid FROM managed WHERE kind='type'
@@ -166,7 +170,8 @@ function ownerDependencySql(schema: string): string {
   `
 }
 
-function guardedMigration(entry: OwnerMigration, schema: string): MigrationClass {
+type Adoption = (db: Database) => Promise<void>
+function guardedMigration(entry: OwnerMigration, schema: string, adopt?: Adoption): MigrationClass {
   return class OwnerGuardedMigration extends Migration {
     override async up(): Promise<void> { await this.runGuarded(entry.migration, 'up', schema) }
     override async down(): Promise<void> { await this.runGuarded(entry.migration, 'down', schema) }
@@ -174,6 +179,7 @@ function guardedMigration(entry: OwnerMigration, schema: string): MigrationClass
     private async runGuarded(MigrationType: MigrationClass, direction: 'up' | 'down', ownerSchema: string): Promise<void> {
       const path = 'SET LOCAL search_path TO public, pg_temp'
       await this.execute(path)
+      if (adopt) await adopt(databaseOf(this.getEntityManager() as EntityManager))
       const snapshot = async () => (await this.execute(ownerBoundarySql(ownerSchema)))[0]?.snapshot
       const before = await snapshot()
       const inventory = await this.execute(inventorySql)
@@ -181,13 +187,21 @@ function guardedMigration(entry: OwnerMigration, schema: string): MigrationClass
       const claims = await rows()
       const source = new MigrationType(this.driver, this.config)
       if (this.ctx) source.setTransactionContext(this.ctx)
-      await source[direction]()
+      if (adopt) {
+        const migration = source as Migration & { adopt?: () => Promise<void> }
+        if (!migration.adopt) throw new OwnerMigrationError('A reviewed adopt() implementation is required.')
+        await migration.adopt()
+      } else await source[direction]()
       const queries = source.getQueries()
       if (queries.some(query => typeof query === 'string' && /\bDROP\b[^;]*\bCASCADE\b/i.test(query))) {
         throw new OwnerMigrationError('DROP ... CASCADE is prohibited in owner migrations.')
       }
       if (!source.isTransactional()) throw new OwnerMigrationError('Owner migrations must be transactional.')
-      for (const query of queries) await this.execute(query)
+      for (const query of queries) {
+        const legacy = legacyOwnerSchema(ownerSchema)
+        await this.execute(typeof query === 'string' ? query.replaceAll('"' + legacy + '".', '"public".')
+          .replaceAll('aonida_media.media_reference', 'public.media_reference') : query)
+      }
       await this.execute(path)
       const violation = (reason: string) => new OwnerMigrationError('OWNER_SCHEMA_BOUNDARY_VIOLATION: ' + reason)
       if (claims !== await rows()) throw violation('ownership records changed')
@@ -241,13 +255,13 @@ async function checkedHistory(client: Client, owner: string, entries: readonly O
   return executed
 }
 
-async function ownerOrm(options: OwnerMigrationOptions, schema: string, entries: readonly OwnerMigration[]): Promise<MikroORM> {
+async function ownerOrm(options: OwnerMigrationOptions, schema: string, entries: readonly OwnerMigration[], adopt?: Adoption): Promise<MikroORM> {
   return MikroORM.init({
     contextName: ormContextName(),
     clientUrl: options.url, entities: [], discovery: { warnWhenNoEntities: false }, pool: { min: 0, max: 2 },
     extensions: [Migrator], migrations: {
       schema, tableName: ownerHistory(options.owner),
-      migrationsList: entries.map(entry => ({ name: entry.name, class: guardedMigration(entry, options.owner) })),
+      migrationsList: entries.map((entry, index) => ({ name: entry.name, class: guardedMigration(entry, options.owner, index === 0 ? adopt : undefined) })),
       transactional: true, allOrNothing: true, snapshot: false, silent: true,
       // MikroORM 7 eagerly creates its migration table in the default schema
       // during extension initialization unless schema fan-out is enabled. The
@@ -258,7 +272,11 @@ async function ownerOrm(options: OwnerMigrationOptions, schema: string, entries:
 }
 
 /** Apply one owner's migration history. DDL and ownership changes share the history transaction. */
-export async function migrateOwner(options: OwnerMigrationOptions): Promise<OwnerMigrationResult> {
+export function migrateOwner(options: OwnerMigrationOptions): Promise<OwnerMigrationResult> {
+  return runOwner(options)
+}
+
+export async function runOwner(options: OwnerMigrationOptions, adopt?: Adoption): Promise<OwnerMigrationResult> {
   const schema = migrationOwnerSchema(options.owner)
   const entries = await loadOwnerMigrations(options.folder)
   const lock = new Client({ connectionString: options.url, connectionTimeoutMillis: 10_000 })
@@ -268,13 +286,14 @@ export async function migrateOwner(options: OwnerMigrationOptions): Promise<Owne
   try {
     await acquireLock(lock, options.lockWaitMs ?? defaultLockWaitMs)
     locked = true
-    await checkedHistory(lock, options.owner, entries)
+    const executed = await checkedHistory(lock, options.owner, entries)
+    if (adopt && executed.length) return { owner: options.owner, schema, applied: [] }
     await lock.query(claimsTable)
     const [existingDependency] = (await lock.query(ownerDependencySql(options.owner))).rows
     if (existingDependency) throw new OwnerMigrationError(`Owner schema ${schema} already has a cross-owner dependency (${existingDependency.object} -> ${existingDependency.dependency}). Resolve it before applying owner migrations.`)
-    orm = await ownerOrm(options, schema, entries)
+    orm = await ownerOrm(options, schema, entries, adopt)
     const migrator = orm.migrator as Migrator
-    const applied = (await migrator.up()).map(migration => migration.name)
+    const applied = (await migrator.up(adopt ? { migrations: [entries[0]!.name] } : {})).map(migration => migration.name)
     return { owner: options.owner, schema, applied }
   } finally {
     let failure: unknown
@@ -351,6 +370,7 @@ export async function rollbackOwnerMigration(options: OwnerMigrationOptions & { 
     const latest = (await checkedHistory(lock, options.owner, entries)).at(-1)
     if (!latest) throw new OwnerMigrationError(`Owner "${options.owner}" has no applied migration to roll back.`)
     if (latest !== options.migration) throw new OwnerMigrationError(`Only the latest owner migration can be rolled back; latest is "${latest}".`)
+    if ((await lock.query("SELECT 1 FROM public.aonida_storage_owners WHERE kind='adoption' AND identity=$1", [latest + ':' + options.owner])).rowCount) throw new OwnerMigrationError('Adopted baselines are forward-only.')
     orm = await ownerOrm(options, schema, entries)
     const reverted = (await (orm.migrator as Migrator).down({ migrations: [options.migration] })).map(migration => migration.name)
     if (reverted.length !== 1 || reverted[0] !== options.migration) throw new OwnerMigrationError(`MikroORM did not revert the requested owner migration "${options.migration}".`)

@@ -1,3 +1,4 @@
+import { adoptOwner } from './adoption.js'
 import { nativeStatuses } from './native-owners.js'
 import { compilePostgresSchema } from './schema.js'
 import { createOrm, databaseOf, sql, type Database } from './orm/index.js'
@@ -66,6 +67,7 @@ export async function migrateRegisteredOwners(schema: CompiledSchema, options: {
   const orm = await createOrm({ url: options.url, maxConnections: 1 })
   try {
     await transitionRegistered(databaseOf(orm.em), owners)
+    for (const entry of owners) if (entry.owner.startsWith('module:')) await adoptOwner(schema, entry, options.folder, 'replay')
     const inspect = () => registeredStatus({ state: 'up-to-date' }, schema, options, databaseOf(orm.em))
     const before = await inspect()
     if (before.state === 'incompatible' || before.state === 'unavailable')
@@ -162,7 +164,7 @@ async function storageConflict(db: Database, schema: CompiledSchema, physical: P
   const rows = await db.execute(sql`SELECT identity, owner FROM public.aonida_storage_owners WHERE kind='relation'`)
   const claims = new Map(rows.map(row => [row.identity, row.owner]))
   for (const model of physical.models) {
-    const expected = modelOwner(schema, model.model.id)
+    const expected = modelOwner(schema, model.model.id) ?? 'application'
     for (const name of [model.document.name, model.localized?.name, model.revisionTable, ...model.relations.map(link => link.name)]) {
       if (name && claims.has(name) && claims.get(name) !== expected)
         return 'Reconcile conflicting owner storage before planning migrations: ' + name

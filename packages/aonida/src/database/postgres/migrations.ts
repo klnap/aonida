@@ -1,3 +1,4 @@
+import { claimsTable, inventorySql } from './owner-migrations.js'
 import { physicalIdentifier } from './schema.js'
 import { consolidate, sharedStorage, nativeStatuses, migrateNative, nativeBaseline, nativeMigrations } from './native-owners.js'
 import { createHash } from 'node:crypto'
@@ -256,7 +257,15 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
         const installed = await nativeStatuses(db, options.hierarchy === true, true)
         await consolidate(db, installed.map(item => item.owner.slice(7)), true)
       }
-      applied.push(...await run(rest.filter(name => !applied.includes(name))))
+      const changes = rest.filter(name => !applied.includes(name))
+      if (!shared) await db.execute(sql.raw(claimsTable))
+      if (changes.length) {
+        const inventory = await db.execute(sql.raw(inventorySql))
+        applied.push(...await run(changes))
+        const objects = await db.execute(sql.raw(inventorySql))
+        for (const item of objects) if (!inventory.some(row => row.kind === item.kind && row.identity === item.identity))
+          await db.execute(sql`INSERT INTO public.aonida_storage_owners VALUES (${item.kind}, ${item.identity}, 'application')`)
+      }
       const invalid = (await nativeStatuses(db, options.hierarchy === true)).find(item => item.state !== 'up-to-date')
       if (invalid) throw new MigrationHistoryError('Invalid shared storage for ' + invalid.owner)
       return { applied, native }
