@@ -1,3 +1,10 @@
+import { imageMapConfig, type ImageMapConfig } from './image-map-config.js'
+import { mediaPolicy, type MediaPolicy } from './media-presets.js'
+import { compileMeasurement, type MeasurementConfig } from './measurement.js'
+import { telephoneOptions } from './telephone.js'
+import { compileIndexes, type CompiledIndex } from './indexes.js'
+import { comparisons } from '../contracts/dashboard/field-condition.js'
+import { isTextField } from './text-field.js'
 import { compileLifecycle, type CompiledLifecycle } from './lifecycle.js'
 import { unknownDeclaration } from '../declaration-checks.js'
 import { defaultDocumentIdPrefix } from './identity.js'
@@ -14,6 +21,12 @@ import { validateComputationGraph } from "../../../modules/content/computation.j
 import type { StorageAdapter } from '../providers/storage/types.js'
 
 export interface CompiledField {
+  readonly resolveOptions?: import('./validation.js').OptionSource
+  readonly dependsOn?: readonly string[]
+  readonly linkTypes?: readonly import('./types.js').LinkKind[]
+  readonly linkModels?: readonly string[]
+  readonly linkUploads?: readonly string[]
+  readonly usage?: MediaPolicy
   readonly name: string
   readonly path: string
   readonly type: string
@@ -26,10 +39,13 @@ export interface CompiledField {
   readonly rendererModule?: string
   readonly localized: boolean
   readonly required: boolean
+  readonly requiredWhen?: import('./types.js').FieldRequirement
   /** Server-only Zod rules. Kept non-enumerable in compiled models and never sent to clients. */
-  readonly rules?: import('zod').ZodType
+  readonly validate?: import('./validation.js').FieldValidation
+  readonly index?: true
   readonly unique: boolean
   readonly readOnly?: boolean
+  readonly sensitive?: true
   readonly trackChanges: boolean
   readonly content?: import('../../../modules/content/public/types.js').ContentFieldAccess
   readonly label?: LocalizedDashboardText
@@ -40,11 +56,17 @@ export interface CompiledField {
   readonly suffix?: LocalizedDashboardText
   readonly admin?: import('./types.js').FieldAdminConfig
   readonly defaultValue?: import('./types.js').JsonValue
+  readonly initialize?: import('./types.js').FieldInitializer
+  readonly immutable?: true
   readonly defaultFrom?: string
   readonly min?: number
   readonly max?: number
   readonly step?: number
   readonly precision?: number
+  readonly normalize?: (value: string) => string
+  readonly imageMap?: ImageMapConfig
+  readonly measurement?: MeasurementConfig
+  readonly telephone?: import('./telephone.js').TelephoneOptions
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
@@ -60,6 +82,7 @@ export interface CompiledField {
   readonly minItems?: number
   readonly maxItems?: number
   readonly uniqueItems?: boolean
+  readonly uniqueBy?: readonly (readonly string[])[]
   readonly unit?: 'seconds' | 'minutes' | 'hours'
   readonly scale?: number
   readonly roundingMode?: import('./exact-number.js').DecimalRoundingMode
@@ -80,6 +103,7 @@ export interface CompiledField {
   readonly filter?: import('./types.js').RelationshipFilter
   readonly expression?: import('./types.js').ComputationExpression
   readonly resultType?: import('./types.js').ComputationResultType
+  readonly richTextConstraints?: import('./types.js').RichTextConstraints
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly CompiledField[]
@@ -99,6 +123,7 @@ export interface CompiledBlock {
 }
 
 export interface CompiledModel {
+  readonly indexes?: readonly CompiledIndex[]
   readonly access?: import("../../../modules/auth/record-access.js").ModelRecordAccess
   readonly adminSearch?: CompiledModelSearch
   readonly search?: CompiledModelSearch
@@ -109,7 +134,7 @@ export interface CompiledModel {
   readonly id: string
   readonly idPrefix: string
   /** Server-only cross-field rules. Kept non-enumerable and never sent to clients. */
-  readonly rules?: import('zod').ZodType
+  readonly validate?: import('./validation.js').ModelValidation
   readonly singleton: boolean
   readonly publicationCompleteness?: import('./types.js').PublicationCompleteness
   readonly lifecycle: CompiledLifecycle
@@ -219,7 +244,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     const search = compileModelSearch(models.get(model.id)!, model.fields, contributions)
     const adminSearch = compileModelSearch(models.get(model.id)!, model.fields, [], true)
     const compiled: CompiledModel = { ...model, ...(adminSearch ? { adminSearch } : {}), ...(search ? { search } : {}) }
-    if (model.rules) Object.defineProperty(compiled, 'rules', { value: model.rules, enumerable: false })
+    if (model.validate) Object.defineProperty(compiled, 'validate', { value: model.validate, enumerable: false })
     return compiled
   })
   const inactiveModules = config.inactiveModules ?? []
@@ -300,7 +325,12 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     for (const feature of field.excludedRichTextFeatures ?? []) if (!['table', 'taskList'].includes(feature)) fail('INVALID_FIELD', `Rich text field "${model.id}.${field.path}" cannot exclude unknown built-in feature "${feature}".`)
   }
   for (const model of compiledModels) for (const field of flattenFields(model.fields)) {
-    if (field.type === 'identifier' && !model.fields.some(source => source.name === field.identifierFrom && (source.type === 'text' || source.type === 'textarea'))) {
+    if (field.linkTypes) {
+      if (field.linkModels?.some(id => !compiledModels.some(target => target.id === id && !target.upload)))
+        fail('INVALID_FIELD', 'Unknown internal link model at ' + field.path)
+      Object.assign(field, { linkUploads: compiledModels.filter(target => target.upload).map(target => target.id) })
+    }
+    if (field.type === 'identifier' && !model.fields.some(source => source.name === field.identifierFrom && !source.sensitive && (source.type === 'text' || source.type === 'textarea'))) {
       fail('INVALID_FIELD', `Identifier "${model.id}.${field.path}" must derive from an existing root text or textarea field.`)
     }
     if (field.previousName && (model.fields.some(candidate => candidate.name === field.previousName) ||
@@ -331,7 +361,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
       const target = compiledModels.find(candidate => candidate.id === field.relationTo)
       const targetField = target?.fields.find(candidate => candidate.name === field.filter!.targetField)
       const scalarTypes = new Set(['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'])
-      if (field.path.includes('.') || field.path.includes('[') || !source || source.localized !== field.localized || !scalarTypes.has(source.dataType) || target && !targetField || targetField && (!scalarTypes.has(targetField.dataType) || source.dataType !== targetField.dataType)) {
+      if (field.path.includes('.') || field.path.includes('[') || !source || source.sensitive || targetField?.sensitive || source.localized !== field.localized || !scalarTypes.has(source.dataType) || target && !targetField || targetField && (!scalarTypes.has(targetField.dataType) || source.dataType !== targetField.dataType)) {
         fail('INVALID_FIELD', `Relationship filter "${model.id}.${field.path}" must connect same-scope root scalar fields of the same type.`)
       }
     }
@@ -452,7 +482,9 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
         !compiledFields.some(field => field.name === manualOrderField && field.type === 'number' && !field.localized && !field.unique))) {
       fail('INVALID_FIELD', `Manual ordering for "${model.id}" requires a shared, non-unique number field on a publishing collection.`)
     }
+    const indexes = compileIndexes(model.id, compiledFields, model.indexes)
     const compiled: CompiledModel = {
+      ...(indexes.length ? { indexes } : {}),
       id: model.id,
       idPrefix: model.idPrefix ?? defaultDocumentIdPrefix(model.id),
       ...(model.access !== undefined ? { access: model.access } : {}),
@@ -471,8 +503,28 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
       ...(model.path ? { path: { ...model.path } } : {}),
       ...(manualOrderField !== undefined ? { manualOrderField } : {}),
     }
-    if (model.rules) Object.defineProperty(compiled, 'rules', { value: model.rules, enumerable: false })
+    if (model.validate) Object.defineProperty(compiled, 'validate', { value: model.validate, enumerable: false })
     return compiled
+  })
+}
+
+function compileUniqueBy(field: ArrayField, children: readonly CompiledField[], path: string) {
+  const keys = typeof field.uniqueBy === 'string' ? [field.uniqueBy] : field.uniqueBy
+  if (!Array.isArray(keys) || !keys.length || new Set(keys).size !== keys.length)
+    fail('INVALID_FIELD', `Expected distinct uniqueBy paths at "${path}".`)
+  return keys.map((key: unknown) => {
+    if (typeof key !== 'string' || !key) fail('INVALID_FIELD', `Expected a uniqueBy path at "${path}".`)
+    const parts = key.split('.')
+    let scope = children
+    for (const [index, part] of parts.entries()) {
+      const child = scope.find(candidate => candidate.name === part)
+      if (!child || (index === parts.length - 1
+        ? !(child.type === 'relationship' && !child.hasMany) && !['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'].includes(child.dataType)
+        : child.type !== 'group'))
+        fail('INVALID_FIELD', `Expected a scalar uniqueBy path at "${path}.${key}".`)
+      scope = child.fields ?? []
+    }
+    return parts
   })
 }
 
@@ -490,6 +542,7 @@ function compileField(
   if (activeFields.has(field)) fail('INVALID_FIELD', `Circular field definition in model "${modelId}" at "${parentPath}.${field.name}".`)
   activeFields.add(field)
   const path = parentPath ? `${parentPath}.${field.name}` : field.name
+  if (field.sensitive && parentPath) fail('INVALID_FIELD', 'Sensitive fields must be declared at the document root.')
   if (field.type === 'identifier' && parentPath) fail('INVALID_FIELD', `Identifier "${modelId}.${path}" must be a root document field.`)
   const localized = field.type === 'identifier' ? false : field.localized ?? inheritedLocalization
   if (mode === 'none' && localized) fail('INVALID_LOCALIZATION', `Field "${modelId}.${path}" cannot be localized when model localization is "none".`)
@@ -526,7 +579,7 @@ function compileField(
     compiledColumns = field.columns.map(column => {
       const source = compileField(column, modelId, path, localized, mode, fieldTypes, blockTypes, activeFields, activeBlocks)
       const compiled = { ...source, localized }
-      if (source.rules) Object.defineProperty(compiled, 'rules', { value: source.rules, enumerable: false })
+      if (source.validate) Object.defineProperty(compiled, 'validate', { value: source.validate, enumerable: false })
       return compiled
     })
   }
@@ -542,11 +595,14 @@ function compileField(
     ...(rendererModule ? { rendererModule } : {}),
     localized,
     required: field.type === 'identifier' || field.required === true,
+    ...(field.index ? { index: true as const } : {}),
     unique: field.type === 'identifier' || field.unique === true,
     ...(field.type === 'identifier' && 'from' in field && typeof field.from === 'string' ? { identifierFrom: field.from } : {}),
     ...(field.type === 'identifier' && 'previousName' in field && typeof field.previousName === 'string' ? { previousName: field.previousName } : {}),
     ...(field.admin?.readOnly === true ? { readOnly: true } : {}),
-    trackChanges: field.trackChanges !== false,
+    ...(isGroupField(field) && imageMapConfig in field ? { imageMap: (field as GroupField & { [imageMapConfig]: ImageMapConfig })[imageMapConfig] } : {}),
+    ...(field.sensitive && { sensitive: true as const }),
+    trackChanges: !field.sensitive && field.trackChanges !== false,
     ...(field.content !== undefined ? { content: {
       ...field.content,
       ...(field.content.filter ? { filter: [...field.content.filter] } : {}),
@@ -567,12 +623,14 @@ function compileField(
         ...(field.admin.section.description === undefined ? {} : { description: normalizeDashboardText(field.admin.section.description, `${modelId}.${path}.admin.section.description`) }),
       } }),
     } } : {}),
-    ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
+    ...(field.defaultValue !== undefined && typeof field.defaultValue !== 'function' ? { defaultValue: field.defaultValue } : {}),
+    ...(field.immutable ? { immutable: true as const } : {}),
     ...('defaultFrom' in field && field.defaultFrom !== undefined ? { defaultFrom: field.defaultFrom } : {}),
     ...('min' in field && field.min !== undefined ? { min: field.min } : {}),
     ...('max' in field && field.max !== undefined ? { max: field.max } : {}),
     ...('step' in field && field.step !== undefined ? { step: field.step } : {}),
     ...('precision' in field && field.precision !== undefined ? { precision: field.precision } : field.type === 'bigInteger' ? { precision: 1000 } : field.type === 'decimal' || field.type === 'money' || field.type === 'decimalRange' ? { precision: 38 } : {}),
+    ...(field.type === 'telephone' ? { telephone: telephoneOptions(field, path) } : {}),
     ...('minLength' in field && field.minLength !== undefined ? { minLength: field.minLength } : {}),
     ...('maxLength' in field && field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
     ...('minRows' in field && field.minRows !== undefined ? { minRows: field.minRows } : {}),
@@ -587,8 +645,11 @@ function compileField(
     ...('valueType' in field ? { valueType: field.valueType } : {}),
     ...('minItems' in field && field.minItems !== undefined ? { minItems: field.minItems } : {}),
     ...('maxItems' in field && field.maxItems !== undefined ? { maxItems: field.maxItems } : {}),
+    ...(isArrayField(field) && field.uniqueBy !== undefined ? { uniqueBy: compileUniqueBy(field, children ?? [], path) } : {}),
     ...('uniqueItems' in field && field.uniqueItems !== undefined ? { uniqueItems: field.uniqueItems } : {}),
-    ...('unit' in field && field.unit !== undefined ? { unit: field.unit } : {}),
+    ...(field.type === 'link' && linkOptions(field as import('./types.js').LinkField, path)),
+    ...(field.type === 'measurement' ? { measurement: compileMeasurement(field, path) } : {}),
+    ...(field.type === 'duration' && field.unit !== undefined ? { unit: field.unit } : {}),
     ...('scale' in field && field.scale !== undefined ? { scale: field.scale } : field.type === 'money' ? { scale: 2 } : field.type === 'bigInteger' ? { scale: 0 } : field.type === 'decimal' || field.type === 'decimalRange' ? { scale: 18 } : {}),
     ...('roundingMode' in field ? { roundingMode: field.roundingMode ?? 'reject' } : {}),
     ...('minValue' in field && field.minValue !== undefined ? { minValue: field.minValue } : {}),
@@ -602,12 +663,13 @@ function compileField(
       ...(field.inverse ? { inverse: field.inverse } : {}),
       ...(field.assignment ? { assignment: field.assignment } : {}),
       ...(field.filter ? { filter: { ...field.filter } } : {}),
-    } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo } : {}),
+    } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo, ...('usage' in field && field.usage !== undefined && { usage: mediaPolicy(field.usage) }) } : {}),
     ...(field.type === 'userReference' && !field.relationTo ? { nativeUserDirectory: true as const } : {}),
     ...(field.type === 'polymorphicRelationship' && 'targets' in field ? { targets: [...field.targets], hasMany: field.hasMany === true } : {}),
     ...(field.type === 'union' && 'variants' in field ? { variants: field.variants.map(variant => ({ ...variant, label: normalizeDashboardText(variant.label, `${modelId}.${path}.${variant.id}.label`) })) } : {}),
     ...(field.type === 'externalReference' && 'allowedHosts' in field && field.allowedHosts ? { allowedHosts: [...field.allowedHosts] } : {}),
     ...(field.type === 'computed' || field.type === 'generated' ? { resultType: field.resultType, expression: structuredClone(field.expression) } : {}),
+    ...(field.type === 'richText' && richTextConstraints(field as import('./types.js').RichTextField, path)),
     ...('editor' in field && field.editor?.features ? { richTextFeatures: [...field.editor.features] } : {}),
     ...('editor' in field && field.editor?.exclude ? { excludedRichTextFeatures: [...field.editor.exclude] } : {}),
     ...(children ? { fields: children } : {}),
@@ -617,7 +679,25 @@ function compileField(
     ...('maxRows' in field && field.maxRows !== undefined ? { maxRows: field.maxRows } : {}),
     ...('allowedColumnTypes' in field && field.allowedColumnTypes ? { allowedColumnTypes: [...field.allowedColumnTypes] } : {}),
   }
-  if (field.rules) Object.defineProperty(compiled, 'rules', { value: field.rules, enumerable: false })
+  if (isTextField(field) &&
+      (field.trim || field.unicode || field.case === 'upper' || field.case === 'lower' || field.normalize)) {
+    const { trim, unicode, case: casing, normalize } = field
+    Object.defineProperty(compiled, 'normalize', { value: (input: string) => {
+      let value = unicode ? input.normalize(unicode) : input
+      if (trim) value = value.trim()
+      if (casing === 'upper') value = value.toUpperCase()
+      if (casing === 'lower') value = value.toLowerCase()
+      return normalize ? normalize(value) : value
+    } })
+  }
+  if (typeof field.required === 'function' || typeof field.required === 'object')
+    Object.defineProperty(compiled, 'requiredWhen', { value: typeof field.required === 'function' ? field.required : structuredClone(field.required) })
+  if ('resolveOptions' in field && field.resolveOptions) {
+    Object.defineProperty(compiled, 'resolveOptions', { value: field.resolveOptions })
+    Object.assign(compiled, { dependsOn: [...(field.dependsOn ?? [])] })
+  }
+  if (typeof field.defaultValue === 'function') Object.defineProperty(compiled, 'initialize', { value: field.defaultValue })
+  if (field.validate) Object.defineProperty(compiled, 'validate', { value: field.validate, enumerable: false })
   return compiled
 }
 
@@ -650,9 +730,12 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
     const assigned = new Set<string>()
     for (const [index, element] of admin.layout.entries()) {
       const path = `${model.id}.admin.layout[${index}]`
-      if (!element || typeof element !== 'object' || Array.isArray(element) || !['row', 'heading', 'divider', 'notice', 'extension'].includes(element.type)) fail('INVALID_MODEL', `${path}.type is unsupported.`)
+      if (!element || typeof element !== 'object' || Array.isArray(element) || !['row', 'heading', 'divider', 'notice', 'extension', 'preview', 'statistic', 'badge', 'progress'].includes(element.type)) fail('INVALID_MODEL', `${path}.type is unsupported.`)
       if (element.type === 'row') {
-        if (Object.keys(element).some(key => !['type', 'fields', 'columns', 'aside'].includes(key)) || element.aside !== undefined && element.aside !== true || !Array.isArray(element.fields) || element.fields.length < 1 || element.fields.length > 4 || element.columns !== undefined && element.columns !== element.fields.length) fail('INVALID_MODEL', `${path} must arrange one to four root fields into matching columns.`)
+        if (element.legend !== undefined) normalizeDashboardText(element.legend, path + '.legend')
+        if (element.collapsible !== undefined && (typeof element.collapsible !== 'boolean' || element.legend === undefined))
+          fail('INVALID_MODEL', path + ' requires a legend for collapsible rows.')
+        if (Object.keys(element).some(key => !['type', 'fields', 'columns', 'aside', 'legend', 'collapsible'].includes(key)) || element.aside !== undefined && element.aside !== true || !Array.isArray(element.fields) || element.fields.length < 1 || element.fields.length > 4 || element.columns !== undefined && element.columns !== element.fields.length) fail('INVALID_MODEL', `${path} must arrange one to four root fields into matching columns.`)
         for (const name of element.fields) {
           const field = known.get(name)
           if (!field || (element.fields.length > 1 && ['group', 'array', 'blocks'].includes(field.type)) || assigned.has(name)) fail('INVALID_MODEL', `${path} references an unknown, structural, or repeated root field "${name}".`)
@@ -661,6 +744,17 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       } else {
         if (typeof element.id !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(element.id) || elementIds.has(element.id)) fail('INVALID_MODEL', `${path}.id must be unique and path-safe.`)
         elementIds.add(element.id)
+        if ('field' in element && ['preview', 'statistic', 'badge', 'progress'].includes(element.type)) {
+          const source = known.get(element.field)
+          if (Object.keys(element).some(key => !['type', 'id', 'label', 'field'].includes(key)) ||
+              !source || source.sensitive || source.admin?.condition || !['number', 'string', 'boolean', 'decimal', 'bigInteger'].includes(source.dataType) ||
+              element.type === 'progress' && source.type !== 'percentage' ||
+              element.type === 'statistic' && !['number', 'decimal', 'bigInteger'].includes(source.dataType))
+            fail('INVALID_MODEL', path + ' requires a compatible visible scalar field.')
+          normalizeDashboardText(element.label, path + '.label')
+          continue
+        }
+        if (['preview', 'statistic', 'badge', 'progress'].includes(element.type)) fail('INVALID_MODEL', path + ' requires a field.')
         const allowed = element.type === 'heading' ? ['type', 'id', 'label', 'description'] : element.type === 'divider' ? ['type', 'id'] : element.type === 'notice' ? ['type', 'id', 'title', 'body', 'tone'] : ['type', 'id', 'extension', 'props']
         if (Object.keys(element).some(key => !allowed.includes(key))) fail('INVALID_MODEL', `${path} contains an unsupported property.`)
         if (element.type === 'heading') { normalizeDashboardText(element.label, `${path}.label`); if (element.description !== undefined) normalizeDashboardText(element.description, `${path}.description`) }
@@ -707,6 +801,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       }
       const field = known.get(column.field)
       if (!field) fail('INVALID_MODEL', `${path}.field references unknown root field "${column.field}".`)
+      if (field.sensitive) fail('INVALID_MODEL', 'Sensitive fields cannot be collection columns.')
       if (columns.has(column.field)) fail('INVALID_MODEL', `${path}.field duplicates collection column "${column.field}".`)
       columns.add(column.field)
       if (!['text', 'textarea', 'identifier', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'duration', 'bigInteger', 'decimal', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
@@ -730,7 +825,10 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       ...(tab.description === undefined ? {} : { description: normalizeDashboardText(tab.description, `${model.id}.admin.tabs[${index}].description`) }),
       fields: [...tab.fields],
     })) } : {}),
-    ...(admin.layout ? { layout: admin.layout.map((element, index) => element.type === 'heading' ? ({ ...element, label: normalizeDashboardText(element.label, `${model.id}.admin.layout[${index}].label`), ...(element.description === undefined ? {} : { description: normalizeDashboardText(element.description, `${model.id}.admin.layout[${index}].description`) }) }) : element.type === 'notice' ? ({ ...element, title: normalizeDashboardText(element.title, `${model.id}.admin.layout[${index}].title`), body: normalizeDashboardText(element.body, `${model.id}.admin.layout[${index}].body`) }) : ({ ...element })) } : {}),
+    ...(admin.layout ? { layout: admin.layout.map((element, index) =>
+      element.type === 'row' && element.legend !== undefined ? { ...element, legend: normalizeDashboardText(element.legend, model.id + '.layout.legend') }
+      : 'field' in element && 'label' in element ? { ...element, label: normalizeDashboardText(element.label, model.id + '.layout.label') }
+      : element.type === 'heading' ? ({ ...element, label: normalizeDashboardText(element.label, `${model.id}.admin.layout[${index}].label`), ...(element.description === undefined ? {} : { description: normalizeDashboardText(element.description, `${model.id}.admin.layout[${index}].description`) }) }) : element.type === 'notice' ? ({ ...element, title: normalizeDashboardText(element.title, `${model.id}.admin.layout[${index}].title`), body: normalizeDashboardText(element.body, `${model.id}.admin.layout[${index}].body`) }) : ({ ...element })) } : {}),
     ...(admin.columns ? { columns: admin.columns.map((column, index) => ({
       field: column.field,
       ...(column.label === undefined ? {} : { label: normalizeDashboardText(column.label, `${model.id}.admin.columns[${index}].label`) }),
@@ -771,9 +869,10 @@ function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
 
 function validateFieldDefaults(fields: readonly CompiledField[], modelId: string): void {
   const byName = new Map(fields.map(field => [field.name, field]))
+  for (const field of fields) if (field.source && byName.get(field.source)?.sensitive) fail('INVALID_FIELD', 'Sensitive fields cannot supply slugs.')
   for (const field of fields) if (field.defaultFrom) {
     const source = byName.get(field.defaultFrom)
-    if (!source || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
+    if (!source || source.sensitive || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
     const visited = new Set([field.name])
     let current: CompiledField | undefined = source
     while (current?.defaultFrom) {
@@ -784,7 +883,7 @@ function validateFieldDefaults(fields: readonly CompiledField[], modelId: string
   }
   for (const field of fields) if (field.optionsFrom) {
     const source = byName.get(field.optionsFrom.field)
-    if (!source || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType)) fail('INVALID_FIELD', `optionsFrom at "${modelId}.${field.path}" must name a same-scope scalar sibling.`)
+    if (!source || source.sensitive || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType)) fail('INVALID_FIELD', `optionsFrom at "${modelId}.${field.path}" must name a same-scope scalar sibling.`)
   }
   for (const field of fields) {
     if (field.fields) validateFieldDefaults(field.fields, modelId)
@@ -792,23 +891,53 @@ function validateFieldDefaults(fields: readonly CompiledField[], modelId: string
   }
 }
 
-function validateFieldConditions(fields: readonly CompiledField[], rootFields: readonly CompiledField[], modelId: string): void {
+function validateFieldConditions(fields: readonly CompiledField[], rootFields: readonly CompiledField[], modelId: string,
+  edges = new Map<CompiledField, Set<CompiledField>>()): void {
   for (const field of fields) {
-    const condition = field.admin?.condition
-    if (condition) {
-      const rootRelative = condition.field.startsWith('$root.')
-      const reference = rootRelative ? condition.field.slice(6) : condition.field
-      if (!resolveConditionDefinition(rootRelative ? rootFields : fields, reference.split('.'))) {
-        const parts = reference.split('.')
-        const leaf = parts.pop()!
-        const scope = rootRelative ? rootFields : fields
-        const siblings = parts.length ? resolveConditionDefinition(scope, parts)?.fields ?? [] : scope
-        unknownDeclaration('INVALID_FIELD', `Condition at "${modelId}.${field.path}.admin.condition.field" references an unknown field or traverses a non-group field: "${condition.field}".`, `${modelId}.${field.path}.dashboard.condition.field`, leaf, siblings.map(item => item.name))
+    const dependencies = new Set<CompiledField>()
+    edges.set(field, dependencies)
+    for (const key of field.dependsOn ?? (field.optionsFrom ? [field.optionsFrom.field] : [])) {
+      const root = key.startsWith('$root.')
+      const source = resolveConditionDefinition(root ? rootFields : fields, (root ? key.slice(6) : key).split('.'))
+      if (!source || source.sensitive || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType))
+        fail('INVALID_FIELD', 'Invalid choice dependency at ' + modelId + '.' + field.path)
+      dependencies.add(source)
+    }
+    for (const tree of [field.admin?.condition, field.admin?.readOnly, field.requiredWhen]) {
+      if (!tree || typeof tree !== 'object') continue
+      for (const condition of comparisons(tree)) {
+        const rootRelative = condition.field.startsWith('$root.')
+        const reference = rootRelative ? condition.field.slice(6) : condition.field
+        const source = resolveConditionDefinition(rootRelative ? rootFields : fields, reference.split('.'))
+        if (!source) {
+          const parts = reference.split('.')
+          const leaf = parts.pop()!
+          const scope = rootRelative ? rootFields : fields
+          const siblings = parts.length ? resolveConditionDefinition(scope, parts)?.fields ?? [] : scope
+          unknownDeclaration('INVALID_FIELD', `Condition at "${modelId}.${field.path}.admin.condition.field" references an unknown field or traverses a non-group field: "${condition.field}".`, `${modelId}.${field.path}.dashboard.condition.field`, leaf, siblings.map(item => item.name))
+        }
+        if (source.sensitive) fail('INVALID_FIELD', 'Sensitive fields cannot control declarative conditions.')
+        if (condition.contains !== undefined && source.dataType !== 'string' ||
+            [condition.greaterThan, condition.greaterThanOrEqual, condition.lessThan, condition.lessThanOrEqual].some(item => item !== undefined) && source.dataType !== 'number')
+          fail('INVALID_FIELD', `Condition on "${modelId}.${field.path}" is incompatible with "${source.path}".`)
+        dependencies.add(source)
       }
     }
-    if (field.fields) validateFieldConditions(field.fields, rootFields, modelId)
-    for (const block of field.blocks ?? []) validateFieldConditions(block.fields, rootFields, modelId)
+    if (field.fields) validateFieldConditions(field.fields, rootFields, modelId, edges)
+    for (const block of field.blocks ?? []) validateFieldConditions(block.fields, rootFields, modelId, edges)
   }
+  if (fields !== rootFields) return
+  const visiting = new Set<CompiledField>()
+  const done = new Set<CompiledField>()
+  function visit(field: CompiledField) {
+    if (done.has(field)) return
+    if (visiting.has(field)) fail('INVALID_FIELD', `Circular condition at "${modelId}.${field.path}".`)
+    visiting.add(field)
+    for (const dependency of edges.get(field) ?? []) visit(dependency)
+    visiting.delete(field)
+    done.add(field)
+  }
+  for (const field of edges.keys()) visit(field)
 }
 
 function resolveConditionDefinition(fields: readonly CompiledField[], path: readonly string[]): CompiledField | undefined {
@@ -830,4 +959,36 @@ function resolveConditionDefinition(fields: readonly CompiledField[], path: read
 export function localeFlagUrl(flag: string): string | undefined {
   const svg = (flagSvgs as Readonly<Record<string, string | undefined>>)[flag]
   return typeof svg === 'string' ? `data:image/svg+xml,${encodeURIComponent(svg)}` : undefined
+}
+
+
+function richTextConstraints(field: import('./types.js').RichTextField, path: string) {
+  const constraints: Record<string, number | readonly (string | number)[]> = {}
+  for (const key of ['minLength', 'maxLength', 'minWords', 'maxWords'] as const) {
+    const value = field[key]
+    if (value === undefined) continue
+    if (!Number.isSafeInteger(value) || value < 0) fail('INVALID_FIELD', 'Invalid ' + key + ' at ' + path)
+    constraints[key] = value
+  }
+  if ((field.minWords ?? 0) > (field.maxWords ?? Infinity)) fail('INVALID_FIELD', 'Invalid word limits at ' + path)
+  for (const key of ['allowedNodes', 'allowedMarks', 'headingLevels', 'linkProtocols'] as const) {
+    const items = field[key]
+    if (items === undefined) continue
+    if (!Array.isArray(items) || items.length !== new Set<unknown>(items).size ||
+        items.some(item => key === 'headingLevels' ? ![1, 2, 3, 4, 5, 6].includes(item)
+          : key === 'linkProtocols' ? !['https', 'http', 'tel', 'mailto', 'cms', 'relative'].includes(item)
+          : typeof item !== 'string' || !item.trim())) fail('INVALID_FIELD', 'Invalid ' + key + ' at ' + path)
+    constraints[key] = [...items]
+  }
+  return Object.keys(constraints).length ? { richTextConstraints: constraints as import('./types.js').RichTextConstraints } : {}
+}
+
+
+function linkOptions({ types, models }: import('./types.js').LinkField, path: string) {
+  if (types === undefined && models === undefined) return {}
+  if (!Array.isArray(types) || !types.length || new Set(types).size !== types.length ||
+      types.some(key => !['external', 'internal', 'media', 'anchor', 'email', 'telephone'].includes(key)) ||
+      models !== undefined && (!types.includes('internal') || !Array.isArray(models) || !models.length || new Set(models).size !== models.length))
+    fail('INVALID_FIELD', 'Invalid link types or internal target list at ' + path)
+  return { linkTypes: [...types], ...(models !== undefined && { linkModels: [...models] }) }
 }

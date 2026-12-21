@@ -9,7 +9,7 @@ export const order = Model.collection({
   lifecycle: { drafts: true, revisions: true },
   fields: {
     number: text({ required: true, unique: true }),
-    state: text({ required: true, defaultValue: 'pending', rules: z.enum(['pending', 'shipped']) }),
+    state: text({ required: true, defaultValue: 'pending', validate: z.enum(['pending', 'shipped']) }),
   },
   access: {
     update: ({ user }) => Boolean(user?.superAdmin || user?.permissions.includes('orders:ship')),

@@ -58,6 +58,10 @@ export interface LifecycleMetadata {
 }
 
 export interface FieldCondition {
+  readonly lessThan?: JsonValue
+  readonly lessThanOrEqual?: JsonValue
+  readonly greaterThan?: JsonValue
+  readonly greaterThanOrEqual?: JsonValue
   readonly eq?: JsonValue
   readonly ne?: JsonValue
   readonly gt?: JsonValue
@@ -122,6 +126,7 @@ export interface TranslationReviewInput {
 }
 
 export interface FindInput {
+  readonly units?: Readonly<Record<string, import('aonida/models/unit-conversion').MeasurementUnit>>
   readonly search?: string
   readonly tags?: import('aonida/contracts/dashboard').TagFilter
   readonly model: string

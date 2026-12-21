@@ -10,7 +10,7 @@ type Options<F extends Field> = Omit<F, 'name' | 'type' | 'admin' | 'inverse' | 
 
 function scalar<F extends Field>() {
   return <const K extends F['type']>(type: K) =>
-    <const T extends Partial<Options<F>> = {}>(options?: Exact<T, Options<F>>) =>
+    <const T extends Partial<Options<F>> = {}>(options?: Exact<T, Options<F>> & Options<F>) =>
       ({ ...options, type } as T & { readonly type: K })
 }
 
@@ -33,6 +33,7 @@ function configured<F extends Field>() {
     <const T extends Options<F>>(options: Exact<T, Options<F>>) => ({ ...options, type })
 }
 
+export const measurement = configured<Fields.MeasurementField>()('measurement')
 export const identifier = configured<Fields.IdentifierField>()('identifier')
 export const slider = configured<Fields.SliderField>()('slider')
 export const primitiveList = configured<Fields.PrimitiveListField>()('primitiveList')
@@ -45,13 +46,36 @@ export const externalReference = scalar<Fields.ExternalReferenceField>()('extern
 export const userReference = scalar<Omit<Fields.UserReferenceField, 'relationTo' | 'weak' | 'hasMany'>>()('userReference')
 export const rating = scalar<Fields.RatingField>()('rating')
 export const boolean = scalar<Fields.CheckboxField>()('checkbox')
-export const select = scalar<Fields.SelectField>()('select')
-export const radioGroup = scalar<Fields.RadioGroupField>()('radioGroup')
-export const segmentedControl = scalar<Fields.SegmentedControlField>()('segmentedControl')
-export const buttonGroup = scalar<Fields.ButtonGroupField>()('buttonGroup')
-export const cardSelect = scalar<Fields.CardSelectField>()('cardSelect')
-export const multiSelect = scalar<Fields.MultiSelectField>()('multiSelect')
-export const checkboxGroup = scalar<Fields.MultiSelectField>()('checkboxGroup')
+type SelectInput = Omit<Options<Fields.SelectField>, 'validate' | 'resolveOptions' | 'dependsOn' | 'options' | 'optionsFrom'>
+type LiteralChoice = string | Fields.SelectOption
+type StaticSelect = SelectInput & { readonly options?: readonly LiteralChoice[]; readonly optionsFrom?: Fields.DynamicOptionsSource }
+type ContextSelect = SelectInput & { readonly options: import('./validation.js').OptionSource; readonly dependsOn?: readonly string[] }
+type NamedChoice<T> = T extends string ? { readonly value: T; readonly label: T } : T
+export const select = choice('select')
+function choice<K extends 'select' | Fields.OptionField['type'] | Fields.MultiSelectField['type']>(type: K) {
+  type Limits = { readonly validate?: import('./validation.js').FieldValidation<K> } &
+    (K extends Fields.MultiSelectField['type'] ? Pick<Fields.MultiSelectField, 'minSelections' | 'maxSelections'> : {})
+  function declare(): { readonly type: K }
+  function declare<const T extends ContextSelect & Limits>(options: Exact<T, ContextSelect & Limits>):
+    Omit<T, 'options'> & { readonly type: K; readonly resolveOptions: T['options'] }
+  function declare<const T extends StaticSelect & Limits>(options: Exact<T, StaticSelect & Limits>):
+    Omit<T, 'options'> & { readonly type: K } &
+      (T extends { options: readonly (infer C)[] } ? { readonly options: readonly NamedChoice<C>[] } : {})
+  function declare(input: StaticSelect | ContextSelect = {}) {
+    const { options, ...rest } = input
+    if (typeof options === 'function') return { ...rest, type, resolveOptions: options }
+    if ('dependsOn' in input) throw new OperationError('INVALID_FIELD', 'dependsOn requires contextual options.')
+    return { ...rest, type, ...(options && { options: options.map(item =>
+      typeof item === 'string' ? { value: item, label: item } : item) }) }
+  }
+  return declare
+}
+export const radioGroup = choice('radioGroup')
+export const segmentedControl = choice('segmentedControl')
+export const buttonGroup = choice('buttonGroup')
+export const cardSelect = choice('cardSelect')
+export const multiSelect = choice('multiSelect')
+export const checkboxGroup = choice('checkboxGroup')
 export const alignment = scalar<Fields.AlignmentField>()('alignment')
 export const tags = scalar<Fields.TagsField>()('tags')
 export const country = scalar<Fields.CountryField>()('country')
@@ -73,7 +97,30 @@ export const numberRange = scalar<Fields.NumberRangeField>()('numberRange')
 export const decimalRange = scalar<Fields.DecimalRangeField>()('decimalRange')
 export const date = scalar<Fields.DateField>()('date')
 export const datetime = scalar<Fields.DateField>()('datetime')
-export const link = scalar<Fields.LinkField>()('link')
+type SimpleLink = Omit<Options<Fields.LinkField>, 'types' | 'models'>
+type AdvancedLink = Pick<SimpleLink, 'localized' | 'immutable' | 'description' | 'required' | 'trackChanges'> & {
+  readonly types: readonly Fields.LinkKind[]
+  readonly models?: readonly string[]
+  readonly label?: boolean
+  readonly target?: boolean
+  readonly rel?: boolean
+}
+function structuredLink({ types, models, label, target, rel, ...options }: AdvancedLink) {
+  if ([label, target, rel].some(flag => flag !== undefined && typeof flag !== 'boolean'))
+    throw new OperationError('INVALID_FIELD', 'Structured link attributes use boolean switches.')
+  const choice = (values: string[]) => select({ options: values.map(value => ({ value, label: value })) })
+  return group({ ...options, fields: {
+    href: { type: 'link' as const, required: true, types, ...(models !== undefined && { models }) },
+    ...(label && { label: text({ maxLength: 500 }) }),
+    ...(target && { target: choice(['_self', '_blank']) }),
+    ...(rel && { rel: choice(['noopener', 'noreferrer', 'nofollow', 'sponsored', 'ugc', 'noopener noreferrer']) }),
+  } })
+}
+export function link<const T extends AdvancedLink>(options: Exact<T, AdvancedLink>): ReturnType<typeof structuredLink>
+export function link<const T extends SimpleLink = {}>(options?: Exact<T, SimpleLink>): T & { readonly type: 'link' }
+export function link(options: SimpleLink | AdvancedLink = {}) {
+  return 'types' in options ? structuredLink(options) : { ...options, type: 'link' as const }
+}
 export const json = scalar<Fields.JSONField>()('json')
 export const mediaFraming = scalar<Fields.MediaFramingField>()('mediaFraming')
 export const table = scalar<Fields.TableField>()('table')
@@ -89,10 +136,32 @@ type ReferenceDefinition<T extends Reference> = Omit<T, 'to' | 'many'> &
   (T extends { many: true } ? { readonly hasMany: true } : { readonly hasMany?: boolean })
 
 type ReferenceOptions = Omit<Reference, 'to'>
+type AssociationOptions<F extends FieldMap> = Pick<ReferenceOptions, 'label' | 'description' | 'localized' | 'required' | 'immutable' | 'trackChanges'> & {
+  readonly many: true
+  readonly fields: F
+  readonly minItems?: number
+  readonly maxItems?: number
+}
+function association<const F extends FieldMap>(to: string, options: AssociationOptions<F>) {
+  const { many, fields, minItems, maxItems, ...rest } = options
+  if (many !== true || typeof to !== 'string' || !to.trim() || !fields || !Object.keys(fields).length ||
+      Object.keys(rest).some(key => !['label', 'description', 'localized', 'required', 'immutable', 'trackChanges'].includes(key)))
+    throw new OperationError('INVALID_FIELD', 'Association fields require many: true, one target, and nonempty metadata. Use a separate model for inverse or assignment rules.')
+  return array({ ...rest, uniqueBy: 'target', ...(minItems !== undefined && { minRows: minItems }),
+    ...(maxItems !== undefined && { maxRows: maxItems }), fields: {
+      target: { type: 'relationship' as const, relationTo: to, required: true },
+      metadata: group({ fields, required: true }),
+    } })
+}
+export function reference<const F extends FieldMap>(to: string, options: AssociationOptions<F>): ReturnType<typeof association<F>>
 export function reference<const Target extends Reference['to'], const T extends ReferenceOptions = {}>(
   to: Target, options?: Exact<T, ReferenceOptions>,
 ): ReferenceDefinition<T & { readonly to: Target }>
-export function reference(to: Reference['to'], options: ReferenceOptions = {}) {
+export function reference(to: Reference['to'], options: ReferenceOptions | AssociationOptions<FieldMap> = {}): { readonly type: 'array' | 'relationship' | 'polymorphicRelationship'; readonly hasMany?: boolean; readonly relationTo?: string; readonly targets?: readonly string[] } {
+  if ('fields' in options) {
+    if (typeof to !== 'string') throw new OperationError('INVALID_FIELD', 'Association metadata requires a single target model.')
+    return association(to, options)
+  }
   const { many, ...rest } = options
   const targets = typeof to === 'string' ? [to] : to
   if (['to', 'weak', 'strong', 'cascade', 'restrict', 'onDelete', 'relationTo', 'hasMany'].some(key => key in options) || !Array.isArray(targets) || !targets.length || targets.some(target => typeof target !== 'string' || !target.trim()) || new Set(targets).size !== targets.length)
@@ -148,7 +217,7 @@ export function blocks(options: Blocks) {
     ? block : { ...block, fields: normalizeFields(block.fields, block.id) }) }
 }
 
-type MediaOptions = Omit<Options<Fields.AssetUsageField>, 'relationTo'> & { readonly to?: string; readonly many?: boolean }
+type MediaOptions = Omit<Options<Fields.AssetUsageField>, 'relationTo' | 'usage'> & ({ many?: false; usage?: Fields.AssetUsageField['usage'] } | { many: true; usage?: never }) & { readonly to?: string; readonly many?: boolean }
 type MediaUsage = { readonly type: 'assetUsage'; readonly relationTo: string }
 type MediaDefinition<T> = Omit<T, 'to' | 'many'> & (T extends { many: true }
   ? { readonly type: 'array'; readonly fields: readonly [MediaUsage & { readonly name: 'asset'; readonly required: true }] }
@@ -156,6 +225,7 @@ type MediaDefinition<T> = Omit<T, 'to' | 'many'> & (T extends { many: true }
 export function media<const T extends MediaOptions = {}>(options?: Exact<T, MediaOptions>): MediaDefinition<T>
 export function media(options: MediaOptions = {}): MediaDefinition<{}> | MediaDefinition<{ many: true }> {
   const { to, many, ...rest } = options
+  if (many && rest.usage) throw new OperationError('INVALID_FIELD', 'Configure usage on the media item inside an array.')
   if (to !== undefined && !to.trim()) throw new OperationError('INVALID_FIELD', 'Specify a non-empty Media target.')
   const usage = { type: 'assetUsage' as const, relationTo: to ?? '' }
   return many
@@ -203,7 +273,11 @@ export const Model = Object.freeze({ collection: declareModel(false), singleton:
 
 function declareModel<S extends boolean>(singleton: S) {
   type Shape = S extends true ? Omit<ModelOptions, 'upload' | 'hierarchy' | 'orderable'> : ModelOptions
-  return <const T extends ModelOptions>(options: Exact<T, Shape>) => {
+  return <const T extends ModelOptions>(options: Exact<T, Shape> & {
+    readonly indexes?: readonly (Fields.ModelIndex & {
+      readonly fields: readonly (keyof T['fields'] | 'createdAt' | 'updatedAt' | `${string}.${string}`)[]
+    })[]
+  }) => {
     const { name, fields, dashboard, ...rest } = options
     // Existing kebab-case identifiers must retain their stored paths and prefixes.
     if (typeof name !== 'string' || !/^(?:[a-z][a-zA-Z0-9]*|[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+)$/.test(name))
@@ -212,7 +286,8 @@ function declareModel<S extends boolean>(singleton: S) {
       throw new OperationError('INVALID_MODEL', 'Only collections support uploads, hierarchy and ordering.')
     if (['id', 'admin', 'singleton'].some(key => key in options))
       throw new OperationError('INVALID_MODEL', 'Use name and dashboard in model declarations.')
-    checkKeys<ModelOptions>(options, 'model.' + name, { name: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, rules: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+    if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
+    checkKeys<ModelOptions>(options, 'model.' + name, { name: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
     return {
       ...rest, name: options.name as T['name'], id: options.name as T['name'],
       singleton,

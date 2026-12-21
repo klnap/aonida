@@ -65,7 +65,7 @@ const venue = Model.collection({
   name: 'venue',
   fields: {
     title: text({ required: true }),
-    code: { type: 'venueCode', localized: false, rules: z.string().regex(/^V[0-9]+$/) },
+    code: { type: 'venueCode', localized: false, validate: z.string().regex(/^V[0-9]+$/) },
     story: reference('article'),
   },
 })
@@ -75,9 +75,33 @@ export const catalog = Module({ name: 'catalog', fields: [venueCode], models: [v
 
 Register `catalog` in the application's `modules` and keep `article` registered. Only declare `referenceFree: true` for values that never contain document references. Review and apply the generated migration before editing the model. For a custom Dashboard editor, register the same type in the browser extension's `fields` array with its `component`. The server still validates submitted values.
 
+## Reusable field presets
+
+### Example Usage
+
+A distributor can apply the same stock code rules to products and spare parts. A preset is a function that returns an existing field declaration.
+
+```ts
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
+
+export const sku = (options: { unique?: boolean; required?: boolean; maxLength?: number } = {}) =>
+  text({ maxLength: 64, trim: true, case: 'upper', ...options })
+
+export const part = Model.collection({
+  name: 'part',
+  localization: 'none',
+  fields: { code: sku({ unique: true, required: true }) },
+})
+```
+
+Submitting `" ab-1 "` stores `"AB-1"`. A second record with `"AB-1"` conflicts with the unique index. The preset retains the standard text editor, field permissions, revision behavior and scalar filtering. Register a module-owned field type when the application needs a separate editor or storage contract.
+
 ## Validation
 
-Use Zod 4 schemas for field rules, cross-field model rules, Operations, Events, and Jobs. A field's `required` flag remains a model semantic: it is enforced by publication and other completeness checks, while drafts can be saved incomplete. Field rules validate values supplied for that field; model rules validate the assembled document. For rules that should run while a draft is incomplete, model schema keys must allow omission (for example with `.optional()`), while field `required` and publication checks continue to enforce completeness. Localized rules run against the selected locale without materializing fallback values.
+Replace `rules` with `validate` on fields and models. Existing Zod schemas can be reused unchanged. The old key is rejected at initialization.
+
+Use Zod 4 schemas for field rules, cross-field model rules, Operations, Events, and Jobs. A field's `required` flag remains a model semantic: it is enforced by publication and other completeness checks, while drafts can be saved incomplete. Field refinements and model checks run against the assembled document, including unchanged values. For rules that should run while a draft is incomplete, model schema keys must allow omission (for example with `.optional()`), while field `required` and publication checks continue to enforce completeness. Localized rules run against the selected locale without materializing fallback values.
 
 ```ts
 import { Model } from 'aonida'
@@ -87,12 +111,12 @@ import { z } from 'zod'
 const article = Model.collection({
   name: 'article',
   fields: {
-    title: text({ required: true, rules: z.string().min(3) }),
+    title: text({ required: true, validate: z.string().min(3) }),
     start: integer(),
     end: integer(),
   },
   dashboard: { layout: { primary: ['title', ['start', 'end']] } },
-  rules: z.object({ start: z.number().optional(), end: z.number().optional() }).superRefine((value, context) => {
+  validate: z.object({ start: z.number().optional(), end: z.number().optional() }).superRefine((value, context) => {
     if (value.start !== undefined && value.end !== undefined && value.end < value.start) {
       context.addIssue({ code: 'custom', path: ['end'], message: 'End must be after start.' })
     }
@@ -271,3 +295,539 @@ The raw API supports byte arrays and streams. Use `get`, `stat`, `exists`, `dele
 Set `migrations: 'owners/product'` on a model or `migrations: 'owners/catalog'` on a module to register an independent manifest. Paths are relative to the application migration directory. Put reviewed MikroORM migrations in the owner's `orm/` subdirectory. Owner IDs are `model:product` and `module:catalog`. Use unqualified table names in owner SQL. A model manifest must create its complete physical schema. Application migration generation excludes those models.
 
 Use `aonida migration:status --json` to inspect histories and `aonida migrate` to apply reviewed changes. Each owner commits separately. Reverse only a latest reversible migration with `aonida migration:rollback module:catalog MigrationName`. Removing a registration preserves stored data. Reinstall with the original identity and immutable manifest. A public table collision blocks owner readiness. Do not switch an existing public model to owner storage until an explicit reviewed data migration has reconciled its tables.
+
+## Unique array rows
+
+### Example Usage
+
+```ts
+import { array, text } from 'aonida/fields'
+
+const variants = array({
+  uniqueBy: ['country', 'sku'],
+  fields: { country: text({ required: true }), sku: text({ required: true }) },
+})
+```
+
+Use `uniqueBy: 'sku'` for one key. Dot paths such as `region.code` can traverse groups to a scalar. Each array value is checked independently in one pass over its projected rows. A missing or null component skips the tuple. Empty strings, zero and false participate. Equality uses the stored scalar representation, with case-sensitive strings. The error identifies the later row. Row IDs and ordering remain independent of the key. This provides no uniqueness across documents.
+
+## Model validation factories
+
+### Example Usage
+
+```ts
+import type { ZodType } from 'zod'
+import { Model } from 'aonida'
+import { datetime } from 'aonida/fields'
+
+export const reservation = Model.collection({
+  name: 'reservation',
+  fields: { start: datetime({ required: true }), end: datetime({ required: true }) },
+  validate: ({ schema }): ZodType => schema.refine(({ start, end }) =>
+    typeof start !== 'string' || typeof end !== 'string' || Date.parse(end) > Date.parse(start),
+    { path: ['end'], message: 'End must follow start.' },
+  ),
+})
+```
+
+When exporting models from a TypeScript package, an explicit `ZodType` return annotation keeps the emitted declaration independent of the installed path to Zod. Application code can omit the annotation.
+
+A model factory receives the Zod namespace `z`, a reusable JSON record `schema`, and an isolated snapshot `document` of the effective candidate. Narrow JSON values before comparing them. The example compares instants and allows incomplete drafts. Supply explicit offsets for timestamps. A factory must return a Zod schema. The factory runs synchronously. Its returned schema may use async refinements. Keep them local and bounded because writes validate in the mutation transaction. Coercion, preprocessing, defaults, transforms and unknown-key stripping inside Zod affect validation only. The framework discards the parsed result.
+
+## Normalizing submitted text
+
+### Example Usage
+
+```ts
+import { text } from 'aonida/fields'
+
+export const sku = () => text({
+  required: true,
+  unique: true,
+  localized: false,
+  unicode: 'NFC',
+  trim: true,
+  case: 'upper',
+  normalize: value => value.replaceAll(' ', '-'),
+})
+```
+
+For text and textarea, the Content create and update paths process submitted strings after before-hooks. The order is Unicode normalization (NFC, NFD, NFKC or NFKD), whitespace trimming, locale-independent case conversion (lower, upper or preserve), then the synchronous custom function. Checks and generated fields see the result. Unset options leave the string alone. Null and non-string values go directly to existing field checks. Write pure, deterministic, idempotent functions. Submitting a whole array resubmits its rows. This pass does not backfill old data, process omitted defaults or rewrite stored snapshots on read, publication or restoration.
+
+## Contextual field validation
+
+### Example Usage
+
+A catalog can reject a discount when a PATCH changes only the regular price.
+
+```ts
+import type { ZodType } from 'zod'
+import { Model } from 'aonida'
+import { number, text } from 'aonida/fields'
+
+export const product = Model.collection({
+  name: 'product',
+  fields: {
+    price: number({ min: 0 }),
+    discount: number({
+      min: 0,
+      validate: ({ schema, document }): ZodType => schema.refine(value =>
+        typeof document.price !== 'number' || value < document.price,
+        'Discount must be lower than the regular price.',
+      ).optional(),
+    }),
+    sku: text({ validate: ({ z }): ZodType => z.string().min(3).optional() }),
+  },
+})
+```
+
+Factories receive `z`, the logical value schema, the current `value`, the effective `document`, the containing `parent` object, and the diagnostic `path`. In array and block children, parent is the current row. A table cell uses the row's cells. The `model` is the model ID, `locale` is the selected locale when present, and `operation` is create, update, publish, discard or restore. The optional `previousDocument` is the prior working state on update, revision restore or draft discard. Snapshots are frozen copies. Native constraints remain independent. Missing values skip field checks on incomplete drafts. For optional values use an optional factory result if omission is valid at publication. Explicit null reaches validation.
+
+Each candidate runs field checks sequentially, then the model check. Return a schema with `schema.refine(async value => ...)` for asynchronous checks. Do not call remote services or issue per-row queries from refinements. A shared document can have multiple publication candidates. Keep error messages free of private values.
+
+## Initial values and immutable assignments
+
+### Example Usage
+
+A warehouse can issue an inventory number after intake. Once assigned, changing the number would invalidate references printed on labels.
+
+```ts
+import { Model } from 'aonida'
+import { text, currency } from 'aonida/fields'
+
+export const inventory = Model.collection({
+  name: 'inventory',
+  fields: {
+    inventoryNumber: text({ immutable: true, unique: true, trim: true, case: 'upper' }),
+    currency: currency({ defaultValue: ({ locale }) => locale === 'pl' ? 'PLN' : 'EUR' }),
+    shippingCode: text(),
+    billingCode: text({ defaultFrom: 'shippingCode' }),
+  },
+})
+```
+
+Defaults supply missing properties during creation after before-hooks. Sibling dependencies resolve before text normalization, independent of declaration order. Null, empty strings, false, zero and empty arrays are supplied values. A synchronous default can read the model ID, field path, locale and a limited actor identity (type and nullable ID). It must return JSON or undefined. Defaults are suggestions. Never rely on them to establish ownership or permissions. Explicit-only locale creation skips initialization. Ordinary updates and restoring or discarding a draft do not invoke initializers.
+
+An immutable value is protected after the first non-null assignment, including false, zero and empty strings. An equivalent normalized assignment is allowed. Within arrays and blocks, the original row ID identifies each protected value. Reordering is allowed. Removing a protected row or changing its block type is rejected. A new locale has its own localized assignments. Restoration and discard must preserve assigned values. There is no administrator override.
+
+## Conditional field behavior
+
+### Example Usage
+
+A business registration form can keep an invoice identifier when an editor temporarily switches the customer category.
+
+```ts
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
+
+const business = { and: [
+  { field: 'category', equals: 'company' },
+  { field: 'country', in: ['PL', 'CZ'] },
+] }
+
+export const customer = Model.collection({
+  name: 'customer',
+  fields: {
+    category: text(),
+    country: text(),
+    status: text(),
+    taxNumber: text({
+      required: business,
+      dashboard: { condition: business, readOnly: { field: 'status', equals: 'approved' } },
+    }),
+  },
+})
+```
+
+A path starts at the containing object. Prefix it with `$root.` to start at the document. Combine `and`, `or` and `not` with equals, notEquals, in, notIn, exists, string contains and numeric greaterThan, greaterThanOrEqual, lessThan or lessThanOrEqual. Null and absent values fail exists. Zero and false are present. Initialization checks the paths, comparison shape, cycles and condition tree bounds (depth 12 and 128 nodes).
+
+A synchronous `required: ({ document }) => document.category === 'company'` predicate runs only on the server. Requirements apply on ordinary writes without drafts and on publication for publishing models. The conditional read-only setting controls the editor. It grants no permissions. The older boolean read-only setting retains its existing server checks.
+
+## PostgreSQL indexes
+
+### Example Usage
+
+A catalog may reuse a supplier SKU across brands. A compound unique constraint protects the pair even when two workers insert concurrently.
+
+```ts
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
+
+export const catalogItem = Model.collection({
+  name: 'catalogItem',
+  indexes: [
+    { fields: ['brand', 'sku'], unique: true },
+    { fields: ['status', 'createdAt'], where: { field: 'sku', exists: true } },
+  ],
+  fields: {
+    brand: text({ required: true }),
+    sku: text({ required: true }),
+    status: text({ index: true }),
+  },
+})
+```
+
+Field-level `index: true` requests a B-tree. A unique field already supplies an index. Model indexes retain the declared column order. Use dot paths for scalar group children. Localized keys include locale first. All keys and the optional predicate must live on one physical table. The predicate supports IS NOT NULL (`exists: true`) and IS NULL (`exists: false`). Structured JSON, virtual values, nested array rows and relationship pairs cannot be keys.
+
+PostgreSQL permits multiple nulls in a unique key. Require every component for mandatory uniqueness. Constraints apply to physical rows, including retained rows. Publishing collections enforce them when writing the published table. Separate draft and historical snapshots do not reserve values.
+
+Generate and review the migration. Resolve any existing duplicate data explicitly before applying a unique constraint. Removal and renaming remain subject to the existing destructive migration ownership guard. Do not edit historical migrations.
+
+## International telephone numbers
+
+### Example Usage
+
+A customer directory can accept local Polish numbers while allowing international numbers from several markets.
+
+```ts
+import { telephone } from 'aonida/fields'
+
+export const businessPhone = () => telephone({
+  defaultCountry: 'PL',
+  countries: ['PL', 'DE', 'GB'],
+  types: ['mobile', 'fixedLine'],
+  extension: true,
+  unique: true,
+})
+```
+
+With no default country, supply an international number beginning with +. Never infer a country from the interface language. The server parses the entire input using libphonenumber-js/max and checks full numbering-plan validity. This establishes neither ownership nor reachability. National and international forms normalize to the same E.164 string. With extensions enabled, the additional suffix `;ext=003` preserves digits including leading zeros. Uniqueness compares the entire stored string, including that suffix. Empty optional strings remain empty.
+
+Allowed types are mobile, fixedLine, fixedLineOrMobile, tollFree, premiumRate, sharedCost, voip, personalNumber, pager, uan and voicemail. An ambiguous classification matches only fixedLineOrMobile. Non-geographic numbers can pass without a country allowlist. Country restrictions require an identified country.
+
+The Dashboard loads its telephone editor and full metadata when needed. Use dashboard.preferredCountries to order the selector, showFlags to include country flags and format to choose national or international display. Preferred countries never supply a missing default. Search by country name or calling code. Entering a valid international number selects its country automatically.
+
+Before migrating an installation, audit existing values and potential canonical duplicates. Resolve national numbers using trusted country data and review invalid values individually. Existing rows are not rewritten on read or unrelated scalar PATCH. Resubmitted values, including complete nested rows and publication candidates, must pass the new checks. Backfill explicitly before relying on canonical uniqueness.
+
+## Converting units
+
+### Example Usage
+
+A storefront can show both metric and imperial weights without changing the product record.
+
+```ts
+import { convert } from 'aonida/units'
+
+const pounds = convert('10', 'kg', 'lb', { precision: 2 }) // '22.05'
+const fahrenheit = convert('0', '°C', '°F') // '32'
+```
+
+Supply a decimal string up to 128 characters. Conversion uses rational arithmetic and rounds the final output half-even to at most 32 fractional digits by default. Choose 0–100 places with precision. Output omits insignificant trailing zeros. Radians use a fixed 50-decimal approximation of pi. Unit names are case-sensitive. Use gal-US or gal-imp for gallons, oz for ordinary ounces and ozt for troy ounces. B is a byte, bit is a bit, and KiB differs from kB. Torque and energy remain distinct even when their dimensions coincide. Packaging requires a product-specific conversion policy.
+
+Conversion references include [NIST SP 811 Appendix B](https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8) and [NIST binary prefixes](https://physics.nist.gov/cuu/Units/binary.html).
+
+## Measurements
+
+### Example Usage
+
+A shipping service can store the weight printed on a supplier label while comparing packages in one order across units.
+
+```ts
+import { measurement } from 'aonida/fields'
+
+const weight = measurement({
+  unit: 'kg', units: ['g', 'kg', 'lb'], min: 0, precision: 3, index: true,
+})
+// In a shipment collection with this field
+await app.api.create({ model: 'shipment', data: { weight: { value: '500.00', unit: 'g' } } })
+await app.api.find({
+  model: 'shipment', sort: 'weight',
+  where: { weight: { lessThan: { value: '1', unit: 'kg' } } },
+  units: { weight: 'lb' },
+})
+```
+
+The required reference unit defines the scale for min and max. Omitting units allows just that unit. Submit a decimal string with at most 48 integer and 32 fractional digits. Original strings and unit symbols survive round trips in JSONB. PostgreSQL also stores an exact integer comparison key in a NUMERIC(180,0) column with the suffix _base. The adapter writes both together. Only the server supplies the key. An index targets that key. Draft queries derive the key from the working snapshot. Conversions for top-level Local API find results use precision (0–32, default 32) and bind the chosen units to the cursor. Omitting units returns the original representation. HTTP response conversion and aggregate conversions are unavailable. Changing unit families requires explicit data migration and revalidation of historical snapshots.
+
+The Dashboard loads the measurement control on demand. Search the unit list by symbol. Switching units previews a conversion from the source without changing the saved value or sending a request. Editing the number commits the displayed unit to the form. Enter decimals without grouping, using a dot or comma as the decimal separator.
+
+## Module-defined unit families
+
+### Example Usage
+
+A film archive counts frames and defines a standard reel as exactly 2,400 frames. Export the definition from the module that owns the films. Each field carries its own definitions, with no global registry.
+
+```ts
+import { Model, Module } from 'aonida'
+import { defineUnitFamily } from 'aonida/units'
+
+export const reels = defineUnitFamily('film.v1', { frame: '1', reel: '2400' })
+const film = Model.collection({
+  name: 'film',
+  fields: {
+    length: reels.measurement({ unit: 'frame', precision: 3, min: 0, index: true }),
+  },
+})
+export const archive = Module({ name: 'archive', models: [film] })
+
+const length = { value: '1.50', unit: reels.unit('reel') }
+const frames = reels.convert(length.value, 'reel', 'frame') // '3600'
+```
+
+The stored unit is `film.v1:reel`. Use `reels.unit('frame')` in filters and Local API output options. Family IDs end in a positive version. Supply 2–32 named units, including a base with scale `'1'`. Scales are positive decimal strings with up to 18 digits on each side of the decimal point. Adding a unit preserves the comparison keys of existing units. Never redefine an existing scale in place. Introduce a new version, migrate stored values and regenerate keys before switching queries. Conversion between families is unavailable. Use quantity fields when a package has no fixed conversion.
+
+## Dimensions and packaged stock
+
+### Example Usage
+
+A parts catalog can compare diameters in millimetres even when suppliers use centimetres. Keep packaging separate because the number of pieces per box varies by product.
+
+```ts
+import { dimensions, quantity } from 'aonida/fields'
+
+const size = dimensions({ unit: 'mm', units: ['cm', 'mm'], axes: ['diameter', 'thickness'] })
+const stock = quantity({ units: ['piece', 'box'], defaultUnit: 'piece', min: 0 })
+```
+
+Both helpers create groups with ordinary nested fields and group localization. Dimensions default to width, height and depth. Configure 1–32 distinct camelCase axes. Each required axis holds a nonnegative measurement, for example `{ value: '1.50', unit: 'cm' }`. Filter by a path such as `size.diameter`. Quantity contains a required decimal string and a required unit from the declared list. Creation fills a missing unit in supplied stock. The decimal uses the framework default of 18 fractional places. Optional min and max are safe integers. Filter by unit as well as value to avoid mixing package types.
+
+## Calendar presets
+
+### Example Usage
+
+A museum can record an approximate creation year without assigning an invented January date. A restaurant can record wall-clock opening times and a publisher can expand a short series of UTC events.
+
+```ts
+import { isOpenAt, occurrences } from 'aonida'
+import { partialDate, year, month, schedule, recurrence } from 'aonida/fields'
+
+const origin = partialDate({ approximate: true, uncertain: true })
+const edition = year()
+const issue = month()
+const timezone = 'Europe/Warsaw'
+const openingHours = schedule({ timezone, exceptions: true, multipleIntervals: true })
+const available = isOpenAt({
+  weekly: { fri: [{ start: '22:00', end: '02:00' }], sun: 'closed' },
+  exceptions: { '2027-01-01': 'closed' },
+}, timezone, new Date())
+const series = recurrence({ frequencies: ['monthly'], exceptions: true })
+const dates = occurrences({ start: '2027-01-31T12:00:00Z', frequency: 'monthly', count: 4 }, 4)
+```
+
+The [EDTF subset](https://www.loc.gov/standards/datetime/edtf.html) accepts years 0001–9999, year-month and calendar dates. Limit precision with an array of year, month and day. Closed intervals such as 1980/1989 are enabled unless intervals is false. Enable approximate for ~ and uncertain for ?. Enabling both allows %. The year and month presets accept a single unqualified YYYY or YYYY-MM respectively. These text fields keep literal input. Filters and sorting use database text comparison, without interval intersection semantics.
+
+Schedule stores weekly keys sun through sat. An omitted day starts no intervals. Use closed, allDay or up to 48 non-overlapping start-inclusive, end-exclusive HH:mm intervals. Multiple intervals and up to 366 date exceptions require their respective switches. An exception replaces starts on that date. An overnight interval continues from the preceding date. Use the same IANA zone for the declaration and evaluation. Both repeated local times match and skipped times never occur.
+
+Recurrence implements a [subset of RFC 5545](https://www.rfc-editor.org/rfc/rfc5545#section-3.3.10) with daily, weekly, monthly and yearly frequencies. Use UTC timestamps at second precision, an optional interval of 1–1000 and either count or inclusive until. Invalid calendar occurrences are skipped before counting. Up to 512 optional exceptions are removed after counting. Request 1–1000 results per call. Expansion stops at year 9999 or fails after 10,000 candidates. Add an IANA timezone to the stored rule to repeat at the same local time. Nonexistent times are skipped before counting. Repeated times use the earlier instant, except that the explicit start is always preserved. Boundaries, exceptions and output remain UTC instants. Arbitrary RRULE text is unsupported.
+
+### Example Usage
+
+A Warsaw shop runs a daily demonstration at 10:00 local time. The UTC hour changes when summer time begins.
+
+```ts
+import { occurrences } from 'aonida'
+
+const demonstrations = occurrences({
+  start: '2026-03-28T09:00:00Z', timezone: 'Europe/Warsaw', frequency: 'daily', count: 2,
+}, 2)
+// ['2026-03-28T09:00:00Z', '2026-03-29T08:00:00Z']
+```
+
+Schedules and recurrences use existing JSON fields and Zod validation. They retain group-level localization when nested. They have no specialized editor, server-side occurrence query or automatic scheduling side effects.
+
+## Media usage presets
+
+### Example Usage
+
+A product team can require a landscape cover while keeping the same upload collection available to other users.
+
+```ts
+import { image, gallery, video, audio, file } from 'aonida/fields'
+
+const cover = image({ aspectRatio: '16:9', minWidth: 1200, focalPoint: true, requireAlt: true })
+const slides = gallery({ min: 2, max: 20 })
+const trailer = video({ maxDuration: 300 })
+const podcast = audio({ maxDuration: 7200 })
+const attachment = file({ accept: ['application/pdf'], maxSize: 10_000_000 })
+```
+
+Use the ordinary media usage object with model and assetId. Optional to selects the upload collection. Gallery uses ordered array rows with an asset property and the existing item identity. Set localized on the parent. Upload authorization, deletion protection and revision storage follow the underlying fields.
+
+Reference checks use the server media record. A configured constraint fails when required metadata is unavailable. Limits use bytes, seconds and pixels. MIME values are exact lowercase types. Image and video dimensions and aspectRatio describe the source before cropping. Set crop or focalPoint to false to forbid that framing override. By default they are allowed. requireAlt checks usage text. Audio and file usages do not support framing or posters. File accepts the file asset kind. The presets do not process or fetch files. Existing references are checked at publication. Changing a field restriction does not retroactively rewrite assets or historical snapshots.
+
+## Interactive media data
+
+### Example Usage
+
+A catalog photograph can link multiple products without copying the product records. An editorial video can be represented by a provider URL without accepting arbitrary HTML.
+
+```ts
+import { embed, imageMap, reference, text } from 'aonida/fields'
+
+const clip = embed({ providers: ['youtube', 'vimeo'] })
+const scene = imageMap({ shapes: ['point', 'rectangle', 'polygon'],
+  fields: { product: reference('product'), title: text() } })
+```
+
+Embed accepts a strict pair such as `{ provider: 'vimeo', url: 'https://vimeo.com/123' }`. Select YouTube watch, shorts, embed or short links, Vimeo numeric links, Spotify track, album, playlist, episode or show links, SoundCloud artist/track paths or Figma file, design or proto paths. Use lowercase provider names. Remove tracking parameters. Validation performs no network access and makes no availability guarantee. Consumers must construct trusted player URLs for their own renderer.
+
+Image maps contain a source image usage and up to 500 ordered markers. Each marker has a stable array ID, metadata from the supplied fields and geometry. Use `{ type: 'point', x: 0.2, y: 0.5 }`, add width and height for rectangles, or supply a polygon with 3–128 distinct points in the points array. Polygons close implicitly. Coordinates are fractions of the oriented original before crop. A consumer must map them through the current crop. Polygon validation checks bounds and nonzero signed area without proving simplicity. Both presets use standard localization and existing JSON, group and array storage. In the Dashboard, select the image in the source field. Place markers on the full image or enter fractional coordinates. Select a numbered marker to edit its coordinates or remove it. Edit metadata and references in the matching ordered row. The editor uses the original image, not a cropped preview.
+
+## Rich text policies
+
+### Example Usage
+
+A localized editorial summary can allow short paragraphs, selected headings and HTTPS links while retaining the configured Tiptap extensions.
+
+```ts
+import { richText } from 'aonida/fields'
+
+const summary = richText({
+  localized: true, minWords: 5, maxLength: 600,
+  allowedNodes: ['heading', 'paragraph', 'text'], headingLevels: [2, 3],
+  allowedMarks: ['bold', 'link'], linkProtocols: ['https'],
+})
+```
+
+Allowed nodes exclude the mandatory doc root. Include text for prose. Empty allowedMarks forbids marks. Link protocols can include http, https, mailto, tel, cms and relative. Existing link safety and reference rules still apply. The schema checks node and mark structure. Text limits use ProseMirror textBetween with a newline between blocks, matching plain text extraction. Length counts UTF-16 code units and words are non-whitespace runs. Attributes and IDs do not contribute. Minimum counts apply to complete writes. Maximum counts and structure apply to drafts as well. The policy does not change toolbar configuration or storage.
+
+## Structured links
+
+### Example Usage
+
+Use a stable identity for a call to action that should survive a page slug change.
+
+```ts
+import { link } from 'aonida/fields'
+
+const website = link()
+const cta = link({
+  types: ['internal', 'external', 'media', 'email', 'telephone', 'anchor'],
+  models: ['page', 'article'], label: true, target: true, rel: true,
+})
+```
+
+Simple links keep their string representation and ordinary localized label. The types list opts into a group with required href. Enable optional label text, target (_self or _blank) and rel choices separately. Switching an existing scalar field to this shape requires a data migration. Use the existing cms:ref/model/id URI for internal and media links. Models limits internal targets and media accepts registered uploads. Other destinations are absolute HTTP(S) without credentials, a single simple mailto address, canonical international tel URI or fragment. Existing reference checks still apply. The group supports standard localization. Applications rendering new tabs should enforce safe opener behavior independently of supplied attributes.
+
+## Relationship metadata
+
+### Example Usage
+
+A publisher can assign different credits to the same author on different books. The author stays in the author collection and only the credit belongs to the book.
+
+```ts
+import { reference, percentage, text } from 'aonida/fields'
+
+const authors = reference('author', {
+  many: true, minItems: 1, maxItems: 12,
+  fields: { role: text({ required: true }), contribution: percentage() },
+})
+```
+
+Supply an ordered array of entries like `{ target: authorId, metadata: { role: 'editor', contribution: 25 } }`. Keep each returned item id on edits. Duplicate targets are rejected. The helper expands to an array with a required single reference and a required metadata group. Localization and authorization apply to the owning array. Drafts, publication and revision snapshots use ordinary array semantics. Whole-array writes use the source document version. Reference integrity, dependency inspection and deletion checks follow the nested target. After projection migration, the existing source-target pair table stores the referenced ID under a path incorporating the stable item ID. JSONB stores the row structure, ordering and authored metadata.
+
+Use a separate intermediate model for reverse collection queries, independent access control, independent lifecycle, metadata indexing, inverse fields, assignment constraints or filtered relationship pickers. Changing a simple many reference to this shape requires an explicit migration assigning item identities and metadata.
+
+## Geographic regions
+
+### Example Usage
+
+A delivery service can keep its service boundaries in a localized JSON field without requiring PostGIS.
+
+```ts
+import { geoJSON } from 'aonida/fields'
+
+const deliveryArea = geoJSON({ geometry: ['Polygon', 'MultiPolygon'], maxPositions: 5000 })
+```
+
+The [RFC 7946](https://www.rfc-editor.org/rfc/rfc7946) subset accepts all seven geometry forms by default, including GeometryCollection, and accepts Feature and FeatureCollection wrappers. Restrict geometry at every level. Features require a non-null geometry and object or null properties. Positions use longitude then latitude in degrees and optional finite altitude. Polygon rings require at least four positions with identical first and last positions. This checks structure and bounds. It does not prove topology or winding. Bounding boxes, foreign members and alternate coordinate systems are unsupported.
+
+Input and output retain the same JSON shape. The default limits are 1 MiB UTF-8, 20,000 positions, 100,000 values and 24 nesting levels. Reduce the first two with maxBytes and maxPositions. Ordinary JSONB persistence, access, revision and editor behavior apply. No spatial predicates or indexes are provided.
+
+## Business presets
+
+### Example Usage
+
+A bookseller can retain leading zeros in identifiers, validate a publisher reference and keep visual branding as data.
+
+```ts
+import { barcode, isbn, postalCode, colorPalette, orcid } from 'aonida/fields'
+
+const code = barcode({ required: true, unique: true })
+const edition = isbn()
+const researcher = orcid()
+const destination = postalCode({ country: 'PL' })
+const swatches = colorPalette()
+```
+
+Scalar presets use text storage and editors with existing localization, index and uniqueness semantics. Validation preserves the accepted string. Use trim or case explicitly where appropriate. Format checks never prove ownership, registration or identity. The [validator.js library](https://github.com/validatorjs/validator.js) loads on demand for supported formats.
+
+- barcode accepts EAN-8, EAN-13 and EAN-14. qrCode stores a single-line text payload up to 2048 UTF-8 bytes. Generate the image in the presentation layer.
+- isbn accepts ISBN-10 and ISBN-13. issn checks the serial checksum. orcid uses the [ORCID check digit](https://support.orcid.org/hc/en-us/articles/360006897674-Structure-of-the-ORCID-Identifier) and a hyphenated identifier. doi accepts the common 10. prefix, 4–9 registry digits and a restricted ASCII suffix. Historical exceptions may require custom validation.
+- iban accepts compact uppercase IBAN with checksum. bic accepts BIC strings. taxId and postalCode require country PL, DE, GB or US. Tax rules follow validator.js pl-PL, de-DE, en-GB and en-US respectively. Their verification depth varies by jurisdiction. Use separate access controls. IBAN, tax ID and signature set trackChanges to false. This does not encrypt data or exclude it from storage, search or export.
+- ipAddress validates IPv4 or IPv6 without zone identifiers. domain expects a fully qualified name and hostname allows a single label. uuid, semver and mimeType check their respective formats. cron parses five space-separated fields in UTC using the existing cron-parser package. It does not create a job.
+- socialLink accepts canonical HTTPS profile paths without parameters on github.com, www.linkedin.com, www.instagram.com and x.com. Restrict hosts with a subset of those names. No network request is made.
+- colorPalette stores 1–64 hex colors with six or eight digits and a leading #. gradient stores an angle from 0 to 360 and 2–32 ordered stops with color and position from 0 to 1. signature stores 1–64 graphical strokes, each with 2–512 normalized [x,y] pairs. These JSON presets use the standard JSON editor. A graphical signature provides no legal or cryptographic signing guarantee.
+
+## Advisory validation
+
+### Example Usage
+
+An editor can save a long headline and review a localized warning before publication.
+
+```ts
+import { text } from 'aonida/fields'
+
+const seoTitle = text({
+  validate: ({ schema, warning, info }) => schema.superRefine(value => {
+    if (value.length > 60) warning('Long title', { key: 'modules.catalog.longTitle', params: { limit: 60 } })
+    if (!value.includes(' ')) info('Review the headline')
+  }),
+})
+```
+
+Both helpers are available to field and model factories. They do not add Zod issues. Quality inspection evaluates validators on saved values with publication requirements. It returns up to 50 advisory findings per candidate with stable row paths. Use a static message and optional module translation descriptor. Never interpolate protected values into messages or parameters. Review requires read access to the candidate fields. No requests are issued while typing.
+
+The actor contains type and id, with unknown and null as fallbacks. The stage is draft for working changes to publishing models and published for final checks and direct writes. A signal is supplied where execution has a cancellation signal. Pass it to cancellable work. Validators run sequentially within the existing mutation scope. Avoid remote calls while locks are held.
+
+## Contextual select options
+
+### Example Usage
+
+A delivery service can limit the cities available for a destination country.
+
+```ts
+import { select } from 'aonida/fields'
+
+const country = select({ options: ['PL', 'DE'] })
+const city = select({
+  dependsOn: ['country'],
+  options: async ({ document, signal }) => {
+    signal?.throwIfAborted()
+    return document.country === 'PL' ? [{ value: 'waw', label: 'Warsaw' }] : ['Berlin']
+  },
+})
+```
+
+A contextual source returns up to 500 distinct nonblank strings or labeled choices. The stored value is the selected string for `select`, `radioGroup`, `segmentedControl`, `buttonGroup` and `cardSelect`. Use `multiSelect` or `checkboxGroup` for an ordered list of unique strings. Contextual sources use the searchable Dashboard picker across these controls. Static sources keep their individual layouts. Declare up to 16 same-scope scalar dependencies using sibling paths or $root. references. Cycles fail initialization. A supplied selection requires all dependencies. The server checks membership on the effective document, including unchanged selections after a dependency changes. An unavailable choice must be replaced or cleared. Source failures fail closed. Do not mix contextual options with optionsFrom, which maps a sibling value to static lists locally.
+
+The callback receives a frozen document and parent, path, model ID, actor, locale, optional cancellation signal and optional app with just the public module resolver. Module-owned declarations use their owner's dependency view. Outside an active host execution, or in shared block definitions, app may be absent. Use the same restrictions as for contextual validation. A declaration callback is trusted server code and must apply actor and locale permissions. Do not return private record data or perform remote calls under a mutation lock.
+
+The Dashboard loads choices when the user opens a contextual select with all dependencies available. Search runs locally over this bounded list. After activation the list refreshes when a dependency changes, without clearing the current selection. The Dashboard sends only positional scalar values for declared dependencies, each string limited to 512 characters. At lookup time use `parent` for sibling paths in repeated rows and `document` for root dependencies. At save time the server validates against the effective candidate. The lookup is private to authenticated editors and does not expose a callback or accept a custom query.
+
+### Example Usage — live form summaries
+
+An editor can collapse the copy section and still review the current headline.
+Use a row legend for a fieldset and add `collapsible` for a disclosure.
+The controls read form values and keep the inputs mounted, including unsaved edits.
+
+```ts
+import { Model } from 'aonida'
+import { text, percentage } from 'aonida/fields'
+
+export const campaigns = Model.collection({
+  name: 'campaigns',
+  fields: { headline: text(), completion: percentage() },
+  dashboard: { layout: { primary: [
+    { type: 'row', legend: 'Copy', collapsible: true, fields: ['headline'] },
+    { type: 'preview', id: 'summary', label: 'Headline', field: 'headline' },
+    'completion',
+    { type: 'progress', id: 'done', label: 'Complete', field: 'completion' },
+  ] } },
+})
+```
+
+Only `headline` and `completion` enter the document. Use `badge` for a short
+scalar or `statistic` for a numeric value. Progress requires a percentage.
+Summaries exclude sensitive and conditionally visible fields. They do not
+grant read access, compute aggregates or add schema columns.

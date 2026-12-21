@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "type": "module",
+  "browser": {
+    "./dist/packages/aonida/src/models/telephone.js": "./dist/packages/aonida/src/models/telephone-browser.js"
+  },
   "files": [
     "LICENSE",
     "dist"
@@ -11,6 +14,10 @@
     ".": {
       "types": "./dist/packages/aonida/src/index.d.ts",
       "import": "./dist/packages/aonida/src/index.js"
+    },
+    "./units": {
+      "types": "./dist/packages/aonida/src/units.d.ts",
+      "import": "./dist/packages/aonida/src/units.js"
     },
     "./fields": {
       "types": "./dist/packages/aonida/src/fields.d.ts",
@@ -339,6 +346,7 @@
     "cmdk": "1.1.1",
     "codemirror": "^6.0.2",
     "country-flag-icons": "1.6.20",
+    "libphonenumber-js": "1.13.19",
     "cron-parser": "5.10.7",
     "hono": "4.13.23",
     "i18next": "26.7.2",
@@ -360,6 +368,7 @@
     "tailwind-variants": "4.1.0",
     "tailwindcss": "4.3.5",
     "uuid": "14.0.3",
+    "validator": "13.15.35",
     "vite": "8.4.1",
     "zod": "^4.6.6"
   },
@@ -378,6 +387,7 @@
     "@types/pg": "8.23.1",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "@types/validator": "13.15.11",
     "vite-plus": "1.10.0"
   },
   "scripts": {

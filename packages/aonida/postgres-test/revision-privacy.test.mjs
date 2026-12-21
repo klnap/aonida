@@ -103,6 +103,7 @@ test('history omits removed and untracked nested values while reporting obsolete
     lifecycle: { drafts: true, revisions: true },
     localization: 'none',
     fields: {
+      internalCode: text({ sensitive: true }),
       info: group({ fields: { label: text(), hidden: text({ trackChanges: false }) } }),
       rows: array({ fields: { title: text(), privateNote: text({ trackChanges: false }) } }),
     },
@@ -112,6 +113,7 @@ test('history omits removed and untracked nested values while reporting obsolete
     const { id, rows } = await api.create({
       model,
       data: {
+        internalCode: 'Customer reference',
         info: { label: 'Public', hidden: 'Secret' },
         rows: [{ title: 'Title', privateNote: 'Secret' }],
       },
@@ -128,6 +130,7 @@ test('history omits removed and untracked nested values while reporting obsolete
       'info.legacy',
       'rows[' + rows[0].id + '].retired',
     ])
+    expect((await api.findById({ model, id })).internalCode).toBe('Customer reference')
     expect((await api.findById({ model, id })).rows[0].privateNote).toBe('Secret')
   })
 }, 60000)

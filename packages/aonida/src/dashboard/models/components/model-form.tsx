@@ -57,7 +57,7 @@ import type { DashboardBootstrap, DashboardDocument, DashboardDocumentResult, Da
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import type { LocalizationVariant, LocalizationWorkspace, TranslationReviewState } from '@aonida/modules/browser'
 import type { FieldIssue, ValidationIssue } from '@aonida/modules/browser'
-import { matchesCondition, equalContent } from 'aonida/contracts/dashboard'
+import { comparisons, evaluateCondition, equalContent } from 'aonida/contracts/dashboard'
 import { resolveDashboardText } from 'aonida/models/i18n'
 import { EditorialGrid, EditorialGridCell } from '../../components/editorial-grid.js'
 import { TranslationCell } from './translation-cell.js'
@@ -106,6 +106,9 @@ function galleryAttachment(field: DashboardField): DashboardField | undefined {
 const IconFieldControl = lazy(() => import('../fields/icon-field-control.js').then(module => ({ default: module.IconFieldControl })))
 const CodeFieldControl = lazy(() => import('../fields/code-field-control.js').then(module => ({ default: module.CodeFieldControl })))
 const JsonFieldEditor = lazy(() => import('../fields/json-field-editor.js').then(module => ({ default: module.JsonFieldEditor })))
+const MeasurementFieldControl = lazy(() => import('../fields/measurement-field-control.js').then(module => ({ default: module.MeasurementFieldControl })))
+const TelephoneFieldControl = lazy(() => import('../fields/telephone-field-control.js').then(module => ({ default: module.TelephoneFieldControl })))
+const ImageMapFieldControl = lazy(() => import('../fields/image-map-editor.js').then(module => ({ default: module.ImageMapFieldControl })))
 
 type EditorTab = { id: string; label: string; description?: string; fields: readonly DashboardField[] }
 const ActiveEditorTab = createContext(true)
@@ -204,6 +207,18 @@ function SchemaFieldTabs({ model, active, onChange, errors, renderField }: {
   return <SchemaTabs model={model} tabs={tabs} active={active} onChange={onChange} errors={errors} renderField={renderField} />
 }
 
+function PresentationValue({ name, label, type }: { name: string; label: string; type: 'preview' | 'statistic' | 'badge' | 'progress' }) {
+  const { control } = useFormContext()
+  const value = useWatch({ control, name })
+  if (value == null || !['string', 'number', 'boolean'].includes(typeof value)) return null
+  return <div className="grid min-w-0 gap-1">
+    <Text size="small" className="text-ui-fg-subtle">{label}</Text>
+    {type === 'progress' ? <progress aria-label={label} max={100} value={Number(value)} className="w-full" /> :
+      type === 'badge' ? <Badge>{String(value)}</Badge> :
+      <output aria-label={label} className={type === 'statistic' ? 'text-xl font-medium tabular-nums' : 'whitespace-pre-wrap wrap-anywhere'}>{String(value)}</output>}
+  </div>
+}
+
 function FormFieldLayout({ model, fields, renderField }: { model: DashboardModel; fields: readonly DashboardField[]; renderField(field: DashboardField): ReactNode }) {
   const { i18n } = useTranslation('dashboard')
   const extensions = useContext(DashboardExtensionsContext)
@@ -215,9 +230,20 @@ function FormFieldLayout({ model, fields, renderField }: { model: DashboardModel
       if (element.type === 'row') {
         const columns = element.columns ?? element.fields.length as 2 | 3 | 4
         const className = element.fields.length === 1 ? 'grid-cols-1' : columns === 4 ? '@md:grid-cols-2 @3xl:grid-cols-4' : columns === 3 ? '@2xl:grid-cols-3' : '@md:grid-cols-2'
-        return <div key={`row:${element.fields.join(':')}`} className={`grid min-w-0 items-start gap-3 ${className}`}>
+        const key = 'row:' + element.fields.join(':')
+        const row = <div key={key} className={`grid min-w-0 items-start gap-3 ${className}`}>
           {element.fields.map(name => { const field = fields.find(candidate => candidate.name === name); return field ? <Fragment key={field.path}>{renderField(field)}</Fragment> : null })}
         </div>
+        const legend = resolveDashboardText(element.legend, i18n.language)
+        if (!legend) return row
+        return element.collapsible
+          ? <details key={key} open className="min-w-0"><summary className="mb-2 cursor-pointer font-medium">{legend}</summary>{row}</details>
+          : <fieldset key={key} className="min-w-0"><legend className="mb-2 font-medium">{legend}</legend>{row}</fieldset>
+      }
+      if ('field' in element) {
+        const source = fields.find(field => field.name === element.field && !field.sensitive)
+        return source ? <PresentationValue key={element.id} name={source.name} type={element.type}
+          label={resolveDashboardText(element.label, i18n.language) ?? element.id} /> : null
       }
       if (element.type === 'heading') return <section key={element.id} className="grid gap-1" aria-labelledby={`form-layout-${element.id}`}>
         <Heading id={`form-layout-${element.id}`} level="h3">{resolveDashboardText(element.dashboardText?.label, i18n.language) ?? element.label}</Heading>
@@ -1800,11 +1826,11 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
         renderCell={(id, code, position) => {
           const row = rows.find(item => item.id === id)!
           const name = pathFor(code) + '.' + id
-          const disabled = row.conditions.some(({ path, condition }) => {
-            const key = resolveConditionPath(path, condition.field)
+          const disabled = row.conditions.some(({ path, condition }) => !evaluateCondition(condition, leaf => {
+            const key = resolveConditionPath(path, leaf.field)
             const local = valueAt(values, pathFor(code) + '.' + key)
-            return !matchesCondition(local === undefined ? valueAt(values, 'shared.' + key) : local, condition)
-          })
+            return local === undefined ? valueAt(values, 'shared.' + key) : local
+          }))
           const value = valueAt(values, name)
           const src = source && source !== code ? valueAt(values, pathFor(source) + '.' + id) : undefined
           return disabled ? <EditorialGridCell position={position}><span aria-label={t('errors.methodUnavailable')}>—</span></EditorialGridCell>
@@ -1952,15 +1978,17 @@ type WorkspaceCondition = { readonly path: string; readonly description?: string
 
 function useUnavailableCondition(conditions: readonly WorkspaceCondition[], scope: string, fallback?: string): WorkspaceCondition | undefined {
   const { control } = useFormContext<FieldValues>()
-  const paths = conditions.flatMap(({ path, condition }) => {
-    const reference = resolveConditionPath(path, condition.field)
-    return [`${scope}.${reference}`, `${fallback ?? scope}.${reference}`]
-  })
+  const paths = conditions.flatMap(({ path, condition }) => comparisons(condition).flatMap(leaf => {
+    const reference = resolveConditionPath(path, leaf.field)
+    return [scope ? scope + '.' + reference : reference, fallback ? fallback + '.' + reference : scope ? scope + '.' + reference : reference]
+  }))
   const values = useWatch({ control, name: paths, disabled: conditions.length === 0 })
-  return conditions.find(({ condition }, index) => {
-    const value = values[index * 2] === undefined ? values[index * 2 + 1] : values[index * 2]
-    return !matchesCondition(value, condition)
-  })
+  const observed = new Map(paths.map((path, i) => [path, values[i]]))
+  return conditions.find(({ path, condition }) => !evaluateCondition(condition, leaf => {
+    const reference = resolveConditionPath(path, leaf.field)
+    const value = observed.get(scope ? scope + '.' + reference : reference)
+    return value === undefined && fallback ? observed.get(fallback + '.' + reference) : value
+  }))
 }
 
 function SharedWorkspaceField({ field, path, conditions, contained, anchor, disabled, model, client, locale, metadata, onFieldHistory, comments }: {
@@ -2518,7 +2546,7 @@ function FieldAvailability(props: FieldRendererProps) {
   const activeTab = useContext(ActiveEditorTab)
   if (!activeTab && props.field.type === 'richText') return null
   const condition = props.field.admin?.condition
-  if (condition) return <ConditionalField {...props} condition={condition} />
+  if (condition || props.field.requiredWhen || typeof props.field.admin?.readOnly === 'object') return <ConditionalField {...props} />
   return <FieldWithInjections {...props} />
 }
 
@@ -2577,22 +2605,27 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
   </div>
 }
 
-function ConditionalField({ condition, ...props }: FieldRendererProps & { condition: NonNullable<NonNullable<DashboardField['admin']>['condition']> }) {
+function ConditionalField(props: FieldRendererProps) {
   const { t } = useTranslation('dashboard')
-  const { control } = useFormContext<FieldValues>()
-  const scope = /^(translations\.l\d+|shared)\./.exec(props.field.name)?.[1]
-  const relativeName = scope ? props.field.name.slice(scope.length + 1) : props.field.name
-  const path = resolveConditionPath(relativeName, condition!.field)
-  const [primary, shared] = useWatch({ control, name: [scope ? `${scope}.${path}` : path, scope ? `shared.${path}` : path] })
-  const value = primary === undefined ? shared : primary
-  if (!matchesCondition(value, condition)) return <Text size="xsmall" className="py-2 text-ui-fg-subtle">
+  const scope = /^(translations\.l\d+|shared)\./.exec(props.field.name)?.[1] ?? ''
+  const path = scope ? props.field.name.slice(scope.length + 1) : props.field.name
+  const { condition, readOnly } = props.field.admin ?? {}
+  const checks: WorkspaceCondition[] = []
+  if (condition) checks.push({ path, condition })
+  if (typeof readOnly === 'object') checks.push({ path, condition: { not: readOnly } })
+  const unavailable = useUnavailableCondition(checks, scope, scope ? 'shared' : undefined)
+  const requirement = props.field.requiredWhen
+  const optional = useUnavailableCondition(requirement ? [{ path, condition: requirement }] : [], scope, scope ? 'shared' : undefined)
+  if (condition && unavailable?.condition === condition) return <Text size="xsmall" className="py-2 text-ui-fg-subtle">
     {props.field.label ?? humanize(props.field.name)} · {props.field.admin?.conditionDescription ?? conditionExplanation(condition, t)}
   </Text>
-  return <FieldWithInjections {...props} />
+  return <FieldWithInjections {...props} field={requirement ? { ...props.field, required: !optional } : props.field}
+    disabled={props.disabled || Boolean(unavailable)} />
 }
 
 function conditionExplanation(condition: WorkspaceCondition['condition'], t: TFunction<'dashboard'>) {
-  return t('editor.fields.conditionUnavailable', { field: humanize(condition.field.split('.').at(-1) ?? condition.field) })
+  const field = comparisons(condition)[0]!.field
+  return t('editor.fields.conditionUnavailable', { field: humanize(field.split('.').at(-1) ?? field) })
 }
 
 function useCommentAnchor(field: DashboardField, locale: string | undefined, comments?: FieldComments): CommentAnchor | undefined {
@@ -2811,7 +2844,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       if (field.type !== 'json' && fieldHasUnparsedInput()) dashboardToast.error(uiMessage('validation.invalidJson'))
       else setFocused(true)
     }) : undefined,
-    onCopyValue: !mixedGroup ? copy : undefined,
+    onCopyValue: !mixedGroup && !field.sensitive ? copy : undefined,
     onPasteValue: !disabled && !pasting && !repeatable && !mixedGroup ? () => void paste() : undefined,
     onUndo: !disabled && availablePasteHistory && !availablePasteHistory.undone ? travelPaste : undefined,
     onRedo: !disabled && availablePasteHistory?.undone ? travelPaste : undefined,
@@ -2838,6 +2871,10 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       </summary>
       <div className="grid min-w-0 gap-1 border-s border-ui-border-base ps-3">
         {field.description && <Text size="xsmall" id={`${controlId}-description`} className="text-ui-fg-subtle">{field.description}</Text>}
+        {field.imageMap && field.fields?.some(child => child.name === 'source') && field.fields.some(child => child.name === 'markers') &&
+          <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+            <ImageMapFieldControl client={client} field={field} disabled={disabled || field.fields.some(child => child.readOnly)} />
+          </Suspense>}
         {renderAdminFields((field.fields ?? []).map(child => ({ ...child, name: `${field.name}.${child.name}`, path: `${field.path}.${child.name}` })), child => <FieldRenderer key={child.path}
           field={child} historyPath={field.fields?.find(original => original.name === child.name.slice(child.name.lastIndexOf('.') + 1))?.path ?? child.path}
           disabled={disabled} modelId={modelId} client={client} locale={locale} localeMetadata={localeMetadata} onFieldHistory={onFieldHistory} comments={comments} />, 'h4')}
@@ -2918,7 +2955,15 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     } /> : field.type === 'assetUsage' && field.relationTo ? <Controller control={control} name={name} render={({ field: input }) =>
       <AssetUsageControl client={client} model={field.relationTo!} usage={asUsage(input.value)} disabled={disabled}
         inputId={controlId} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} onChange={input.onChange} />
-    } /> : field.type === 'richText' ? <Suspense fallback={<Text className="p-3 text-ui-fg-subtle" size="small" role="status">{t('editor.fields.loadingRichText')}</Text>}>
+    } /> : field.type === 'measurement' && field.measurement ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+      <Controller control={control} name={name} render={({ field: input }) =>
+        <MeasurementFieldControl config={field.measurement!} value={input.value} disabled={disabled}
+          inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
+    </Suspense> : field.type === 'telephone' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+      <Controller control={control} name={name} render={({ field: input }) =>
+        <TelephoneFieldControl field={field} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''}
+          inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
+    </Suspense> : field.type === 'richText' ? <Suspense fallback={<Text className="p-3 text-ui-fg-subtle" size="small" role="status">{t('editor.fields.loadingRichText')}</Text>}>
       <RichTextFieldEditor field={field} disabled={disabled} name={name} client={client} locale={locale} focused={focused}
         direction={textDirection}
         focusLabel={focusLabel} describedBy={a11y['aria-describedby']} invalid={Boolean(error)}
@@ -3011,7 +3056,9 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !input.value} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
     </div>} /> : field.type === 'alignment' ? <Controller control={control} name={name} render={({ field: input }) => <div role="group" {...controlAssociation} className="flex flex-wrap gap-2">
       {(['left', 'center', 'right', 'justify'] as const).map(value => <Button key={value} type="button" size="sm" variant={input.value === value ? 'secondary' : "secondary"} aria-pressed={input.value === value} disabled={disabled} onClick={() => input.onChange(value)}>{humanize(value)}</Button>)}
-    </div>} /> : field.type === 'multiSelect' || field.type === 'checkboxGroup' ? <Controller control={control} name={name} render={({ field: input }) => {
+    </div>} /> : field.optionSource ? <ContextualSelect field={field} source={field.optionSource}
+      client={client} disabled={disabled} modelId={modelId} locale={locale} controlId={controlId} />
+    : field.type === 'multiSelect' || field.type === 'checkboxGroup' ? <Controller control={control} name={name} render={({ field: input }) => {
       const selected = Array.isArray(input.value) ? input.value.filter((value): value is string => typeof value === 'string') : []
       return <div role="group" {...controlAssociation} className="grid gap-2">{options.map(option => <label key={option.value} className="flex items-center gap-2 text-sm">
         <Checkbox checked={selected.includes(option.value)} disabled={disabled} onCheckedChange={checked => input.onChange(checked ? [...selected, option.value] : selected.filter(value => value !== option.value))} />{option.label}
@@ -3070,6 +3117,66 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       {suffix && <InputGroupAddon align="inline-end">{suffix}</InputGroupAddon>}
     </InputGroup> : <Input {...scalarInputProps} />)
   return field.type === 'richText' && !CustomEditor ? surface : renderInFocus(surface, field.type === 'json')
+}
+
+function ContextualSelect({ field, source, client, disabled, modelId, locale, controlId }: {
+  field: DashboardField; source: NonNullable<DashboardField['optionSource']>; client: DashboardClient
+  disabled: boolean; modelId: string; locale: string | undefined; controlId: string
+}) {
+  const { t } = useTranslation('dashboard')
+  const { control } = useFormContext<FieldValues>()
+  const { field: input, fieldState } = useController({ name: field.name, control })
+  const paths = useMemo(() => source.dependsOn.map(key => key.startsWith('$root.') ? key.slice(6)
+    : [...field.name.split('.').slice(0, -1), key].join('.')), [field.name, source])
+  const values = useWatch({ control, name: paths })
+  const ready = values.every(value => typeof value === 'boolean' || typeof value === 'number' ||
+    typeof value === 'string' && value.length > 0)
+  const [active, activate] = useState(false)
+  const session = useQueryClient().getQueryData<DashboardBootstrap>(bootstrapKey)
+  const choices = useQuery({
+    queryKey: ['dashboard', 'field-options', session?.sessionRow, session?.accessScope, modelId, source.path, locale, values],
+    queryFn: ({ signal }) => client.fieldOptions(modelId, source.path, values, locale, signal),
+    enabled: active && ready && !disabled, retry: false, gcTime: 0, refetchOnWindowFocus: false,
+  })
+  const items = choices.data ?? []
+  const multiple = field.type === 'multiSelect' || field.type === 'checkboxGroup'
+  const selections: string[] = multiple && Array.isArray(input.value) ? input.value : []
+  const current = items.find(option => option.value === input.value)
+  const selected = current ?? (typeof input.value === 'string' && input.value ? { label: input.value, value: input.value } : null)
+  return <div className="grid gap-1">
+    <Combobox.Root items={multiple ? items.filter(option => !selections.includes(option.value)) : items} value={selected} disabled={disabled || !ready}
+      onOpenChange={open => { if (open) activate(true) }}
+      itemToStringLabel={option => option.label} itemToStringValue={option => option.value}
+      isItemEqualToValue={(option, value) => option.value === value.value}
+      filter={(option, query) => option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())}
+      onValueChange={option => {
+        if (!multiple) input.onChange(option?.value ?? null)
+        else if (option && !selections.includes(option.value)) input.onChange([...selections, option.value])
+      }}>
+      <Combobox.Trigger id={controlId} data-editorial-control ref={input.ref} onBlur={input.onBlur}
+        aria-invalid={fieldState.invalid} aria-labelledby={controlId + '-label'}>
+        {selected?.label ?? t('editor.fields.selectPlaceholder')}
+      </Combobox.Trigger>
+      <Combobox.Content>
+        <Combobox.Input aria-label={t('editor.fields.searchOptions')} />
+        <Combobox.Empty>{choices.isFetching ? t('editor.fields.loadingContent') : t('editor.fields.noMatchingOptions')}</Combobox.Empty>
+        <Combobox.List><Combobox.Collection>{option => <Combobox.Item key={option.value} value={option}>{option.label}</Combobox.Item>}</Combobox.Collection></Combobox.List>
+      </Combobox.Content>
+    </Combobox.Root>
+    {selections.map(value => {
+      const match = items.find(item => item.value === value)
+      return <div key={value} className="flex items-center gap-2">
+        <Text size="small">{match?.label ?? value}</Text>
+        {(!ready || choices.isSuccess && !match) && <Text role="status" size="small">{t('editor.fields.staleOption')}</Text>}
+        <Button type="button" disabled={disabled} onClick={() => input.onChange(selections.filter(item => item !== value))}>
+          {t('editor.fields.clearDate')} {match?.label ?? value}
+        </Button>
+      </div>
+    })}
+    {choices.isError && <Button type="button" disabled={disabled || !ready} onClick={() => void choices.refetch()}>{t('editor.fields.retryOptions')}</Button>}
+    {selected && (!ready || choices.isSuccess && !current) && <Text role="status" size="small">{t('editor.fields.staleOption')}</Text>}
+    {selected && !field.required && <Button type="button" disabled={disabled} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+  </div>
 }
 
 function FieldMetadata({ field, value }: { field: DashboardField; value: unknown }) {

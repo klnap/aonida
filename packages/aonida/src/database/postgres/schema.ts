@@ -1,9 +1,11 @@
+import { measurementKey } from '../../models/measurement.js'
 import { OperationError } from "../../errors.js"
 import type { CompiledField, CompiledModel, CompiledSchema } from 'aonida/database'
 
 export type PhysicalDataType = 'text' | 'doublePrecision' | 'numeric' | 'boolean' | 'date' | 'timestamp' | 'jsonb' | 'smallint' | 'integer'
 
 export interface PhysicalColumn {
+  readonly measurementBase?: import('../../models/measurement.js').MeasurementConfig
   readonly name: string
   readonly fieldPath?: readonly string[]
   readonly dataType: PhysicalDataType
@@ -14,7 +16,15 @@ export interface PhysicalColumn {
   readonly relationTo?: string
 }
 
+export interface PhysicalIndex {
+  readonly name: string
+  readonly properties: readonly string[]
+  readonly unique: boolean
+  readonly where?: string
+}
+
 export interface PhysicalTable {
+  readonly indexes?: readonly PhysicalIndex[]
   readonly status?: 'draft' | 'published'
   readonly name: string
   readonly model: string
@@ -92,7 +102,24 @@ function makeTable(model: CompiledModel, name: string, kind: 'document' | 'local
   for (const field of model.fields) addFieldColumns(field, kind, [], columns, names, model.id)
   columns.push({ name: 'created_at', dataType: 'timestamp', unique: false })
   columns.push({ name: 'updated_at', dataType: 'timestamp', unique: false })
-  return { name, model: model.id, kind, columns, ...(model.publishing ? { status: 'published' as const } : {}) }
+  const indexes = (model.indexes ?? []).filter(index => index.localized === (kind === 'localized')).map(index => {
+    function columnName(path: string) {
+      if (path === 'createdAt' || path === 'updatedAt') return physicalIdentifier(path)
+      const column = columns.find(item => item.fieldPath?.join('.') === path)
+      if (!column) throw new OperationError('UNSUPPORTED_FIELD_STORAGE', 'Index requires a scalar column on the same table.')
+      return column.name
+    }
+    const properties = index.fields.map(columnName)
+    if (index.localized) properties.unshift('locale')
+    const predicate = index.where && columnName(index.where.field)
+    const parts = properties.map(key => key.length + '_' + key)
+    if (predicate) parts.push(index.where?.exists ? 'present' : 'absent', predicate)
+    return {
+      name: constraintName(index.unique ? 'uqf' : 'ixf', name, ...parts), properties, unique: Boolean(index.unique),
+      ...(predicate ? { where: '"' + predicate + '" IS ' + (index.where?.exists ? 'NOT ' : '') + 'NULL' } : {}),
+    }
+  })
+  return { name, model: model.id, kind, columns, ...(indexes.length ? { indexes } : {}), ...(model.publishing ? { status: 'published' as const } : {}) }
 }
 
 function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', parentPath: readonly string[], columns: PhysicalColumn[], names: Set<string>, modelId: string, inheritedDefault?: Readonly<Record<string, import('aonida/internal').DatabaseValue>>): void {
@@ -111,13 +138,22 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
   if (names.has(columnName)) throw new OperationError('PHYSICAL_NAME_COLLISION', `Fields in model "${modelId}" map to duplicate column "${columnName}".`)
   names.add(columnName)
   const type = field.type === 'relationship' ? 'text' : physicalDataType(field, modelId)
+  const initial = field.defaultValue !== undefined ? field.defaultValue : inheritedDefault?.[field.name]
+  if (field.measurement) {
+    const base = physicalIdentifier(columnName + '_base')
+    if (names.has(base)) throw new OperationError('PHYSICAL_NAME_COLLISION', 'Duplicate measurement base column.')
+    names.add(base)
+    columns.push({ name: base, fieldPath: path, dataType: 'numeric', precision: 180, scale: 0,
+      measurementBase: field.measurement, unique: field.unique,
+      ...(initial != null && { defaultValue: measurementKey(initial, field.measurement) }) })
+  }
   columns.push({
     name: columnName,
     fieldPath: path,
     dataType: type,
     ...(field.dataType === 'bigInteger' || field.dataType === 'decimal' ? { precision: field.precision ?? (field.dataType === 'bigInteger' ? 1000 : 38), scale: field.dataType === 'bigInteger' ? 0 : field.scale ?? 18 } : {}),
-    unique: field.unique,
-    ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : inheritedDefault && field.name in inheritedDefault ? { defaultValue: inheritedDefault[field.name] } : {}),
+    unique: !field.measurement && field.unique,
+    ...(initial !== undefined && { defaultValue: initial }),
     ...(field.type === 'relationship' ? { relationTo: field.relationTo } : {}),
   })
 }

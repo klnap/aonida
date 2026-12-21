@@ -15,7 +15,7 @@ export interface ImpactInput extends IntegrityTarget {
   readonly context?: OperationContext
 }
 export interface IntegrityIssue extends FieldIssue {
-  readonly severity: 'blocking' | 'warning'
+  readonly severity: 'blocking' | 'warning' | 'info'
   readonly ruleId?: string
 }
 export interface ImpactResult {

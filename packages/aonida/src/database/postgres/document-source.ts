@@ -27,7 +27,10 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
     if (!column.fieldPath) return sql`r.${key}`
     const path = sql`ARRAY[${sql.join(column.fieldPath.map(part => sql`${part}`), sql`, `)}]::text[]`
     const value = sql`d.snapshot #> ${path}`
-    const proposed = column.dataType === 'jsonb' ? sql`NULLIF(${value}, 'null'::jsonb)`
+    const proposed = column.measurementBase ? sql`CASE ${value} ->> 'unit' ${sql.join(
+      Object.entries(column.measurementBase.factors).map(([unit, factor]) =>
+        sql`WHEN ${unit} THEN (((${value} ->> 'value')::numeric * ${factor.multiplier}::numeric + ${factor.offset}::numeric) * 1e32::numeric)`),
+      sql` `)} END` : column.dataType === 'jsonb' ? sql`NULLIF(${value}, 'null'::jsonb)`
       : sql`(d.snapshot #>> ${path})::${sql.raw(types[column.dataType])}`
     const changed = localized ? sql`TRUE` : sql`(r.published_at IS NULL OR b.id IS NULL OR ${value} IS DISTINCT FROM (b.snapshot #> ${path}))`
     return sql`CASE WHEN d.id IS NOT NULL AND ${changed} THEN ${proposed} ELSE r.${key} END AS ${key}`

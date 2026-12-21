@@ -15,7 +15,7 @@ function declaration(single = false, access) {
         fields: { code: text({ localized: false }), label: text({ localized: true }) },
       }),
     },
-    rules: z
+    validate: z
       .object({ info: z.object({ code: z.string(), label: z.string() }) })
       .superRefine(({ info }, ctx) => {
         if (info.code === info.label)
@@ -149,7 +149,7 @@ test('unexpected validation failures block publication without exposing the caus
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
     fields: { title: text({ localized: true }) },
-    rules,
+    validate: rules,
   })
   return customScenario([item], async ({ services: { api }, request }) => {
     const model = 'bulletins'
@@ -176,3 +176,118 @@ test('unexpected validation failures block publication without exposing the caus
     })
   })
 }, 30000)
+
+test('revision restoration validates the effective draft against current shared values', async () => {
+  const config = declaration()
+  await customScenario([{ ...config, validate: ({ document }) => {
+    expect(document.info).toBeDefined()
+    return config.validate
+  } }], async ({ services: { api } }) => {
+    const draft = await api.create(input('Brochure'))
+    const key = { model, id: draft.id, locale: 'en' }
+    const original = (await api.findRevisions(key)).results[0]
+    const edited = await api.update({ ...key, expectedVersion: draft.version, data: { info: { code: 'Brochure', label: 'New' } } })
+    await expect(api.restoreRevision({ ...key, revisionId: original.id, expectedVersion: edited.version })).rejects.toMatchObject(invalid)
+    expect(await api.findById({ ...key, stage: 'draft' })).toMatchObject({ version: edited.version, info: { label: 'New' } })
+  })
+}, 60000)
+
+test('normalizes submitted text once before Zod and preserves it on unrelated updates', async () => {
+  let calls = 0
+  const config = Model.collection({
+    name: model,
+    localization: 'none',
+    fields: {
+      sku: text({
+        trim: true, unicode: 'NFC', case: 'upper', unique: true,
+        normalize: value => { calls++; return value.replaceAll(' ', '-') },
+        validate: z.string().regex(/^É-/),
+      }),
+      label: text(),
+    },
+  })
+  await customScenario([config], async ({ services: { api } }) => {
+    const created = await api.create({ model, data: { sku: '  e\u0301 one  ' } })
+    expect(created.sku).toBe('É-ONE')
+    const edited = await api.update({ model, id: created.id, expectedVersion: created.version, data: { label: 'New' } })
+    expect(edited.sku).toBe('É-ONE')
+    expect(calls).toBe(1)
+    await expect(api.create({ model, data: { sku: 45 } })).rejects.toMatchObject({ code: 'INVALID_OPERATION', validation: { reason: 'expectedText' } })
+    expect(calls).toBe(1)
+  })
+}, 60000)
+
+test('awaits each refinement once on effective writes and rolls back dependent failures', async () => {
+  let calls = 0
+  const config = Model.collection({
+    name: model, localization: 'none',
+    fields: {
+      code: text({ validate: ({ schema, document }) => schema.refine(async value => {
+        calls++
+        return value !== document.title
+      }, 'Use a distinct code') }),
+      title: text({ validate: z.string().refine(async value => value !== 'reserved') }),
+    },
+    validate: ({ schema }) => schema.refine(async value => value.title !== 'blocked'),
+  })
+  await customScenario([config], async ({ services: { api } }) => {
+    const created = await api.create({ model, data: { code: 'A', title: 'B' } })
+    expect(calls).toBe(1)
+    const update = title => api.update({ model, id: created.id, expectedVersion: created.version, data: { title } })
+    await expect(update('A')).rejects.toMatchObject({ validation: { path: 'document.code' } })
+    await expect(update('reserved')).rejects.toMatchObject({ validation: { path: 'document.title' } })
+    await expect(update('blocked')).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    expect(await update('C')).toMatchObject({ title: 'C', code: 'A', version: created.version + 1 })
+    expect(calls).toBe(5)
+  })
+}, 60000)
+
+test('resolves default dependencies once, normalizes before immutable checks and rejects revision rollback', async () => {
+  let calls = 0
+  const config = Model.collection({
+    name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
+    fields: {
+      copied: text({ defaultFrom: 'source' }),
+      source: text({ defaultFrom: 'name' }),
+      name: text({ defaultValue: ({ model }) => { calls++; return model } }),
+      code: text({ immutable: true, case: 'upper', trim: true }),
+    },
+  })
+  await customScenario([config], async ({ services: { api } }) => {
+    const created = await api.create({ model, data: { code: null } })
+    expect(created).toMatchObject({ name: model, source: model, copied: model, code: null })
+    const key = { model, id: created.id }
+    const original = (await api.findRevisions(key)).results[0]
+    const assigned = await api.update({ ...key, expectedVersion: created.version, data: { code: ' x ' } })
+    expect(assigned.code).toBe('X')
+    const latest = { ...key, expectedVersion: assigned.version }
+    const failure = { code: 'VALIDATION_FAILED', validation: { path: 'document.code' } }
+    await expect(api.update({ ...latest, data: { code: 'Y' } })).rejects.toMatchObject(failure)
+    await expect(api.update({ ...latest, data: { code: null } })).rejects.toMatchObject(failure)
+    await expect(api.restoreRevision({ ...latest, revisionId: original.id })).rejects.toMatchObject(failure)
+    expect(await api.update({ ...latest, data: { code: 'x', name: 'changed' } })).toMatchObject({ code: 'X', copied: model })
+    expect(calls).toBe(1)
+  })
+}, 60000)
+
+test('conditional requirements see the effective document and conditional read-only remains presentation only', async () => {
+  const company = { and: [{ field: 'kind', equals: 'company' }, { not: { field: 'country', notIn: ['PL', 'CZ'] } }] }
+  const config = Model.collection({
+    name: model, localization: 'none', lifecycle: { drafts: false, revisions: true },
+    fields: {
+      kind: text(), country: text(),
+      tax: text({ required: company, dashboard: { condition: company, readOnly: company } }),
+      description: text({ required: ({ document }) => document.kind === 'other' }),
+    },
+  })
+  await customScenario([config], async ({ services: { api } }) => {
+    const created = await api.create({ model, data: { kind: 'individual', country: 'PL' } })
+    const key = { model, id: created.id, expectedVersion: created.version }
+    const change = data => api.update({ ...key, data })
+    await expect(change({ kind: 'company' })).rejects.toMatchObject({ validation: { path: 'document.tax', reason: 'required' } })
+    await expect(change({ kind: 'other' })).rejects.toMatchObject({ validation: { path: 'document.description', reason: 'required' } })
+    const updated = await change({ kind: 'company', tax: 'CODE' })
+    expect(updated.tax).toBe('CODE')
+    expect(await api.update({ ...key, expectedVersion: updated.version, data: { kind: 'individual' } })).toMatchObject({ tax: 'CODE' })
+  })
+}, 60000)

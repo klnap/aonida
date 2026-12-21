@@ -1,3 +1,4 @@
+import { measurementKey } from 'aonida/models/measurement'
 import { databaseWindow } from 'aonida/database/postgres/pagination'
 import { postgresAdministrativeMatches } from './search.js'
 import { tagPredicate } from './tags.js'
@@ -1221,7 +1222,7 @@ function rowJson(table: PhysicalTable, alias: string): SQL {
   const row = sql`to_jsonb(${sql.identifier(alias)})`
   if (!exact.length) return row
   const names = sql`ARRAY[${sql.join(exact.map(column => sql`${column.name}`), sql`, `)}]::text[]`
-  const entries = sql.join(exact.flatMap(column => [sql`${column.name}`, sql`${sql.identifier(alias)}.${sql.identifier(column.name)}::text`]), sql`, `)
+  const entries = sql.join(exact.flatMap(column => [sql`${column.name}::text`, sql`${sql.identifier(alias)}.${sql.identifier(column.name)}::text`]), sql`, `)
   return sql`(${row} - ${names}) || jsonb_build_object(${entries})`
 }
 
@@ -1321,7 +1322,7 @@ async function storedResult(executor: Executor, modelName: string, model: Postgr
 async function extractData(executor: Executor, model: PostgresModelSchema, table: PhysicalTable, row: Record<string, unknown>, relationValues?: RelationValues): Promise<DocumentData> {
   const output: Record<string, JsonValue> = {}
   for (const column of table.columns) {
-    if (!column.fieldPath) continue
+    if (!column.fieldPath || column.measurementBase) continue
     const value = row[column.name]
     if (value !== undefined) setPath(output, column.fieldPath, normalizeReturnedValue(value))
   }
@@ -1459,7 +1460,7 @@ function validateScalar(field: CompiledField, value: JsonValue): void {
             : field.dataType === 'json' || field.dataType === 'richText' ? isJsonDatabaseValue(value)
               : false
   if (!valid) throw new OperationError('DATABASE_OPERATION_ERROR', `Value at "${field.path}" does not match logical type "${field.dataType}".`)
-  if (field.type === 'select' && typeof value === 'string' && !field.options?.some(option => option.value === value)) {
+  if (field.type === 'select' && !field.resolveOptions && typeof value === 'string' && !field.options?.some(option => option.value === value)) {
     throw new OperationError('DATABASE_OPERATION_ERROR', `Value at "${field.path}" is not a configured select option.`)
   }
   if (typeof value === 'string') {
@@ -1490,6 +1491,7 @@ function isJsonDatabaseValue(value: unknown, active = new Set<object>()): value 
 function databaseParameter(value: JsonValue, column: PhysicalColumn): SQL {
   // A missing value must satisfy IS NULL in writable views. Keep nested JSON nulls intact.
   if (value === null) return sql`NULL`
+  if (column.measurementBase) return sql`${measurementKey(value, column.measurementBase)}::numeric`
   return column.dataType === 'jsonb' ? sql`${JSON.stringify(value)}::jsonb` : sql`${value}`
 }
 

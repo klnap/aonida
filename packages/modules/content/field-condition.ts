@@ -1,1 +1,1 @@
-export { conditionValue, matchesCondition } from 'aonida/contracts/dashboard'
+export { conditionValue, matchesCondition, evaluateCondition } from 'aonida/contracts/dashboard'

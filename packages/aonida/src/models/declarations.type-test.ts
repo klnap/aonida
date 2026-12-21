@@ -1,5 +1,5 @@
 import { Config, Event, FieldType, Job, Model, Module, createApp, localStorage, Operation } from 'aonida'
-import { boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
+import { select, measurement, boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
 import type { App } from 'aonida'
 import { createClient, pagination } from '@aonida/sdk'
 import { z } from 'zod'
@@ -337,3 +337,75 @@ Model.singleton({ name: 'homepage', upload: true, fields: {} })
 reference('author', { to: 'page' })
 // @ts-expect-error module contributions use keyed fields
 Module({ name: 'extra', extensions: [{ model: 'article', fields: [{ name: 'title', type: 'text' }] }] })
+
+Model.collection({
+  name: 'typedChecks',
+  fields: {
+    title: text({ validate: ({ schema }) => schema.min(3).refine(async value => value.trim() !== '') }),
+    rank: integer({ validate: ({ schema }) => schema.positive() }),
+    // @ts-expect-error numeric validation has no string methods
+    invalidRank: integer({ validate: ({ schema }) => schema.trim() }),
+  },
+})
+
+Model.collection({
+  name: 'inventory',
+  fields: {
+    sku: text({ immutable: true, defaultValue: ({ actor, locale }) => actor.id ?? locale }),
+    // @ts-expect-error structural defaults cannot invent persistent row IDs
+    variants: array({ fields: { code: text() }, defaultValue: [] }),
+    // @ts-expect-error initializer must be synchronous
+    invalid: text({ defaultValue: async () => 'late' }),
+  },
+})
+
+Model.collection({
+  name: 'indexedProducts',
+  indexes: [{ fields: ['brand', 'sku'], unique: true }],
+  fields: { brand: text({ index: true }), sku: text() },
+})
+// @ts-expect-error unknown root index field
+Model.collection({ name: 'badIndex', indexes: [{ fields: ['missing'] }], fields: { sku: text() } })
+// @ts-expect-error structural rows use uniqueBy
+array({ unique: true, fields: { sku: text() } })
+
+import { convert } from 'aonida/units'
+const mass = measurement({ unit: 'kg', units: ['mg', 'g', 'kg', 'oz', 'lb'], precision: 3, min: 0, index: true })
+const originalUnit: 'kg' = mass.unit
+const pounds: string = convert('22', originalUnit, 'lb', { precision: 2 })
+void pounds
+// @ts-expect-error Packaging quantities are not conversion units.
+measurement({ unit: 'box' })
+// @ts-expect-error The reference unit must be declared.
+measurement({})
+
+reference('author', { many: true, fields: { role: text(), pages: integer({ min: 1 }) } })
+// @ts-expect-error Association metadata belongs to a to-many relationship.
+reference('author', { fields: { role: text() } })
+// @ts-expect-error An association row has one target model.
+reference(['user', 'author'], { many: true, fields: { role: text() } })
+
+const choices = select({ options: ['author', 'editor'] })
+const role: 'author' | 'editor' = choices.options[0]!.value
+void role
+select({ dependsOn: ['country'], options: async ({ document, actor, signal }) =>
+  actor.id && document.country === 'PL' && !signal?.aborted ? ['Warsaw'] : [] })
+// @ts-expect-error Static choices cannot register source dependencies.
+select({ dependsOn: ['country'], options: ['Warsaw'] })
+
+import { defineUnitFamily } from 'aonida/units'
+const reels = defineUnitFamily('film.v1', { frame: '1', reel: '2400' })
+Model.collection({ name: 'film', fields: { length: reels.measurement({ unit: 'frame', index: true }) } })
+// @ts-expect-error a unit must belong to this module family
+reels.measurement({ unit: 'kg' })
+
+// A reusable declaration must infer callbacks even without a surrounding model.
+const normalizedSku = text({ required: true, normalize: value => value.replaceAll(' ', '-') })
+const requiredSku: true = normalizedSku.required
+const editorialTitle = text({
+  validate: ({ schema, warning, info }) => schema.superRefine(value => {
+    if (value.length > 60) warning('Long title')
+    if (!value.includes(' ')) info('Review the headline')
+  }),
+})
+void [requiredSku, editorialTitle]

@@ -11,6 +11,28 @@ export type LocalizationMode = 'none' | 'field' | 'document'
 export type { JsonValue } from '../contracts/wire-types.js'
 
 
+export interface FieldComparison {
+  readonly field: string
+  readonly equals?: JsonValue
+  readonly notEquals?: JsonValue
+  readonly in?: readonly JsonValue[]
+  readonly notIn?: readonly JsonValue[]
+  readonly exists?: boolean
+  readonly contains?: string
+  readonly greaterThan?: number
+  readonly greaterThanOrEqual?: number
+  readonly lessThan?: number
+  readonly lessThanOrEqual?: number
+}
+export type FieldCondition = FieldComparison | { readonly and: readonly FieldCondition[] } |
+  { readonly or: readonly FieldCondition[] } | { readonly not: FieldCondition }
+export type FieldRequirement = FieldCondition | ((context: {
+  readonly document: Readonly<Record<string, JsonValue>>
+  readonly parent: Readonly<Record<string, JsonValue>>
+  readonly path: string
+  readonly locale: string | undefined
+}) => boolean)
+
 export interface FieldAdminConfig {
   /** Three-letter display currency for number fields. Values stay in the configured currency units. */
   readonly currency?: string
@@ -25,16 +47,9 @@ export interface FieldAdminConfig {
     readonly description?: LocalizedDashboardText
   }
   readonly conditionDescription?: LocalizedDashboardText
-  readonly readOnly?: boolean
+  readonly readOnly?: boolean | FieldCondition
   readonly hidden?: boolean
-  readonly condition?: {
-    /** A root field name, a path relative to this field's group, or `$root.<path>`. */
-    readonly field: string
-    readonly equals?: JsonValue
-    readonly notEquals?: JsonValue
-    readonly in?: readonly JsonValue[]
-    readonly notIn?: readonly JsonValue[]
-  }
+  readonly condition?: FieldCondition
 }
 
 /** Built-in semantic icon choices for block presentation. */
@@ -70,11 +85,19 @@ export interface ModelAdminConfig {
 }
 
 export type FormLayoutElement =
-  | { readonly type: 'row'; readonly aside?: true; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
+  | { readonly type: 'preview' | 'statistic' | 'badge' | 'progress'; readonly id: string; readonly field: string; readonly label: LocalizedDashboardText }
+  | { readonly type: 'row'; readonly legend?: LocalizedDashboardText; readonly collapsible?: boolean; readonly aside?: true; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
   | { readonly type: 'heading'; readonly id: string; readonly label: LocalizedDashboardText; readonly description?: LocalizedDashboardText }
   | { readonly type: 'divider'; readonly id: string }
   | { readonly type: 'notice'; readonly id: string; readonly title: LocalizedDashboardText; readonly body: LocalizedDashboardText; readonly tone?: 'info' | 'warning' | 'success' }
   | { readonly type: 'extension'; readonly id: string; readonly extension: string; readonly props?: JsonValue }
+
+export type FieldInitializer = (context: {
+  readonly model: string
+  readonly path: string
+  readonly locale: string | undefined
+  readonly actor: { readonly type: 'user' | 'system' | 'integration' | 'unknown'; readonly id: string | null }
+}) => JsonValue | undefined
 
 export interface FieldBase<TType extends string = string> {
   readonly name: string
@@ -85,19 +108,23 @@ export interface FieldBase<TType extends string = string> {
   readonly pattern?: string
   readonly prefix?: LocalizedDashboardText
   readonly suffix?: LocalizedDashboardText
-  readonly required?: boolean
+  readonly required?: boolean | FieldRequirement
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
   readonly filter?: RelationshipFilter
   /** Zod 4 rules for a supplied value. Requiredness is controlled separately by `required`. */
-  readonly rules?: import('zod').ZodType
+  readonly validate?: import('./validation.js').FieldValidation<TType>
   readonly localized?: boolean
-  readonly defaultValue?: JsonValue
+  readonly defaultValue?: TType extends 'computed' | 'generated' | 'array' | 'blocks' ? never : JsonValue | FieldInitializer
+  readonly immutable?: TType extends 'computed' | 'generated' ? never : boolean
   /** Copies an unset value from a sibling field at create time; dynamic expressions are not evaluated. */
   readonly defaultFrom?: string
-  readonly unique?: boolean
+  readonly index?: TType extends 'measurement' | 'text' | 'textarea' | 'email' | 'telephone' | 'url' | 'slug' | 'identifier' | 'color' | 'icon' | 'code' | 'markdown' | 'link' | 'externalReference' | 'number' | 'integer' | 'percentage' | 'slider' | 'rating' | 'bigInteger' | 'decimal' | 'checkbox' | 'select' | 'radioGroup' | 'segmentedControl' | 'buttonGroup' | 'cardSelect' | 'alignment' | 'country' | 'language' | 'locale' | 'currency' | 'timezone' | 'date' | 'datetime' | 'time' | 'duration' | 'generated' ? boolean : never
+  readonly unique?: TType extends 'group' | 'array' | 'blocks' ? never : boolean
   /** Excludes values from activity diffs and revision detail responses while preserving them in working content. */
   readonly trackChanges?: boolean
+  /** Redact working values from diagnostics and secondary projections. Does not encrypt storage. */
+  readonly sensitive?: TType extends 'identifier' | 'computed' | 'generated' | 'group' | 'array' | 'blocks' | 'table' | 'relationship' | 'polymorphicRelationship' | 'assetUsage' | 'richText' | 'link' | 'userReference' ? never : boolean
   /** Dashboard field presentation. A model's opt-in localized publication policy also respects conditions for localized completeness. */
   readonly admin?: FieldAdminConfig
   /** Explicit Content API exposure. Missing configuration denies public access. */
@@ -105,6 +132,10 @@ export interface FieldBase<TType extends string = string> {
 }
 
 export interface TextField extends FieldBase<'text' | 'textarea'> {
+  readonly trim?: boolean
+  readonly case?: 'upper' | 'lower' | 'preserve'
+  readonly unicode?: 'NFC' | 'NFD' | 'NFKC' | 'NFKD'
+  readonly normalize?: (value: string) => string
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
@@ -121,7 +152,11 @@ export interface IdentifierField extends Omit<FieldBase<'identifier'>, 'localize
   readonly defaultValue?: never
 }
 export interface EmailField extends FieldBase<'email'> { readonly minLength?: number; readonly maxLength?: number }
-export interface TelephoneField extends FieldBase<'telephone'> { readonly minLength?: number; readonly maxLength?: number }
+export type TelephoneField = FieldBase<'telephone'> & import('./telephone.js').TelephoneOptions & {
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly admin?: FieldAdminConfig & import('./telephone.js').TelephonePresentation
+}
 export interface URLField extends FieldBase<'url'> { readonly minLength?: number; readonly maxLength?: number }
 export interface SlugField extends FieldBase<'slug'> {
   readonly source: string
@@ -161,16 +196,19 @@ export interface DynamicOptionsSource {
   readonly choices: Readonly<Record<string, readonly SelectOption[]>>
 }
 
-export interface SelectField extends FieldBase<'select'> {
+interface ChoiceSource {
+  readonly resolveOptions?: import('./validation.js').OptionSource
+  readonly dependsOn?: readonly string[]
   readonly options?: readonly SelectOption[]
   readonly optionsFrom?: DynamicOptionsSource
 }
 
-export interface RadioGroupField extends FieldBase<'radioGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
-export interface SegmentedControlField extends FieldBase<'segmentedControl'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
-export interface ButtonGroupField extends FieldBase<'buttonGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
-export interface CardSelectField extends FieldBase<'cardSelect'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
-export interface MultiSelectField extends FieldBase<'multiSelect' | 'checkboxGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource; readonly minSelections?: number; readonly maxSelections?: number }
+export interface SelectField extends FieldBase<'select'>, ChoiceSource {}
+export interface RadioGroupField extends FieldBase<'radioGroup'>, ChoiceSource {}
+export interface SegmentedControlField extends FieldBase<'segmentedControl'>, ChoiceSource {}
+export interface ButtonGroupField extends FieldBase<'buttonGroup'>, ChoiceSource {}
+export interface CardSelectField extends FieldBase<'cardSelect'>, ChoiceSource {}
+export interface MultiSelectField extends FieldBase<'multiSelect' | 'checkboxGroup'>, ChoiceSource { readonly minSelections?: number; readonly maxSelections?: number }
 export type OptionField = RadioGroupField | SegmentedControlField | ButtonGroupField | CardSelectField
 export type CheckboxGroupField = MultiSelectField & { readonly type: 'checkboxGroup' }
 export interface AlignmentField extends FieldBase<'alignment'> {}
@@ -189,6 +227,14 @@ export interface LocaleField extends FieldBase<'locale'> {}
 export interface CurrencyField extends FieldBase<'currency'> {}
 export interface TimezoneField extends FieldBase<'timezone'> {}
 export interface TimeField extends FieldBase<'time'> {}
+export interface MeasurementField extends FieldBase<'measurement'> {
+  readonly unit: import('./unit-conversion.js').Unit
+  readonly units?: readonly import('./unit-conversion.js').Unit[]
+  readonly precision?: number
+  readonly min?: number
+  readonly max?: number
+}
+
 export interface DurationField extends FieldBase<'duration'> { readonly min?: number; readonly max?: number; readonly unit?: 'seconds' | 'minutes' | 'hours' }
 export interface DateRangeField extends FieldBase<'dateRange'> {}
 export interface DateTimeRangeField extends FieldBase<'dateTimeRange'> {}
@@ -221,18 +267,33 @@ export interface DecimalRangeField extends FieldBase<'decimalRange'> {
 
 export interface DateField extends FieldBase<'date' | 'datetime'> {}
 
-export interface LinkField extends FieldBase<'link'> {}
+export type LinkKind = 'internal' | 'external' | 'media' | 'email' | 'telephone' | 'anchor'
+export interface LinkField extends FieldBase<'link'> {
+  readonly types?: readonly LinkKind[]
+  readonly models?: readonly string[]
+}
 
 export interface JSONField extends FieldBase<'json'> {}
 
 /** Normalized, non-destructive crop and focal-point metadata for an image, video or poster. */
 export interface AssetUsageField extends FieldBase<'assetUsage'> {
+  readonly usage?: import('./media-presets.js').MediaPolicy
   readonly relationTo: string
 }
 
 export interface MediaFramingField extends FieldBase<'mediaFraming'> {}
 
-export interface RichTextField extends FieldBase<'richText'> {
+export interface RichTextConstraints {
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly minWords?: number
+  readonly maxWords?: number
+  readonly allowedNodes?: readonly string[]
+  readonly allowedMarks?: readonly string[]
+  readonly headingLevels?: readonly (1 | 2 | 3 | 4 | 5 | 6)[]
+  readonly linkProtocols?: readonly ('https' | 'http' | 'mailto' | 'tel' | 'cms' | 'relative')[]
+}
+export interface RichTextField extends FieldBase<'richText'>, RichTextConstraints {
   readonly editor?: {
     /** Add registered module features to the default rich-text toolset. */
     readonly features?: readonly string[]
@@ -246,6 +307,7 @@ export interface GroupField extends FieldBase<'group'> {
 }
 
 export interface ArrayField extends FieldBase<'array'> {
+  readonly uniqueBy?: string | readonly string[]
   readonly fields: readonly Field[]
   readonly minRows?: number
   readonly maxRows?: number
@@ -421,6 +483,7 @@ export type Field =
   | CurrencyField
   | TimezoneField
   | TimeField
+  | MeasurementField
   | DurationField
   | DateRangeField
   | DateTimeRangeField
@@ -450,7 +513,14 @@ export type Field =
   | ComputedField
   | CustomField
 
+export interface ModelIndex {
+  readonly fields: readonly string[]
+  readonly unique?: boolean
+  readonly where?: { readonly field: string; readonly exists: boolean }
+}
+
 export interface BaseModel {
+  readonly indexes?: readonly ModelIndex[]
   /** Reviewed migration directory relative to the App migration root. */
   readonly migrations?: string
   readonly id: string
@@ -461,7 +531,7 @@ export interface BaseModel {
   readonly search?: import("../../../modules/content/search.js").ModelSearch | false
   readonly fields: readonly Field[]
   /** Zod 4 cross-field rules for the current model data. Keep requiredness on fields. */
-  readonly rules?: import('zod').ZodType
+  readonly validate?: import('./validation.js').ModelValidation
   readonly localization?: LocalizationMode
   readonly hierarchy?: true
   /** Enables native runtime-managed ordering for this collection. Ordering sources and ranking scopes are configured in the Dashboard. */

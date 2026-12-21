@@ -1427,7 +1427,17 @@ export const en = {
       now: 'Now',
       clearDate: 'Clear',
       searchOptions: 'Search options',
+      measurementUnit: 'Measurement unit',
+      searchMeasurementUnits: 'Search units',
+      noMeasurementUnits: 'No matching units',
+      invalidMeasurement: 'Enter a decimal number in an available unit.',
+      telephoneCountry: 'Telephone country',
+      invalidTelephone: 'Enter a valid number for an allowed country and number type. Use + and the calling code for international numbers.',
+      searchTelephoneCountries: 'Search countries by name or calling code',
+      noTelephoneCountries: 'No matching countries',
       noMatchingOptions: 'No matching options.',
+      retryOptions: 'Options could not be loaded. Retry',
+      staleOption: 'This choice is unavailable. Select another value.',
       generateSlug: 'Generate slug',
       regenerateSlug: 'Regenerate slug',
       markdownPreview: 'Preview',
@@ -2258,6 +2268,11 @@ export const en = {
 
   // Media library, uploads, metadata, framing, and playback.
   media: {
+    imageMap: {
+      canvas: "Image map editor", undo: "Undo vertex", finish: "Finish polygon",
+      place: "Place at coordinates", width: "Width", height: "Height",
+      point: "Point", rectangle: "Rectangle", polygon: "Polygon",
+    },
     gallery: {
       add: 'Add media',
       media: 'Media',
@@ -2718,6 +2733,7 @@ export const en = {
       incomingUnknown: 'Incoming reference safety couldn’t be confirmed.',
     },
     warning: 'Warning',
+    info: 'Information',
     translation: 'Translation',
     affectedLocales: 'Affected locales: {{locales}}',
     pagination: 'Page {{page, number}} of {{total, number}}',

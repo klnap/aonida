@@ -148,3 +148,33 @@ test('multi-choice defaults cannot contain duplicates that would prevent a first
   expect(() => compile({ ...settings, defaultValue: 'run' })).toThrow(invalid)
   expect(() => compile({ ...settings, defaultValue: ['run', 'run'] })).toThrow(invalid)
 })
+
+test('checks condition operators, paths, cycles and depth before activation', () => {
+  const required = condition => ({ type: 'text', name: 'reason', required: condition })
+  for (const condition of [
+    { field: 'unknown', exists: true }, { field: 'region', greaterThan: 2 },
+    { and: [] }, { not: { field: 'reason', exists: false } }, { field: 'region', exists: 1 },
+  ]) expect(() => compile(required(condition))).toThrow(invalid)
+  const tree = {}
+  tree.not = tree
+  expect(() => compile(required(tree))).toThrow(invalid)
+  expect(() => compile(required({ field: 'other', exists: true }),
+    { name: 'other', type: 'text', admin: { readOnly: { field: 'reason', exists: true } } })).toThrow(invalid)
+})
+
+test('composes sibling and root comparisons without treating zero or false as missing', async () => {
+  const { comparisons, conditionValue, evaluateCondition } = await import('../contracts/dashboard/field-condition.js')
+  const tree = { and: [
+    { field: 'count', greaterThanOrEqual: 0 },
+    { field: 'count', lessThan: 2 },
+    { field: 'enabled', exists: true },
+    { or: [{ field: '$root.category', contains: 'car' }, { field: 'count', greaterThan: 10 }] },
+    { not: { field: 'enabled', equals: true } },
+  ] }
+  expect(comparisons(tree)).toHaveLength(6)
+  const check = (count, enabled) => evaluateCondition(tree, leaf => conditionValue(leaf, { count, enabled }, { category: 'cars' }))
+  expect(check(0, false)).toBe(true)
+  expect(check(2, false)).toBe(false)
+  expect(check(0, null)).toBe(false)
+  expect(check(0, true)).toBe(false)
+})

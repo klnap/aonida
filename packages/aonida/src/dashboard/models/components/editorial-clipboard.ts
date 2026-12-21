@@ -19,6 +19,7 @@ export type ClipboardOptions = {
 }
 
 export async function copyEditorialValue(field: DashboardField, value: unknown, locale?: string): Promise<void> {
+  if (field.sensitive) throw new EditorialClipboardError("incompatibleContent")
   const payload = JSON.stringify({ type: field.type, dataType: field.dataType, relationTo: field.relationTo,
     localized: field.localized, locale: field.localized ? locale : undefined, value })
   if (payload.length > limit) throw new EditorialClipboardError('copyTooLarge')
@@ -107,7 +108,7 @@ export function prepareEditorialValue(field: DashboardField, value: unknown, opt
 export async function duplicateDocumentValues(fields: readonly DashboardField[], source: Readonly<Record<string, unknown>>, options: ClipboardOptions): Promise<Record<string, unknown>> {
   const result: Record<string, unknown> = {}
   for (const field of fields) {
-    if (field.unique || !Object.hasOwn(source, field.name)) continue
+    if (field.sensitive || field.unique || !Object.hasOwn(source, field.name)) continue
     result[field.name] = await validateEditorialValue(field, source[field.name], options, true)
   }
   return result

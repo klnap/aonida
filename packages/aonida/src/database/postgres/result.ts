@@ -14,6 +14,7 @@ export function databaseError(error: unknown, action: string): OperationError {
   const constraint = isRecord(error) && typeof error.constraint === 'string' ? error.constraint : ''
   if (code === '42P01' || code === '42703') return new OperationError('DATABASE_MIGRATION_ERROR',
     `The PostgreSQL schema is missing a required table or column while attempting to ${action}; review and apply the application migrations.`, { cause: error })
+  if (code === '23505' && constraint.startsWith('uqf_')) return new OperationError('UNIQUE_CONFLICT', 'The indexed field combination is already in use.')
   if (code === '23505' && constraint.includes('parent_locale')) return new OperationError('DUPLICATE_DOCUMENT_LOCALE', 'A document already has a localized record for this locale.', { cause: error })
   if (code === '23505' && constraint.includes('singleton')) return new OperationError('SINGLETON_CONFLICT', 'A singleton model already has its single document.', { cause: error })
   if (code === '23505') return new OperationError('UNIQUE_CONFLICT', `PostgreSQL rejected a duplicate value while attempting to ${action}.`, { cause: error })

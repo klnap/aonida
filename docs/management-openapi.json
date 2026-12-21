@@ -15201,7 +15201,8 @@
                 "severity": {
                   "enum": [
                     "blocking",
-                    "warning"
+                    "warning",
+                    "info"
                   ]
                 },
                 "ruleId": {

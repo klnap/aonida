@@ -1,6 +1,7 @@
+import { measurementKey } from 'aonida/models/measurement'
 import { normalizeKebabCase } from 'aonida/models/kebab-case'
-import { isSafeRichTextUrl } from './rich-text/url.js'
-import { conditionValue, matchesCondition } from './field-condition.js'
+import { isSafeRichTextUrl, parseContentLink } from './rich-text/url.js'
+import { conditionValue, evaluateCondition } from './field-condition.js'
 import { normalizeAssetUsage } from '../media/usage.js'
 import { OperationError } from "aonida/errors"
 import type { FieldValidation } from "aonida/errors"
@@ -12,7 +13,7 @@ import { isRichTextRequiredValue, validateAndNormalizeRichText } from './rich-te
 import { normalizeMediaFraming } from '../media/framing.js'
 import { hasFlag } from 'country-flag-icons'
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from 'aonida/models/exact-number'
-import { validDate, validDateTime, validateRules } from 'aonida/models/validation'
+import { canonicalTelephone, validDate, validDateTime } from 'aonida/models/validation'
 
 const protectedKeys = new Set(['id', 'localeId', 'locale', 'parentId', 'documentId', 'createdAt', 'updatedAt', 'singletonKey'])
 
@@ -70,7 +71,7 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
     }
     if (field.type === 'generated' && !Object.hasOwn(input, field.name)) continue
     const condition = field.admin?.condition
-    const active = scope !== 'localized' || !options.conditionRoot || !condition || matchesCondition(conditionValue(condition, input, options.conditionRoot), condition)
+    const active = scope !== 'localized' || !options.conditionRoot || !condition || evaluateCondition(condition, leaf => conditionValue(leaf, input, options.conditionRoot))
     const fieldOptions = active ? { ...options, siblingValues: input } : { ...options, complete: false, siblingValues: input }
     const supplied = Object.hasOwn(input, field.name)
     if (field.type === 'group') {
@@ -118,7 +119,6 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
 }
 
 export function validateValue(field: CompiledField, value: unknown, path: string, options: ValidationOptions): JsonValue {
-  validateRules(field.rules, value, path)
   if (field.type === 'identifier') {
     const identifier = typeof value === 'string' ? normalizeKebabCase(value) : ''
     if (!identifier || [...identifier].length > 128) {
@@ -135,6 +135,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
   if (field.type === 'array') {
     if (!Array.isArray(value)) throw invalid(path, 'expected an array', { reason: 'invalidList' })
     assertRows(field, value.length, path)
+    const unique = field.uniqueBy && new Set<string>()
     const ids = new Set<string>()
     return value.map((item, index) => {
       const record = asRecord(item, `${path}[${index}]`)
@@ -145,6 +146,15 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       const content = withoutKeys(record, new Set(['id']))
       assertKnownFields(field.fields ?? [], content, `${path}[${index}]`)
       const values = projectFields(field.fields ?? [], content, field.localized ? 'localized' : 'document', options, `${path}[${index}]`)
+      if (unique && field.uniqueBy) {
+        const tuple = field.uniqueBy.map(parts => parts.reduce<unknown>((node, part) =>
+          isRecord(node) && Object.hasOwn(node, part) ? node[part] : undefined, values))
+        if (tuple.every(component => component != null)) {
+          const key = JSON.stringify(tuple)
+          if (unique.has(key)) throw invalid(`${path}[${index}]`, 'duplicate array key', { reason: 'duplicateItem' })
+          unique.add(key)
+        }
+      }
       return { id, ...values }
     })
   }
@@ -169,17 +179,20 @@ export function validateValue(field: CompiledField, value: unknown, path: string
   }
   if (field.type === 'table') return validateTableValue(field, value, path, options)
 
+  if (field.type === 'telephone' && typeof value === 'string') {
+    value = canonicalTelephone(value, field.telephone)
+    if (value === undefined) throw invalid(path, 'expected a valid telephone number for an allowed country and number type', { reason: 'invalid' })
+  }
   switch (field.dataType) {
     case 'string':
       if (typeof value !== 'string') throw invalid(path, 'expected a string', { reason: 'expectedText' })
       if (field.minLength !== undefined && value.length < field.minLength) throw invalid(path, `must have at least ${field.minLength} characters`, { reason: 'minLength', limit: field.minLength })
       if (field.maxLength !== undefined && value.length > field.maxLength) throw invalid(path, `must have at most ${field.maxLength} characters`, { reason: 'maxLength', limit: field.maxLength })
       if (field.pattern !== undefined && !new RegExp(field.pattern).test(value)) throw invalid(path, 'value does not match the configured pattern', { reason: 'invalid' })
-      if (field.type === 'link' && value !== '' && !isSafeRichTextUrl(value)) throw invalid(path, 'link must be a safe URL or a supported content reference', { reason: 'invalidLink' })
-      if (['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) && !choiceOptions(field, options).some(option => option.value === value)) throw invalid(path, 'value is not a configured choice', { reason: 'invalidOption' })
+      if (field.type === 'link' && value !== '' && (!isSafeRichTextUrl(value) || field.linkTypes && !allowedLink(field, value))) throw invalid(path, 'link must be a safe URL or a supported content reference', { reason: 'invalidLink' })
+      if (['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) && !field.resolveOptions && !choiceOptions(field, options).some(option => option.value === value)) throw invalid(path, 'value is not a configured choice', { reason: 'invalidOption' })
       if (field.type === 'alignment' && !['left', 'center', 'right', 'justify'].includes(value)) throw invalid(path, 'alignment must be left, center, right, or justify', { reason: 'invalid' })
       if (field.type === 'email' && value !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw invalid(path, 'expected a valid email address', { reason: 'invalid' })
-      if (field.type === 'telephone' && value !== '' && (!/^[+\d().\-\s]+$/.test(value) || value.replace(/\D/g, '').length < 3)) throw invalid(path, 'expected a valid telephone number', { reason: 'invalid' })
       if (field.type === 'url' && value !== '') {
         try { const url = new URL(value); if (!['http:', 'https:'].includes(url.protocol)) throw new Error() }
         catch { throw invalid(path, 'expected an absolute HTTP or HTTPS URL', { reason: 'invalid' }) }
@@ -245,6 +258,11 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (typeof value !== 'string' || !validDateTime(value)) throw invalid(path, 'expected an ISO date-time with a timezone', { reason: 'invalidDateTime' })
       break
     case 'json':
+      if (field.measurement) {
+        try { measurementKey(value, field.measurement) }
+        catch { throw invalid(path, 'expected an allowed measurement within bounds', { reason: 'invalid' }) }
+        return value as JsonValue
+      }
       if (field.type === 'union') {
         if (!isRecord(value) || Object.keys(value).some(key => key !== 'type' && key !== 'value') || typeof value.type !== 'string' || !field.variants?.some(variant => variant.id === value.type)) throw invalid(path, 'expected a configured tagged union value', { reason: 'invalidObject' })
         const variant = field.variants.find(candidate => candidate.id === value.type)!
@@ -263,6 +281,14 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.type === 'assetUsage') {
         try {
           const usage = normalizeAssetUsage(value)
+          const rule = field.usage
+          if (rule && (rule.kind === 'file' || rule.kind === 'audio') && (usage.framing || usage.poster))
+            throw new TypeError('Only visual assets support framing or posters.')
+          if (rule && (rule.kind === 'image' || rule.kind === 'video')) {
+            if (rule.requireAlt && !usage.alt?.trim()) throw new TypeError('Alternative text is required.')
+            if (rule.focalPoint === false && usage.framing?.focalPoint || rule.crop === false && usage.framing?.crop)
+              throw new TypeError('This field does not allow the supplied framing.')
+          }
           if (usage.model !== field.relationTo) throw new TypeError('Asset belongs to a different upload collection.')
           return usage as unknown as JsonValue
         } catch (error) {
@@ -274,7 +300,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         catch (error) { throw invalid(path, error instanceof Error ? error.message : 'invalid media framing', { reason: 'invalidMediaFraming' }) }
       }
       if (field.type === 'multiSelect' || field.type === 'checkboxGroup') {
-        if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && choiceOptions(field, options).some(option => option.value === item)) || new Set(value).size !== value.length) throw invalid(path, 'expected a list of unique configured choices', { reason: 'invalidOption' })
+        if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && (field.resolveOptions !== undefined || choiceOptions(field, options).some(option => option.value === item))) || new Set(value).size !== value.length) throw invalid(path, 'expected a list of unique configured choices', { reason: 'invalidOption' })
         if ('minSelections' in field && field.minSelections !== undefined && value.length < field.minSelections) throw invalid(path, `select at least ${field.minSelections} choices`, { reason: 'invalid' })
         if ('maxSelections' in field && field.maxSelections !== undefined && value.length > field.maxSelections) throw invalid(path, `select no more than ${field.maxSelections} choices`, { reason: 'invalid' })
         break
@@ -341,7 +367,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
     case 'richText':
       try {
         return validateCustomValue(field,
-          validateAndNormalizeRichText(value, options.richText?.resolve(field.richTextFeatures, field.excludedRichTextFeatures) ?? [], { normalizeIds: options.normalizeRichTextIds !== false, ...(options.normalizeRichTextAnchors === undefined ? {} : { normalizeAnchors: options.normalizeRichTextAnchors }) }) as JsonValue,
+          validateAndNormalizeRichText(value, options.richText?.resolve(field.richTextFeatures, field.excludedRichTextFeatures) ?? [], { ...(field.richTextConstraints && { constraints: field.richTextConstraints, complete: options.complete }), normalizeIds: options.normalizeRichTextIds !== false, ...(options.normalizeRichTextAnchors === undefined ? {} : { normalizeAnchors: options.normalizeRichTextAnchors }) }) as JsonValue,
           path, options)
       } catch (error) {
         throw invalid(path, error instanceof Error ? error.message : 'invalid ProseMirror document', { reason: 'invalidRichText' })
@@ -552,4 +578,18 @@ type ValidationReason<T = FieldValidation> = T extends FieldValidation ? Omit<T,
 
 function invalid(path: string, reason: string, validation: ValidationReason = { reason: 'invalid' }): OperationError {
   return new OperationError('INVALID_OPERATION', `Invalid value at "${path}": ${reason}.`, { validation: { ...validation, path } })
+}
+
+
+function allowedLink(field: CompiledField, href: string): boolean {
+  const types = field.linkTypes!
+  const reference = parseContentLink(href)
+  if (reference) return field.linkUploads?.includes(reference.model) ? types.includes('media')
+    : types.includes('internal') && (!field.linkModels || field.linkModels.includes(reference.model))
+  if (href.startsWith('#')) return types.includes('anchor') && /^#[a-zA-Z0-9._:-]+$/.test(href)
+  if (href.startsWith('tel:')) return types.includes('telephone') && canonicalTelephone(href.slice(4)) === href.slice(4)
+  if (href.startsWith('mailto:')) return href.length <= 261 && types.includes('email') && /^mailto:[^@?%#\s]+@[^@?%#\s]+\.[^@?%#\s]+$/.test(href)
+  if (!types.includes('external') || !/^https?:\/\//i.test(href)) return false
+  const destination = new URL(href)
+  return !destination.username && !destination.password
 }

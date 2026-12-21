@@ -31,7 +31,7 @@ export function IntegrityIssues({ issues, goToField, renderAction }: {
   return <ul className="divide-y divide-ui-border-base">
     {issues.map((issue, index) => <li key={JSON.stringify([issue.field, issue.locale, issue.code, index])} className="grid gap-1 py-3">
       <div className="flex flex-wrap items-center gap-2">
-        <StatusBadge color={issue.severity === 'blocking' ? 'red' : 'orange'}>{t(issue.severity === 'blocking' ? 'integrity.blocking' : 'integrity.warning')}</StatusBadge>
+        <StatusBadge color={issue.severity === 'blocking' ? 'red' : issue.severity === 'info' ? 'grey' : 'orange'}>{t(issue.severity === 'blocking' ? 'integrity.blocking' : issue.severity === 'info' ? 'integrity.info' : 'integrity.warning')}</StatusBadge>
         <Text size="xsmall" className="wrap-anywhere text-ui-fg-subtle">{[issue.field, issue.locale ?? t(issue.scope === 'shared' ? 'common.status.shared' : 'integrity.translation')].filter(Boolean).join(' · ')}</Text>
       </div>
       <Text size="small">{fieldIssueMessage(t, issue)}</Text>
@@ -127,6 +127,7 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
               <Select.Item value="all">{t('integrity.allIssues')}</Select.Item>
               <Select.Item value="blocking">{t('integrity.blocking')}</Select.Item>
               <Select.Item value="warning">{t('integrity.warnings')}</Select.Item>
+              <Select.Item value="info">{t('integrity.info')}</Select.Item>
             </Select.Content>
           </Select>
           {model.localization !== 'none' && <Select value={qualityScope} onValueChange={setQualityScope}>

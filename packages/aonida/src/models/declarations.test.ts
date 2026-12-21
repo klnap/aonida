@@ -1,7 +1,7 @@
 import { expect, test } from 'vite-plus/test'
 import { normalizeAssetUsage } from '../../../modules/media/usage.js'
 import { compileAppSchema } from '../application/app-services.js'
-import { array, decimal, Model, group, media, reference, table, text } from './declarations.js'
+import { array, decimal, Model, group, media, reference, richText, table, text } from './declarations.js'
 
 test('normalizes keyed fields and regions through the model compiler', () => {
   const page = Model.singleton({
@@ -65,4 +65,23 @@ test('preserves stored identities and rejects ambiguous authoring inputs', () =>
   expect(() => Model.collection({ name: 'article', fields: [], single: true } as never)).toThrow()
   expect(() => group({ fields: [] } as never)).toThrow()
   expect(() => reference('article', { to: 'page' } as never)).toThrow()
+})
+
+test('compiles unique array keys through groups and rejects ambiguous or structured keys', () => {
+  const compile = (uniqueBy: string | readonly string[]) => compileAppSchema({ models: [Model.collection({
+    name: 'catalog', localization: 'none',
+    fields: { variants: array({ uniqueBy, fields: { sku: text(), region: group({ fields: { code: text() } }) } }) },
+  })] }).models[0]!.fields[0]!
+  expect(compile(['sku', 'region.code']).uniqueBy).toEqual([['sku'], ['region', 'code']])
+  for (const key of [[], ['sku', 'sku'], 'region', 'unknown', 'sku.name', '']) expect(() => compile(key)).toThrow(/uniqueBy/)
+})
+
+test('compiles rich text constraints and rejects invalid editorial policies', () => {
+  const compile = (options: import('./types.js').RichTextConstraints) => compileAppSchema({
+    models: [Model.collection({ name: 'review', fields: { body: richText(options) } })],
+  }).models[0]!.fields[0]!
+  const options = { minWords: 2, headingLevels: [2, 3], linkProtocols: ['https'], allowedMarks: [] } as const
+  expect(compile(options).richTextConstraints).toEqual(options)
+  expect(() => compile({ minWords: 4, maxWords: 3 })).toThrow()
+  expect(() => compile({ allowedMarks: ['bold', 'bold'] })).toThrow()
 })

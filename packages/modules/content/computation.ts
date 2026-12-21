@@ -22,6 +22,7 @@ export function validateComputationGraph(models: readonly CompiledModel[]): void
       budget++
       if (budget > COMPUTATION_LIMITS.nodes) invalid(`Expression at "${model.id}.${field.path}" exceeds ${COMPUTATION_LIMITS.nodes} nodes.`)
     }, 0, (dependencyModel, dependencyField) => {
+      if (dependencyField.sensitive) invalid('Computations cannot derive values from sensitive fields.')
       if (dependencyField.type === 'computed' || dependencyField.type === 'generated') {
         const from = `${model.id}.${field.path}`
         const to = `${dependencyModel.id}.${dependencyField.path}`

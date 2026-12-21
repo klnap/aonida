@@ -1,5 +1,60 @@
 # Feature Completion Ledger
 
+## Stage 15.6.7.C · Field system
+
+[Field inventory](aonida/field-inventory.md) · [Examples and migration](aonida/models-modules-providers.md)
+
+- Implemented `validate` migration, synchronous model factories, isolated validation input, effective patch and restored draft checks, scalar and compound array keys, and submitted text normalization.
+- Focused verification included the framework build and 34 tests across model validation, declarations, array keys, patch normalization and localized group validation on disposable PostgreSQL 18.7. No release or production qualification.
+- Added candidate validation with typed scalar factories and sequential async Zod refinements. Framework and modules builds, the consumer type project and 52 focused tests passed, including PostgreSQL mutation rollback. Validation still runs inside the existing transaction.
+- Added creation-only default callbacks, sibling dependency resolution and immutable value checks across updates, discard and revision restore. Verified 53 focused tests plus two policy tests and the consumer type project. Static table column defaults only.
+- Added bounded logical conditions, dependency checks, conditional requiredness and document form visibility and read-only evaluation. Framework and modules built, 65 focused tests passed. Chromium verified nested visibility, conditional required and read-only state, and preservation of the hidden value across draft autosave.
+- Added PostgreSQL scalar, compound, unique and null-predicate indexes. Verified additive schema convergence, concurrent inserts, localized keys, duplicate-data rollback and an indexed lookup on 10,000 rows. Destructive changes retain the reviewed migration requirement.
+- Strict international telephone normalization and restrictions use lazily loaded libphonenumber-js/max. Three focused parser/configuration tests and PostgreSQL canonical uniqueness and historical PATCH coverage passed.
+- Exact unit conversion across 19 families and measurement storage with indexed integer comparison keys. Local API find supports measurement operands and output units. Ten focused conversion, index and measurement tests passed on PostgreSQL 18 where applicable. Versioned module-defined scales work without global registration. Cursor tests bind the requested representation. Output conversion is a Local API find option. There is no HTTP or aggregate unit selector.
+- Dimensions and quantity presets passed two focused tests including PostgreSQL mixed-unit axis queries. Calendar presets support EDTF subsets, bounded UTC and IANA-zone recurrence and weekly schedules. Ten calendar tests passed including Warsaw DST transitions. No specialized calendar editor.
+- Media presets validate original metadata through existing reference batches. Eighteen media, declaration and reference-pair checks passed. Structured embeds and image map data passed two focused URL, geometry and nested reference tests. The lazy image map control passed light and dark Chromium form checks for all three shapes, numeric editing, deletion and read-only state. Map interaction evidence covers the form control with a fixture source. Source selection and marker details use the existing nested editors.
+- Rich text policies and structured links passed targeted validation tests. Association metadata uses stable nested rows and existing pair projection. PostgreSQL verified duplicate rejection, order, stale writes and empty repeat migration. Independent reverse metadata queries remain unsupported.
+- GeoJSON and 21 business presets use existing scalar and JSON fields. Two geographic tests and 21 preset compilation and validation tests passed. IBAN, tax ID and signature presets enforce sensitive storage policy. No new external services.
+- Telephone editor uses the shared parser in a lazy component. Isolated Chromium interactions passed with light and dark viewport settings, preferred-country search, keyboard choice, national and international input, extensions, invalid edits, read-only and reset. No HTTP requests during interactions. Chromium verified national input and E.164 persistence in a collection draft.
+- Added bounded quality advisories and scoped module access for field validation and server-side dynamic selects. PostgreSQL verified dependent PATCH checks. The Dashboard requests bounded choices on first use and retains a stale choice until corrected. Chromium verified a collection draft with no initial option requests, two country-dependent lookups, stale diagnostics and persisted selection.
+- Measurement editor verified in isolated Chromium with light and dark viewport settings, keyboard search, conversion previews without source mutation, editing, read-only state and zero network requests. A collection draft preserved pounds after a kilogram preview and stored kilograms after a numeric edit.
+- Local `check:ci` passed 1,214 tests in 199 files, the workspace build, package and consumer type checks, architecture boundaries, localization and exports. All 24 field guide TypeScript snippets compiled as a consumer with the application supplied for the Local API example. The additional browser check caught and verified a fix for rejected conditional and preferred-country metadata.
+- The inventory covers 99 public factories and checks export parity. Existing scalar and structured controls remain available. Schedule, recurrence, embed and GeoJSON use the JSON editor. The matrix identifies unverified per-helper combinations.
+- Private root leaves retain authorized ordinary reads. Revision inspection, transfer, public projection, search, filters, sorting, declarative dependencies and clipboard operations exclude sensitive data. Unsupported nested declarations fail compilation. Privileged callbacks and the database remain trusted. Redaction does not sanitize historic artifacts.
+- A public consumer fixture exercises a normalized SKU preset and a module-owned field, including validation, query and repeated schema planning. Async refinements use the existing transaction. Avoid external I/O under write locks.
+- All seven single- and multi-choice controls accept contextual sources. Chromium verified a searchable multiple selection persisted in order and live output survived collapsing a fieldset. Lists are limited to 500 options, searched locally and refreshed after activation. Incomplete polygons remain editable without crashing the form.
+- Disposable PostgreSQL 18.7 passed 94 checks in 24 suites, including revision privacy, public computations, authorization, localization, publication and transfer. Both migration suites passed 20 tests. Tests used isolated databases. No historical migration changed.
+- The production Dashboard build emitted separate chunks for phone controls (1.43 kB gzip), phone parsing and metadata (50.62 kB), measurement controls (1.52 kB) and image maps (1.96 kB). Large shared chunks still trigger bundle warnings. No claim of a whole-app size reduction.
+- A local focused sample measured first phone parse at 23.38 ms and warm median at 0.017 ms. Median conversion was 0.004 ms, a 20-row nested validation 0.289 ms, async validation 0.024 ms, option membership 0.028 ms and indexed filtering on a small fixture 1.44 ms. These are development observations. Historical F8 results and production restrictions are unchanged.
+- Encryption and protected search remain outside this stage.
+
+### Field system performance observations
+
+The following local measurements compare the SQLite-stage main tree with
+the field branch on the same host and disposable PostgreSQL cluster.
+Each entry is the median of three round medians in milliseconds. Each round
+used three warmups and 20 sequential samples per operation, or 10 for the
+Dashboard API read, draft save and publication. Run order alternated.
+Differences use unrounded inputs. Two earlier rounds with concurrent work
+had much higher latency on both trees and are excluded from this summary.
+
+| Operation | Baseline | Field branch | Difference | Paired differences |
+| --- | ---: | ---: | ---: | --- |
+| create | 5.95 | 5.99 | +0.04 (+0.7%) | +0.31, -1.16, -0.22 |
+| update | 8.04 | 7.70 | -0.34 (-4.2%) | +0.05, -2.34, -0.31 |
+| samePatch | 4.24 | 4.33 | +0.09 (+2.0%) | +0.19, -1.23, -0.04 |
+| list | 1.79 | 1.60 | -0.18 (-10.2%) | -0.18, -0.31, +0.02 |
+| dashboardRead | 3.54 | 3.53 | -0.01 (-0.3%) | +0.07, -1.18, -0.15 |
+| draftUpdate | 8.43 | 8.42 | -0.01 (-0.1%) | +0.32, -2.95, +1.15 |
+| publish | 11.96 | 13.06 | +1.10 (+9.2%) | +1.42, -3.96, +3.01 |
+
+Publication showed the largest absolute median increase. Paired differences
+changed sign. The samples do not establish a stable regression or a new
+performance budget. Dashboard reads measure the authenticated API request,
+excluding browser paint. The draft sample measures the write behind autosave.
+No capacity, memory ceiling or production latency claim follows from these runs.
+
 ## Stage 15.6.7.B · SQLite cache provider
 
 [Developer guide](aonida/caching.md#sqlite-on-one-host) · [Architecture and local measurements](architecture/content-cache.md)

@@ -154,6 +154,7 @@ export interface AppServices {
   readonly cache: ApplicationCache
   readonly moduleLifecycle: ReturnType<typeof createModuleLifecycle>
   /** @internal Execution shared by managed operations, HTTP adapters and the background runner. */
+  readonly fieldRuntime: () => import('../models/validation.js').ValidationRuntime | undefined
   readonly execution: ReturnType<typeof createExecutionScope<AppExecution>>
   readonly content: ContentAPI
   search(input: ContentSearchInput): Promise<ContentSearchResult>
@@ -353,9 +354,22 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const content = createContentAPI(schema, database?.content, contentOptions, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
   const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects, contentOptions) : undefined
 
+  const fieldRuntime: AppServices['fieldRuntime'] = () => {
+    const current = execution.current()
+    if (!current) return
+    return { actor: current.context.actor, signal: current.signal, modulesFor(model, field) {
+      if (!getApp || current.isActive && !current.isActive()) return
+      const rootName = field?.split(/[.[]/)[0]
+      const owner = orderedModules.find(module => module.extensions?.some(extension =>
+        extension.model === model && extension.fields.some(item => item.name === rootName))) ??
+        orderedModules.find(module => module.models?.some(item => item.id === model))
+      if (field?.includes('{')) return
+      return owner ? moduleLifecycle.view(owner.name).modules : getApp().modules
+    } }
+  }
   const { api, withTransaction, readDocuments } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
-  }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined)
+  }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined, fieldRuntime)
   const search = createContentSearch(schema, database?.search, database?.localization, contentOptions)
   const authorizedSearch: AppServices['authorizedSearch'] = async (input, options) => {
     const current = execution.current()
@@ -491,6 +505,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const jobs = domain.jobs
   return {
     moduleLifecycle,
+    fieldRuntime,
     ...(cache && { staticJSON: cache.staticJSON }),
     cache: scopes.scope('application', restricted),
     config: normalized,

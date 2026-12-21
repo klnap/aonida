@@ -109,3 +109,11 @@ test('an editor cannot paste removed fields or unknown block definitions', async
     prepareEditorialValue({ ...rows, type: 'blocks', blocks: [] }, [{ type: 'legacy' }], options),
   ).rejects.toMatchObject({ reason: 'missingBlock' })
 })
+
+test('sensitive values never enter the clipboard or a duplicated document', async () => {
+  const write = clipboard()
+  const field = { ...title, sensitive: true }
+  await expect(copyEditorialValue(field, 'private')).rejects.toThrow('incompatibleContent')
+  expect(write).not.toHaveBeenCalled()
+  expect(await duplicateDocumentValues([field], { title: 'private' }, options)).toEqual({})
+})

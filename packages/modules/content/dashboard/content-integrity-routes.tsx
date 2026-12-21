@@ -77,9 +77,10 @@ export function ContentHealthRoute() {
     filters: model ? [{ id: 'severity', label: t('integrity.severity'), type: 'select', options: [
       { value: 'blocking', label: t('integrity.blocking') },
       { value: 'warning', label: t('integrity.warnings') },
+      { value: 'info', label: t('integrity.info') },
     ] }] : [],
     filtering: { state: search.severity ? { severity: search.severity } : {}, onFilteringChange: ({ severity }) =>
-      void navigate({ search: (previous: typeof search) => ({ ...previous, severity: severity === 'blocking' || severity === 'warning' ? severity : undefined, page: 1 }) }) },
+      void navigate({ search: (previous: typeof search) => ({ ...previous, severity: severity === 'blocking' || severity === 'warning' || severity === 'info' ? severity : undefined, page: 1 }) }) },
     columns: [
       healthColumns.accessor('title', { header: t('collections.table.document'), enableHiding: false, cell: ({ row }) => <Button type="button" size="sm" variant="ghost" aria-haspopup="dialog"
         className="h-auto max-w-full justify-start whitespace-normal text-start wrap-anywhere" onClick={event => {
@@ -89,10 +90,12 @@ export function ContentHealthRoute() {
       healthColumns.display({ id: 'findings', header: t('integrity.health.findings'), cell: ({ row }) => {
         if (row.original.unavailable) return <StatusBadge color="grey">{t('integrity.health.notChecked')}</StatusBadge>
         const blocking = row.original.issues.filter(issue => issue.severity === 'blocking').length
-        const warnings = row.original.issues.length - blocking
+        const warnings = row.original.issues.filter(issue => issue.severity === 'warning').length
+        const info = row.original.issues.length - blocking - warnings
         return <div className="flex flex-wrap gap-1.5">
           {blocking > 0 && <StatusBadge color="red">{t('integrity.health.blockingCount', { count: blocking })}</StatusBadge>}
           {warnings > 0 && <StatusBadge color="orange">{t('integrity.health.warningCount', { count: warnings })}</StatusBadge>}
+          {info > 0 && <StatusBadge color="grey">{t('integrity.info')} {info}</StatusBadge>}
         </div>
       } }),
     ],

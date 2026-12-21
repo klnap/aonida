@@ -152,7 +152,9 @@ export interface DashboardField {
   readonly rendererModule?: string
   readonly localized: boolean
   readonly required: boolean
+  readonly requiredWhen?: import('../../models/types.js').FieldCondition
   readonly trackChanges?: boolean
+  readonly sensitive?: true
   readonly publicContent?: { readonly public: boolean; readonly filter: boolean; readonly sort: boolean; readonly search: boolean }
   readonly unique?: boolean
   readonly readOnly?: boolean
@@ -164,11 +166,15 @@ export interface DashboardField {
   readonly prefix?: LocalizedDashboardText
   readonly suffix?: LocalizedDashboardText
   readonly pattern?: string
-  readonly admin?: Omit<import("../../models/types.js").FieldAdminConfig, 'conditionDescription' | 'section'> & {
+  readonly imageMap?: import('../../models/image-map-config.js').ImageMapConfig
+  readonly measurement?: import('../../models/measurement.js').MeasurementConfig & { readonly precision: number }
+  readonly telephone?: import('../../models/telephone.js').TelephoneOptions
+  readonly admin?: import('../../models/telephone.js').TelephonePresentation & Omit<import("../../models/types.js").FieldAdminConfig, 'conditionDescription' | 'section'> & {
     readonly conditionDescription?: string
     readonly section?: { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText }
   }
   readonly options?: readonly { readonly label: string; readonly value: string; readonly dashboardText?: DashboardDisplayText }[]
+  readonly optionSource?: { readonly path: string; readonly dependsOn: readonly string[] }
   readonly optionsFrom?: import("../../models/types.js").DynamicOptionsSource
   readonly relationTo?: string
   readonly nativeUserDirectory?: true
@@ -216,7 +222,8 @@ export interface DashboardModelAdmin {
   readonly tabs?: readonly { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText; readonly fields: readonly string[] }[]
   readonly columns?: readonly { readonly field: string; readonly label?: string; readonly dashboardText?: DashboardDisplayText; readonly visible?: boolean; readonly width?: 'compact' | 'standard' | 'wide'; readonly thumbnail?: string }[]
   readonly layout?: readonly (
-    | { readonly type: 'row'; readonly aside?: true; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
+    | { readonly type: 'preview' | 'statistic' | 'badge' | 'progress'; readonly id: string; readonly field: string; readonly label: LocalizedDashboardText }
+    | { readonly type: 'row'; readonly legend?: LocalizedDashboardText; readonly collapsible?: boolean; readonly aside?: true; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
     | { readonly type: 'heading'; readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText }
     | { readonly type: 'divider'; readonly id: string }
     | { readonly type: 'notice'; readonly id: string; readonly title: string; readonly body: string; readonly dashboardText?: { readonly title: LocalizedDashboardText; readonly body: LocalizedDashboardText }; readonly tone?: 'info' | 'warning' | 'success' }

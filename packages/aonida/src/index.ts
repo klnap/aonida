@@ -1,3 +1,4 @@
+export type { ValidationContext } from './models/validation.js'
 export * from './framework.js'
 export type { ApplicationCache, CacheWriteOptions, RememberOptions } from './providers/cache/application.js'
 export { redisCache } from './providers/cache/redis.js'
@@ -25,3 +26,4 @@ export { Workflow, Step, WorkflowRetry } from '../../modules/workflows/contracts
 export type { Steps, RunId, WorkflowSnapshot, Workflows } from '../../modules/workflows/contracts.js'
 
 export type { ModuleResolver, ModuleServiceContext } from './models/types.js'
+export { occurrences, isOpenAt } from './models/calendar.js'

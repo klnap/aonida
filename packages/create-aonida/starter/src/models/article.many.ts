@@ -8,7 +8,7 @@ export const article = Model.collection({
   lifecycle: { drafts: true, revisions: true },
   content: { public: true },
   fields: {
-    title: text({ required: true, rules: z.string().min(3), content: { public: true } }),
+    title: text({ required: true, validate: z.string().min(3), content: { public: true } }),
     summary: textarea({ content: { public: true } }),
   },
 })
