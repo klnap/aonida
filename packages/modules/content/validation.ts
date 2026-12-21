@@ -1,6 +1,6 @@
 import { measurementKey } from 'aonida/models/measurement'
 import { normalizeKebabCase } from 'aonida/models/kebab-case'
-import { isSafeRichTextUrl } from './rich-text/url.js'
+import { isSafeRichTextUrl, parseContentLink } from './rich-text/url.js'
 import { conditionValue, evaluateCondition } from './field-condition.js'
 import { normalizeAssetUsage } from '../media/usage.js'
 import { OperationError } from "aonida/errors"
@@ -189,7 +189,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.minLength !== undefined && value.length < field.minLength) throw invalid(path, `must have at least ${field.minLength} characters`, { reason: 'minLength', limit: field.minLength })
       if (field.maxLength !== undefined && value.length > field.maxLength) throw invalid(path, `must have at most ${field.maxLength} characters`, { reason: 'maxLength', limit: field.maxLength })
       if (field.pattern !== undefined && !new RegExp(field.pattern).test(value)) throw invalid(path, 'value does not match the configured pattern', { reason: 'invalid' })
-      if (field.type === 'link' && value !== '' && !isSafeRichTextUrl(value)) throw invalid(path, 'link must be a safe URL or a supported content reference', { reason: 'invalidLink' })
+      if (field.type === 'link' && value !== '' && (!isSafeRichTextUrl(value) || field.linkTypes && !allowedLink(field, value))) throw invalid(path, 'link must be a safe URL or a supported content reference', { reason: 'invalidLink' })
       if (['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) && !choiceOptions(field, options).some(option => option.value === value)) throw invalid(path, 'value is not a configured choice', { reason: 'invalidOption' })
       if (field.type === 'alignment' && !['left', 'center', 'right', 'justify'].includes(value)) throw invalid(path, 'alignment must be left, center, right, or justify', { reason: 'invalid' })
       if (field.type === 'email' && value !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw invalid(path, 'expected a valid email address', { reason: 'invalid' })
@@ -578,4 +578,18 @@ type ValidationReason<T = FieldValidation> = T extends FieldValidation ? Omit<T,
 
 function invalid(path: string, reason: string, validation: ValidationReason = { reason: 'invalid' }): OperationError {
   return new OperationError('INVALID_OPERATION', `Invalid value at "${path}": ${reason}.`, { validation: { ...validation, path } })
+}
+
+
+function allowedLink(field: CompiledField, href: string): boolean {
+  const types = field.linkTypes!
+  const reference = parseContentLink(href)
+  if (reference) return field.linkUploads?.includes(reference.model) ? types.includes('media')
+    : types.includes('internal') && (!field.linkModels || field.linkModels.includes(reference.model))
+  if (href.startsWith('#')) return types.includes('anchor') && /^#[a-zA-Z0-9._:-]+$/.test(href)
+  if (href.startsWith('tel:')) return types.includes('telephone') && canonicalTelephone(href.slice(4)) === href.slice(4)
+  if (href.startsWith('mailto:')) return href.length <= 261 && types.includes('email') && /^mailto:[^@?%#\s]+@[^@?%#\s]+\.[^@?%#\s]+$/.test(href)
+  if (!types.includes('external') || !/^https?:\/\//i.test(href)) return false
+  const destination = new URL(href)
+  return !destination.username && !destination.password
 }

@@ -20,6 +20,9 @@ import { validateComputationGraph } from "../../../modules/content/computation.j
 import type { StorageAdapter } from '../providers/storage/types.js'
 
 export interface CompiledField {
+  readonly linkTypes?: readonly import('./types.js').LinkKind[]
+  readonly linkModels?: readonly string[]
+  readonly linkUploads?: readonly string[]
   readonly usage?: MediaPolicy
   readonly name: string
   readonly path: string
@@ -317,6 +320,11 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     for (const feature of field.excludedRichTextFeatures ?? []) if (!['table', 'taskList'].includes(feature)) fail('INVALID_FIELD', `Rich text field "${model.id}.${field.path}" cannot exclude unknown built-in feature "${feature}".`)
   }
   for (const model of compiledModels) for (const field of flattenFields(model.fields)) {
+    if (field.linkTypes) {
+      if (field.linkModels?.some(id => !compiledModels.some(target => target.id === id && !target.upload)))
+        fail('INVALID_FIELD', 'Unknown internal link model at ' + field.path)
+      Object.assign(field, { linkUploads: compiledModels.filter(target => target.upload).map(target => target.id) })
+    }
     if (field.type === 'identifier' && !model.fields.some(source => source.name === field.identifierFrom && (source.type === 'text' || source.type === 'textarea'))) {
       fail('INVALID_FIELD', `Identifier "${model.id}.${field.path}" must derive from an existing root text or textarea field.`)
     }
@@ -631,6 +639,7 @@ function compileField(
     ...('maxItems' in field && field.maxItems !== undefined ? { maxItems: field.maxItems } : {}),
     ...(isArrayField(field) && field.uniqueBy !== undefined ? { uniqueBy: compileUniqueBy(field, children ?? [], path) } : {}),
     ...('uniqueItems' in field && field.uniqueItems !== undefined ? { uniqueItems: field.uniqueItems } : {}),
+    ...(field.type === 'link' && linkOptions(field as import('./types.js').LinkField, path)),
     ...(field.type === 'measurement' ? { measurement: compileMeasurement(field, path) } : {}),
     ...(field.type === 'duration' && field.unit !== undefined ? { unit: field.unit } : {}),
     ...('scale' in field && field.scale !== undefined ? { scale: field.scale } : field.type === 'money' ? { scale: 2 } : field.type === 'bigInteger' ? { scale: 0 } : field.type === 'decimal' || field.type === 'decimalRange' ? { scale: 18 } : {}),
@@ -933,4 +942,14 @@ function richTextConstraints(field: import('./types.js').RichTextField, path: st
     constraints[key] = [...items]
   }
   return Object.keys(constraints).length ? { richTextConstraints: constraints as import('./types.js').RichTextConstraints } : {}
+}
+
+
+function linkOptions({ types, models }: import('./types.js').LinkField, path: string) {
+  if (types === undefined && models === undefined) return {}
+  if (!Array.isArray(types) || !types.length || new Set(types).size !== types.length ||
+      types.some(key => !['external', 'internal', 'media', 'anchor', 'email', 'telephone'].includes(key)) ||
+      models !== undefined && (!types.includes('internal') || !Array.isArray(models) || !models.length || new Set(models).size !== models.length))
+    fail('INVALID_FIELD', 'Invalid link types or internal target list at ' + path)
+  return { linkTypes: [...types], ...(models !== undefined && { linkModels: [...models] }) }
 }

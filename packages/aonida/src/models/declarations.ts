@@ -74,7 +74,30 @@ export const numberRange = scalar<Fields.NumberRangeField>()('numberRange')
 export const decimalRange = scalar<Fields.DecimalRangeField>()('decimalRange')
 export const date = scalar<Fields.DateField>()('date')
 export const datetime = scalar<Fields.DateField>()('datetime')
-export const link = scalar<Fields.LinkField>()('link')
+type SimpleLink = Omit<Options<Fields.LinkField>, 'types' | 'models'>
+type AdvancedLink = Pick<SimpleLink, 'localized' | 'immutable' | 'description' | 'required' | 'trackChanges'> & {
+  readonly types: readonly Fields.LinkKind[]
+  readonly models?: readonly string[]
+  readonly label?: boolean
+  readonly target?: boolean
+  readonly rel?: boolean
+}
+function structuredLink({ types, models, label, target, rel, ...options }: AdvancedLink) {
+  if ([label, target, rel].some(flag => flag !== undefined && typeof flag !== 'boolean'))
+    throw new OperationError('INVALID_FIELD', 'Structured link attributes use boolean switches.')
+  const choice = (values: string[]) => select({ options: values.map(value => ({ value, label: value })) })
+  return group({ ...options, fields: {
+    href: { type: 'link' as const, required: true, types, ...(models !== undefined && { models }) },
+    ...(label && { label: text({ maxLength: 500 }) }),
+    ...(target && { target: choice(['_self', '_blank']) }),
+    ...(rel && { rel: choice(['noopener', 'noreferrer', 'nofollow', 'sponsored', 'ugc', 'noopener noreferrer']) }),
+  } })
+}
+export function link<const T extends AdvancedLink>(options: Exact<T, AdvancedLink>): ReturnType<typeof structuredLink>
+export function link<const T extends SimpleLink = {}>(options?: Exact<T, SimpleLink>): T & { readonly type: 'link' }
+export function link(options: SimpleLink | AdvancedLink = {}) {
+  return 'types' in options ? structuredLink(options) : { ...options, type: 'link' as const }
+}
 export const json = scalar<Fields.JSONField>()('json')
 export const mediaFraming = scalar<Fields.MediaFramingField>()('mediaFraming')
 export const table = scalar<Fields.TableField>()('table')

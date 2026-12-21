@@ -81,7 +81,7 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `decimalRange` | json | jsonb | precision, scale, roundingMode, minValue, maxValue | no / no | — |
 | `date` | date | date | — | yes / yes | admin |
 | `datetime` | datetime | timestamp | — | yes / yes | admin |
-| `link` | string | text | — | no / no | — |
+| `link` | string or group | text or group columns | types, models, label, target, rel | no / no | — |
 | `json` | json | jsonb | — | no / no | — |
 | `mediaFraming` | json | jsonb | — | no / no | — |
 | `table` | json | jsonb | columns, maxColumns, maxRows, allowedColumnTypes | no / no | — |

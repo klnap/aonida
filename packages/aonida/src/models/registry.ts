@@ -478,6 +478,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     select: ['options', 'optionsFrom'], radioGroup: ['options', 'optionsFrom'], segmentedControl: ['options', 'optionsFrom'], buttonGroup: ['options', 'optionsFrom'], cardSelect: ['options', 'optionsFrom'],
     multiSelect: ['options', 'optionsFrom', 'minSelections', 'maxSelections'], checkboxGroup: ['options', 'optionsFrom', 'minSelections', 'maxSelections'],
     primitiveList: ['itemType', 'minItems', 'maxItems', 'uniqueItems'], tags: ['minItems', 'maxItems'], dictionary: ['valueType'],
+    link: ['types', 'models'],
     measurement: ['unit', 'units', 'min', 'max', 'precision'],
     duration: ['min', 'max', 'unit'],
     bigInteger: ['precision', 'minValue', 'maxValue'], decimal: ['precision', 'scale', 'roundingMode', 'minValue', 'maxValue'], money: ['precision', 'scale', 'roundingMode', 'currencies'],

@@ -261,7 +261,11 @@ export interface DecimalRangeField extends FieldBase<'decimalRange'> {
 
 export interface DateField extends FieldBase<'date' | 'datetime'> {}
 
-export interface LinkField extends FieldBase<'link'> {}
+export type LinkKind = 'internal' | 'external' | 'media' | 'email' | 'telephone' | 'anchor'
+export interface LinkField extends FieldBase<'link'> {
+  readonly types?: readonly LinkKind[]
+  readonly models?: readonly string[]
+}
 
 export interface JSONField extends FieldBase<'json'> {}
 

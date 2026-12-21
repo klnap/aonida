@@ -612,3 +612,21 @@ const summary = richText({
 ```
 
 Allowed nodes exclude the mandatory doc root. Include text for prose. Empty allowedMarks forbids marks. Link protocols can include http, https, mailto, tel, cms and relative. Existing link safety and reference rules still apply. The schema checks node and mark structure. Text limits use ProseMirror textBetween with a newline between blocks, matching plain text extraction. Length counts UTF-16 code units and words are non-whitespace runs. Attributes and IDs do not contribute. Minimum counts apply to complete writes. Maximum counts and structure apply to drafts as well. The policy does not change toolbar configuration or storage.
+
+## Structured links
+
+### Example Usage
+
+Use a stable identity for a call to action that should survive a page slug change.
+
+```ts
+import { link } from 'aonida/fields'
+
+const website = link()
+const cta = link({
+  types: ['internal', 'external', 'media', 'email', 'telephone', 'anchor'],
+  models: ['page', 'article'], label: true, target: true, rel: true,
+})
+```
+
+Simple links keep their string representation and ordinary localized label. The types list opts into a group with required href. Enable optional label text, target (_self or _blank) and rel choices separately. Switching an existing scalar field to this shape requires a data migration. Use the existing cms:ref/model/id URI for internal and media links. Models limits internal targets and media accepts registered uploads. Other destinations are absolute HTTP(S) without credentials, a single simple mailto address, canonical international tel URI or fragment. Existing reference checks still apply. The group supports standard localization. Applications rendering new tabs should enforce safe opener behavior independently of supplied attributes.
