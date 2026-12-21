@@ -38,7 +38,7 @@ function developmentOverlay(): PluginOption {
 const sensitiveFiles = /(?:^|\/)(?:\.env(?:\.[^/]+)?|[^/]+\.(?:key|pem|pfx|p12))$|\/(?:\.aonida|\.tbd)\/build(?:-[^/]+)?\//
 const serverFiles = /(?:^|\/)(?:(?:aonida|cms)\.config\.[cm]?[jt]s|[^/]+\.server\.[cm]?[jt]sx?)$/
 // The pure Zod field-rule validator is deliberately shared by server validation and Dashboard clipboard handling.
-const browserEntries = /^(?:dashboard\/(?:modules\/[a-z-]+|i18n|assets\/content-icons\.js|(?:api|components|extensions|hooks|i18n|layouts|models|navigation|playground|workspace)\/(?:[\w-]+\/)*[\w-]+\.js)|contracts\/dashboard|models\/(?:identity|i18n|exact-number|kebab-case|validation)|errors|icons|dashboard(?:\.css|-contract)?|browser|media(?:\/react|\/image-processing)?|rich-text(?:\/react|\/toc)?|sdk|ui(?:\/react)?)$/
+const browserEntries = /^(?:dashboard\/(?:modules\/[a-z-]+|i18n|assets\/content-icons\.js|(?:api|components|extensions|hooks|i18n|layouts|models|navigation|playground|workspace)\/(?:[\w-]+\/)*[\w-]+\.js)|contracts\/dashboard|models\/(?:identity|i18n|exact-number|measurement|kebab-case|validation)|errors|icons|dashboard(?:\.css|-contract)?|browser|media(?:\/react|\/image-processing)?|rich-text(?:\/react|\/toc)?|sdk|ui(?:\/react)?)$/
 
 function browserBoundary(): PluginOption {
   return {

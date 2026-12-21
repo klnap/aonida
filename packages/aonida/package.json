@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "type": "module",
+  "browser": {
+    "./dist/packages/aonida/src/models/telephone.js": "./dist/packages/aonida/src/models/telephone-browser.js"
+  },
   "files": [
     "LICENSE",
     "dist"

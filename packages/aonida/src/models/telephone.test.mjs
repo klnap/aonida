@@ -33,3 +33,13 @@ test('rejects unsupported or contradictory telephone declarations', () => {
     expect(() => compile(options)).toThrow(/telephone/)
   expect(compile({ countries: ['PL'], dashboard: { preferredCountries: ['PL'], format: 'international', showFlags: true } }).models[0].fields[0].telephone.countries).toEqual(['PL'])
 })
+
+test('browser clipboard and server normalize and reject the same phone values', async () => {
+  const { canonicalTelephone: browser } = await import('./telephone-browser.js')
+  for (const [value, options] of [
+    ['512 345 678', { defaultCountry: 'PL', types: ['mobile'] }],
+    ['+48 22 1234567 ext. 003', { extension: true }],
+    ['+14165550123', { countries: ['US'] }],
+    ['+48', {}], ['', {}],
+  ]) expect(browser(value, options)).toBe(canonicalTelephone(value, options))
+})
