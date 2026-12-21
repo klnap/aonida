@@ -106,6 +106,7 @@ function galleryAttachment(field: DashboardField): DashboardField | undefined {
 const IconFieldControl = lazy(() => import('../fields/icon-field-control.js').then(module => ({ default: module.IconFieldControl })))
 const CodeFieldControl = lazy(() => import('../fields/code-field-control.js').then(module => ({ default: module.CodeFieldControl })))
 const JsonFieldEditor = lazy(() => import('../fields/json-field-editor.js').then(module => ({ default: module.JsonFieldEditor })))
+const MeasurementFieldControl = lazy(() => import('../fields/measurement-field-control.js').then(module => ({ default: module.MeasurementFieldControl })))
 const TelephoneFieldControl = lazy(() => import('../fields/telephone-field-control.js').then(module => ({ default: module.TelephoneFieldControl })))
 
 type EditorTab = { id: string; label: string; description?: string; fields: readonly DashboardField[] }
@@ -2923,7 +2924,15 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     } /> : field.type === 'assetUsage' && field.relationTo ? <Controller control={control} name={name} render={({ field: input }) =>
       <AssetUsageControl client={client} model={field.relationTo!} usage={asUsage(input.value)} disabled={disabled}
         inputId={controlId} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} onChange={input.onChange} />
-    } /> : field.type === 'telephone' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}><Controller control={control} name={name} render={({ field: input }) => <TelephoneFieldControl field={field} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} /></Suspense> : field.type === 'richText' ? <Suspense fallback={<Text className="p-3 text-ui-fg-subtle" size="small" role="status">{t('editor.fields.loadingRichText')}</Text>}>
+    } /> : field.type === 'measurement' && field.measurement ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+      <Controller control={control} name={name} render={({ field: input }) =>
+        <MeasurementFieldControl config={field.measurement!} value={input.value} disabled={disabled}
+          inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
+    </Suspense> : field.type === 'telephone' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+      <Controller control={control} name={name} render={({ field: input }) =>
+        <TelephoneFieldControl field={field} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''}
+          inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
+    </Suspense> : field.type === 'richText' ? <Suspense fallback={<Text className="p-3 text-ui-fg-subtle" size="small" role="status">{t('editor.fields.loadingRichText')}</Text>}>
       <RichTextFieldEditor field={field} disabled={disabled} name={name} client={client} locale={locale} focused={focused}
         direction={textDirection}
         focusLabel={focusLabel} describedBy={a11y['aria-describedby']} invalid={Boolean(error)}

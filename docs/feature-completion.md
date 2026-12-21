@@ -2,7 +2,7 @@
 
 ## Stage 15.6.7.C · Field system (partial, local)
 
-[62-helper inventory](aonida/field-inventory.md) · [Examples and migration](aonida/models-modules-providers.md)
+[Field inventory](aonida/field-inventory.md) · [Examples and migration](aonida/models-modules-providers.md)
 
 - Implemented `validate` migration, synchronous model factories, isolated validation input, effective patch and restored draft checks, scalar and compound array keys, and submitted text normalization.
 - Focused verification included the framework build and 34 tests across model validation, declarations, array keys, patch normalization and localized group validation on disposable PostgreSQL 18.7. No release or production qualification.
@@ -17,7 +17,9 @@
 - Rich text policies and structured links passed targeted validation tests. Association metadata uses stable nested rows and existing pair projection. PostgreSQL verified duplicate rejection, order, stale writes and empty repeat migration. Independent reverse metadata queries remain unsupported.
 - GeoJSON and 21 business presets use existing scalar and JSON fields. Two geographic tests and 21 preset compilation and validation tests passed. Identifier presets need separate access and redaction policy. No new external services.
 - Telephone editor uses the shared parser in a lazy component. Isolated Chromium interactions passed with light and dark viewport settings, preferred-country search, keyboard choice, national and international input, extensions, invalid edits, read-only and reset. No HTTP requests during interactions. Full document editor qualification remains open.
-- Remaining work includes async execution outside transaction locks, scoped services, advisory issues, sensitive fields, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
+- Added bounded quality advisories and scoped module access for field validation and server-side dynamic selects. PostgreSQL verified dependent PATCH checks. Interactive loading of dynamic choices remains open.
+- Measurement editor verified in isolated Chromium with light and dark viewport settings, keyboard search, conversion previews without source mutation, editing, read-only state and zero network requests.
+- Remaining work includes async execution outside transaction locks, sensitive fields, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
 - Encryption and protected search remain outside this stage.
 
 ## Stage 15.6.7.B · SQLite cache provider

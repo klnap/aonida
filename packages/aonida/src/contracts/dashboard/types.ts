@@ -164,6 +164,7 @@ export interface DashboardField {
   readonly prefix?: LocalizedDashboardText
   readonly suffix?: LocalizedDashboardText
   readonly pattern?: string
+  readonly measurement?: import('../../models/measurement.js').MeasurementConfig & { readonly precision: number }
   readonly telephone?: import('../../models/telephone.js').TelephoneOptions
   readonly admin?: import('../../models/telephone.js').TelephonePresentation & Omit<import("../../models/types.js").FieldAdminConfig, 'conditionDescription' | 'section'> & {
     readonly conditionDescription?: string
