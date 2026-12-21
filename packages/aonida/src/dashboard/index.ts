@@ -1,6 +1,6 @@
 export { Dashboard } from './app/dashboard.js'
 export type { DashboardRouterInstance } from './app/dashboard.js'
-export { useDashboardClient, useBootstrap } from './api/dashboard-queries.js'
+export { useDashboardClient, useBootstrap, useInvalidateDocument } from './api/dashboard-queries.js'
 export { dashboardRoutes, dashboardBasePath, dashboardReservedSegments, dashboardModelPath, dashboardCreatePath, dashboardDocumentPath, dashboardPagePath, dashboardExtensionPath } from './navigation/dashboard-routes.js'
 export type { DashboardDestinationRef, DashboardNavigation, DashboardNavigationConfig, DashboardNavigationItem, DashboardNavigationSection, DashboardPage, DashboardSettingsPlacement } from './navigation/dashboard-navigation.js'
 export { DashboardClient } from './api/client.js'

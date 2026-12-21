@@ -79,7 +79,7 @@ async function withThumbnailProcessingSlot<T>(operation: () => Promise<T>): Prom
   }
 }
 
-export function createAdminAPI(runtime: AppServices, options: { readonly origin?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly runRequest: RunAppRequest; readonly comments?: (request: Request, actor: HumanActor) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
+export function createAdminAPI(runtime: AppServices, options: { readonly origin?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly runRequest: RunAppRequest; readonly execute?: (name: string, input: unknown, options: { idempotencyKey?: string }) => Promise<unknown>; readonly comments?: (request: Request, actor: HumanActor) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
   const app = new Hono()
   let activeTransfers = 0
   const maxConcurrentTransfers = 2
@@ -339,6 +339,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         : { status: 'forbidden' as const }
       : await authentication.actor(context.req.raw)
     const requestUrl = new URL(context.req.raw.url)
+    // This exact POST is authorized by the registered Operation inside the authenticated request scope.
+    const business = context.req.method === 'POST' && /^\/api\/admin\/management\/v1\/operations\/[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(requestUrl.pathname)
     const avatarRequest = requestUrl.pathname === '/api/admin/account/avatar' || /^\/api\/admin\/account\/avatar\/[^/]+$/.test(requestUrl.pathname)
     const ownNotifications = context.req.method === 'GET' && (/^\/api\/admin\/notifications(?:\/[a-z0-9-]+)?$/.test(requestUrl.pathname) || requestUrl.pathname === '/api/admin/notification-preferences') ||
       context.req.method === 'POST' && requestUrl.pathname === '/api/admin/notifications/read-state' ||
@@ -406,7 +408,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
-          const decision = personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || fieldOptionsRequest || paletteRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
+          const decision = business || personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || fieldOptionsRequest || paletteRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', actor: roleActor, setCookies: sessionActor.setCookies }
       }
@@ -416,7 +418,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     if (resolved.status === 'rate-limited') return errorResponse(context, 429, 'RATE_LIMITED', 'The credential exceeded its rate limit.')
     if (resolved.status === 'forbidden') return errorResponse(context, 403, 'FORBIDDEN', 'This account is not authorized to manage the application.')
     if (resolved.status === 'unavailable') return errorResponse(context, 503, 'AUTHENTICATION_UNAVAILABLE', 'Authentication is unavailable. Check that the authentication migrations have been applied.')
-    if (resolved.actor.type !== 'user') {
+    if (business && resolved.actor.type !== 'user' && (resolved.actor.type !== 'machine' || resolved.actor.kind !== 'secret'))
+      return errorResponse(context, 403, 'FORBIDDEN', 'This credential cannot execute business operations.')
+    if (!business && resolved.actor.type !== 'user') {
       const decision = await managementPolicy.authorizeRestricted(context.req.raw, context.req.method, resolved.actor)
       if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
     }
@@ -560,8 +564,42 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     await next()
   })
 
+  app.post('/api/admin/management/v1/operations/:name', async context => {
+    const name = context.req.param('name')
+    if (!options.execute || !runtime.modules.getOperation(name)?.management ||
+        new URL(context.req.url).pathname !== '/api/admin/management/v1/operations/' + name)
+      return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Operation unavailable.')
+    const body = await readBoundedJson(context.req.raw, 1048576)
+    if (!isRecord(body) || body.contractVersion !== 1 || !Object.hasOwn(body, 'input') ||
+        Object.keys(body).some(key => key !== 'input' && key !== 'contractVersion') || new URL(context.req.url).search)
+      return errorResponse(context, 400, 'VALIDATION_FAILED', 'Expected contractVersion 1 and input.')
+    const key = context.req.header('Idempotency-Key')
+    try {
+      context.req.raw.signal.throwIfAborted()
+      const result = await options.execute(name, body.input, key === undefined ? {} : { idempotencyKey: key })
+      return context.body(JSON.stringify({ contractVersion: 1, result }), 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+    } catch (error) {
+      // Never send operation messages, parser diagnostics or provider details across this boundary.
+      if (isOperationError(error)) {
+        const { code } = error
+        if (code === 'RATE_LIMITED') {
+          if ('retryAfter' in error && typeof error.retryAfter === 'number') context.header('Retry-After', String(error.retryAfter))
+          return errorResponse(context, 429, code, 'Rate limit exceeded.')
+        }
+        if (code === 'OPERATION_NOT_FOUND') return errorResponse(context, 404, code, 'Operation or resource unavailable.')
+        if (code === 'LIMIT_UNAVAILABLE' || code === 'DATABASE_CONNECTION_ERROR' || code === 'DATABASE_ADAPTER_ERROR') return errorResponse(context, 503, code, 'Service unavailable.')
+        if (code === 'RECORD_ACCESS_DENIED' || code === 'LIFECYCLE_ACTION_DISABLED') return errorResponse(context, 403, code, 'Operation denied.')
+        if (code === 'VALIDATION_FAILED' || code === 'INVALID_OPERATION') return errorResponse(context, 400, code, 'Invalid operation request.')
+        if (code === 'OPERATION_IN_PROGRESS') context.header('Retry-After', '1')
+        if (['BUSINESS_CONFLICT','CONCURRENCY_CONFLICT','REFERENCE_BUSY','UNIQUE_CONFLICT','IDEMPOTENCY_CONFLICT','OPERATION_IN_PROGRESS'].includes(code))
+          return errorResponse(context, 409, code, 'Check current state before retrying.')
+      }
+      return errorResponse(context, 500, 'OPERATION_FAILED', 'Unable to confirm operation outcome.')
+    }
+  })
+
   app.get('/api/admin/management/v1/openapi.json', context => {
-    const render = () => JSON.stringify(managementOpenApi())
+    const render = () => JSON.stringify(managementOpenApi(runtime.modules.management))
     return context.body(runtime.staticJSON?.('management-openapi', render) ?? render(), 200, {
       'Content-Type': 'application/json',
     })

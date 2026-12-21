@@ -206,7 +206,7 @@ const errorStatuses: Readonly<Record<string, string>> = {
 }
 
 /** OpenAPI 3.1 description of the local Playground Management HTTP API, built from the shared contracts. */
-export function managementOpenApi(): Record<string, unknown> {
+export function managementOpenApi(business?: import('../models/registry.js').ModuleRegistry['management']): Record<string, unknown> {
   const inputs = Object.fromEntries(Object.entries(managementInputSchemas).map(([name, schema]) => [`${name[0]!.toUpperCase()}${name.slice(1)}Input`, schema]))
   const paths: Record<string, Record<string, unknown>> = {}
   for (const operation of managementOperations) {
@@ -259,6 +259,25 @@ export function managementOpenApi(): Record<string, unknown> {
         'x-mutates': mutates,
       },
     }
+  }
+  for (const [name, { input, output, operation }] of business ?? []) {
+    const access = operation.access
+    paths['/api/admin/management/v1/operations/' + name] = { post: {
+      operationId: name, summary: name, 'x-mutates': true, 'x-permission': access.permission,
+      'x-additional-permissions': access.additionalPermissions ?? [],
+      security: access.humanOnly || access.permission === 'human' ? [{ sessionCookie: [] }] : [{ sessionCookie: [] }, { apiKey: [] }],
+      ...(operation.rateLimit && { 'x-rate-limit': { limit: operation.rateLimit.limit, windowSeconds: operation.rateLimit.window } }),
+      parameters: operation.idempotent ? [{ name: 'Idempotency-Key', in: 'header', required: true,
+        schema: { type: 'string', pattern: '^[A-Za-z0-9._:-]{16,128}$' } }] : [],
+      requestBody: { required: true, content: { 'application/json': { schema: envelope({ input }) } } },
+      responses: {
+        200: { description: 'Committed result.', headers: { 'X-Request-Id': { schema: str } }, content: { 'application/json': { schema: envelope({ result: output }) } } },
+        ...Object.fromEntries(Object.keys(errorStatuses).map(code => [code, ['409', '429'].includes(code)
+          ? { description: errorStatuses[code], headers: { 'Retry-After': { description: 'Minimum wait in seconds when supplied.', schema: int } },
+            content: { 'application/json': { schema: ref('Error') } } }
+          : { $ref: `#/components/responses/Error${code}` }])),
+      },
+    } }
   }
   // HEAD mirrors the file download headers without a body.
   const file = paths['/api/admin/management/v1/media/{model}/{id}/file']!

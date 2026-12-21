@@ -7,6 +7,11 @@ import { en } from './translations/en.js'
 
 type Key = `errors.${Exclude<keyof typeof en.errors, 'reasons'>}`
 const messages = {
+  RATE_LIMITED: 'errors.unavailable',
+  LIMIT_UNAVAILABLE: 'errors.unavailable',
+  IDEMPOTENCY_CONFLICT: 'errors.versionConflict',
+  BUSINESS_CONFLICT: 'errors.versionConflict',
+  OPERATION_IN_PROGRESS: 'errors.unknownOutcome',
   CANCELLED: 'errors.cancelled',
   OUTCOME_UNKNOWN: 'errors.unknownOutcome',
   AFTER_COMMIT_FAILED: 'errors.committed',

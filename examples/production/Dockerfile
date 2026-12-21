@@ -12,7 +12,7 @@ COPY models models
 COPY events events
 COPY operations operations
 COPY migrations migrations
-RUN DATABASE_URL=postgres://127.0.0.1:1/build bun run build
+RUN AONIDA_BUILD_KEY=$(node -p "require('crypto').randomBytes(32).toString('base64')") DATABASE_URL=postgres://127.0.0.1:1/build bun run build
 RUN chown node:node /app && chown -R node:node migrations .aonida
 USER node
 

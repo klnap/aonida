@@ -21,8 +21,10 @@ test('article and product imports replay in a new App and refuse incompatible hi
       const resumed = { host: fresh, actor: await login(fresh, email, password), sql }
       expect(await replay(resumed, 'article', articles, ' News ')).toEqual(article)
       expect(await replay(resumed, 'products', products, input)).toEqual(published)
-      expect((await fresh.app.api.find({ pagination: { total: true }, model: 'article' }, { actor: resumed.actor })).pagination.total.items).toBe(1)
-      expect((await fresh.app.api.find({ pagination: { total: true }, model: 'product' }, { actor: resumed.actor })).pagination.total.items).toBe(2)
+      expect(await fresh.app.api.find({ pagination: { total: true }, model: 'article' }, { actor: resumed.actor }))
+        .toMatchObject({ pagination: { total: { items: 1 } } })
+      expect(await fresh.app.api.find({ pagination: { total: true }, model: 'product' }, { actor: resumed.actor }))
+        .toMatchObject({ pagination: { total: { items: 2 } } })
     } finally { await fresh.close() }
     await expect(replay(context, 'article', articles, 'different')).rejects.toThrow('conflicting start')
     await expect(replay(context, 'article', { ...articles, version: 2 }, ' News ')).rejects.toThrow('version')

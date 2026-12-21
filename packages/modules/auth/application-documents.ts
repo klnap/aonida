@@ -54,6 +54,7 @@ export function authorizeApplicationDocument(
   input: Readonly<Record<string, unknown>>,
   actor: TrustedActor,
   models: readonly CompiledModel[],
+  operation?: string,
 ): ((result: unknown) => unknown) | undefined {
   if (actor.type === 'user' && actor.superAdmin) return
   if (actor.type === 'machine' && actor.kind === 'publishable') {
@@ -67,8 +68,15 @@ export function authorizeApplicationDocument(
   const spansLocales = Boolean(input.allLocales) || input.translation !== undefined || method === 'create' ||
     method === 'getSingletonIdentity' || method === 'publish' || method === 'discardDraft' ||
     method === 'findRevisions' || method === 'restoreRevision' || method === 'update' && model?.singleton
+  // The model owner may substitute a named operation for ordinary human
+  // write grants. Every submitted field must qualify and remain readable.
+  const keys = input.data && typeof input.data === 'object' ? Object.keys(input.data) : []
+  const controlled = actor.type === 'user' && operation && keys.length > 0 &&
+    (method === 'update' || method === 'create' && model?.fields.every(field => field.writeOperations?.includes(operation))) &&
+    keys.every(key => model?.fields.find(field => field.name === key)?.writeOperations?.includes(operation))
   const decision = authorizeAccess(actor, rule && {
     ...rule,
+    ...(controlled ? { permission: 'documents:read' as const } : {}),
     ...(spansLocales ? { allLocales: true } : {}),
     ...(method === 'getLifecycleMetadata' || method === 'findRevisions' || method === 'findRevision' ? { draft: true } : {}),
   }, {
@@ -111,11 +119,11 @@ export function authorizeApplicationDocument(
       if (['getTranslations', 'getTranslationCounts', 'getLocalization', 'createLocale', 'deleteLocale', 'publishAll'].includes(method) && model.localization === 'none')
         deny('This operation requires localization.')
     }
-    if (method === 'create' && (!actor.permissions.includes(resource + ':create') || input.includeShared !== undefined))
+    if (method === 'create' && (!controlled && !actor.permissions.includes(resource + ':create') || input.includeShared !== undefined))
       deny('Creating a document requires model creation access.')
     const shared = method === 'update' && input.scope === 'shared'
     if (method === 'update') {
-      if (!actor.permissions.includes(resource + ':update') || input.includeShared !== undefined ||
+      if (!controlled && !actor.permissions.includes(resource + ':update') || input.includeShared !== undefined ||
           input.expectedUpdatedAt !== undefined || input.impactToken !== undefined)
         deny('A document update requires model update access and supported mutation options.')
       if (model.localization === 'none' ? input.scope !== undefined : !shared && input.scope !== 'localized')
@@ -148,7 +156,9 @@ export function authorizeApplicationDocument(
   if (action === 'createDocument' || action === 'createDocumentLocale' || action === 'updateDocument') {
     if (!input.data || typeof input.data !== 'object' || Array.isArray(input.data)) deny('A content write requires a data object.')
     const localized = method === 'createLocale' || input.scope === 'localized' ? true : input.scope === 'shared' ? false : undefined
-    const denied = forbiddenDocumentWriteField(model, input.data as Readonly<Record<string, unknown>>, grants, localized)
+    if (controlled && !roleHasEveryFieldGrant(model.id, model.fields.filter(field => keys.includes(field.name)), grants, 'read'))
+      deny('Controlled writes require read access to each changed field.')
+    const denied = controlled ? undefined : forbiddenDocumentWriteField(model, input.data as Readonly<Record<string, unknown>>, grants, localized)
     if (denied !== undefined) deny(`The credential cannot write the ${denied} field or one of its nested fields.`)
   }
   const publishes = method === 'publish' || method === 'publishAll'

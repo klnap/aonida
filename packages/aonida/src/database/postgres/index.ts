@@ -1,3 +1,4 @@
+import { postgresReceipts } from './receipts.js'
 import { bindPool } from './owned-pool.js'
 import { readSnapshot } from './snapshot.js'
 import { versionReader } from './content-cache.js'
@@ -243,6 +244,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
               ...makeOperations(executor, models, operation => operation(executor), events => outbox
                 ? outbox.append(query => executor.execute(query), events)
                 : Promise.resolve()),
+              receipts: postgresReceipts(executor),
               workflows: postgresWorkflows(query => executor.execute(query), inactiveDelivery),
               accessControl: postgresAccessControl(tx),
               tags: postgresTags(executor, models),

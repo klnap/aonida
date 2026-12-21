@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test'
+import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost, Operation, Event } from '../src/application/instance.js'
@@ -31,6 +32,8 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
     const delivered: string[] = []
     const event = Event({ name: 'inventory.reserved', durable: true, schema: z.string() })
     const access = { permission: 'documents:read' } as const
+    const job = Job({ name: 'inventory.process', input: z.string(), async run() {} })
+    const pending = () => sql`select id from public.cms_job_execution where job_name='inventory.process'`
     const reserve = Operation({
       name: 'inventory.reserve',
       access,
@@ -40,13 +43,15 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
         expect(() => app.modules.has('loans')).toThrow(/must declare/)
         const doc = await app.api.create({ model, data: { title: input } })
         await ctx.app.events.emit(event, doc.id)
+        await app.jobs.enqueue(job.name, doc.id)
+        expect(await pending()).toHaveLength(0)
         return doc.id
       },
     })
     const inventory = Module({
       name: 'inventory',
       events: [event],
-      operations: [reserve],
+      operations: [reserve], jobs: [job],
       api: ({ app }) => ({ reserve: (title: string) => app.api.execute(reserve, title) }),
     })
     const issue = Operation({
@@ -143,7 +148,9 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
         host.app.api.execute(issue, false, { actor, locale: 'en' }),
       ).rejects.toMatchObject({ cause: expect.objectContaining({ message: 'rollback probe' }) })
       expect((await host.app.api.find({ pagination: { total: true }, model, locale: 'en' }, { actor })).pagination.total.items).toBe(0)
+      expect(await pending()).toHaveLength(0)
       const id = await host.app.api.execute(issue, true, { actor, locale: 'en' })
+      expect(await pending()).toHaveLength(1)
       await host.app.close()
       host = await open(false)
       expect(host.app.modules.has('notifications')).toBe(false)

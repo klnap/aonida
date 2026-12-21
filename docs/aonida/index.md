@@ -11,6 +11,7 @@ For a new field or relationship begin with the model guide, then check authoriza
 - [Install and configure an application](installation.md)
 - [Models, modules, and providers](models-modules-providers.md)
 - [Application execution and Context](application.md)
+- [Business operations and Management](business-operations.md)
 - [Native Workflows](workflows.md)
 - [Authentication, authorization and publication](authorization-publication.md)
 - [Encryption and data protection](encryption.md)

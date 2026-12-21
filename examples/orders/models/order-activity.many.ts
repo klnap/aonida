@@ -6,8 +6,8 @@ export const orderActivity = Model.collection({
   label: 'Order activity',
   localization: 'none',
   fields: {
-    order: reference('order', { required: true }),
-    message: text({ required: true }),
+    order: reference('order', { required: true, access: { write: { operations: ['orders.shipOrder'] } } }),
+    message: text({ required: true, access: { write: { operations: ['orders.shipOrder'] } } }),
   },
   access: {
     create: ({ user }) => Boolean(user?.superAdmin || user?.permissions.includes('orders:ship')),

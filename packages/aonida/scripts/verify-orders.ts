@@ -22,12 +22,10 @@ const run = async (args: string[], env: Record<string, string>, cwd = root) => {
   assert.equal(await child.exited, 0, args.join(' '))
 }
 await withDatabase(async (url, sql) => {
-  const env = { AONIDA_SETUP_TOKEN: randomBytes(32).toString('base64url'), DATABASE_URL: url, BETTER_AUTH_SECRET: secret, AUTH_BASE_URL: baseURL, PORT: String(port) }
-  process.env.DATABASE_URL = url
+  const env = { AONIDA_ENCRYPTION_KEY: randomBytes(32).toString('base64'), AONIDA_SETUP_TOKEN: randomBytes(32).toString('base64url'), DATABASE_URL: url, BETTER_AUTH_SECRET: secret, AUTH_BASE_URL: baseURL, PORT: String(port) }
+  Object.assign(process.env, env)
   const { default: config } = await import(join(root, 'app.config.ts'))
   const { createApp } = await import(entry)
-  const { migrationOwnerSchema } = await import(Bun.resolveSync('aonida/database/postgres', root))
-  const namespace = migrationOwnerSchema('module:orders')
   const { shipOrder } = await import(join(root, 'operations/ship-order.operation.ts'))
   const folder = await mkdtemp(join(root, '.proof-'))
   try {
@@ -46,12 +44,13 @@ await withDatabase(async (url, sql) => {
     assert.equal(await status.exited, 0)
     assert.equal(history.state, 'up-to-date')
     assert.equal(history.pending, 0)
-    const native = ['auth', 'localization', 'content', 'comments', 'notifications', 'publication', 'jobs', 'transfer', 'outbox', 'media', 'ordering', 'workflows']
+    const native = ['operations', 'auth', 'localization', 'content', 'comments', 'notifications', 'publication', 'jobs', 'transfer', 'outbox', 'media', 'ordering', 'workflows']
     assert.deepEqual(history.owners.map((item: { owner: string }) => item.owner).sort(),
       [...native.map(id => 'native:' + id), 'module:orders'].sort())
     for (const item of history.owners) {
       assert.equal(item.state, 'up-to-date')
-      assert.equal(item.applied, 1)
+      assert.equal(item.applied, item.owner === 'native:auth' ? 2 : item.owner === 'native:content' ? 4 : 1)
+      if (item.owner.startsWith('native:')) assert.equal(item.schema, 'public')
       assert.equal(item.pending, 0)
     }
     console.log(JSON.stringify(history))
@@ -94,9 +93,7 @@ await withDatabase(async (url, sql) => {
       const management = '/api/admin/management/v1/access/'
       const admin = { cookie: owner.cookie }
       const read = ['documents:read', 'model.order:read', 'field.order.number:read', 'field.order.state:read']
-      const write = [...read, 'documents:write', 'model.order:update', 'field.order.state:write', 'orders:ship',
-        'model.orderactivity:read', 'field.orderactivity.order:read', 'field.orderactivity.message:read',
-        'model.orderactivity:create', 'field.orderactivity.order:write']
+      const write = [...read, 'orders:ship', 'model.orderactivity:read', 'field.orderactivity.order:read']
       async function invite(name: string, permissions: string[]) {
         const email = name + '@example.test'
         const { role } = await (await request(management + 'roles', { name, permissions }, admin)).json()
@@ -108,7 +105,7 @@ await withDatabase(async (url, sql) => {
       }
       const reader = await invite('reader', read)
       const partial = await invite('partial', write)
-      const writer = await invite('writer', [...write, 'field.orderactivity.message:write'])
+      const writer = await invite('writer', [...write, 'field.orderactivity.message:read'])
       const app = await createApp({ ...config, authentication: { baseURL, secret } }, { root: folder, production: false })
       try {
         assert.equal(await app.ready(), true)
@@ -118,39 +115,98 @@ await withDatabase(async (url, sql) => {
           return { actor: identity.actor }
         }
         const ownerAccess = await login(owner)
-        const seed = async (number: string) => app.api.create({ model: 'order', data: { number, state: 'pending' } }, ownerAccess)
+        const seed = async (number: string) => app.api.create({ model: 'order', data: { number } }, ownerAccess)
         const { id } = await seed('ORD-1')
         const other = await seed('ORD-2')
-        for (const [order, message] of [[id, 'Order received'], [other.id, 'Unrelated activity']]) {
-          await app.api.create({ model: 'orderActivity', data: { order, message } }, ownerAccess)
+        const third = await seed('ORD-3')
+        const input = { id, expectedVersion: 1 }
+        const { Operation } = await import(entry)
+        const direct = Operation({
+          name: 'other.edit', access: { permission: 'documents:read' }, input: shipOrder.input,
+          run: ({ ctx }: Parameters<typeof shipOrder.run>[0]) => ctx.documents.update({
+            model: 'order', id, expectedVersion: 1, data: { state: 'shipped' },
+          }),
+        })
+        await assert.rejects(app.api.execute(direct, input, ownerAccess), { code: 'RECORD_ACCESS_DENIED' })
+        await assert.rejects(app.api.create({ model: 'order', data: { number: 'BAD', state: 'shipped' } }, ownerAccess),
+          { code: 'RECORD_ACCESS_DENIED' })
+        const post = async (cookie: string, key: string, data = input) => fetch(baseURL + '/api/admin/management/v1/operations/orders.shipOrder',
+          { method: 'POST', headers: { cookie, origin: baseURL, 'content-type': 'application/json', 'Idempotency-Key': key },
+            body: JSON.stringify({ contractVersion: 1, input: data }) })
+        for (const cookie of [owner.cookie, writer.cookie]) {
+          const denied = await fetch(baseURL + '/api/admin/management/v1/models/order/documents/' + id, {
+            method: 'PATCH', headers: { cookie, origin: baseURL, 'content-type': 'application/json' },
+            body: JSON.stringify({ expectedVersion: 1, data: { state: 'shipped' } }),
+          })
+          assert.equal(denied.status, 403)
         }
         const current = async () => (await app.api.find({ model: 'order', where: { id: { eq: id } } }, ownerAccess)).results[0]
-        const events = () => sql`SELECT id, d.status FROM public.content_outbox_delivery d JOIN public.content_outbox_event e ON e.id=d.event_id WHERE target='@orders.logShipment'`
+        const events = () => sql`SELECT e.id, d.status FROM public.content_outbox_delivery d JOIN public.content_outbox_event e ON e.id=d.event_id WHERE target='@orders.logShipment'`
         for (const name of ['reader', 'partial']) {
           const access = await login(name === 'reader' ? reader : partial)
-          await assert.rejects(app.api.execute(shipOrder, { id }, access), { code: 'RECORD_ACCESS_DENIED', ...(name === 'partial' ? { message: /message field/ } : {}) })
+          await assert.rejects(app.api.execute(shipOrder, input, { ...access, idempotencyKey: crypto.randomUUID() }), { code: 'RECORD_ACCESS_DENIED' })
           assert.equal((await current()).state, 'pending')
           assert.equal((await current()).version, 1)
-          assert.equal((await app.api.find({ model: 'orderActivity', pagination: { total: true } }, ownerAccess)).results.length, 2)
+          assert.equal((await app.api.find({ model: 'orderActivity', pagination: { total: true } }, ownerAccess)).results.length, 0)
           assert.equal((await events()).length, 0)
         }
         const access = await login(writer)
-        const result = await app.api.execute(shipOrder, { id }, access)
+        const intent = { ...access, idempotencyKey: crypto.randomUUID() }
+        await assert.rejects(app.api.execute(direct, input, access), { code: 'RECORD_ACCESS_DENIED' })
+        const response = await post(writer.cookie, intent.idempotencyKey)
+        assert.equal(response.status, 200, (await response.clone().json()).error?.code)
+        const result = await app.api.execute(shipOrder, input, intent)
+        assert.deepEqual((await response.json()).result, result)
+        assert.equal((await post(writer.cookie, intent.idempotencyKey)).status, 200)
+        // Recreate the application from the installed package and the same credential.
+        const reopened = await createApp({ ...config, authentication: { baseURL, secret } }, { root: folder, production: false })
+        try {
+          const identity = await reopened.auth.authenticate(new Request(baseURL, { headers: { cookie: writer.cookie } }))
+          assert.equal(identity.status, 'ok')
+          assert.deepEqual(await reopened.api.execute(shipOrder.name, input, { actor: identity.actor, idempotencyKey: intent.idempotencyKey }), result)
+        } finally { await reopened.close() }
+        const disabled = await createApp({ ...config, modules: [{ ...config.modules[0], enabled: false }],
+          authentication: { baseURL, secret } }, { root: folder, production: false })
+        try {
+          const identity = await disabled.auth.authenticate(new Request(baseURL, { headers: { cookie: owner.cookie } }))
+          assert.equal(identity.status, 'ok')
+          await assert.rejects(disabled.api.execute(shipOrder, input, { actor: identity.actor, idempotencyKey: intent.idempotencyKey }),
+            { code: 'OPERATION_NOT_FOUND' })
+        } finally { await disabled.close() }
+        console.log('Verified receipt replay across App lifetimes and disabled module denial.')
+        assert.equal((await post(reader.cookie, intent.idempotencyKey)).status, 403)
+        const differentActor = await post(owner.cookie, intent.idempotencyKey)
+        assert.equal(differentActor.status, 409)
+        assert.equal((await differentActor.json()).error.code, 'BUSINESS_CONFLICT')
+        assert.equal((await post(writer.cookie, crypto.randomUUID())).status, 409)
+        const history = await sql`SELECT actor_id, version_after, correlation_id FROM public.operation_logs WHERE action='business.orders.orders.ship_order.shipped'`
+        assert.equal(history.length, 1)
+        assert.equal(history[0]?.actor_id, 'user:' + writer.id)
+        assert.equal(history[0]?.version_after, 2)
+        assert.equal(history[0]?.correlation_id, response.headers.get('x-request-id'))
+        assert.equal((await sql`SELECT id FROM public.cms_job_execution WHERE job_name='orders.prepareDispatch'`).length, 1)
         assert.equal(result.orderId, id)
-        assert.deepEqual(await sql.unsafe(`SELECT target_id FROM "${namespace}".order_activity_order WHERE source_id=$1`, [result.activityId]), [{ target_id: id }])
+        assert.deepEqual(await sql.unsafe(`SELECT target_id FROM public.order_activity_order WHERE source_id=$1`, [result.activityId]), [{ target_id: id }])
         assert.equal((await current()).state, 'shipped')
         assert.equal((await events()).length, 1)
         // The installed server drains the Outbox. Observe its terminal outcome without a competing worker.
         for (let poll = 0; poll < 50 && (await events())[0]?.status === 'pending'; poll++) await Bun.sleep(100)
         assert.equal((await events())[0]?.status, 'accepted')
-        await assert.rejects(app.api.execute(shipOrder, { id }, access), { code: 'INVALID_OPERATION' })
-        assert.equal((await app.api.find({ model: 'orderActivity', pagination: { total: true } }, access)).results.length, 3)
+        const compete = () => post(writer.cookie, crypto.randomUUID(), { id: third.id, expectedVersion: 1 })
+        assert.deepEqual((await Promise.all([compete(), compete()])).map(r => r.status).sort(), [200, 409])
+        assert.equal((await app.api.find({ model: 'orderActivity', pagination: { total: true } }, access)).results.length, 2)
         console.log('Verified ordinary shipment, denied access, transaction rollback, duplicate rejection and durable delivery.')
         if (process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE) {
-          await run(['node', join(import.meta.dir, 'dashboard/orders.mjs')], { ...env, ORDER_ID: id, ORDER_READER: reader.id, ORDER_TEST_PASSWORD: password })
+          const edit = await seed('ORD-4')
+          const conflict = await seed('ORD-5')
+          await run(['node', join(import.meta.dir, 'dashboard/orders.mjs')], {
+            ...env, ORDER_ID: other.id, ORDER_EDIT: edit.id, ORDER_CONFLICT: conflict.id, ORDER_READER: reader.id,
+            ORDER_SESSIONS: JSON.stringify({ owner: owner.cookie, writer: writer.cookie, reader: reader.cookie }),
+          })
         }
         await request(management + 'users/' + writer.id + '/roles', { roleIds: [] }, admin, 'PUT')
-        await assert.rejects(app.api.execute(shipOrder, { id: other.id }, access), { code: 'RECORD_ACCESS_DENIED' })
+        await assert.rejects(app.api.execute(shipOrder, input, intent), { code: 'RECORD_ACCESS_DENIED' })
+        assert.equal((await post(writer.cookie, intent.idempotencyKey)).status, 403)
       } finally { await app.close() }
       assert.equal(await app.ready(), false)
       assert.ok((await fetch(baseURL + '/health/ready')).ok)

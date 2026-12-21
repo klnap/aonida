@@ -231,7 +231,7 @@ function parseChange(model: DashboardModel, locales: readonly string[], input: u
     return { kind: source.kind, ...target }
   }
   const field = model.fields.find(item => item.name === source.field)
-  if (!field || field.trackChanges === false || field.unique || field.hasMany || Boolean(locale) !== field.localized || field.name === model.manualOrderField) return invalid('Choose a compatible field and editing scope.', 'bulkFieldUnavailable')
+  if (!field || field.readOnly || field.trackChanges === false || field.unique || field.hasMany || Boolean(locale) !== field.localized || field.name === model.manualOrderField) return invalid('Choose a compatible field and editing scope.', 'bulkFieldUnavailable')
   if (source.kind === 'replace') {
     if (!replaceableText(field) ||
         typeof source.find !== 'string' || !source.find.length || source.find.length > 200 ||

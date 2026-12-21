@@ -48,14 +48,15 @@ test('adopts populated native tables in place and rolls back a failed transition
         .toEqual([{ history: null, media: 'media_objects' }])
       await sql`DROP TABLE unexpected`
       const result = await migrate({ url, folder })
-      expect(result.native).toHaveLength(13)
+      expect(result.native).toHaveLength(14)
       expect(await sql`SELECT name FROM public.mikro_orm_migrations_native_workflows`).toEqual([{ name: 'Native0001_workflows' }])
+      expect(await sql`SELECT name FROM public.mikro_orm_migrations_native_operations`).toEqual([{ name: 'Native0001_operations' }])
       // Applications may already own a user-defined collection named tags.
       await sql`CREATE TABLE public.tags (id text PRIMARY KEY)`
       // The forward transition must preserve the public application collection named tags.
       const legacy = await sql`SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace
         AND relname LIKE 'mikro_orm_migrations_native_%' AND relkind='r'`
-      expect(legacy).toHaveLength(13)
+      expect(legacy).toHaveLength(14)
       await sql`ALTER TABLE public.mikro_orm_migrations_native_content RENAME TO displaced_content`
       await expect(migrate({ url, folder })).rejects.toThrow('native:content')
       await sql`ALTER TABLE public.displaced_content RENAME TO mikro_orm_migrations_native_content`
@@ -80,7 +81,7 @@ test('adopts populated native tables in place and rolls back a failed transition
         JOIN pg_class t ON t.oid=k.confrelid WHERE k.contype='f' AND s.relnamespace<>t.relnamespace`).toEqual([])
       const db = await postgres({ url, migrations: { folder } }).initialize(compileAppSchema({ models: [] }))
       try {
-        expect((await db.operations!.migrationStatus()).owners).toHaveLength(13)
+        expect((await db.operations!.migrationStatus()).owners).toHaveLength(14)
         await sql`CREATE TABLE aonida_jobs.cms_job_execution (id uuid)`
         await expect(migrate({ url, folder })).rejects.toThrow('native:jobs')
         await sql`DROP TABLE aonida_jobs.cms_job_execution`

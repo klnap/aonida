@@ -1,0 +1,151 @@
+# Business operations
+
+Use a module service for a calculation, an adapter or a small internal helper. Use a registered `Operation` when an actor asks the application to make a decision and commit its effects. Registration alone keeps the operation private. Server modules are trusted code. The policy governs managed document writes and does not sandbox arbitrary code with database credentials.
+
+## Use Cases
+
+- A warehouse employee can ship a pending order. They can read its number and state but cannot mark the order shipped through an editor, import or another operation. The shipment records who made the decision.
+- Two employees reserve the last unit. One update succeeds. The other employee receives a conflict and checks availability again before promising delivery.
+- A supervisor approves a request from a browser. If the connection drops, the same authorized session can recover a committed result using the original intent key.
+- Report generation is expensive. A shared counter admits a bounded number of attempts across replicas, including attempts that fail during rendering.
+
+## Example Usage — reserving stock
+
+This module sells one unit at a time. The model owner grants the operation access to the state field. The operation reads the authorized working copy, checks the business condition and passes the caller's observed version to the write.
+
+```ts
+import { Model, Module, Operation, OperationError } from 'aonida'
+import { text } from 'aonida/fields'
+import { z } from 'zod'
+
+const unit = Model.collection({
+  name: 'unit', localization: 'none',
+  fields: {
+    sku: text({ required: true }),
+    state: text({
+      defaultValue: 'available', validate: z.enum(['available', 'reserved']),
+      access: { write: { operations: ['inventory.reserve'] } },
+    }),
+  },
+})
+
+export const reserve = Operation({
+  name: 'inventory.reserve',
+  input: z.strictObject({ id: z.string().min(1), expectedVersion: z.number().int().positive() }),
+  output: z.object({ id: z.string() }),
+  access: { permission: 'inventory:reserve', humanOnly: true },
+  management: true,
+  idempotent: true,
+  rateLimit: { limit: 30, window: 60 },
+  async authorizeReplay({ documents, result }) {
+    const current = await documents.findById({ model: 'unit', id: result.id })
+    return current?.state === 'reserved'
+  },
+  async run({ ctx, input }) {
+    const resource = { model: 'unit', id: input.id }
+    const current = await ctx.documents.findById(resource)
+    if (current?.state !== 'available') throw new OperationError('BUSINESS_CONFLICT', 'Unavailable.')
+    await ctx.documents.update({ ...resource, expectedVersion: input.expectedVersion, data: { state: 'reserved' } })
+    await ctx.history.append({ resource, action: 'reserved' })
+    return { id: input.id }
+  },
+})
+
+export const inventory = Module({
+  name: 'inventory', models: [unit], operations: [reserve],
+  permissions: [{ id: 'inventory:reserve', resource: 'inventory', action: 'reserve',
+    label: 'Reserve stock', group: 'inventory' }],
+})
+```
+
+Export the module from the server entry of your package. Register it explicitly in the host's `Config({ modules: [inventory], encryption: { key: process.env.AONIDA_ENCRYPTION_KEY! } })`. Supply a persistent, independent, random 32-byte key encoded as canonical base64. See [key rotation](encryption.md) and [reviewed migrations](migrations.md). Apply current native migrations, including `native:operations`, before admitting traffic. Startup never applies DDL. Keep migration ownership and the server import separate from the UI entry. Disable a module with its `{ enabled: false }` configuration and omit its Dashboard import to exclude its browser code.
+
+Assign the employee `inventory:reserve`, `documents:read`, `model.unit:read`, `field.unit.sku:read` and `field.unit.state:read`. These grants permit reading and reserving. Registration never assigns a role. Authenticate with `app.auth.authenticate(request)` and pass the successful result's actor to `app.api.execute(reserve, input, { actor, idempotencyKey })`. The handler receives parsed Zod input. Keep input parsing synchronous and free of effects. Output validation runs before commit.
+
+## Example Usage — approving a request
+
+Declare `access: { write: { operations: ['requests.approve', 'requests.reject'] } }` on the request's root status field. Register both operations with the model's module. Use a distinct grant and state check for each decision. Keep other editable notes in a separate write.
+
+- The host binds authority to one registered handler's `ctx.documents.update` or `create` call and the submitted root fields. Passing a name in JSON, metadata, a hook, or an activity label grants nothing. Nested operations use their own identity. A retained context expires.
+- A human role can substitute this named grant for ordinary write grants only when every submitted field qualifies and is readable, including nested values and target grants. Creation through this rule requires every model field to authorize the operation. Mixed writes require the usual write grants too. Model and record rules, localization, immutable fields, leases and lifecycle actions still apply. Machine credentials retain their normal write and scope checks. The ordinary role restrictions on singleton and hierarchy operations still apply.
+- Use a static default for the approved initial state. Creation and duplication may store the default, or an empty value where no default exists. Omit the field during ordinary creation. A changed initial value needs the named operation. Dynamic defaults, sibling-derived defaults and generated, computed or identifier fields cannot declare this rule.
+- Protect an entire root group, array or blocks field. Individual nested paths cannot declare the rule. Replacement, reordering, removal, nulling and hook changes are checked against the persisted working value. Equal values are harmless. Other validation can still reject the request. The control applies even to Super Admin.
+- Discard and revision restoration fail if they would rewrite protected state. Publication can expose an already authorized draft under the existing publication policy. Review publication, trash and deletion grants separately. Deleting a document is a lifecycle decision. For archival requirements, restrict deletion and permanent purge.
+
+## Example Usage — shipping an order and recording history
+
+The Orders reference uses `orders.shipOrder` for the state change, a read-scoped timeline document, a business activity entry, a durable event and a job. Register the Event, stable subscription ID, Outbox delivery configuration and Job with the host. Within the handler, after updating the order and creating its activity, use the same App.
+
+```ts
+await ctx.history.append({ resource: { model: 'order', id: current.id }, action: 'shipped' })
+const payload = { orderId: current.id, activityId: activity.id }
+await app.events.emit(orderShipped, payload)
+await app.jobs.enqueue(prepareDispatch.name, payload)
+```
+
+The action is the only caller-supplied metadata. Use a fixed lowercase identifier beginning with a letter, followed by letters, digits or underscores, at most 32 characters. The full stored label is limited to 160 characters. For this example it is `business.orders.orders.ship_order.shipped`. The host records the registered owner and operation, trusted actor, visible document, observed version, timestamp and correlation ID through transactional activity storage. Use the existing restricted activity reader or a separate authorized projection for employees. Editorial revisions capture document states. Security audits and operational logs have separate purposes and retention. Keep secrets out of action labels, results, jobs and events. Ordinary document revisions and activity redaction still follow the model's encryption and sensitive-field rules.
+
+Declare peers in `modules.required`. Call the peer's public facade via `app.modules.get('inventory')`. That facade can invoke its own registered operation on the same App, inheriting the actor and PostgreSQL transaction. Await all mandatory effects. Throw on failure. A failed operation or invalid result rolls back document changes, history, Outbox registrations, jobs and the receipt. Another App or an independent external service commits separately. Use durable consumers or jobs for post-commit processing. Delivery is at least once. Pass a stable downstream idempotency key and reconcile uncertain external outcomes. Ordinary event listeners run in process.
+
+## Example Usage — recovering a lost response
+
+For an idempotent operation, generate a random key once per user intent. Keep the same input, version, credential and key during an explicit retry. The server requires `authorizeReplay` to recheck all result-specific access. It also checks current actor authority and compares the stored grant fingerprint before returning a result. A new login or another key represents a separate credential. Reconcile first if the session changed, the retention window elapsed or authorization was lost.
+
+The receipt key is scoped by encryption namespace, owner, operation, actor and credential. The request fingerprint covers sorted validated JSON, operation revision and locale. Change `revision` when changing the contract. Receipt payloads are encrypted. Preserve the namespace, index material and previous decryption keys across replicas and restarts. Use distinct namespaces and secrets for independent installations. Receipts expire after 24 hours, with bounded cleanup on subsequent successful writes. Expiry allows a fresh execution. Never use receipts as a permanent uniqueness constraint.
+
+Use JSON values that round-trip without loss. Validated input for receipts is limited to 1 MiB and results to 64 KiB. Replay validates the stored result again, so use a stable result schema. The application stores digests and the validated result. Select only safe result fields. No complete input is journaled by this mechanism.
+
+## Management and Dashboard
+
+Set `management: true` and provide an explicit, closed, JSON-representable output schema. Keep descriptions and literals public. The authenticated Management OpenAPI document includes the active exposed operations. Disabled and private operations have no transport contract. The read-only Content API and automatic MCP discovery do not gain commands.
+
+```http
+POST /api/admin/management/v1/operations/orders.shipOrder
+Origin: https://cms.example.org
+Content-Type: application/json
+Idempotency-Key: <one-random-uuid-per-intent>
+
+{"contractVersion":1,"input":{"id":"order_example","expectedVersion":4}}
+```
+
+Send the signed-in session or a permitted secret API key, never both. Respect the configured host, origin, mutation switch and 1 MiB body limit. Use a key of 16–128 ASCII letters, digits, dots, underscores, colons or hyphens only for idempotent operations. A successful response contains `contractVersion: 1` and `result`. Keep `X-Request-Id` for correlation.
+
+Import only the operation type from the package's server entry in a Dashboard component. The typed client sends wire input, including pre-transform strings, and returns validated output. Dynamic calls return an unknown result.
+
+```tsx
+import { useDashboardClient } from 'aonida/dashboard'
+import type { shipOrder } from './operations/ship-order.operation.js'
+
+export function useShipOrder() {
+  const client = useDashboardClient()
+  return (id: string, expectedVersion: number, key: string, signal: AbortSignal) =>
+    client.execute<typeof shipOrder>('orders.shipOrder', { id, expectedVersion }, { idempotencyKey: key, signal })
+}
+```
+
+Gate the button using `useBootstrap()` permissions. Guard duplicate clicks synchronously and show a pending state. Cancel on unmount. Aborting a request cannot undo a commit. Retain the original key on ambiguous failure. After confirmation refresh only the timeline and call the callback from `useInvalidateDocument()` with the affected model and ID. This marks the editor query stale without replacing an open form. Review unsaved changes against the new version before saving.
+
+| HTTP | Stable error codes and response |
+| --- | --- |
+| 400 | `VALIDATION_FAILED`, `INVALID_OPERATION`. Correct the input, envelope or key. |
+| 401 / 403 | `UNAUTHENTICATED`, `AMBIGUOUS_CREDENTIALS`, `RECORD_ACCESS_DENIED`, `FORBIDDEN` or a transport policy denial. Recheck current access. |
+| 404 | `OPERATION_NOT_FOUND`. Check the installed module and resource. |
+| 409 | `REFERENCE_BUSY` means lock contention. `CONCURRENCY_CONFLICT` means a stale precondition. Reload before deciding. `BUSINESS_CONFLICT` and `UNIQUE_CONFLICT` require a new decision. |
+| 409 | `IDEMPOTENCY_CONFLICT` means this key identifies different validated input. For `OPERATION_IN_PROGRESS` respect `Retry-After` and reuse the original intent. |
+| 413 / 415 | Reduce the request size or send JSON. |
+| 429 | `RATE_LIMITED`. Respect `Retry-After` in seconds when provided. |
+| 503 | `LIMIT_UNAVAILABLE` or required infrastructure unavailable. Check readiness. |
+| 500 | `OPERATION_FAILED`. Reconcile the outcome. Invalid output fails before commit and appears locally as `INVALID_OPERATION_OUTPUT`. |
+
+## Example Usage — limiting expensive reports
+
+Use a trusted actor ID and a fixed action prefix before opening the business transaction.
+
+```ts
+const budget = await app.rateLimit.consume({ key: 'export:' + actor.id, limit: 10, window: 60 })
+if (!budget.allowed) return { retryAfter: budget.retryAfter }
+```
+
+A fixed window starts with its first admitted request. Results contain `allowed`, `limit`, `remaining`, `retryAfter` in seconds and ISO `resetAt`. Use a consistent policy per key, with a limit of 1–1,000,000 and a window of 1–86,400 seconds. Keys are bounded to 512 characters and hashed for storage. Never use raw secrets. The facade uses application or module scope. Declarative limits add registered owner, operation and actor identity. Replicas share PostgreSQL counters within the same database and namespace. Old counters are reclaimed in bounded batches. Authentication and API key budgets remain separate.
+
+Consumption inside a transaction fails. Apply the limit to the outer operation to avoid acquiring another connection while holding the first. Failed business attempts and replay each consume a slot. No limit means no counter query. Limiter failures deny execution. No Redis, additional pool or worker is required.

@@ -48,7 +48,7 @@ export async function scenario(
     await migrate({ url, folder: playgroundMigrations })
     const additions = models.filter((model) => model !== Categories)
     if (additions.length) {
-      const schema = compilePostgresSchema(compileAppSchema({ models: additions, encryption }))
+      const schema = compilePostgresSchema(compileAppSchema({ models: additions, encryption, modules }))
       const plan = await diffSchema({ url, schema })
       await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     }
@@ -85,6 +85,7 @@ export async function scenario(
       const api = createAdminAPI(services, {
         authentication: auth,
         runRequest: host.runRequest,
+        execute: host.app.api.execute,
         production: productionAPI,
         ...(productionAPI ? { origin } : {}),
         allowLocalMutations: true,

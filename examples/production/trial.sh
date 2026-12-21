@@ -22,11 +22,12 @@ fresh() {
   test -z "$("$engine" network ls -q --filter "name=^${Q}_default$")"
   mkdir "$trial/keys"
   for k in secret password setup db; do openssl rand -hex 32 >"$trial/keys/$k"; done
+  openssl rand -base64 32 >"$trial/keys/receipts"
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout "$trial/keys/tls.key" -out "$trial/keys/tls.crt" \
     -subj /CN=cms -addext subjectAltName=DNS:cms,DNS:peer,DNS:localhost,IP:127.0.0.1
   if [[ -n ${1:-} ]]; then
     # Retain the application's auth key and synthetic login. Rotate DB, TLS and setup material.
-    cp "$1/secret" "$1/password" "$trial/keys/"
+    cp "$1/secret" "$1/receipts" "$1/password" "$trial/keys/"
   fi
   for resource in keys media; do "$engine" volume create --label "trial=$Q" "${Q}_$resource"; done
   tar -C "$trial/keys" -c . | "$engine" run --network none --rm -i -v "${Q}_keys:/keys" -v "${Q}_media:/media" "$base" \
