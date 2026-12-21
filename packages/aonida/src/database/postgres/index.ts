@@ -73,13 +73,17 @@ export function postgresDatabase(options: PostgresOptions): DatabaseAdapterConfi
         if (encryption && physical.models.some(m => m.model.encryptedPaths) && !options.maintenance) {
           const db = databaseOf(orm.em)
           const tables = physical.models.filter(m => m.model.encryptedPaths).flatMap(m => [m.document, ...m.localized ? [m.localized] : []])
+          const names = tables.map(t => t.name)
+          for (const entry of physical.models) if (entry.revisionTable && entry.model.encryptedPaths) names.push(entry.revisionTable)
           const catalog = await db.execute(sql`SELECT c.relname, a.attname, a.atttypid = 'bytea'::regtype AS binary,
             to_regclass('public.aonida_search_state') IS NOT NULL AS search
             FROM pg_class c JOIN pg_attribute a ON c.oid=a.attrelid AND NOT a.attisdropped AND a.attnum>0
-            WHERE c.relnamespace='public'::regnamespace AND c.relname IN (${sql.join(tables.map(t => sql`${t.name}`), sql`, `)})`)
+            WHERE c.relnamespace='public'::regnamespace AND c.relname IN (${sql.join(names.map(name => sql`${name}`), sql`, `)})`)
+          if (catalog.some(c => c.attname.startsWith('aonida_transition_')))
+            throw new OperationError('DATABASE_MIGRATION_ERROR', 'Finish protected data conversion before startup.')
           for (const table of tables) {
             const columns = catalog.filter(c => c.relname === table.name)
-            if (columns.some(c => c.attname.startsWith('aonida_transition_')) || table.columns.some(c => c.encrypted || c.lookup
+            if (columns.some(c => c.binary && !table.columns.some(t => (t.encrypted || t.lookup) && t.name === c.attname)) || table.columns.some(c => c.encrypted || c.lookup
               ? !columns.some(stored => stored.attname === c.name && stored.binary) ||
                 columns.some(stored => stored.attname === physicalIdentifier(c.fieldPath!.map(physicalIdentifier).join('_')))
               : false))

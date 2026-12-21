@@ -266,11 +266,14 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   }
   validateModuleContributions(orderedModules, models)
   const schema = compileLogicalSchema({ ...config, modules: orderedModules, inactiveModules: config.modules?.filter(module => module.enabled === false) ?? [] }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
-  if (schema.models.some(model => model.encryptedPaths)) {
+  const protectedModels = [...schema.models, ...schema.retainedModels ?? []].filter(model => model.encryptedPaths)
+  if (protectedModels.length) {
     if (!encryption) throw new OperationError('INVALID_CONFIG', 'Encrypted fields require Config.encryption.')
-    for (const model of [...schema.models, ...schema.retainedModels ?? []]) if (model.encryptedPaths)
+    const indexed = (field: import('../models/schema.js').CompiledField): boolean =>
+      Boolean(field.exact || field.fields?.some(indexed))
+    for (const model of protectedModels)
       Object.assign(model, { indexKeyId: encryption.indexId })
-    if (!encryption.stableIndex && schema.models.some(model => model.encryptedPaths && (model.publishing || model.indexes?.length || model.fields.some(f => f.unique || f.fields))))
+    if (!encryption.stableIndex && protectedModels.some(model => model.publishing || model.fields.some(indexed)))
       throw new OperationError('INVALID_CONFIG', 'Supply a stable encryption.indexKey for rotation with indexes or drafts.')
   }
   for (const module of orderedModules) if (module.redirects !== undefined) {

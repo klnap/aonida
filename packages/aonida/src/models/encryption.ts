@@ -10,6 +10,7 @@ export function resolveEncryption(model: Model, fields: readonly CompiledField[]
   function resolve(children: readonly CompiledField[], inherited: boolean, inside?: boolean) {
     for (const field of children) {
       const invalid = (reason: string) => fail('INVALID_FIELD', `Encryption at ${model.id}.${field.path}: ${reason}`)
+      if (field.encrypted !== undefined && typeof field.encrypted !== 'boolean') invalid('encrypted must be a boolean.')
       const requested = field.encrypted ?? inherited
       if (inside !== undefined && field.encrypted !== undefined) invalid('Set encrypted on the whole JSON container.')
       if (requested && (['relationship','userReference','assetUsage','identifier','polymorphicRelationship','computed'].includes(field.type) ||
@@ -27,7 +28,10 @@ export function resolveEncryption(model: Model, fields: readonly CompiledField[]
         if (!group && inside === undefined) paths.push(field.path)
       }
       const container = group ? inside : requested
+      const start = paths.length
       resolve(field.fields ?? [], requested, container)
+      if (group && paths.length > start && (field.defaultValue !== undefined || field.content?.public))
+        invalid('Remove the static group default or public projection before protecting a child.')
       resolve(field.columns ?? [], requested, container)
       for (const block of field.blocks ?? []) resolve(block.fields, requested, requested)
     }

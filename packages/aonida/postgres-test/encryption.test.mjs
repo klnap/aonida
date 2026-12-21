@@ -6,7 +6,7 @@ import { buildEntitySchemas } from '../src/database/postgres/entities.js'
 import { diffSchema, migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema, postgres } from '../src/database/postgres/index.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
-import { Model, text, email, boolean, number, json, group } from '../src/models/declarations.js'
+import { Model, text, email, boolean, number, json, group, datetime, bigInteger, decimal, array, date } from '../src/models/declarations.js'
 
 const customer = Model.collection({ name: 'customer', encrypted: true, localization: 'none',
   fields: { email: email({ unique: true }), publicName: text({ encrypted: false }), notes: text(),
@@ -107,6 +107,7 @@ test('owner-staged conversion survives interruption and rotation leaves editoria
   const marker = transitionMarker(model, convert)
   await sql.unsafe('alter table contract add notes_sealed bytea, add ' + marker + ' boolean not null default true')
   await sql.unsafe('alter table contract_revisions add ' + marker + ' boolean not null default true')
+  await expect(createAppServices({ ...define(true), database: postgres({ url }) })).rejects.toThrow(/conversion/)
   const schema = compileAppSchema(define(true))
   const options = { url, model, schema, encryption: { key }, convert, batch: 1, apply: true }
   await expect(maintainEncryption({ ...options, progress() { throw Error('Stop') } })).rejects.toThrow()
@@ -125,6 +126,17 @@ test('owner-staged conversion survives interruption and rotation leaves editoria
   expect(await sql`select id,version,updated_at from contract order by id`).toEqual(before)
   const app = await createAppServices({ ...define(true), encryption: { ...encryption, keys: { next: encryption.keys.next } }, database: postgres({ url }) })
   try { expect(await app.api.findById({ model, id: ids[1] })).toMatchObject({ notes: secret + '1' }) } finally { await app.close() }
+  const disclose = { path: 'notes', direction: 'disclose' }
+  const reverse = transitionMarker(model, disclose)
+  await sql.unsafe('alter table contract add notes text, add ' + reverse + ' boolean not null default true')
+  await sql.unsafe('alter table contract_revisions add ' + reverse + ' boolean not null default true')
+  const restore = { ...options, encryption, convert: disclose }
+  await maintainEncryption({ ...restore, apply: false })
+  expect(await sql`select notes from contract where notes is not null`).toHaveLength(0)
+  await maintainEncryption(restore)
+  expect((await maintainEncryption(restore)).changed).toBe(0)
+  expect((await sql`select notes from contract order by notes`).map(row => row.notes)).toEqual(ids.map((_, i) => secret + i))
+  expect(JSON.stringify(await sql`select snapshot from contract_revisions`)).toContain(secret)
 }), 60000)
 
 test('module relocation, rollback, access and non-public history stay independent of key selection', () => withDatabase(async (url, sql) => {
@@ -164,4 +176,56 @@ test('module relocation, rollback, access and non-public history stay independen
     const restored = await next.api.restoreRevision({ ...ref, revisionId: revision.id, expectedVersion: changed.version })
     expect(restored.title).toBe(secret)
   } finally { await next.close() }
+}), 60000)
+
+import { preparePostgresSearch, backfillPostgresSearch } from '../src/database/postgres/search-provisioning.js'
+test('a protected cutover requires a complete projection rebuild and excludes the former search source', () => withDatabase(async (url, sql) => {
+  const definition = encrypted => ({ models: [Model.collection({ name: 'supplier', localization: 'none',
+    fields: { name: text({ encrypted }), category: text() } })], encryption: { key } })
+  const before = definition(false)
+  const app = await fixture(url, before)
+  const reindex = async schema => {
+    await preparePostgresSearch({ url, schema }, { rebuild: true })
+    for (let count = 0; count < 10; count++) if ((await backfillPostgresSearch({ url, schema }, 10)).ready) return
+    throw Error('Search not ready')
+  }
+  try {
+    await sql`CREATE EXTENSION IF NOT EXISTS pg_trgm`
+    await sql`CREATE EXTENSION IF NOT EXISTS unaccent`
+    await reindex(compileAppSchema(before))
+    await app.api.create({ model: 'supplier', data: { name: secret, category: 'open' } })
+    expect(JSON.stringify(await sql`select * from aonida_search_entries where model='supplier'`)).toContain(secret)
+  } finally { await app.close() }
+  const after = definition(true)
+  const schema = compileAppSchema(after)
+  const convert = { path: 'name', direction: 'protect' }
+  const marker = transitionMarker('supplier', convert)
+  await sql.unsafe('alter table supplier add name_sealed bytea, add ' + marker + ' boolean not null default true')
+  const options = { model: 'supplier', url, schema, convert, encryption: { key }, apply: true }
+  await expect(maintainEncryption(options)).rejects.toThrow(/search:reindex/)
+  await reindex(schema)
+  await maintainEncryption(options)
+  await sql.unsafe('alter table supplier drop name, drop ' + marker)
+  const next = await createAppServices({ ...after, database: postgres({ url }) })
+  try {
+    expect((await next.api.find({ model: 'supplier' })).results).toMatchObject([{ name: secret }])
+    const entries = await sql`select * from aonida_search_entries where model='supplier'`
+    expect(entries.some(item => item.field === 'name')).toBe(false)
+    expect(JSON.stringify(entries)).not.toContain(secret)
+  } finally { await next.close() }
+}), 60000)
+
+test('singleton payload retains numeric strings, dates and array order', () => withDatabase(async (url, sql) => {
+  const definition = { encryption: { key }, models: [Model.singleton({ name: 'policy', encrypted: true,
+    localization: 'none', fields: { serial: bigInteger(), amount: decimal({ precision: 28, scale: 18 }),
+      effective: date(), observed: datetime(), members: array({ fields: { name: text() } }) } })] }
+  const app = await fixture(url, definition)
+  try {
+    const data = { serial: '123456789012345678901', amount: '1234567890.123456789012345678',
+      effective: '2026-03-01', observed: '2026-03-01T10:12:34.567Z', members: [{ name: secret }, { name: 'Ω' }] }
+    const model = 'policy'
+    const result = await app.api.update({ model, data })
+    expect(await app.api.findById({ model, id: result.id })).toMatchObject(data)
+    expect(JSON.stringify(await sql`select * from policy`)).not.toContain(secret)
+  } finally { await app.close() }
 }), 60000)

@@ -57,8 +57,9 @@ export async function maintainEncryption(options: Options) {
     for (const name of names) {
       const table = tables.find(t => t.name === name)
       const columns = table?.columns.filter(c => c.encrypted) ?? []
-      const types = new Map((await db.query('SELECT attname, atttypid::regtype::text AS type FROM pg_attribute WHERE attrelid=to_regclass($1) AND attnum>0 AND NOT attisdropped', ['public.' + name])).rows.map(c => [String(c.attname), String(c.type)]))
-      if (marker && types.get(marker) !== 'boolean') return reject('Stage the boolean transition marker in the owning migration first.')
+      const catalog = await db.query('SELECT attname, attnotnull, atttypid::regtype::text AS type FROM pg_attribute WHERE attrelid=to_regclass($1) AND attnum>0 AND NOT attisdropped', ['public.' + name])
+      const types = new Map(catalog.rows.map(c => [String(c.attname), String(c.type)]))
+      if (marker && (types.get(marker) !== 'boolean' || !catalog.rows.find(c => c.attname === marker)?.attnotnull)) return reject('Stage the NOT NULL boolean transition marker in the owning migration first.')
       const plain = change && physicalIdentifier(change.path.split('.').map(physicalIdentifier).join('_'))
       const fields = table ? ['id', ...(table.kind === 'localized' ? ['parent_id','locale'] : []),
         ...table.columns.filter(c => c.encrypted || c.lookup).map(c => c.name)] :
@@ -68,7 +69,11 @@ export async function maintainEncryption(options: Options) {
         const type = types.get(plain)
         if (!type || !['text','numeric','double precision','date','boolean','timestamp with time zone','jsonb','integer'].includes(type))
           return reject('Check the staged logical column and its PostgreSQL type.')
-        select.push(['date','numeric'].includes(type) ? q(plain) + '::text AS ' + q(plain) : q(plain))
+        if (type === 'timestamp with time zone') {
+          // A JS Date would silently truncate PostgreSQL microseconds.
+          select.push(`to_char(${q(plain)} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${q(plain)}`)
+        } else if (type === 'date') select.push(`to_char(${q(plain)}, 'YYYY-MM-DD') AS ${q(plain)}`)
+        else select.push(type === 'numeric' ? q(plain) + '::text AS ' + q(plain) : q(plain))
       }
       let cursor: string | null = null
       for (;;) {
@@ -95,7 +100,7 @@ export async function maintainEncryption(options: Options) {
             const raw = row[column.name]
             if (change?.direction === 'protect' && plain) {
               if (raw != null || lookup && row[lookup.name] != null) return reject('Staging destination is not empty.')
-              const value: JsonValue = row[plain] instanceof Date ? row[plain].toISOString() : row[plain]
+              const value: JsonValue = row[plain]
               if (value != null) {
                 const sealed = sealField(model, column, id, locale, value)
                 openField(model, column, id, locale, sealed)

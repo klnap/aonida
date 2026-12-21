@@ -426,21 +426,24 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
     for (const row of result.rows) catalog.set(row.relname, row.tag)
     // A structural change cannot decide whether pending editorial work should go live.
     // Require an explicit owner migration before generating a new baseline.
-    const columns = await client.query(`SELECT c.relname, a.attname FROM pg_class c
+    const columns = await client.query(`SELECT c.relname, a.attname, a.atttypid = 'bytea'::regtype AS binary FROM pg_class c
       JOIN pg_attribute a ON a.attrelid=c.oid WHERE c.relnamespace=to_regnamespace($1)
-      AND a.attnum>0 AND NOT a.attisdropped AND (a.attname IN ('published_at','base_snapshot','base_version') OR a.atttypid = 'bytea'::regtype OR c.relname = ANY($2::text[]))`, [namespace, options.schema.models.flatMap(entry => [entry.document.name, entry.localized?.name])])
+      AND a.attnum>0 AND NOT a.attisdropped AND (a.attname IN ('published_at','base_snapshot','base_version') OR a.atttypid = 'bytea'::regtype OR c.relname = ANY($2::text[]))`, [namespace, options.schema.models.filter(entry => entry.model.encryptedPaths).flatMap(entry => [entry.document.name, entry.localized?.name])])
     const has = (table: string, field: string) => columns.rows.some(row => row.relname === table && row.attname === field)
     for (const entry of options.schema.models) {
       for (const table of [entry.document, entry.localized]) if (table) {
         for (const column of table.columns) {
           if (!column.fieldPath || column.lookup) continue
           const plain = physicalIdentifier(column.fieldPath.map(physicalIdentifier).join('_'))
-          if (column.encrypted ? has(table.name, plain) : has(table.name, physicalIdentifier(plain + '_sealed')))
+          if (column.encrypted && has(table.name, plain))
             throw new MigrationHistoryError('Use reviewed owner migrations and encryption:convert before changing field protection.')
+          if (column.encrypted && column.indexed && has(table.name, column.name) &&
+            !table.columns.some(c => c.lookup && c.fieldPath?.join('.') === column.fieldPath!.join('.') && has(table.name, c.name)))
+            throw new MigrationHistoryError('Rewrap existing values and build exact tokens in a reviewed owner migration.')
         }
-        if (columns.rows.some(row => row.relname === table.name && /_exact_[0-9a-f]{24}$/.test(row.attname) &&
-          !table.columns.some(c => c.name === row.attname)))
-          throw new MigrationHistoryError('Check the stable encryption.indexKey before changing an exact index.')
+        if (columns.rows.some(row => row.relname === table.name && row.binary &&
+          !table.columns.some(c => (c.encrypted || c.lookup) && c.name === row.attname)))
+          throw new MigrationHistoryError('Check encryption.indexKey and review protected column removal in an owner migration.')
       }
       const current = entry.document.name
       if (catalog.has(current) && lifecycleMismatch(entry, has)) {
