@@ -49,3 +49,27 @@ test('encrypted application cache retains CAS and tag invalidation', async () =>
     expect(await cache.get('item')).toBeUndefined()
   } finally { await service.close() }
 })
+
+import { Model, text, email, group, array } from './models/declarations.js'
+import { compileAppSchema } from './application/app-services.js'
+import { compilePostgresSchema } from './database/postgres/schema.js'
+
+test('defaults, explicit precedence, singleton, nested storage and search exclusions', () => {
+  for (const inherited of [undefined, false, true]) for (const override of [undefined, false, true]) {
+    const model = Model.singleton({ name: 'profile', ...(inherited !== undefined && { encrypted: inherited }),
+      fields: { name: text(override === undefined ? {} : { encrypted: override }) } })
+    const schema = compileAppSchema({ models: [model], encryption: { key } })
+    expect(!!schema.models[0]?.fields[0]?.encrypted).toBe(override ?? inherited ?? false)
+    expect(JSON.stringify(schema)).not.toContain(key)
+  }
+  const customer = Model.collection({ name: 'customer', encrypted: true, fields: {
+    contact: group({ fields: { email: email({ unique: true }), display: text({ encrypted: false }) } }),
+    notes: array({ fields: { value: text() } }), private: text({ sensitive: true }),
+  } })
+  expect(() => compileAppSchema({ models: [customer] })).toThrow(/encryption/)
+  const schema = compileAppSchema({ models: [customer], encryption: { key } })
+  expect(schema.models[0]?.encryptedPaths).toEqual(['contact.email', 'notes', 'private'])
+  expect(schema.models[0]?.adminSearch?.fields.map(f => f.path)).toEqual(['contact.display'])
+  expect(compilePostgresSchema(schema).models[0]?.localized?.columns.filter(c => c.encrypted)).toHaveLength(3)
+  expect(() => compileAppSchema({ models: [{ ...customer, search: { fields: ['contact.email'] } }], encryption: { key } })).toThrow()
+})

@@ -266,6 +266,13 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   }
   validateModuleContributions(orderedModules, models)
   const schema = compileLogicalSchema({ ...config, modules: orderedModules, inactiveModules: config.modules?.filter(module => module.enabled === false) ?? [] }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
+  if (schema.models.some(model => model.encryptedPaths)) {
+    if (!encryption) throw new OperationError('INVALID_CONFIG', 'Encrypted fields require Config.encryption.')
+    for (const model of [...schema.models, ...schema.retainedModels ?? []]) if (model.encryptedPaths)
+      Object.assign(model, { indexKeyId: encryption.indexId })
+    if (!encryption.stableIndex && schema.models.some(model => model.encryptedPaths && (model.publishing || model.indexes?.length || model.fields.some(f => f.unique || f.fields))))
+      throw new OperationError('INVALID_CONFIG', 'Supply a stable encryption.indexKey for rotation with indexes or drafts.')
+  }
   for (const module of orderedModules) if (module.redirects !== undefined) {
     if (module.name !== 'redirects') throw new OperationError('INVALID_CONFIG', 'Redirects configuration must belong to the "redirects" module.')
     validateRedirectConfiguration(module.redirects, new Map(schema.models.map(model => [model.id, model])))
@@ -292,7 +299,7 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
       const correlationId = execution.current()?.context.correlationId
       config.logger?.(correlationId ? { ...entry, correlationId } : entry)
     })
-    database = config.database ? await config.database.initialize(compiled.schema) : undefined
+    database = config.database ? await config.database.initialize(compiled.schema, compiled.encryption) : undefined
     return await assembleAppServices(root, config, compiled, email, database, execution, getApp)
   } catch (error) {
     const cleanup = await Promise.allSettled([

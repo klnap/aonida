@@ -123,6 +123,7 @@ export interface FieldBase<TType extends string = string> {
   readonly unique?: TType extends 'group' | 'array' | 'blocks' ? never : boolean
   /** Excludes values from activity diffs and revision detail responses while preserving them in working content. */
   readonly trackChanges?: boolean
+  readonly encrypted?: boolean
   /** Redact working values from diagnostics and secondary projections. Does not encrypt storage. */
   readonly sensitive?: TType extends 'identifier' | 'computed' | 'generated' | 'group' | 'array' | 'blocks' | 'table' | 'relationship' | 'polymorphicRelationship' | 'assetUsage' | 'richText' | 'link' | 'userReference' ? never : boolean
   /** Dashboard field presentation. A model's opt-in localized publication policy also respects conditions for localized completeness. */
@@ -520,6 +521,7 @@ export interface ModelIndex {
 }
 
 export interface BaseModel {
+  readonly encrypted?: boolean
   readonly tableName?: string
   readonly indexes?: readonly ModelIndex[]
   /** Reviewed migration directory relative to the App migration root or package-local file URL. */

@@ -7,7 +7,7 @@ import type { TextField } from './types.js'
 const load = createRequire(import.meta.url)
 let validator: typeof import('validator') | undefined
 const formats = () => validator ??= load('validator') as typeof import('validator')
-type Common = Pick<TextField, 'required' | 'localized' | 'immutable' | 'label' | 'description' | 'trackChanges' | 'sensitive'>
+type Common = Pick<TextField, 'required' | 'localized' | 'immutable' | 'label' | 'description' | 'trackChanges' | 'encrypted' | 'sensitive'>
 type Scalar = Common & Pick<TextField, 'index' | 'unique' | 'trim' | 'case' | 'unicode'>
 
 function format(name: string, maximum: number, accepts: (value: string) => boolean) {
@@ -44,7 +44,7 @@ export const cron = format('cron expression', 128, value => {
 })
 
 const bank = format('IBAN', 34, value => /^[A-Z]{2}\d{2}[A-Z0-9]+$/.test(value) && formats().isIBAN(value))
-export function iban(options: Omit<Scalar, 'trackChanges' | 'sensitive'> = {}) { return bank({ ...options, trackChanges: false, sensitive: true }) }
+export function iban(options: Omit<Scalar, 'trackChanges' | 'encrypted' | 'sensitive'> = {}) { return bank({ ...options, trackChanges: false, sensitive: true }) }
 const jurisdictions = ['PL', 'DE', 'GB', 'US'] as const
 type Jurisdiction = typeof jurisdictions[number]
 function countryCode(country: Jurisdiction) {
@@ -55,7 +55,7 @@ export function postalCode({ country, ...options }: Scalar & { country: Jurisdic
   const code = countryCode(country)
   return format('postal code', 12, value => formats().isPostalCode(value, code))(options)
 }
-export function taxId({ country, ...options }: Omit<Scalar, 'trackChanges' | 'sensitive'> & { country: Jurisdiction }) {
+export function taxId({ country, ...options }: Omit<Scalar, 'trackChanges' | 'encrypted' | 'sensitive'> & { country: Jurisdiction }) {
   const locale = { PL: 'pl-PL', DE: 'de-DE', GB: 'en-GB', US: 'en-US' }[countryCode(country)]
   return format('tax identifier', 20, value => formats().isTaxID(value, locale))({ ...options, trackChanges: false, sensitive: true })
 }
@@ -87,7 +87,7 @@ export function socialLink({ hosts = networks, ...options }: Common & { hosts?: 
   })(options)
 }
 
-export function signature(options: Omit<Common, 'trackChanges' | 'sensitive'> = {}) {
+export function signature(options: Omit<Common, 'trackChanges' | 'encrypted' | 'sensitive'> = {}) {
   const axis = z.number().min(0).max(1)
   return json({ ...options, trackChanges: false, sensitive: true, validate: z.strictObject({
     strokes: z.array(z.array(z.tuple([axis, axis])).min(2).max(512)).min(1).max(64),

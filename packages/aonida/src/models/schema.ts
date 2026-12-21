@@ -1,3 +1,4 @@
+import { resolveEncryption } from './encryption.js'
 import { imageMapConfig, type ImageMapConfig } from './image-map-config.js'
 import { mediaPolicy, type MediaPolicy } from './media-presets.js'
 import { compileMeasurement, type MeasurementConfig } from './measurement.js'
@@ -21,6 +22,9 @@ import { validateComputationGraph } from "../../../modules/content/computation.j
 import type { StorageAdapter } from '../providers/storage/types.js'
 
 export interface CompiledField {
+  readonly encrypted?: boolean
+  readonly encryptionSource?: 'inherited' | 'field'
+  readonly exact?: true
   readonly resolveOptions?: import('./validation.js').OptionSource
   readonly dependsOn?: readonly string[]
   readonly linkTypes?: readonly import('./types.js').LinkKind[]
@@ -123,6 +127,9 @@ export interface CompiledBlock {
 }
 
 export interface CompiledModel {
+  readonly encrypted?: boolean
+  readonly indexKeyId?: string
+  readonly encryptedPaths?: readonly string[]
   readonly tableName?: string
   readonly indexes?: readonly CompiledIndex[]
   readonly access?: import("../../../modules/auth/record-access.js").ModelRecordAccess
@@ -166,6 +173,7 @@ export interface CompiledSchema {
 /** Compile JSON-backed IAM profile fields with the same registered Field Engine definitions used by content models. */
 export function compileAccessUserFields(fields: readonly Field[], fieldTypes: FieldRegistry, blocks: BlockRegistry): readonly CompiledField[] {
   if (!Array.isArray(fields)) fail('INVALID_CONFIG', 'accessManagement.userFields must be an array.')
+  if (fields.some(field => field.encrypted)) fail('INVALID_CONFIG', 'User profiles do not support field encryption.')
   const modelId = 'access-user-profile'
   const names = new Set<string>()
   for (const field of fields) {
@@ -362,7 +370,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
       const target = compiledModels.find(candidate => candidate.id === field.relationTo)
       const targetField = target?.fields.find(candidate => candidate.name === field.filter!.targetField)
       const scalarTypes = new Set(['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'])
-      if (field.path.includes('.') || field.path.includes('[') || !source || source.sensitive || targetField?.sensitive || source.localized !== field.localized || !scalarTypes.has(source.dataType) || target && !targetField || targetField && (!scalarTypes.has(targetField.dataType) || source.dataType !== targetField.dataType)) {
+      if (field.path.includes('.') || field.path.includes('[') || !source || source.sensitive || source.encrypted || targetField?.encrypted || targetField?.sensitive || source.localized !== field.localized || !scalarTypes.has(source.dataType) || target && !targetField || targetField && (!scalarTypes.has(targetField.dataType) || source.dataType !== targetField.dataType)) {
         fail('INVALID_FIELD', `Relationship filter "${model.id}.${field.path}" must connect same-scope root scalar fields of the same type.`)
       }
     }
@@ -484,6 +492,7 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
       fail('INVALID_LOCALIZATION', `Invalid publication completeness policy for "${model.id}".`)
     }
     const compiledFields = model.fields.map(field => compileField(field, model.id, '', inherited, mode, fields, blocks, new Set(), new Set()))
+    const encryptedPaths = resolveEncryption(model, compiledFields)
     validateFieldConditions(compiledFields, compiledFields, model.id)
     const manualOrderField = 'manualOrderField' in model ? model.manualOrderField : undefined
     if (manualOrderField !== undefined && (!lifecycle.drafts || model.singleton ||
@@ -492,6 +501,8 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
     }
     const indexes = compileIndexes(model.id, compiledFields, model.indexes)
     const compiled: CompiledModel = {
+      ...(model.encrypted !== undefined && { encrypted: model.encrypted }),
+      ...(encryptedPaths.length && { encryptedPaths }),
       ...(indexes.length ? { indexes } : {}),
       id: model.id,
       ...(model.tableName !== undefined && { tableName: model.tableName }),
@@ -610,6 +621,7 @@ function compileField(
     ...(field.type === 'identifier' && 'previousName' in field && typeof field.previousName === 'string' ? { previousName: field.previousName } : {}),
     ...(field.admin?.readOnly === true ? { readOnly: true } : {}),
     ...(isGroupField(field) && imageMapConfig in field ? { imageMap: (field as GroupField & { [imageMapConfig]: ImageMapConfig })[imageMapConfig] } : {}),
+    ...(field.encrypted !== undefined && { encrypted: field.encrypted }),
     ...(field.sensitive && { sensitive: true as const }),
     trackChanges: !field.sensitive && field.trackChanges !== false,
     ...(field.content !== undefined ? { content: {

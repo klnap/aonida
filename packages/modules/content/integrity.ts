@@ -59,7 +59,7 @@ export function requireIntegrity(db: DatabaseOperations) {
 }
 
 export function documentTitle(model: CompiledModel, data: Readonly<Record<string, JsonValue>>, id: string): string {
-  const title = model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string' && field.trackChanges)
+  const title = model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string' && !field.encrypted && field.trackChanges)
   const value = title && data[title.name]
   return typeof value === 'string' && value.trim() ? value : id
 }

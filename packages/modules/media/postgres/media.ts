@@ -1,3 +1,4 @@
+import { transformSnapshot } from 'aonida/database/postgres/result'
 import { databaseWindow } from 'aonida/database/postgres/pagination'
 import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
 import { metadataSearch, postgresMediaCatalog } from './media-catalog.js'
@@ -89,7 +90,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
         count += await sync(model)
         if (!model.revisionTable || !canReference(model)) continue
         for (const row of rows(await db.execute(sql`SELECT id, document_id, locale, snapshot FROM ${sql.identifier(model.revisionTable)}`))) {
-          count += await writeReferences(model, String(row.document_id), 'revision', String(row.id), String(row.locale ?? ''), row.snapshot)
+          count += await writeReferences(model, String(row.document_id), 'revision', String(row.id), String(row.locale ?? ''), transformSnapshot(model, String(row.document_id), row.locale == null ? undefined : String(row.locale), row.snapshot, 'open'))
         }
       }
       await db.execute(sql`INSERT INTO public.media_index_state (id, schema) VALUES ('references', ${fingerprint})

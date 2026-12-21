@@ -43,7 +43,7 @@ export function stableFieldPath(data: unknown, path: string): string {
 export function localizedFields(fields: readonly CompiledField[], reviewable = false): readonly CompiledField[] {
   return fields.flatMap(field => {
     if (field.type === 'computed' || field.type === 'generated') return []
-    if (reviewable && (!field.trackChanges || field.type !== 'group' && !canReview(field))) return []
+    if (reviewable && (field.encrypted || !field.trackChanges || field.type !== 'group' && !canReview(field))) return []
     if (field.type === 'group') return localizedFields(field.fields ?? [], reviewable)
     return field.localized ? [field] : []
   })

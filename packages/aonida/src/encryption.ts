@@ -41,7 +41,7 @@ export function protection(options: EncryptionConfig) {
     createHmac('sha256', index).update(JSON.stringify([context, value])).digest('base64url')
   return {
     active, digest,
-    indexId: digest(['index'], namespace).slice(0, 16),
+    indexId: Buffer.from(digest(['index'], namespace), 'base64url').toString('hex').slice(0, 24),
     stableIndex: single || 'indexKey' in options,
     seal(purpose: Purpose, context: readonly unknown[], data: Buffer) {
       if (!data.length || data.length > maximum) return failed()

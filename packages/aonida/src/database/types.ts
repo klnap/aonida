@@ -114,5 +114,5 @@ export interface MigrationStatus {
 
 export interface DatabaseAdapterConfig {
   readonly id: string
-  initialize(schema: CompiledSchema): Promise<DatabaseAdapter>
+  initialize(schema: CompiledSchema, encryption?: import('../encryption.js').Protection): Promise<DatabaseAdapter>
 }

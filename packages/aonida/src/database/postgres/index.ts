@@ -61,8 +61,12 @@ export function postgresDatabase(options: PostgresOptions): DatabaseAdapterConfi
   if (options.connectTimeoutSeconds !== undefined && (!Number.isFinite(options.connectTimeoutSeconds) || options.connectTimeoutSeconds <= 0)) throw new OperationError('DATABASE_ADAPTER_ERROR', 'connectTimeoutSeconds must be a positive number.')
   return {
     id: 'postgres',
-    async initialize(schema) {
+    async initialize(schema, encryption) {
       const physical = compilePostgresSchema(schema)
+      for (const entry of physical.models) if (entry.model.encryptedPaths) {
+        if (!encryption) throw new OperationError('INVALID_CONFIG', 'Encrypted models require encryption keys.')
+        Object.defineProperty(entry, 'protection', { value: encryption })
+      }
       const orm = await createOrm({ url: options.url, ...(options.maxConnections !== undefined ? { maxConnections: options.maxConnections } : {}), ...(options.connectTimeoutSeconds !== undefined ? { connectTimeoutSeconds: options.connectTimeoutSeconds } : {}) })
       try {
         const adapter = createAdapter(options, schema, physical, orm)
