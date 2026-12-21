@@ -1,7 +1,7 @@
 import { expect, test } from 'vite-plus/test'
 import { Model, measurement } from '../src/models/declarations.js'
 import { compileAppSchema } from '../src/application/app-services.js'
-import { customScenario } from './testing/management.mjs'
+import { customScenario, scenario } from './testing/management.mjs'
 
 const name = 'shipment'
 const config = (drafts, options = {}) => Model.collection({
@@ -47,3 +47,20 @@ test('canonical uniqueness treats equivalent measures alike and defaults write b
     expect(indexes).toHaveLength(1)
     expect(indexes[0].indexdef).toContain('UNIQUE')
   }), 60000)
+
+test('measurement cursors sort exact equivalent values by id and bind requested output units', () =>
+  scenario(async ({ services: { api } }) => {
+    const ids = []
+    for (const [value, unit] of [['1', 'lb'], ['0.45359237', 'kg'], ['500', 'g']]) {
+      ids.push((await api.create({ model: name, data: { weight: { value, unit } } })).id)
+    }
+    const page = (after, unit = 'kg') => api.find({ model: name, sort: 'weight', units: { weight: unit },
+      pagination: { mode: 'cursor', limit: 1, ...(after && { after }) } })
+    const first = await page()
+    const cursor = first.pagination.nav.cursors.next
+    expect(cursor).toBeTruthy()
+    await expect(page(cursor, 'lb')).rejects.toMatchObject({ code: 'INVALID_CURSOR' })
+    const second = await page(cursor)
+    const third = await page(second.pagination.nav.cursors.next)
+    expect([first, second, third].map(result => result.results[0].id)).toEqual([...ids.slice(0, 2).sort(), ids[2]])
+  }, [], undefined, undefined, undefined, { models: [config(false)], contentAPI: { cursorSecret: crypto.randomUUID() } }), 60000)
