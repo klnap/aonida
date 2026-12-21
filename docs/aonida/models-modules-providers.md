@@ -649,3 +649,19 @@ const authors = reference('author', {
 Supply an ordered array of entries like `{ target: authorId, metadata: { role: 'editor', contribution: 25 } }`. Keep each returned item id on edits. Duplicate targets are rejected. The helper expands to an array with a required single reference and a required metadata group. Localization and authorization apply to the owning array. Drafts, publication and revision snapshots use ordinary array semantics. Whole-array writes use the source document version. Reference integrity, dependency inspection and deletion checks follow the nested target. After projection migration, the existing source-target pair table stores the referenced ID under a path incorporating the stable item ID. JSONB stores the row structure, ordering and authored metadata.
 
 Use a separate intermediate model for reverse collection queries, independent access control, independent lifecycle, metadata indexing, inverse fields, assignment constraints or filtered relationship pickers. Changing a simple many reference to this shape requires an explicit migration assigning item identities and metadata.
+
+## Geographic regions
+
+### Example Usage
+
+A delivery service can keep its service boundaries in a localized JSON field without requiring PostGIS.
+
+```ts
+import { geoJSON } from 'aonida/fields'
+
+const deliveryArea = geoJSON({ geometry: ['Polygon', 'MultiPolygon'], maxPositions: 5000 })
+```
+
+The [RFC 7946](https://www.rfc-editor.org/rfc/rfc7946) subset accepts all seven geometry forms by default, including GeometryCollection, and accepts Feature and FeatureCollection wrappers. Restrict geometry at every level. Features require a non-null geometry and object or null properties. Positions use longitude then latitude in degrees and optional finite altitude. Polygon rings require at least four positions with identical first and last positions. This checks structure and bounds. It does not prove topology or winding. Bounding boxes, foreign members and alternate coordinate systems are unsupported.
+
+Input and output retain the same JSON shape. The default limits are 1 MiB UTF-8, 20,000 positions, 100,000 values and 24 nesting levels. Reduce the first two with maxBytes and maxPositions. Ordinary JSONB persistence, access, revision and editor behavior apply. No spatial predicates or indexes are provided.

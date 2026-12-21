@@ -1,6 +1,6 @@
 # Native field inventory
 
-This snapshot covers the 77 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
+This snapshot covers the 78 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
 
 Top-level storage assumes ordinary persisted fields. A group flattens child paths into columns. Arrays and blocks store a single JSONB value and require uniform localization inside that value. Shared and localized columns live on separate tables. Draft and revision snapshots carry logical values including stable row IDs. Computed results are read-time only.
 
@@ -73,6 +73,7 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `dateTimeRange` | json | jsonb | — | no / no | — |
 | `timeRange` | json | jsonb | — | no / no | — |
 | `geolocation` | json | jsonb | — | no / no | — |
+| `geoJSON` | json | jsonb | geometry, maxBytes, maxPositions | no / no | — |
 | `address` | json | jsonb | — | no / no | — |
 | `bigInteger` | bigInteger | numeric | precision, minValue, maxValue | yes / yes | admin |
 | `decimal` | decimal | numeric | precision, scale, roundingMode, minValue, maxValue | yes / yes | admin |
