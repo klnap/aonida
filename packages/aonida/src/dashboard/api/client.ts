@@ -358,6 +358,14 @@ export class DashboardClient {
     if (input.withoutTeams) params.set('withoutTeams', 'true')
     return this.#request(`/management/v1/access/users?${params}`, signal, isAccessUserList)
   }
+  fieldOptions(model: string, field: string, values: readonly unknown[], locale: string | undefined, signal: AbortSignal) {
+    return this.#mutation('/models/' + encodeURIComponent(model) + '/field-options', 'POST',
+      { field, values, locale }, (response): response is { options: { value: string; label: string }[] } =>
+        isRecord(response) && Array.isArray(response.options) && response.options.length <= 500 &&
+        response.options.every(item => isRecord(item) && typeof item.value === 'string' && typeof item.label === 'string'),
+      {}, signal).then(result => result.options)
+  }
+
   lookupActiveIdentities(model: string, field: string, query: string, signal?: AbortSignal): Promise<readonly DashboardIdentityOption[]> {
     const params = new URLSearchParams({ model, field, limit: '30' })
     if (query.trim()) params.set('q', query.trim())

@@ -1436,6 +1436,8 @@ export const en = {
       searchTelephoneCountries: 'Search countries by name or calling code',
       noTelephoneCountries: 'No matching countries',
       noMatchingOptions: 'No matching options.',
+      retryOptions: 'Options could not be loaded. Retry',
+      staleOption: 'This choice is unavailable. Select another value.',
       generateSlug: 'Generate slug',
       regenerateSlug: 'Regenerate slug',
       markdownPreview: 'Preview',

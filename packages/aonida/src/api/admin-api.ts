@@ -1,3 +1,4 @@
+import { optionField, requestedOptions } from './field-options.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { documentValidator, matchesRevision } from './document-validator.js'
 import {
@@ -345,6 +346,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const personalTablePreference = /^(GET|PUT)$/.test(context.req.method) && /^\/api\/admin\/perspectives\/[^/]+$/.test(requestUrl.pathname)
     const commentRequest = /^(GET|POST)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/comments$/.test(requestUrl.pathname)
     const paletteRequest = context.req.method === 'GET' && requestUrl.pathname === '/api/admin/search'
+    const fieldOptionsRequest = context.req.method === 'POST' && /^\/api\/admin\/models\/[^/]+\/field-options$/.test(requestUrl.pathname)
     const presenceRequest = /^(GET|POST|DELETE)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/(?:presence|coordination)$/.test(requestUrl.pathname)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
       (personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || paletteRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
@@ -404,7 +406,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
-          const decision = personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || paletteRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
+          const decision = personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || fieldOptionsRequest || paletteRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', actor: roleActor, setCookies: sessionActor.setCookies }
       }
@@ -2724,6 +2726,39 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     return db.leases
   }
 
+  app.post('/api/admin/models/:model/field-options', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const compiled = runtime.schema.models.find(item => item.id === model.id)
+      const actor = currentActor()
+      const denied = () => new OperationError('RECORD_ACCESS_DENIED', 'Field options are unavailable.')
+      if (!compiled || compiled.upload || actor?.type !== 'user' || !canReadEditorialDocument(actor, compiled, 'draft') ||
+          !['create', 'update'].some(action => authorizeHumanPermissions(actor,
+            ['documents:write', 'model.' + permissionSegment(model.id) + ':' + action]).allowed)) throw denied()
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['field', 'locale', 'values'])
+      const field = optionField(compiled.fields, requiredString(body.field, 'field'))
+      if (!field || field.readOnly || field.sensitive) throw denied()
+      if (!actor.superAdmin) {
+        const grants = roleFieldScope(compiled, runtime.schema.models, actor.permissions)
+        const owner = compiled.fields.find(item => item.name === field.path.split(/[.[{]/)[0])
+        if (!owner || !roleHasEveryFieldGrant(model.id, [owner], grants, 'read') ||
+            !roleHasEveryFieldGrant(model.id, [owner], grants, 'write') ||
+            field.dependsOn?.some(key => (key.startsWith('$root.') || field === owner) &&
+              !isRoleQueryablePath(model.id, compiled.fields, key.replace(/^\$root\./, ''), grants))) throw denied()
+      }
+      const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
+      const modules = runtime.fieldRuntime()?.modulesFor?.(model.id, field.path)
+      const choices = await requestedOptions(field, body.values, {
+        model: model.id, actor: Object.freeze({ type: actor.type, id: actor.id }), locale,
+        signal: context.req.raw.signal, app: modules ? Object.freeze({ modules }) : undefined,
+      })
+      return context.json({ options: choices.map(choice => ({ value: choice.value,
+        label: resolveDashboardText(choice.label, locale ?? 'en') ?? choice.value })) })
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.post('/api/admin/models/:model/documents/:id/coordination', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
@@ -4109,6 +4144,7 @@ function projectField(field: CompiledField): DashboardField {
     } } : {}),
     ...(field.options ? { options: field.options.map(option => ({ value: option.value,
       label: resolveDashboardText(option.label, 'en') ?? option.value, ...projectDisplayText({ label: option.label }) })) } : {}),
+    ...(field.resolveOptions ? { optionSource: { path: field.path, dependsOn: field.dependsOn ?? [] } } : {}),
     ...(field.optionsFrom ? { optionsFrom: field.optionsFrom } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo } : {}),
     ...(field.nativeUserDirectory ? { nativeUserDirectory: true as const } : {}),

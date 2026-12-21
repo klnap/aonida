@@ -38,3 +38,32 @@ test('async membership uses the final candidate and rejects unavailable or stale
     expect((await update({ country: 'DE', city: 'ber' })).city).toBe('ber')
   })
 }, 60000)
+
+test('Dashboard binds declared dependencies and the authenticated actor only', () => {
+  const calls = []
+  const customer = model({
+    enabled: select({ options: ['yes', 'no'] }),
+    city: select({ dependsOn: ['enabled'], options: ({ actor, parent, document, signal }) => {
+      calls.push({ actor: actor.type, parent, document, cancelled: signal.aborted })
+      return parent.enabled === 'yes' ? ['Warsaw'] : []
+    } }),
+  })
+  return customScenario([customer], async ({ request, anonymous, dashboard }) => {
+    const endpoint = '/api/admin/models/customer/field-options'
+    const { models } = await request('/api/admin/bootstrap')
+    expect(models[0].fields.find(field => field.name === 'city').optionSource).toEqual({ path: 'city', dependsOn: ['enabled'] })
+    const body = { field: 'city', values: ['yes'] }
+    await anonymous(endpoint, "POST", body, 401)
+    for (const bad of [{ ...body, actor: 'admin' }, { ...body, values: [] }, { ...body, values: [{ eq: true }] }, { ...body, field: 'enabled' }]) {
+      const response = await request(endpoint, 'POST', bad, 'raw')
+      expect([400, 403, 422]).toContain(response.status)
+    }
+    expect(calls).toEqual([])
+    const result = await request(endpoint, 'POST', body, 'raw')
+    expect(result.headers.get('cache-control')).toContain('no-store')
+    expect(await result.json()).toEqual({ options: [{ value: 'Warsaw', label: 'Warsaw' }] })
+    expect(calls).toEqual([{ actor: 'user', parent: { enabled: 'yes' }, document: { enabled: 'yes' }, cancelled: false }])
+    const client = await dashboard()
+    expect(await client.fieldOptions(name, "city", ["no"], undefined, new AbortController().signal)).toEqual([])
+  })
+}, 60000)

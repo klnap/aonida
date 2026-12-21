@@ -3040,7 +3040,9 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     </RadioGroup>} /> : ['segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) ? <Controller control={control} name={name} render={({ field: input }) => <div role="group" {...controlAssociation} className="flex flex-wrap gap-2">
       {options.map(option => <Button key={option.value} type="button" size={field.type === 'cardSelect' ? "default" : "sm"} variant={input.value === option.value ? 'secondary' : "secondary"} aria-pressed={input.value === option.value}
         disabled={disabled} onClick={() => input.onChange(option.value)}>{option.label}</Button>)}
-    </div>} /> : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
+    </div>} /> : field.type === 'select' && field.optionSource ? <ContextualSelect field={field} source={field.optionSource}
+      client={client} disabled={disabled} modelId={modelId} locale={locale} controlId={controlId} />
+    : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
       const current = options.find(option => option.value === input.value) ?? null
       return <div className="flex min-w-0 items-center gap-2">
         <Combobox.Root items={options} value={current} disabled={disabled}
@@ -3089,6 +3091,51 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       {suffix && <InputGroupAddon align="inline-end">{suffix}</InputGroupAddon>}
     </InputGroup> : <Input {...scalarInputProps} />)
   return field.type === 'richText' && !CustomEditor ? surface : renderInFocus(surface, field.type === 'json')
+}
+
+function ContextualSelect({ field, source, client, disabled, modelId, locale, controlId }: {
+  field: DashboardField; source: NonNullable<DashboardField['optionSource']>; client: DashboardClient
+  disabled: boolean; modelId: string; locale: string | undefined; controlId: string
+}) {
+  const { t } = useTranslation('dashboard')
+  const { control } = useFormContext<FieldValues>()
+  const { field: input, fieldState } = useController({ name: field.name, control })
+  const paths = useMemo(() => source.dependsOn.map(key => key.startsWith('$root.') ? key.slice(6)
+    : [...field.name.split('.').slice(0, -1), key].join('.')), [field.name, source])
+  const values = useWatch({ control, name: paths })
+  const ready = values.every(value => typeof value === 'boolean' || typeof value === 'number' ||
+    typeof value === 'string' && value.length > 0)
+  const [active, activate] = useState(false)
+  const session = useQueryClient().getQueryData<DashboardBootstrap>(bootstrapKey)
+  const choices = useQuery({
+    queryKey: ['dashboard', 'field-options', session?.sessionRow, session?.accessScope, modelId, source.path, locale, values],
+    queryFn: ({ signal }) => client.fieldOptions(modelId, source.path, values, locale, signal),
+    enabled: active && ready && !disabled, retry: false, gcTime: 0, refetchOnWindowFocus: false,
+  })
+  const items = choices.data ?? []
+  const current = items.find(option => option.value === input.value)
+  const selected = current ?? (typeof input.value === 'string' && input.value ? { label: input.value, value: input.value } : null)
+  return <div className="grid gap-1">
+    <Combobox.Root items={items} value={selected} disabled={disabled || !ready}
+      onOpenChange={open => { if (open) activate(true) }}
+      itemToStringLabel={option => option.label} itemToStringValue={option => option.value}
+      isItemEqualToValue={(option, value) => option.value === value.value}
+      filter={(option, query) => option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())}
+      onValueChange={option => input.onChange(option?.value ?? null)}>
+      <Combobox.Trigger id={controlId} data-editorial-control ref={input.ref} onBlur={input.onBlur}
+        aria-invalid={fieldState.invalid} aria-labelledby={controlId + '-label'}>
+        {selected?.label ?? t('editor.fields.selectPlaceholder')}
+      </Combobox.Trigger>
+      <Combobox.Content>
+        <Combobox.Input aria-label={t('editor.fields.searchOptions')} />
+        <Combobox.Empty>{choices.isFetching ? t('editor.fields.loadingContent') : t('editor.fields.noMatchingOptions')}</Combobox.Empty>
+        <Combobox.List><Combobox.Collection>{option => <Combobox.Item key={option.value} value={option}>{option.label}</Combobox.Item>}</Combobox.Collection></Combobox.List>
+      </Combobox.Content>
+    </Combobox.Root>
+    {choices.isError && <Button type="button" disabled={disabled || !ready} onClick={() => void choices.refetch()}>{t('editor.fields.retryOptions')}</Button>}
+    {selected && (!ready || choices.isSuccess && !current) && <Text role="status" size="small">{t('editor.fields.staleOption')}</Text>}
+    {selected && !field.required && <Button type="button" disabled={disabled} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+  </div>
 }
 
 function FieldMetadata({ field, value }: { field: DashboardField; value: unknown }) {

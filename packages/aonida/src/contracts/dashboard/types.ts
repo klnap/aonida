@@ -173,6 +173,7 @@ export interface DashboardField {
     readonly section?: { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText }
   }
   readonly options?: readonly { readonly label: string; readonly value: string; readonly dashboardText?: DashboardDisplayText }[]
+  readonly optionSource?: { readonly path: string; readonly dependsOn: readonly string[] }
   readonly optionsFrom?: import("../../models/types.js").DynamicOptionsSource
   readonly relationTo?: string
   readonly nativeUserDirectory?: true
