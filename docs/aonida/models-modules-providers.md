@@ -630,3 +630,22 @@ const cta = link({
 ```
 
 Simple links keep their string representation and ordinary localized label. The types list opts into a group with required href. Enable optional label text, target (_self or _blank) and rel choices separately. Switching an existing scalar field to this shape requires a data migration. Use the existing cms:ref/model/id URI for internal and media links. Models limits internal targets and media accepts registered uploads. Other destinations are absolute HTTP(S) without credentials, a single simple mailto address, canonical international tel URI or fragment. Existing reference checks still apply. The group supports standard localization. Applications rendering new tabs should enforce safe opener behavior independently of supplied attributes.
+
+## Relationship metadata
+
+### Example Usage
+
+A publisher can assign different credits to the same author on different books. The author stays in the author collection and only the credit belongs to the book.
+
+```ts
+import { reference, percentage, text } from 'aonida/fields'
+
+const authors = reference('author', {
+  many: true, minItems: 1, maxItems: 12,
+  fields: { role: text({ required: true }), contribution: percentage() },
+})
+```
+
+Supply an ordered array of entries like `{ target: authorId, metadata: { role: 'editor', contribution: 25 } }`. Keep each returned item id on edits. Duplicate targets are rejected. The helper expands to an array with a required single reference and a required metadata group. Localization and authorization apply to the owning array. Drafts, publication and revision snapshots use ordinary array semantics. Whole-array writes use the source document version. Reference integrity, dependency inspection and deletion checks follow the nested target. After projection migration, the existing source-target pair table stores the referenced ID under a path incorporating the stable item ID. JSONB stores the row structure, ordering and authored metadata.
+
+Use a separate intermediate model for reverse collection queries, independent access control, independent lifecycle, metadata indexing, inverse fields, assignment constraints or filtered relationship pickers. Changing a simple many reference to this shape requires an explicit migration assigning item identities and metadata.

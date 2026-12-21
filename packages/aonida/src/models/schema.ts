@@ -514,7 +514,7 @@ function compileUniqueBy(field: ArrayField, children: readonly CompiledField[], 
     for (const [index, part] of parts.entries()) {
       const child = scope.find(candidate => candidate.name === part)
       if (!child || (index === parts.length - 1
-        ? !['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'].includes(child.dataType)
+        ? !(child.type === 'relationship' && !child.hasMany) && !['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'].includes(child.dataType)
         : child.type !== 'group'))
         fail('INVALID_FIELD', `Expected a scalar uniqueBy path at "${path}.${key}".`)
       scope = child.fields ?? []

@@ -378,3 +378,9 @@ void pounds
 measurement({ unit: 'box' })
 // @ts-expect-error The reference unit must be declared.
 measurement({})
+
+reference('author', { many: true, fields: { role: text(), pages: integer({ min: 1 }) } })
+// @ts-expect-error Association metadata belongs to a to-many relationship.
+reference('author', { fields: { role: text() } })
+// @ts-expect-error An association row has one target model.
+reference(['user', 'author'], { many: true, fields: { role: text() } })

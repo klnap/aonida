@@ -113,10 +113,32 @@ type ReferenceDefinition<T extends Reference> = Omit<T, 'to' | 'many'> &
   (T extends { many: true } ? { readonly hasMany: true } : { readonly hasMany?: boolean })
 
 type ReferenceOptions = Omit<Reference, 'to'>
+type AssociationOptions<F extends FieldMap> = Pick<ReferenceOptions, 'label' | 'description' | 'localized' | 'required' | 'immutable' | 'trackChanges'> & {
+  readonly many: true
+  readonly fields: F
+  readonly minItems?: number
+  readonly maxItems?: number
+}
+function association<const F extends FieldMap>(to: string, options: AssociationOptions<F>) {
+  const { many, fields, minItems, maxItems, ...rest } = options
+  if (many !== true || typeof to !== 'string' || !to.trim() || !fields || !Object.keys(fields).length ||
+      Object.keys(rest).some(key => !['label', 'description', 'localized', 'required', 'immutable', 'trackChanges'].includes(key)))
+    throw new OperationError('INVALID_FIELD', 'Association fields require many: true, one target, and nonempty metadata. Use a separate model for inverse or assignment rules.')
+  return array({ ...rest, uniqueBy: 'target', ...(minItems !== undefined && { minRows: minItems }),
+    ...(maxItems !== undefined && { maxRows: maxItems }), fields: {
+      target: { type: 'relationship' as const, relationTo: to, required: true },
+      metadata: group({ fields, required: true }),
+    } })
+}
+export function reference<const F extends FieldMap>(to: string, options: AssociationOptions<F>): ReturnType<typeof association<F>>
 export function reference<const Target extends Reference['to'], const T extends ReferenceOptions = {}>(
   to: Target, options?: Exact<T, ReferenceOptions>,
 ): ReferenceDefinition<T & { readonly to: Target }>
-export function reference(to: Reference['to'], options: ReferenceOptions = {}) {
+export function reference(to: Reference['to'], options: ReferenceOptions | AssociationOptions<FieldMap> = {}): { readonly type: 'array' | 'relationship' | 'polymorphicRelationship'; readonly hasMany?: boolean; readonly relationTo?: string; readonly targets?: readonly string[] } {
+  if ('fields' in options) {
+    if (typeof to !== 'string') throw new OperationError('INVALID_FIELD', 'Association metadata requires a single target model.')
+    return association(to, options)
+  }
   const { many, ...rest } = options
   const targets = typeof to === 'string' ? [to] : to
   if (['to', 'weak', 'strong', 'cascade', 'restrict', 'onDelete', 'relationTo', 'hasMany'].some(key => key in options) || !Array.isArray(targets) || !targets.length || targets.some(target => typeof target !== 'string' || !target.trim()) || new Set(targets).size !== targets.length)

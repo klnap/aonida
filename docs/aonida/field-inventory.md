@@ -29,7 +29,7 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `text` | string | text | trim, case, unicode, normalize, minLength, maxLength | yes / yes | text |
 | `textarea` | string | text | trim, case, unicode, normalize, minLength, maxLength, minRows, maxRows | yes / yes | text |
 | `richText` | richText | jsonb | editor, minLength, maxLength, minWords, maxWords, allowedNodes, allowedMarks, headingLevels, linkProtocols | no / no | text |
-| `reference` | ID or polymorphic | text, pairs or jsonb | target argument, many, inverse, assignment, filter | yes / no | — |
+| `reference` | ID or polymorphic | text, pairs or jsonb | target argument, many, inverse, assignment, filter, fields (association rows), minItems and maxItems (rows) | yes / no | — |
 | `media` | json | jsonb | to, many, usage (single only) | no / no | — |
 | `image` | assetUsage | jsonb | accept, maxSize, minWidth, maxWidth, minHeight, maxHeight, aspectRatio, crop, focalPoint, requireAlt | no / no | — |
 | `video` | assetUsage | jsonb | image options, minDuration, maxDuration | no / no | — |
