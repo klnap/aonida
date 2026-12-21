@@ -59,7 +59,15 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
   const { ttl, bytes, timeout, identity } = cacheSettings(provider)
   const minUses = limit(provider.minUses, 1, 16)
   const uses = new Map<string, number>()
-  const secret = identity?.secret ?? randomBytes(32)
+  const binding = binaryBinding(provider.open)
+  let secret: string | Buffer
+  let unavailable = false
+  try { secret = identity?.secret ?? binding?.localSecret?.() ?? randomBytes(32) }
+  catch {
+    // No unsigned or ephemeral publication into persistent shared storage.
+    unavailable = true
+    secret = randomBytes(32)
+  }
   const sign = (key: string, value: Stored) => createHmac('sha256', secret).update(key).update(':').update(value).digest('base64url')
   const { representation } = policy
   const counters = { staticHits: 0, staticBytes: 0, hits: 0, misses: 0, bypasses: 0, coalesced: 0, invalidations: 0, providerErrors: 0, providerTimeouts: 0,
@@ -67,13 +75,13 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     corrupt: 0, oversized: 0, versionBypasses: 0, validations: 0, validationMs: 0, lookupMs: 0, populationMs: 0, fills: 0 }
   const flights = new Map<string, Promise<string | undefined>>()
   const observed = new Map<string, string>()
-  const binding = binaryBinding(provider.open)
   const codec = cacheCodec(binding?.enabled ?? false, bytes)
   let store: CacheStore<Stored> | undefined
   let specification: string | undefined
   let pending = 0
   let closed = false
-  let retryAfter = 0
+  let retryAfter = unavailable ? Infinity : 0
+  if (unavailable) counters.providerErrors++
   // Bound unresolved work even for a provider that ignores its own timeouts.
   async function attempt<T>(work: () => Promise<T>, budget: number): Promise<T | undefined> {
     if (pending >= 8 || budget <= 0) return

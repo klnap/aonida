@@ -7,7 +7,7 @@ Omit `providers.cache` to disable storage. Use `app.cache` for JSON data that ma
 Choose one provider. Memory works well for repeated public calculations on a warm instance. Cold starts lose it. Use a distinct deployment namespace and secret per application and environment for shared storage. Replicas intentionally share only with matching settings. Change the namespace before restoring a database or changing incompatible result formats.
 
 ```ts
-import { Config, Module, createApp, memoryCache, postgresCache, redisCache } from 'aonida'
+import { Config, Module, createApp, memoryCache, postgresCache, redisCache, sqliteCache } from 'aonida'
 
 const database = { url: process.env.DATABASE_URL! }
 const shared = { namespace: 'store-production-v2', secret: process.env.CACHE_SECRET! }
@@ -23,6 +23,7 @@ const app = await createApp(local)
 | --- | --- | --- | --- |
 | Disabled | Always misses | No storage | Omit provider |
 | Memory | Two local LRU keys, zero SQL | One App | No services |
+| SQLite | One paired local read, zero PostgreSQL statements | Same local file and identity | Private persistent directory |
 | PostgreSQL | One indexed statement | Same writable database | Prepare the result table below |
 | Redis or Valkey | One script, zero SQL | Same standalone server and database | Optional ioredis and ACLs below |
 
@@ -30,7 +31,7 @@ Application-only caching needs no Content triggers. Follow the published Content
 
 ## Automatic storage compression
 
-Memory and Redis (including Valkey) automatically compress eligible application, module and published Content results. Omit `compression` or set it to `true`. PostgreSQL stores text and delegates compression to TOAST. Custom text providers keep their existing contract. Omit the cache provider to disable caching entirely.
+Memory, SQLite and Redis (including Valkey) automatically compress eligible application, module and published Content results. Omit `compression` or set it to `true`. PostgreSQL stores text and delegates compression to TOAST. Custom text providers keep their existing contract. Omit the cache provider to disable caching entirely.
 
 The signed JSON envelope must fit `maxEntryBytes` **before** compression. From 1024 UTF-8 bytes the framework tries native Zstd level 1, falling back to Gzip when the runtime lacks working bounded Zstd support. It keeps plain text if neither works, compression fails or the complete binary entry would save no bytes. The key, expiry, authorization checks, Content version validation and HTTP ETag stay unchanged. Integrity checks run before bounded decompression. Compression offers no confidentiality.
 
@@ -97,6 +98,56 @@ const known = await app.cache.has('count')
 const afterCatalogCommit = () => app.cache.invalidate({ tags: ['products'] })
 await app.cache.delete('count')
 ```
+
+## SQLite on one host
+
+### Example Usage — Small VPS
+
+Use a private local SSD for persistent results when RAM is limited. The default configuration below uses the same `database` as the first example. PostgreSQL remains the primary database. The provider needs no SQLite package, service, worker or PostgreSQL migration.
+
+```ts
+const persistent = Config({ database, providers: { cache: sqliteCache() } })
+const custom = sqliteCache({ path: './storage/cache.db', compression: false })
+const isolated = sqliteCache({ path: './storage/other.db', ...shared })
+```
+
+The default file is `./.aonida/cache/cache.db`. Relative paths resolve from the configured application root or the working directory when used directly. Use a dedicated file per application and environment. The App resolves a random 256-bit signing key in `cache.db.key` beside the database. Keep both private and persistent. Alternatively supply **both** a stable namespace and an independent secret of at least 32 bytes as in `isolated`. Processes using the same identity and database intentionally share results. Separate explicit namespaces can share a file and its capacity. Never reuse an authentication secret.
+
+The driver loads on first storage access. Verified on Node 26.13.1 and Bun 1.4.5 with native `node:sqlite`. The directory must support local locking, hard links and shared memory. Run all sharing processes as the same service account. New directories use mode 0700 and files 0600. On POSIX keep files owner-only and the immediate directory owner-controlled without group or other write access. Protect ancestor directories and use equivalent ACLs on other systems. Keep the entire directory outside web roots, asset trees, source control and build artifacts. Ignore custom paths including their key, temporary files, journal, WAL and SHM. Compression and integrity checks provide no encryption.
+
+### Example Usage — Remote PostgreSQL and persistent catalogs
+
+A local hit can avoid a remote aggregate query. Keep only results safe for everyone in the scope. A restarted process can reuse unexpired results with the same file, identity, owner and logical key. Change the key version when the result shape changes.
+
+```ts
+const storefront = await createApp(persistent)
+try {
+  const highlights = await storefront.cache.remember(
+    'highlights:en:v1', { ttl: 300, tags: ['catalog'] }, featured,
+  )
+  const orderSummary = await storefront.cache.remember('orders:v1', { ttl: 60 }, totals)
+} finally {
+  await storefront.close()
+}
+```
+
+Invalidate `catalog` after a committed catalog change. A local TTL hit needs no PostgreSQL validation. Published Content still checks authoritative versions. Coalescing covers one App. Independent processes may both compute a miss.
+
+### Example Usage — Docker and multiple local processes
+
+For a container with application root `/srv/app`, provision a local named volume owned by the service account and mount it with `--mount type=volume,source=store-cache,target=/srv/app/.aonida/cache`. Mount the entire directory so all local replicas see the same key, database, `-wal` and `-shm` files. Close Apps before moving the volume. SQLite permits concurrent readers and one writer. Synchronous I/O can delay the event loop. Writer contention can cause a cache bypass or a false mutation result. Check invalidation results and retry after recovery when fresh data matters.
+
+### Example Usage — Choosing a provider
+
+Use Memory for one warm instance and disposable results. SQLite suits local persistence or several processes on a single host. For multiple hosts use PostgreSQL to reuse existing database infrastructure or Redis or Valkey for a dedicated shared cache. Never coordinate SQLite WAL across NFS or network volumes. Ephemeral serverless filesystems may be read-only or disappear between invocations. Prefer Memory or a shared provider there.
+
+### Storage pressure and recovery
+
+The 64 MiB main database ceiling applies to all namespaces together. Allow extra space for WAL, SHM and temporary files. Expiry is enforced on reads. Writes periodically reclaim up to four expired rows through an index. Invalidation changes generations immediately on success. Superseded results can remain until expiry or replacement. Reclaimed pages are reused inside the file. The file need not shrink. Full storage can reject fills until space becomes available. No request runs a full vacuum.
+
+Invalid options fail configuration. A missing driver, busy writer, unsupported schema, read-only path or full disk can trigger ordinary cache fallback and provider backoff. Check protected provider error counters. A missing key for an existing database or an invalid key disables storage for that App lifetime. Repair permissions and restart. Never restore an old cache over newer data.
+
+For a disposable reset, stop **every** process using the file, verify ownership, then move the dedicated directory including sidecars and key to private quarantine. Restart with an empty private directory to rebuild. Preserve unknown databases for investigation. For explicit credentials keep them consistent across replicas. Follow the separate Content recovery procedure below after restoring PostgreSQL.
 
 ## Example Usage — Custom inventory module
 

@@ -1,5 +1,8 @@
 node_modules/
 .aonida/
+cache.db
+cache.db-*
+cache.db.*
 .tbd/
 dist/
 apps/playground/.generated/

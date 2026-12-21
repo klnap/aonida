@@ -4,6 +4,8 @@ Use `Model.collection()` for a collection and `Model.singleton()` for one logica
 
 ## Application configuration
 
+Use [providers.cache](caching.md) for optional Memory, local persistent SQLite, PostgreSQL, Redis or Valkey result storage. SQLite only stores disposable cache data. The application database remains PostgreSQL.
+
 This complete `app.config.ts` uses one registry for both kinds. Split the declarations into files and import them directly as the project grows.
 
 ```ts

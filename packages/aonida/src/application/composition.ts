@@ -1,3 +1,4 @@
+import { atCacheRoot } from '../providers/cache/sqlite.js'
 import { OperationError } from '../errors.js'
 import { jsonLogger } from '../logging.js'
 import { createAppServices } from './app-services.js'
@@ -22,7 +23,7 @@ export function createAppServicesFromConfig(config: AppConfig, options: { readon
   const storage = { ...providers?.storage, default: primary, media: providers?.storage?.media ?? primary }
   return createAppServices({
     ...native,
-    providers: { ...providers, storage },
+    providers: { ...providers, storage, ...(providers?.cache && options.root ? { cache: atCacheRoot(providers.cache, options.root) } : {}) },
     ...(dashboard?.i18n ? { dashboard: { i18n: dashboard.i18n } } : {}),
     logger,
     database: postgres({ url, deliverEvent: options.deliverEvent, migrations: { folder }, ...(outbox ? { outbox: { ...outbox, logger } } : {}) }),

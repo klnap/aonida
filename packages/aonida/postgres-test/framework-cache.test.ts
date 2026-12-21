@@ -1,4 +1,8 @@
-import { expect, test } from 'vite-plus/test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { sqliteCache } from '../src/providers/cache/sqlite.js'
+import { expect, onTestFinished, test } from 'vite-plus/test'
 import { Module } from '../src/models/types.js'
 import { createApp } from '../src/application/instance.js'
 import { createAppServices } from '../src/application/app-services.js'
@@ -8,7 +12,14 @@ import { postgresCache, preparePostgresCache } from '../src/providers/cache/post
 import { redisCache } from '../src/providers/cache/redis.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
+function sqlite() {
+  const root = mkdtempSync(join(tmpdir(), 'aonida-provider-'))
+  onTestFinished(() => rmSync(root, { force: true, recursive: true }))
+  return sqliteCache({ path: join(root, 'cache.db') })
+}
+
 const providers = {
+  sqlite,
   memory: () => memoryCache(),
   postgres: (url: string) => postgresCache({ url, namespace: crypto.randomUUID(), secret: crypto.randomUUID(), timeoutMs: 500 }),
   redis: () => redisCache({ url: process.env.AONIDA_CACHE_REDIS_URL!, namespace: crypto.randomUUID(), secret: crypto.randomUUID(), timeoutMs: 500 }),
@@ -80,7 +91,7 @@ for (const [name, factory] of Object.entries(providers)) {
     }, 30000)
 }
 
-test('module-owned views and transaction boundaries isolate cache state', async () => {
+test.each([memoryCache, sqlite])('%s module-owned views and transaction boundaries isolate cache state', async factory => {
   await withDatabase(async url => {
     await migrate({ url, folder: playgroundMigrations })
     const feature = <const N extends string>(name: N) => Module({
@@ -88,7 +99,7 @@ test('module-owned views and transaction boundaries isolate cache state', async 
       async setup({ app }) { await app.cache.set('summary', name, { tags: ['shared'] }) },
       api: ({ app }) => ({ read: () => app.cache.get('summary'), clear: () => app.cache.clear() }),
     })
-    const app = await createApp({ models: [], modules: [feature('inventory'), feature('billing')], database: { url, migrations: playgroundMigrations }, providers: { cache: memoryCache() } })
+    const app = await createApp({ models: [], modules: [feature('inventory'), feature('billing')], database: { url, migrations: playgroundMigrations }, providers: { cache: factory() } })
     try {
       await app.cache.set('summary', 'global')
       await app.modules.get('inventory').clear()
@@ -97,7 +108,7 @@ test('module-owned views and transaction boundaries isolate cache state', async 
       expect(await app.cache.get('summary')).toBe('global')
     } finally { await app.close() }
 
-    const services = await createAppServices({ models: [], database: postgres({ url }), providers: { cache: memoryCache() } })
+    const services = await createAppServices({ models: [], database: postgres({ url }), providers: { cache: factory() } })
     try {
       await services.cache.set('summary', 'committed')
       await expect(services.database!.transaction(async tx => {
