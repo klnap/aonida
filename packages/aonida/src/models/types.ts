@@ -246,6 +246,7 @@ export interface GroupField extends FieldBase<'group'> {
 }
 
 export interface ArrayField extends FieldBase<'array'> {
+  readonly uniqueBy?: string | readonly string[]
   readonly fields: readonly Field[]
   readonly minRows?: number
   readonly maxRows?: number

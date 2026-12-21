@@ -66,3 +66,12 @@ test('preserves stored identities and rejects ambiguous authoring inputs', () =>
   expect(() => group({ fields: [] } as never)).toThrow()
   expect(() => reference('article', { to: 'page' } as never)).toThrow()
 })
+
+test('compiles unique array keys through groups and rejects ambiguous or structured keys', () => {
+  const compile = (uniqueBy: string | readonly string[]) => compileAppSchema({ models: [Model.collection({
+    name: 'catalog', localization: 'none',
+    fields: { variants: array({ uniqueBy, fields: { sku: text(), region: group({ fields: { code: text() } }) } }) },
+  })] }).models[0]!.fields[0]!
+  expect(compile(['sku', 'region.code']).uniqueBy).toEqual([['sku'], ['region', 'code']])
+  for (const key of [[], ['sku', 'sku'], 'region', 'unknown', 'sku.name', '']) expect(() => compile(key)).toThrow(/uniqueBy/)
+})

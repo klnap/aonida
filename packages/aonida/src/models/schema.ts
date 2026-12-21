@@ -60,6 +60,7 @@ export interface CompiledField {
   readonly minItems?: number
   readonly maxItems?: number
   readonly uniqueItems?: boolean
+  readonly uniqueBy?: readonly (readonly string[])[]
   readonly unit?: 'seconds' | 'minutes' | 'hours'
   readonly scale?: number
   readonly roundingMode?: import('./exact-number.js').DecimalRoundingMode
@@ -476,6 +477,26 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
   })
 }
 
+function compileUniqueBy(field: ArrayField, children: readonly CompiledField[], path: string) {
+  const keys = typeof field.uniqueBy === 'string' ? [field.uniqueBy] : field.uniqueBy
+  if (!Array.isArray(keys) || !keys.length || new Set(keys).size !== keys.length)
+    fail('INVALID_FIELD', `Expected distinct uniqueBy paths at "${path}".`)
+  return keys.map((key: unknown) => {
+    if (typeof key !== 'string' || !key) fail('INVALID_FIELD', `Expected a uniqueBy path at "${path}".`)
+    const parts = key.split('.')
+    let scope = children
+    for (const [index, part] of parts.entries()) {
+      const child = scope.find(candidate => candidate.name === part)
+      if (!child || (index === parts.length - 1
+        ? !['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'].includes(child.dataType)
+        : child.type !== 'group'))
+        fail('INVALID_FIELD', `Expected a scalar uniqueBy path at "${path}.${key}".`)
+      scope = child.fields ?? []
+    }
+    return parts
+  })
+}
+
 function compileField(
   field: Field,
   modelId: string,
@@ -587,6 +608,7 @@ function compileField(
     ...('valueType' in field ? { valueType: field.valueType } : {}),
     ...('minItems' in field && field.minItems !== undefined ? { minItems: field.minItems } : {}),
     ...('maxItems' in field && field.maxItems !== undefined ? { maxItems: field.maxItems } : {}),
+    ...(isArrayField(field) && field.uniqueBy !== undefined ? { uniqueBy: compileUniqueBy(field, children ?? [], path) } : {}),
     ...('uniqueItems' in field && field.uniqueItems !== undefined ? { uniqueItems: field.uniqueItems } : {}),
     ...('unit' in field && field.unit !== undefined ? { unit: field.unit } : {}),
     ...('scale' in field && field.scale !== undefined ? { scale: field.scale } : field.type === 'money' ? { scale: 2 } : field.type === 'bigInteger' ? { scale: 0 } : field.type === 'decimal' || field.type === 'decimalRange' ? { scale: 18 } : {}),

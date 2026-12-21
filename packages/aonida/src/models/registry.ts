@@ -480,7 +480,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     bigInteger: ['precision', 'minValue', 'maxValue'], decimal: ['precision', 'scale', 'roundingMode', 'minValue', 'maxValue'], money: ['precision', 'scale', 'roundingMode', 'currencies'],
     numberRange: ['min', 'max'], decimalRange: ['precision', 'scale', 'roundingMode', 'minValue', 'maxValue'],
     group: ['fields'],
-    array: ['fields', 'minRows', 'maxRows'],
+    array: ['fields', 'minRows', 'maxRows', 'uniqueBy'],
     blocks: ['blocks', 'minRows', 'maxRows'],
     relationship: ['relationTo', 'hasMany', 'weak', 'inverse', 'assignment', 'filter'], userReference: ['relationTo', 'hasMany', 'weak', 'inverse', 'assignment', 'filter'], polymorphicRelationship: ['targets', 'hasMany'], union: ['variants'],
     table: ['columns', 'maxColumns', 'maxRows', 'allowedColumnTypes'],

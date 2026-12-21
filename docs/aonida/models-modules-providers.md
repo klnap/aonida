@@ -273,3 +273,18 @@ The raw API supports byte arrays and streams. Use `get`, `stat`, `exists`, `dele
 Set `migrations: 'owners/product'` on a model or `migrations: 'owners/catalog'` on a module to register an independent manifest. Paths are relative to the application migration directory. Put reviewed MikroORM migrations in the owner's `orm/` subdirectory. Owner IDs are `model:product` and `module:catalog`. Use unqualified table names in owner SQL. A model manifest must create its complete physical schema. Application migration generation excludes those models.
 
 Use `aonida migration:status --json` to inspect histories and `aonida migrate` to apply reviewed changes. Each owner commits separately. Reverse only a latest reversible migration with `aonida migration:rollback module:catalog MigrationName`. Removing a registration preserves stored data. Reinstall with the original identity and immutable manifest. A public table collision blocks owner readiness. Do not switch an existing public model to owner storage until an explicit reviewed data migration has reconciled its tables.
+
+## Unique array rows
+
+### Example Usage
+
+```ts
+import { array, text } from 'aonida/fields'
+
+const variants = array({
+  uniqueBy: ['country', 'sku'],
+  fields: { country: text({ required: true }), sku: text({ required: true }) },
+})
+```
+
+Use `uniqueBy: 'sku'` for one key. Dot paths such as `region.code` can traverse groups to a scalar. Each array value is checked independently in one pass over its projected rows. A missing or null component skips the tuple. Empty strings, zero and false participate. Equality uses the stored scalar representation, with case-sensitive strings. The error identifies the later row. Row IDs and ordering remain independent of the key. This provides no uniqueness across documents.

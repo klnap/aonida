@@ -135,6 +135,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
   if (field.type === 'array') {
     if (!Array.isArray(value)) throw invalid(path, 'expected an array', { reason: 'invalidList' })
     assertRows(field, value.length, path)
+    const unique = field.uniqueBy && new Set<string>()
     const ids = new Set<string>()
     return value.map((item, index) => {
       const record = asRecord(item, `${path}[${index}]`)
@@ -145,6 +146,15 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       const content = withoutKeys(record, new Set(['id']))
       assertKnownFields(field.fields ?? [], content, `${path}[${index}]`)
       const values = projectFields(field.fields ?? [], content, field.localized ? 'localized' : 'document', options, `${path}[${index}]`)
+      if (unique && field.uniqueBy) {
+        const tuple = field.uniqueBy.map(parts => parts.reduce<unknown>((node, part) =>
+          isRecord(node) && Object.hasOwn(node, part) ? node[part] : undefined, values))
+        if (tuple.every(component => component != null)) {
+          const key = JSON.stringify(tuple)
+          if (unique.has(key)) throw invalid(`${path}[${index}]`, 'duplicate array key', { reason: 'duplicateItem' })
+          unique.add(key)
+        }
+      }
       return { id, ...values }
     })
   }
