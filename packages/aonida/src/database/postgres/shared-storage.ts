@@ -39,10 +39,22 @@ export async function moveProviders(db: Database) {
     ['aonida_cache', 'aonida_cache_', ['versions', 'sources', 'history', 'results']],
     ['tbd_search', 'aonida_search_', ['entries', 'state', 'sources']],
   ] as const) {
-    const installed = await db.execute(sql`SELECT relname FROM pg_class WHERE relnamespace=to_regnamespace(${schema})
+    const installed = await db.execute(sql`SELECT relname, relpersistence,
+      ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped) AS columns
+      FROM pg_class c WHERE relnamespace=to_regnamespace(${schema})
       AND relname IN (${sql.join(tables)}) AND relkind='r'`)
     if (!installed.length) continue
     const cache = schema === 'aonida_cache'
+    const expected: Record<string, string> = cache ? {
+      results: 'namespace slot key payload expires', sources: 'model relation handler layout',
+      versions: 'model slot token', history: 'singleton epoch',
+    } : {
+      entries: 'model stage document_id locale field kind normalized tokens',
+      state: 'singleton fingerprint trigram_schema unaccent_schema ready', sources: 'source handler cursor done',
+    }
+    for (const row of installed) if (expected[row.relname]!.split(' ').some(name => !row.columns.includes(name))
+        || row.relname === 'results' && row.relpersistence !== 'u')
+      throw Error('Review unexpected provider object ' + schema + '.' + row.relname)
     const routines = await db.execute(sql`SELECT p.oid, proname, pg_get_function_identity_arguments(p.oid) AS args
       FROM pg_proc p WHERE pronamespace=to_regnamespace(${schema}) AND prokind='f' AND NOT prosecdef
         AND NOT EXISTS (SELECT FROM pg_depend WHERE classid='pg_proc'::regclass AND objid=p.oid AND deptype='e')`)

@@ -77,7 +77,8 @@ export async function adoptOwner(schema: CompiledSchema, entry: OwnerMigrationOp
     requireMatch(plan.owner === owner && plan.baseline === digest(text) && Array.isArray(plan.application) && plan.application.length,
       'Review the committed application transition.')
     if (executed.length) {
-      requireMatch(saved && executed.every((row, i) => row.name === manifest[i]?.name) &&
+      requireMatch(saved && objects.some(item => item.kind === 'adoption' && item.identity === first.name + ':' + owner)
+        && executed.every((row, i) => row.name === manifest[i]?.name) &&
         baseline.objects.every(item => objects.some(row => row.kind === item.kind && row.identity === item.identity) || executed.length > 1),
       'Existing history is not the adopted owner.')
       return { owner, state: 'already-adopted' }

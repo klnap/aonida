@@ -245,7 +245,13 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
         OR n.nspname='aonida_content' AND c.relname IN ('tags','tag_assignments')
         OR n.nspname='auth' AND c.relname IN (${sql.join(authTables)}))`)
   if (shared) {
+    const foreign = await db.execute(sql`SELECT s.relname AS source, t.relname AS target
+      FROM pg_constraint k JOIN pg_class s ON s.oid=k.conrelid JOIN pg_class t ON t.oid=k.confrelid
+      WHERE k.contype='f' AND s.relnamespace='public'::regnamespace AND t.relnamespace=s.relnamespace`)
+    const crossing = new Set(foreign.filter(edge => mapping.get(edge.source)?.schema !== mapping.get(edge.target)?.schema)
+      .flatMap(edge => [edge.source, edge.target]))
     for (const row of rows) {
+      if (crossing.has(row.relname)) row.foreign_edge = true
       const match = mapping.get(row.relname)
       const history = historiesByName.get(row.relname)
       if (row.nspname !== 'public' && (match || row.relname === 'mikro_orm_migrations' && namespaces.includes(row.nspname)))

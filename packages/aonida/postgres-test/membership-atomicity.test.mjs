@@ -130,20 +130,21 @@ check(
   'team and member pages keep matching totals across search and page boundaries',
   async ({ ax, ay, bx, x, a, b, request, change }) => {
     await change([bx, ay, ax])
-    const members = 'access/teams/' + x + '/members?limit=1'
+    const pagination = (page = 1) => '?pagination=' + encodeURIComponent(JSON.stringify({ mode: 'page', page, limit: 1, total: true }))
+    const members = 'access/teams/' + x + '/members'
     for (const [page, userId] of [
       [1, a],
       [2, b],
       [3, undefined],
     ]) {
-      const result = await request(members + '&page=' + page)
-      expect(result.total).toBe(2)
-      expect(result.members.map((m) => m.userId)).toEqual(userId ? [userId] : [])
+      const result = await request(members + pagination(page))
+      expect(result.pagination.total.items).toBe(2)
+      expect(result.results.map((m) => m.userId)).toEqual(userId ? [userId] : [])
     }
-    expect(await request(members + '&q=BEN')).toMatchObject({ total: 1, members: [{ userId: b }] })
-    const teams = 'access/users/' + a + '/teams?limit=1'
-    expect(await request(teams + '&page=2')).toMatchObject({ total: 2, teams: [{ name: 'Beta' }] })
-    expect(await request(teams + '&q=ALP')).toMatchObject({ total: 1, teams: [{ name: 'Alpha' }] })
+    expect(await request(members + pagination() + '&q=BEN')).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ userId: b }] })
+    const teams = 'access/users/' + a + '/teams'
+    expect(await request(teams + pagination(2))).toMatchObject({ pagination: { total: { items: 2 } }, results: [{ name: 'Beta' }] })
+    expect(await request(teams + pagination() + '&q=ALP')).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ name: 'Alpha' }] })
   },
 )
 
@@ -152,8 +153,8 @@ check(
   async ({ ax, ay, sql, state, change }) => {
     await change([ax])
     const before = await state()
-    await sql`create function auth.abort_version_change() returns trigger language plpgsql as $$ begin raise exception 'concurrent update' using errcode = '40001'; end; $$`
-    await sql`create trigger abort_version_change after update of authorization_version on public.cms_teams for each row execute function auth.abort_version_change()`
+    await sql`create function public.abort_version_change() returns trigger language plpgsql as $$ begin raise exception 'concurrent update' using errcode = '40001'; end; $$`
+    await sql`create trigger abort_version_change after update of authorization_version on public.cms_teams for each row execute function public.abort_version_change()`
     try {
       const result = await change([ay], [ax], 409)
       expect(result.error.code).toBe('CONCURRENCY_CONFLICT')

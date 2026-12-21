@@ -161,7 +161,9 @@ export function modelOwner(schema: CompiledSchema, id: string) {
 async function storageConflict(db: Database, schema: CompiledSchema, physical: PostgresSchema) {
   const [inventory] = await db.execute(sql`SELECT to_regclass('public.aonida_storage_owners') AS installed`)
   if (!inventory.installed) return
-  const rows = await db.execute(sql`SELECT identity, owner FROM public.aonida_storage_owners WHERE kind='relation'`)
+  const rows = await db.execute(sql`SELECT c.relname AS identity, o.owner FROM pg_class c
+    LEFT JOIN public.aonida_storage_owners o ON o.identity=c.relname AND o.kind='relation'
+    WHERE c.relnamespace='public'::regnamespace`)
   const claims = new Map(rows.map(row => [row.identity, row.owner]))
   for (const model of physical.models) {
     const expected = modelOwner(schema, model.model.id) ?? 'application'

@@ -185,8 +185,19 @@ function guardedMigration(entry: OwnerMigration, schema: string, adopt?: Adoptio
       const inventory = await this.execute(inventorySql)
       const rows = async () => JSON.stringify(await this.execute('SELECT * FROM public.aonida_storage_owners ORDER BY kind, identity'))
       const claims = await rows()
+      const histories = async () => {
+        const result = []
+        for (const row of inventory) {
+          if (row.kind !== 'relation' || !/^mikro_orm_migrations(?:_[a-z0-9_]+)?$/.test(row.identity) ||
+              row.identity.endsWith('_seq')) continue
+          result.push(await this.execute('SELECT id,name,executed_at FROM public."' + row.identity + '" ORDER BY id'))
+        }
+        return JSON.stringify(result)
+      }
+      const history = await histories()
       const source = new MigrationType(this.driver, this.config)
       if (this.ctx) source.setTransactionContext(this.ctx)
+      if (!source.isTransactional()) throw new OwnerMigrationError('Owner migrations must be transactional.')
       if (adopt) {
         const migration = source as Migration & { adopt?: () => Promise<void> }
         if (!migration.adopt) throw new OwnerMigrationError('A reviewed adopt() implementation is required.')
@@ -196,7 +207,6 @@ function guardedMigration(entry: OwnerMigration, schema: string, adopt?: Adoptio
       if (queries.some(query => typeof query === 'string' && /\bDROP\b[^;]*\bCASCADE\b/i.test(query))) {
         throw new OwnerMigrationError('DROP ... CASCADE is prohibited in owner migrations.')
       }
-      if (!source.isTransactional()) throw new OwnerMigrationError('Owner migrations must be transactional.')
       for (const query of queries) {
         const legacy = legacyOwnerSchema(ownerSchema)
         await this.execute(typeof query === 'string' ? query.replaceAll('"' + legacy + '".', '"public".')
@@ -205,16 +215,18 @@ function guardedMigration(entry: OwnerMigration, schema: string, adopt?: Adoptio
       await this.execute(path)
       const violation = (reason: string) => new OwnerMigrationError('OWNER_SCHEMA_BOUNDARY_VIOLATION: ' + reason)
       if (claims !== await rows()) throw violation('ownership records changed')
+      if (history !== await histories()) throw violation('migration history changed')
       const previous = new Set(inventory.map(row => JSON.stringify([row.kind, row.identity])))
       const current = await this.execute(inventorySql)
       for (const { kind, identity } of current) {
         if (previous.has(JSON.stringify([kind, identity]))) continue
-        if (/^(aonida_|mikro_orm_migrations|pg_)/i.test(identity)) throw violation('reserved name ' + identity)
+        if (/^(aonida_|mikro_orm_migrations|pg_)/i.test(identity) ||
+            /^cms_/i.test(identity) && !(ownerSchema === 'module:redirects' && /^cms_redirect_/.test(identity))) throw violation('reserved name ' + identity)
         await this.execute('INSERT INTO public.aonida_storage_owners(kind,identity,owner) VALUES (?,?,?)',
           [kind, identity, ownerSchema])
       }
       if (before !== await snapshot()) throw violation('migration changed database structure outside owner ' + ownerSchema)
-      await this.execute(`DELETE FROM public.aonida_storage_owners o WHERE owner=? AND NOT EXISTS
+      await this.execute(`DELETE FROM public.aonida_storage_owners o WHERE owner=? AND kind IN ('relation','type','routine') AND NOT EXISTS
         (SELECT FROM (${inventorySql}) i WHERE (o.kind,o.identity)=(i.kind,i.identity))`, [ownerSchema])
       if ((await this.execute(ownerDependencySql(ownerSchema))).length)
         throw violation('cross-owner PostgreSQL dependency detected for ' + ownerSchema)
@@ -258,6 +270,7 @@ async function checkedHistory(client: Client, owner: string, entries: readonly O
 async function ownerOrm(options: OwnerMigrationOptions, schema: string, entries: readonly OwnerMigration[], adopt?: Adoption): Promise<MikroORM> {
   return MikroORM.init({
     contextName: ormContextName(),
+    driverOptions: { options: '-c search_path=public,pg_temp' },
     clientUrl: options.url, entities: [], discovery: { warnWhenNoEntities: false }, pool: { min: 0, max: 2 },
     extensions: [Migrator], migrations: {
       schema, tableName: ownerHistory(options.owner),
@@ -288,7 +301,8 @@ export async function runOwner(options: OwnerMigrationOptions, adopt?: Adoption)
     locked = true
     const executed = await checkedHistory(lock, options.owner, entries)
     if (adopt && executed.length) return { owner: options.owner, schema, applied: [] }
-    await lock.query(claimsTable)
+    if (!(await lock.query("SELECT to_regclass('public.aonida_storage_owners') AS installed")).rows[0].installed)
+      await lock.query(claimsTable)
     const [existingDependency] = (await lock.query(ownerDependencySql(options.owner))).rows
     if (existingDependency) throw new OwnerMigrationError(`Owner schema ${schema} already has a cross-owner dependency (${existingDependency.object} -> ${existingDependency.dependency}). Resolve it before applying owner migrations.`)
     orm = await ownerOrm(options, schema, entries, adopt)
@@ -330,8 +344,9 @@ export async function readOwnerStatuses(db: Database, owners: readonly OwnerMigr
     const schemas = [...manifests.keys()].map(owner => ({ owner, schema: ownerHistory(owner) }))
     if (!schemas.length) continue
     try {
-      const tables = await db.execute(sql`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      const tables = await db.execute(sql`SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='public' AND c.relname IN (${sql.join(schemas.map(item => item.schema))})`)
+      if (tables.some(row => row.relkind !== 'r')) throw new OwnerMigrationError('Invalid owner history object.')
       const existing = new Set(tables.map(row => row.relname))
       const reads = schemas.filter(item => existing.has(item.schema)).map(({ owner, schema }) =>
         sql`SELECT ${owner}::text AS owner, ARRAY(SELECT name::text FROM ${sql.identifier('public', schema)} ORDER BY id) AS names`)
@@ -384,6 +399,27 @@ export async function rollbackOwnerMigration(options: OwnerMigrationOptions & { 
   }
 }
 
+// Recognize literal CREATE statements emitted by historical generators. Fail
+// closed on computed DDL. Never execute historical migration code for discovery.
+export function declaredStorage(sources: string[], schema: string) {
+  const declarations = new Set<string>()
+  for (const source of sources.flatMap(text => text.split(/\baddSql\s*\(/))) {
+    for (const match of source.replaceAll('\\"', '"').matchAll(
+      /\bcreate\s+(?:or\s+replace\s+)?(table|(?:materialized\s+)?view|function|sequence|type|domain)\s+(?:"?([\w]+)"?\.)?"?([\w]+)"?(?=\s|\()/gi)) {
+      if (match[2] && match[2] !== schema || match[3]!.toLowerCase() === 'if') continue
+      const type = match[1]!.toLowerCase()
+      const kind = type === 'function' ? 'routine' : ['type', 'domain'].includes(type) ? 'type' : 'relation'
+      declarations.add(kind + ':' + match[3])
+    }
+    for (const match of source.replaceAll('\\"', '"').matchAll(
+      /\balter\s+(?:table|view)\s+(?:"?([\w]+)"?\.)?"?([\w]+)"?\s+rename\s+to\s+"?([\w]+)"?/gi)) {
+      if ((!match[1] || match[1] === schema) && declarations.delete('relation:' + match[2]))
+        declarations.add('relation:' + match[3])
+    }
+  }
+  return declarations
+}
+
 // A hash alone is never authority to move storage. Require both the registered
 // manifest and its non-empty immutable ledger. Stop on unsupported objects.
 export async function transitionRegistered(db: Database, entries: readonly OwnerMigrationOptions[]) {
@@ -411,6 +447,10 @@ export async function transitionRegistered(db: Database, entries: readonly Owner
       const routines = await tx.execute(sql`SELECT oid, proname, pg_get_function_identity_arguments(oid) AS args,
         prosecdef, prokind, EXISTS(SELECT FROM pg_depend WHERE classid='pg_proc'::regclass
           AND objid=p.oid AND deptype='e') AS extension FROM pg_proc p WHERE pronamespace=to_regnamespace(${schema})`)
+      const declared = declaredStorage(manifest.slice(0, executed.length).map(item => item.migration.prototype.up.toString()), schema)
+      if (objects.some(row => !declared.has('relation:' + row.relname)) ||
+          routines.some(row => !declared.has('routine:' + row.proname)))
+        throw new OwnerMigrationError('Review undeclared objects or dynamic DDL in ' + schema)
       if (objects.some(row => row.extension || !['r','v','m'].includes(row.relkind)) ||
           routines.some(row => row.extension || row.prosecdef || row.prokind !== 'f'))
         throw new OwnerMigrationError('Review unsupported objects in ' + schema)
