@@ -25,3 +25,4 @@ export { Workflow, Step, WorkflowRetry } from '../../modules/workflows/contracts
 export type { Steps, RunId, WorkflowSnapshot, Workflows } from '../../modules/workflows/contracts.js'
 
 export type { ModuleResolver, ModuleServiceContext } from './models/types.js'
+export { occurrences, isOpenAt } from './models/calendar.js'

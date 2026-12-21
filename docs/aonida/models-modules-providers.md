@@ -525,3 +525,34 @@ const stock = quantity({ units: ['piece', 'box'], defaultUnit: 'piece', min: 0 }
 ```
 
 Both helpers create groups with ordinary nested fields and group localization. Dimensions default to width, height and depth. Configure 1–32 distinct camelCase axes. Each required axis holds a nonnegative measurement, for example `{ value: '1.50', unit: 'cm' }`. Filter by a path such as `size.diameter`. Quantity contains a required decimal string and a required unit from the declared list. Creation fills a missing unit in supplied stock. The decimal uses the framework default of 18 fractional places. Optional min and max are safe integers. Filter by unit as well as value to avoid mixing package types.
+
+## Calendar presets
+
+### Example Usage
+
+A museum can record an approximate creation year without assigning an invented January date. A restaurant can record wall-clock opening times and a publisher can expand a short series of UTC events.
+
+```ts
+import { isOpenAt, occurrences } from 'aonida'
+import { partialDate, year, month, schedule, recurrence } from 'aonida/fields'
+
+const origin = partialDate({ approximate: true, uncertain: true })
+const edition = year()
+const issue = month()
+const timezone = 'Europe/Warsaw'
+const openingHours = schedule({ timezone, exceptions: true, multipleIntervals: true })
+const available = isOpenAt({
+  weekly: { fri: [{ start: '22:00', end: '02:00' }], sun: 'closed' },
+  exceptions: { '2027-01-01': 'closed' },
+}, timezone, new Date())
+const series = recurrence({ frequencies: ['monthly'], exceptions: true })
+const dates = occurrences({ start: '2027-01-31T12:00:00Z', frequency: 'monthly', count: 4 }, 4)
+```
+
+The [EDTF subset](https://www.loc.gov/standards/datetime/edtf.html) accepts years 0001–9999, year-month and calendar dates. Limit precision with an array of year, month and day. Closed intervals such as 1980/1989 are enabled unless intervals is false. Enable approximate for ~ and uncertain for ?. Enabling both allows %. The year and month presets accept a single unqualified YYYY or YYYY-MM respectively. These text fields keep literal input. Filters and sorting use database text comparison, without interval intersection semantics.
+
+Schedule stores weekly keys sun through sat. An omitted day starts no intervals. Use closed, allDay or up to 48 non-overlapping start-inclusive, end-exclusive HH:mm intervals. Multiple intervals and up to 366 date exceptions require their respective switches. An exception replaces starts on that date. An overnight interval continues from the preceding date. Use the same IANA zone for the declaration and evaluation. Both repeated local times match and skipped times never occur.
+
+Recurrence implements a [subset of RFC 5545](https://www.rfc-editor.org/rfc/rfc5545#section-3.3.10) with daily, weekly, monthly and yearly frequencies. Use UTC timestamps at second precision, an optional interval of 1–1000 and either count or inclusive until. Invalid calendar occurrences are skipped before counting. Up to 512 optional exceptions are removed after counting. Request 1–1000 results per call. Expansion stops at year 9999 or fails after 10,000 candidates. No arbitrary RRULE parsing or local-time recurrence is provided.
+
+Schedules and recurrences use existing JSON fields and Zod validation. They retain group-level localization when nested. They have no specialized editor, server-side occurrence query or automatic scheduling side effects.

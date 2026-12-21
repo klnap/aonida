@@ -8,3 +8,4 @@ export {
   date, datetime, link, json, mediaFraming, table,
 } from './models/declarations.js'
 export { dimensions, quantity } from './models/quantities.js'
+export { year, month, partialDate, recurrence, schedule } from './models/calendar.js'
