@@ -274,8 +274,9 @@ export function createAuthentication(options: AuthenticationOptions, application
   const decisions = remote ? new Pool({ ...connection, max: 2 }) : undefined
   // pg evicts disconnected idle clients. Without a listener its pool error would
   // become an uncaught process exception before the next request can reconnect.
-  for (const database of [owned, decisions]) database?.on('error', () => options.logger({ level: 'error', component: 'authentication',
-    event: 'database.connection_lost', code: 'DATABASE_CONNECTION_LOST' }))
+  const connectionLost = () => options.logger({ level: 'error', component: 'authentication',
+    event: 'database.connection_lost', code: 'DATABASE_CONNECTION_LOST' } as const)
+  for (const database of [pool, decisions]) database?.on('error', connectionLost)
   const dashboardPath = options.dashboardPath ?? '/dashboard'
   const recoveryEnabled = !requireEmailCode && options.email?.deliveryAvailable === true && options.passwordRecovery !== false
   const otpEnabled = options.email?.deliveryAvailable === true && options.emailOtp === true
@@ -887,7 +888,10 @@ export function createAuthentication(options: AuthenticationOptions, application
         throw new Error('Account recovery could not be confirmed. Reconcile the account before retrying.')
       } finally { client.release() }
     },
-    async close(): Promise<void> { await Promise.all([owned?.end(), decisions?.end()]) },
+    async close(): Promise<void> {
+      if (!owned) pool.off('error', connectionLost)
+      await Promise.all([owned?.end(), decisions?.end()])
+    },
   }
 }
 

@@ -52,7 +52,6 @@ test('adopts populated native tables in place and rolls back a failed transition
       expect(await sql`SELECT name FROM public.mikro_orm_migrations_native_workflows`).toEqual([{ name: 'Native0001_workflows' }])
       // Applications may already own a user-defined collection named tags.
       await sql`CREATE TABLE public.tags (id text PRIMARY KEY)`
-      // Simulate the last schema-local installation, including its original history.
       // The forward transition must preserve the public application collection named tags.
       const legacy = await sql`SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace
         AND relname LIKE 'mikro_orm_migrations_native_%' AND relkind='r'`

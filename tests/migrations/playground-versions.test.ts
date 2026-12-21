@@ -92,7 +92,12 @@ test('upgrades the historical assets view in place and preserves media, grants a
         join(playgroundMigrations, 'orm', repair + '.ts'),
         join(folder, 'orm', repair + '.ts'),
       )
-      expect((await migrate(options)).applied).toEqual([repair])
+      // Rehearse a database whose native content ledger predates collaborative editing and tags.
+      await sql`DROP TABLE aonida_content.tag_assignments, aonida_content.tags, aonida_content.edit_evidence, aonida_content.field_leases`
+      await sql`DELETE FROM aonida_content.mikro_orm_migrations WHERE name IN ('Native0002_content', 'Native0003_content', 'Native0004_content')`
+      const transition = await migrate(options)
+      expect(transition.native).toMatchObject([{ owner: 'native:content', applied: ['Native0002_content', 'Native0003_content', 'Native0004_content'] }])
+      expect(transition.applied).toEqual([repair])
       expect(await identity()).toEqual(before)
       expect(await read()).toEqual(files)
       expect(

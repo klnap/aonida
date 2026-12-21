@@ -197,7 +197,7 @@ describe('managed application lifecycle', () => {
         expect(await host.ready()).toBe(true)
         await sql.unsafe('ALTER TABLE public.verification RENAME TO verification_offline')
         expect(await host.ready()).toBe(false)
-        await sql.unsafe('ALTER TABLE auth.verification_offline RENAME TO verification')
+        await sql.unsafe('ALTER TABLE public.verification_offline RENAME TO verification')
         expect(await host.ready()).toBe(true)
       } finally { await host.close() }
     })

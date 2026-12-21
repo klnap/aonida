@@ -162,7 +162,7 @@ publication(
       await expect(schedules.create({ ...input, ...changes }, owner)).rejects.toMatchObject({
         code,
       })
-    expect(await schedules.list({ documentId: input.documentId })).toEqual([])
+    expect((await schedules.list({ documentId: input.documentId })).results).toEqual([])
     expect(
       await sql`SELECT id FROM public.cms_job_execution WHERE job_name='cms.publication.execute'`,
     ).toEqual([])
@@ -374,7 +374,7 @@ publication(
     expect(saved.endExecutionId).toBeUndefined()
     expect(saved.endImpactTokens).toBeUndefined()
     expect((await jobs.get(active.endExecutionId)).status).toBe('cancelled')
-    expect(await schedules.list({ documentId: active.documentId, status: 'active' })).toEqual([])
+    expect((await schedules.list({ documentId: active.documentId, status: 'active' })).results).toEqual([])
     expect(await live()).toEqual(before)
   },
 )

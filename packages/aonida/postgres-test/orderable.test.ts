@@ -82,11 +82,16 @@ describe('PostgreSQL orderable rankings', () => {
         const localization: ProjectLocalizationState = { initialized: true, defaultLocale: 'en', locales: [{ code: 'en', label: 'English', direction: 'ltr' }], modelLocaleSelections: [] }
         const content = postgresContentSession(db, { models: [entry, categoryEntry, listingEntry] }, { deadline: Date.now() + 10_000 }, localization)
         const publicPage = await content.query({ operation: 'find', model, locale: 'en', draft: false, sort: [],
-          order: { scope: 'global' }, pagination: { mode: 'page', page: 1, limit: 2 },
+          order: { scope: 'global' }, pagination: { mode: 'page', page: 1, offset: 0, limit: 2 },
           projection: { fields: [{ name: 'id', mode: 'identity', identity: true }] } } as ContentQuery)
         expect(publicPage.rows.slice(0, 2).map(row => (row.value as { id: string }).id)).toEqual(['doc_b', 'doc_a'])
-        expect(publicPage.rows).toHaveLength(3)
-        expect(publicPage.rows[2]?.value).toEqual({})
+        expect(publicPage.rows).toHaveLength(2)
+        expect(publicPage.hasNext).toBe(true)
+        const last = await content.query({ operation: 'find', model, locale: 'en', draft: false, sort: [],
+          order: { scope: 'global' }, pagination: { mode: 'page', page: 2, offset: 2, limit: 2 },
+          projection: { fields: [{ name: 'id', mode: 'identity', identity: true }] } } as ContentQuery)
+        expect(last.rows.map(row => row.value)).toEqual([{ id: 'doc_c' }])
+        expect(last.hasNext).toBe(false)
 
         // A move to the same side of a target still has to make the item adjacent to it.
         const adjacent = await ops.save({ ...identity, expectedVersion: first.version, placements: [{ id: 'doc_b', beforeId: 'doc_c' }] })
