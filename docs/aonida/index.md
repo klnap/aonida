@@ -14,6 +14,7 @@ For a new field or relationship begin with the model guide, then check authoriza
 - [Native Workflows](workflows.md)
 - [Authentication, authorization and publication](authorization-publication.md)
 - [Offline password screening](password-screening.md)
+- [Progressive modularization](progressive-modularization.md)
 - [Migrations and PostgreSQL](migrations.md)
 - [PostgreSQL search](search.md)
 - [Application and published Content caching](caching.md)

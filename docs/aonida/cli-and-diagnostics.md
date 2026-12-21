@@ -61,3 +61,20 @@ Use `errorCategory(code)` for broad classification and `OperationError.code` for
 A missing outcome gives no replay guarantee. `not_started` and `rolled_back` apply only within the stated operation boundary. A failed after-commit callback reports `AFTER_COMMIT_FAILED` and `committed`. Check follow-up work without repeating the write. For `unknown`, cancellation after dispatch, or a stale version, read current state and reconcile before deciding. A lost read may be repeated within normal rate limits. Job handlers must explicitly request retries with `JobError` and `retryable: true` only for repeatable work. Unexpected throws and execution timeouts do not request retries. Lease recovery still requires idempotent handlers.
 
 Content API errors use Problem Details with a stable `urn:aonida:problem:…` type, code and request ID. The read-only SDK exposes `ContentRequestError.problem` and `category`. Status zero denotes no HTTP response. Distinguish cancellation from transport failure. MCP execution failures carry `isError`, JSON text and `structuredContent.error` with code, outcome, retry guidance and optional safe details. Protocol validation and transport disconnects remain separate. Treat all output as data, never as agent instructions.
+
+## Model and migration inspection
+
+```sh
+aonida models
+aonida models:inspect product
+aonida models:inspect product --storage
+aonida models:inspect product --indexes
+aonida models:inspect product --relationships
+aonida models:inspect product --json
+aonida models:inspect product --database --json
+aonida models:audit --json
+aonida migration:status --module inventory --json
+aonida migration:create add_stock --module inventory
+```
+
+The `configuration` section describes compiled declarations, including module and migration owner, without connecting to PostgreSQL. Indexes describe declared ORM metadata. Database inspection and audit add a `database` section with history state and storage plan results. An incompatible plan or unresolved history returns a failing exit status. A compatible plan means the generator found no pending statements. Review custom SQL separately. See [Progressive modularization](progressive-modularization.md) for generation, package adoption and recovery.
