@@ -2546,7 +2546,7 @@ function FieldAvailability(props: FieldRendererProps) {
   const activeTab = useContext(ActiveEditorTab)
   if (!activeTab && props.field.type === 'richText') return null
   const condition = props.field.admin?.condition
-  if (condition || typeof props.field.admin?.readOnly === 'object') return <ConditionalField {...props} />
+  if (condition || props.field.requiredWhen || typeof props.field.admin?.readOnly === 'object') return <ConditionalField {...props} />
   return <FieldWithInjections {...props} />
 }
 
@@ -2614,10 +2614,13 @@ function ConditionalField(props: FieldRendererProps) {
   if (condition) checks.push({ path, condition })
   if (typeof readOnly === 'object') checks.push({ path, condition: { not: readOnly } })
   const unavailable = useUnavailableCondition(checks, scope, scope ? 'shared' : undefined)
+  const requirement = props.field.requiredWhen
+  const optional = useUnavailableCondition(requirement ? [{ path, condition: requirement }] : [], scope, scope ? 'shared' : undefined)
   if (condition && unavailable?.condition === condition) return <Text size="xsmall" className="py-2 text-ui-fg-subtle">
     {props.field.label ?? humanize(props.field.name)} · {props.field.admin?.conditionDescription ?? conditionExplanation(condition, t)}
   </Text>
-  return <FieldWithInjections {...props} disabled={props.disabled || Boolean(unavailable)} />
+  return <FieldWithInjections {...props} field={requirement ? { ...props.field, required: !optional } : props.field}
+    disabled={props.disabled || Boolean(unavailable)} />
 }
 
 function conditionExplanation(condition: WorkspaceCondition['condition'], t: TFunction<'dashboard'>) {

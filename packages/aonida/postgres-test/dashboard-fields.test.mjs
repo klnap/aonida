@@ -10,13 +10,16 @@ const models = [
     dashboard: { layout: { primary: [
       { type: 'row', fields: ['title'], legend: 'Copy', collapsible: true },
       { type: 'preview', id: 'title-preview', label: 'Title preview', field: 'title' },
-      'phone', 'weight', 'country', 'city', 'extras',
+      'phone', 'weight', 'country', 'city', 'extras', 'region', 'summary',
     ] } },
     localization: 'none',
     fields: {
       title: text(),
+      region: text({ required: { field: 'country', equals: 'PL' },
+        dashboard: { condition: { and: [{ field: 'country', exists: true }, { not: { field: 'country', equals: 'DE' } }] } } }),
+      summary: text({ dashboard: { readOnly: { field: 'country', equals: 'DE' } } }),
       extras: multiSelect({ options: () => ['Gift', 'Wrap'] }),
-      phone: telephone({ defaultCountry: 'PL' }),
+      phone: telephone({ defaultCountry: 'PL', dashboard: { preferredCountries: ['PL', 'DE'] } }),
       weight: measurement({ unit: 'kg', units: ['kg', 'lb'], precision: 3 }),
       country: select({ options: ['PL', 'DE'] }),
       city: select({
@@ -39,7 +42,7 @@ test.runIf(tools)(
           const client = await dashboard()
           const { id } = await services.api.create({
             model: 'managed',
-            data: { title: 'Fixture', country: 'PL', weight: { value: '10', unit: 'lb' } },
+            data: { title: 'Fixture', region: 'Mazovia', country: 'PL', weight: { value: '10', unit: 'lb' } },
           })
           const page = await browser.newPage({ viewport: { width: 1440, height: 950 } })
           page.setDefaultTimeout(10000)
@@ -104,7 +107,14 @@ test.runIf(tools)(
           await expect
             .poll(async () => (await read()).weight, { timeout: 10000 })
             .toEqual({ value: '4.25', unit: 'kg' })
+          const region = page.locator('#field-region')
+          const description = page.locator('#field-summary')
+          expect(await region.inputValue()).toBe('Mazovia')
+          expect(await region.getAttribute('aria-required')).toBe('true')
+          expect(await description.isEditable()).toBe(true)
           await choose(page.locator('#field-country'), 'DE')
+          await region.waitFor({ state: 'hidden' })
+          expect(await description.isEditable()).toBe(false)
           await page.getByText('This choice is unavailable. Select another value.').waitFor()
           await choose(page.locator('#field-city'), 'Berlin')
           await expect.poll(async () => (await read()).city, { timeout: 10000 }).toBe('Berlin')
@@ -112,6 +122,7 @@ test.runIf(tools)(
           await choose(page.locator('#field-extras'), 'Gift')
           await choose(page.locator('#field-extras'), 'Wrap')
           await expect.poll(async () => (await read()).extras, { timeout: 10000 }).toEqual(['Gift', 'Wrap'])
+          expect((await read()).region).toBe('Mazovia')
           expect(errors).toEqual([])
         } finally {
           await browser.close()

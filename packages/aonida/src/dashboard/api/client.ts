@@ -1533,6 +1533,7 @@ function isDashboardField(value: unknown): boolean {
   return isRecord(value) && isString(value.name) && isString(value.path) && isString(value.type) && isString(value.dataType) &&
     (value.previousName === undefined || value.type === 'identifier' && isString(value.previousName) && /^[A-Za-z][A-Za-z0-9]*$/.test(value.previousName)) &&
     (value.rendererModule === undefined || isString(value.rendererModule)) && typeof value.localized === 'boolean' && typeof value.required === 'boolean' &&
+    (value.requiredWhen === undefined || isFieldCondition(value.requiredWhen)) &&
     (value.trackChanges === undefined || typeof value.trackChanges === 'boolean') &&
     (value.defaultFrom === undefined || isString(value.defaultFrom)) &&
     (value.filter === undefined || isRecord(value.filter) && isString(value.filter.sourceField) && isString(value.filter.targetField)) &&
@@ -1546,11 +1547,15 @@ function isDashboardField(value: unknown): boolean {
       (block.summary === undefined || Array.isArray(block.summary) && block.summary.every(isString)) && Array.isArray(block.fields) && block.fields.every(isDashboardField)))
 }
 function isDashboardFieldAdmin(value: unknown, fieldType: string): boolean {
-  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section', 'currency', 'readOnly', 'hidden', 'translate'].includes(key)) ||
+  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section', 'currency', 'readOnly', 'hidden', 'translate'].includes(key) &&
+      !(fieldType === 'telephone' && ['preferredCountries', 'showFlags', 'format'].includes(key))) ||
     value.order !== undefined && (!isNumber(value.order) || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000) ||
     value.currency !== undefined && (fieldType !== 'number' || !isString(value.currency) || !/^[A-Za-z]{3}$/.test(value.currency)) ||
     value.translate !== undefined && typeof value.translate !== 'boolean' ||
-    value.readOnly !== undefined && typeof value.readOnly !== 'boolean' || value.hidden !== undefined && typeof value.hidden !== 'boolean' ||
+    value.preferredCountries !== undefined && (!Array.isArray(value.preferredCountries) || !value.preferredCountries.every(code => isString(code) && /^[A-Z]{2}$/.test(code))) ||
+    value.showFlags !== undefined && typeof value.showFlags !== 'boolean' ||
+    value.format !== undefined && value.format !== 'national' && value.format !== 'international' ||
+    value.readOnly !== undefined && typeof value.readOnly !== 'boolean' && !isFieldCondition(value.readOnly) || value.hidden !== undefined && typeof value.hidden !== 'boolean' ||
     value.conditionDescription !== undefined && !isString(value.conditionDescription)) return false
   if (value.section !== undefined && (!isRecord(value.section) || Object.keys(value.section).some(key => !['id', 'label', 'description', 'dashboardText'].includes(key)) ||
       !isString(value.section.id) || !/^[a-z][a-z0-9-]{0,62}$/.test(value.section.id) || !isString(value.section.label) ||
@@ -1558,17 +1563,30 @@ function isDashboardFieldAdmin(value: unknown, fieldType: string): boolean {
       value.section.dashboardText !== undefined && (!isRecord(value.section.dashboardText) || Object.keys(value.section.dashboardText).some(key => key !== 'label' && key !== 'description') ||
         value.section.dashboardText.label !== undefined && !isLocalizedText(value.section.dashboardText.label) ||
         value.section.dashboardText.description !== undefined && !isLocalizedText(value.section.dashboardText.description)))) return false
-  if (value.condition === undefined) return value.conditionDescription === undefined
-  const condition = value.condition
-  if (!isRecord(condition) || Object.keys(condition).some(key => !['field', 'equals', 'notEquals', 'in', 'notIn'].includes(key)) ||
-    !isString(condition.field) || !/^(?:\$root\.)?[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*$/.test(condition.field)) return false
-  const operators = ['equals', 'notEquals', 'in', 'notIn'].filter(key => Object.hasOwn(condition, key))
-  if (operators.length !== 1) return false
-  const operator = operators[0]!
-  const expected = condition[operator]
-  return operator === 'in' || operator === 'notIn'
-    ? Array.isArray(expected) && expected.length > 0 && expected.every(isJsonPayload)
-    : isJsonPayload(expected)
+  return value.condition === undefined ? value.conditionDescription === undefined : isFieldCondition(value.condition)
+}
+
+function isFieldCondition(input: unknown, depth = 0, budget = { left: 128 }): boolean {
+  if (!isRecord(input) || depth > 12 || --budget.left < 0) return false
+  const keys = Object.keys(input)
+  if (keys.length === 1) {
+    if ('not' in input) return isFieldCondition(input.not, depth + 1, budget)
+    const children = input.and ?? input.or
+    return Array.isArray(children) && children.length > 0 &&
+      children.every(child => isFieldCondition(child, depth + 1, budget))
+  }
+  if (keys.length !== 2 || !isString(input.field) ||
+    !/^(?:\$root\.)?[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*$/.test(input.field)) return false
+  const operator = keys.find(key => key !== 'field')!
+  const operand = input[operator]
+  switch (operator) {
+    case 'equals': case 'notEquals': return isJsonPayload(operand)
+    case 'in': case 'notIn': return Array.isArray(operand) && operand.length > 0 && operand.every(isJsonPayload)
+    case 'contains': return isString(operand)
+    case 'exists': return typeof operand === 'boolean'
+    case 'greaterThan': case 'greaterThanOrEqual': case 'lessThan': case 'lessThanOrEqual': return Number.isFinite(operand)
+    default: return false
+  }
 }
 function isLocalizedText(value: unknown): boolean {
   return isString(value) || isRecord(value) && Object.values(value).length > 0 && Object.values(value).every(isString)

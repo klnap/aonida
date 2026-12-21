@@ -4111,6 +4111,7 @@ function projectField(field: CompiledField): DashboardField {
     ...(field.rendererModule ? { rendererModule: field.rendererModule } : {}),
     localized: field.localized,
     required: field.required,
+    ...(typeof field.requiredWhen === 'object' && { requiredWhen: field.requiredWhen }),
     trackChanges: field.trackChanges,
     ...(field.sensitive && { sensitive: true as const }),
     ...(field.imageMap ? { imageMap: field.imageMap } : {}),

@@ -152,6 +152,7 @@ export interface DashboardField {
   readonly rendererModule?: string
   readonly localized: boolean
   readonly required: boolean
+  readonly requiredWhen?: import('../../models/types.js').FieldCondition
   readonly trackChanges?: boolean
   readonly sensitive?: true
   readonly publicContent?: { readonly public: boolean; readonly filter: boolean; readonly sort: boolean; readonly search: boolean }
