@@ -665,3 +665,28 @@ const deliveryArea = geoJSON({ geometry: ['Polygon', 'MultiPolygon'], maxPositio
 The [RFC 7946](https://www.rfc-editor.org/rfc/rfc7946) subset accepts all seven geometry forms by default, including GeometryCollection, and accepts Feature and FeatureCollection wrappers. Restrict geometry at every level. Features require a non-null geometry and object or null properties. Positions use longitude then latitude in degrees and optional finite altitude. Polygon rings require at least four positions with identical first and last positions. This checks structure and bounds. It does not prove topology or winding. Bounding boxes, foreign members and alternate coordinate systems are unsupported.
 
 Input and output retain the same JSON shape. The default limits are 1 MiB UTF-8, 20,000 positions, 100,000 values and 24 nesting levels. Reduce the first two with maxBytes and maxPositions. Ordinary JSONB persistence, access, revision and editor behavior apply. No spatial predicates or indexes are provided.
+
+## Business presets
+
+### Example Usage
+
+A bookseller can retain leading zeros in identifiers, validate a publisher reference and keep visual branding as data.
+
+```ts
+import { barcode, isbn, postalCode, colorPalette, orcid } from 'aonida/fields'
+
+const code = barcode({ required: true, unique: true })
+const edition = isbn()
+const researcher = orcid()
+const destination = postalCode({ country: 'PL' })
+const swatches = colorPalette()
+```
+
+Scalar presets use text storage and editors with existing localization, index and uniqueness semantics. Validation preserves the accepted string. Use trim or case explicitly where appropriate. Format checks never prove ownership, registration or identity. The [validator.js library](https://github.com/validatorjs/validator.js) loads on demand for supported formats.
+
+- barcode accepts EAN-8, EAN-13 and EAN-14. qrCode stores a single-line text payload up to 2048 UTF-8 bytes. Generate the image in the presentation layer.
+- isbn accepts ISBN-10 and ISBN-13. issn checks the serial checksum. orcid uses the [ORCID check digit](https://support.orcid.org/hc/en-us/articles/360006897674-Structure-of-the-ORCID-Identifier) and a hyphenated identifier. doi accepts the common 10. prefix, 4–9 registry digits and a restricted ASCII suffix. Historical exceptions may require custom validation.
+- iban accepts compact uppercase IBAN with checksum. bic accepts BIC strings. taxId and postalCode require country PL, DE, GB or US. Tax rules follow validator.js pl-PL, de-DE, en-GB and en-US respectively. Their verification depth varies by jurisdiction. Use separate access controls. IBAN, tax ID and signature set trackChanges to false. This does not encrypt data or exclude it from storage, search or export.
+- ipAddress validates IPv4 or IPv6 without zone identifiers. domain expects a fully qualified name and hostname allows a single label. uuid, semver and mimeType check their respective formats. cron parses five space-separated fields in UTC using the existing cron-parser package. It does not create a job.
+- socialLink accepts canonical HTTPS profile paths without parameters on github.com, www.linkedin.com, www.instagram.com and x.com. Restrict hosts with a subset of those names. No network request is made.
+- colorPalette stores 1–64 hex colors with six or eight digits and a leading #. gradient stores an angle from 0 to 360 and 2–32 ordered stops with color and position from 0 to 1. signature stores 1–64 graphical strokes, each with 2–512 normalized [x,y] pairs. These JSON presets use the standard JSON editor. A graphical signature provides no legal or cryptographic signing guarantee.

@@ -12,3 +12,7 @@ export { year, month, partialDate, recurrence, schedule } from './models/calenda
 export { image, video, audio, file, gallery } from './models/media-presets.js'
 export { embed, imageMap } from './models/interactive-media.js'
 export { geoJSON } from './models/geo-json.js'
+export {
+  barcode, qrCode, iban, bic, taxId, postalCode, isbn, issn, orcid, doi, ipAddress, domain,
+  hostname, uuid, semver, cron, mimeType, gradient, colorPalette, socialLink, signature,
+} from './models/business-presets.js'

@@ -365,6 +365,7 @@
     "tailwind-variants": "4.1.0",
     "tailwindcss": "4.3.5",
     "uuid": "14.0.3",
+    "validator": "13.15.35",
     "vite": "8.4.1",
     "zod": "^4.6.6"
   },
@@ -383,6 +384,7 @@
     "@types/pg": "8.23.1",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "@types/validator": "13.15.11",
     "vite-plus": "1.10.0"
   },
   "scripts": {

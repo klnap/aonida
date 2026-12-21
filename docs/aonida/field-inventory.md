@@ -1,6 +1,6 @@
 # Native field inventory
 
-This snapshot covers the 78 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
+This snapshot covers the 99 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
 
 Top-level storage assumes ordinary persisted fields. A group flattens child paths into columns. Arrays and blocks store a single JSONB value and require uniform localization inside that value. Shared and localized columns live on separate tables. Draft and revision snapshots carry logical values including stable row IDs. Computed results are read-time only.
 
@@ -86,3 +86,24 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `json` | json | jsonb | — | no / no | — |
 | `mediaFraming` | json | jsonb | — | no / no | — |
 | `table` | json | jsonb | columns, maxColumns, maxRows, allowedColumnTypes | no / no | — |
+| `barcode` | string | text | preset | yes / yes | text |
+| `qrCode` | string | text | preset | yes / yes | text |
+| `iban` | string | text | preset | yes / yes | text |
+| `bic` | string | text | preset | yes / yes | text |
+| `taxId` | string | text | country | yes / yes | text |
+| `postalCode` | string | text | country | yes / yes | text |
+| `isbn` | string | text | preset | yes / yes | text |
+| `issn` | string | text | preset | yes / yes | text |
+| `orcid` | string | text | preset | yes / yes | text |
+| `doi` | string | text | preset | yes / yes | text |
+| `ipAddress` | string | text | preset | yes / yes | text |
+| `domain` | string | text | preset | yes / yes | text |
+| `hostname` | string | text | preset | yes / yes | text |
+| `uuid` | string | text | preset | yes / yes | text |
+| `semver` | string | text | preset | yes / yes | text |
+| `cron` | string | text | preset | yes / yes | text |
+| `mimeType` | string | text | preset | yes / yes | text |
+| `gradient` | json | jsonb | preset | no / no | — |
+| `colorPalette` | json | jsonb | preset | no / no | — |
+| `socialLink` | string | text | hosts | yes / yes | text |
+| `signature` | json | jsonb | preset | no / no | — |
