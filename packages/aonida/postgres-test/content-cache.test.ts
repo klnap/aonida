@@ -49,7 +49,7 @@ test('cache provisioning, rollback, bulk versions and missing trigger detection'
       expect(await current()).toBe(empty)
       await sql`INSERT INTO authors(id,name) SELECT i::text,'Item' FROM generate_series(1,100) i`
       expect(await current()).not.toBe(empty)
-      expect(await sql`SELECT model FROM aonida_cache.versions WHERE slot>=0`).toHaveLength(1)
+      expect(await sql`SELECT model FROM public.aonida_cache_versions WHERE slot>=0`).toHaveLength(1)
       const populated = await current()
       await provisionCache(url, schema)
       expect(await current()).not.toBe(populated)
@@ -333,7 +333,7 @@ test('raw bulk statements advance once per transaction and rollback restores the
       expect(before).toBeTruthy()
       await sql.begin(async tx => {
         await tx`INSERT INTO authors(id,name) SELECT i::text,'One' FROM generate_series(1,16) i`
-        const token = () => tx`SELECT token FROM aonida_cache.versions WHERE model='authors' AND writer=pg_current_xact_id()`
+        const token = () => tx`SELECT token FROM public.aonida_cache_versions WHERE model='authors' AND writer=pg_current_xact_id()`
         const first = await token()
         expect(first).toHaveLength(1)
         await tx`UPDATE authors SET name='Two'`
@@ -455,10 +455,10 @@ test('PostgreSQL payload storage has bounded slots, expiry and atomic cross-pool
       const outcomes = await Promise.all([a.replace!('one', 'initial', 'a', 60000), b.replace!('one', 'initial', 'b', 60000)])
       expect(outcomes.filter(Boolean)).toHaveLength(1)
       expect(await b.get('one', 100)).toBe(outcomes[0] ? 'a' : 'b')
-      await sql`UPDATE aonida_cache.results SET expires = now()`
+      await sql`UPDATE public.aonida_cache_results SET expires = now()`
       expect(await a.get('one', 100)).toBeUndefined()
       expect(await b.replace!('two', undefined, 'other', 60000)).toBe(true)
-      expect(await sql`SELECT slot FROM aonida_cache.results`).toHaveLength(1)
+      expect(await sql`SELECT slot FROM public.aonida_cache_results`).toHaveLength(1)
     } finally { await Promise.all([a.close(), b.close()]) }
   })
 })

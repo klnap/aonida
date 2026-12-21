@@ -41,7 +41,7 @@ for (const size of [1,16,64,128]) {
       }
       const elapsed = performance.now()-start
       const [row] = (await db.query(`SELECT status,body->'output' AS result,pg_column_size(body) AS bytes,
-        pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1)::bigint AS wal FROM aonida_workflows.workflow_run`,[lsn])).rows
+        pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1)::bigint AS wal FROM public.workflow_run`,[lsn])).rows
       assert.equal(row.status,'succeeded')
       assert.equal(row.result,size)
       times.sort((a,b) => a-b)

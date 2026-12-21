@@ -9,13 +9,13 @@ test('nested Operations, receipt, compensation and wakeup commit together across
   await fixture(async ({ host, actor, sql, config, email, password }) => {
     const count = async () => (await host.app.api.find({ pagination: { total: true }, model: 'reservation' }, { actor })).pagination.total.items
     const history = () => sql`SELECT r.key, output, compensation, j.input, r.xmin = j.xmin AND r.xid = d.xid AS same_write
-      FROM probe_receipt r JOIN aonida_jobs.cms_job_execution j ON j.id=r.wake
+      FROM probe_receipt r JOIN public.cms_job_execution j ON j.id=r.wake
       JOIN probe_write d ON d.id = r.output->>'id' ORDER BY r.key`
     const checkTotals = async (effects: number, receipts = effects) => {
       expect(await count()).toBe(effects)
       expect(await sql`SELECT
         (SELECT count(*)::int FROM probe_receipt) AS receipts,
-        (SELECT count(*)::int FROM aonida_jobs.cms_job_execution WHERE job_name='probe.resume') AS wakes`)
+        (SELECT count(*)::int FROM public.cms_job_execution WHERE job_name='probe.resume') AS wakes`)
         .toEqual([{ receipts, wakes: receipts }])
     }
     const execute = (key: string) => checkpoint(host, actor, key, reserve, { title: key }, { prepare: result => result })
@@ -73,7 +73,7 @@ test('a replaced native Job lease fences the local write and its checkpoint', as
     const job = crypto.randomUUID()
     await store.enqueue({ id: job, name: 'probe.delivery', input: {}, maxAttempts: 3, scheduledAt: new Date().toISOString() })
     await store.claim({ owner: 'first', limit: 1, leaseMs: 30000 })
-    await sql`UPDATE aonida_jobs.cms_job_execution SET lease_until = now() - interval '1 second' WHERE id = ${job}`
+    await sql`UPDATE public.cms_job_execution SET lease_until = now() - interval '1 second' WHERE id = ${job}`
     const [replacement] = await store.claim({ owner: 'second', limit: 1, leaseMs: 30000 })
     expect(replacement).toMatchObject({ id: job, attempts: 2 })
     const write = (owner: string, attempt: number) => checkpoint(host, actor, 'fenced', reserve, { title: owner }, {

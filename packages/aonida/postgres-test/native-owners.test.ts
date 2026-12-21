@@ -49,45 +49,48 @@ test('adopts populated native tables in place and rolls back a failed transition
       await sql`DROP TABLE unexpected`
       const result = await migrate({ url, folder })
       expect(result.native).toHaveLength(13)
-      expect(await sql`SELECT name FROM aonida_workflows.mikro_orm_migrations`).toEqual([{ name: 'Native0001_workflows' }])
+      expect(await sql`SELECT name FROM public.mikro_orm_migrations_native_workflows`).toEqual([{ name: 'Native0001_workflows' }])
       // Applications may already own a user-defined collection named tags.
       await sql`CREATE TABLE public.tags (id text PRIMARY KEY)`
-      // Upgrade an installation that already completed the original native owner transition.
-      await sql`DROP TABLE aonida_content.tag_assignments, aonida_content.tags, aonida_content.edit_evidence, aonida_content.field_leases`
-      await sql`DELETE FROM aonida_content.mikro_orm_migrations WHERE name IN ('Native0002_content', 'Native0003_content', 'Native0004_content')`
-      expect((await migrate({ url, folder })).native).toMatchObject([{ owner: 'native:content', applied: ['Native0002_content', 'Native0003_content', 'Native0004_content'] }])
+      // The forward transition must preserve the public application collection named tags.
+      const legacy = await sql`SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace
+        AND relname LIKE 'mikro_orm_migrations_native_%' AND relkind='r'`
+      expect(legacy).toHaveLength(13)
+      await sql`ALTER TABLE public.mikro_orm_migrations_native_content RENAME TO displaced_content`
+      await expect(migrate({ url, folder })).rejects.toThrow('native:content')
+      await sql`ALTER TABLE public.displaced_content RENAME TO mikro_orm_migrations_native_content`
       expect(await migrate({ url, folder })).toEqual({ adopted: [], applied: [] })
       expect((await sql`SELECT id,name,executed_at FROM mikro_orm_migrations ORDER BY id`).slice(0, original.length)).toEqual(original)
-      expect(await sql`SELECT 'aonida_jobs.cms_job_execution'::regclass::oid AS oid`).toEqual([job])
+      expect(await sql`SELECT 'public.cms_job_execution'::regclass::oid AS oid`).toEqual([job])
       expect(await sql`SELECT oid, conname, conindid FROM pg_constraint
-        WHERE conrelid IN ('auth.cms_user_roles'::regclass,'auth.cms_users'::regclass,'auth.session'::regclass)
+        WHERE conrelid IN ('public.cms_user_roles'::regclass,'public.cms_users'::regclass,'public.session'::regclass)
         ORDER BY oid`).toEqual(constraints)
-      expect(await sql`SELECT a.id AS account,s.id AS session,r.name FROM auth.account a
-        JOIN auth.session s USING ("userId") JOIN auth.cms_user_roles g ON g.user_id=s."userId"
-        JOIN auth.cms_roles r ON r.id=g.role_id WHERE a.id=${id}`).toEqual([{ account: id, session: id, name: 'Editor' }])
-      await expect(sql`DELETE FROM auth.cms_roles WHERE id='editor'`).rejects.toMatchObject({ code: '23001' })
-      expect(await sql`SELECT j.id, j.status, u.user_id, r.name, n.idempotency_key FROM aonida_jobs.cms_job_execution j
-        JOIN auth.cms_users u ON u.user_id=j.actor_id JOIN aonida_publication.cms_content_release r ON r.created_by=u.user_id
-        JOIN aonida_notifications.cms_notifications n ON n.recipient_id=u.user_id WHERE j.id=${id}`)
+      expect(await sql`SELECT a.id AS account,s.id AS session,r.name FROM public.account a
+        JOIN public.session s USING ("userId") JOIN public.cms_user_roles g ON g.user_id=s."userId"
+        JOIN public.cms_roles r ON r.id=g.role_id WHERE a.id=${id}`).toEqual([{ account: id, session: id, name: 'Editor' }])
+      await expect(sql`DELETE FROM public.cms_roles WHERE id='editor'`).rejects.toMatchObject({ code: '23001' })
+      expect(await sql`SELECT j.id, j.status, u.user_id, r.name, n.idempotency_key FROM public.cms_job_execution j
+        JOIN public.cms_users u ON u.user_id=j.actor_id JOIN public.cms_content_release r ON r.created_by=u.user_id
+        JOIN public.cms_notifications n ON n.recipient_id=u.user_id WHERE j.id=${id}`)
         .toEqual([{ id, status: 'queued', user_id: id, name: 'News', idempotency_key: 'once' }])
-      expect(await sql`SELECT m.storage,m.object_key,r.record_id,t.document_id FROM aonida_media.media m
-        JOIN aonida_media.media_reference r ON m.id=r.asset_id JOIN aonida_comments.editorial_comment_threads t ON t.document_id=r.owner_id`)
+      expect(await sql`SELECT m.storage,m.object_key,r.record_id,t.document_id FROM public.media m
+        JOIN public.media_reference r ON m.id=r.asset_id JOIN public.editorial_comment_threads t ON t.document_id=r.owner_id`)
         .toEqual([{ storage: 'original', object_key: 'kept/key', record_id: 'rev_kept', document_id: 'doc_kept' }])
       expect(await sql`SELECT k.conname FROM pg_constraint k JOIN pg_class s ON s.oid=k.conrelid
         JOIN pg_class t ON t.oid=k.confrelid WHERE k.contype='f' AND s.relnamespace<>t.relnamespace`).toEqual([])
       const db = await postgres({ url, migrations: { folder } }).initialize(compileAppSchema({ models: [] }))
       try {
         expect((await db.operations!.migrationStatus()).owners).toHaveLength(13)
-        await sql`CREATE TABLE public.cms_job_execution (id uuid)`
+        await sql`CREATE TABLE aonida_jobs.cms_job_execution (id uuid)`
         await expect(migrate({ url, folder })).rejects.toThrow('native:jobs')
-        await sql`DROP TABLE public.cms_job_execution`
-        await sql`ALTER TABLE aonida_jobs.mikro_orm_migrations RENAME TO displaced`
+        await sql`DROP TABLE aonida_jobs.cms_job_execution`
+        await sql`ALTER TABLE public.mikro_orm_migrations_native_jobs RENAME TO displaced`
         expect(await db.operations!.migrationStatus()).toMatchObject({ state: 'incompatible', detail: expect.stringContaining('native:jobs') })
         await expect(migrate({ url, folder })).rejects.toThrow('native:jobs')
         await expect(createApp({ models: [], database: { url, migrations: folder },
           authentication: { baseURL: 'https://app.example.test', secret: crypto.randomUUID() } }, { production: true }))
           .rejects.toMatchObject({ code: 'DATABASE_MIGRATION_ERROR' })
-        expect(await sql`SELECT to_regclass('aonida_jobs.mikro_orm_migrations') AS history`).toEqual([{ history: null }])
+        expect(await sql`SELECT to_regclass('public.mikro_orm_migrations_native_jobs') AS history`).toEqual([{ history: null }])
       } finally { await db.close() }
     })
   } finally { await fixture.dispose() }

@@ -17,7 +17,7 @@ export function machineKeys(pool: Pool) {
     async issue(input: Issue, db: Pool | PoolClient = pool) {
       const key = input.prefix + randomBytes(36).toString('base64url')
       const id = randomBytes(24).toString('hex')
-      const result = await db.query(`INSERT INTO auth.apikey
+      const result = await db.query(`INSERT INTO public.apikey
         (id, "configId", name, start, "referenceId", prefix, key, enabled, "rateLimitEnabled",
          "rateLimitTimeWindow", "rateLimitMax", "requestCount", "expiresAt", "createdAt", "updatedAt", permissions, metadata)
         VALUES ($1,'default',$2,$3,$4,$5,$6,true,true,60000,600,0,
@@ -32,7 +32,7 @@ export function machineKeys(pool: Pool) {
       // waiting for another writer, including a concurrent revoke or rotation.
       const hash = digest(value)
       const reset = '("lastRequest" IS NULL OR "lastRequest" <= clock_timestamp() - greatest(60000, "rateLimitTimeWindow") * interval \'1 millisecond\')'
-      const result = await pool.query(`UPDATE auth.apikey SET "lastRequest" = clock_timestamp(),
+      const result = await pool.query(`UPDATE public.apikey SET "lastRequest" = clock_timestamp(),
         "requestCount" = CASE WHEN ${reset} THEN 1 ELSE "requestCount" + 1 END
         WHERE key = $1 AND "configId" = 'default' AND enabled AND remaining IS NULL
           AND ("expiresAt" IS NULL OR "expiresAt" > clock_timestamp())
@@ -40,8 +40,8 @@ export function machineKeys(pool: Pool) {
         RETURNING id, name, "referenceId", permissions, metadata`, [hash])
       if (result.rowCount === 1) return { valid: true, key: result.rows[0] }
       const state = await pool.query(`WITH expired AS (
-        DELETE FROM auth.apikey WHERE key = $1 AND "configId" = 'default' AND "expiresAt" <= clock_timestamp()
-      ) SELECT 1 FROM auth.apikey WHERE key = $1 AND "configId" = 'default' AND enabled
+        DELETE FROM public.apikey WHERE key = $1 AND "configId" = 'default' AND "expiresAt" <= clock_timestamp()
+      ) SELECT 1 FROM public.apikey WHERE key = $1 AND "configId" = 'default' AND enabled
         AND ("expiresAt" IS NULL OR "expiresAt" > clock_timestamp())`, [hash])
       return { valid: false, error: { code: state.rowCount ? 'RATE_LIMITED' : 'INVALID' } }
     },

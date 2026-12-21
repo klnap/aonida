@@ -236,8 +236,8 @@ async function schedule(
   )
 
   return async () => {
-    await sql`UPDATE aonida_publication.cms_publication_schedule SET starts_at=now()-interval '1 minute' WHERE id=${record.id}::uuid`
-    await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now()-interval '1 minute' WHERE id=${record.startExecutionId}::uuid`
+    await sql`UPDATE public.cms_publication_schedule SET starts_at=now()-interval '1 minute' WHERE id=${record.id}::uuid`
+    await sql`UPDATE public.cms_job_execution SET scheduled_at=now()-interval '1 minute' WHERE id=${record.startExecutionId}::uuid`
     await jobs.processBatch({ limit: 10 })
 
     return schedules.get(record.id)

@@ -1,6 +1,5 @@
 import type { Run } from '../../../modules/workflows/journal.js'
-import { MikroORM } from '@mikro-orm/postgresql'
-import { buildEntitySchemas } from '../../src/database/postgres/entities.js'
+import { diffSchema } from '../../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../../src/database/postgres/schema.js'
 import { compileAppSchema } from '../../src/application/app-services.js'
 import { expect } from 'vite-plus/test'
@@ -29,8 +28,8 @@ export async function fixture(feature: Module, work: (context: {
     await migrate({ url, folder: migrations })
     if (feature.models) {
       const schema = compilePostgresSchema(compileAppSchema({ models: [],modules: [feature] }))
-      const orm = await MikroORM.init({ clientUrl: url,entities: buildEntitySchemas(schema),pool: { min: 0,max: 2 } })
-      try { await orm.schema.create() } finally { await orm.close() }
+      const plan = await diffSchema({ url, schema })
+      await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     }
     const secret = crypto.randomUUID(), email = 'owner@example.test', password = crypto.randomUUID()
     const open = (module: Module) => createAppHost({ models: [], modules: [module], database: { url,migrations },
@@ -49,7 +48,7 @@ export async function fixture(feature: Module, work: (context: {
 }
 export async function persisted(sql: TestSQL, id: string) {
   const [row] = await sql.unsafe<{ body: Run; delivery: string | null }>(
-    'SELECT body,delivery FROM aonida_workflows.workflow_run WHERE id=$1',[id])
+    'SELECT body,delivery FROM public.workflow_run WHERE id=$1',[id])
   if (!row) throw Error('Expected persisted workflow')
   return row
 }

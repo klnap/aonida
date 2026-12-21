@@ -88,7 +88,7 @@ test(
   'protected sort keys and nested predicates cannot leak records or create an export artifact',
   () =>
     withExporter(async ({ client, sql }) => {
-      const jobs = () => sql`SELECT id FROM aonida_jobs.cms_job_execution ORDER BY id`
+      const jobs = () => sql`SELECT id FROM public.cms_job_execution ORDER BY id`
       const before = await jobs()
       for (const extra of [
         { sort: ['-updatedAt', '-identifier'] },
@@ -104,7 +104,7 @@ test(
         await expect(client.queueContentExport(model, input)).rejects.toMatchObject({ status: 403 })
       }
       expect(await jobs()).toEqual(before)
-      expect(await sql`SELECT storage_key FROM aonida_transfer.cms_transfer_artifact`).toHaveLength(
+      expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(
         0,
       )
     }),
@@ -126,7 +126,7 @@ test(
       })
       await services.jobs.processBatch({ limit: 10 })
       expect(await services.jobs.get(job.id)).toMatchObject({ status: 'failed' })
-      expect(await sql`SELECT storage_key FROM aonida_transfer.cms_transfer_artifact`).toHaveLength(
+      expect(await sql`SELECT storage_key FROM public.cms_transfer_artifact`).toHaveLength(
         0,
       )
     }),

@@ -142,7 +142,7 @@ describe('managed application lifecycle', () => {
       const peer = await createAppHost(config, { production: true })
       try {
         expect(await peer.app.jobs.get(queued.id)).toMatchObject({ status: 'queued', attempts: 1 })
-        await sql.unsafe('UPDATE aonida_jobs.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=$1', [queued.id])
+        await sql.unsafe('UPDATE public.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=$1', [queued.id])
         expect(await peer.app.processJobs({ limit: 1 })).toMatchObject({ completed: 1 })
         expect(await peer.app.jobs.get(queued.id)).toMatchObject({ status: 'succeeded', attempts: 2 })
         expect(attempts).toEqual([queued.id, queued.id])
@@ -163,7 +163,7 @@ describe('managed application lifecycle', () => {
         expect(await host.ready()).toBe(true)
         const disconnected = await sql`SELECT pg_terminate_backend(pid) AS terminated FROM pg_stat_activity
           WHERE datname=current_database() AND pid<>pg_backend_pid() AND state='idle'
-            AND query LIKE '%FROM auth.cms_administrators%AS provisioned%'`
+            AND query LIKE '%FROM public.cms_administrators%AS provisioned%'`
         expect(disconnected).toEqual([{ terminated: true }])
         const deadline = Date.now() + 2000
         while (!failures.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
@@ -195,9 +195,9 @@ describe('managed application lifecycle', () => {
           })
         } finally { Object.assign(operations, { migrationStatus: original }) }
         expect(await host.ready()).toBe(true)
-        await sql.unsafe('ALTER TABLE auth.verification RENAME TO verification_offline')
+        await sql.unsafe('ALTER TABLE public.verification RENAME TO verification_offline')
         expect(await host.ready()).toBe(false)
-        await sql.unsafe('ALTER TABLE auth.verification_offline RENAME TO verification')
+        await sql.unsafe('ALTER TABLE public.verification_offline RENAME TO verification')
         expect(await host.ready()).toBe(true)
       } finally { await host.close() }
     })
@@ -334,8 +334,8 @@ describe('managed application lifecycle', () => {
         await expect(managed.app.api.find({ model: 'article' }, { actor: forged })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
         await expect(managed.app.api.create({ model: 'article', data: {} }, { actor: resolved.actor })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
 
-        const [session] = await sql`SELECT id FROM auth."session" WHERE "userId" = ${userId} ORDER BY "createdAt" DESC LIMIT 1`
-        await sql`UPDATE auth."session" SET "expiresAt" = now() - interval '1 second' WHERE id = ${session!.id}`
+        const [session] = await sql`SELECT id FROM public."session" WHERE "userId" = ${userId} ORDER BY "createdAt" DESC LIMIT 1`
+        await sql`UPDATE public."session" SET "expiresAt" = now() - interval '1 second' WHERE id = ${session!.id}`
         await expect(managed.runRequest(resolved.actor, 'studio', () => 'must not run')).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
         const renewed = await managed.authentication.handle(new Request('http://127.0.0.1:4178/api/auth/sign-in/email', {
           method: 'POST', headers: { origin: 'http://127.0.0.1:4178', 'content-type': 'application/json' },

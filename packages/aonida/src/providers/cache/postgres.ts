@@ -7,11 +7,10 @@ import { cacheSettings, limit, type CacheOptions, type CacheProvider } from './c
 export async function preparePostgresCache(url: string) {
   const pool = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 5000, statement_timeout: 5000 })
   try {
-    await pool.query('CREATE SCHEMA IF NOT EXISTS aonida_cache')
-    await pool.query(`CREATE UNLOGGED TABLE IF NOT EXISTS aonida_cache.results (
+    await pool.query(`CREATE UNLOGGED TABLE IF NOT EXISTS public.aonida_cache_results (
       namespace text NOT NULL, slot integer NOT NULL, key text NOT NULL, payload text NOT NULL,
       expires timestamptz NOT NULL, PRIMARY KEY(namespace, slot))`)
-    await pool.query('CREATE INDEX IF NOT EXISTS results_expiry ON aonida_cache.results (namespace, expires)')
+    await pool.query('CREATE INDEX IF NOT EXISTS results_expiry ON public.aonida_cache_results (namespace, expires)')
   } finally { await pool.end() }
 }
 
@@ -42,8 +41,8 @@ export function postgresCache(options: CacheOptions & {
       if (sweeping) return
       sweeping = true
       try {
-        await pool.query(`DELETE FROM aonida_cache.results WHERE ctid IN
-          (SELECT ctid FROM aonida_cache.results WHERE namespace=$1 AND expires <= now()
+        await pool.query(`DELETE FROM public.aonida_cache_results WHERE ctid IN
+          (SELECT ctid FROM public.aonida_cache_results WHERE namespace=$1 AND expires <= now()
            ORDER BY expires LIMIT 128 FOR UPDATE SKIP LOCKED)`, [namespace])
       } catch { /* Expired rows are also rejected on lookup and reclaimed by fills. */ }
       finally { sweeping = false }
@@ -54,11 +53,11 @@ export function postgresCache(options: CacheOptions & {
       const args = [namespace, slot(key), key, value, ttl]
       // A collision is a miss. Never displace a live entry for another key.
       const result = expected === undefined
-        ? await pool.query(`INSERT INTO aonida_cache.results AS current (namespace,slot,key,payload,expires)
+        ? await pool.query(`INSERT INTO public.aonida_cache_results AS current (namespace,slot,key,payload,expires)
             VALUES ($1,$2,$3,$4, statement_timestamp() + $5 * interval '1 millisecond')
             ON CONFLICT(namespace,slot) DO UPDATE SET key=excluded.key, payload=excluded.payload,
               expires=excluded.expires WHERE current.expires <= statement_timestamp()`, args)
-        : await pool.query(`UPDATE aonida_cache.results SET payload=$4,
+        : await pool.query(`UPDATE public.aonida_cache_results SET payload=$4,
             expires=statement_timestamp() + $5 * interval '1 millisecond'
             WHERE namespace=$1 AND slot=$2 AND key=$3 AND payload=$6 AND expires > statement_timestamp()`,
           [...args, expected])
@@ -66,13 +65,13 @@ export function postgresCache(options: CacheOptions & {
     }
     return {
       async get(key, maxBytes) {
-        const result = await pool.query(`SELECT payload FROM aonida_cache.results
+        const result = await pool.query(`SELECT payload FROM public.aonida_cache_results
           WHERE namespace=$1 AND slot=$2 AND key=$3 AND expires > statement_timestamp()
           AND octet_length(payload) <= $4`, [namespace, slot(key), key, maxBytes])
         return result.rows[0]?.payload
       },
       async pair(key, journal, maxBytes) {
-        const result = await pool.query(`SELECT key,payload FROM aonida_cache.results
+        const result = await pool.query(`SELECT key,payload FROM public.aonida_cache_results
           WHERE namespace=$1 AND slot IN ($2,$3) AND key IN ($4,$5)
           AND expires > statement_timestamp() AND octet_length(payload) <= $6`,
           [namespace, slot(key), slot(journal), key, journal, maxBytes])

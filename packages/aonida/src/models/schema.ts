@@ -123,6 +123,7 @@ export interface CompiledBlock {
 }
 
 export interface CompiledModel {
+  readonly tableName?: string
   readonly indexes?: readonly CompiledIndex[]
   readonly access?: import("../../../modules/auth/record-access.js").ModelRecordAccess
   readonly adminSearch?: CompiledModelSearch
@@ -373,8 +374,15 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     if (!slug) fail('INVALID_MODEL', `Path configuration on "${model.id}" requires a root string field named "slug".`)
   }
   const owners: { owner: string; directory: string; models?: readonly string[] }[] = []
-  function register(owner: string, directory: string | undefined, models?: readonly string[]) {
+  function register(owner: string, directory: string | URL | undefined, models?: readonly string[]) {
     if (directory === undefined) return
+    if (directory instanceof URL) {
+      if (directory.protocol !== 'file:' || directory.host || directory.search || directory.hash ||
+          !directory.pathname.endsWith('/') || owners.some(entry => entry.directory === directory.href))
+        fail('INVALID_CONFIG', 'Use a distinct local migration directory URL for ' + owner)
+      owners.push({ owner, directory: directory.href, ...(models?.length && { models }) })
+      return
+    }
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(owner) || typeof directory !== 'string' ||
         directory.split('/').some(segment => !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(segment)) ||
         directory === 'orm' || owners.some(entry => entry.directory === directory))
@@ -486,6 +494,7 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
     const compiled: CompiledModel = {
       ...(indexes.length ? { indexes } : {}),
       id: model.id,
+      ...(model.tableName !== undefined && { tableName: model.tableName }),
       idPrefix: model.idPrefix ?? defaultDocumentIdPrefix(model.id),
       ...(model.access !== undefined ? { access: model.access } : {}),
       singleton: model.singleton === true,

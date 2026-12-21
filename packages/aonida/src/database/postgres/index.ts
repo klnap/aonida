@@ -2,8 +2,7 @@ import { bindPool } from './owned-pool.js'
 import { readSnapshot } from './snapshot.js'
 import { versionReader } from './content-cache.js'
 import { postgresWorkflows } from '../../../../modules/workflows/postgres/store.js'
-import { migrationOwnerSchema } from './owner-migrations.js'
-import { registeredStatus, routeOwnedModels } from './registered-owners.js'
+import { registeredStatus } from './registered-owners.js'
 import { postgresOutbox } from "../../../../modules/content/postgres/outbox.js"
 import type { PostgresOutboxOptions } from "../../../../modules/content/postgres/outbox.js"
 export type { PostgresOutboxOptions } from "../../../../modules/content/postgres/outbox.js"
@@ -91,7 +90,7 @@ export type { PhysicalColumn, PhysicalRelation, PhysicalTable, PostgresModelSche
 type RunAtomic = <T>(callback: (executor: Executor) => Promise<T>) => Promise<T>
 
 function createAdapter(options: PostgresOptions, logical: CompiledSchema, physical: ReturnType<typeof compilePostgresSchema>, orm: import('./orm/index.js').MikroORM): DatabaseAdapter {
-  const schema = routeOwnedModels(logical, physical)
+  const schema = physical
   const db = databaseOf(orm.em)
   const outbox = options.outbox && postgresOutbox(query => db.execute(query), options.outbox, options.deliverEvent)
   const readWindow: RunAtomic = callback => db.transaction(tx => callback(observeQueries(tx, options.onQuery)),
@@ -111,8 +110,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery), events => outbox
       ? outbox.append(query => transaction.execute(query), events)
       : Promise.resolve())), outbox?.source)
-  const redirectNamespace = logical.redirects && logical.owners?.some(entry => entry.owner === 'module:redirects')
-    ? migrationOwnerSchema('module:redirects') : 'public'
+  const redirectNamespace = 'public'
   const redirects = postgresRedirects(observeQueries(db, options.onQuery), redirectNamespace, readWindow)
   return {
     id: 'postgres',
@@ -161,21 +159,21 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
     },
     queryPresets: {
       async installation() {
-        const [row] = await db.execute(sql`SELECT id FROM aonida_content.query_playground_installation`)
+        const [row] = await db.execute(sql`SELECT id FROM public.query_playground_installation`)
         if (typeof row?.id !== 'string') throw new Error('Query Playground installation is unavailable')
         return row.id
       },
       async read(actor) {
-        const [row] = await db.execute(sql`SELECT library FROM aonida_content.query_playground_library WHERE actor = ${actor}`)
+        const [row] = await db.execute(sql`SELECT library FROM public.query_playground_library WHERE actor = ${actor}`)
         return row ? row.library as PresetLibrary : { presets: [], groups: [] }
       },
       update(actor, change) {
         return db.transaction(async tx => {
           await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
-          await tx.execute(sql`INSERT INTO aonida_content.query_playground_library (actor) VALUES (${actor}) ON CONFLICT DO NOTHING`)
-          const [row] = await tx.execute(sql`SELECT library FROM aonida_content.query_playground_library WHERE actor = ${actor} FOR UPDATE`)
+          await tx.execute(sql`INSERT INTO public.query_playground_library (actor) VALUES (${actor}) ON CONFLICT DO NOTHING`)
+          const [row] = await tx.execute(sql`SELECT library FROM public.query_playground_library WHERE actor = ${actor} FOR UPDATE`)
           const next = change(row!.library as PresetLibrary)
-          await tx.execute(sql`UPDATE aonida_content.query_playground_library SET library = ${JSON.stringify(next)}::jsonb WHERE actor = ${actor}`)
+          await tx.execute(sql`UPDATE public.query_playground_library SET library = ${JSON.stringify(next)}::jsonb WHERE actor = ${actor}`)
           return next
         })
       },

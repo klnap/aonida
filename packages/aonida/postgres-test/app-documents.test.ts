@@ -1,5 +1,4 @@
 import { applicationPool } from '../src/database/postgres/owned-pool.js'
-import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
@@ -11,7 +10,7 @@ import { fakeStorage } from '../src/testing/fakes.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
-import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { diffSchema } from '../src/database/postgres/migrations.js'
 import { aonidaRepositoryRoot, playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 test('App document calls share a verified session and roll back with their operation', async () => {
@@ -24,8 +23,8 @@ test('App document calls share a verified session and roll back with their opera
       Model.collection({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } }),
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
-    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema), pool: { min: 0, max: 2 } })
-    try { await orm.schema.create() } finally { await orm.close() }
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const baseURL = 'http://127.0.0.1:4178'
     const updated = Event({ name: 'catalog.updated', durable: true, schema: z.object({ id: z.string() }) })
     const delivered: string[] = []
@@ -144,8 +143,8 @@ test('App document calls share a verified session and roll back with their opera
       unsubscribe()
       expect(delivered).toEqual([])
       expect(await host.app.processOutbox()).toMatchObject({ retrying: 1, accepted: 0 })
-      expect(await sql`SELECT status, attempts FROM aonida_outbox.content_outbox_delivery WHERE target='@catalog.removed'`).toMatchObject([{ status: 'pending', attempts: 0 }])
-      await sql`UPDATE aonida_outbox.content_outbox_delivery SET available_at=now() WHERE target='@catalog.audit'`
+      expect(await sql`SELECT status, attempts FROM public.content_outbox_delivery WHERE target='@catalog.removed'`).toMatchObject([{ status: 'pending', attempts: 0 }])
+      await sql`UPDATE public.content_outbox_delivery SET available_at=now() WHERE target='@catalog.audit'`
       expect(await host.app.processOutbox()).toMatchObject({ accepted: 1 })
       expect(attempts).toEqual([attempts[0], attempts[0]])
       expect(delivered).toEqual([created.id])
@@ -332,12 +331,12 @@ test('App document calls share a verified session and roll back with their opera
 }, 30000)
 
 test('failed or cancelled server processing preserves the original and creates no rendition', async () => {
-  await withDatabase(async url => {
+  await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [Model.collection({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } })]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
-    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema), pool: { min: 0, max: 2 } })
-    try { await orm.schema.create() } finally { await orm.close() }
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const controller = new AbortController()
     let calls = 0
     const host = await createAppHost({

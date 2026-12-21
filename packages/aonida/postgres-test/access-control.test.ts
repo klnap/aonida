@@ -106,8 +106,8 @@ describe('native access-control persistence', () => {
             password: 'a-long-test-password-2026',
           })
           const [identity] = await sql`SELECT u.id, c.status,
-            EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
-            FROM auth."user" u JOIN auth.cms_users c ON c.user_id = u.id WHERE u.email = 'first-owner@example.test'`
+            EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
+            FROM public."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE u.email = 'first-owner@example.test'`
           expect(identity).toMatchObject({ status: 'active', superAdmin: true })
         } finally { await authentication.close() }
       })
@@ -119,14 +119,14 @@ describe('native access-control persistence', () => {
     try {
       await withDatabase(async (url, sql) => {
         await migrate({ url, folder: migrations.folder })
-        await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
+        await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES
           ('team-owner', 'Super Admin', 'team-owner@example.test', false),
           ('team-manager', 'Manager', 'team-manager@example.test', false),
           ('team-user-one', 'Avery One', 'avery@example.test', false),
           ('team-user-two', 'Blair Two', 'blair@example.test', false),
           ('team-user-three', 'Casey Three', 'casey@example.test', false)`
-        await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('team-owner', 'first-administrator')`
-        await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name) VALUES
+        await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('team-owner', 'first-administrator')`
+        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES
           ('team-owner', 'Super Admin', ''), ('team-manager', 'Manager', ''), ('team-user-one', 'Avery', 'One'), ('team-user-two', 'Blair', 'Two'), ('team-user-three', 'Casey', 'Three')`
         const orm = await createOrm({ url, maxConnections: 4 })
         try {
@@ -196,8 +196,8 @@ describe('native access-control persistence', () => {
           expect(await access.deleteTeam(marketing.id)).toBe('deleted')
           expect((await access.getUserAuthorization('team-user-one'))?.roles.map(item => item.id)).toEqual([readRole.id])
           expect(await access.getUserProfile('team-user-two')).toMatchObject({ userId: 'team-user-two', roles: [], effectiveRoleAssignments: [{ role: { id: readRole.id }, teams: [{ id: design.id }] }] })
-          expect(Number((await sql`SELECT count(*)::int AS count FROM auth.cms_roles WHERE id = ${readRole.id}`)[0]?.count)).toBe(1)
-          expect(Number((await sql`SELECT count(*)::int AS count FROM auth.cms_users WHERE user_id = 'team-user-two'`)[0]?.count)).toBe(1)
+          expect(Number((await sql`SELECT count(*)::int AS count FROM public.cms_roles WHERE id = ${readRole.id}`)[0]?.count)).toBe(1)
+          expect(Number((await sql`SELECT count(*)::int AS count FROM public.cms_users WHERE user_id = 'team-user-two'`)[0]?.count)).toBe(1)
           expect(await access.deleteTeam(design.id)).toBe('deleted')
           expect((await access.getUserAuthorization('team-user-two'))?.effectiveRoleAssignments).toEqual([])
           expect(await access.replaceUserRoles({ userId: 'team-user-one', roleIds: [], actorId: 'team-owner' })).toBe('updated')
@@ -212,10 +212,10 @@ describe('native access-control persistence', () => {
     try {
       await withDatabase(async (url, sql) => {
         await migrate({ url, folder: migrations.folder })
-        await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
+        await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES
           ('team-lock-owner', 'Super Admin', 'team-lock-owner@example.test', false), ('team-lock-member', 'Member', 'team-lock-member@example.test', false)`
-        await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('team-lock-owner', 'first-administrator')`
-        await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name) VALUES ('team-lock-owner', 'Super Admin', ''), ('team-lock-member', 'Member', '')`
+        await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('team-lock-owner', 'first-administrator')`
+        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES ('team-lock-owner', 'Super Admin', ''), ('team-lock-member', 'Member', '')`
         const orm = await createOrm({ url, maxConnections: 4 })
         try {
           const access = postgresAccessControl(databaseOf(orm.em))
@@ -237,7 +237,7 @@ describe('native access-control persistence', () => {
             }
           }
           expect((await access.getUserAuthorization('team-lock-member'))?.effectiveRoleAssignments).toMatchObject([{ role: { id: role.id }, direct: false, teams: [{ id: team.id }] }])
-          expect(Number((await sql`SELECT count(*)::int AS count FROM auth.cms_team_roles WHERE team_id = ${team.id} AND role_id = ${role.id}`)[0]?.count)).toBe(1)
+          expect(Number((await sql`SELECT count(*)::int AS count FROM public.cms_team_roles WHERE team_id = ${team.id} AND role_id = ${role.id}`)[0]?.count)).toBe(1)
         } finally { await orm.close() }
       })
     } finally { await migrations.dispose() }
@@ -248,23 +248,23 @@ describe('native access-control persistence', () => {
     try {
       await withDatabase(async (url, sql) => {
         await migrate({ url, folder: migrations.folder })
-        await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('key-owner', 'Super Admin', 'keys@example.test', false)`
-        await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('key-owner', 'first-administrator')`
-        await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name) VALUES ('key-owner', 'Super Admin', '')`
+        await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES ('key-owner', 'Super Admin', 'keys@example.test', false)`
+        await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('key-owner', 'first-administrator')`
+        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES ('key-owner', 'Super Admin', '')`
         const auth = createAuthentication({ databaseUrl: url, baseURL: 'http://127.0.0.1:4178', trustedOrigins: ['http://127.0.0.1:4178'], production: false, logger: () => {} })
         const actorFor = (key: string) => auth.actor(new Request('http://127.0.0.1:4178/api/admin/management/v1/models', { headers: { 'x-api-key': key } }))
         try {
           // A deployed provider-format key has one admission left in the current window.
           const prior = 'sk_' + crypto.randomUUID().replaceAll('-', '') + 'a'.repeat(16)
           const hash = createHash('sha256').update(prior).digest('base64url')
-          await sql`INSERT INTO auth.apikey (id, "configId", "referenceId", key, enabled, "createdAt", "updatedAt",
+          await sql`INSERT INTO public.apikey (id, "configId", "referenceId", key, enabled, "createdAt", "updatedAt",
             "rateLimitEnabled", "rateLimitMax", "rateLimitTimeWindow", "requestCount", "lastRequest", permissions, metadata)
             VALUES ('prior','default','key-owner',${hash},true,now(),now(),true,600,60000,599,now(),
               '{"documents":["read"]}','{"models":"*","locales":"*"}')`
           const admissions = await Promise.all([actorFor(prior), actorFor(prior)])
           expect(admissions.map(result => result.status).sort()).toEqual(['ok', 'rate-limited'])
           expect((await actorFor(prior)).status).toBe('rate-limited')
-          await sql`UPDATE auth.apikey SET "lastRequest" = now() - interval '61 seconds' WHERE id = 'prior'`
+          await sql`UPDATE public.apikey SET "lastRequest" = now() - interval '61 seconds' WHERE id = 'prior'`
           expect((await actorFor(prior)).status).toBe('ok')
           expect(await auth.revokeCredential('prior')).toBe(true)
           expect((await actorFor(prior)).status).toBe('unauthenticated')
@@ -309,24 +309,24 @@ describe('native access-control persistence', () => {
           expect(rotations.filter(result => typeof result === 'object')).toHaveLength(1)
           expect(rotations.filter(result => result === 'busy' || result === undefined)).toHaveLength(1)
           expect(await actorFor(concurrent.secret)).toMatchObject({ status: 'unauthenticated' })
-          const [activeReplacements] = await sql`SELECT count(*)::int AS count FROM auth.apikey
+          const [activeReplacements] = await sql`SELECT count(*)::int AS count FROM public.apikey
             WHERE enabled = true AND name = 'concurrent' AND id <> ${concurrent.id}`
           expect(Number(activeReplacements?.count)).toBe(1)
 
           const shortLived = await auth.createCredential('key-owner', { kind: 'secret', name: 'short-lived', expiresInDays: 1,
             permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
-          await sql`UPDATE auth.apikey SET "expiresAt" = now() + interval '12 hours' WHERE id = ${shortLived.id}`
+          await sql`UPDATE public.apikey SET "expiresAt" = now() + interval '12 hours' WHERE id = ${shortLived.id}`
           const shortRotation = await auth.rotateCredential(shortLived.id)
           expect(shortRotation?.secret).toMatch(/^sk_/)
           expect(await actorFor(shortLived.secret)).toMatchObject({ status: 'unauthenticated' })
           expect(await actorFor(shortRotation!.secret)).toMatchObject({ status: 'ok', actor: { access: { permissions: ['documents:read'] } } })
-          const [shortExpiry] = await sql`SELECT "expiresAt" FROM auth.apikey WHERE id = ${shortRotation!.id}`
+          const [shortExpiry] = await sql`SELECT "expiresAt" FROM public.apikey WHERE id = ${shortRotation!.id}`
           expect(new Date(String(shortExpiry?.expiresAt)).getTime() - Date.now()).toBeGreaterThan(11 * 60 * 60 * 1000)
           expect(new Date(String(shortExpiry?.expiresAt)).getTime() - Date.now()).toBeLessThanOrEqual(12 * 60 * 60 * 1000)
 
           const legacy = await auth.createCredential('key-owner', { kind: 'secret', name: 'legacy', expiresInDays: 1,
             permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
-          await sql`UPDATE auth.apikey SET metadata = ${JSON.stringify({ models: ['articles'], locales: ['en'] })} WHERE id = ${legacy.id}`
+          await sql`UPDATE public.apikey SET metadata = ${JSON.stringify({ models: ['articles'], locales: ['en'] })} WHERE id = ${legacy.id}`
           expect(await actorFor(legacy.secret)).toMatchObject({ status: 'ok', actor: {
             type: 'machine', kind: 'secret', id: `key:${legacy.id}`, access: { permissions: ['documents:read'], models: ['articles'], locales: ['en'] },
           } })
@@ -334,7 +334,7 @@ describe('native access-control persistence', () => {
 
           const expiring = await auth.createCredential('key-owner', { kind: 'secret', name: 'expiring', expiresInDays: 1,
             permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
-          await sql`UPDATE auth.apikey SET "expiresAt" = now() - interval '1 second' WHERE id = ${expiring.id}`
+          await sql`UPDATE public.apikey SET "expiresAt" = now() - interval '1 second' WHERE id = ${expiring.id}`
           expect((await auth.listCredentials()).find(item => item.id === expiring.id)?.status).toBe('expired')
           expect(await auth.updateCredential(expiring.id, { name: 'resurrected', expiresInDays: 1,
             permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })).toBe(false)
@@ -350,11 +350,11 @@ describe('native access-control persistence', () => {
     try {
       await withDatabase(async (url, sql) => {
         await migrate({ url, folder: migrations.folder })
-        await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
+        await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES
           ('owner-user', 'Super Admin', 'owner@example.test', false),
           ('editor-user', 'Editor', 'editor@example.test', false)`
-        await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('owner-user', 'first-administrator')`
-        await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name) VALUES
+        await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('owner-user', 'first-administrator')`
+        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES
           ('owner-user', 'Super Admin', ''), ('editor-user', 'Editor', '')`
 
         const orm = await createOrm({ url, maxConnections: 1 })
@@ -410,7 +410,7 @@ describe('native access-control persistence', () => {
             expect((await auth.actor(new Request('http://127.0.0.1:4178/api/admin/management/v1/models', { headers: { cookie } }))).status).toBe('forbidden')
             expect((await auth.humanActor(new Request('http://127.0.0.1:4178/api/admin/bootstrap', { headers: { cookie } }))).status).toBe('forbidden')
             expect(await auth.sessionIdentity(new Request('http://127.0.0.1:4178/api/admin/management/v1/models', { headers: { cookie } }))).toMatchObject({ status: 'ok', user: { id: userId, email: 'invitee@example.test' } })
-            expect(Number((await sql`SELECT count(*)::int AS count FROM auth."session" WHERE "userId" = ${userId}`)[0]?.count)).toBeGreaterThan(0)
+            expect(Number((await sql`SELECT count(*)::int AS count FROM public."session" WHERE "userId" = ${userId}`)[0]?.count)).toBeGreaterThan(0)
             const sessions = await auth.listUserSessions(userId)
             expect(sessions.length).toBeGreaterThan(0)
             expect(sessions[0]).not.toHaveProperty('token')
@@ -419,7 +419,7 @@ describe('native access-control persistence', () => {
             const signedInAgain = await auth.handle(new Request('http://127.0.0.1:4178/api/auth/sign-in/email', { method: 'POST', headers: { origin: 'http://127.0.0.1:4178', 'content-type': 'application/json' }, body: JSON.stringify({ email: 'invitee@example.test', password }) }), '127.0.0.1')
             expect(signedInAgain.status).toBe(200)
             await auth.revokeUserSessions(userId)
-            expect(Number((await sql`SELECT count(*)::int AS count FROM auth."session" WHERE "userId" = ${userId}`)[0]?.count)).toBe(0)
+            expect(Number((await sql`SELECT count(*)::int AS count FROM public."session" WHERE "userId" = ${userId}`)[0]?.count)).toBe(0)
           } finally { await auth.close() }
           expect((await access.listInvitations({ window: { plan: normalizePagination({ limit: 10, total: true }), binding: {}, secret: undefined }, status: 'revoked' })).results.map(invite => invite.id)).toEqual(['invite-old'])
           const temporary = await access.createRole({ id: 'temporary-role', name: 'Temporary', description: '', permissions: [], actorId: 'owner-user' })
@@ -442,7 +442,7 @@ test('personal table perspectives isolate identities and enforce revisions', asy
   try {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: migrations.folder })
-      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
+      await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES
         ('perspective-one', 'First Editor', 'perspective-one@example.test', false),
         ('perspective-two', 'Second Editor', 'perspective-two@example.test', false)`
       const auth = createAuthentication({ databaseUrl: url, baseURL: 'http://127.0.0.1:4173', trustedOrigins: ['http://127.0.0.1:4173'], production: false, logger: () => {} })
@@ -484,7 +484,7 @@ test('personal table perspectives isolate identities and enforce revisions', asy
         expect(await auth.layouts.deleteProject(scope, 1)).toBe('conflict')
         expect(await auth.layouts.get(scope, second)).toEqual({ project: winner })
         expect(await auth.layouts.savePersonal(scope, first, base)).toEqual({ preference: base, revision: 2 })
-        await sql`UPDATE auth.layout_preference SET payload = '{"version":99}'::jsonb WHERE scope = ${scope} AND "userId" = ${first}`
+        await sql`UPDATE public.layout_preference SET payload = '{"version":99}'::jsonb WHERE scope = ${scope} AND "userId" = ${first}`
         expect(await auth.layouts.get(scope, first)).toEqual({ project: winner })
         await auth.layouts.deletePersonal(scope, first)
         expect(await auth.layouts.savePersonal(scope, first, custom)).toEqual(personal)

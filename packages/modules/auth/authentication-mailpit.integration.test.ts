@@ -96,7 +96,7 @@ async function waitForMessage(to: string, subject: string): Promise<{ HTML?: str
 async function withSessionCount(databaseUrl: string, email: string): Promise<number> {
   const db = new Pool({ connectionString: databaseUrl, max: 1 })
   try {
-    const { rows: [row] } = await db.query('SELECT count(*)::int AS count FROM auth."session" s JOIN auth."user" u ON u.id = s."userId" WHERE lower(u.email) = $1', [email])
+    const { rows: [row] } = await db.query('SELECT count(*)::int AS count FROM public."session" s JOIN public."user" u ON u.id = s."userId" WHERE lower(u.email) = $1', [email])
     return Number(row?.count ?? 0)
   } finally { await db.end() }
 }

@@ -1,7 +1,5 @@
-import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema, createAppServices } from '../src/application/app-services.js'
-import { buildEntitySchemas } from '../src/database/postgres/entities.js'
 import { compilePostgresSchema, postgres } from '../src/database/postgres/index.js'
 import { migrate, diffSchema } from '../src/database/postgres/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -16,8 +14,8 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           { name: 'slug', type: 'text' as const, localized: false }] }]
       await migrate({ url, folder: playgroundMigrations })
       const schema = compilePostgresSchema(compileAppSchema({ models }))
-      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
-      try { await orm.schema.create() } finally { await orm.close() }
+      const plan = await diffSchema({ url, schema })
+      await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
       expect(await diffSchema({ url, schema })).toEqual([])
       const app = await createAppServices({ models, database: postgres({ url }) })
       const api = app.api
@@ -77,7 +75,7 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           if (drafts && history && i === 0) {
             bound = (await api.findRevisions(key)).results[0]!.id
             const entries = [{ model, documentId: key.id, operation: 'publish', locales: ['en'], revisionIds: [bound], expectedVersion: version }]
-            await sql`INSERT INTO aonida_publication.cms_content_release (id, name, created_by, status, entries)
+            await sql`INSERT INTO public.cms_content_release (id, name, created_by, status, entries)
               VALUES (gen_random_uuid(), 'Review', 'owner', 'draft', ${JSON.stringify(entries)}::jsonb)`
           }
         }
@@ -104,7 +102,7 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           expect(rows).toHaveLength(bound ? 4 : 3)
           if (bound) {
             expect((await api.findRevision({ ...key, revisionId: bound }))?.snapshot).toMatchObject({ title: 'Change 0' })
-            await sql`UPDATE aonida_publication.cms_content_release SET status='completed' WHERE name='Review'`
+            await sql`UPDATE public.cms_content_release SET status='completed' WHERE name='Review'`
           }
           await api.restoreRevision({ ...key, revisionId: protectedId!, expectedVersion: version! })
           expect((await api.findById(key))?.title).toBe('First')
@@ -161,7 +159,7 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           await expect(api.update({ ...edit, locale: 'pl', data: { slug: 'competing' } }))
             .rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
           expect(await api.findById(key)).toMatchObject({ title: 'English', slug: 'shared' })
-          const evidence = await sql`SELECT paths FROM aonida_content.edit_evidence WHERE document_id = ${key.id}`
+          const evidence = await sql`SELECT paths FROM public.edit_evidence WHERE document_id = ${key.id}`
           expect(evidence).toHaveLength(1)
           expect(Object.values(evidence[0]!.paths)).toEqual(expect.arrayContaining([base + 1, base + 2, base + 3]))
           expect(shared.version).toBe(base + 3)
@@ -178,8 +176,8 @@ test('unlocalized drafts retain their publication base without accumulating hist
       fields: [{ name: 'title', type: 'text' as const }] }]
     await migrate({ url, folder: playgroundMigrations })
     const schema = compilePostgresSchema(compileAppSchema({ models }))
-    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
-    try { await orm.schema.create() } finally { await orm.close() }
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const app = await createAppServices({ models, database: postgres({ url }) })
     try {
       const { api } = app

@@ -4,7 +4,6 @@ import {
 } from '../../modules/media/protocol/sanity-upload.js'
 import { createAdminAPI } from '../src/api/admin-api.js'
 import { DashboardClient } from '../src/dashboard/api/client.js'
-import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost } from '../src/application/instance.js'
@@ -13,7 +12,7 @@ import { fakeStorage } from '../src/testing/fakes.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
-import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { diffSchema } from '../src/database/postgres/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const bytes = Buffer.from(
@@ -75,16 +74,8 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
       ...owners,
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
-    const orm = await MikroORM.init({
-      clientUrl: url,
-      entities: buildEntitySchemas(schema),
-      pool: { min: 0, max: 2 },
-    })
-    try {
-      await orm.schema.create()
-    } finally {
-      await orm.close()
-    }
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const storage = fakeStorage()
     const failures = new Set()
     const failedDeletes = new Set()
@@ -273,7 +264,7 @@ test(
       ).rejects.toThrow(/title/i)
       const original = storage.calls.all.find((call) => call.method === 'put')
       expect((await media.reconcile({}, options)).issues).toMatchObject([{ status: 'staged' }])
-      await sql`UPDATE aonida_media.media SET created_at=now()-interval '2 hours' WHERE state='staged'`
+      await sql`UPDATE public.media SET created_at=now()-interval '2 hours' WHERE state='staged'`
       expect((await media.reconcile({}, options)).cleaned).toHaveLength(1)
       expect(await storage.adapter.stat(original.key)).toBeNull()
       expect((await media.list({ model: ['asset'], pagination: { total: true } }, options)).pagination.total.items).toBe(0)
@@ -321,13 +312,13 @@ test(
         height: 1,
       })
       expect(await media.stat({ ...asset, renditionId: 'unknown' }, options)).toBeNull()
-      await sql`UPDATE aonida_media.media_renditions SET storage='retired'`
+      await sql`UPDATE public.media_renditions SET storage='retired'`
       expect(await media.stat(derived, options)).toBeNull()
       expect(await media.get(derived, options)).toBeNull()
       expect((await media.reconcile({}, options)).issues).toContainEqual(
         expect.objectContaining({ id: derived.renditionId, status: 'storage-unavailable' }),
       )
-      await sql`UPDATE aonida_media.media_renditions SET storage=${storage.adapter.id}`
+      await sql`UPDATE public.media_renditions SET storage=${storage.adapter.id}`
       failures.add(preview.key)
       expect((await media.reconcile({}, options)).issues).toContainEqual(
         expect.objectContaining({ id: derived.renditionId, status: 'storage-unavailable' }),
@@ -367,14 +358,14 @@ test(
       expect(report.issues).toContainEqual(
         expect.objectContaining({ id: asset.id, status: 'cleanup-failed' }),
       )
-      expect(await sql`SELECT state FROM aonida_media.media`).toEqual([{ state: 'pending' }])
-      expect(await sql`SELECT rendition_id FROM aonida_media.media_renditions`).toEqual([
+      expect(await sql`SELECT state FROM public.media`).toEqual([{ state: 'pending' }])
+      expect(await sql`SELECT rendition_id FROM public.media_renditions`).toEqual([
         { rendition_id: derived.renditionId },
       ])
       failedDeletes.clear()
       expect(await media.reconcile({}, options)).toMatchObject({ cleaned: [asset], issues: [] })
       expect(await storage.adapter.stat(preview.key)).toBeNull()
-      expect(await sql`SELECT state FROM aonida_media.media_renditions`).toEqual([])
+      expect(await sql`SELECT state FROM public.media_renditions`).toEqual([])
       expect(await media.reconcile({}, options)).toMatchObject({ cleaned: [], issues: [] })
     }),
   60000,
@@ -723,7 +714,7 @@ test(
         await expect(send(interrupted)).rejects.toThrow('upstream disconnected')
         expect.soft(interrupted.locked).toBe(false)
       }
-      expect(await sql`SELECT id FROM aonida_media.media WHERE state='ready'`).toEqual([
+      expect(await sql`SELECT id FROM public.media WHERE state='ready'`).toEqual([
         { id: saved.document.id },
       ])
     }),
@@ -748,23 +739,23 @@ test(
       }
       expect(await media.renditions(asset, options)).toEqual([])
       const staged =
-        await sql`SELECT rendition_id,object_key FROM aonida_media.media_renditions WHERE state='staged'`
+        await sql`SELECT rendition_id,object_key FROM public.media_renditions WHERE state='staged'`
       expect(staged).toHaveLength(3)
       const [, preview] = storage.calls.all.filter((c) => c.method === 'put')
       const stale = staged.find((r) => r.object_key === preview.key)
       expect(stale).toBeDefined()
-      await sql`UPDATE aonida_media.media_renditions SET created_at=now()-interval '2 hours'`
+      await sql`UPDATE public.media_renditions SET created_at=now()-interval '2 hours'`
       failedDeletes.add(preview.key)
       expect((await media.reconcile({}, options)).issues).toContainEqual(
         expect.objectContaining({ id: stale.rendition_id, status: 'cleanup-failed' }),
       )
-      expect(await sql`SELECT rendition_id FROM aonida_media.media_renditions`).toEqual([
+      expect(await sql`SELECT rendition_id FROM public.media_renditions`).toEqual([
         { rendition_id: stale.rendition_id },
       ])
       failedDeletes.clear()
       expect((await media.reconcile({}, options)).issues).toEqual([])
       expect(await storage.adapter.stat(preview.key)).toBeNull()
-      expect(await sql`SELECT state FROM aonida_media.media_renditions`).toEqual([])
+      expect(await sql`SELECT state FROM public.media_renditions`).toEqual([])
       expect(await media.stat(asset, options)).toMatchObject({ size: bytes.length })
       const valid = await derive(media, asset, options)
       expect(await media.renditions(asset, options)).toMatchObject([valid])
@@ -830,7 +821,7 @@ test(
       expect((await media.reconcile({}, options)).issues).toContainEqual(
         expect.objectContaining({ ...asset, status: 'missing' }),
       )
-      expect(await sql`SELECT file FROM aonida_media.media WHERE id=${asset.id}`).toEqual([
+      expect(await sql`SELECT file FROM public.media WHERE id=${asset.id}`).toEqual([
         { file: null },
       ])
       await storage.adapter.put({
@@ -971,11 +962,11 @@ test('public delivery requires a ready asset and approved URL without exposing s
       }
       url = publicUrl
       const calls = resolved.length
-      await sql`UPDATE aonida_media.media SET state='staged' WHERE id=${asset.id}`
+      await sql`UPDATE public.media SET state='staged' WHERE id=${asset.id}`
       expect(await query()).toEqual({ cover: null, thumbnail: null })
       expect(await content.resolvePublicMedia(asset)).toBeNull()
       expect(resolved).toHaveLength(calls)
-      await sql`UPDATE aonida_media.media SET state='ready' WHERE id=${asset.id}`
+      await sql`UPDATE public.media SET state='ready' WHERE id=${asset.id}`
       expect(await query({ cover: { alt: true } })).toEqual({ cover: { alt: 'Portrait' } })
     },
     undefined,
@@ -1070,7 +1061,7 @@ test(
         ).toBe(400)
       }
       expect((await fetch(url + '?filename=empty.png', { method: 'POST' })).status).toBe(400)
-      expect(await sql`SELECT state FROM aonida_media.media`).toEqual([])
+      expect(await sql`SELECT state FROM public.media`).toEqual([])
       expect(storage.calls.all.filter((call) => call.method === 'put')).toHaveLength(0)
       const { document } = await client.uploadAsset('asset', image('image + 1.png'), 'image', [
         'image',
@@ -1083,7 +1074,7 @@ test(
       expect((await host.services.api.find({ model: 'asset' })).results).toMatchObject([
         { id: document.id, title: 'image + 1.png' },
       ])
-      expect(await sql`SELECT state FROM aonida_media.media`).toEqual([{ state: 'ready' }])
+      expect(await sql`SELECT state FROM public.media`).toEqual([{ state: 'ready' }])
     }),
   30000,
 )

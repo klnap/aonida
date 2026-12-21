@@ -36,7 +36,7 @@ for (const status of ['scheduled', 'executing']) {
         const client = await dashboard()
         const { release, document } = await scheduledRelease(client)
         if (status === 'executing') {
-          await sql`UPDATE aonida_publication.cms_content_release SET status='executing',version=version+1 WHERE id=${release.id}`
+          await sql`UPDATE public.cms_content_release SET status='executing',version=version+1 WHERE id=${release.id}`
         }
         const before = await client.getContentRelease(release.id)
         expect(before.status).toBe(status)
@@ -74,8 +74,8 @@ for (const [claims, changed] of [
         const client = await dashboard()
         const { release, document } = await scheduledRelease(client)
         const startedAt = '2026-01-01T00:00:00.000Z'
-        await sql`UPDATE aonida_publication.cms_content_release SET status='executing',version=version+${claims},scheduled_at=clock_timestamp(),history=jsonb_build_array(jsonb_build_object('id',execution_id::text,'status','running','startedAt',${startedAt}::text)) WHERE id=${release.id}`
-        await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${release.executionId}`
+        await sql`UPDATE public.cms_content_release SET status='executing',version=version+${claims},scheduled_at=clock_timestamp(),history=jsonb_build_array(jsonb_build_object('id',execution_id::text,'status','running','startedAt',${startedAt}::text)) WHERE id=${release.id}`
+        await sql`UPDATE public.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${release.executionId}`
         if (changed)
           await services.api.update({
             model: 'categories',
@@ -117,8 +117,8 @@ test(
     scenario(async ({ dashboard, services, sql }) => {
       const client = await dashboard()
       const { release, document } = await scheduledRelease(client)
-      await sql`UPDATE aonida_publication.cms_content_release SET scheduled_at=clock_timestamp() WHERE id=${release.id}`
-      await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${release.executionId}`
+      await sql`UPDATE public.cms_content_release SET scheduled_at=clock_timestamp() WHERE id=${release.id}`
+      await sql`UPDATE public.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${release.executionId}`
       let worker
       try {
         await sql.begin(async (tx) => {
@@ -133,9 +133,9 @@ test(
             deadline.throwIfAborted()
           // Simulate the replacement worker taking the lease and reclaiming this execution.
           const claims =
-            await tx`UPDATE aonida_publication.cms_content_release SET version=version+1 WHERE id=${release.id} AND status='executing' AND execution_id=${release.executionId} RETURNING version`
+            await tx`UPDATE public.cms_content_release SET version=version+1 WHERE id=${release.id} AND status='executing' AND execution_id=${release.executionId} RETURNING version`
           expect(claims).toHaveLength(1)
-          await tx`UPDATE aonida_jobs.cms_job_execution SET lease_owner=gen_random_uuid() WHERE id=${release.executionId}`
+          await tx`UPDATE public.cms_job_execution SET lease_owner=gen_random_uuid() WHERE id=${release.executionId}`
         })
       } finally {
         await worker
@@ -154,7 +154,7 @@ test(
           stage: 'published',
         }),
       ).toBeNull()
-      await sql`UPDATE aonida_jobs.cms_job_execution SET lease_until=clock_timestamp()-interval '1 second' WHERE id=${release.executionId}`
+      await sql`UPDATE public.cms_job_execution SET lease_until=clock_timestamp()-interval '1 second' WHERE id=${release.executionId}`
       await services.jobs.processBatch({ limit: 10 })
       expect(await client.getContentRelease(release.id)).toMatchObject({
         status: 'completed',
@@ -183,9 +183,9 @@ test(
  IF NEW.status='completed' THEN RAISE EXCEPTION 'private-database-detail'; END IF;
  RETURN NEW;
  END $$;
- CREATE TRIGGER reject_release_commit BEFORE UPDATE ON aonida_publication.cms_content_release FOR EACH ROW EXECUTE FUNCTION reject_release_commit()`)
-      await sql`UPDATE aonida_publication.cms_content_release SET scheduled_at=clock_timestamp() WHERE id=${release.id}`
-      await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${release.executionId}`
+ CREATE TRIGGER reject_release_commit BEFORE UPDATE ON public.cms_content_release FOR EACH ROW EXECUTE FUNCTION reject_release_commit()`)
+      await sql`UPDATE public.cms_content_release SET scheduled_at=clock_timestamp() WHERE id=${release.id}`
+      await sql`UPDATE public.cms_job_execution SET scheduled_at=clock_timestamp() WHERE id=${release.executionId}`
       await services.jobs.processBatch({ limit: 10 })
       const failed = await client.getContentRelease(release.id)
       expect(failed).toMatchObject({
@@ -206,7 +206,7 @@ test(
         'private-database-detail',
       )
       await sql.unsafe(
-        'DROP TRIGGER reject_release_commit ON aonida_publication.cms_content_release',
+        'DROP TRIGGER reject_release_commit ON public.cms_content_release',
       )
       const retried = await client.retryContentRelease(release.id, failed.version)
       expect(retried).toMatchObject({

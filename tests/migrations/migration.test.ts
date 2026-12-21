@@ -7,7 +7,7 @@ import { compileAppSchema } from '../../packages/aonida/src/application/app-serv
 import { createApp } from '../../packages/aonida/src/application/instance.js'
 import { compilePostgresSchema } from '../../packages/aonida/src/database/postgres/schema.js'
 import { diffSchema, migrate, readMigrationStatus } from '../../packages/aonida/src/database/postgres/migrations.js'
-import { migrationOwnerSchema, migrateOwner, ownerMigrationStatus, rollbackOwnerMigration } from '../../packages/aonida/src/database/postgres/owner-migrations.js'
+import { ownerHistory, migrationOwnerSchema, migrateOwner, ownerMigrationStatus, rollbackOwnerMigration } from '../../packages/aonida/src/database/postgres/owner-migrations.js'
 import { nativeBaseline } from '../../packages/aonida/src/database/postgres/native-owners.js'
 import { createOrm, databaseOf } from '../../packages/aonida/src/database/postgres/orm/index.js'
 import { aonidaRepositoryRoot, applyLegacy, fingerprint, migrationFolder, withDatabase } from '../../tooling/testing/postgres/support.js'
@@ -271,7 +271,7 @@ describe('independent migration owners', () => {
   test('owner checks retain the entire qualified name of external columns', async () => {
     const fixture = await migrationFolder()
     const folder = join(fixture.folder, 'owner')
-    const schema = migrationOwnerSchema('module:other')
+    const schema = 'other_' + 'a'.repeat(55)
     try {
       await mkdir(join(folder, 'orm'), { recursive: true })
       await writeFile(join(folder, 'orm', 'Migration20261212000000_rename.ts'), `
@@ -307,7 +307,7 @@ describe('independent migration owners', () => {
     const initial = 'Migration20261212000000_initial'
     try {
       await write(alpha, initial, `export class Initial extends Migration { override up() { this.addSql('CREATE TABLE records (id text PRIMARY KEY, label text NOT NULL)') } override down() { this.addSql('DROP TABLE records') } }`)
-      await write(beta, initial, `export class Initial extends Migration { override up() { this.addSql('CREATE TABLE records (id text PRIMARY KEY, label text NOT NULL)') } override down() { this.addSql('DROP TABLE records') } }`)
+      await write(beta, initial, `export class Initial extends Migration { override up() { this.addSql('CREATE TABLE beta_records (id text PRIMARY KEY, label text NOT NULL)') } override down() { this.addSql('DROP TABLE beta_records') } }`)
       await withDatabase(async (url, sql) => {
         expect(await ownerMigrationStatus({ url, owner: 'module:alpha', folder: alpha })).toMatchObject({ state: 'pending', applied: 0, pending: 1 })
         const appliedAlpha = await migrateOwner({ url, owner: 'module:alpha', folder: alpha })
@@ -316,25 +316,27 @@ describe('independent migration owners', () => {
         expect(appliedBeta.applied).toEqual([initial])
         expect(appliedAlpha.schema).toBe(alphaSchema)
         expect(appliedBeta.schema).toBe(betaSchema)
-        expect(alphaSchema).not.toBe(betaSchema)
-        await sql.unsafe(`INSERT INTO "${betaSchema}".records VALUES ('kept','beta')`)
+        expect(alphaSchema).toBe('public')
+        expect(betaSchema).toBe('public')
+        expect(ownerHistory('model:beta')).not.toBe(ownerHistory('module:alpha'))
+        await sql.unsafe(`INSERT INTO "${betaSchema}".beta_records VALUES ('kept','beta')`)
 
         const crossOwner = 'Migration20261212000001_cross_owner'
-        await write(alpha, crossOwner, `export class CrossOwner extends Migration { override up() { this.addSql('ALTER TABLE "${betaSchema}".records ADD COLUMN forbidden text') } override down() { this.addSql('ALTER TABLE "${betaSchema}".records DROP COLUMN forbidden') } }`)
+        await write(alpha, crossOwner, `export class CrossOwner extends Migration { override up() { this.addSql('ALTER TABLE "${betaSchema}".beta_records ADD COLUMN forbidden text') } override down() { this.addSql('ALTER TABLE "${betaSchema}".beta_records DROP COLUMN forbidden') } }`)
         await expect(migrateOwner({ url, owner: 'module:alpha', folder: alpha })).rejects.toThrow('OWNER_SCHEMA_BOUNDARY_VIOLATION')
-        expect(await sql.unsafe(`SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='records' ORDER BY ordinal_position`, [betaSchema]))
+        expect(await sql.unsafe(`SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='beta_records' ORDER BY ordinal_position`, [betaSchema]))
           .toEqual([{ column_name: 'id' }, { column_name: 'label' }])
-        expect(await sql.unsafe(`SELECT name FROM "${alphaSchema}".mikro_orm_migrations ORDER BY id`)).toEqual([{ name: initial }])
+        expect(await sql.unsafe(`SELECT name FROM public."${ownerHistory('module:alpha')}" ORDER BY id`)).toEqual([{ name: initial }])
 
         await rm(join(alpha, 'orm', `${crossOwner}.ts`))
         const crossView = 'Migration20261212000002_cross_owner_view'
-        await write(alpha, crossView, `export class CrossView extends Migration { override up() { this.addSql('CREATE VIEW leaked_records AS SELECT id FROM "${betaSchema}".records') } override down() { this.addSql('DROP VIEW leaked_records') } }`)
+        await write(alpha, crossView, `export class CrossView extends Migration { override up() { this.addSql('CREATE VIEW leaked_records AS SELECT id FROM "${betaSchema}".beta_records') } override down() { this.addSql('DROP VIEW leaked_records') } }`)
         await expect(migrateOwner({ url, owner: 'module:alpha', folder: alpha })).rejects.toThrow('cross-owner PostgreSQL dependency')
         expect(await sql`SELECT to_regclass(${`${alphaSchema}.leaked_records`}) AS leaked`).toEqual([{ leaked: null }])
 
         await rm(join(alpha, 'orm', `${crossView}.ts`))
         const externalView = 'Migration20261212000003_external_view'
-        await write(alpha, externalView, `export class ExternalView extends Migration { override up() { this.addSql('CREATE VIEW public.aonida_owner_leaked_records AS SELECT id FROM "${betaSchema}".records') } override down() { this.addSql('DROP VIEW public.aonida_owner_leaked_records') } }`)
+        await write(alpha, externalView, `export class ExternalView extends Migration { override up() { this.addSql('CREATE VIEW public.aonida_owner_leaked_records AS SELECT id FROM "${betaSchema}".beta_records') } override down() { this.addSql('DROP VIEW public.aonida_owner_leaked_records') } }`)
         await expect(migrateOwner({ url, owner: 'module:alpha', folder: alpha })).rejects.toThrow('OWNER_SCHEMA_BOUNDARY_VIOLATION')
         expect(await sql`SELECT to_regclass('public.aonida_owner_leaked_records') AS leaked`).toEqual([{ leaked: null }])
 
@@ -342,8 +344,8 @@ describe('independent migration owners', () => {
         const externalTrigger = 'Migration20261212000004_external_trigger'
         await write(alpha, externalTrigger, `export class ExternalTrigger extends Migration { override up() {
           this.addSql('CREATE FUNCTION ${alphaSchema}.aonida_owner_trigger() RETURNS trigger LANGUAGE plpgsql AS $body$ BEGIN RETURN NEW; END $body$')
-          this.addSql('CREATE TRIGGER aonida_owner_trigger BEFORE UPDATE ON "${betaSchema}".records FOR EACH ROW EXECUTE FUNCTION ${alphaSchema}.aonida_owner_trigger()')
-        } override down() { this.addSql('DROP TRIGGER aonida_owner_trigger ON "${betaSchema}".records'); this.addSql('DROP FUNCTION ${alphaSchema}.aonida_owner_trigger()') } }`)
+          this.addSql('CREATE TRIGGER aonida_owner_trigger BEFORE UPDATE ON "${betaSchema}".beta_records FOR EACH ROW EXECUTE FUNCTION ${alphaSchema}.aonida_owner_trigger()')
+        } override down() { this.addSql('DROP TRIGGER aonida_owner_trigger ON "${betaSchema}".beta_records'); this.addSql('DROP FUNCTION ${alphaSchema}.aonida_owner_trigger()') } }`)
         await expect(migrateOwner({ url, owner: 'module:alpha', folder: alpha })).rejects.toThrow('OWNER_SCHEMA_BOUNDARY_VIOLATION')
         expect(await sql`SELECT count(*)::int AS triggers FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
           JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=${betaSchema} AND t.tgname='aonida_owner_trigger'`).toEqual([{ triggers: 0 }])
@@ -351,18 +353,18 @@ describe('independent migration owners', () => {
         await rm(join(alpha, 'orm', `${externalTrigger}.ts`))
         expect((await rollbackOwnerMigration({ url, owner: 'module:alpha', folder: alpha, migration: initial })).applied).toEqual([initial])
         expect(await sql.unsafe(`SELECT to_regclass('${alphaSchema}.records') AS record_table`)).toEqual([{ record_table: null }])
-        expect(await sql.unsafe(`SELECT * FROM "${betaSchema}".records`)).toEqual([{ id: 'kept', label: 'beta' }])
+        expect(await sql.unsafe(`SELECT * FROM "${betaSchema}".beta_records`)).toEqual([{ id: 'kept', label: 'beta' }])
         expect(await ownerMigrationStatus({ url, owner: 'module:alpha', folder: alpha })).toMatchObject({ state: 'pending', applied: 0, pending: 1 })
         expect((await migrateOwner({ url, owner: 'module:alpha', folder: alpha })).applied).toEqual([initial])
 
         // A logical migration cannot create a PostgreSQL FK dependency on another owner's object.
-        await write(gamma, initial, `export class Initial extends Migration { override up() { this.addSql('CREATE TABLE links (id text PRIMARY KEY, target text REFERENCES "${betaSchema}".records(id))') } override down() { this.addSql('DROP TABLE links') } }`)
+        await write(gamma, initial, `export class Initial extends Migration { override up() { this.addSql('CREATE TABLE links (id text PRIMARY KEY, target text REFERENCES "${betaSchema}".beta_records(id))') } override down() { this.addSql('DROP TABLE links') } }`)
         await expect(migrateOwner({ url, owner: 'module:gamma', folder: gamma })).rejects.toThrow('OWNER_SCHEMA_BOUNDARY_VIOLATION')
         const gammaSchema = migrationOwnerSchema('module:gamma')
         expect(await sql`SELECT to_regclass(${`${gammaSchema}.links`}) AS links`).toEqual([{ links: null }])
-        expect(await sql.unsafe(`SELECT * FROM "${betaSchema}".records`)).toEqual([{ id: 'kept', label: 'beta' }])
+        expect(await sql.unsafe(`SELECT * FROM "${betaSchema}".beta_records`)).toEqual([{ id: 'kept', label: 'beta' }])
 
-        expect((await sql.unsafe(`SELECT count(*)::int AS owners FROM pg_namespace WHERE nspname IN ($1,$2,$3)`, [alphaSchema,betaSchema,gammaSchema]))[0]?.owners).toBe(3)
+        expect((await sql.unsafe(`SELECT count(*)::int AS owners FROM pg_namespace WHERE nspname IN ($1,$2,$3)`, [alphaSchema,betaSchema,gammaSchema]))[0]?.owners).toBe(1)
       })
     } finally { await fixture.dispose() }
   }, 180_000)
@@ -410,11 +412,11 @@ test('fresh application migration history installs only the framework schema and
       expect(result.applied).toHaveLength(before.pending!)
       expect(result.native?.some(entry => entry.owner === 'native:auth')).toBe(true)
       expect(await status(url, folder)).toMatchObject({ state: 'up-to-date', applied: before.pending, pending: 0 })
-      const [installed] = await sql`SELECT to_regclass('public.articles') AS articles, to_regclass('auth.session')::text AS sessions`
-      expect(installed).toMatchObject({ articles: null, sessions: 'auth.session' })
-      expect(await sql`SELECT * FROM aonida_localization.cms_project_settings`).toHaveLength(0)
-      expect(await sql`SELECT * FROM auth.cms_administrators`).toHaveLength(0)
-      expect(await sql`SELECT * FROM aonida_content.query_playground_installation`).toHaveLength(1)
+      const [installed] = await sql`SELECT to_regclass('public.articles') AS articles, to_regclass('public.session')::text AS sessions`
+      expect(installed).toMatchObject({ articles: null, sessions: 'session' })
+      expect(await sql`SELECT * FROM public.cms_project_settings`).toHaveLength(0)
+      expect(await sql`SELECT * FROM public.cms_administrators`).toHaveLength(0)
+      expect(await sql`SELECT * FROM public.query_playground_installation`).toHaveLength(1)
       expect(await migrate({ url, folder })).toEqual({ adopted: [], applied: [] })
       const models = [{ id: 'notes', fields: [{ name: 'title', type: 'text' }] }] as const
       const schema = compilePostgresSchema(compileAppSchema({ models }))
@@ -445,11 +447,11 @@ test('the default consumer migrates private transfer storage and provisions an a
       expect(installed.applied.slice(-ormFiles.length)).toEqual(ormFiles.map(name => name.slice(0, -3)))
       expect(installed.applied).toContain('Migration20261209232000_transfer_artifacts')
       expect(await migrate({ url, folder })).toEqual({ adopted: [], applied: [] })
-      const [schema] = await sql`SELECT to_regclass('aonida_transfer.cms_transfer_artifact')::text AS artifacts`
-      expect(schema?.artifacts).toBe('aonida_transfer.cms_transfer_artifact')
-      const [referenceIndex] = await sql`SELECT to_regclass('aonida_content.content_reference_index')::text AS refs,
-        to_regclass('aonida_content.content_reference_index_state')::text AS state`
-      expect(referenceIndex).toEqual({ refs: 'aonida_content.content_reference_index', state: 'aonida_content.content_reference_index_state' })
+      const [schema] = await sql`SELECT to_regclass('public.cms_transfer_artifact')::text AS artifacts`
+      expect(schema?.artifacts).toBe('cms_transfer_artifact')
+      const [referenceIndex] = await sql`SELECT to_regclass('public.content_reference_index')::text AS refs,
+        to_regclass('public.content_reference_index_state')::text AS state`
+      expect(referenceIndex).toEqual({ refs: 'content_reference_index', state: 'content_reference_index_state' })
 
       const email = 'starter-super-admin@example.test'
       const auth = createAuthentication({
@@ -459,8 +461,8 @@ test('the default consumer migrates private transfer storage and provisions an a
       try {
         await auth.provisionSuperAdmin({ name: 'Starter Super Admin', email, password: 'Starter Fixture 2026 Password!' })
         const users = await sql`SELECT u.status, a.origin
-          FROM auth.cms_users u JOIN auth.cms_administrators a ON a.user_id = u.user_id
-          JOIN auth."user" account ON account.id = u.user_id WHERE account.email = ${email}`
+          FROM public.cms_users u JOIN public.cms_administrators a ON a.user_id = u.user_id
+          JOIN public."user" account ON account.id = u.user_id WHERE account.email = ${email}`
         expect(users).toEqual([{ status: 'active', origin: 'first-administrator' }])
         expect(await auth.status()).toMatchObject({ schema: 'available', superAdmin: 'provisioned' })
         await expect(auth.provisionSuperAdmin({ name: 'Duplicate', email: 'duplicate@example.test', password: 'Duplicate Fixture 2026 Password!' }))

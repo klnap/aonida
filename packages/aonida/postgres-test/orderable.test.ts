@@ -82,11 +82,16 @@ describe('PostgreSQL orderable rankings', () => {
         const localization: ProjectLocalizationState = { initialized: true, defaultLocale: 'en', locales: [{ code: 'en', label: 'English', direction: 'ltr' }], modelLocaleSelections: [] }
         const content = postgresContentSession(db, { models: [entry, categoryEntry, listingEntry] }, { deadline: Date.now() + 10_000 }, localization)
         const publicPage = await content.query({ operation: 'find', model, locale: 'en', draft: false, sort: [],
-          order: { scope: 'global' }, pagination: { mode: 'page', page: 1, limit: 2 },
+          order: { scope: 'global' }, pagination: { mode: 'page', page: 1, offset: 0, limit: 2 },
           projection: { fields: [{ name: 'id', mode: 'identity', identity: true }] } } as ContentQuery)
         expect(publicPage.rows.slice(0, 2).map(row => (row.value as { id: string }).id)).toEqual(['doc_b', 'doc_a'])
-        expect(publicPage.rows).toHaveLength(3)
-        expect(publicPage.rows[2]?.value).toEqual({})
+        expect(publicPage.rows).toHaveLength(2)
+        expect(publicPage.hasNext).toBe(true)
+        const last = await content.query({ operation: 'find', model, locale: 'en', draft: false, sort: [],
+          order: { scope: 'global' }, pagination: { mode: 'page', page: 2, offset: 2, limit: 2 },
+          projection: { fields: [{ name: 'id', mode: 'identity', identity: true }] } } as ContentQuery)
+        expect(last.rows.map(row => row.value)).toEqual([{ id: 'doc_c' }])
+        expect(last.hasNext).toBe(false)
 
         // A move to the same side of a target still has to make the item adjacent to it.
         const adjacent = await ops.save({ ...identity, expectedVersion: first.version, placements: [{ id: 'doc_b', beforeId: 'doc_c' }] })
@@ -138,7 +143,7 @@ describe('PostgreSQL orderable rankings', () => {
         expect(competing.filter(result => result.status === 'fulfilled')).toHaveLength(1)
         const staleConcurrent = competing.find(result => result.status === 'rejected')
         expect(staleConcurrent?.status === 'rejected' && staleConcurrent.reason.code).toBe('CONCURRENCY_CONFLICT')
-        await raw.unsafe(`UPDATE aonida_ordering.cms_ordering_positions SET rank = 0 WHERE model = 'products' AND source = 'global' AND context_id = '' AND locale = 'en'`)
+        await raw.unsafe(`UPDATE public.cms_ordering_positions SET rank = 0 WHERE model = 'products' AND source = 'global' AND context_id = '' AND locale = 'en'`)
         const tied = await ops.snapshot({ ...identity, locale: 'en', offset: 0, limit: 50 })
         expect(tied.items.map(item => item.id)).toEqual(['doc_a', 'doc_b', 'doc_c', 'doc_d'])
         let ordered = tied.items.map(item => item.id)
@@ -162,7 +167,7 @@ describe('PostgreSQL orderable rankings', () => {
           expect(saved.version).toBe(version + Number(changed))
           version = saved.version
         }
-        await raw.unsafe(`UPDATE aonida_ordering.cms_ordering_positions SET rank = CASE document_id
+        await raw.unsafe(`UPDATE public.cms_ordering_positions SET rank = CASE document_id
           WHEN 'doc_a' THEN 9223372036854775804 WHEN 'doc_b' THEN 9223372036854775805
           WHEN 'doc_c' THEN 9223372036854775806 ELSE 9223372036854775807 END
           WHERE model = 'products' AND source = 'global' AND context_id = '' AND locale = 'en'`)
@@ -171,7 +176,7 @@ describe('PostgreSQL orderable rankings', () => {
         expect(overflowMove.items.map(item => item.id)).toEqual(['doc_b', 'doc_c', 'doc_d', 'doc_a'])
         const stale = await ops.save({ ...identity, locale: 'en', expectedVersion: english.version, placements: [{ id: 'doc_b', beforeId: 'doc_c' }] }).catch(error => error)
         expect(stale.code).toBe('CONCURRENCY_CONFLICT')
-        const persisted = await db.execute(sql`SELECT document_id FROM aonida_ordering.cms_ordering_positions WHERE model = 'products' AND source = 'global' AND context_id = '' AND locale = 'pl' ORDER BY rank, document_id COLLATE "C"`)
+        const persisted = await db.execute(sql`SELECT document_id FROM public.cms_ordering_positions WHERE model = 'products' AND source = 'global' AND context_id = '' AND locale = 'pl' ORDER BY rank, document_id COLLATE "C"`)
         expect(persisted.map(row => String(row.document_id))).toEqual(['doc_a', 'doc_d', 'doc_c', 'doc_b'])
 
         const sourceKey = 'out:products:categories'

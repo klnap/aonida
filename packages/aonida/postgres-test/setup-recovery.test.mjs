@@ -62,7 +62,7 @@ function setup(name, exercise) {
               }),
             )
           const owners = () =>
-            sql`SELECT u.email FROM auth."user" u JOIN auth.cms_administrators a ON u.id=a.user_id`
+            sql`SELECT u.email FROM public."user" u JOIN public.cms_administrators a ON u.id=a.user_id`
           const project = () => host.services.project.get()
           await exercise({ body, administrator, post, owners, project, sql, makeAPI })
         } finally {
@@ -126,13 +126,13 @@ setup(
 setup(
   'interrupted initial setup preserves project identity and resumes without duplicate administrators',
   async ({ body, administrator, post, owners, project, sql }) => {
-    await sql`ALTER TABLE auth.cms_users ADD CONSTRAINT reject_initial_owner CHECK (false) NOT VALID`
+    await sql`ALTER TABLE public.cms_users ADD CONSTRAINT reject_initial_owner CHECK (false) NOT VALID`
     try {
       const response = await post('', body)
       expect(response.status).toBe(503)
       expect((await response.json()).error.code).toBe('AUTHENTICATION_UNAVAILABLE')
     } finally {
-      await sql`ALTER TABLE auth.cms_users DROP CONSTRAINT reject_initial_owner`
+      await sql`ALTER TABLE public.cms_users DROP CONSTRAINT reject_initial_owner`
     }
     const initialized = await project()
     expect(initialized).toMatchObject({
@@ -146,7 +146,7 @@ setup(
     expect(result.status).toBe(200)
     expect(await project()).toEqual(initialized)
     expect(await owners()).toEqual([{ email: administrator.email }])
-    expect(await sql`SELECT id FROM auth."user"`).toHaveLength(1)
+    expect(await sql`SELECT id FROM public."user"`).toHaveLength(1)
   },
 )
 
@@ -171,7 +171,7 @@ setup(
       locales: [{ code: winner.locale.code }],
     })
     expect(await owners()).toEqual([{ email: winner.administrator.email }])
-    expect(await sql`SELECT id FROM auth."user"`).toHaveLength(1)
+    expect(await sql`SELECT id FROM public."user"`).toHaveLength(1)
   },
 )
 
@@ -189,7 +189,7 @@ setup(
       expect(response.status).toBe(400)
       expect(await project()).toEqual(before)
       expect(await owners()).toEqual([])
-      expect(await sql`SELECT id FROM auth."user"`).toEqual([])
+      expect(await sql`SELECT id FROM public."user"`).toEqual([])
     }
     expect((await post('', body)).status).toBe(200)
     expect(await owners()).toEqual([{ email: administrator.email }])
@@ -211,7 +211,7 @@ setup(
       expect((await response.json()).error.code).toBe('INVALID_OPERATION')
       expect(await project()).toEqual(before)
       expect(await owners()).toEqual([])
-      expect(await sql`SELECT id FROM auth."user"`).toEqual([])
+      expect(await sql`SELECT id FROM public."user"`).toEqual([])
     }
     expect((await post('', { ...body, projectName: 'x'.repeat(120) })).status).toBe(200)
     expect((await project()).projectName).toBe('x'.repeat(120))
@@ -222,7 +222,7 @@ setup(
   'a project write failure remains unavailable and rolls back the initial locale before retry',
   async ({ body, post, owners, project, sql }) => {
     const before = await project()
-    await sql`ALTER TABLE aonida_localization.cms_project_settings ADD CONSTRAINT reject_initial_project CHECK(false) NOT VALID`
+    await sql`ALTER TABLE public.cms_project_settings ADD CONSTRAINT reject_initial_project CHECK(false) NOT VALID`
     try {
       const response = await post('', body)
       expect(response.status).toBe(503)
@@ -230,10 +230,10 @@ setup(
       expect(result.error.code).toBe('AUTHENTICATION_UNAVAILABLE')
       expect(JSON.stringify(result)).not.toContain('reject_initial_project')
     } finally {
-      await sql`ALTER TABLE aonida_localization.cms_project_settings DROP CONSTRAINT reject_initial_project`
+      await sql`ALTER TABLE public.cms_project_settings DROP CONSTRAINT reject_initial_project`
     }
     expect(await project()).toEqual(before)
-    expect(await sql`SELECT id FROM auth."user"`).toEqual([])
+    expect(await sql`SELECT id FROM public."user"`).toEqual([])
     expect(await owners()).toEqual([])
     expect((await post('', body)).status).toBe(200)
     expect(await owners()).toEqual([{ email: body.administrator.email }])

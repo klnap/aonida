@@ -125,7 +125,7 @@ await withDatabase(async (url, sql) => {
           await app.api.create({ model: 'orderActivity', data: { order, message } }, ownerAccess)
         }
         const current = async () => (await app.api.find({ model: 'order', where: { id: { eq: id } } }, ownerAccess)).results[0]
-        const events = () => sql`SELECT id, d.status FROM aonida_outbox.content_outbox_delivery d JOIN aonida_outbox.content_outbox_event e ON e.id=d.event_id WHERE target='@orders.logShipment'`
+        const events = () => sql`SELECT id, d.status FROM public.content_outbox_delivery d JOIN public.content_outbox_event e ON e.id=d.event_id WHERE target='@orders.logShipment'`
         for (const name of ['reader', 'partial']) {
           const access = await login(name === 'reader' ? reader : partial)
           await assert.rejects(app.api.execute(shipOrder, { id }, access), { code: 'RECORD_ACCESS_DENIED', ...(name === 'partial' ? { message: /message field/ } : {}) })

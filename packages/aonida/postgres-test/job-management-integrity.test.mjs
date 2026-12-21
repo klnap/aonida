@@ -33,7 +33,7 @@ function exercise(name, work) {
           const schedule = async (name = report.name) =>
             jobs.createSchedule({ name, input: { label: 'confidential' }, everyMs: 60000 })
           const rows = () =>
-            sql`SELECT id, input, active, every_ms, cron_expression, time_zone, next_run_at, overlap FROM aonida_jobs.cms_job_schedule ORDER BY id`
+            sql`SELECT id, input, active, every_ms, cron_expression, time_zone, next_run_at, overlap FROM public.cms_job_schedule ORDER BY id`
           await work({
             jobs,
             request,
@@ -135,7 +135,7 @@ exercise(
       'INVALID_OPERATION',
     )
     expect(
-      await sql`SELECT status,attempts,attempts_in_budget,input FROM aonida_jobs.cms_job_execution WHERE id=${id}`,
+      await sql`SELECT status,attempts,attempts_in_budget,input FROM public.cms_job_execution WHERE id=${id}`,
     ).toEqual([
       { status: 'queued', attempts: 1, attempts_in_budget: 0, input: { label: 'original' } },
     ])
@@ -153,7 +153,7 @@ exercise(
   async ({ request, jobs, hidden, sql }) => {
     const { id } = await jobs.enqueue(hidden.name, { label: 'confidential' })
     await jobs.processBatch()
-    const state = () => sql`SELECT * FROM aonida_jobs.cms_job_execution WHERE id=${id}`
+    const state = () => sql`SELECT * FROM public.cms_job_execution WHERE id=${id}`
     const before = await state()
     expect(before).toMatchObject([{ status: 'failed', attempts: 1 }])
     expect(JSON.stringify(await request('jobs/' + id))).not.toContain('confidential')

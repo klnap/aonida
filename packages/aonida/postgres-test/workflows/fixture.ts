@@ -30,7 +30,7 @@ export function fixture(run: (context: { host: Host; actor: Actor; sql: TestSQL;
       BEGIN
         IF NEW.job_name <> 'probe.resume' THEN RETURN NEW; END IF;
         IF fence IS NOT NULL THEN
-          PERFORM 1 FROM aonida_jobs.cms_job_execution WHERE id = (fence->>'job')::uuid
+          PERFORM 1 FROM public.cms_job_execution WHERE id = (fence->>'job')::uuid
             AND status = 'running' AND NOT cancel_requested AND lease_owner = fence->>'owner'
             AND attempts = (fence->>'attempt')::integer AND lease_until > clock_timestamp() FOR UPDATE;
           IF NOT FOUND THEN RAISE EXCEPTION 'Stale delivery'; END IF;
@@ -39,7 +39,7 @@ export function fixture(run: (context: { host: Host; actor: Actor; sql: TestSQL;
         NEW.input := jsonb_build_object('key', NEW.input->>'key');
         RETURN NEW;
       END $$;
-      CREATE TRIGGER probe_checkpoint BEFORE INSERT ON aonida_jobs.cms_job_execution
+      CREATE TRIGGER probe_checkpoint BEFORE INSERT ON public.cms_job_execution
         FOR EACH ROW EXECUTE FUNCTION probe_checkpoint();`)
     const config = { url, migrations: playgroundMigrations, secret: randomUUID() }
     const host = await open(config, extra)

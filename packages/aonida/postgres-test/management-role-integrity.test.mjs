@@ -189,7 +189,7 @@ test(
         reason: { code: 'CONCURRENCY_CONFLICT' },
       })
       const [stored] =
-        await sql`SELECT name,permissions,version FROM auth.cms_roles WHERE id=${role.id}`
+        await sql`SELECT name,permissions,version FROM public.cms_roles WHERE id=${role.id}`
       expect(stored).toEqual({ ...changes[winner], version: role.version + 1 })
       expect((await request(roles)).roles.find((row) => row.id === role.id)).toMatchObject(stored)
     }),

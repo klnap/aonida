@@ -18,7 +18,7 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
     return entry
   }
   const hierarchyScope = async (model: string, requestedLocale?: string): Promise<{ locale: string; mode: HierarchyMode; version: number }> => {
-    const [row] = await executor.execute(sql`SELECT mode, version FROM aonida_hierarchy.cms_hierarchy_settings WHERE model = ${model}`) as Row[]
+    const [row] = await executor.execute(sql`SELECT mode, version FROM public.cms_hierarchy_settings WHERE model = ${model}`) as Row[]
     const mode: HierarchyMode = row?.mode === 'per-locale' ? 'per-locale' : 'global'
     const locale = mode === 'global' ? '' : await resolveDisplayLocale(executor, requestedLocale)
     if (mode === 'per-locale' && !locale) throw new OperationError('INVALID_LOCALIZATION', 'Choose a locale to edit this hierarchy.')
@@ -26,7 +26,7 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
   }
   const readRows = async (model: string, locale: string, stage: 'draft' | 'published', db: Executor = executor): Promise<HierarchyNode[]> => {
     const rows = await db.execute(sql`SELECT document_id, parent_id, sibling_rank, mpath::text AS mpath, icon
-      FROM aonida_hierarchy.cms_hierarchy_nodes WHERE model = ${model} AND locale = ${locale} AND stage = ${stage}
+      FROM public.cms_hierarchy_nodes WHERE model = ${model} AND locale = ${locale} AND stage = ${stage}
       ORDER BY parent_id NULLS FIRST, sibling_rank, document_id`) as Row[]
     return rows.map(row => ({
       id: String(row.document_id), parentId: typeof row.parent_id === 'string' ? row.parent_id : null,
@@ -66,11 +66,11 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
         }
         if (input.icon) {
           if (!current.some(node => node.id === input.icon!.id)) throw new OperationError('INVALID_DOCUMENT_ID', 'The hierarchy document does not exist in this locale.')
-          await tx.execute(sql`UPDATE aonida_hierarchy.cms_hierarchy_nodes SET icon = ${input.icon.value}
+          await tx.execute(sql`UPDATE public.cms_hierarchy_nodes SET icon = ${input.icon.value}
             WHERE model = ${input.model} AND locale NOT LIKE 'archive:%' AND stage = 'draft' AND document_id = ${input.icon.id}`)
           current = current.map(node => node.id === input.icon!.id ? { ...node, icon: input.icon!.value } : node)
         }
-        await tx.execute(sql`UPDATE aonida_hierarchy.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
+        await tx.execute(sql`UPDATE public.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
         const visibleCurrent = await activeHierarchyNodes(tx, input.model, current)
         const nodes = await decorateNodes(tx, getModel(input.model), await resolveDisplayLocale(tx, input.locale), 'draft', visibleCurrent)
         assertPathUniqueness(nodes)
@@ -113,7 +113,7 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
           for (const tree of publishedTrees) await copyTree(tx, input.model, tree.locale, `archive:${scope.version + 1}:${tree.locale}`, 'published', tree.nodes)
           await copyTree(tx, input.model, publishedChoice.locale, '', 'published', publishedChoice.nodes)
         }
-        await tx.execute(sql`INSERT INTO aonida_hierarchy.cms_hierarchy_settings (model, mode, version) VALUES (${input.model}, ${input.mode}, 1)
+        await tx.execute(sql`INSERT INTO public.cms_hierarchy_settings (model, mode, version) VALUES (${input.model}, ${input.mode}, 1)
           ON CONFLICT (model) DO UPDATE SET mode = EXCLUDED.mode, version = cms_hierarchy_settings.version + 1, updated_at = clock_timestamp()`)
         const nextLocale = input.mode === 'global' ? '' : input.locale ?? locales[0]!
         const nodes = await decorateNodes(tx, getModel(input.model), await resolveDisplayLocale(tx, input.locale), 'draft', await readRowsFor(tx, input.model, nextLocale, 'draft'))
@@ -129,7 +129,7 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
       if (!field || field.type !== 'relationship' || field.relationTo !== input.model || !field.inverse) throw new OperationError('INVALID_FIELD', 'The requested inverse hierarchy relation is unavailable.')
       const scope = await hierarchyScope(input.model, input.locale)
       const stage = input.stage ?? 'draft'
-      const [root] = await executor.execute(sql`SELECT mpath::text AS mpath FROM aonida_hierarchy.cms_hierarchy_nodes
+      const [root] = await executor.execute(sql`SELECT mpath::text AS mpath FROM public.cms_hierarchy_nodes
         WHERE model = ${input.model} AND locale = ${scope.locale} AND stage = ${stage} AND document_id = ${input.id}`) as { mpath: string }[]
       if (!root) return []
       const physicalSource = source!
@@ -141,7 +141,7 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
       if (!sourceTable || (!field.hasMany && !column)) throw new OperationError('INVALID_FIELD', 'The inverse relationship storage is unavailable.')
       const targets = input.scope === 'direct'
         ? sql`ARRAY[${input.id}]::text[]`
-        : sql`ARRAY(SELECT document_id FROM aonida_hierarchy.cms_hierarchy_nodes WHERE model = ${input.model} AND locale = ${scope.locale}
+        : sql`ARRAY(SELECT document_id FROM public.cms_hierarchy_nodes WHERE model = ${input.model} AND locale = ${scope.locale}
           AND stage = ${stage} AND mpath <@ ${root.mpath}::ltree)`
       if (field.hasMany && !relation) throw new OperationError('INVALID_FIELD', 'The inverse relationship storage is unavailable.')
       const localeCondition = field.localized
@@ -169,11 +169,11 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
         const siblingRanks = nodes.filter(node => node.parentId === input.parentId).map(node => node.rank)
         const rank = siblingRanks.length ? Math.max(...siblingRanks) + 1 : 0
         const mpath = parent ? `${parent.mpath}.${hierarchySegment(input.id)}` : hierarchySegment(input.id)
-        await tx.execute(sql`INSERT INTO aonida_hierarchy.cms_hierarchy_nodes(model, locale, stage, document_id, parent_id, mpath, sibling_rank)
+        await tx.execute(sql`INSERT INTO public.cms_hierarchy_nodes(model, locale, stage, document_id, parent_id, mpath, sibling_rank)
           VALUES (${input.model}, ${scope.locale}, 'draft', ${input.id}, ${input.parentId}, ${mpath}::ltree, ${rank})`)
         await validatePostgresPaths(tx, models, input.model, scope.mode === 'global' ? undefined : input.locale, 'draft')
         await validateAssignmentsAfterMove(tx, models, input.model, scope.mode === 'global' ? undefined : input.locale)
-        await tx.execute(sql`UPDATE aonida_hierarchy.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
+        await tx.execute(sql`UPDATE public.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
       })
     },
     async publish(input) {
@@ -210,7 +210,7 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
         })
         await copyTree(tx, input.model, scope.locale, scope.locale, 'published', updated)
         await validateAssignmentsAfterMove(tx, models, input.model, scope.mode === 'global' ? undefined : input.locale, 'published')
-        await tx.execute(sql`UPDATE aonida_hierarchy.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
+        await tx.execute(sql`UPDATE public.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
         return true
       })
     },
@@ -218,7 +218,7 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
       const entry = getModel(input.model)
       return atomic(async tx => {
         const scope = await lockHierarchy(tx, input.model, input.locale)
-        const children = await tx.execute(sql`SELECT document_id FROM aonida_hierarchy.cms_hierarchy_nodes
+        const children = await tx.execute(sql`SELECT document_id FROM public.cms_hierarchy_nodes
           WHERE model = ${input.model} AND locale = ${scope.locale} AND stage = 'published' AND parent_id = ${input.id}`) as Row[]
         const childIds = children.map(row => String(row.document_id))
         if (childIds.length) {
@@ -238,9 +238,9 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
             WHERE child.published_at IS NOT NULL AND child.parent_id = ANY(${childIds}::text[])`) as Row[] : []
           if (activeChildIds.length) throw hierarchyConflict('Move or unpublish child documents before unpublishing this hierarchy node.', [input.id, ...activeChildIds.map(row => String(row.id))])
         }
-        const result = await tx.execute(sql`DELETE FROM aonida_hierarchy.cms_hierarchy_nodes WHERE model = ${input.model} AND locale = ${scope.locale}
+        const result = await tx.execute(sql`DELETE FROM public.cms_hierarchy_nodes WHERE model = ${input.model} AND locale = ${scope.locale}
           AND stage = 'published' AND document_id = ${input.id} RETURNING document_id`) as Row[]
-        if (result.length) await tx.execute(sql`UPDATE aonida_hierarchy.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
+        if (result.length) await tx.execute(sql`UPDATE public.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
         return result.length > 0
       })
     },
@@ -268,7 +268,7 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
     },
     async guardTrash(input) {
       if (!models.get(input.model)?.model.hierarchy) return
-      const children = await executor.execute(sql`SELECT node.document_id FROM aonida_hierarchy.cms_hierarchy_nodes node
+      const children = await executor.execute(sql`SELECT node.document_id FROM public.cms_hierarchy_nodes node
         WHERE node.model = ${input.model} AND node.stage = 'draft' AND node.parent_id = ${input.id}
           AND node.locale NOT LIKE 'archive:%'
           AND NOT EXISTS (SELECT 1 FROM ${trashedDocuments} trash WHERE trash.model = node.model AND trash.document_id = node.document_id)
@@ -287,12 +287,12 @@ export function postgresHierarchy(executor: Executor, models: ReadonlyMap<string
         if (!publishedNode) {
           const children = draft.filter(node => node.parentId === input.id)
           if (children.length) throw hierarchyConflict('Move or remove child placements before discarding this unpublished hierarchy node.', [input.id, ...children.map(node => node.id)])
-          await tx.execute(sql`DELETE FROM aonida_hierarchy.cms_hierarchy_nodes WHERE model = ${input.model} AND locale = ${scope.locale} AND stage = 'draft' AND document_id = ${input.id}`)
+          await tx.execute(sql`DELETE FROM public.cms_hierarchy_nodes WHERE model = ${input.model} AND locale = ${scope.locale} AND stage = 'draft' AND document_id = ${input.id}`)
         } else {
           const restored = draft.map(node => node.id === input.id ? publishedNode : node)
           await persistPlacements(tx, getModel(input.model).document.name, input.model, scope.locale, orderedPlacements(restored), restored)
         }
-        await tx.execute(sql`UPDATE aonida_hierarchy.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
+        await tx.execute(sql`UPDATE public.cms_hierarchy_settings SET version = version + 1, updated_at = clock_timestamp() WHERE model = ${input.model}`)
       })
     },
   }
@@ -335,12 +335,12 @@ export async function validatePostgresPaths(executor: Executor, models: Readonly
 }
 
 async function resolveHierarchyScope(executor: Executor, model: string): Promise<{ mode: HierarchyMode }> {
-  const [row] = await executor.execute(sql`SELECT mode FROM aonida_hierarchy.cms_hierarchy_settings WHERE model = ${model}`) as Row[]
+  const [row] = await executor.execute(sql`SELECT mode FROM public.cms_hierarchy_settings WHERE model = ${model}`) as Row[]
   return { mode: row?.mode === 'per-locale' ? 'per-locale' : 'global' }
 }
 
 async function readRowsFor(executor: Executor, model: string, locale: string, stage: 'draft' | 'published'): Promise<HierarchyNode[]> {
-  const rows = await executor.execute(sql`SELECT document_id, parent_id, sibling_rank, mpath::text AS mpath, icon FROM aonida_hierarchy.cms_hierarchy_nodes
+  const rows = await executor.execute(sql`SELECT document_id, parent_id, sibling_rank, mpath::text AS mpath, icon FROM public.cms_hierarchy_nodes
     WHERE model = ${model} AND locale = ${locale} AND stage = ${stage} ORDER BY parent_id NULLS FIRST, sibling_rank, document_id`) as Row[]
   const nodes = rows.map(row => ({ id: String(row.document_id), parentId: typeof row.parent_id === 'string' ? row.parent_id : null, rank: Number(row.sibling_rank), mpath: String(row.mpath), icon: typeof row.icon === 'string' ? row.icon : null }))
   return activeHierarchyNodes(executor, model, nodes)
@@ -380,8 +380,8 @@ function changedSiblingOrder(draft: readonly HierarchyNode[], published: readonl
 }
 
 async function lockHierarchy(executor: Executor, model: string, requestedLocale?: string) {
-  await executor.execute(sql`INSERT INTO aonida_hierarchy.cms_hierarchy_settings(model) VALUES (${model}) ON CONFLICT DO NOTHING`)
-  const [row] = await executor.execute(sql`SELECT mode, version FROM aonida_hierarchy.cms_hierarchy_settings WHERE model = ${model} FOR UPDATE`) as Row[]
+  await executor.execute(sql`INSERT INTO public.cms_hierarchy_settings(model) VALUES (${model}) ON CONFLICT DO NOTHING`)
+  const [row] = await executor.execute(sql`SELECT mode, version FROM public.cms_hierarchy_settings WHERE model = ${model} FOR UPDATE`) as Row[]
   const mode: HierarchyMode = row?.mode === 'per-locale' ? 'per-locale' : 'global'
   const locale = mode === 'global' ? '' : await resolveDisplayLocale(executor, requestedLocale)
   if (mode === 'per-locale' && !locale) throw new OperationError('INVALID_LOCALIZATION', 'Choose a locale to edit this hierarchy.')
@@ -423,15 +423,15 @@ async function persistPlacements(executor: Executor, tableName: string, model: s
   const nodes = placements.map(item => ({
     id: item.id, parentId: item.parentId, rank: item.rank, mpath: pathFor(item.id), icon: old.get(item.id)?.icon ?? null,
   }))
-  await executor.execute(sql`DELETE FROM aonida_hierarchy.cms_hierarchy_nodes WHERE model = ${model} AND locale = ${locale} AND stage = 'draft'`)
-  for (const node of nodes) await executor.execute(sql`INSERT INTO aonida_hierarchy.cms_hierarchy_nodes(model, locale, stage, document_id, parent_id, mpath, sibling_rank, icon)
+  await executor.execute(sql`DELETE FROM public.cms_hierarchy_nodes WHERE model = ${model} AND locale = ${locale} AND stage = 'draft'`)
+  for (const node of nodes) await executor.execute(sql`INSERT INTO public.cms_hierarchy_nodes(model, locale, stage, document_id, parent_id, mpath, sibling_rank, icon)
     VALUES (${model}, ${locale}, 'draft', ${node.id}, ${node.parentId}, ${node.mpath}::ltree, ${node.rank}, ${node.icon})`)
   return nodes
 }
 
 async function copyTree(executor: Executor, model: string, fromLocale: string, toLocale: string, stage: 'draft' | 'published', nodes: readonly HierarchyNode[]) {
-  await executor.execute(sql`DELETE FROM aonida_hierarchy.cms_hierarchy_nodes WHERE model = ${model} AND locale = ${toLocale} AND stage = ${stage}`)
-  for (const node of nodes) await executor.execute(sql`INSERT INTO aonida_hierarchy.cms_hierarchy_nodes(model, locale, stage, document_id, parent_id, mpath, sibling_rank, icon)
+  await executor.execute(sql`DELETE FROM public.cms_hierarchy_nodes WHERE model = ${model} AND locale = ${toLocale} AND stage = ${stage}`)
+  for (const node of nodes) await executor.execute(sql`INSERT INTO public.cms_hierarchy_nodes(model, locale, stage, document_id, parent_id, mpath, sibling_rank, icon)
     VALUES (${model}, ${toLocale}, ${stage}, ${node.id}, ${node.parentId}, ${node.mpath}::ltree, ${node.rank}, ${node.icon})`)
   void fromLocale
 }
@@ -477,8 +477,8 @@ async function decorateNodes(executor: Executor, entry: PostgresModelSchema, loc
 }
 
 export async function lockAssignments(executor: Executor, model: string): Promise<void> {
-  await executor.execute(sql`INSERT INTO aonida_hierarchy.cms_hierarchy_settings (model) VALUES (${model}) ON CONFLICT DO NOTHING`)
-  await executor.execute(sql`SELECT model FROM aonida_hierarchy.cms_hierarchy_settings WHERE model = ${model} FOR SHARE`)
+  await executor.execute(sql`INSERT INTO public.cms_hierarchy_settings (model) VALUES (${model}) ON CONFLICT DO NOTHING`)
+  await executor.execute(sql`SELECT model FROM public.cms_hierarchy_settings WHERE model = ${model} FOR SHARE`)
 }
 
 export async function validateAssignmentsAfterMove(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, targetModel: string, requestedLocale?: string, stage: 'draft' | 'published' = 'draft'): Promise<void> {
@@ -501,8 +501,8 @@ export async function validateAssignmentsAfterMove(executor: Executor, models: R
         if (field.hasMany) {
           conflicts = await executor.execute(sql`SELECT DISTINCT a.source_id AS source_id, a.target_id AS left_id, b.target_id AS right_id
             FROM ${relationSource(source, relation, stage, sourceLocale)} a JOIN ${relationSource(source, relation, stage, sourceLocale)} b ON a.source_id = b.source_id AND a.target_id < b.target_id
-            JOIN aonida_hierarchy.cms_hierarchy_nodes left_node ON left_node.model = ${targetModel} AND left_node.locale = ${hierarchyLocale} AND left_node.stage = ${stage} AND left_node.document_id = a.target_id
-            JOIN aonida_hierarchy.cms_hierarchy_nodes right_node ON right_node.model = ${targetModel} AND right_node.locale = ${hierarchyLocale} AND right_node.stage = ${stage} AND right_node.document_id = b.target_id
+            JOIN public.cms_hierarchy_nodes left_node ON left_node.model = ${targetModel} AND left_node.locale = ${hierarchyLocale} AND left_node.stage = ${stage} AND left_node.document_id = a.target_id
+            JOIN public.cms_hierarchy_nodes right_node ON right_node.model = ${targetModel} AND right_node.locale = ${hierarchyLocale} AND right_node.stage = ${stage} AND right_node.document_id = b.target_id
             ${field.localized ? sql`JOIN ${sql.identifier(sourceTable.name)} source_doc ON source_doc.id = a.source_id` : sql``}
             WHERE (left_node.mpath @> right_node.mpath OR left_node.mpath <@ right_node.mpath)
             ${field.localized ? sql`AND source_doc.locale = ${sourceLocale}` : sql``}`) as Row[]

@@ -24,9 +24,13 @@ const commands = [
   'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
   'app:info            Inspect configured models, modules, and provider capabilities.',
-  'migration:create [name]  Generate a migration against the configured database.',
+  'models              List compiled models.',
+  'models:inspect <model> [--storage|--indexes|--relationships|--database]  Inspect compiled storage.',
+  'models:audit        Check all configured models against PostgreSQL.',
+  'migration:adopt <module> [--dry-run|--baseline]  Transfer reviewed application storage.',
+  'migration:create [name] [--module id]  Generate a migration against the configured database.',
   'migrate             Apply pending migrations.',
-  'migration:status    Report migration history and pending changes.',
+  'migration:status [--module id]  Report migration history and pending changes.',
   'migration:rollback <owner> <name>  Reverse the latest reviewed owner migration.',
   'migration:recover <name>  Apply one reviewed out-of-order migration by exact immutable name.',
   'references:reindex <model>  Verify live targets and rebuild the dependency index atomically.',
@@ -53,7 +57,7 @@ let phase: 'configuration' | 'startup' | 'dashboard' = 'configuration'
 const watchWorker = argv[0] === '__dev-worker'
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
-const jsonCommands = new Set(['config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonCommands = new Set(['models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -101,7 +105,12 @@ async function run(): Promise<number> {
   if ((command === 'search:status' && (argument || extra.length)) || (command === 'search:reindex' && ((argument !== undefined || extra.length) && !searchModel))) {
     throw commandFailure('Use search:status or search:reindex [--model model-id].')
   }
-  if (command === 'migration:rollback' ? (!argument || extra.length !== 1) :
+  const moduleName = command === 'migration:status' && argument === '--module' && extra.length === 1 ? extra[0]
+    : command === 'migration:create' && extra.length === 2 && extra[0] === '--module' ? extra[1] : undefined
+  if (command === 'models:inspect' ? !argument || extra.length > 1 || extra.length === 1 && !['--storage','--indexes','--relationships','--database'].includes(extra[0]!) :
+      command === 'migration:adopt' ? !argument || extra.length > 1 || extra.length === 1 && !['--dry-run','--baseline'].includes(extra[0]!) :
+      moduleName ? false :
+      command === 'migration:rollback' ? (!argument || extra.length !== 1) :
       command === 'search:reindex' ? false :
         (extra.length || argument && !acceptsArgument)) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
   if (command === 'dev' && process.env.NODE_ENV === 'production') throw commandFailure('aonida dev requires a development environment.')
@@ -154,6 +163,28 @@ async function run(): Promise<number> {
     return 0
   }
 
+  if (command === 'models' || command === 'models:inspect' || command === 'models:audit') {
+    const schema = compileAppSchema(config)
+    if (argument && !schema.models.some(item => item.id === argument)) throw commandFailure('Unknown model.')
+    const { inspectModels } = await import('./database/postgres/inspect.js')
+    const modules = new Map(activeModules.flatMap(module => module.models?.map(model => [model.id, module.name] as const) ?? []))
+    const database = command === 'models:audit' || extra[0] === '--database'
+    const report = await inspectModels(schema, modules, argument, database ? undefined : command === 'models' ? 'list' : extra[0],
+      database ? migrationOptions(config, root) : undefined)
+    present(report, 'Models')
+    return report.database && (report.database.migrations !== 'up-to-date' ||
+      report.database.checks.some(item => item.storage !== 'compatible')) ? 1 : 0
+  }
+  if (command === 'migration:adopt') {
+    const schema = compileAppSchema(config)
+    const options = migrationOptions(config, root)
+    const entry = registeredOwners(schema, options).find(item => item.owner === 'module:' + argument)
+    if (!entry) throw commandFailure('Specify an active independent module.')
+    const { adoptOwner } = await import('./database/postgres/adoption.js')
+    present(await adoptOwner(schema, entry, options.folder, extra[0] === '--baseline' ? 'baseline' :
+      extra[0] === '--dry-run' ? 'dry-run' : 'apply'), 'Migration adoption')
+    return 0
+  }
   if (command === 'app:info') {
     const schema = compileAppSchema(config)
     const email = config.providers?.email
@@ -294,18 +325,24 @@ async function run(): Promise<number> {
   if (command === 'migration:status' || command === 'migration:create') {
     const migration = migrationOptions(config, root)
     const schema = compileAppSchema(config)
-    const database = await postgres({ url: migration.url, migrations: { folder: migration.folder } }).initialize(command === 'migration:create' ? { ...schema, owners: [] } : schema)
+    const database = await postgres({ url: migration.url, migrations: { folder: migration.folder } }).initialize(command === 'migration:create' ? { ...schema, owners: [], retainedOwners: [...(schema.owners ?? []), ...(schema.retainedOwners ?? [])] } : schema)
     let status
     try { status = await database.operations!.migrationStatus() }
     finally { await database.close() }
     if (command === 'migration:status') {
+      if (moduleName) {
+        const owner = status.owners?.find(item => item.owner === 'module:' + moduleName)
+        if (!owner) throw commandFailure('Independent module history unavailable.')
+        present(owner, 'Migration status')
+        return owner.state === 'incompatible' || owner.state === 'unavailable' ? 1 : 0
+      }
       present(status, 'Migration status')
       return status.state === 'incompatible' || status.state === 'unavailable' ? 1 : 0
     }
     if (status.state === 'incompatible' || status.state === 'unavailable' || status.state === 'pending' && (status.applied !== 0 || status.pending !== 1)) {
       throw commandFailure('Apply or resolve existing migrations before generating a new one. Run aonida migration:status.')
     }
-    const files = await createRegisteredMigrations(schema, { ...migration, ...(argument ? { name: argument } : {}) })
+    const files = await createRegisteredMigrations(schema, { ...migration, ...(moduleName && { module: moduleName }), ...(argument ? { name: argument } : {}) })
     for (const file of files) p.log.success(`Created ${file}. Review it before running aonida migrate.`)
     if (!files.length) p.log.info('The compiled schema matches the database. Nothing to generate.')
     return 0
@@ -518,7 +555,7 @@ async function isolatedInspection() {
 }
 
 try {
-  const exitCode = jsonOutput && !resultFile && ['config:validate', 'app:info', 'doctor', 'migration:status'].includes(command ?? '') ? await isolatedInspection() : await run()
+  const exitCode = jsonOutput && !resultFile && ['config:validate', 'app:info', 'doctor', 'migration:status', 'models', 'models:inspect', 'models:audit', 'migration:adopt'].includes(command ?? '') ? await isolatedInspection() : await run()
   // Bun's watch loop remains active after the application has closed its resources.
   if (watchWorker) process.exit(exitCode)
   process.exitCode = exitCode

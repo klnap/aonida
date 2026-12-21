@@ -1,3 +1,4 @@
+import { moveTable, moveHistory, moveProviders, nativeHistory } from './shared-storage.js'
 import { workflowSchemaStatements } from '../../../../modules/workflows/postgres/schema.js'
 import { Migration, type Migrator } from '@mikro-orm/migrations'
 import type { EntityManager } from '@mikro-orm/postgresql'
@@ -210,7 +211,29 @@ function historyFor(id: string) {
   return ['Native0001_' + id, ...(id === 'content' ? [editMigration, leaseMigration, tagMigration] : [])]
 }
 
-export async function nativeStatuses(db: Database, hierarchy: boolean) {
+const extras = ['edit_evidence', 'field_leases', 'tags', 'tag_assignments']
+const sharedName = (name: string) => ['tags', 'tag_assignments'].includes(name) ? 'aonida_' + name : name
+function inventory(owner: NativeOwner) {
+  return [...Object.keys(owner.tables), ...(owner.id === 'content' ? extras : owner.id === 'auth' ? authTables : [])]
+}
+
+export async function sharedStorage(db: Database) {
+  return Boolean((await db.execute(sql`SELECT to_regclass('public.mikro_orm_migrations_native_auth') AS marker`))[0]?.marker)
+}
+
+export async function consolidate(db: Database, ids: string[], providers: boolean) {
+  for (const owner of owners.filter(item => ids.includes(item.id))) {
+    for (const table of inventory(owner)) await moveTable(db, owner.schema, table, sharedName(table))
+    await moveHistory(db, owner.schema, nativeHistory(owner.id))
+  }
+  if (providers) await moveProviders(db)
+}
+
+export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading = false) {
+  const shared = await sharedStorage(db)
+  const historiesByName = new Map(owners.map(owner => [nativeHistory(owner.id), owner.schema]))
+  const mapping = new Map(owners.flatMap(owner => inventory(owner).map(name => [sharedName(name), { schema: owner.schema, name }] as const)))
+
   const rows = await db.execute(sql`SELECT n.nspname, c.relname, c.relkind,
     ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS columns,
     EXISTS (SELECT 1 FROM pg_constraint k JOIN pg_class target ON target.oid=k.confrelid
@@ -218,11 +241,32 @@ export async function nativeStatuses(db: Database, hierarchy: boolean) {
       AND source.relnamespace<>target.relnamespace) AS foreign_edge
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE (n.nspname IN (${sql.join(['public', ...namespaces])}) OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$')
-      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...names,'edit_evidence','field_leases','mikro_orm_migrations'])})
+      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...mapping.keys(),...historiesByName.keys(),...names,'edit_evidence','field_leases','mikro_orm_migrations'])})
         OR n.nspname='aonida_content' AND c.relname IN ('tags','tag_assignments')
         OR n.nspname='auth' AND c.relname IN (${sql.join(authTables)}))`)
+  if (shared) {
+    const foreign = await db.execute(sql`SELECT s.relname AS source, t.relname AS target
+      FROM pg_constraint k JOIN pg_class s ON s.oid=k.conrelid JOIN pg_class t ON t.oid=k.confrelid
+      WHERE k.contype='f' AND s.relnamespace='public'::regnamespace AND t.relnamespace=s.relnamespace`)
+    const crossing = new Set(foreign.filter(edge => mapping.get(edge.source)?.schema !== mapping.get(edge.target)?.schema)
+      .flatMap(edge => [edge.source, edge.target]))
+    for (const row of rows) {
+      if (crossing.has(row.relname)) row.foreign_edge = true
+      const match = mapping.get(row.relname)
+      const history = historiesByName.get(row.relname)
+      if (row.nspname !== 'public' && (match || row.relname === 'mikro_orm_migrations' && namespaces.includes(row.nspname)))
+        row.nspname = 'conflict'
+      else if (row.nspname === 'public' && match) {
+        row.nspname = match.schema
+        row.relname = match.name
+      } else if (row.nspname === 'public' && history) {
+        row.nspname = history
+        row.relname = 'mikro_orm_migrations'
+      }
+    }
+  }
   const reads = namespaces.filter(schema => rows.some(r => r.nspname === schema && r.relname === 'mikro_orm_migrations' && r.relkind === 'r'))
-    .map(schema => sql`SELECT ${schema}::text AS schema, ARRAY(SELECT name::text FROM ${sql.identifier(schema,'mikro_orm_migrations')} ORDER BY id) AS names`)
+    .map(schema => sql`SELECT ${schema}::text AS schema, ARRAY(SELECT name::text FROM ${shared ? sql.identifier('public', nativeHistory(owners.find(o => o.schema === schema)!.id)) : sql.identifier(schema,'mikro_orm_migrations')} ORDER BY id) AS names`)
   const histories = reads.length ? await db.execute(sql.join(reads, sql` UNION ALL `)) : []
   const result: (MigrationStatus & { owner: string; schema: string })[] = []
   for (const { id, schema, tables } of owners) {
@@ -247,28 +291,32 @@ export async function nativeStatuses(db: Database, hierarchy: boolean) {
       invalidTable('field_leases', 3, ['model', 'document_id', 'path', 'user_id', 'session_id', 'client_id', 'fence', 'expires_at']))
     const invalidAvatar = id === 'auth' && installed.some(r => r.relname === 'cms_users' &&
       r.columns.includes('avatar') !== ((status.applied ?? 0) >= 2))
-    const conflict = invalidAvatar || invalidEvidence || id === 'workflows' && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
+    const conflict = (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || id === 'workflows' && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
         r.relkind === 'r' && (!status.applied || !r.foreign_edge)))
-    result.push({ owner: 'native:' + id, schema, ...status, ...(conflict && { state: 'incompatible' as const }) })
+    result.push({ owner: 'native:' + id, schema: shared && status.applied ? 'public' : schema, ...status,
+      ...(!shared && !upgrading && { state: 'pending' as const }), ...(conflict && { state: 'incompatible' as const }) })
   }
   return result
 }
 
 export async function migrateNative(em: EntityManager, migrator: Migrator, hierarchy: boolean) {
   const db = databaseOf(em)
-  const before = await nativeStatuses(db, hierarchy)
+  const shared = await sharedStorage(db)
+  const before = await nativeStatuses(db, hierarchy, true)
   const conflict = before.find(entry => entry.state === 'incompatible')
   if (conflict) throw new OwnerMigrationError('Conflicting storage or history for ' + conflict.owner)
   const owners = []
   for (const { owner, schema, state, applied: count } of before) {
     if (state !== 'pending') continue
     const migrations = historyFor(owner.slice('native:'.length)).slice(count)
+    if (shared && count) throw new OwnerMigrationError('Incomplete shared history for ' + owner)
     const applied = await migrator.up({ schema, migrations, transaction: em.getTransactionContext() })
     owners.push({ owner, schema, applied: applied.map(entry => entry.name) })
   }
-  const problem = (await nativeStatuses(db, hierarchy)).find(entry => entry.state !== 'up-to-date')
+  if (shared && owners.length) await consolidate(db, owners.map(item => item.owner.slice(7)), false)
+  const problem = (await nativeStatuses(db, hierarchy, true)).find(entry => entry.state !== 'up-to-date')
   if (problem) throw new OwnerMigrationError('Invalid native migration result for ' + problem.owner)
   return owners
 }

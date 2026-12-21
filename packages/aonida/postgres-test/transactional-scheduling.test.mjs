@@ -111,7 +111,7 @@ test('paused schedules preserve their next occurrence on payload edits and rejec
       ])
         await expect(jobs.updateSchedule(id, patch)).rejects.toThrow()
       const [row] =
-        await sql`SELECT input,active,every_ms FROM aonida_jobs.cms_job_schedule WHERE id=${id}`
+        await sql`SELECT input,active,every_ms FROM public.cms_job_schedule WHERE id=${id}`
       expect(row.input).toEqual({ account: 'Two' })
       expect(Number(row.every_ms)).toBe(60000)
       expect(row.active).toBe(false)

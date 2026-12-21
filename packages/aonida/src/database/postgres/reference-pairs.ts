@@ -190,12 +190,12 @@ function polymorphicProjection(table: TableName, edges: Edge[]) {
 export class ReferenceProjectionError extends Error {}
 
 export function planReferencePairs(schema: PostgresSchema, catalog: ReadonlyMap<string, string | null>,
-  namespace = 'public', targets: PostgresSchema = schema, namespaces: ReadonlyMap<string, string> = new Map()) {
+  namespace = 'public', targets: PostgresSchema = schema, namespaces: ReadonlyMap<string, string> = new Map(), independent = false) {
   const table = (name: string) => quote(namespace) + '.' + quote(name)
   const targetTable = (name: string) => quote(namespaces.get(name) ?? namespace) + '.' + quote(name)
   const statements: string[] = []
   const views = new Map<string, ReadonlySet<string>>()
-  const all = edges(schema, table, targetTable, targets, namespace !== 'public')
+  const all = edges(schema, table, targetTable, targets, independent || namespace !== 'public')
   const reserved = new Set(schema.models.flatMap(entry => [entry.document.name, entry.localized?.name, entry.revisionTable, ...entry.relations.map(link => link.name)]))
   const pairs = new Set<string>()
   for (const edge of all) {
@@ -323,4 +323,9 @@ export function planReferencePairs(schema: PostgresSchema, catalog: ReadonlyMap<
       RETURN OLD; END $unlink$`, `CREATE TRIGGER unlink_record AFTER DELETE ON ${base} FOR EACH ROW EXECUTE FUNCTION ${clean}()`)
   }
   return { statements, views }
+}
+
+export function storageEdges(schema: PostgresSchema) {
+  const table = (name: string) => quote('public') + '.' + quote(name)
+  return edges(schema, table, table, schema, false)
 }

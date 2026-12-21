@@ -1,50 +1,57 @@
+import { adoptOwner } from './adoption.js'
 import { nativeStatuses } from './native-owners.js'
 import { compilePostgresSchema } from './schema.js'
 import { createOrm, databaseOf, sql, type Database } from './orm/index.js'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, realpath } from 'node:fs/promises'
 import { lifecycleMismatch, planSchema, writeMigration } from './migrations.js'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { CompiledSchema, MigrationStatus } from '../index.js'
-import { migrateOwner, migrationOwnerSchema, readOwnerStatuses, OwnerMigrationError } from './owner-migrations.js'
-import type { PostgresSchema, PhysicalTable } from './schema.js'
+import { migrateOwner, transitionRegistered, migrationOwnerSchema, readOwnerStatuses, OwnerMigrationError } from './owner-migrations.js'
+import type { PostgresSchema } from './schema.js'
 
 export function registeredOwners(schema: CompiledSchema, options: { url: string; folder: string }) {
   return (schema.owners ?? []).map(({ owner, directory }) => ({
-    owner, url: options.url, folder: join(options.folder, directory),
+    owner, distributed: directory.startsWith('file:'), url: options.url, folder: directory.startsWith('file:') ? fileURLToPath(directory) : join(options.folder, directory),
   }))
 }
 
 // Plan every namespace before writing any file. An owner may be missing new model columns,
 // but its immutable manifest and existing ledger must already agree.
-export async function createRegisteredMigrations(schema: CompiledSchema, options: { url: string; folder: string; name?: string }) {
+export async function createRegisteredMigrations(schema: CompiledSchema, options: { url: string; folder: string; name?: string; module?: string }) {
   const owners = registeredOwners(schema, options)
   const physical = compilePostgresSchema(schema, { includeRetainedModels: true })
-  const namespaceFor = (id: string) => {
-    const owner = modelOwner(schema, id)
-    return owner ? migrationOwnerSchema(owner) : 'public'
+  const selected = options.module && 'module:' + options.module
+  if (selected && !owners.some(entry => entry.owner === selected))
+    throw new OwnerMigrationError('Unknown independent migration owner ' + selected)
+  const targets = owners.filter(entry => selected ? entry.owner === selected : !entry.distributed)
+  for (const owner of targets) {
+    if (owner.folder.split(/[\\/]/).includes('node_modules') ||
+        (await realpath(owner.folder).catch(() => '')).split(/[\\/]/).includes('node_modules'))
+      throw new OwnerMigrationError('Generate migrations in the module source workspace.')
+    await mkdir(owner.folder, { recursive: true })
   }
-  const namespaces = new Map(physical.models.map(model => [model.document.name, namespaceFor(model.model.id)]))
-  if (owners.length) {
-    for (const owner of owners) await mkdir(owner.folder, { recursive: true })
+  {
     const orm = await createOrm({ url: options.url, maxConnections: 1 })
     try {
       const db = databaseOf(orm.em)
-      const statuses = await readOwnerStatuses(db, owners)
-      for (const owner of owners) {
+      const conflict = await storageConflict(db, schema, physical)
+      if (conflict) throw new OwnerMigrationError(conflict)
+      const statuses = await readOwnerStatuses(db, targets)
+      for (const owner of targets) {
         if (statuses.get(owner.owner)?.state !== 'up-to-date')
           throw new OwnerMigrationError('Apply or resolve the migration history for ' + owner.owner + ' before generating migrations.')
       }
     } finally { await orm.close() }
   }
   const plans = []
-  for (const entry of [{ owner: '', folder: options.folder }, ...owners]) {
-    const namespace = entry.owner ? migrationOwnerSchema(entry.owner) : 'public'
-    const models = physical.models.filter(model => namespaceFor(model.model.id) === namespace)
+  for (const entry of selected ? targets : [{ owner: '', folder: options.folder }, ...targets]) {
+    const models = physical.models.filter(model => (modelOwner(schema, model.model.id) ?? '') === entry.owner)
     const redirects = entry.owner ? entry.owner === 'module:redirects' && schema.redirects : physical.redirects
     if (entry.owner && !models.length && !redirects) continue
     const input = { ...options, folder: entry.folder, publicEntrypoint: true,
       schema: { models, ...(redirects && { redirects: true as const }) } }
-    plans.push({ input, statements: await planSchema(input, namespace, physical, namespaces) })
+    plans.push({ input, statements: await planSchema(input, 'public', physical, undefined, !!entry.owner) })
   }
   const files: string[] = []
   for (const plan of plans) {
@@ -59,6 +66,8 @@ export async function migrateRegisteredOwners(schema: CompiledSchema, options: {
   if (!owners.length) return []
   const orm = await createOrm({ url: options.url, maxConnections: 1 })
   try {
+    await transitionRegistered(databaseOf(orm.em), owners)
+    for (const entry of owners) if (entry.owner.startsWith('module:')) await adoptOwner(schema, entry, options.folder, 'replay')
     const inspect = () => registeredStatus({ state: 'up-to-date' }, schema, options, databaseOf(orm.em))
     const before = await inspect()
     if (before.state === 'incompatible' || before.state === 'unavailable')
@@ -75,6 +84,8 @@ export async function migrateRegisteredOwners(schema: CompiledSchema, options: {
 }
 
 export async function registeredStatus(base: MigrationStatus, schema: CompiledSchema, options: { url: string; folder: string }, db: Database, physical = compilePostgresSchema(schema, { includeRetainedModels: true })): Promise<MigrationStatus> {
+  const conflict = await storageConflict(db, schema, physical)
+  if (conflict) return { ...base, state: 'incompatible', detail: conflict }
   const entries = registeredOwners(schema, options)
   const statuses = await readOwnerStatuses(db, entries)
   const owners: (MigrationStatus & { owner: string })[] = base.state === 'up-to-date'
@@ -142,26 +153,25 @@ export async function registeredStatus(base: MigrationStatus, schema: CompiledSc
   }
 }
 
-function modelOwner(schema: CompiledSchema, id: string) {
+export function modelOwner(schema: CompiledSchema, id: string) {
   return [...(schema.owners ?? []), ...(schema.retainedOwners ?? [])]
     .find(item => item.owner === 'model:' + id || item.models?.includes(id))?.owner
 }
 
-/** Route every perspective and owned auxiliary table together. Never fall back to public. */
-export function routeOwnedModels(schema: CompiledSchema, physical: PostgresSchema): PostgresSchema {
-  if (!schema.owners?.length) return physical
-  return { ...physical, models: physical.models.map(entry => {
-    const owner = modelOwner(schema, entry.model.id)
-    if (!owner) return entry
-    const prefix = migrationOwnerSchema(owner) + '.'
-    const table = (value: PhysicalTable) => ({ ...value, name: prefix + value.name })
-    return {
-      ...entry, document: table(entry.document),
-      ...(entry.localized && { localized: table(entry.localized) }),
-      ...(entry.revisionTable && { revisionTable: prefix + entry.revisionTable }),
-      relations: entry.relations.map(link => ({
-        ...link, name: prefix + link.name, sourceTable: prefix + link.sourceTable,
-      })),
+async function storageConflict(db: Database, schema: CompiledSchema, physical: PostgresSchema) {
+  const [inventory] = await db.execute(sql`SELECT to_regclass('public.aonida_storage_owners') AS installed`)
+  if (!inventory.installed) return
+  const rows = await db.execute(sql`SELECT c.relname AS identity, o.owner, m.owner AS model FROM pg_class c
+    LEFT JOIN public.aonida_storage_owners o ON o.identity=c.relname AND o.kind='relation'
+    LEFT JOIN public.aonida_storage_owners m ON m.identity=c.relname AND m.kind='model'
+    WHERE c.relnamespace='public'::regnamespace`)
+  const claims = new Map(rows.map(row => [row.identity, row]))
+  for (const model of physical.models) {
+    const expected = modelOwner(schema, model.model.id) ?? 'application'
+    for (const name of [model.document.name, model.localized?.name, model.revisionTable, ...model.relations.map(link => link.name)]) {
+      const claim = name && claims.get(name)
+      if (claim && (claim.owner !== expected || claim.model && claim.model !== model.model.id))
+        return 'Reconcile conflicting owner storage before planning migrations: ' + name
     }
-  }) }
+  }
 }

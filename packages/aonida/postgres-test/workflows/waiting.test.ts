@@ -24,7 +24,7 @@ test('returns survive early Outbox delivery, restart, duplicate, cancellation an
         END IF;
         RETURN NEW;
       END $$;
-      CREATE TRIGGER probe_arm AFTER INSERT ON aonida_jobs.cms_job_execution
+      CREATE TRIGGER probe_arm AFTER INSERT ON public.cms_job_execution
         FOR EACH ROW EXECUTE FUNCTION probe_arm();`)
     const received = Event({ name: 'returns.received', durable: true, schema: z.object({ id: z.string() }) })
     const requested = Event({ name: 'returns.requested', durable: true, schema: z.object({ id: z.string() }) })
@@ -111,7 +111,7 @@ test('returns survive early Outbox delivery, restart, duplicate, cancellation an
       expect(before).toMatchObject({ state: 'early', event: expect.any(String) })
       await arm('early')
       expect(await state('early')).toEqual({ ...before, state: 'received' })
-      await sql`UPDATE aonida_outbox.content_outbox_delivery SET available_at=now() WHERE target='@returns.match'`
+      await sql`UPDATE public.content_outbox_delivery SET available_at=now() WHERE target='@returns.match'`
       expect(await first.app.processOutbox()).toMatchObject({ accepted: 1 })
       expect(await state('early')).toEqual({ ...before, state: 'received' })
       expect(await turn(first.app)).toBe('waiting')
@@ -131,7 +131,7 @@ test('returns survive early Outbox delivery, restart, duplicate, cancellation an
       expect(turns).toEqual(['waiting'])
       expect(await state('cooldown')).toMatchObject({ state: 'waiting' })
       // Move only the disposable timers to eligibility. The native runner claims and settles them.
-      await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now()
+      await sql`UPDATE public.cms_job_execution SET scheduled_at=now()
         WHERE job_name='returns.timer' AND input->>'id' <> 'race'`
       expect(await second.app.processJobs()).toMatchObject({ completed: 5 })
       expect(await second.app.processJobs()).toMatchObject({ completed: 1 })
@@ -155,7 +155,7 @@ test('returns survive early Outbox delivery, restart, duplicate, cancellation an
       await second.app.events.emit(requested, { id: 'start' })
       await second.app.processOutbox()
       const schedule = await second.app.jobs.createSchedule({ name: start.name, input: { cause: 'schedule' }, everyMs: 60000 })
-      await sql`UPDATE aonida_jobs.cms_job_schedule SET next_run_at=now() - interval '1 second' WHERE id=${schedule.id}`
+      await sql`UPDATE public.cms_job_schedule SET next_run_at=now() - interval '1 second' WHERE id=${schedule.id}`
       expect(await second.app.processJobs()).toMatchObject({ schedules: 1, completed: 2 })
       expect(await sql`SELECT cause FROM probe_start ORDER BY cause`).toEqual([{ cause: 'event' }, { cause: 'schedule' }])
     } finally { await second.close() }

@@ -22,7 +22,7 @@ test('workflow journal, signal winner and delivery fence share the database tran
       expect(await db.transaction(tx => tx.workflows!.read(id))).toBeUndefined()
       await admit(false)
       await db.jobs!.claim({ owner: 'first', limit: 1, leaseMs: 30000 })
-      await sql`UPDATE aonida_jobs.cms_job_execution SET lease_until=now() - interval '1 second' WHERE id=${job}`
+      await sql`UPDATE public.cms_job_execution SET lease_until=now() - interval '1 second' WHERE id=${job}`
       await db.jobs!.claim({ owner: 'second', limit: 1, leaseMs: 30000 })
       await db.transaction(async tx => {
         expect(await tx.jobs!.fence!(job,1)).toBe(false)
@@ -47,13 +47,13 @@ test('workflow journal, signal winner and delivery fence share the database tran
         await tx.workflows!.insert({ ...run,id: crypto.randomUUID(),job: null,status: 'succeeded' },null,'finished')
         await tx.workflows!.insert({ ...run,id: crypto.randomUUID(),job: null,status: 'reconcile' },null,'uncertain')
       })
-      await sql`UPDATE aonida_workflows.workflow_run SET updated_at=now() - interval '91 days'`
-      await sql`UPDATE aonida_workflows.workflow_signal SET updated_at=now() - interval '91 days'`
+      await sql`UPDATE public.workflow_run SET updated_at=now() - interval '91 days'`
+      await sql`UPDATE public.workflow_signal SET updated_at=now() - interval '91 days'`
       await db.transaction(tx => tx.workflows!.prune())
-      expect(await sql`SELECT status FROM aonida_workflows.workflow_run ORDER BY status`).toEqual([
+      expect(await sql`SELECT status FROM public.workflow_run ORDER BY status`).toEqual([
         { status: 'queued' },{ status: 'reconcile' },
       ])
-      expect(await sql`SELECT token FROM aonida_workflows.workflow_signal`).toEqual([])
+      expect(await sql`SELECT token FROM public.workflow_signal`).toEqual([])
     } finally { await db.close() }
   })
 },30000)

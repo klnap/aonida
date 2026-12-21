@@ -47,7 +47,7 @@ export function createOrm(options: OrmOptions): Promise<MikroORM> {
     entities: [],
     discovery: { warnWhenNoEntities: false },
     pool: { min: 0, max: options.maxConnections ?? 5 },
-    driverOptions: { connectionTimeoutMillis: (options.connectTimeoutSeconds ?? 10) * 1000 },
+    driverOptions: { options: '-c search_path=public,pg_temp', connectionTimeoutMillis: (options.connectTimeoutSeconds ?? 10) * 1000 },
     allowGlobalContext: false,
     ensureDatabase: false,
     debug: false,

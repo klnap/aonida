@@ -73,7 +73,7 @@ try {
       assert.equal(remaining, 0)
       const [row] = (await observer.query(`SELECT count(*)::int AS runs,
         count(*) FILTER (WHERE status='succeeded' AND body->>'output'='42')::int AS complete,
-        (SELECT count(*)::int FROM aonida_jobs.cms_job_execution) AS jobs FROM aonida_workflows.workflow_run`)).rows
+        (SELECT count(*)::int FROM public.cms_job_execution) AS jobs FROM public.workflow_run`)).rows
       assert.equal(row.runs, cycle * 4)
       assert.equal(row.complete, row.runs)
       const { rss, heapUsed } = process.memoryUsage()

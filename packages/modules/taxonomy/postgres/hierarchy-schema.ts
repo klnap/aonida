@@ -29,7 +29,7 @@ export function hierarchyRootStatements(entry: PostgresModelSchema, namespace = 
   const model = `'${entry.model.id.replaceAll("'", "''")}'`
   const roots = (stage: 'draft' | 'published', table: string) => {
     const source = `"${namespace.replaceAll('"', '""')}"."${table.replaceAll('"', '""')}"`
-    const seed = `INSERT INTO aonida_hierarchy.cms_hierarchy_nodes
+    const seed = `INSERT INTO public.cms_hierarchy_nodes
     (model, locale, stage, document_id, parent_id, mpath, sibling_rank)
     SELECT ${model}, '', '${stage}', p.id, NULL, p.id::ltree, (row_number() OVER (ORDER BY p.created_at, p.id) - 1)::integer
     FROM ${source} p ${stage === 'published' ? 'WHERE p.published_at IS NOT NULL' : ''}
@@ -38,7 +38,7 @@ export function hierarchyRootStatements(entry: PostgresModelSchema, namespace = 
       `DO $seed$ BEGIN IF to_regclass('${source.replaceAll("'", "''")}') IS NOT NULL THEN ${seed}; END IF; END $seed$`
   }
   return [
-    `INSERT INTO aonida_hierarchy.cms_hierarchy_settings (model) VALUES (${model}) ON CONFLICT (model) DO NOTHING`,
+    `INSERT INTO public.cms_hierarchy_settings (model) VALUES (${model}) ON CONFLICT (model) DO NOTHING`,
     roots('draft', entry.document.name),
     ...(entry.model.publishing ? [roots('published', entry.document.name)] : []),
   ]

@@ -29,31 +29,32 @@ test(
   () =>
     provisioning(async (auth, sql) => {
       const input = identity('owner@example.test')
-      const accounts = () => sql`SELECT id FROM auth."user" WHERE email=${input.email}`
+      const accounts = () => sql`SELECT id FROM public."user" WHERE email=${input.email}`
       await expect(
         auth.provisionSuperAdmin(input, async () => {
           throw new Error('initialization aborted')
         }),
       ).rejects.toMatchObject({ code: 'UNAVAILABLE' })
       expect(await accounts()).toEqual([])
-      await sql`ALTER TABLE auth.cms_users ADD CONSTRAINT reject_profile CHECK (false) NOT VALID`
+      await sql`ALTER TABLE public.cms_users ADD CONSTRAINT reject_profile CHECK (false) NOT VALID`
       try {
         await expect(auth.provisionSuperAdmin(input)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
       } finally {
-        await sql`ALTER TABLE auth.cms_users DROP CONSTRAINT reject_profile`
+        await sql`ALTER TABLE public.cms_users DROP CONSTRAINT reject_profile`
       }
-      const [orphan] = await accounts()
-      expect(orphan.id).toBeTruthy()
+      // Account, credential, grant and profile now share one transaction.
+      expect(await accounts()).toEqual([])
+      expect(await sql`SELECT id FROM public.account`).toEqual([])
       expect(await auth.hasSuperAdmin()).toBe(false)
-      expect(await sql`SELECT user_id FROM auth.cms_administrators`).toEqual([])
+      expect(await sql`SELECT user_id FROM public.cms_administrators`).toEqual([])
       await auth.provisionSuperAdmin(identity(' OWNER@example.test '))
       const users = await accounts()
       expect(users).toHaveLength(1)
-      expect(users[0].id).not.toBe(orphan.id)
-      expect(await sql`SELECT user_id FROM auth.cms_administrators`).toEqual([
+      expect(users[0].id).toBeTruthy()
+      expect(await sql`SELECT user_id FROM public.cms_administrators`).toEqual([
         { user_id: users[0].id },
       ])
-      expect(await sql`SELECT id FROM auth.account WHERE "userId"=${orphan.id}`).toEqual([])
+      expect(await sql`SELECT "userId" FROM public.account`).toEqual([{ userId: users[0].id }])
       expect(await auth.hasSuperAdmin()).toBe(true)
     }),
   30000,
@@ -82,8 +83,8 @@ test(
         { status: 'rejected', reason: { code: 'ALREADY_PROVISIONED' } },
       ])
       expect(owners).toEqual(['first'])
-      expect(await sql`SELECT email FROM auth."user"`).toEqual([{ email: 'first@example.test' }])
-      expect(await sql`SELECT user_id FROM auth.cms_administrators`).toHaveLength(1)
+      expect(await sql`SELECT email FROM public."user"`).toEqual([{ email: 'first@example.test' }])
+      expect(await sql`SELECT user_id FROM public.cms_administrators`).toHaveLength(1)
     }),
   30000,
 )

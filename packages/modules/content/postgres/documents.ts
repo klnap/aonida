@@ -102,7 +102,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       },
       async replaceReferences(input: { model: string; id: string; references: readonly ContentReferenceIndexRecord[] }) {
         if (!input.references.length) {
-          await executor.execute(sql`DELETE FROM aonida_content.content_reference_index WHERE source_model=${input.model} AND source_id=${input.id}`)
+          await executor.execute(sql`DELETE FROM public.content_reference_index WHERE source_model=${input.model} AND source_id=${input.id}`)
           return
         }
         const payload = JSON.stringify(input.references.map((reference, ordinal) => ({
@@ -122,13 +122,13 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
             stage text,scope text,locale text,media_kind text,trashed boolean,ordinal integer)
           ORDER BY target_model,target_id,path,kind,stage,scope,locale,ordinal
         ), removed AS (
-          DELETE FROM aonida_content.content_reference_index AS old
+          DELETE FROM public.content_reference_index AS old
           WHERE old.source_model=${input.model} AND old.source_id=${input.id}
             AND NOT EXISTS (SELECT FROM desired d WHERE
               (d.target_model,d.target_id,d.path,d.kind,d.stage,d.scope,d.locale) =
               (old.target_model,old.target_id,old.path,old.kind,old.stage,old.scope,old.locale))
         )
-        INSERT INTO aonida_content.content_reference_index AS stored
+        INSERT INTO public.content_reference_index AS stored
           (source_model,source_id,target_model,target_id,path,kind,weak,stage,scope,locale,media_kind,trashed)
           SELECT * FROM desired
           ON CONFLICT (source_model,source_id,target_model,target_id,path,kind,stage,scope,locale)
@@ -137,15 +137,15 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
             IS DISTINCT FROM (excluded.weak,excluded.media_kind,excluded.trashed)`)
       },
       async clearModelReferences(model: string) {
-        await executor.execute(sql`DELETE FROM aonida_content.content_reference_index WHERE source_model=${model}`)
-        await executor.execute(sql`DELETE FROM aonida_content.content_reference_index_state WHERE model=${model}`)
+        await executor.execute(sql`DELETE FROM public.content_reference_index WHERE source_model=${model}`)
+        await executor.execute(sql`DELETE FROM public.content_reference_index_state WHERE model=${model}`)
       },
       async referenceIndexReady(model: string, fingerprint: string) {
-        const row = firstRow(await executor.execute(sql`SELECT fingerprint FROM aonida_content.content_reference_index_state WHERE model=${model}`))
+        const row = firstRow(await executor.execute(sql`SELECT fingerprint FROM public.content_reference_index_state WHERE model=${model}`))
         return row?.fingerprint === fingerprint
       },
       async markReferenceIndexReady(model: string, fingerprint: string) {
-        await executor.execute(sql`INSERT INTO aonida_content.content_reference_index_state (model,fingerprint,indexed_at)
+        await executor.execute(sql`INSERT INTO public.content_reference_index_state (model,fingerprint,indexed_at)
           VALUES (${model},${fingerprint},clock_timestamp()) ON CONFLICT (model) DO UPDATE
           SET fingerprint=EXCLUDED.fingerprint,indexed_at=EXCLUDED.indexed_at`)
       },
@@ -155,7 +155,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const locale = input.locale ? sql`AND (locale='' OR locale=${input.locale})` : sql``
         const trash = input.includeTrash ? sql`` : sql`AND trashed=false`
         const rows = rowsOf(await executor.execute(sql`SELECT source_model,source_id,target_model,target_id,path,kind,weak,stage,scope,locale,media_kind,trashed
-          FROM aonida_content.content_reference_index WHERE target_model=${input.targetModel} AND target_id=${input.targetId}
+          FROM public.content_reference_index WHERE target_model=${input.targetModel} AND target_id=${input.targetId}
           ${source} ${stage} ${locale} ${trash} ORDER BY source_model,source_id,stage,scope,locale,path,kind LIMIT ${input.limit}`))
         return rows.map(row => ({
           model: String(row.source_model), id: String(row.source_id), targetModel: String(row.target_model), targetId: String(row.target_id),
@@ -226,7 +226,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const where = sql.join(conditions, sql` AND `)
         const { rows, pagination } = await databaseWindow(executor, {
           ...historyWindow(input), select: sql`model, document_id, trashed_at, actor_id`,
-          from: sql`FROM aonida_content.content_trash WHERE ${where}`,
+          from: sql`FROM public.content_trash WHERE ${where}`,
           order: [{ expression: sql`trashed_at`, direction: 'desc' }, { expression: sql`model`, direction: 'asc' }, { expression: sql`document_id`, direction: 'asc' }],
         })
         const entries: StoredTrashEntry[] = rows.map(row => ({
@@ -236,15 +236,15 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         return { entries, pagination, total: pagination && pagination.total ? pagination.total.items : entries.length }
       },
       async markTrash(input) {
-        await executor.execute(sql`INSERT INTO aonida_content.content_trash (model, document_id, trashed_at, actor_id)
+        await executor.execute(sql`INSERT INTO public.content_trash (model, document_id, trashed_at, actor_id)
           VALUES (${input.model}, ${input.id}, ${input.trashedAt}, ${input.actorId ?? null})`)
       },
       async clearTrash(input) {
-        await executor.execute(sql`DELETE FROM aonida_content.content_trash WHERE model = ${input.model} AND document_id = ${input.id}`)
+        await executor.execute(sql`DELETE FROM public.content_trash WHERE model = ${input.model} AND document_id = ${input.id}`)
       },
       permanentDeletion: {
         async wasDeleted(input) {
-          return !!firstRow(await executor.execute(sql`SELECT 1 FROM aonida_content.operation_logs
+          return !!firstRow(await executor.execute(sql`SELECT 1 FROM public.operation_logs
             WHERE resource_type = 'document' AND resource_model = ${input.model} AND resource_id = ${input.id}
               AND action = 'content.purge' LIMIT 1`))
         },
@@ -253,7 +253,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
           const revisions = model.revisionTable ? sql`SELECT count(*)::int FROM ${sql.identifier(model.revisionTable)}
             WHERE document_id = ${input.id}` : sql`SELECT 0`
           const checkpoints = model.revisionTable ? sql`SELECT count(*)::int FROM (
-            SELECT DISTINCT ON (log.resource_id) log.changes FROM aonida_content.operation_logs log
+            SELECT DISTINCT ON (log.resource_id) log.changes FROM public.operation_logs log
             JOIN ${sql.identifier(model.revisionTable)} revision ON revision.id = log.resource_id
             WHERE revision.document_id = ${input.id} AND log.resource_type = 'revision-checkpoint'
               AND log.resource_model = ${input.model} AND log.action = 'revision.checkpoint'
@@ -276,15 +276,15 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         async removeEditorialData(input) {
           const table = getModel(models, input.model).revisionTable
           // Keep operation evidence. Redact the deleted document's editorial payloads and revision pointers.
-          await executor.execute(sql`UPDATE aonida_content.operation_logs SET changes = '[]'::jsonb, revision_references = ARRAY[]::text[]
+          await executor.execute(sql`UPDATE public.operation_logs SET changes = '[]'::jsonb, revision_references = ARRAY[]::text[]
             WHERE resource_model = ${input.model} AND resource_id = ${input.id}
               AND resource_type IN ('document', 'translation-review')`)
           if (table) {
             const revisionIds = sql`SELECT id FROM ${sql.identifier(table)} WHERE document_id = ${input.id}`
-            await executor.execute(sql`UPDATE aonida_content.operation_logs SET changes = '[]'::jsonb, revision_references = ARRAY[]::text[]
+            await executor.execute(sql`UPDATE public.operation_logs SET changes = '[]'::jsonb, revision_references = ARRAY[]::text[]
               WHERE resource_model = ${input.model} AND resource_type = 'revision-checkpoint' AND resource_id IN (${revisionIds})`)
             // Other activity rows can retain their own payloads, with deleted revision IDs removed.
-            await executor.execute(sql`UPDATE aonida_content.operation_logs log SET revision_references = ARRAY(
+            await executor.execute(sql`UPDATE public.operation_logs log SET revision_references = ARRAY(
               SELECT item.id FROM unnest(log.revision_references) WITH ORDINALITY AS item(id, position)
               WHERE item.id NOT IN (${revisionIds}) ORDER BY item.position)
               WHERE log.revision_references && ARRAY(${revisionIds})`)
@@ -468,13 +468,13 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         assertTypeId(input.id, 'doc')
         const model = getModel(models, input.model)
         const result = await transaction.execute(sql`WITH released AS (
-          DELETE FROM aonida_content.field_leases WHERE model = ${input.model} AND document_id = ${input.id}
+          DELETE FROM public.field_leases WHERE model = ${input.model} AND document_id = ${input.id}
         ), removed AS (
-          DELETE FROM aonida_content.edit_evidence WHERE model = ${input.model} AND document_id = ${input.id}
+          DELETE FROM public.edit_evidence WHERE model = ${input.model} AND document_id = ${input.id}
         ) DELETE FROM ${sql.identifier(model.document.name)} WHERE ${sql.identifier('id')} = ${input.id} RETURNING ${sql.identifier('id')}`)
         const deleted = rowsOf(result).length > 0
         // A separate statement sees assignments committed while DELETE waited on the parent row.
-        if (deleted) await transaction.execute(sql`DELETE FROM aonida_content.tag_assignments WHERE model=${input.model} AND document_id=${input.id}`)
+        if (deleted) await transaction.execute(sql`DELETE FROM public.aonida_tag_assignments WHERE model=${input.model} AND document_id=${input.id}`)
         if (deleted) await domains.removeRankings(transaction, input, !!model.model.orderable, [...models.values()].some(entry => entry.model.orderable))
         return deleted
       }))
@@ -502,7 +502,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       })
     },
     async canMergeEdit(input) {
-      const row = firstRow(await executor.execute(sql`SELECT 1 FROM aonida_content.edit_evidence e
+      const row = firstRow(await executor.execute(sql`SELECT 1 FROM public.edit_evidence e
         WHERE model = ${input.model} AND document_id = ${input.id}
           AND base_version <= ${input.base} AND version = ${input.version}
           AND NOT EXISTS (SELECT FROM unnest(${textArray(input.paths)}) AS touched(path)
@@ -515,7 +515,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const advance = sql`UPDATE ${sql.identifier(model.document.name)} SET updated_at = clock_timestamp(), ${sql.identifier('version')} = ${sql.identifier('version')} + 1 WHERE ${sql.identifier('id')} = ${input.id} AND ${sql.identifier('version')} = ${input.expectedVersion} AND ${activeContent(input.model, sql`id`)} RETURNING ${sql.identifier('version')}`
         // The parent lock serializes updates. A gap resets the oldest provable base.
         const row = firstRow(await executor.execute(input.paths?.length ? sql`WITH advanced AS (${advance})
-          INSERT INTO aonida_content.edit_evidence AS e (model, document_id, base_version, version, paths)
+          INSERT INTO public.edit_evidence AS e (model, document_id, base_version, version, paths)
           SELECT ${input.model}, ${input.id}, ${input.expectedVersion}, version,
             (SELECT jsonb_object_agg(path, advanced.version) FROM unnest(${textArray(input.paths)}) AS p(path))
           FROM advanced
@@ -669,7 +669,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
               SELECT max(version) FROM ${table} WHERE ${identity} AND operation = 'publish'
             ) OR EXISTS (SELECT 1 FROM ${table} WHERE ${identity} AND status = 'draft' AND base_version = old.version)))
             AND NOT ${domains.releaseUsesRevision(sql`old.id`)}
-            AND (SELECT changes -> 0 ->> 'name' FROM aonida_content.operation_logs
+            AND (SELECT changes -> 0 ->> 'name' FROM public.operation_logs
               WHERE resource_type = 'revision-checkpoint' AND resource_model = ${input.model}
                 AND resource_id = old.id AND action = 'revision.checkpoint'
               ORDER BY created_at DESC, id DESC LIMIT 1) IS NULL
@@ -718,7 +718,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
     },
     async insertOperationRecord(record: StoredOperationRecord) {
       return safeOperation('write operation history', async () => {
-        await executor.execute(sql`INSERT INTO ${sql.identifier('aonida_content', 'operation_logs')} (
+        await executor.execute(sql`INSERT INTO ${sql.identifier('public', 'operation_logs')} (
           ${sql.identifier('id')}, ${sql.identifier('operation_id')}, ${sql.identifier('correlation_id')},
           ${sql.identifier('action')}, ${sql.identifier('actor_type')}, ${sql.identifier('actor_id')},
           ${sql.identifier('source')}, ${sql.identifier('resource_type')}, ${sql.identifier('resource_model')},
@@ -761,14 +761,14 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const where = sql.join(predicates, sql` AND `)
         if (input.latestForResourceIds?.length) {
           const latest = rowsOf(await executor.execute(sql`
-            SELECT DISTINCT ON (resource_id) * FROM ${sql.identifier('aonida_content', 'operation_logs')} WHERE ${where}
+            SELECT DISTINCT ON (resource_id) * FROM ${sql.identifier('public', 'operation_logs')} WHERE ${where}
             ORDER BY resource_id, created_at DESC, id DESC
           `))
           return { docs: latest.map(operationRow), totalDocs: latest.length }
         }
         const { rows, pagination } = await databaseWindow(executor, {
           ...historyWindow(input), order: historyOrder, select: sql`*`,
-          from: sql`FROM ${sql.identifier('aonida_content', 'operation_logs')} WHERE ${where}`,
+          from: sql`FROM ${sql.identifier('public', 'operation_logs')} WHERE ${where}`,
         })
         return { docs: rows.map(operationRow), pagination, totalDocs: pagination && pagination.total ? pagination.total.items : rows.length }
       })
@@ -777,7 +777,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       return safeOperation('read operation history', async () => {
         const predicates: SQL[] = [sql`${sql.identifier('id')} = ${input.id}`, sql`${sql.identifier('resource_type')} = ${input.resourceType}`, sql`${sql.identifier('resource_id')} = ${input.resourceId}`]
         if (input.resourceModel) predicates.push(sql`${sql.identifier('resource_model')} = ${input.resourceModel}`)
-        const row = firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier('aonida_content', 'operation_logs')} WHERE ${sql.join(predicates, sql` AND `)} LIMIT 1`))
+        const row = firstRow(await executor.execute(sql`SELECT * FROM ${sql.identifier('public', 'operation_logs')} WHERE ${sql.join(predicates, sql` AND `)} LIMIT 1`))
         return row ? operationRow(row) : null
       })
     },
@@ -887,7 +887,7 @@ async function writeRelations(domains: DocumentDomains, executor: Executor, mode
 }
 
 function activeContent(model: string, id: SQL): SQL {
-  return sql`NOT EXISTS (SELECT 1 FROM aonida_content.content_trash AS trashed WHERE trashed.model = ${model} AND trashed.document_id = ${id})`
+  return sql`NOT EXISTS (SELECT 1 FROM public.content_trash AS trashed WHERE trashed.model = ${model} AND trashed.document_id = ${id})`
 }
 
 export async function readEditorialFeed(executor: Executor, models: readonly PostgresModelSchema[], locales: readonly string[], defaultLocale: string | undefined, input: EditorialFeedQuery): Promise<readonly EditorialFeedEntry[]> {
@@ -966,7 +966,7 @@ export async function readEditorialFeed(executor: Executor, models: readonly Pos
           SELECT log.id, log.locale, log.created_at,
             EXISTS (SELECT 1 FROM jsonb_array_elements(log.changes) AS change(value)
               WHERE change.value -> 'scope' ->> 'shared' = 'false') AS has_localized_change
-          FROM aonida_content.operation_logs AS log
+          FROM public.operation_logs AS log
           WHERE log.resource_type = 'document' AND log.resource_model = ${model.model.id} AND log.resource_id = p.id
             AND cardinality(log.changed_fields) > 0
             AND log.action NOT IN ('content.publish', 'content.unpublish', 'content.delete', 'content.deleteLocale', 'content.trash', 'content.restoreTrash')

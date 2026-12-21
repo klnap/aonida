@@ -62,7 +62,8 @@ export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' 
 
 type Adapter = import('../providers/storage/types.js').StorageAdapter
 type Providers = NonNullable<AppConfig['providers']>
-type ConfigInput = Omit<AppConfig, 'models' | 'providers'> & {
+type ConfigInput = Omit<AppConfig, 'models' | 'providers' | 'database'> & {
+  readonly database?: AppConfig['database']
   readonly models?: AppConfig['models']
   readonly providers?: Omit<Providers, 'storage'> & { readonly storage?: Adapter | Providers['storage'] }
 }
@@ -72,7 +73,7 @@ type Normalized<C> = C extends { providers: infer P extends { storage: infer S e
   ? Omit<C, 'providers'> & { providers: Omit<P, 'storage'> & { storage: { default: S } } } : C
 export function Config<const Config extends ConfigInput>(
   input: Config & Record<Exclude<keyof Config, keyof ConfigInput>, never>,
-): Normalized<ConfiguredModules<Config>> & { readonly models: Config extends { readonly models: infer Models } ? Models : readonly [] }
+): Normalized<ConfiguredModules<Config>> & { readonly database: AppConfig['database']; readonly models: Config extends { readonly models: infer Models } ? Models : readonly [] }
 export function Config(input: ConfigInput): AppConfig {
   if (!input || typeof input !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
   checkKeys(input, 'config', {
@@ -131,7 +132,7 @@ export function Config(input: ConfigInput): AppConfig {
   const normalized = stores && 'put' in stores && typeof stores.put === 'function'
     ? { default: stores as Adapter } : stores as Providers['storage']
   if (input.modules !== undefined && !Array.isArray(input.modules)) throw new ConfigurationError('AppConfig.modules must be an array.')
-  const config: AppConfig = { ...rest, ...(input.modules && { modules: input.modules.map(normalizeModule) }), models: input.models === undefined ? [] : input.models,
+  const config: AppConfig = { ...rest, database: input.database === undefined ? { url: process.env.DATABASE_URL ?? '' } : input.database, ...(input.modules && { modules: input.modules.map(normalizeModule) }), models: input.models === undefined ? [] : input.models,
     ...(providers && { providers: { ...providers, storage: normalized } as Providers }) }
   if (!config || typeof config !== 'object' || !Array.isArray(config.models)) throw new ConfigurationError('app.config.ts must define a models array.')
   for (const adapter of Object.values(config.providers?.storage ?? {})) {

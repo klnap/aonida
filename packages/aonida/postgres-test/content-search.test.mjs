@@ -122,7 +122,7 @@ test(
       await api.publish({ ...key, expectedVersion: changed.version })
       expect((await query('Alpine')).results).toEqual([{ id: first.id }])
       expect((await query('cafe')).results).toEqual([])
-      await sql`UPDATE tbd_search.state SET fingerprint='outdated'`
+      await sql`UPDATE public.aonida_search_state SET fingerprint='outdated'`
       await expect(query('Alpine')).rejects.toMatchObject({ code: 'SEARCH_UNAVAILABLE' })
     }),
   60000,
@@ -283,7 +283,7 @@ test('rich text, typed matches and visibility survive direct writes, rollback an
         block('orderedList', block('listItem', block('paragraph', leaf('ideas')))))),
       block('table', block('tableRow', block('tableCell', block('paragraph', leaf('price'))))),
       block('figure', block('caption', leaf('photo'))), block('unknown', leaf('hidden')))
-    expect((await sql`SELECT tbd_search.prose(${JSON.stringify(doc)}::jsonb) AS body`)[0].body).toBe('Christmas guide gift ideas price photo')
+    expect((await sql`SELECT public.aonida_search_prose(${JSON.stringify(doc)}::jsonb) AS body`)[0].body).toBe('Christmas guide gift ideas price photo')
     const model = 'manual'
     const body = {
       type: 'doc',
@@ -301,14 +301,14 @@ test('rich text, typed matches and visibility survive direct writes, rollback an
       expect((await find(term)).pagination.total.items, term).toBe(1)
     for (const term of ['1234', 'paragraph', 'secretvalue'])
       expect((await find(term)).pagination.total.items, term).toBe(0)
-    expect(await sql`SELECT field FROM tbd_search.entries WHERE field='apiToken'`).toEqual([])
+    expect(await sql`SELECT field FROM public.aonida_search_entries WHERE field='apiToken'`).toEqual([])
     await expect(
       sql.begin(async (tx) => {
         await tx`UPDATE manual SET title='Pending' WHERE id=${id}`
         await tx`SAVEPOINT edit`
         await tx`UPDATE manual SET title='Temporary' WHERE id=${id}`
         await tx`ROLLBACK TO SAVEPOINT edit`
-        expect(await tx`SELECT normalized FROM tbd_search.entries WHERE field='title'`).toEqual([
+        expect(await tx`SELECT normalized FROM public.aonida_search_entries WHERE field='title'`).toEqual([
           { normalized: 'pending' },
         ])
         expect((await find('Pending')).pagination.total.items).toBe(0)
@@ -317,7 +317,7 @@ test('rich text, typed matches and visibility survive direct writes, rollback an
     ).rejects.toThrow('rollback edit')
     expect((await find('Starter')).pagination.total.items).toBe(1)
     await index([define(['notes'])])
-    expect(await sql`SELECT field FROM tbd_search.entries WHERE field='notes'`).toEqual([])
+    expect(await sql`SELECT field FROM public.aonida_search_entries WHERE field='notes'`).toEqual([])
     await expect(find('restricted')).rejects.toMatchObject({ code: 'SEARCH_UNAVAILABLE' })
     await index(models)
     expect((await find('restricted')).pagination.total.items).toBe(1)
@@ -327,7 +327,7 @@ test('rich text, typed matches and visibility survive direct writes, rollback an
     expect((await find('Christmas')).results.map(row => row.id)).toEqual([exact.id, incidental.id])
     for (const term of ['!', ' ', 'zz']) expect((await find(term)).results).toEqual([])
     await sql`DELETE FROM manual WHERE id=${id}`
-    expect(await sql`SELECT field FROM tbd_search.entries WHERE document_id=${id}`).toEqual([])
+    expect(await sql`SELECT field FROM public.aonida_search_entries WHERE document_id=${id}`).toEqual([])
   })
 }, 30000)
 

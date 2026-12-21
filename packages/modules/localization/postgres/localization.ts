@@ -49,11 +49,11 @@ export function postgresLocalization(executor: Executor, models: ReadonlyMap<str
         const row = firstRow(await executor.execute(sql`
           SELECT settings.project_name, settings.default_locale, settings.initialized_at, settings.default_scheduling_time_zone,
             COALESCE((SELECT jsonb_agg(jsonb_build_object('code', code, 'label', label, 'direction', direction, 'flag', flag) ORDER BY code)
-              FROM aonida_localization.cms_content_locales), '[]'::jsonb) AS locales,
+              FROM public.cms_content_locales), '[]'::jsonb) AS locales,
             COALESCE((SELECT jsonb_agg(jsonb_build_object('model', selected.model, 'locales', selected.locales) ORDER BY selected.model)
-              FROM (SELECT model, jsonb_agg(locale ORDER BY locale) AS locales FROM aonida_localization.cms_model_locale_policies GROUP BY model) selected), '[]'::jsonb) AS model_locale_selections
+              FROM (SELECT model, jsonb_agg(locale ORDER BY locale) AS locales FROM public.cms_model_locale_policies GROUP BY model) selected), '[]'::jsonb) AS model_locale_selections
           FROM (VALUES (1::smallint)) singleton(id)
-          LEFT JOIN aonida_localization.cms_project_settings settings ON settings.id = singleton.id
+          LEFT JOIN public.cms_project_settings settings ON settings.id = singleton.id
         `))
         if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', 'Project localization state could not be read.')
         const locales = parseLocaleRows(row.locales)
@@ -95,7 +95,7 @@ export function postgresLocalization(executor: Executor, models: ReadonlyMap<str
     },
     async setDefaultSchedulingTimeZone(timeZone) {
       await localizationOperation('update project scheduling time zone', async () => {
-        await executor.execute(sql`UPDATE aonida_localization.cms_project_settings SET default_scheduling_time_zone = ${timeZone} WHERE id = 1`)
+        await executor.execute(sql`UPDATE public.cms_project_settings SET default_scheduling_time_zone = ${timeZone} WHERE id = 1`)
       })
       const state = await this.read()
       return state
@@ -142,7 +142,7 @@ export function postgresLocalization(executor: Executor, models: ReadonlyMap<str
     async findModelLocalePolicyUsing(code) {
       assertCanonicalLocaleIdentity(code)
       return localizationOperation('check model locale policy dependencies', async () => {
-        const row = firstRow(await executor.execute(sql`SELECT model FROM aonida_localization.cms_model_locale_policies WHERE locale = ${code} ORDER BY model LIMIT 1`))
+        const row = firstRow(await executor.execute(sql`SELECT model FROM public.cms_model_locale_policies WHERE locale = ${code} ORDER BY model LIMIT 1`))
         return typeof row?.model === 'string' ? row.model : undefined
       })
     },
@@ -162,12 +162,12 @@ export function postgresLocalization(executor: Executor, models: ReadonlyMap<str
         const unique = new Set(locales)
         if (unique.size !== locales.length) throw new OperationError('INVALID_LOCALIZATION', 'Selected model locale policies cannot contain duplicate locales.')
         for (const locale of locales) assertCanonicalLocaleIdentity(locale)
-        await executor.execute(sql`DELETE FROM aonida_localization.cms_model_locale_policies WHERE model = ${model}`)
-        for (const locale of locales) await executor.execute(sql`INSERT INTO aonida_localization.cms_model_locale_policies (model, locale) VALUES (${model}, ${locale})`)
+        await executor.execute(sql`DELETE FROM public.cms_model_locale_policies WHERE model = ${model}`)
+        for (const locale of locales) await executor.execute(sql`INSERT INTO public.cms_model_locale_policies (model, locale) VALUES (${model}, ${locale})`)
       })
     },
     async resetModelLocaleSelection(model) {
-      await localizationOperation('reset model locale policy', () => executor.execute(sql`DELETE FROM aonida_localization.cms_model_locale_policies WHERE model = ${model}`))
+      await localizationOperation('reset model locale policy', () => executor.execute(sql`DELETE FROM public.cms_model_locale_policies WHERE model = ${model}`))
     },
     async initialize(input) {
       await localizationOperation('initialize project localization', async () => {
@@ -178,29 +178,29 @@ export function postgresLocalization(executor: Executor, models: ReadonlyMap<str
           throw new OperationError('INVALID_LOCALIZATION', 'Project initialization requires unique canonical locales and a registered default locale.')
         }
         for (const locale of locales) {
-          await executor.execute(sql`INSERT INTO aonida_localization.cms_content_locales (code, label, direction, flag) VALUES (${locale.code}, ${locale.label}, ${locale.direction}, ${locale.flag ?? null})`)
+          await executor.execute(sql`INSERT INTO public.cms_content_locales (code, label, direction, flag) VALUES (${locale.code}, ${locale.label}, ${locale.direction}, ${locale.flag ?? null})`)
         }
-        await executor.execute(sql`INSERT INTO aonida_localization.cms_project_settings (id, project_name, default_locale, initialized_at)
+        await executor.execute(sql`INSERT INTO public.cms_project_settings (id, project_name, default_locale, initialized_at)
           VALUES (1, ${input.projectName}, ${input.defaultLocale}, clock_timestamp())`)
       })
     },
     async register(locale) {
       locale = validatePersistedContentLocale(locale)
-      await localizationOperation('register locale', () => executor.execute(sql`INSERT INTO aonida_localization.cms_content_locales (code, label, direction, flag)
+      await localizationOperation('register locale', () => executor.execute(sql`INSERT INTO public.cms_content_locales (code, label, direction, flag)
         VALUES (${locale.code}, ${locale.label}, ${locale.direction}, ${locale.flag ?? null})`))
     },
     async update(locale) {
       locale = validatePersistedContentLocale(locale)
-      await localizationOperation('update locale metadata', () => executor.execute(sql`UPDATE aonida_localization.cms_content_locales SET label = ${locale.label}, direction = ${locale.direction}, flag = ${locale.flag ?? null}
+      await localizationOperation('update locale metadata', () => executor.execute(sql`UPDATE public.cms_content_locales SET label = ${locale.label}, direction = ${locale.direction}, flag = ${locale.flag ?? null}
         WHERE code = ${locale.code}`))
     },
     async setDefault(code) {
       assertCanonicalLocaleIdentity(code)
-      await localizationOperation('change default locale', () => executor.execute(sql`UPDATE aonida_localization.cms_project_settings SET default_locale = ${code} WHERE id = 1`))
+      await localizationOperation('change default locale', () => executor.execute(sql`UPDATE public.cms_project_settings SET default_locale = ${code} WHERE id = 1`))
     },
     async delete(code) {
       assertCanonicalLocaleIdentity(code)
-      await localizationOperation('delete locale', () => executor.execute(sql`DELETE FROM aonida_localization.cms_content_locales WHERE code = ${code}`))
+      await localizationOperation('delete locale', () => executor.execute(sql`DELETE FROM public.cms_content_locales WHERE code = ${code}`))
     },
   }
 }

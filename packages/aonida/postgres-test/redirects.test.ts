@@ -76,9 +76,10 @@ describe('PostgreSQL Redirects persistence', () => {
         await api.create({ scopeKey: 'guide', sourcePath: '/race-a', destinationPath: '/guide-start', statusCode: 302, enabled: true })
         expect(await api.resolve({ scope: 'guide', path: '/race-a' })).toEqual({ destinationPath: '/guide-start', statusCode: 302 })
         expect(guide.key).toBe('guide')
-        const rows = await api.list({ page: 1, limit: 10 })
-        expect(rows.total).toBe(5)
-        const duplicate = rows.items.find(row => row.scopeKey === 'default')!
+        const rows = await api.list({ pagination: { mode: 'page', page: 1, limit: 10, total: true } })
+        expect(rows.pagination).toMatchObject({ total: { items: 5 } })
+        expect(rows.results).toHaveLength(5)
+        const duplicate = rows.results.find(row => row.scopeKey === 'default')!
         await raw.unsafe('UPDATE public.cms_redirect_rule SET enabled = false WHERE id = $1', [duplicate.id])
         await expect(api.create({ sourcePath: duplicate.sourcePath, destinationPath: '/other', statusCode: 302, enabled: true })).rejects.toThrow()
         expect(await api.resolve(duplicate.sourcePath)).toBeNull()

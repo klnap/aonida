@@ -1,5 +1,6 @@
+import { claimsTable, declaredStorage, recordModelIdentities, inventorySql, ownerBoundarySql } from './owner-migrations.js'
 import { physicalIdentifier } from './schema.js'
-import { migrateNative, nativeBaseline, nativeMigrations } from './native-owners.js'
+import { consolidate, sharedStorage, nativeStatuses, migrateNative, nativeBaseline, nativeMigrations } from './native-owners.js'
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -102,6 +103,7 @@ async function inspectHistory(db: Database, manifest: Manifest): Promise<History
   const known = new Set([...manifest.legacy.map(entry => entry.name), ...manifest.future.map(entry => entry.name)])
   const tables = (await db.execute(sql`SELECT to_regclass(${historyTable}) AS history, to_regclass(${legacyLedger}) AS ledger`))[0]
   const recorded: string[] = tables.history ? (await db.execute(sql`SELECT name FROM ${sql.identifier(historyTable)} ORDER BY id`)).map(row => String(row.name)) : []
+  if (new Set(recorded).size !== recorded.length) throw new MigrationHistoryError('Duplicate application migration history.')
   const unknown = recorded.find(name => !known.has(name))
   if (unknown) throw new MigrationHistoryError(`The database records migration "${unknown}", which is not in the application manifest.`)
   const legacyRecorded = recorded.filter(name => manifest.legacy.some(entry => entry.name === name))
@@ -198,6 +200,7 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
     orm = await MikroORM.init({
       contextName: ormContextName(),
       clientUrl: options.url,
+      driverOptions: { options: '-c search_path=public,pg_temp' },
       entities: [],
       discovery: { warnWhenNoEntities: false },
       pool: { min: 0, max: 2 },
@@ -238,6 +241,7 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
     // been reviewed against an isolated copy. Apply only those named entries; do not also
     // advance newer schema changes in the same recovery command.
     const { applied, native } = await orm.em.fork().transactional(async em => {
+      await databaseOf(em).execute(sql`SET LOCAL search_path TO public, pg_temp`)
       const transaction = em.getTransactionContext()
       const run = async (migrations: string[]) => migrations.length
         ? (await migrator!.up({ migrations, transaction })).map(migration => migration.name) : []
@@ -245,8 +249,53 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
       const baseline = names.indexOf(nativeBaseline)
       if (baseline < 0) return { applied: await run(pending), native: [] }
       const applied = await run(pending.filter(name => names.indexOf(name) <= baseline))
+      const db = databaseOf(em)
+      const shared = await sharedStorage(db)
       const native = await migrateNative(em, migrator!, options.hierarchy === true)
-      applied.push(...await run(pending.filter(name => names.indexOf(name) > baseline)))
+      const rest = pending.filter(name => names.indexOf(name) > baseline)
+      if (!shared) {
+        // Replay the immutable Playground projections while their native dependencies exist.
+        const projections = ['Migration20261218170338_reference_storage', 'Migration20261218192719_page_order', 'Migration20261220130000_parent_versions']
+        const historical = rest.filter(name => projections.includes(name))
+        applied.push(...await run(historical))
+        // The last repair verifies exact historical function bodies before rebinding.
+        if (names.includes(projections[0]!) && !names.includes(projections[2]!)) return { applied, native }
+        const installed = await nativeStatuses(db, options.hierarchy === true, true)
+        // Inventory application objects before native tables return to public.
+        // Match only the immutable, already executed part of the application ledger.
+        const sources = [...manifest.legacy.flatMap(entry => entry.statements),
+          ...manifest.future.filter(entry => done.has(entry.name) || applied.includes(entry.name))
+            .map(entry => entry.class.prototype.up.toString())]
+        const declared = declaredStorage(sources, 'public')
+        const previous = await db.execute(sql.raw(inventorySql))
+        await db.execute(sql.raw(claimsTable))
+        for (const item of previous) {
+          const key = item.kind + ':' + (item.kind === 'routine' ? item.identity.split('(')[0] : item.identity)
+          if (declared.has(key)) await db.execute(sql`INSERT INTO public.aonida_storage_owners VALUES
+            (${item.kind}, ${item.identity}, 'application') ON CONFLICT DO NOTHING`)
+        }
+        await consolidate(db, installed.map(item => item.owner.slice(7)), true)
+      }
+      const changes = rest.filter(name => !applied.includes(name))
+      if (changes.length) {
+        // A public object without a verified claim is outside the application
+        // boundary too. Add only the new objects before comparing snapshots.
+        const snapshot = async () => (await db.execute(sql.raw(ownerBoundarySql('application'))))[0].snapshot
+        const claims = async () => JSON.stringify(await db.execute(sql`SELECT * FROM public.aonida_storage_owners ORDER BY kind, identity`))
+        const ledger = await claims()
+        const before = await snapshot()
+        const inventory = await db.execute(sql.raw(inventorySql))
+        applied.push(...await run(changes))
+        if (ledger !== await claims()) throw new MigrationHistoryError('Application migration changed ownership records.')
+        const objects = await db.execute(sql.raw(inventorySql))
+        for (const item of objects) if (!inventory.some(row => row.kind === item.kind && row.identity === item.identity))
+          await db.execute(sql`INSERT INTO public.aonida_storage_owners VALUES (${item.kind}, ${item.identity}, 'application')`)
+        if (before !== await snapshot()) throw new MigrationHistoryError('Application migration changed structure outside its ownership.')
+        for (const entry of manifest.future) if (changes.includes(entry.name))
+          await recordModelIdentities(db, entry.class, 'application')
+      }
+      const invalid = (await nativeStatuses(db, options.hierarchy === true)).find(item => item.state !== 'up-to-date')
+      if (invalid) throw new MigrationHistoryError('Invalid shared storage for ' + invalid.owner)
       return { applied, native }
     })
     if (lost) throw new MigrationHistoryError(`The migration lock connection failed during the run: ${lost.message}`)
@@ -344,8 +393,18 @@ async function crossOwnerReferenceDrops(db: Database, schema: PostgresSchema): P
  * Statements that would bring the model-owned tables in line with the compiled schema. The database is only read
  * (introspected). Automatic drops are disabled. The reference cutover explicitly replaces verified legacy storage.
  */
-export function diffSchema(options: SchemaDiffOptions): Promise<readonly string[]> {
-  return planSchema(options)
+export async function diffSchema(options: SchemaDiffOptions): Promise<readonly string[]> {
+  const plan = await planSchema(options)
+  // Direct DDL consumers bypass the migrator's inventory delta. Record only
+  // relations explicitly created by this plan, never pre-existing tables.
+  const created = [...declaredStorage([...plan], 'public')].filter(item => item.startsWith('relation:'))
+  if (!created.length) return plan
+  const values = created.map(key => "('relation','" + key.slice(9) + "','application')")
+  return [...plan, `DO $$ BEGIN
+    IF to_regclass('public.aonida_storage_owners') IS NOT NULL THEN
+      INSERT INTO public.aonida_storage_owners VALUES ${values.join(',')};
+    END IF;
+  END $$`]
 }
 
 export function lifecycleMismatch(entry: PostgresSchema['models'][number], has: (table: string, field: string) => boolean) {
@@ -357,7 +416,7 @@ export function lifecycleMismatch(entry: PostgresSchema['models'][number], has: 
 }
 
 export async function planSchema(options: SchemaDiffOptions, namespace = 'public', targets?: PostgresSchema,
-  namespaces?: ReadonlyMap<string, string>): Promise<readonly string[]> {
+  namespaces?: ReadonlyMap<string, string>, independent = false): Promise<readonly string[]> {
   const client = new Client({ connectionString: options.url })
   await client.connect()
   const catalog = new Map<string, string | null>()
@@ -388,13 +447,13 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
       if (conflict.rows.length) throw new MigrationHistoryError('Reconcile conflicting owner storage before planning migrations: ' + conflict.rows[0].relname)
     }
   } finally { await client.end() }
-  const pairs = planReferencePairs(options.schema, catalog, namespace, targets, namespaces)
+  const pairs = planReferencePairs(options.schema, catalog, namespace, targets, namespaces, independent)
   const native: string[] = []
-  if (namespace !== 'public' && options.schema.redirects) {
+  if ((independent || namespace !== 'public') && options.schema.redirects) {
     if (catalog.has('cms_redirect_scope') !== catalog.has('cms_redirect_rule')) throw new MigrationHistoryError('Incomplete Redirects owner tables.')
     if (!catalog.has('cms_redirect_rule')) native.push(...redirectsSchemaStatements.map(statement => statement.replaceAll('public.', '')))
   }
-  if (namespace !== 'public' && !options.schema.models.length) return native
+  if ((independent || namespace !== 'public') && !options.schema.models.length) return native
   const orm = await MikroORM.init({
     contextName: ormContextName(),
     clientUrl: options.url, schema: namespace, discovery: { warnWhenNoEntities: false },
@@ -417,11 +476,11 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
       return [...native, ...modelDdl, ...pairs.statements]
     }
     // The application seeds model registrations after the native installations.
-    const allModels = (targets ?? options.schema).models
+    const allModels = options.schema.models
     const hierarchical = allModels.filter(entry => entry.model.hierarchy)
     const orderable = allModels.filter(entry => entry.model.orderable)
     let redirectStatements: readonly string[] = []
-    if (options.schema.redirects) {
+    if (!independent && options.schema.redirects) {
       const [redirectTables] = await databaseOf(orm.em).execute(sql`SELECT
         to_regclass('public.cms_redirect_rule') IS NOT NULL AS rules,
         to_regclass('public.cms_redirect_scope') IS NOT NULL AS scopes`)
@@ -460,16 +519,16 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
     const statements = automatic.filter(statement => !legacy.has(statement.replace('"public".', '').toLowerCase()))
     guard(statements)
     const configured = hierarchical.length
-      ? new Set((await db.execute(sql`SELECT model FROM aonida_hierarchy.cms_hierarchy_settings`)).map(row => String(row.model)))
+      ? new Set((await db.execute(sql`SELECT model FROM public.cms_hierarchy_settings`)).map(row => String(row.model)))
       : new Set<string>()
     const orderingConfigured = orderable.length
-      ? new Set((await db.execute(sql`SELECT model FROM aonida_ordering.cms_ordering_rankings WHERE source = 'global' AND context_id = ''`)).map(row => String(row.model)))
+      ? new Set((await db.execute(sql`SELECT model FROM public.cms_ordering_rankings WHERE source = 'global' AND context_id = ''`)).map(row => String(row.model)))
       : new Set<string>()
     const roots = [
       ...hierarchical.filter(entry => !configured.has(entry.model.id)).flatMap(entry => hierarchyRootStatements(entry, namespaces?.get(entry.document.name))),
       ...orderable.filter(entry => !orderingConfigured.has(entry.model.id)).flatMap(entry => orderableRootStatements(entry, namespaces?.get(entry.document.name))),
     ]
-    return [...referenceDrops, ...statements, ...roots, ...redirectStatements, ...pairs.statements]
+    return [...native, ...referenceDrops, ...statements, ...roots, ...redirectStatements, ...pairs.statements]
   } finally { await orm.close() }
 }
 
@@ -481,11 +540,14 @@ export interface CreateMigrationOptions extends SchemaDiffOptions {
 
 /** Writes the schema difference as a reviewable migration file in `<folder>/orm`. Returns undefined when there is nothing to change. */
 export async function createMigration(options: CreateMigrationOptions): Promise<string | undefined> {
-  return writeMigration(options, await diffSchema(options))
+  return writeMigration(options, await planSchema(options))
 }
 
 export async function writeMigration(options: CreateMigrationOptions, up: readonly string[]): Promise<string | undefined> {
   if (!up.length) return undefined
+  const created = declaredStorage([...up], 'public')
+  const identities = Object.fromEntries(options.schema.models.filter(entry => created.has('relation:' + entry.document.name))
+    .map(entry => [entry.document.name, entry.model.id]))
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
   const name = `Migration${stamp}${options.name ? `_${options.name.replace(/[^A-Za-z0-9]+/g, '_')}` : ''}`
   const lines = (statements: readonly string[]) => statements.map(statement => `    this.addSql(${JSON.stringify(`${statement};`)})`).join('\n')
@@ -495,6 +557,7 @@ export async function writeMigration(options: CreateMigrationOptions, up: readon
 
 /** Generated from the compiled schema. Review it before applying. Migrations are forward-only: undo a change with a new migration. */
 export class ${name} extends Migration {
+  static readonly storageIdentities = ${JSON.stringify(identities)}
   override up(): void {
 ${lines(up)}
   }

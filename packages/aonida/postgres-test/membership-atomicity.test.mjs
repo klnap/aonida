@@ -39,10 +39,10 @@ function check(name, work) {
             by = pair(b, y)
           const state = async () => ({
             members: Array.from(
-              await sql`select user_id as "userId",team_id as "teamId" from auth.cms_team_members order by user_id,team_id`,
+              await sql`select user_id as "userId",team_id as "teamId" from public.cms_team_members order by user_id,team_id`,
             ),
             versions: Object.fromEntries(
-              (await sql`select id,authorization_version from auth.cms_teams`).map((r) => [
+              (await sql`select id,authorization_version from public.cms_teams`).map((r) => [
                 r.id,
                 Number(r.authorization_version),
               ]),
@@ -114,12 +114,12 @@ check(
     await change([ax])
     const before = await state()
     await sql`create function auth.interrupt_membership() returns trigger language plpgsql as $$ begin raise exception 'interrupted membership'; end; $$`
-    await sql`create trigger interrupt_membership before insert on auth.cms_team_members for each row execute function auth.interrupt_membership()`
+    await sql`create trigger interrupt_membership before insert on public.cms_team_members for each row execute function auth.interrupt_membership()`
     try {
       await change([ay], [ax], 500)
       expect(await state()).toEqual(before)
     } finally {
-      await sql`drop trigger interrupt_membership on auth.cms_team_members`
+      await sql`drop trigger interrupt_membership on public.cms_team_members`
     }
     await change([ay], [ax])
     expect((await state()).members).toEqual([ay])
@@ -130,20 +130,21 @@ check(
   'team and member pages keep matching totals across search and page boundaries',
   async ({ ax, ay, bx, x, a, b, request, change }) => {
     await change([bx, ay, ax])
-    const members = 'access/teams/' + x + '/members?limit=1'
+    const pagination = (page = 1) => '?pagination=' + encodeURIComponent(JSON.stringify({ mode: 'page', page, limit: 1, total: true }))
+    const members = 'access/teams/' + x + '/members'
     for (const [page, userId] of [
       [1, a],
       [2, b],
       [3, undefined],
     ]) {
-      const result = await request(members + '&page=' + page)
-      expect(result.total).toBe(2)
-      expect(result.members.map((m) => m.userId)).toEqual(userId ? [userId] : [])
+      const result = await request(members + pagination(page))
+      expect(result.pagination.total.items).toBe(2)
+      expect(result.results.map((m) => m.userId)).toEqual(userId ? [userId] : [])
     }
-    expect(await request(members + '&q=BEN')).toMatchObject({ total: 1, members: [{ userId: b }] })
-    const teams = 'access/users/' + a + '/teams?limit=1'
-    expect(await request(teams + '&page=2')).toMatchObject({ total: 2, teams: [{ name: 'Beta' }] })
-    expect(await request(teams + '&q=ALP')).toMatchObject({ total: 1, teams: [{ name: 'Alpha' }] })
+    expect(await request(members + pagination() + '&q=BEN')).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ userId: b }] })
+    const teams = 'access/users/' + a + '/teams'
+    expect(await request(teams + pagination(2))).toMatchObject({ pagination: { total: { items: 2 } }, results: [{ name: 'Beta' }] })
+    expect(await request(teams + pagination() + '&q=ALP')).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ name: 'Alpha' }] })
   },
 )
 
@@ -152,14 +153,14 @@ check(
   async ({ ax, ay, sql, state, change }) => {
     await change([ax])
     const before = await state()
-    await sql`create function auth.abort_version_change() returns trigger language plpgsql as $$ begin raise exception 'concurrent update' using errcode = '40001'; end; $$`
-    await sql`create trigger abort_version_change after update of authorization_version on auth.cms_teams for each row execute function auth.abort_version_change()`
+    await sql`create function public.abort_version_change() returns trigger language plpgsql as $$ begin raise exception 'concurrent update' using errcode = '40001'; end; $$`
+    await sql`create trigger abort_version_change after update of authorization_version on public.cms_teams for each row execute function public.abort_version_change()`
     try {
       const result = await change([ay], [ax], 409)
       expect(result.error.code).toBe('CONCURRENCY_CONFLICT')
       expect(await state()).toEqual(before)
     } finally {
-      await sql`drop trigger abort_version_change on auth.cms_teams`
+      await sql`drop trigger abort_version_change on public.cms_teams`
     }
     await change([ay], [ax])
     expect((await state()).members).toEqual([ay])

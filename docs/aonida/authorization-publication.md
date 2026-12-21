@@ -247,8 +247,8 @@ and metadata and receives the deduplicated assignments.
 | Retire a model outside normal deletion | Purge its resources first or explicitly clean up its assignment rows in the maintenance migration |
 
 Apply Content migration `Native0004_content`. PostgreSQL stores the adjacency
-list in `aonida_content.tags` with a self-reference and a unique
-`(parent_id, name) NULLS NOT DISTINCT` constraint. The `tag_assignments`
+list in `public.aonida_tags` with a self-reference and a unique
+`(parent_id, name) NULLS NOT DISTINCT` constraint. The `aonida_tag_assignments`
 primary key is `(model, document_id, tag_id)`. A reverse index starts with
 `tag_id`, which references the catalog with cascading cleanup. The service
 locks and authorizes real resource rows in ID order because dynamic document

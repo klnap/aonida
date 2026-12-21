@@ -98,3 +98,19 @@ describe('model persistence ownership', () => {
     ])
   })
 })
+
+test('storage identity survives module extraction and validates normalized names', () => {
+  const product = Model.collection({ name: 'product', tableName: 'catalog_products', fields: { title: text() } })
+  const local = compileAppSchema({ models: [], modules: [Module({ name: 'catalog', models: [product] })] })
+  expect(local.owners).toBeUndefined()
+  const physical = compilePostgresSchema(local)
+  expect(physical).toEqual(compilePostgresSchema(compileAppSchema({ models: [product] })))
+  expect(physical.models[0]?.document.name).toBe('catalog_products')
+  const directory = new URL('./migrations/', import.meta.url)
+  expect(compileAppSchema({ models: [], modules: [Module({ name: 'catalog', migrations: directory, models: [product] })] }).owners)
+    .toEqual([{ owner: 'module:catalog', directory: directory.href, models: ['product'] }])
+  for (const tableName of ['catalog_products', 'aonida_users', 'mikro_orm_migrations', 'x'.repeat(64), '"quoted"']) {
+    const other = Model.collection({ name: 'other', tableName, fields: { label: text() } })
+    expect(() => compilePostgresSchema(compileAppSchema({ models: [product, other] }))).toThrow()
+  }
+})
