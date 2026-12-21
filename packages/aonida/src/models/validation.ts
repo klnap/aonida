@@ -151,6 +151,18 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
     actor: Object.freeze({ type: runtime.actor?.type ?? 'unknown', id: runtime.actor?.id ?? null }),
     document: immutableSnapshot(data), previousDocument: previousDocument && immutableSnapshot(previousDocument) }
 
+  // Predicates and option lists affect visible state even when their diagnostics are redacted.
+  let dependencySnapshot: DocumentData | undefined
+  function dependencies() {
+    if (!redact) return snapshot().document
+    if (!dependencySnapshot) {
+      const copy = { ...snapshot().document }
+      for (const field of model.fields) if (field.sensitive) delete copy[field.name]
+      dependencySnapshot = Object.freeze(copy)
+    }
+    return dependencySnapshot
+  }
+
   async function visit(plan: readonly CompiledField[], parent: DocumentData, prefix: string) {
     for (const field of plan) {
       runtime.signal?.throwIfAborted()
@@ -161,7 +173,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
         let required: boolean
         try {
           required = typeof requirement === 'function'
-            ? requirement({ document: snapshot().document, parent: immutableSnapshot(parent), path, locale })
+            ? requirement({ document: dependencies(), parent: parent === data ? dependencies() : immutableSnapshot(parent), path, locale })
             : evaluateCondition(requirement, leaf => conditionValue(leaf, parent, data))
           if (typeof required !== 'boolean') throw new TypeError()
         } catch { throw new ValidationError('The required predicate must return a boolean.') }
@@ -177,7 +189,8 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
         })
         let accepted = false
         if (ready) {
-          const { document, actor, signal } = snapshot()
+          const { actor, signal } = snapshot()
+          const document = dependencies()
           const choices = await loadFieldOptions(field.resolveOptions, { document, actor, signal, path, locale, model: model.id,
             parent: parent === data ? document : immutableSnapshot(parent), app: appFor(field.path) })
           accepted = choices.some(choice => choice.value === value)

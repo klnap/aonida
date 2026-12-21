@@ -123,7 +123,7 @@ export interface FieldBase<TType extends string = string> {
   /** Excludes values from activity diffs and revision detail responses while preserving them in working content. */
   readonly trackChanges?: boolean
   /** Redact working values from diagnostics and secondary projections. Does not encrypt storage. */
-  readonly sensitive?: TType extends 'identifier' | 'computed' | 'generated' | 'group' | 'array' | 'blocks' | 'table' | 'relationship' | 'assetUsage' ? never : boolean
+  readonly sensitive?: TType extends 'identifier' | 'computed' | 'generated' | 'group' | 'array' | 'blocks' | 'table' | 'relationship' | 'polymorphicRelationship' | 'assetUsage' | 'richText' | 'link' | 'userReference' ? never : boolean
   /** Dashboard field presentation. A model's opt-in localized publication policy also respects conditions for localized completeness. */
   readonly admin?: FieldAdminConfig
   /** Explicit Content API exposure. Missing configuration denies public access. */

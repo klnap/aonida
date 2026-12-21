@@ -529,7 +529,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   if (field.unique && ['group', 'array', 'blocks'].includes(field.type)) fail('INVALID_FIELD', `unique is not supported on structural field "${path}.${field.name}".`)
   if (field.sensitive !== undefined && typeof field.sensitive !== 'boolean') fail('INVALID_FIELD', 'sensitive must be a boolean.')
   if (field.sensitive && (field.content?.public || field.trackChanges || field.defaultValue !== undefined && typeof field.defaultValue !== 'function' ||
-    ['identifier', 'computed', 'generated', 'group', 'array', 'blocks', 'table', 'relationship', 'assetUsage'].includes(field.type))) {
+    ['identifier', 'computed', 'generated', 'group', 'array', 'blocks', 'table', 'relationship', 'polymorphicRelationship', 'assetUsage', 'richText', 'link', 'userReference'].includes(field.type))) {
     fail('INVALID_FIELD', 'Sensitive fields require private leaf storage without tracking or literal defaults.')
   }
   if (field.trackChanges !== undefined && typeof field.trackChanges !== 'boolean') fail('INVALID_FIELD', `trackChanges at "${path}.${field.name}" must be a boolean.`)

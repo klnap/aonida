@@ -55,3 +55,26 @@ test('sensitive values cannot be probed by predicates, ordering or import', asyn
   expect(JSON.stringify(result)).toContain('Sensitive fields cannot be imported')
   expect(JSON.stringify(result)).not.toContain('private-test-marker')
 })
+
+test('conditional callbacks and option providers cannot observe sensitive siblings', async () => {
+  const seen = []
+  const observe = ({ document, parent }) => seen.push([document.internalCode, parent.internalCode])
+  const model = make({}, [
+    { type: 'text', name: 'reason', required: context => { observe(context); return false } },
+    { type: 'select', name: 'city', dependsOn: ['title'], resolveOptions: context => { observe(context); return ['York'] } },
+  ])
+  const data = { internalCode: 'hidden', city: 'York', title: 'GB' }
+  await validateCandidate(model, data, 'publish')
+  expect(seen).toEqual([[undefined, undefined], [undefined, undefined]])
+  expect(data.internalCode).toBe('hidden')
+})
+
+test('reference-bearing fields and nested sensitive leaves are rejected before writes', () => {
+  for (const type of ['link', 'richText', 'polymorphicRelationship', 'userReference']) {
+    expect(() => make({ type })).toThrow(/sensitive/i)
+  }
+  for (const type of ['group', 'array']) {
+    expect(() => make({}, [{ name: 'nested', type, fields: [privateField] }])).toThrow(/root/i)
+  }
+  expect(() => make({}, [{ name: 'body', type: 'blocks', blocks: [{ id: 'item', fields: [privateField] }] }])).toThrow(/root/i)
+})
