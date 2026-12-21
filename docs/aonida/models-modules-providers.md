@@ -75,6 +75,28 @@ export const catalog = Module({ name: 'catalog', fields: [venueCode], models: [v
 
 Register `catalog` in the application's `modules` and keep `article` registered. Only declare `referenceFree: true` for values that never contain document references. Review and apply the generated migration before editing the model. For a custom Dashboard editor, register the same type in the browser extension's `fields` array with its `component`. The server still validates submitted values.
 
+## Reusable field presets
+
+### Example Usage
+
+A distributor can apply the same stock code rules to products and spare parts. A preset is a function that returns an existing field declaration.
+
+```ts
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
+
+export const sku = (options: { unique?: boolean; required?: boolean; maxLength?: number } = {}) =>
+  text({ maxLength: 64, trim: true, case: 'upper', ...options })
+
+export const part = Model.collection({
+  name: 'part',
+  localization: 'none',
+  fields: { code: sku({ unique: true, required: true }) },
+})
+```
+
+Submitting `" ab-1 "` stores `"AB-1"`. A second record with `"AB-1"` conflicts with the unique index. The preset retains the standard text editor, field permissions, revision behavior and scalar filtering. Register a module-owned field type when the application needs a separate editor or storage contract.
+
 ## Validation
 
 Replace `rules` with `validate` on fields and models. Existing Zod schemas can be reused unchanged. The old key is rejected at initialization.
