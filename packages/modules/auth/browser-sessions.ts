@@ -119,6 +119,9 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
   }
 
   async function account(email: string, client: Pool | PoolClient = pool, lock = false) {
+    // A statement can take its snapshot before waiting for a password writer.
+    // Lock the owner first so the credential read uses a fresh READ COMMITTED snapshot.
+    if (lock) await client.query('SELECT id FROM auth."user" WHERE email = $1 FOR UPDATE', [email])
     const result = await client.query<Account>(`SELECT u.id, u.email, u.name, u."emailVerified", c.status,
       (SELECT password FROM auth.account WHERE "userId" = u.id AND "providerId" = 'credential') AS password
       FROM auth."user" u JOIN auth.cms_users c ON c.user_id = u.id WHERE u.email = $1
@@ -272,7 +275,8 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     if (initial?.status !== 'active') return failure()
     return transaction(async client => {
       const user = await account(email, client, true)
-      if (user?.id !== initial.id || user.status !== 'active' || user.password !== initial.password) return failure()
+      if (user?.id !== initial.id || user.status !== 'active') return failure()
+      if (user.password !== initial.password) return otpOnly ? failure(400, 'INVALID_OTP') : failure()
       if (combined && !await consumeCode(client, user, binding!, code as string)) return failure(400, 'INVALID_OTP')
       if (otpOnly && !user.emailVerified) {
         await retire(client, user)

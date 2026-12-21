@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { createPasswordCodec } from './password.js'
 import { hashPassword } from 'better-auth/crypto'
 import { describe, expect, test } from 'vite-plus/test'
 import { createElement } from 'react'
@@ -611,6 +612,23 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
       expect((await second.sessionIdentity(request(other))).status).toBe('unauthenticated')
       expect(await (await touch(second)).json()).toBeNull()
       expect((await second.sessionIdentity(request(cookie))).status).toBe('unauthenticated')
+      // The owner lock must fence login against a concurrent password replacement.
+      // Let the verification finish, then commit a new credential while admission waits.
+      let pending!: Promise<Response>
+      const replacement = await createPasswordCodec().hash(crypto.randomUUID())
+      await sql.begin(async tx => {
+        await tx`SELECT id FROM auth."user" WHERE id = ${row!.userId} FOR UPDATE`
+        pending = signIn()
+        const deadline = AbortSignal.timeout(8000)
+        while (!(await tx`SELECT pid FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`).length) {
+          deadline.throwIfAborted()
+        }
+        await tx`UPDATE auth.account SET password = ${replacement} WHERE "userId" = ${row!.userId}`
+      })
+      const stale = await pending
+      expect(stale.status).toBe(401)
+      expect(stale.headers.has('set-cookie')).toBe(false)
+      expect(await sql`SELECT id FROM auth.session`).toHaveLength(0)
     } finally { await Promise.all([first.close(), second.close()]) }
   })
 }, 30000)
