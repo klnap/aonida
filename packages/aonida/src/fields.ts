@@ -1,5 +1,5 @@
 export {
-  identifier, primitiveList, dictionary, slug, union, computed, generated,
+  measurement, identifier, primitiveList, dictionary, slug, union, computed, generated,
   externalReference, userReference, integer, text, textarea, richText, reference, media, group, array,
   blocks, email, telephone, url, color, icon, code, markdown, number, percentage, slider, rating,
   boolean, select, radioGroup, segmentedControl, buttonGroup, cardSelect, multiSelect, checkboxGroup,

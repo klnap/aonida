@@ -24,7 +24,7 @@ import { configuredRedirectTransition, modelPathEntries, persistAutomaticRedirec
 import type { FieldRegistry } from 'aonida/models/registry'
 import type { RichTextFeatureRegistry } from './rich-text/features.js'
 import { normalizePagination, pageMetadata } from './pagination.js'
-import { compileSort, compileWhere, includesMissingLocale, validateFindInput } from './query.js'
+import { measurementOutput, compileSort, compileWhere, includesMissingLocale, validateFindInput } from './query.js'
 import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../auth/record-access.js"
 import { mergePublication } from './snapshot.js'
 import { diffContent, equalContent } from './diff.js'
@@ -1445,7 +1445,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const sort = compileSort(model, input.sort)
     const stage = resolveStage(model, input.stage)
     const search = searchOptions(model, input)
-    const binding = { operation: 'find', model: model.id, schema: model.fields, locale, stage, sort, where, search,
+    const output = measurementOutput(model, input.units)
+    const binding = { operation: 'find', ...(input.units && { units: input.units }), model: model.id, schema: model.fields, locale, stage, sort, where, search,
       tags: input.tags, allLocales: input.allLocales, translation: input.translation, publication: input.publication,
       actor: input.context?.actor, authorization: input.context?.authorization }
     const result = await connection.findDocuments({ model: model.id, ...search,
@@ -1461,7 +1462,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       docs = docs.map(document => applyLifecycleMetadata(document, byId.get(document.id)))
     }
     if (result.pagination === undefined && plan.mode === 'cursor') throw new OperationError('INVALID_CURSOR', 'This adapter does not support cursor navigation.')
-    return { results: docs, pagination: result.pagination ?? pageMetadata(plan, docs.length, {
+    return { results: output ? docs.map(output) : docs, pagination: result.pagination ?? pageMetadata(plan, docs.length, {
       total: result.totalDocs, prev: result.totalDocs > offset - limit, next: offset + docs.length < result.totalDocs,
     }) }
   }

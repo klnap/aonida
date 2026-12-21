@@ -11,6 +11,7 @@
 - Added bounded logical conditions, dependency checks, conditional requiredness and document form visibility and read-only evaluation. Framework and modules built, 65 focused tests passed. Browser verification remains open.
 - Added PostgreSQL scalar, compound, unique and null-predicate indexes. Verified additive schema convergence, concurrent inserts, localized keys, duplicate-data rollback and an indexed lookup on 10,000 rows. Destructive changes retain the reviewed migration requirement.
 - Strict international telephone normalization and restrictions use lazily loaded libphonenumber-js/max. Three focused parser/configuration tests and PostgreSQL canonical uniqueness and historical PATCH coverage passed.
+- Exact unit conversion across 19 families and measurement storage with indexed integer comparison keys. Local API find supports measurement operands and output units. Ten focused conversion, index and measurement tests passed on PostgreSQL 18 where applicable. Dashboard, custom families, aggregation and HTTP representations remain open.
 - Remaining work includes async execution outside transaction locks, scoped services, advisory issues, sensitive fields, telephone editor, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
 - Encryption and protected search remain outside this stage.
 

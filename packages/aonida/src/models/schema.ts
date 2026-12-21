@@ -1,3 +1,4 @@
+import { compileMeasurement, type MeasurementConfig } from './measurement.js'
 import { telephoneOptions } from './telephone.js'
 import { compileIndexes, type CompiledIndex } from './indexes.js'
 import { comparisons } from '../contracts/dashboard/field-condition.js'
@@ -54,6 +55,7 @@ export interface CompiledField {
   readonly step?: number
   readonly precision?: number
   readonly normalize?: (value: string) => string
+  readonly measurement?: MeasurementConfig
   readonly telephone?: import('./telephone.js').TelephoneOptions
   readonly minLength?: number
   readonly maxLength?: number
@@ -626,7 +628,8 @@ function compileField(
     ...('maxItems' in field && field.maxItems !== undefined ? { maxItems: field.maxItems } : {}),
     ...(isArrayField(field) && field.uniqueBy !== undefined ? { uniqueBy: compileUniqueBy(field, children ?? [], path) } : {}),
     ...('uniqueItems' in field && field.uniqueItems !== undefined ? { uniqueItems: field.uniqueItems } : {}),
-    ...('unit' in field && field.unit !== undefined ? { unit: field.unit } : {}),
+    ...(field.type === 'measurement' ? { measurement: compileMeasurement(field, path) } : {}),
+    ...(field.type === 'duration' && field.unit !== undefined ? { unit: field.unit } : {}),
     ...('scale' in field && field.scale !== undefined ? { scale: field.scale } : field.type === 'money' ? { scale: 2 } : field.type === 'bigInteger' ? { scale: 0 } : field.type === 'decimal' || field.type === 'decimalRange' ? { scale: 18 } : {}),
     ...('roundingMode' in field ? { roundingMode: field.roundingMode ?? 'reject' } : {}),
     ...('minValue' in field && field.minValue !== undefined ? { minValue: field.minValue } : {}),

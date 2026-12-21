@@ -118,7 +118,7 @@ export interface FieldBase<TType extends string = string> {
   readonly immutable?: TType extends 'computed' | 'generated' ? never : boolean
   /** Copies an unset value from a sibling field at create time; dynamic expressions are not evaluated. */
   readonly defaultFrom?: string
-  readonly index?: TType extends 'text' | 'textarea' | 'email' | 'telephone' | 'url' | 'slug' | 'identifier' | 'color' | 'icon' | 'code' | 'markdown' | 'link' | 'externalReference' | 'number' | 'integer' | 'percentage' | 'slider' | 'rating' | 'bigInteger' | 'decimal' | 'checkbox' | 'select' | 'radioGroup' | 'segmentedControl' | 'buttonGroup' | 'cardSelect' | 'alignment' | 'country' | 'language' | 'locale' | 'currency' | 'timezone' | 'date' | 'datetime' | 'time' | 'duration' | 'generated' ? boolean : never
+  readonly index?: TType extends 'measurement' | 'text' | 'textarea' | 'email' | 'telephone' | 'url' | 'slug' | 'identifier' | 'color' | 'icon' | 'code' | 'markdown' | 'link' | 'externalReference' | 'number' | 'integer' | 'percentage' | 'slider' | 'rating' | 'bigInteger' | 'decimal' | 'checkbox' | 'select' | 'radioGroup' | 'segmentedControl' | 'buttonGroup' | 'cardSelect' | 'alignment' | 'country' | 'language' | 'locale' | 'currency' | 'timezone' | 'date' | 'datetime' | 'time' | 'duration' | 'generated' ? boolean : never
   readonly unique?: TType extends 'group' | 'array' | 'blocks' ? never : boolean
   /** Excludes values from activity diffs and revision detail responses while preserving them in working content. */
   readonly trackChanges?: boolean
@@ -221,6 +221,14 @@ export interface LocaleField extends FieldBase<'locale'> {}
 export interface CurrencyField extends FieldBase<'currency'> {}
 export interface TimezoneField extends FieldBase<'timezone'> {}
 export interface TimeField extends FieldBase<'time'> {}
+export interface MeasurementField extends FieldBase<'measurement'> {
+  readonly unit: import('./unit-conversion.js').Unit
+  readonly units?: readonly import('./unit-conversion.js').Unit[]
+  readonly precision?: number
+  readonly min?: number
+  readonly max?: number
+}
+
 export interface DurationField extends FieldBase<'duration'> { readonly min?: number; readonly max?: number; readonly unit?: 'seconds' | 'minutes' | 'hours' }
 export interface DateRangeField extends FieldBase<'dateRange'> {}
 export interface DateTimeRangeField extends FieldBase<'dateTimeRange'> {}
@@ -454,6 +462,7 @@ export type Field =
   | CurrencyField
   | TimezoneField
   | TimeField
+  | MeasurementField
   | DurationField
   | DateRangeField
   | DateTimeRangeField

@@ -1,5 +1,5 @@
 import { Config, Event, FieldType, Job, Model, Module, createApp, localStorage, Operation } from 'aonida'
-import { boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
+import { measurement, boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
 import type { App } from 'aonida'
 import { createClient, pagination } from '@aonida/sdk'
 import { z } from 'zod'
@@ -368,3 +368,13 @@ Model.collection({
 Model.collection({ name: 'badIndex', indexes: [{ fields: ['missing'] }], fields: { sku: text() } })
 // @ts-expect-error structural rows use uniqueBy
 array({ unique: true, fields: { sku: text() } })
+
+import { convert } from 'aonida/units'
+const mass = measurement({ unit: 'kg', units: ['mg', 'g', 'kg', 'oz', 'lb'], precision: 3, min: 0, index: true })
+const originalUnit: 'kg' = mass.unit
+const pounds: string = convert('22', originalUnit, 'lb', { precision: 2 })
+void pounds
+// @ts-expect-error Packaging quantities are not conversion units.
+measurement({ unit: 'box' })
+// @ts-expect-error The reference unit must be declared.
+measurement({})

@@ -1,14 +1,16 @@
+import { measurementKey } from 'aonida/models/measurement'
+import { convert, type Unit } from 'aonida/models/unit-conversion'
 import { isDocumentId } from 'aonida/models/identity'
 import { OperationError } from "aonida/errors"
 import type { CompiledField, CompiledModel } from "aonida/models/schema"
 import type { JsonValue } from 'aonida/models'
 import type { DatabasePredicate, DatabasePredicateCondition, DatabaseSort, QueryOperator } from './persistence.js'
-import type { FindInput, Where } from './types.js'
+import type { FindInput, LocalDocument, Where } from './types.js'
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from 'aonida/models/exact-number'
 
 const operators = new Set<QueryOperator>(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'notIn', 'contains', 'notContains', 'startsWith', 'endsWith', 'containsInsensitive', 'isNull'])
 const ordered = new Set<QueryOperator>(['gt', 'gte', 'lt', 'lte'])
-type QueryableField = Pick<CompiledField, 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max' | 'precision' | 'scale' | 'roundingMode' | 'minValue' | 'maxValue'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
+type QueryableField = Pick<CompiledField, 'measurement' | 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max' | 'precision' | 'scale' | 'roundingMode' | 'minValue' | 'maxValue'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
 
 export function compileWhere(model: CompiledModel, where?: Where, stage?: FindInput['stage']): DatabasePredicate | undefined {
   if (where === undefined) return undefined
@@ -39,7 +41,17 @@ export function compileWhere(model: CompiledModel, where?: Where, stage?: FindIn
     }
     const field = resolveQueryableField(model, key)
     const conditions: DatabasePredicate[] = []
-    for (const [operatorName, operand] of Object.entries(value)) {
+    for (const [rawOperator, rawValue] of Object.entries(value)) {
+      let operatorName = rawOperator
+      let operand: unknown = rawValue
+      if ('measurement' in field && field.measurement && operatorName !== 'isNull') {
+        const config = field.measurement
+        const aliases = new Map([['lessThan', 'lt'], ['lessThanOrEqual', 'lte'], ['greaterThan', 'gt'], ['greaterThanOrEqual', 'gte']])
+        operatorName = aliases.get(rawOperator) ?? rawOperator
+        try {
+          operand = Array.isArray(rawValue) ? rawValue.map(item => measurementKey(item, config, false)) : measurementKey(rawValue, config, false)
+        } catch { throw queryError('Expected a measurement with a configured unit.') }
+      }
       if (!operators.has(operatorName as QueryOperator)) throw queryError(`unknown operator "${operatorName}" at where.${key}`)
       const operator = operatorName as QueryOperator
       validateOperator(field, operator, operand, `where.${key}.${operator}`)
@@ -107,6 +119,7 @@ function resolveQueryableField(model: CompiledModel, path: string): QueryableFie
   if (path === 'createdAt' || path === 'updatedAt') return { path: undefined, type: 'system', dataType: 'datetime', localized: false }
   const field = findField(model.fields, path)
   if (!field) throw queryError(`unknown field "${path}" on model "${model.id}"`)
+  if (field.measurement) return { ...field, dataType: 'bigInteger', precision: 180 }
   if (field.type === 'computed' || field.type === 'group' || field.type === 'array' || field.type === 'blocks' || field.dataType === 'json' || field.dataType === 'richText' || (field.type === 'relationship' && field.hasMany)) {
     throw queryError(`field "${model.id}.${path}" cannot be queried at this stage`)
   }
@@ -179,3 +192,22 @@ function isDate(value: string): boolean {
 function isDateTime(value: string): boolean { return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value)) }
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
 function queryError(message: string): OperationError { return new OperationError('QUERY_VALIDATION_ERROR', message) }
+
+export function measurementOutput(model: CompiledModel, units: FindInput['units']) {
+  if (units === undefined) return
+  if (!isRecord(units)) throw queryError('Expected a field-to-unit map.')
+  const requests = Object.entries(units).map(([name, unit]) => {
+    const field = model.fields.find(candidate => candidate.name === name)
+    if (!field?.measurement?.units.includes(unit)) throw queryError('Unknown measurement or unsupported output unit.')
+    return { name, unit, precision: field.precision ?? 32 }
+  })
+  return (document: LocalDocument): LocalDocument => {
+    const output = { ...document }
+    for (const { name, unit, precision } of requests) {
+      const current = document[name]
+      if (isRecord(current) && typeof current.value === 'string' && typeof current.unit === 'string' && current.unit !== unit)
+        output[name] = { value: convert(current.value, current.unit as Unit, unit, { precision }), unit }
+    }
+    return output
+  }
+}

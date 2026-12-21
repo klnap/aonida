@@ -1,3 +1,4 @@
+import { measurementKey } from 'aonida/models/measurement'
 import { normalizeKebabCase } from 'aonida/models/kebab-case'
 import { isSafeRichTextUrl } from './rich-text/url.js'
 import { conditionValue, evaluateCondition } from './field-condition.js'
@@ -257,6 +258,11 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (typeof value !== 'string' || !validDateTime(value)) throw invalid(path, 'expected an ISO date-time with a timezone', { reason: 'invalidDateTime' })
       break
     case 'json':
+      if (field.measurement) {
+        try { measurementKey(value, field.measurement) }
+        catch { throw invalid(path, 'expected an allowed measurement within bounds', { reason: 'invalid' }) }
+        return value as JsonValue
+      }
       if (field.type === 'union') {
         if (!isRecord(value) || Object.keys(value).some(key => key !== 'type' && key !== 'value') || typeof value.type !== 'string' || !field.variants?.some(variant => variant.id === value.type)) throw invalid(path, 'expected a configured tagged union value', { reason: 'invalidObject' })
         const variant = field.variants.find(candidate => candidate.id === value.type)!

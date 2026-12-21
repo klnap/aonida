@@ -14,7 +14,7 @@ export function compileIndexes(model: string, fields: readonly CompiledField[], 
   function collect(children: readonly CompiledField[], nested: boolean) {
     for (const field of children) {
       const scalar = !nested && field.type !== 'computed' && !field.relationTo &&
-        ['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'].includes(field.dataType)
+        (field.type === 'measurement' || ['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'].includes(field.dataType))
       if (scalar) available.set(field.path, field)
       if (field.index) {
         if (!scalar) invalid(`"${field.path}" needs an independently stored scalar column.`)

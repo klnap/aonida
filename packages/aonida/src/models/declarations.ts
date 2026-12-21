@@ -33,6 +33,7 @@ function configured<F extends Field>() {
     <const T extends Options<F>>(options: Exact<T, Options<F>>) => ({ ...options, type })
 }
 
+export const measurement = configured<Fields.MeasurementField>()('measurement')
 export const identifier = configured<Fields.IdentifierField>()('identifier')
 export const slider = configured<Fields.SliderField>()('slider')
 export const primitiveList = configured<Fields.PrimitiveListField>()('primitiveList')

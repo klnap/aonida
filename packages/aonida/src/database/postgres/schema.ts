@@ -1,9 +1,11 @@
+import { measurementKey } from '../../models/measurement.js'
 import { OperationError } from "../../errors.js"
 import type { CompiledField, CompiledModel, CompiledSchema } from 'aonida/database'
 
 export type PhysicalDataType = 'text' | 'doublePrecision' | 'numeric' | 'boolean' | 'date' | 'timestamp' | 'jsonb' | 'smallint' | 'integer'
 
 export interface PhysicalColumn {
+  readonly measurementBase?: import('../../models/measurement.js').MeasurementConfig
   readonly name: string
   readonly fieldPath?: readonly string[]
   readonly dataType: PhysicalDataType
@@ -136,13 +138,22 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
   if (names.has(columnName)) throw new OperationError('PHYSICAL_NAME_COLLISION', `Fields in model "${modelId}" map to duplicate column "${columnName}".`)
   names.add(columnName)
   const type = field.type === 'relationship' ? 'text' : physicalDataType(field, modelId)
+  const initial = field.defaultValue !== undefined ? field.defaultValue : inheritedDefault?.[field.name]
+  if (field.measurement) {
+    const base = physicalIdentifier(columnName + '_base')
+    if (names.has(base)) throw new OperationError('PHYSICAL_NAME_COLLISION', 'Duplicate measurement base column.')
+    names.add(base)
+    columns.push({ name: base, fieldPath: path, dataType: 'numeric', precision: 180, scale: 0,
+      measurementBase: field.measurement, unique: field.unique,
+      ...(initial != null && { defaultValue: measurementKey(initial, field.measurement) }) })
+  }
   columns.push({
     name: columnName,
     fieldPath: path,
     dataType: type,
     ...(field.dataType === 'bigInteger' || field.dataType === 'decimal' ? { precision: field.precision ?? (field.dataType === 'bigInteger' ? 1000 : 38), scale: field.dataType === 'bigInteger' ? 0 : field.scale ?? 18 } : {}),
-    unique: field.unique,
-    ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : inheritedDefault && field.name in inheritedDefault ? { defaultValue: inheritedDefault[field.name] } : {}),
+    unique: !field.measurement && field.unique,
+    ...(initial !== undefined && { defaultValue: initial }),
     ...(field.type === 'relationship' ? { relationTo: field.relationTo } : {}),
   })
 }
