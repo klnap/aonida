@@ -77,12 +77,12 @@ test('two instances distinguish draft, published and related state without deliv
       const target = { ...key, id: doc.id }
       const request = { ...key, select: { title: true, author: { name: true } } }
       const read = () => reader.content.query(request)
-      expect(await read()).toMatchObject({ items: [] })
+      expect(await read()).toMatchObject({ results: [] })
       await provisionCache(url, schema)
       await writer.api.publish({ ...target, expectedVersion: 1 })
       const initial = await read()
       expect(initial).toEqual(await writer.content.query(request))
-      expect(initial).toMatchObject({ items: [{ title: 'Release', author: { name: 'Ana' } }] })
+      expect(initial).toMatchObject({ results: [{ title: 'Release', author: { name: 'Ana' } }] })
       calls = 0
       expect(await read()).toEqual(initial)
       expect(calls).toBe(1)
@@ -96,13 +96,13 @@ test('two instances distinguish draft, published and related state without deliv
       expect(await read()).toEqual(initial)
       const grant = { expiresAt: Date.now() + 60000, resources: [{ model: key.model, ids: [doc.id], locales: ['en'] }] }
       expect(await reader.content.query({ ...key, select: { title: true }, draft: true }, { draftGrant: grant }))
-        .toMatchObject({ items: [{ title: 'Working' }] })
+        .toMatchObject({ results: [{ title: 'Working' }] })
       await writer.api.update({ atomic: true, model: 'authors', id: author.id, data: { name: 'Lee' } })
-      expect(await read()).toMatchObject({ items: [{ title: 'Release', author: { name: 'Lee' } }] })
+      expect(await read()).toMatchObject({ results: [{ title: 'Release', author: { name: 'Lee' } }] })
       await writer.api.publish({ ...target, expectedVersion: 3 })
-      expect(await read()).toMatchObject({ items: [{ title: 'Working' }] })
+      expect(await read()).toMatchObject({ results: [{ title: 'Working' }] })
       await writer.api.unpublish({ ...target, expectedVersion: 4 })
-      expect(await read()).toMatchObject({ items: [] })
+      expect(await read()).toMatchObject({ results: [] })
       expect((await reader.diagnostics()).cache!.invalidations).toBeGreaterThan(1)
     } finally { await reader.close(); await writer.close() }
   })
@@ -131,9 +131,9 @@ test('commit between reading and filling cannot populate the next generation', a
       await Promise.race([loaded.promise, first.then(() => { throw Error('missing validation') })])
       await app.api.update({ atomic: true, model: 'authors', id: row.id, data: { name: 'After' } })
       release.resolve()
-      expect(await first).toMatchObject({ items: [{ name: 'Before' }] })
+      expect(await first).toMatchObject({ results: [{ name: 'Before' }] })
       expect((await app.diagnostics()).cache!.fills).toBe(0)
-      for (let i = 0; i < 2; i++) expect(await query()).toMatchObject({ items: [{ name: 'After' }] })
+      for (let i = 0; i < 2; i++) expect(await query()).toMatchObject({ results: [{ name: 'After' }] })
       expect((await app.diagnostics()).cache).toMatchObject({ hits: 1, fills: 1 })
     } finally { release.resolve(); await app.close() }
   })
@@ -177,7 +177,7 @@ test.skipIf(!process.env.AONIDA_CACHE_REDIS_URL)('shared stores survive applicat
       await writer.api.update({ atomic: true, model: 'authors', id: row.id, data: { name: 'Current' } })
       const peer = await open()
       try {
-        expect(await peer.content.query(request)).toMatchObject({ items: [{ name: 'Current' }] })
+        expect(await peer.content.query(request)).toMatchObject({ results: [{ name: 'Current' }] })
         expect((await peer.diagnostics()).cache!.misses).toBe(1)
       } finally { await peer.close() }
     } finally { await control.close(); await writer.close() }
@@ -245,13 +245,30 @@ test('warm filtered and sorted lists match uncached reads across deletion and cu
       }
       expect((await reader.diagnostics()).cache).toMatchObject({ hits: 4, fills: 4 })
       const cursor = { model, pagination: { mode: 'cursor' as const, limit: 1 } }
-      expect(await reader.content.query(cursor)).toEqual(await writer.content.query(cursor))
+      // Each token uses a fresh IV. Compare the full page and follow both continuations.
+      const cached = await reader.content.query(cursor)
+      const direct = await writer.content.query(cursor)
+      const next = (page: typeof cached) => {
+        if (!page.pagination || page.pagination.mode !== 'cursor') throw Error('Expected cursor pagination')
+        const after = page.pagination.nav.cursors.next
+        if (!after) throw Error('Expected a continuation')
+        return after
+      }
+      if (!direct.pagination || direct.pagination.mode !== 'cursor') throw Error('Expected cursor page')
+      expect(cached).toEqual({ ...direct, pagination: {
+        ...direct.pagination, nav: { ...direct.pagination.nav, cursors: { prev: null, next: next(cached) } },
+      } })
+      const follow = (after: string) => writer.content.query({ model, pagination: { ...cursor.pagination, after } })
+      const a = await follow(next(cached))
+      const b = await follow(next(direct))
+      expect(a.results).toHaveLength(1)
+      expect(a.results).toEqual(b.results)
       expect((await reader.diagnostics()).cache).toMatchObject({ bypasses: 1, fills: 4 })
       await writer.api.delete({ model, id: first.id, expectedVersion: first.version })
       for (const request of requests) {
         expect(await reader.content.query(request)).toEqual(await writer.content.query(request))
       }
-      expect(await reader.content.query(requests[2]!)).toMatchObject({ items: [] })
+      expect(await reader.content.query(requests[2]!)).toMatchObject({ results: [] })
     } finally { await reader.close(); await writer.close() }
   })
 })
@@ -288,16 +305,16 @@ test('post-commit readers cannot join an earlier Content flight', async () => {
         await new Promise(resolve => setImmediate(resolve))
       }
       release.resolve()
-      expect(await first).toMatchObject({ items: [{ name: 'Before' }] })
-      expect(await second).toMatchObject({ items: [{ name: 'After' }] })
+      expect(await first).toMatchObject({ results: [{ name: 'Before' }] })
+      expect(await second).toMatchObject({ results: [{ name: 'After' }] })
       expect((await app.diagnostics()).cache!.coalesced).toBe(0)
-      expect(await query()).toMatchObject({ items: [{ name: 'After' }] })
+      expect(await query()).toMatchObject({ results: [{ name: 'After' }] })
       const context = {
         publishableGrants: [{ model: 'authors', locales: '*' as const, operations: ['find'] as const,
           fields: [{ path: 'name', read: true, filter: false, sort: false, search: false }] }],
         keyScope: { models: ['authors'], locales: '*' as const },
       }
-      expect(await app.content.query(request, context)).toMatchObject({ items: [{ name: 'After' }] })
+      expect(await app.content.query(request, context)).toMatchObject({ results: [{ name: 'After' }] })
       expect((await app.diagnostics()).cache).toMatchObject({ hits: 1, fills: 1, bypasses: 1 })
     } finally { release.resolve(); await app.close() }
   })
