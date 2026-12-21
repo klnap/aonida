@@ -1,3 +1,4 @@
+import { text } from './declarations.js'
 import { Module } from './types.js'
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
@@ -128,14 +129,14 @@ test('runs nested async refinements in order with root, row and previous values'
   const calls: string[] = []
   const model = compileAppSchema({ models: [{
     id: 'products', localization: 'none',
-    fields: [{ type: 'array', name: 'items', fields: [{ name: 'code', type: 'text',
+    fields: [{ type: 'array', name: 'items', fields: [{ name: 'code', ...text({
       validate: ({ schema, document, parent, previousDocument, path, operation }) => {
         calls.push(path)
         expect(operation).toBe('update')
         expect(previousDocument?.limit).toBe(5)
         return schema.refine(async value => value !== parent.name && document.limit === 2, 'Invalid code')
       },
-    }] }],
+    }) }] }],
   }] }).models[0]!
   const data = { limit: 2, items: [{ code: 'A', name: 'B' }, { code: 'C', name: 'C' }] }
   await expect(validateCandidate(model, data, 'update', undefined, { limit: 5 })).rejects.toMatchObject({
