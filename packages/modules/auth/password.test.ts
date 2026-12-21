@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
-import { expect, test, vi } from 'vite-plus/test'
+import { afterEach, expect, test, vi } from 'vite-plus/test'
 import { hashPassword } from 'better-auth/crypto'
-import { isPasswordCompromised } from 'better-auth/plugins/haveibeenpwned'
 import { createPasswordCodec, passwordScreen } from './password.js'
 
-vi.mock('better-auth/plugins/haveibeenpwned', () => ({ isPasswordCompromised: vi.fn() }))
+afterEach(() => vi.unstubAllGlobals())
 
 test('legacy verification expires across restarts without changing a credential', async () => {
   const password = crypto.randomUUID()
@@ -26,14 +25,25 @@ test('legacy verification expires across restarts without changing a credential'
 })
 
 test('remote screening requires opt-in and does not silently allow an unavailable result', async () => {
+  const lookup = vi.fn()
+  vi.stubGlobal('fetch', lookup)
   const sample = crypto.randomUUID()
   expect(await passwordScreen('localhost')(sample)).toBe(false)
-  expect(isPasswordCompromised).not.toHaveBeenCalled()
+  expect(lookup).not.toHaveBeenCalled()
   const screen = passwordScreen('localhost', [], true)
-  vi.mocked(isPasswordCompromised).mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('offline'))
+  const digest = createHash('sha1').update(sample).digest('hex').toUpperCase()
+  lookup.mockResolvedValueOnce(new Response(digest.slice(5) + ':1\r\n'))
+    .mockResolvedValueOnce(new Response(digest.slice(5) + ':0'))
+    .mockRejectedValueOnce(new Error('offline'))
   expect(await screen(sample)).toBe(true)
   expect(await screen(sample)).toBe(false)
+  expect(lookup).toHaveBeenCalledWith('https://api.pwnedpasswords.com/range/' + digest.slice(0, 5),
+    expect.objectContaining({ redirect: 'error', headers: expect.objectContaining({ 'Add-Padding': 'true' }) }))
   await expect(screen(sample)).rejects.toThrow('offline')
+  for (const response of [new Response(''), new Response('invalid'), new Response('x'.repeat(262145)), new Response(null, { status: 429 })]) {
+    lookup.mockResolvedValueOnce(response)
+    await expect(screen(sample)).rejects.toThrow('unavailable')
+  }
 })
 
 test('configured exclusions check every digest independently of online screening', async () => {
@@ -58,10 +68,11 @@ test('context terms are normalized for screening but exact exclusions are not fo
   const digest = createHash('sha256').update(password).digest('hex')
   const local = passwordScreen('editor.example.test', [digest])
   expect(await local(password.toUpperCase())).toBe(false)
-  vi.mocked(isPasswordCompromised).mockClear()
+  const lookup = vi.fn()
+  vi.stubGlobal('fetch', lookup)
   const screen = passwordScreen('editor.example.test', [digest], true)
   for (const value of [password, 'ＥｄＩｔｏＲ', 'ＡＯＮＩＤＡ']) expect(await screen(value)).toBe(true)
-  expect(isPasswordCompromised).not.toHaveBeenCalled()
+  expect(lookup).not.toHaveBeenCalled()
 })
 
 test('Argon2id salts are independent and only reviewed parameter sets reach verification', async () => {

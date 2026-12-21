@@ -1,7 +1,5 @@
 import { legacyDeadline, validateExclusions } from './password-policy.js'
-import { isPasswordCompromised } from 'better-auth/plugins/haveibeenpwned'
-import { createHash } from 'node:crypto'
-import { verifyPassword } from 'better-auth/crypto'
+import { createHash, scrypt, timingSafeEqual } from 'node:crypto'
 import { type Options, hash as derive, verify as matches } from '@node-rs/argon2'
 
 // One shared budget per loaded runtime, including provisioning, resets and legacy checks.
@@ -41,6 +39,18 @@ const encode = (password: string) => Buffer.from(password, 'utf16le').toString('
 const exact = 'exact-v1:'
 const legacy = /^[0-9a-f]{32}:[0-9a-f]{128}$/
 
+// Read-only compatibility with the fixed historical profile. Salt is ASCII hex.
+function verifyPassword({ hash, password }: { hash: string; password: string }) {
+  const salt = hash.slice(0, 32)
+  const expected = Buffer.from(hash.slice(33), 'hex')
+  return new Promise<boolean>((resolve, reject) => {
+    scrypt(password.normalize('NFKC'), salt, 64, { N: 16384, r: 16, p: 1, maxmem: 64 * 1024 * 1024 }, (error, key) => {
+      if (error) reject(error)
+      else resolve(timingSafeEqual(key, expected))
+    })
+  })
+}
+
 export function createPasswordCodec(until?: string, record?: RecordPressure) {
   const cutoff = legacyDeadline(until)
   return {
@@ -67,6 +77,32 @@ export function createPasswordCodec(until?: string, record?: RecordPressure) {
       })
     },
   }
+}
+
+// SHA-1 is the range service protocol, never the stored password verifier.
+async function isPasswordCompromised(password: string) {
+  const digest = createHash('sha1').update(password).digest('hex').toUpperCase()
+  const response = await fetch('https://api.pwnedpasswords.com/range/' + digest.slice(0, 5), {
+    headers: { 'Add-Padding': 'true', 'User-Agent': 'Aonida Password Screening' },
+    signal: AbortSignal.timeout(5000), redirect: 'error',
+  })
+  const invalid = () => new Error('Password screening unavailable.')
+  if (response.status !== 200 || !response.body) {
+    await response.body?.cancel()
+    throw invalid()
+  }
+  let data = ''
+  const decoder = new TextDecoder()
+  for await (const chunk of response.body) {
+    if (chunk.length + data.length > 256 * 1024) throw invalid()
+    data += decoder.decode(chunk)
+  }
+  let found = false
+  for (const line of data.replace(/\r?\n$/, '').split(/\r?\n/)) {
+    if (!/^[a-f0-9]{35}:(0|[1-9][0-9]{0,14})$/i.test(line)) throw invalid()
+    if (line.slice(0, 35).toUpperCase() === digest.slice(5) && Number(line.slice(36)) > 0) found = true
+  }
+  return found
 }
 
 export function passwordScreen(hostname: string, digests: readonly string[] = [], checkBreaches = false) {
