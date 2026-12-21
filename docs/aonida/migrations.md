@@ -87,3 +87,32 @@ When upgrading a project from the former framework package, update its existing 
 5. Compare pending Jobs, Outbox deliveries and Workflow receipts with downstream records before restarting workers. Restoring an older snapshot can make a delivered effect appear pending again. Reconcile uncertain outcomes using stable identifiers. Resume traffic only after verifying progress and data consistency.
 
 After an interrupted migration, inspect both schema and recorded history before rerunning a pending step. A lost connection during commit leaves the outcome unknown. A confirmed rollback permits a reviewed retry. Never edit applied migrations to force history to match.
+
+## Example Usage — enforcing catalog identity on an existing installation
+
+A retailer adding the [brand and SKU constraint](models-modules-providers.md)
+should rehearse the change against a disposable restore. Check duplicates
+after applying the intended trimming and case rules. Review conflicts with
+the catalog owner before changing any rows. Include retained rows and use
+the locale when checking a localized key. A missing component can still
+pass a PostgreSQL unique index.
+
+1. Reconcile conflicting data with a separate, reviewed change. Adding text
+   normalization only affects submitted values. It cannot repair history.
+2. Generate the application migration with
+   `bun run aonida migration:create catalog_identity`. Inspect the ordered
+   columns, any null predicate, table ownership and expected write lock.
+3. Apply the migration on the restore and repeat generation. Expect an empty
+   model diff. Verify a concurrent duplicate write fails and both locales
+   remain readable. For drafts, test the conflict at publication too.
+
+For a new measurement, migrate the source JSON and canonical comparison
+column together. Do not copy the numeric part of a mixed-unit value directly
+into the comparison column. Rehearse a validated rewrite from each original
+value and unit and compare sorted results before routing queries to the key.
+Changes to the meaning of a custom unit require a new version and an explicit
+conversion plan for historical values.
+
+Making a field sensitive changes exposure policy. Inventory and restrict
+existing exports, logs and backups separately. The declaration leaves stored
+plaintext intact. See [field restrictions](field-inventory.md).
