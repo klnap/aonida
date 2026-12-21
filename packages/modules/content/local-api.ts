@@ -54,7 +54,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   const analyze = (model: CompiledModel, data: unknown) => inspectReferences(model, data, uploadModels, referenceFree)
   function validationRuntime(context?: OperationContext): ValidationRuntime {
     const current = execution?.()
-    return { actor: context?.actor ?? current?.actor, signal: current?.signal }
+    return { actor: context?.actor ?? current?.actor, signal: current?.signal,
+      ...(current?.modulesFor && (!context?.actor || context.actor.type === current.actor?.type && context.actor.id === current.actor?.id)
+        && { modulesFor: current.modulesFor }) }
   }
   const modelMap = new Map(schema.models.map(model => [model.id, model]))
   const hooks = modules.flatMap(module => (module.hooks ?? []).map(hook => ({ ...hook, owner: module.name })))

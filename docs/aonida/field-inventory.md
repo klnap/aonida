@@ -53,7 +53,7 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `slider` | number | double precision | min, max, step | no / no | — |
 | `rating` | number | double precision | max | no / no | — |
 | `boolean` | boolean | boolean | — | yes / yes | — |
-| `select` | string | text | options, optionsFrom | yes / yes | admin |
+| `select` | string | text | options, optionsFrom, dependsOn | yes / yes | admin |
 | `radioGroup` | string | text | options, optionsFrom | no / no | — |
 | `segmentedControl` | string | text | options, optionsFrom | no / no | — |
 | `buttonGroup` | string | text | options, optionsFrom | no / no | — |

@@ -10,7 +10,7 @@ import { compareDecimals, normalizeBigInteger, normalizeDecimal } from 'aonida/m
 
 const operators = new Set<QueryOperator>(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'notIn', 'contains', 'notContains', 'startsWith', 'endsWith', 'containsInsensitive', 'isNull'])
 const ordered = new Set<QueryOperator>(['gt', 'gte', 'lt', 'lte'])
-type QueryableField = Pick<CompiledField, 'measurement' | 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max' | 'precision' | 'scale' | 'roundingMode' | 'minValue' | 'maxValue'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
+type QueryableField = Pick<CompiledField, 'resolveOptions' | 'measurement' | 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max' | 'precision' | 'scale' | 'roundingMode' | 'minValue' | 'maxValue'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
 
 export function compileWhere(model: CompiledModel, where?: Where, stage?: FindInput['stage']): DatabasePredicate | undefined {
   if (where === undefined) return undefined
@@ -169,7 +169,7 @@ function validateValue(field: QueryableField, value: unknown, path: string): voi
             : field.dataType === 'relationship' ? isDocumentId(value)
               : false
   if (!matches) throw queryError(`${path} value does not match ${field.dataType}`)
-  if (field.type === 'select' && typeof value === 'string' && !field.options?.some(option => option.value === value)) throw queryError(`${path} value is not a configured select option`)
+  if (field.type === 'select' && !field.resolveOptions && typeof value === 'string' && !field.options?.some(option => option.value === value)) throw queryError(`${path} value is not a configured select option`)
   if (field.dataType === 'number' && typeof value === 'number') {
     if (field.min !== undefined && value < field.min) throw queryError(`${path} value is below the configured minimum`)
     if (field.max !== undefined && value > field.max) throw queryError(`${path} value exceeds the configured maximum`)

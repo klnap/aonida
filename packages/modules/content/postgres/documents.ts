@@ -1460,7 +1460,7 @@ function validateScalar(field: CompiledField, value: JsonValue): void {
             : field.dataType === 'json' || field.dataType === 'richText' ? isJsonDatabaseValue(value)
               : false
   if (!valid) throw new OperationError('DATABASE_OPERATION_ERROR', `Value at "${field.path}" does not match logical type "${field.dataType}".`)
-  if (field.type === 'select' && typeof value === 'string' && !field.options?.some(option => option.value === value)) {
+  if (field.type === 'select' && !field.resolveOptions && typeof value === 'string' && !field.options?.some(option => option.value === value)) {
     throw new OperationError('DATABASE_OPERATION_ERROR', `Value at "${field.path}" is not a configured select option.`)
   }
   if (typeof value === 'string') {

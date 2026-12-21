@@ -713,3 +713,26 @@ const seoTitle = text({
 Both helpers are available to field and model factories. They do not add Zod issues. Quality inspection evaluates validators on saved values with publication requirements. It returns up to 50 advisory findings per candidate with stable row paths. Use a static message and optional module translation descriptor. Never interpolate protected values into messages or parameters. Review requires read access to the candidate fields. No requests are issued while typing.
 
 The actor contains type and id, with unknown and null as fallbacks. The stage is draft for working changes to publishing models and published for final checks and direct writes. A signal is supplied where execution has a cancellation signal. Pass it to cancellable work. Validators run sequentially within the existing mutation scope. Avoid remote calls while locks are held.
+
+## Contextual select options
+
+### Example Usage
+
+A delivery service can limit the cities available for a destination country.
+
+```ts
+import { select } from 'aonida/fields'
+
+const country = select({ options: ['PL', 'DE'] })
+const city = select({
+  dependsOn: ['country'],
+  options: async ({ document, signal }) => {
+    signal?.throwIfAborted()
+    return document.country === 'PL' ? [{ value: 'waw', label: 'Warsaw' }] : ['Berlin']
+  },
+})
+```
+
+A contextual source returns up to 500 distinct nonblank strings or labeled choices. The stored value is the selected string. Declare up to 16 same-scope scalar dependencies using sibling paths or $root. references. Cycles fail initialization. A supplied selection requires all dependencies. The server checks membership on the effective document, including unchanged selections after a dependency changes. An unavailable choice must be replaced or cleared. Source failures fail closed. Do not mix contextual options with optionsFrom, which maps a sibling value to static lists locally.
+
+The callback receives a frozen document and parent, path, model ID, actor, locale, optional cancellation signal and optional app with just the public module resolver. Module-owned declarations use their owner's dependency view. Outside an active host execution, or in shared block definitions, app may be absent. Use the same restrictions as for contextual validation. A declaration callback is trusted server code and must apply actor and locale permissions. Do not return private record data or perform remote calls under a mutation lock.

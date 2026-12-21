@@ -20,6 +20,8 @@ import { validateComputationGraph } from "../../../modules/content/computation.j
 import type { StorageAdapter } from '../providers/storage/types.js'
 
 export interface CompiledField {
+  readonly resolveOptions?: import('./validation.js').OptionSource
+  readonly dependsOn?: readonly string[]
   readonly linkTypes?: readonly import('./types.js').LinkKind[]
   readonly linkModels?: readonly string[]
   readonly linkUploads?: readonly string[]
@@ -684,6 +686,10 @@ function compileField(
   }
   if (typeof field.required === 'function' || typeof field.required === 'object')
     Object.defineProperty(compiled, 'requiredWhen', { value: typeof field.required === 'function' ? field.required : structuredClone(field.required) })
+  if (field.type === 'select' && 'resolveOptions' in field && field.resolveOptions) {
+    Object.defineProperty(compiled, 'resolveOptions', { value: field.resolveOptions })
+    Object.assign(compiled, { dependsOn: [...(field.dependsOn ?? [])] })
+  }
   if (typeof field.defaultValue === 'function') Object.defineProperty(compiled, 'initialize', { value: field.defaultValue })
   if (field.validate) Object.defineProperty(compiled, 'validate', { value: field.validate, enumerable: false })
   return compiled
@@ -865,6 +871,13 @@ function validateFieldConditions(fields: readonly CompiledField[], rootFields: r
   for (const field of fields) {
     const dependencies = new Set<CompiledField>()
     edges.set(field, dependencies)
+    for (const key of field.dependsOn ?? (field.optionsFrom ? [field.optionsFrom.field] : [])) {
+      const root = key.startsWith('$root.')
+      const source = resolveConditionDefinition(root ? rootFields : fields, (root ? key.slice(6) : key).split('.'))
+      if (!source || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType))
+        fail('INVALID_FIELD', 'Invalid choice dependency at ' + modelId + '.' + field.path)
+      dependencies.add(source)
+    }
     for (const tree of [field.admin?.condition, field.admin?.readOnly, field.requiredWhen]) {
       if (!tree || typeof tree !== 'object') continue
       for (const condition of comparisons(tree)) {

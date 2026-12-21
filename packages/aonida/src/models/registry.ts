@@ -475,7 +475,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     slug: ['source', 'minLength', 'maxLength'], color: ['alpha', 'palette'], code: ['language'],
     externalReference: ['allowedHosts'], computed: ['resultType', 'expression', 'precision', 'scale', 'roundingMode'], generated: ['resultType', 'expression', 'precision', 'scale', 'roundingMode'],
     number: ['min', 'max', 'step', 'precision'], integer: ['min', 'max', 'step'], percentage: ['min', 'max', 'step', 'precision'], slider: ['min', 'max', 'step'], rating: ['max'],
-    select: ['options', 'optionsFrom'], radioGroup: ['options', 'optionsFrom'], segmentedControl: ['options', 'optionsFrom'], buttonGroup: ['options', 'optionsFrom'], cardSelect: ['options', 'optionsFrom'],
+    select: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'], radioGroup: ['options', 'optionsFrom'], segmentedControl: ['options', 'optionsFrom'], buttonGroup: ['options', 'optionsFrom'], cardSelect: ['options', 'optionsFrom'],
     multiSelect: ['options', 'optionsFrom', 'minSelections', 'maxSelections'], checkboxGroup: ['options', 'optionsFrom', 'minSelections', 'maxSelections'],
     primitiveList: ['itemType', 'minItems', 'maxItems', 'uniqueItems'], tags: ['minItems', 'maxItems'], dictionary: ['valueType'],
     link: ['types', 'models'],
@@ -597,7 +597,14 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   for (const [key, value] of [['minimum', minimum], ['maximum', maximum]] as const) if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || (!numericLimit && (!Number.isInteger(value) || value < 0)))) fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be ${numericLimit ? 'a finite number' : 'a non-negative integer'}.`)
   if (minimum !== undefined && maximum !== undefined && minimum > maximum) fail('INVALID_FIELD', `Minimum exceeds maximum at "${path}.${field.name}".`)
   if (typeof field.defaultValue === 'number' && (minimum !== undefined && field.defaultValue < minimum || maximum !== undefined && field.defaultValue > maximum || field.type === 'integer' && !Number.isSafeInteger(field.defaultValue) || field.type === 'percentage' && (field.defaultValue < 0 || field.defaultValue > 100) || field.type === 'rating' && (!Number.isInteger(field.defaultValue) || field.defaultValue < 0 || field.defaultValue > (field.max ?? 5)))) fail('INVALID_FIELD', `Numeric defaultValue is outside the configured range at "${path}.${field.name}".`)
-  if (isSelectField(field)) {
+  if (isSelectField(field) && field.type === 'select' && field.resolveOptions !== undefined) {
+    const dependencies = field.dependsOn ?? []
+    if (typeof field.resolveOptions !== 'function' || field.options !== undefined || field.optionsFrom !== undefined ||
+        !Array.isArray(dependencies) || dependencies.length > 16 || dependencies.length !== new Set(dependencies).size ||
+        dependencies.some(key => typeof key !== 'string' || !key || key.length > 250))
+      fail('INVALID_FIELD', 'Invalid contextual option source or dependencies at ' + path + '.' + field.name)
+  } else if (isSelectField(field)) {
+    if ('dependsOn' in field) fail('INVALID_FIELD', 'dependsOn requires contextual options.')
     const optionValues = new Set<string>()
     const optionSets = [field.options, ...Object.values(field.optionsFrom?.choices ?? {})].filter((options): options is readonly import('./types.js').SelectOption[] => Array.isArray(options))
     if (!optionSets.length || !optionSets.some(options => options.length > 0) || field.optionsFrom && (Object.keys(field.optionsFrom).some(key => key !== 'field' && key !== 'choices') || typeof field.optionsFrom.field !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.optionsFrom.field) || !isObject(field.optionsFrom.choices) || Object.keys(field.optionsFrom.choices).length === 0 || Object.keys(field.optionsFrom.choices).length > 256 || Object.entries(field.optionsFrom.choices).some(([key, options]) => !key || key.length > 128 || !Array.isArray(options)))) fail('INVALID_FIELD', `Choice field "${path}.${field.name}" needs static options or a bounded sibling option source.`)

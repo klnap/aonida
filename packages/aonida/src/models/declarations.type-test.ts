@@ -1,5 +1,5 @@
 import { Config, Event, FieldType, Job, Model, Module, createApp, localStorage, Operation } from 'aonida'
-import { measurement, boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
+import { select, measurement, boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
 import type { App } from 'aonida'
 import { createClient, pagination } from '@aonida/sdk'
 import { z } from 'zod'
@@ -384,3 +384,11 @@ reference('author', { many: true, fields: { role: text(), pages: integer({ min: 
 reference('author', { fields: { role: text() } })
 // @ts-expect-error An association row has one target model.
 reference(['user', 'author'], { many: true, fields: { role: text() } })
+
+const choices = select({ options: ['author', 'editor'] })
+const role: 'author' | 'editor' = choices.options[0]!.value
+void role
+select({ dependsOn: ['country'], options: async ({ document, actor, signal }) =>
+  actor.id && document.country === 'PL' && !signal?.aborted ? ['Warsaw'] : [] })
+// @ts-expect-error Static choices cannot register source dependencies.
+select({ dependsOn: ['country'], options: ['Warsaw'] })

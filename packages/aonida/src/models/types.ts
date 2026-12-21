@@ -194,6 +194,8 @@ export interface DynamicOptionsSource {
 }
 
 export interface SelectField extends FieldBase<'select'> {
+  readonly resolveOptions?: import('./validation.js').OptionSource
+  readonly dependsOn?: readonly string[]
   readonly options?: readonly SelectOption[]
   readonly optionsFrom?: DynamicOptionsSource
 }

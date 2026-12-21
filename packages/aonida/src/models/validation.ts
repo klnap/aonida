@@ -1,6 +1,7 @@
 export { canonicalTelephone } from './telephone.js'
 import { conditionValue, evaluateCondition } from '../contracts/dashboard/field-condition.js'
 import { z } from 'zod'
+import { normalizeDashboardText } from './i18n.js'
 import type { JsonValue } from '../contracts/wire-types.js'
 import { ValidationError, validationIssuesFrom, isValidOperationMessage, type OperationMessage } from '../errors.js'
 import type { ValidationIssue } from '../errors.js'
@@ -13,7 +14,7 @@ type DocumentData = Readonly<Record<string, JsonValue>>
 type NativeSchema<T extends string> =
   T extends 'number' | 'integer' | 'percentage' | 'slider' | 'rating' | 'duration' ? z.ZodNumber :
   T extends 'checkbox' ? z.ZodBoolean :
-  T extends 'text' | 'textarea' | 'email' | 'telephone' | 'identifier' | 'url' | 'slug' | 'code' | 'markdown' | 'date' | 'datetime' | 'time' | 'bigInteger' | 'decimal' | 'currency' | 'country' | 'language' | 'locale' | 'timezone' | 'color' | 'icon' | 'link' | 'userReference' ? z.ZodString :
+  T extends 'select' | 'text' | 'textarea' | 'email' | 'telephone' | 'identifier' | 'url' | 'slug' | 'code' | 'markdown' | 'date' | 'datetime' | 'time' | 'bigInteger' | 'decimal' | 'currency' | 'country' | 'language' | 'locale' | 'timezone' | 'color' | 'icon' | 'link' | 'userReference' ? z.ZodString :
   z.ZodType
 
 interface CandidateContext {
@@ -29,8 +30,15 @@ export interface ValidationRuntime {
   readonly actor?: Actor | undefined
   readonly signal?: AbortSignal | undefined
   readonly report?: (advice: Advisory) => void
+  readonly modulesFor?: (model: string, field?: string) => import('./types.js').ModuleResolver<Record<string, unknown>> | undefined
 }
+type ValidationApp = { readonly modules: import('./types.js').ModuleResolver<Record<string, unknown>> }
+export type OptionSource = (context: Pick<ValidationContext, 'app' | 'model' | 'document' | 'locale' | 'signal' | 'actor'> & {
+  readonly parent: DocumentData
+  readonly path: string
+}) => readonly (string | import('./types.js').SelectOption)[] | Promise<readonly (string | import('./types.js').SelectOption)[]>
 interface ValidationContext extends CandidateContext {
+  readonly app: ValidationApp | undefined
   readonly warning: (message: string, presentation?: OperationMessage) => void
   readonly info: (message: string, presentation?: OperationMessage) => void
   readonly signal: AbortSignal | undefined
@@ -66,7 +74,7 @@ const planned = new WeakMap<readonly CompiledField[], readonly CompiledField[]>(
 function validators(fields: readonly CompiledField[]): readonly CompiledField[] {
   const cached = planned.get(fields)
   if (cached) return cached
-  const active = fields.filter(field => field.validate || field.requiredWhen ||
+  const active = fields.filter(field => field.validate || field.requiredWhen || field.resolveOptions ||
     field.fields && validators(field.fields).length ||
     field.columns && validators(field.columns).length ||
     field.blocks?.some(block => validators(block.fields).length))
@@ -129,8 +137,12 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
     }
     return { warning: report('warning'), info: report('info') }
   }
+  const appFor = (path?: string): ValidationApp | undefined => {
+    const modules = runtime.modulesFor?.(model.id, path)
+    return modules && Object.freeze({ modules })
+  }
   let context: ValidationContext | undefined
-  const snapshot = () => context ??= { z, model: model.id, operation, locale, signal: runtime.signal,
+  const snapshot = () => context ??= { z, model: model.id, operation, locale, app: undefined, signal: runtime.signal,
     stage: draft && model.publishing ? 'draft' : 'published', ...feedback('document'),
     actor: Object.freeze({ type: runtime.actor?.type ?? 'unknown', id: runtime.actor?.id ?? null }),
     document: immutableSnapshot(data), previousDocument: previousDocument && immutableSnapshot(previousDocument) }
@@ -154,10 +166,25 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
             validationIssues: [{ path, code: 'custom', message: 'A required field is missing.' }] })
         }
       }
+      if (field.resolveOptions && value != null) {
+        const ready = field.dependsOn?.every(key => {
+          const dependency = conditionValue({ field: key }, parent, data)
+          return dependency !== undefined && dependency !== null && dependency !== ''
+        })
+        let accepted = false
+        if (ready) {
+          const { document, actor, signal } = snapshot()
+          const choices = await loadFieldOptions(field.resolveOptions, { document, actor, signal, path, locale, model: model.id,
+            parent: parent === data ? document : immutableSnapshot(parent), app: appFor(field.path) })
+          accepted = choices.some(choice => choice.value === value)
+        }
+        if (!accepted) throw new ValidationError('Unavailable selection.', { validation: { path, reason: 'invalid' },
+          validationIssues: [{ path, code: 'custom', message: 'Select an available option.' }] })
+      }
       const validate = field.validate
       if (validate && (value !== undefined || typeof validate === 'function' && (!draft || !model.publishing))) {
         const schema = typeof validate === 'function'
-          ? resolveSchema(() => validate({ ...snapshot(), ...feedback(path), schema: nativeSchema(field), path,
+          ? resolveSchema(() => validate({ ...snapshot(), app: appFor(field.path), ...feedback(path), schema: nativeSchema(field), path,
             parent: parent === data ? snapshot().document : immutableSnapshot(parent), value: immutableSnapshot(value) }))
           : validate
         await parseCandidate(schema, value, path, false)
@@ -181,7 +208,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
   runtime.signal?.throwIfAborted()
   const validate = model.validate
   if (validate) {
-    const schema = typeof validate === 'function' ? resolveSchema(() => validate({ ...snapshot(), schema: documentSchema })) : validate
+    const schema = typeof validate === 'function' ? resolveSchema(() => validate({ ...snapshot(), app: appFor(), schema: documentSchema })) : validate
     await parseCandidate(schema, data, 'document', draft)
     runtime.signal?.throwIfAborted()
   }
@@ -244,4 +271,27 @@ export function validDateTime(value: string): boolean {
   const [hour, minute, second] = value.slice(11, 19).split(':').map(Number)
   const zone = value.endsWith('Z') ? undefined : value.slice(-6)
   return hour! <= 23 && minute! <= 59 && second! <= 59 && (!zone || Number(zone.slice(1, 3)) <= 15 && Number(zone.slice(4, 6)) <= 59) && Number.isFinite(Date.parse(value))
+}
+
+
+export async function loadFieldOptions(source: OptionSource, context: Parameters<OptionSource>[0]) {
+  const { signal } = context
+  signal?.throwIfAborted()
+  try {
+    const choices = await source(context)
+    signal?.throwIfAborted()
+    if (!Array.isArray(choices) || choices.length > 500) throw new TypeError()
+    const seen = new Set<string>()
+    return choices.map(choice => {
+      const value: unknown = typeof choice === 'string' ? choice : choice.value
+      if (typeof value !== 'string' || !value.trim() || value.length > 512 || seen.has(value)) throw new TypeError()
+      seen.add(value)
+      const label = normalizeDashboardText(typeof choice === 'string' ? choice : choice.label, 'select.options')
+      if (JSON.stringify(label).length > 4096) throw new TypeError()
+      return { value, label }
+    })
+  } catch {
+    signal?.throwIfAborted()
+    throw new ValidationError('The option source failed or returned an invalid choice list.')
+  }
 }

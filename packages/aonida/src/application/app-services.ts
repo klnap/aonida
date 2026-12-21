@@ -357,7 +357,16 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
   }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined, () => {
     const current = execution.current()
-    return { actor: current?.context.actor, signal: current?.signal }
+    if (!current) return
+    return { actor: current.context.actor, signal: current.signal, modulesFor(model, field) {
+      if (!getApp || current.isActive && !current.isActive()) return
+      const rootName = field?.split(/[.[]/)[0]
+      const owner = orderedModules.find(module => module.extensions?.some(extension =>
+        extension.model === model && extension.fields.some(item => item.name === rootName))) ??
+        orderedModules.find(module => module.models?.some(item => item.id === model))
+      if (field?.includes('{')) return
+      return owner ? moduleLifecycle.view(owner.name).modules : getApp().modules
+    } }
   })
   const search = createContentSearch(schema, database?.search, database?.localization, contentOptions)
   const authorizedSearch: AppServices['authorizedSearch'] = async (input, options) => {

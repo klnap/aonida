@@ -46,7 +46,23 @@ export const externalReference = scalar<Fields.ExternalReferenceField>()('extern
 export const userReference = scalar<Omit<Fields.UserReferenceField, 'relationTo' | 'weak' | 'hasMany'>>()('userReference')
 export const rating = scalar<Fields.RatingField>()('rating')
 export const boolean = scalar<Fields.CheckboxField>()('checkbox')
-export const select = scalar<Fields.SelectField>()('select')
+type SelectInput = Omit<Options<Fields.SelectField>, 'resolveOptions' | 'dependsOn' | 'options' | 'optionsFrom'>
+type LiteralChoice = string | Fields.SelectOption
+type StaticSelect = SelectInput & { readonly options?: readonly LiteralChoice[]; readonly optionsFrom?: Fields.DynamicOptionsSource }
+type ContextSelect = SelectInput & { readonly options: import('./validation.js').OptionSource; readonly dependsOn?: readonly string[] }
+type NamedChoice<T> = T extends string ? { readonly value: T; readonly label: T } : T
+export function select<const T extends ContextSelect>(options: Exact<T, ContextSelect>): Omit<T, 'options'> & {
+  readonly type: 'select'; readonly resolveOptions: T['options']
+}
+export function select<const T extends StaticSelect = {}>(options?: Exact<T, StaticSelect>): Omit<T, 'options'> & { readonly type: 'select' } &
+  (T extends { options: readonly (infer C)[] } ? { readonly options: readonly NamedChoice<C>[] } : {})
+export function select(input: StaticSelect | ContextSelect = {}): { readonly type: 'select'; readonly options?: readonly Fields.SelectOption[]; readonly resolveOptions?: Fields.SelectField['resolveOptions'] } {
+  const { options, ...rest } = input
+  if (typeof options === 'function') return { ...rest, type: 'select', resolveOptions: options }
+  if ('dependsOn' in input) throw new OperationError('INVALID_FIELD', 'dependsOn requires a contextual select source.')
+  return { ...rest, type: 'select', ...(options && { options: options.map(item =>
+    typeof item === 'string' ? { value: item, label: item } : item) }) }
+}
 export const radioGroup = scalar<Fields.RadioGroupField>()('radioGroup')
 export const segmentedControl = scalar<Fields.SegmentedControlField>()('segmentedControl')
 export const buttonGroup = scalar<Fields.ButtonGroupField>()('buttonGroup')

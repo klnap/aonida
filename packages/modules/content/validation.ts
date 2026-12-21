@@ -190,7 +190,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.maxLength !== undefined && value.length > field.maxLength) throw invalid(path, `must have at most ${field.maxLength} characters`, { reason: 'maxLength', limit: field.maxLength })
       if (field.pattern !== undefined && !new RegExp(field.pattern).test(value)) throw invalid(path, 'value does not match the configured pattern', { reason: 'invalid' })
       if (field.type === 'link' && value !== '' && (!isSafeRichTextUrl(value) || field.linkTypes && !allowedLink(field, value))) throw invalid(path, 'link must be a safe URL or a supported content reference', { reason: 'invalidLink' })
-      if (['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) && !choiceOptions(field, options).some(option => option.value === value)) throw invalid(path, 'value is not a configured choice', { reason: 'invalidOption' })
+      if (['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) && !field.resolveOptions && !choiceOptions(field, options).some(option => option.value === value)) throw invalid(path, 'value is not a configured choice', { reason: 'invalidOption' })
       if (field.type === 'alignment' && !['left', 'center', 'right', 'justify'].includes(value)) throw invalid(path, 'alignment must be left, center, right, or justify', { reason: 'invalid' })
       if (field.type === 'email' && value !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw invalid(path, 'expected a valid email address', { reason: 'invalid' })
       if (field.type === 'url' && value !== '') {
