@@ -57,7 +57,7 @@ done
 
 1. Close admission to writers, administrative clients and scheduled invocations. Wait for in-flight uploads, edits and transfers to settle. Stop worker polling, scheduled triggers and outbound consumers. Reconcile interrupted external effects by stable IDs. In this private fixture the only driver is the synchronous client. Leave it idle after deliberately queuing work below. The helper stops ingress and application processes, checks exit codes and verifies no other database clients. Abort if another writer can still reach either store.
 2. Keep the pause through dump, object archive and checksums. Protect the backup as sensitive, authenticate its manifest separately and escrow secrets and encryption keys separately. This tiny fixture uses unencrypted local storage and an in-memory SQL aggregate for comparison. Use scalable checksums and encrypted snapshots for real data. Only restore trusted artifacts. A partial backup is unusable.
-3. Restore into new volumes and a new database. Reuse the auth secret and test password, rotate database, setup and TLS material. Match other service credentials, encryption versions and provider IDs in real deployments. Do not start workers until comparisons and downstream reconciliation pass. No external delivery targets exist here.
+3. Restore into new volumes and a new database. Reuse the auth secret, receipt encryption key and test password, rotate database, setup and TLS material. Match other service credentials, encryption versions and provider IDs in real deployments. Do not start workers until comparisons and downstream reconciliation pass. No external delivery targets exist here.
 
 ```bash
 dc stop worker worker2
