@@ -1,5 +1,7 @@
 # Feature Completion Ledger
 
+**Maintenance** · [Engineering verification policy](quality-gates.md) · [Graph regressions](../tooling/maintainers/verification.test.mjs). Focused local checks, a distribution build without Playground and strict framework and BullMQ checks during emission. Full offline gates remain on PRs and integrated main.
+
 ## Stage 15.6.10 · External module integration and public API consistency
 
 [Example Usage and upgrade guide](aonida/external-modules.md) · [Dashboard routes](aonida/dashboard.md#module-record-routes) · [Orders](../examples/orders/README.md) · [Owner replay](../packages/aonida/postgres-test/portable-indexes.test.ts) · [Request and tag regressions](../packages/aonida/postgres-test/app-documents.test.ts)

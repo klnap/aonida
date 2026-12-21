@@ -18,10 +18,10 @@ Discovery depends on launch directory. Read applicable scoped AGENTS.md and matc
 | Security or access changes | [Security](SECURITY.md) |
 | Dashboard and extensions | [Browser](docs/maintainer-dashboard.md) |
 | Durable execution | [Workflows](docs/aonida/workflows.md) |
-| Regression, PostgreSQL, coverage, mutations, performance | [Gates](docs/quality-gates.md) · [Focused checks](.agents/skills/aonida-verify/SKILL.md) |
+| Every change, including recovery and review | [Verification policy](docs/quality-gates.md) · [Focused checks](.agents/skills/aonida-verify/SKILL.md) |
 | Memory, resume, private PR, release boundaries | [Maintenance](docs/maintenance.md) |
 
-Use `bun install --frozen-lockfile --ignore-scripts`, `bun run check:dependencies`, `bun run check:ci`. For one file use `node_modules/.bin/vp test <test-path>`. For instructions use `bun run check:agents`. Regenerate the consumer block below via the local CLI.
+Read the verification policy before work. Default to Level 1, escalate by risk and reserve Level 3 for explicit authorization. Test each feature thoroughly. Run focused local checks, reuse valid evidence and keep hosted gates intact. For instructions use `bun run check:agents`. Regenerate the consumer block below via the local CLI.
 
 <!-- BEGIN:aonida-agent-rules -->
 ## aonida. — Version-matched documentation

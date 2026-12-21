@@ -255,13 +255,13 @@ The framework owns these entrypoints in one installable package; the SDK remains
 
 ## Maintainer workspace
 
-Run the [maintainer quality gates](docs/quality-gates.md) before delivery. The same offline build, type, architecture and test commands run in GitHub Actions.
+Follow the [engineering verification policy](docs/quality-gates.md) for every change. Start with focused tests and relevant type and static checks. Verify affected core guarantees locally. Required PR and integrated main CI run the full offline gates.
 
 The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, and the example module in `modules/example/`. The default starter is owned by `packages/create-aonida/starter/`. Main distributed packages are `aonida`, `@aonida/sdk` and the creator `create-aonida`; `aonida` ships the app foundation, API, CLI, MCP, Dashboard, native modules and providers. See [Architecture foundation](docs/architecture/foundation.md), [Notifications and Inbox](docs/notifications.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
 
 The frozen Medusa reference and the [historical Playground guide](docs/archive/playground-reference.md) preserve earlier implementation evidence. Graphify runs locally for framework maintainers.
 
-Run `bun install --frozen-lockfile` and `bun run build` from the workspace root. The project-local Vite+ CLI schedules independent builds through the graph in `vite.config.ts`. SDK builds use `vp pack`. The maintained Dashboard stylesheet build uses Vite+. Installed projects use the framework's Vite-based Dashboard commands and have no `vp` dependency.
+For a fresh workspace run `bun install --frozen-lockfile --ignore-scripts` at the root. Use `bun run build:packages` for staged distributions or `bun run build` when the Playground build is also needed. The project-local Vite+ CLI schedules independent builds through the graph in `vite.config.ts`. SDK builds use `vp pack`. The maintained Dashboard stylesheet build uses Vite+. Installed projects use the framework's Vite-based Dashboard commands and have no `vp` dependency.
 
 Run `bun run check:tooling` for Vite+ formatting and type-aware lint checks on maintained build configuration. This deterministic check uses the local task cache. Builds that replace output trees and stateful commands run without caching. TypeScript still emits declarations and checks the framework's file-level module boundaries. Bun runs existing Bun-specific suites. The Cloudflare provider keeps Vitest with its Workers plugin. Dependency Cruiser, Graphify, and the Next.js website keep their existing responsibilities.
 

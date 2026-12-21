@@ -1,22 +1,64 @@
 # Maintainer quality gates
 
-Use Node 26 and the Bun version in the root `packageManager` field. Run these commands from the repository root in a disposable source copy if the development Dashboard is using local build output.
+## Engineering verification policy
 
-```sh
-bun install --frozen-lockfile --ignore-scripts
-bun run check:dependencies
-bun run check:ci
-```
+This is the default policy for every change. Choose the highest applicable development level by tracing behavior, callers, generated contracts and transitive consumers. Combine relevant rows below. The gate matrix specifies how to verify each guarantee. Existing security, architecture, compatibility, migration, coverage and integration requirements always apply.
 
-`check:ci` stops at the first failing command. To reproduce a failure, rerun the command printed immediately before it. Run `bun run typecheck` before the architecture, package, and coverage checks on a fresh checkout. It builds the workspace and runs the consumer declarations against the rebuilt public exports. The export checker reads npm's local dry-run pack inventory and does not execute the exported modules.
+### Level 1 — Standard Development
 
-## Fast iteration
+Start here for ordinary features, helpers, fields, configuration, business modules, Dashboard components, public API conveniences, fixes, documentation and developer tooling. Inspect relevant code and contracts, implement a cohesive batch with tests, run [focused checks](../.agents/skills/aonida-verify/SKILL.md) plus relevant type and static checks, fix demonstrated problems and update affected documentation. Review the final diff and submit through [private integration](maintenance.md#private-integration). Required hosted CI runs comprehensive offline regression.
 
-Use [focused checks](../.agents/skills/aonida-verify/SKILL.md) for local regressions. For a test-only edit run its file. For isolated implementation changes include its callers and negative cases. Test providers against their contracts and real isolated services where applicable. Use the declaration and consumer rows for SDK changes, the migration procedure for storage and the instruction check for guidance. Measure the affected interaction before repeating a benchmark. Keep the final gate matrix intact.
+Avoid automatic local workspace builds, full `check:ci`, service or browser suites, installed consumers, runtime matrices, benchmarks and mutation campaigns. Add work for affected guarantees, demonstrated failures or mandatory gates.
 
-Reuse evidence only when relevant source, transitive inputs, generated artifacts, lockfile, tool versions, fixture and service state still match. Refresh stale output. For shared configuration, dynamic registration, tooling, generators, public types or unknown dependencies, run the full graph and relevant integrations. File filters cannot establish this closure. Avoid full coverage per edit, static label tests and repeating completed benchmarks without a changed input.
+### Level 2 — Core Development
+
+Apply Level 1 and verify affected guarantees for authentication, permissions, sessions, execution context, encryption, persistence, migrations, transactions, cache consistency, concurrency, collaborative editing, module architecture, public exports, shared contracts and critical infrastructure. Exercise real boundaries that offline CI cannot prove. Include affected runtimes, providers, browsers, cross-instance behavior and recovery paths where applicable.
+
+Trace the actual dependency graph. Broaden local verification to the full relevant graph when impact is uncertain, a change spans subsystems or failures indicate wider regressions. Use local `check:ci` when needed to reproduce or investigate broad failures. Run missing environment-specific checks separately. A file filter alone cannot establish impact.
+
+### Level 3 — Release Qualification
+
+Only start with explicit release or production-readiness authorization. The approved plan can include full regression, service and runtime matrices, historical replay, clean installs and upgrades, external modules, browser and performance campaigns, sustained resource use, failover, security, deployment topology and release artifacts. Preserve historical results and outstanding obligations including open F8. Engineering completion grants no release or deployment approval.
+
+### Test obligations
+
+Every new feature needs meaningful tests of behavior, integration boundaries and relevant failures. Assert observable results and persisted effects. Cover applicable defaults, configuration, boundaries, invalid, missing or empty data, unsupported combinations, restricted actors, isolation, error handling, cleanup, rollback, races, type inference and invalid use, public consumers, UI interactions and hot paths. Use reusable fixtures or parameterized cases. Exercise real boundaries when mocks cannot demonstrate correctness.
+
+For defects, add a reproducer and observe the failure before fixing when feasible. Use targeted mutations for critical security, integrity or concurrency assertions. Keep useful tests, thresholds and failure reporting intact. Never silence failures, weaken assertions or add arbitrary skips.
+
+### Selecting local checks
+
+| Change | Evidence to collect | Work usually avoided |
+| --- | --- | --- |
+| Documentation or instructions | Check links, examples and changed contracts. Run `bun run check:agents` for guidance. | Repeating service tests for prose |
+| Utility | Run `node_modules/.bin/vp test <test-path>` for the unit and callers, plus the affected package type check. | Workspace build |
+| Dashboard component | Test interactions and denials, check types and run `bun run i18n:check` for strings. Exercise the affected browser route for runtime changes. | Unrelated browser flows |
+| Public types or exports | Check positive and negative consumers on fresh output, use the declaration row below and `bun run check:exports` for packaging. Verify installed consumers when resolution or distribution changes. | Browser runs for type-only changes |
+| Shared framework | Check affected source and compiled consumers, architecture and dependent packages. Expand to the full graph if closure is unclear. | Unaffected provider suites |
+| PostgreSQL persistence | Use disposable PostgreSQL for affected writes, rollback, contention, replay and upgrades. Check key binding and preserved records for encrypted changes. | Unrelated Dashboard tests |
+| Authentication or authorization | Exercise success, denial, revocation, expired sessions and isolation across requests or instances as applicable. Include the Management checks below for permissions. | Unrelated media or cache providers |
+| Dependencies or lockfile | Follow the dependency row below. Review resolution and trust changes, test affected consumers and expand for shared toolchain changes. | Installs on subsequent edits with identical inputs |
+
+### Build once and reuse evidence
+
+Use Node 26 and the pinned Bun version at the repository root. Install with `bun install --frozen-lockfile --ignore-scripts` on a fresh checkout or changed dependencies. Use a disposable copy if a running Dashboard depends on local output.
+
+- Inspect prerequisites with `node_modules/.bin/vp run --dry-run build:distributions`. Use the narrowest sufficient graph target, for example `node_modules/.bin/vp run build:sdk`. For fresh staged distributions use `bun run build:packages`. It includes framework prerequisites, providers and the starter, omitting the Playground application build.
+- For standalone checks such as `bun run --filter aonida typecheck`, ensure dependency outputs are current. Root `bun run typecheck` already builds the workspace once. Strict emitting builds check the framework and BullMQ. Early unchecked contracts only bootstrap dependencies. Keep SDK checks after packing, module checks against final framework declarations, Playground generation, Web and the public consumer check. Reuse the same output for subsequent export, architecture and consumer checks.
+- Reuse a successful result only with evidence of matching relevant tree content, dependency graph, lockfile, compiler and build configuration, public exports, generated inputs, environment, toolchain, fixtures and service state. Record revision, command, scope and exit status. Rebuild stale outputs. A similar diff or matching commit alone is insufficient.
+- Keep the tooling cache local. Use `node_modules/.bin/vp run --no-cache check:build-tooling` after switching runtimes or if input coverage is uncertain. Never cache secrets, sensitive runtime data or mutable integration results. Keep builds that replace output trees uncached.
+
+### Efficient sessions
+
+Search relevant files once, bound command output and save verbose logs privately. Inspect summaries and failure excerpts. Avoid repeated inventories, large diffs, generated dumps, redundant research, parallel investigations and frequent polling. Give progress updates at meaningful changes. On [resume](maintenance.md#resume), check actual Git state, checkpoint, live processes and completed evidence before continuing. A new session or account does not invalidate evidence.
+
+### Reproducing automated regression
+
+PR and integrated main jobs each audit dependencies, install once and run `bun run check:ci` in a fresh environment. Preserve both jobs and all required checks. Never bring untrusted PR artifacts into privileged workflows. To reproduce the complete offline job locally after the dependency and Git checks below, run `bun run check:ci` with the frozen install. It stops on failure. Rerun the failing command and any affected downstream checks. The export checker reads npm's local dry-run pack inventory without executing exports.
 
 ## Future performance decisions
+
+Measure the smallest meaningful scenario for changes to query plans or counts, frequent authorization, caching, serialization, encryption, search, pagination, request amplification, hot Dashboard paths, retention, throughput, serverless startup or significant bundle size. Use matched controls and assess cumulative latency and infrastructure cost. Full historical campaigns require separate authorization.
 
 Keep frozen workloads, thresholds, raw results and historical dispositions unchanged. Record the original screen outcome separately from the engineering decision. Correctness, security, transaction, recovery and hard resource limits remain mandatory.
 
@@ -62,11 +104,11 @@ The denominator includes production sources without test imports. The [coverage 
 
 ## Hosted execution
 
-The workflow pins actions to commit SHAs and verifies the Gitleaks archive against a pinned digest. It uses read-only repository access, disables persisted checkout credentials, and runs pull requests under the ordinary `pull_request` event. A fresh runner builds once and runs unit tests once. Superseded runs are cancelled and execution is bounded to 15 minutes. Coverage files stay in the local or ephemeral runner workspace. See the [GitHub Actions secure use reference](https://docs.github.com/en/actions/reference/security/secure-use) and [Bun audit reference](https://bun.com/docs/pm/cli/audit).
+The workflow pins actions to commit SHAs and verifies the Gitleaks archive against a pinned digest. It uses read-only repository access, disables persisted checkout credentials, and runs pull requests under the ordinary `pull_request` event. A fresh runner builds once and runs unit tests once. Only newer revisions of the same PR cancel obsolete work. Each main push runs independently. Execution is bounded to 15 minutes. Coverage files stay in the local or ephemeral runner workspace. See the [GitHub Actions secure use reference](https://docs.github.com/en/actions/reference/security/secure-use) and [Bun audit reference](https://bun.com/docs/pm/cli/audit).
 
 ## Stage 15.3 maintainer checks
 
-Use the full graph when shared configuration, generated contracts or transitive consumers may change. Run the stateful suites one at a time against disposable services. The offline coverage command replaces the coverage directory, including any nested source report. Archive the JSON before switching suites.
+Apply the selection rules above to shared configuration, generators and transitive consumers. Run the stateful suites one at a time against disposable services. The offline coverage command replaces the coverage directory, including any nested source report. Archive the JSON before switching suites.
 
 | When | Command from the repository root | Evidence and limits |
 | --- | --- | --- |
@@ -76,7 +118,7 @@ Use the full graph when shared configuration, generated contracts or transitive 
 | Regular offline job | `bun run check:ci` | Also runs the instruction, install trust, SBOM fixture, path, OpenAPI and property regressions. Production package code must not import tests or the PostgreSQL harness, even through type imports. Move reusable contracts into production code. Test sources can import fixtures. No extra hosted jobs. |
 | Dependency change | `bun install --frozen-lockfile --ignore-scripts`, `bun pm untrusted`, `bun run check:dependencies` | Bun 1.4.5 applies a 72-hour minimum age to new workspace resolutions. Use `bun install --ignore-scripts --minimum-release-age=0` for an urgent reviewed fix and inspect the lock diff. Frozen installs keep existing resolutions. The starter does not ship the workspace bunfig. Review all new install hooks and trust changes. |
 | Workflow change | `actionlint` and `zizmor --offline .github/workflows/quality.yml` | Optional local binaries. Review suppressions, SHA pins, checkout credentials, permissions, cache, artifact downloads and PR input handling. |
-| Declaration change | `node tooling/maintainers/editor.mjs` and `node_modules/.bin/tsc -p packages/aonida/tsconfig.consumer.json --extendedDiagnostics` | Build first. Probes SDK and model completions, literal hovers and a spelling diagnostic. Compare compiler measurements under the same conditions. Instantiations do not measure editor latency. |
+| Declaration change | `node tooling/maintainers/editor.mjs` and `node_modules/.bin/tsc -p packages/aonida/tsconfig.consumer.json --extendedDiagnostics` | Use current staged distributions. Probes SDK and model completions, literal hovers and a spelling diagnostic. Compare compiler measurements under the same conditions. Instantiations do not measure editor latency. |
 | Freeze comparison | `node tooling/maintainers/compatibility.mjs BASE_DIRECTORY FULL_BASE_SHA` | Build both clean checkouts separately. Compares declarations, distribution manifests, creator and starter bytes. Both additive and breaking changes require inspection. The script trusts the local build outputs. |
 | Consumer qualification | `bun run test:consumer` or `node tooling/maintainers/consumer.mjs npm pnpm` | Minutes. Requires the selected managers on PATH, Node, Bun, tar and network for public third-party dependencies. Uses fresh homes and caches, loopback GETs for the three unpublished archives and no registry publishing. Tests CLI, imports, NodeNext, Bundler, starter creation and managed upgrades. Does not simulate an older framework release. |
 | New generated migration | `bun tooling/maintainers/migration.mjs PATH_TO_MIGRATION.ts` | Optional Squawk 2.75.0 on PATH or set SQUAWK. Only run reviewed classes in an isolated environment. Imports execute code. Checks queued SQL for PostgreSQL 18 under the framework transaction. Review timeout policy and integer capacity separately. Dynamic SQL, existing data, locking and failed upgrades require real database tests. Never rewrite applied history. |
@@ -102,7 +144,7 @@ Only individually reviewed, digest-pinned render wrappers in tooling/testing/beh
 
 ## Stage 15.3.1 local qualification
 
-- Build the entire workspace before testing installed consumers. A package-only build can stage stale compiled modules. Run the same Management HTTP tests with and without `--config coverage.config.ts`.
+- Use current output from the workspace build or `bun run build:packages` before testing installed consumers. Building the framework alone can stage stale modules. Run the same Management HTTP tests with and without `--config coverage.config.ts`.
 - Use `bun run test:consumer` with adequate space on the temporary filesystem. Set TMPDIR to a fresh private disk-backed directory on small tmpfs hosts. Each completed manager releases its cache and installation before the next one.
 - In an isolated built copy, copy `tooling/maintainers/stryker.access.json` to the root and run `stryker run stryker.access.json`. Save the JSON report outside the copy before changing a campaign. For Local API filtering and relationships use only `packages/modules/auth/application-documents.ts:135-141` and the matching application-documents.test.mjs suite with source resolution.
 - Use the [profile C procedure](../examples/production/README.md) with a fresh project, capture the archive and OS inventory and scan that same local image archive with Trivy and Grype. Record database dates, package matches, unique IDs and available fixes. Qualify 30 full windows after warm-up. Perform failure drills only while idle.
@@ -136,7 +178,7 @@ Use an isolated checkout at a recorded revision. Give a fresh session one task, 
 
 ### Installed application exercise
 
-After the workspace build, `bun run test:consumer` uses packed artifacts and the [blog fixture](../tooling/maintainers/fixtures/blog.ts.txt). It checks model registration, field localization, relationship targets, a module, email adapter, private selection rejection, invalid configuration, updated starter instructions and the installed SDK example under both TypeScript resolutions. It does not prove live authorization or migrate a database. For storage changes separately follow [migration review](aonida/migrations.md) on an isolated copy.
+With current staged distributions, `bun run test:consumer` uses packed artifacts and the [blog fixture](../tooling/maintainers/fixtures/blog.ts.txt). It checks model registration, field localization, relationship targets, a module, email adapter, private selection rejection, invalid configuration, updated starter instructions and the installed SDK example under both TypeScript resolutions. It does not prove live authorization or migrate a database. For storage changes separately follow [migration review](aonida/migrations.md) on an isolated copy.
 
 For an offline comparison, give fresh sessions the same generated schema, SDK, package manifest and installed guides. Vary only the availability of starter instructions and skills. Ask for a typed function returning the first ten Polish article titles. Check strict compilation and capture one SDK request with an injected transport. Require page 1, limit 10, locale `pl`, only `title` selected and results in order. Record consulted files, retries and failures. Do not enable editorial MCP for this task.
 
