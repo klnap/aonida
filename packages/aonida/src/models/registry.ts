@@ -488,7 +488,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     relationship: ['relationTo', 'hasMany', 'weak', 'inverse', 'assignment', 'filter'], userReference: ['relationTo', 'hasMany', 'weak', 'inverse', 'assignment', 'filter'], polymorphicRelationship: ['targets', 'hasMany'], union: ['variants'],
     table: ['columns', 'maxColumns', 'maxRows', 'allowedColumnTypes'],
     assetUsage: ['relationTo', 'usage'],
-    richText: ['editor'],
+    richText: ['editor', 'minLength', 'maxLength', 'minWords', 'maxWords', 'allowedNodes', 'allowedMarks', 'headingLevels', 'linkProtocols'],
   }
   if (isTextField(field)) {
     if (field.trim !== undefined && typeof field.trim !== 'boolean' ||

@@ -367,7 +367,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
     case 'richText':
       try {
         return validateCustomValue(field,
-          validateAndNormalizeRichText(value, options.richText?.resolve(field.richTextFeatures, field.excludedRichTextFeatures) ?? [], { normalizeIds: options.normalizeRichTextIds !== false, ...(options.normalizeRichTextAnchors === undefined ? {} : { normalizeAnchors: options.normalizeRichTextAnchors }) }) as JsonValue,
+          validateAndNormalizeRichText(value, options.richText?.resolve(field.richTextFeatures, field.excludedRichTextFeatures) ?? [], { ...(field.richTextConstraints && { constraints: field.richTextConstraints, complete: options.complete }), normalizeIds: options.normalizeRichTextIds !== false, ...(options.normalizeRichTextAnchors === undefined ? {} : { normalizeAnchors: options.normalizeRichTextAnchors }) }) as JsonValue,
           path, options)
       } catch (error) {
         throw invalid(path, error instanceof Error ? error.message : 'invalid ProseMirror document', { reason: 'invalidRichText' })

@@ -594,3 +594,21 @@ const scene = imageMap({ shapes: ['point', 'rectangle', 'polygon'],
 Embed accepts a strict pair such as `{ provider: 'vimeo', url: 'https://vimeo.com/123' }`. Select YouTube watch, shorts, embed or short links, Vimeo numeric links, Spotify track, album, playlist, episode or show links, SoundCloud artist/track paths or Figma file, design or proto paths. Use lowercase provider names. Remove tracking parameters. Validation performs no network access and makes no availability guarantee. Consumers must construct trusted player URLs for their own renderer.
 
 Image maps contain a source image usage and up to 500 ordered markers. Each marker has a stable array ID, metadata from the supplied fields and geometry. Use `{ type: 'point', x: 0.2, y: 0.5 }`, add width and height for rectangles, or supply a polygon with 3–128 distinct points in the points array. Polygons close implicitly. Coordinates are fractions of the oriented original before crop. A consumer must map them through the current crop. Polygon validation checks bounds and nonzero signed area without proving simplicity. Both presets use standard localization and existing JSON, group and array storage. Interactive editing and rendering are separate work.
+
+## Rich text policies
+
+### Example Usage
+
+A localized editorial summary can allow short paragraphs, selected headings and HTTPS links while retaining the configured Tiptap extensions.
+
+```ts
+import { richText } from 'aonida/fields'
+
+const summary = richText({
+  localized: true, minWords: 5, maxLength: 600,
+  allowedNodes: ['heading', 'paragraph', 'text'], headingLevels: [2, 3],
+  allowedMarks: ['bold', 'link'], linkProtocols: ['https'],
+})
+```
+
+Allowed nodes exclude the mandatory doc root. Include text for prose. Empty allowedMarks forbids marks. Link protocols can include http, https, mailto, tel, cms and relative. Existing link safety and reference rules still apply. The schema checks node and mark structure. Text limits use ProseMirror textBetween with a newline between blocks, matching plain text extraction. Length counts UTF-16 code units and words are non-whitespace runs. Attributes and IDs do not contribute. Minimum counts apply to complete writes. Maximum counts and structure apply to drafts as well. The policy does not change toolbar configuration or storage.

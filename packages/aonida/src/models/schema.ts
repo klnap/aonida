@@ -95,6 +95,7 @@ export interface CompiledField {
   readonly filter?: import('./types.js').RelationshipFilter
   readonly expression?: import('./types.js').ComputationExpression
   readonly resultType?: import('./types.js').ComputationResultType
+  readonly richTextConstraints?: import('./types.js').RichTextConstraints
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly CompiledField[]
@@ -651,6 +652,7 @@ function compileField(
     ...(field.type === 'union' && 'variants' in field ? { variants: field.variants.map(variant => ({ ...variant, label: normalizeDashboardText(variant.label, `${modelId}.${path}.${variant.id}.label`) })) } : {}),
     ...(field.type === 'externalReference' && 'allowedHosts' in field && field.allowedHosts ? { allowedHosts: [...field.allowedHosts] } : {}),
     ...(field.type === 'computed' || field.type === 'generated' ? { resultType: field.resultType, expression: structuredClone(field.expression) } : {}),
+    ...(field.type === 'richText' && richTextConstraints(field as import('./types.js').RichTextField, path)),
     ...('editor' in field && field.editor?.features ? { richTextFeatures: [...field.editor.features] } : {}),
     ...('editor' in field && field.editor?.exclude ? { excludedRichTextFeatures: [...field.editor.exclude] } : {}),
     ...(children ? { fields: children } : {}),
@@ -909,4 +911,26 @@ function resolveConditionDefinition(fields: readonly CompiledField[], path: read
 export function localeFlagUrl(flag: string): string | undefined {
   const svg = (flagSvgs as Readonly<Record<string, string | undefined>>)[flag]
   return typeof svg === 'string' ? `data:image/svg+xml,${encodeURIComponent(svg)}` : undefined
+}
+
+
+function richTextConstraints(field: import('./types.js').RichTextField, path: string) {
+  const constraints: Record<string, number | readonly (string | number)[]> = {}
+  for (const key of ['minLength', 'maxLength', 'minWords', 'maxWords'] as const) {
+    const value = field[key]
+    if (value === undefined) continue
+    if (!Number.isSafeInteger(value) || value < 0) fail('INVALID_FIELD', 'Invalid ' + key + ' at ' + path)
+    constraints[key] = value
+  }
+  if ((field.minWords ?? 0) > (field.maxWords ?? Infinity)) fail('INVALID_FIELD', 'Invalid word limits at ' + path)
+  for (const key of ['allowedNodes', 'allowedMarks', 'headingLevels', 'linkProtocols'] as const) {
+    const items = field[key]
+    if (items === undefined) continue
+    if (!Array.isArray(items) || items.length !== new Set<unknown>(items).size ||
+        items.some(item => key === 'headingLevels' ? ![1, 2, 3, 4, 5, 6].includes(item)
+          : key === 'linkProtocols' ? !['https', 'http', 'tel', 'mailto', 'cms', 'relative'].includes(item)
+          : typeof item !== 'string' || !item.trim())) fail('INVALID_FIELD', 'Invalid ' + key + ' at ' + path)
+    constraints[key] = [...items]
+  }
+  return Object.keys(constraints).length ? { richTextConstraints: constraints as import('./types.js').RichTextConstraints } : {}
 }

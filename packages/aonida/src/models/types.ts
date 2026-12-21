@@ -273,7 +273,17 @@ export interface AssetUsageField extends FieldBase<'assetUsage'> {
 
 export interface MediaFramingField extends FieldBase<'mediaFraming'> {}
 
-export interface RichTextField extends FieldBase<'richText'> {
+export interface RichTextConstraints {
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly minWords?: number
+  readonly maxWords?: number
+  readonly allowedNodes?: readonly string[]
+  readonly allowedMarks?: readonly string[]
+  readonly headingLevels?: readonly (1 | 2 | 3 | 4 | 5 | 6)[]
+  readonly linkProtocols?: readonly ('https' | 'http' | 'mailto' | 'tel' | 'cms' | 'relative')[]
+}
+export interface RichTextField extends FieldBase<'richText'>, RichTextConstraints {
   readonly editor?: {
     /** Add registered module features to the default rich-text toolset. */
     readonly features?: readonly string[]

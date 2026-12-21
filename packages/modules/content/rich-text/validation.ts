@@ -32,7 +32,7 @@ export class RichTextValidationError extends Error {
 const schemas = new WeakMap<object, Schema>()
 
 /** Validates canonical ProseMirror JSON, then fills only missing stable node IDs. */
-export function validateAndNormalizeRichText(value: unknown, extensions: Extensions, options: { normalizeIds?: boolean; normalizeAnchors?: boolean; limits?: Partial<RichTextLimits> } = {}): JSONContent {
+export function validateAndNormalizeRichText(value: unknown, extensions: Extensions, options: { constraints?: NonNullable<import('aonida/models/schema').CompiledField['richTextConstraints']>; complete?: boolean; normalizeIds?: boolean; normalizeAnchors?: boolean; limits?: Partial<RichTextLimits> } = {}): JSONContent {
   const limits = { ...defaultRichTextLimits, ...options.limits }
   preflightJson(value, limits)
   let encoded: string
@@ -42,6 +42,7 @@ export function validateAndNormalizeRichText(value: unknown, extensions: Extensi
 
   let schema = schemas.get(extensions)
   if (!schema) { schema = getSchema(extensions); schemas.set(extensions, schema) }
+  const rules = options.constraints
   let nodeCount = 0
   let textLength = 0
   const ids = new Set<string>()
@@ -52,6 +53,11 @@ export function validateAndNormalizeRichText(value: unknown, extensions: Extensi
     if (!isRecord(current.node)) throw new RichTextValidationError(`Expected a node object at ${current.path}.`)
     const node = current.node
     if (typeof node.type !== 'string') throw new RichTextValidationError(`Missing node type at ${current.path}.`)
+    if (node.type !== 'doc' && rules?.allowedNodes && !rules.allowedNodes.includes(node.type))
+      throw new RichTextValidationError('Node is not permitted at ' + current.path)
+    if (node.type === 'heading' && rules?.headingLevels &&
+        !rules.headingLevels.some(level => level === (isRecord(node.attrs) ? node.attrs.level ?? 1 : 1)))
+      throw new RichTextValidationError('Heading level is not permitted at ' + current.path)
     const nodeType = schema.nodes[node.type]
     if (!nodeType) throw new RichTextValidationError(`Unknown node "${node.type}" at ${current.path}.`)
     for (const key of Object.keys(node)) if (!['type', 'attrs', 'content', 'marks', 'text'].includes(key)) throw new RichTextValidationError(`Unsupported property "${key}" at ${current.path}.`)
@@ -77,6 +83,8 @@ export function validateAndNormalizeRichText(value: unknown, extensions: Extensi
       if (!Array.isArray(node.marks)) throw new RichTextValidationError(`Node marks must be an array at ${current.path}.`)
       for (const [index, rawMark] of node.marks.entries()) {
         if (!isRecord(rawMark) || typeof rawMark.type !== 'string') throw new RichTextValidationError(`Invalid mark at ${current.path}.`)
+        if (rules?.allowedMarks && !rules.allowedMarks.includes(rawMark.type))
+          throw new RichTextValidationError('Mark is not permitted at ' + current.path)
         const markType = schema.marks[rawMark.type]
         if (!markType) throw new RichTextValidationError(`Unknown mark "${rawMark.type}" at ${current.path}.`)
         for (const key of Object.keys(rawMark)) if (!['type', 'attrs'].includes(key)) throw new RichTextValidationError(`Unsupported mark property "${key}" at ${current.path}.`)
@@ -84,6 +92,10 @@ export function validateAndNormalizeRichText(value: unknown, extensions: Extensi
         if (rawMark.type === 'link') {
           const href = isRecord(rawMark.attrs) ? rawMark.attrs.href : undefined
           if (typeof href !== 'string' || !isSafeRichTextUrl(href)) throw new RichTextValidationError(`Unsafe or invalid link URL at ${current.path}.`)
+          if (rules?.linkProtocols) {
+            const protocol = /^([a-z][a-z0-9+.-]*):/i.exec(href.trim())?.[1]?.toLowerCase() ?? 'relative'
+            if (!rules.linkProtocols.some(item => item === protocol)) throw new RichTextValidationError('Link protocol is not permitted at ' + current.path)
+          }
           const target = isRecord(rawMark.attrs) ? rawMark.attrs.target : undefined
           if (target !== undefined && target !== null && target !== '_blank' && target !== '_self') throw new RichTextValidationError(`Unsupported link target at ${current.path}.`)
           const attrs = isRecord(rawMark.attrs) ? rawMark.attrs : {}
@@ -105,6 +117,16 @@ export function validateAndNormalizeRichText(value: unknown, extensions: Extensi
   try {
     const parsed = ProseMirrorNode.fromJSON(schema, value)
     parsed.check()
+    if (rules && (rules.minLength !== undefined || rules.maxLength !== undefined || rules.minWords !== undefined || rules.maxWords !== undefined)) {
+      const text = parsed.textBetween(0, parsed.content.size, '\n')
+      if (text.length > (rules.maxLength ?? Infinity) || options.complete !== false && text.length < (rules.minLength ?? 0))
+        throw new RichTextValidationError('Visible text length is outside the configured range.')
+      if (rules.minWords !== undefined || rules.maxWords !== undefined) {
+        const words = text.match(/\S+/gu)?.length ?? 0
+        if (words > (rules.maxWords ?? Infinity) || options.complete !== false && words < (rules.minWords ?? 0))
+          throw new RichTextValidationError('Word count is outside the configured range.')
+      }
+    }
   } catch (error) {
     throw new RichTextValidationError(`Invalid ProseMirror structure: ${error instanceof Error ? error.message : 'schema validation failed'}.`)
   }
