@@ -37,7 +37,7 @@ export type OptionSource = (context: Pick<ValidationContext, 'app' | 'model' | '
   readonly parent: DocumentData
   readonly path: string
 }) => readonly (string | import('./types.js').SelectOption)[] | Promise<readonly (string | import('./types.js').SelectOption)[]>
-interface ValidationContext extends CandidateContext {
+export interface ValidationContext extends CandidateContext {
   readonly app: ValidationApp | undefined
   readonly warning: (message: string, presentation?: OperationMessage) => void
   readonly info: (message: string, presentation?: OperationMessage) => void

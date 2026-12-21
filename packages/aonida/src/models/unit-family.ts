@@ -39,9 +39,12 @@ export function defineUnitFamily<const Id extends `${string}.v${number}`, const 
     unit,
     convert: (value: string, from: Key, to: Key, precision = 32) =>
       convertWithFactors(value, unit(from), unit(to), factors, precision),
-    measurement<const T extends Options & { unit: Key; units?: readonly Key[] }>(options: T) {
+    measurement<const T extends Options & { unit: Key; units?: readonly Key[] }>(options: T):
+      Omit<T, 'unit' | 'units'> & { type: 'measurement'; unit: ReturnType<typeof unit>; units: ReturnType<typeof unit>[] } {
       const { unit: base, units = Object.keys(scales) as Key[], ...rest } = options
-      return { ...rest, type: 'measurement' as const, unit: unit(base), units: units.map(unit), [familyDefinition]: definition }
+      // Retain the compiler metadata at runtime without leaking its private symbol into consumer declarations.
+      return Object.assign({ ...rest, type: 'measurement' as const, unit: unit(base), units: units.map(unit) },
+        { [familyDefinition]: definition })
     },
   })
 }

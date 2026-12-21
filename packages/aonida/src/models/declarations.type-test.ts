@@ -398,3 +398,14 @@ const reels = defineUnitFamily('film.v1', { frame: '1', reel: '2400' })
 Model.collection({ name: 'film', fields: { length: reels.measurement({ unit: 'frame', index: true }) } })
 // @ts-expect-error a unit must belong to this module family
 reels.measurement({ unit: 'kg' })
+
+// A reusable declaration must infer callbacks even without a surrounding model.
+const normalizedSku = text({ required: true, normalize: value => value.replaceAll(' ', '-') })
+const requiredSku: true = normalizedSku.required
+const editorialTitle = text({
+  validate: ({ schema, warning, info }) => schema.superRefine(value => {
+    if (value.length > 60) warning('Long title')
+    if (!value.includes(' ')) info('Review the headline')
+  }),
+})
+void [requiredSku, editorialTitle]

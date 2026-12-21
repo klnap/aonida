@@ -316,18 +316,21 @@ Use `uniqueBy: 'sku'` for one key. Dot paths such as `region.code` can traverse 
 ### Example Usage
 
 ```ts
+import type { ZodType } from 'zod'
 import { Model } from 'aonida'
 import { datetime } from 'aonida/fields'
 
 export const reservation = Model.collection({
   name: 'reservation',
   fields: { start: datetime({ required: true }), end: datetime({ required: true }) },
-  validate: ({ schema }) => schema.refine(({ start, end }) =>
+  validate: ({ schema }): ZodType => schema.refine(({ start, end }) =>
     typeof start !== 'string' || typeof end !== 'string' || Date.parse(end) > Date.parse(start),
     { path: ['end'], message: 'End must follow start.' },
   ),
 })
 ```
+
+When exporting models from a TypeScript package, an explicit `ZodType` return annotation keeps the emitted declaration independent of the installed path to Zod. Application code can omit the annotation.
 
 A model factory receives the Zod namespace `z`, a reusable JSON record `schema`, and an isolated snapshot `document` of the effective candidate. Narrow JSON values before comparing them. The example compares instants and allows incomplete drafts. Supply explicit offsets for timestamps. A factory must return a Zod schema. The factory runs synchronously. Its returned schema may use async refinements. Keep them local and bounded because writes validate in the mutation transaction. Coercion, preprocessing, defaults, transforms and unknown-key stripping inside Zod affect validation only. The framework discards the parsed result.
 
@@ -358,6 +361,7 @@ For text and textarea, the Content create and update paths process submitted str
 A catalog can reject a discount when a PATCH changes only the regular price.
 
 ```ts
+import type { ZodType } from 'zod'
 import { Model } from 'aonida'
 import { number, text } from 'aonida/fields'
 
@@ -367,12 +371,12 @@ export const product = Model.collection({
     price: number({ min: 0 }),
     discount: number({
       min: 0,
-      validate: ({ schema, document }) => schema.refine(value =>
+      validate: ({ schema, document }): ZodType => schema.refine(value =>
         typeof document.price !== 'number' || value < document.price,
         'Discount must be lower than the regular price.',
       ).optional(),
     }),
-    sku: text({ validate: ({ z }) => z.string().min(3).optional() }),
+    sku: text({ validate: ({ z }): ZodType => z.string().min(3).optional() }),
   },
 })
 ```

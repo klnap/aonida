@@ -10,7 +10,7 @@ type Options<F extends Field> = Omit<F, 'name' | 'type' | 'admin' | 'inverse' | 
 
 function scalar<F extends Field>() {
   return <const K extends F['type']>(type: K) =>
-    <const T extends Partial<Options<F>> = {}>(options?: Exact<T, Options<F>>) =>
+    <const T extends Partial<Options<F>> = {}>(options?: Exact<T, Options<F>> & Options<F>) =>
       ({ ...options, type } as T & { readonly type: K })
 }
 
