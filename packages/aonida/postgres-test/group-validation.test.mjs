@@ -241,3 +241,31 @@ test('awaits each refinement once on effective writes and rolls back dependent f
     expect(calls).toBe(5)
   })
 }, 60000)
+
+test('resolves default dependencies once, normalizes before immutable checks and rejects revision rollback', async () => {
+  let calls = 0
+  const config = Model.collection({
+    name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
+    fields: {
+      copied: text({ defaultFrom: 'source' }),
+      source: text({ defaultFrom: 'name' }),
+      name: text({ defaultValue: ({ model }) => { calls++; return model } }),
+      code: text({ immutable: true, case: 'upper', trim: true }),
+    },
+  })
+  await customScenario([config], async ({ services: { api } }) => {
+    const created = await api.create({ model, data: { code: null } })
+    expect(created).toMatchObject({ name: model, source: model, copied: model, code: null })
+    const key = { model, id: created.id }
+    const original = (await api.findRevisions(key)).results[0]
+    const assigned = await api.update({ ...key, expectedVersion: created.version, data: { code: ' x ' } })
+    expect(assigned.code).toBe('X')
+    const latest = { ...key, expectedVersion: assigned.version }
+    const failure = { code: 'VALIDATION_FAILED', validation: { path: 'document.code' } }
+    await expect(api.update({ ...latest, data: { code: 'Y' } })).rejects.toMatchObject(failure)
+    await expect(api.update({ ...latest, data: { code: null } })).rejects.toMatchObject(failure)
+    await expect(api.restoreRevision({ ...latest, revisionId: original.id })).rejects.toMatchObject(failure)
+    expect(await api.update({ ...latest, data: { code: 'x', name: 'changed' } })).toMatchObject({ code: 'X', copied: model })
+    expect(calls).toBe(1)
+  })
+}, 60000)

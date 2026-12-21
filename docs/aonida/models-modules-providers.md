@@ -358,3 +358,28 @@ export const product = Model.collection({
 Factories receive `z`, the logical value schema, the current `value`, the effective `document`, the containing `parent` object, and the diagnostic `path`. In array and block children, parent is the current row. A table cell uses the row's cells. The `model` is the model ID, `locale` is the selected locale when present, and `operation` is create, update, publish, discard or restore. The optional `previousDocument` is the prior working state on update, revision restore or draft discard. Snapshots are frozen copies. Native constraints remain independent. Missing values skip field checks on incomplete drafts. For optional values use an optional factory result if omission is valid at publication. Explicit null reaches validation.
 
 Each candidate runs field checks sequentially, then the model check. Return a schema with `schema.refine(async value => ...)` for asynchronous checks. Do not call remote services or issue per-row queries from refinements. A shared document can have multiple publication candidates. Keep error messages free of private values.
+
+## Initial values and immutable assignments
+
+### Example Usage
+
+A warehouse can issue an inventory number after intake. Once assigned, changing the number would invalidate references printed on labels.
+
+```ts
+import { Model } from 'aonida'
+import { text, currency } from 'aonida/fields'
+
+export const inventory = Model.collection({
+  name: 'inventory',
+  fields: {
+    inventoryNumber: text({ immutable: true, unique: true, trim: true, case: 'upper' }),
+    currency: currency({ defaultValue: ({ locale }) => locale === 'pl' ? 'PLN' : 'EUR' }),
+    shippingCode: text(),
+    billingCode: text({ defaultFrom: 'shippingCode' }),
+  },
+})
+```
+
+Defaults supply missing properties during creation after before-hooks. Sibling dependencies resolve before text normalization, independent of declaration order. Null, empty strings, false, zero and empty arrays are supplied values. A synchronous default can read the model ID, field path, locale and a limited actor identity (type and nullable ID). It must return JSON or undefined. Defaults are suggestions. Never rely on them to establish ownership or permissions. Explicit-only locale creation skips initialization. Ordinary updates and restoring or discarding a draft do not invoke initializers.
+
+An immutable value is protected after the first non-null assignment, including false, zero and empty strings. An equivalent normalized assignment is allowed. Within arrays and blocks, the original row ID identifies each protected value. Reordering is allowed. Removing a protected row or changing its block type is rejected. A new locale has its own localized assignments. Restoration and discard must preserve assigned values. There is no administrator override.

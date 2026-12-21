@@ -41,6 +41,8 @@ export interface CompiledField {
   readonly suffix?: LocalizedDashboardText
   readonly admin?: import('./types.js').FieldAdminConfig
   readonly defaultValue?: import('./types.js').JsonValue
+  readonly initialize?: import('./types.js').FieldInitializer
+  readonly immutable?: true
   readonly defaultFrom?: string
   readonly min?: number
   readonly max?: number
@@ -590,7 +592,8 @@ function compileField(
         ...(field.admin.section.description === undefined ? {} : { description: normalizeDashboardText(field.admin.section.description, `${modelId}.${path}.admin.section.description`) }),
       } }),
     } } : {}),
-    ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
+    ...(field.defaultValue !== undefined && typeof field.defaultValue !== 'function' ? { defaultValue: field.defaultValue } : {}),
+    ...(field.immutable ? { immutable: true as const } : {}),
     ...('defaultFrom' in field && field.defaultFrom !== undefined ? { defaultFrom: field.defaultFrom } : {}),
     ...('min' in field && field.min !== undefined ? { min: field.min } : {}),
     ...('max' in field && field.max !== undefined ? { max: field.max } : {}),
@@ -652,6 +655,7 @@ function compileField(
       return normalize ? normalize(value) : value
     } })
   }
+  if (typeof field.defaultValue === 'function') Object.defineProperty(compiled, 'initialize', { value: field.defaultValue })
   if (field.validate) Object.defineProperty(compiled, 'validate', { value: field.validate, enumerable: false })
   return compiled
 }

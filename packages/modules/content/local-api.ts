@@ -1,3 +1,4 @@
+import { assertImmutable, initializeFields } from './field-policies.js'
 import { normalizePatch } from './normalize-patch.js'
 import { administrativeFields } from './search.js'
 import { validateTagFilter } from './tags.js'
@@ -685,7 +686,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         throw new OperationError('RELATIONSHIP_CONFLICT', 'A permanently deleted document identity cannot be reused.', { errorReason: 'mediaIdentityReserved' })
       }
     }
-    const hooked = normalizePatch(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection))
+    const hooked = normalizePatch(model.fields, initializeFields(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection), { model: model.id, locale, actor: input.context?.actor, localizedOnly: false }))
     assertNoGeneratedInput(model.fields, hooked)
     const defaults = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
     const materialized = await withGenerated(model, mergeFieldInput(model.fields, defaults.document, hooked), locale, connection, undefined, input.context)
@@ -721,7 +722,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })) {
       throw new OperationError('DUPLICATE_DOCUMENT_LOCALE', `Document "${input.id}" already has locale "${locale}".`)
     }
-    const hooked = normalizePatch(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection))
+    const submitted = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
+    const hooked = normalizePatch(model.fields, input.explicitOnly ? submitted : initializeFields(model.fields, submitted, { model: model.id, locale, actor: input.context?.actor, localizedOnly: true }))
     assertNoGeneratedInput(model.fields, hooked)
     assertInputScope(model.fields, hooked, 'localized')
     const defaults = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: !input.explicitOnly && !model.publishing, allowGenerated: true, generateIdentifiers: true, scopes: ['localized'], richText, validateCustomField })
@@ -794,7 +796,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const materialized: Record<string, JsonValue> = { ...hooked }
     mergeGenerated(model.fields, materialized, generatedSource, scope === 'shared' ? 'document' : scope === 'localized' ? 'localized' : undefined)
     const split = splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField })
-    await validateCandidate(model, mergeFieldInput(model.fields, currentData, mergeFieldData(model.fields, split.document, split.locale)), 'update', locale, currentData)
+    const candidate = mergeFieldInput(model.fields, currentData, mergeFieldData(model.fields, split.document, split.locale))
+    assertImmutable(model.fields, currentData, candidate)
+    await validateCandidate(model, candidate, 'update', locale, currentData)
     assertExistingStructureIds(model.fields, materialized, current, model)
     requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, materialized), locale)
     const paths = merge || connection.leases ? editPaths(model.fields, materialized, locale) : undefined
@@ -847,7 +851,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     requireLifecycleAction(model, current ? 'update' : 'create')
     if (!current) {
       if (input.expectedVersion !== undefined) throw new OperationError('CONCURRENCY_CONFLICT', 'The expected singleton no longer exists.')
-      const data = normalizePatch(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection))
+      const data = normalizePatch(model.fields, initializeFields(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection), { model: model.id, locale, actor: input.context?.actor, localizedOnly: false }))
       if (scope) assertInputScope(model.fields, data, scope === 'shared' ? 'document' : 'localized')
       assertNoGeneratedInput(model.fields, data)
       const defaults = splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
@@ -1186,7 +1190,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const materialized = await withGenerated(model, data, locale, connection, locale && !input.includeShared ? 'localized' : undefined, input.context)
     const split = splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField, ...(locale && !input.includeShared ? { scopes: ['localized'] } : {}) })
     const remaining = mergeFieldData(model.fields, locale && !input.includeShared ? current.document.data : split.document, split.locale)
-    await validateCandidate(model, remaining, 'discard', locale, contentData(model, composeDocument(model, current)))
+    const prior = contentData(model, composeDocument(model, current))
+    assertImmutable(model.fields, prior, remaining)
+    await validateCandidate(model, remaining, 'discard', locale, prior)
     await hierarchyFor(model, connection)?.discardDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
     const status = sameJson(remaining, contentData(model, composeDocument(model, published))) ? 'historical' : 'draft'
@@ -1234,6 +1240,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const restoredSplit = splitAndValidateDocument(model.fields, restoredData, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField, normalizeRichTextIds: false, normalizeRichTextAnchors: true })
     requireUpdateRecordAccess(model, input.context, currentRecord, mergeRecordPatch(currentRecord, restoredData), locale)
     const restoredCandidate = mergeFieldInput(model.fields, currentRecord, mergeFieldData(model.fields, restoredSplit.document, restoredSplit.locale))
+    assertImmutable(model.fields, currentRecord, restoredCandidate)
     await validateCandidate(model, restoredCandidate, 'restore', locale, currentRecord)
     await enforceReferences(connection, model, input.id, analyze(model, restoredData), 'draft', locale)
     if (!model.publishing) {

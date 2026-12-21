@@ -76,6 +76,13 @@ export type FormLayoutElement =
   | { readonly type: 'notice'; readonly id: string; readonly title: LocalizedDashboardText; readonly body: LocalizedDashboardText; readonly tone?: 'info' | 'warning' | 'success' }
   | { readonly type: 'extension'; readonly id: string; readonly extension: string; readonly props?: JsonValue }
 
+export type FieldInitializer = (context: {
+  readonly model: string
+  readonly path: string
+  readonly locale: string | undefined
+  readonly actor: { readonly type: 'user' | 'system' | 'integration' | 'unknown'; readonly id: string | null }
+}) => JsonValue | undefined
+
 export interface FieldBase<TType extends string = string> {
   readonly name: string
   readonly type: TType
@@ -92,7 +99,8 @@ export interface FieldBase<TType extends string = string> {
   /** Zod 4 rules for a supplied value. Requiredness is controlled separately by `required`. */
   readonly validate?: import('./validation.js').FieldValidation<TType>
   readonly localized?: boolean
-  readonly defaultValue?: JsonValue
+  readonly defaultValue?: TType extends 'computed' | 'generated' | 'array' | 'blocks' ? never : JsonValue | FieldInitializer
+  readonly immutable?: TType extends 'computed' | 'generated' ? never : boolean
   /** Copies an unset value from a sibling field at create time; dynamic expressions are not evaluated. */
   readonly defaultFrom?: string
   readonly unique?: boolean

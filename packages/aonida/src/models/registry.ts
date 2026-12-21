@@ -465,7 +465,7 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 }
 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
-  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'trackChanges', 'content', 'admin']
+  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'immutable', 'trackChanges', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength'],
     textarea: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength', 'minRows', 'maxRows'],
@@ -518,7 +518,8 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (typeof field.pattern !== 'string' || !isSafeFieldPattern(field.pattern)) fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" must be a valid bounded pattern using literals, character classes, anchors, and at most one quantifier.`)
   }
   if (field.admin !== undefined) validateFieldAdmin(field.admin, field.type, `${path}.${field.name}.admin`)
-  for (const key of ['required', 'localized', 'unique'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
+  for (const key of ['required', 'localized', 'unique', 'immutable'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
+  if (field.immutable !== undefined && ['computed', 'generated'].includes(field.type)) fail('INVALID_FIELD', 'Derived fields cannot be immutable.')
   if (field.unique && ['group', 'array', 'blocks'].includes(field.type)) fail('INVALID_FIELD', `unique is not supported on structural field "${path}.${field.name}".`)
   if (field.trackChanges !== undefined && typeof field.trackChanges !== 'boolean') fail('INVALID_FIELD', `trackChanges at "${path}.${field.name}" must be a boolean.`)
   if (field.content !== undefined) {
@@ -555,7 +556,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   if (field.type === 'percentage' && ((field.min ?? 0) < 0 || (field.max ?? 100) > 100)) fail('INVALID_FIELD', `percentage at "${path}.${field.name}" must stay within 0 and 100.`)
   if (field.type === 'rating' && ((field.max ?? 5) < 1 || (field.max ?? 5) > 10 || !Number.isInteger(field.max ?? 5))) fail('INVALID_FIELD', `rating max at "${path}.${field.name}" must be an integer from 1 to 10.`)
   if (field.type === 'slider' && (field.min === undefined || field.max === undefined)) fail('INVALID_FIELD', `slider at "${path}.${field.name}" must define min and max.`)
-  if (field.type === 'alignment' && field.defaultValue !== undefined && !['left', 'center', 'right', 'justify'].includes(field.defaultValue as string)) fail('INVALID_FIELD', `alignment default at "${path}.${field.name}" must be left, center, right, or justify.`)
+  if (field.type === 'alignment' && field.defaultValue !== undefined && typeof field.defaultValue !== 'function' && !['left', 'center', 'right', 'justify'].includes(field.defaultValue as string)) fail('INVALID_FIELD', `alignment default at "${path}.${field.name}" must be left, center, right, or justify.`)
   if (field.type === 'primitiveList' && (typeof field.itemType !== 'string' || !['string', 'number', 'boolean'].includes(field.itemType))) fail('INVALID_FIELD', `itemType at "${path}.${field.name}" is unsupported.`)
   if (field.type === 'dictionary' && (typeof field.valueType !== 'string' || !['string', 'number', 'boolean'].includes(field.valueType))) fail('INVALID_FIELD', `valueType at "${path}.${field.name}" is unsupported.`)
   if (field.type === 'duration') {
@@ -604,7 +605,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
         localValues.add(option.value)
       }
     }
-    if ((field.type === 'multiSelect' || field.type === 'checkboxGroup') && field.defaultValue != null &&
+    if ((field.type === 'multiSelect' || field.type === 'checkboxGroup') && field.defaultValue != null && typeof field.defaultValue !== 'function' &&
         (!Array.isArray(field.defaultValue) || new Set(field.defaultValue).size !== field.defaultValue.length)) {
       fail('INVALID_FIELD', `Default choices at "${path}.${field.name}" must be a list of unique values.`)
     }
@@ -636,7 +637,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (!Number.isInteger(precision) || precision < 1 || precision > 1000 || !Number.isInteger(scale) || scale < 0 || scale > precision || field.resultType === 'bigInteger' && scale !== 0) fail('INVALID_FIELD', `Computed precision and scale at "${path}.${field.name}" are invalid.`)
     if (field.roundingMode !== undefined && !['reject', 'half-up', 'half-even', 'toward-zero'].includes(field.roundingMode)) fail('INVALID_FIELD', `Computed roundingMode at "${path}.${field.name}" is unsupported.`)
   }
-  if (field.defaultValue !== undefined) validateDefault(field.defaultValue, definition.dataType, field, path)
+  if (field.defaultValue !== undefined && typeof field.defaultValue !== 'function') validateDefault(field.defaultValue, definition.dataType, field, path)
   if (field.type === 'bigInteger' && typeof field.defaultValue === 'string' && !normalizeBigInteger(field.defaultValue, field.precision ?? 1000)) fail('INVALID_FIELD', `BigInteger default at "${path}.${field.name}" exceeds its precision.`)
   if ((field.type === 'decimal' || field.type === 'decimalRange') && typeof field.defaultValue === 'string' && !normalizeDecimal(field.defaultValue, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject')) fail('INVALID_FIELD', `Decimal default at "${path}.${field.name}" is invalid for its precision, scale, or rounding mode.`)
   if (field.type === 'richText' && 'editor' in field && field.editor !== undefined) {
@@ -682,6 +683,7 @@ function validateTableField(field: import('./types.js').TableField, path: string
 }
 
 function validateTableColumnDefault(column: Field, path: string): void {
+  if (typeof column.defaultValue === 'function') fail('INVALID_FIELD', `Table column defaults must be static at ${path}.${column.name}.`)
   if (column.defaultValue === undefined) return
   const minimum = 'min' in column ? column.min : undefined
   const maximum = 'max' in column ? column.max : undefined

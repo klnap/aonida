@@ -347,3 +347,14 @@ Model.collection({
     invalidRank: integer({ validate: ({ schema }) => schema.trim() }),
   },
 })
+
+Model.collection({
+  name: 'inventory',
+  fields: {
+    sku: text({ immutable: true, defaultValue: ({ actor, locale }) => actor.id ?? locale }),
+    // @ts-expect-error structural defaults cannot invent persistent row IDs
+    variants: array({ fields: { code: text() }, defaultValue: [] }),
+    // @ts-expect-error initializer must be synchronous
+    invalid: text({ defaultValue: async () => 'late' }),
+  },
+})
