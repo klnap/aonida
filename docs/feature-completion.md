@@ -6,7 +6,8 @@
 
 - Implemented `validate` migration, synchronous model factories, isolated validation input, effective patch and restored draft checks, scalar and compound array keys, and submitted text normalization.
 - Focused verification included the framework build and 34 tests across model validation, declarations, array keys, patch normalization and localized group validation on disposable PostgreSQL 18.7. No release or production qualification.
-- Remaining work includes field factories, async execution outside transaction locks, context and advisory issues, conditional behavior, dynamic defaults, immutable and sensitive fields, database indexes, telephone, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
+- Added candidate validation with typed scalar factories and sequential async Zod refinements. Framework and modules builds, the consumer type project and 52 focused tests passed, including PostgreSQL mutation rollback. Validation still runs inside the existing transaction.
+- Remaining work includes async execution outside transaction locks, scoped services, advisory issues, conditional behavior, dynamic defaults, immutable and sensitive fields, database indexes, telephone, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
 - Encryption and protected search remain outside this stage.
 
 ## Stage 15.6.7.B · SQLite cache provider

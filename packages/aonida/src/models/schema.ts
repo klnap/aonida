@@ -28,7 +28,7 @@ export interface CompiledField {
   readonly localized: boolean
   readonly required: boolean
   /** Server-only Zod rules. Kept non-enumerable in compiled models and never sent to clients. */
-  readonly validate?: import('zod').ZodType
+  readonly validate?: import('./validation.js').FieldValidation
   readonly unique: boolean
   readonly readOnly?: boolean
   readonly trackChanges: boolean

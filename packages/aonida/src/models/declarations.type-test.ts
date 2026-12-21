@@ -337,3 +337,13 @@ Model.singleton({ name: 'homepage', upload: true, fields: {} })
 reference('author', { to: 'page' })
 // @ts-expect-error module contributions use keyed fields
 Module({ name: 'extra', extensions: [{ model: 'article', fields: [{ name: 'title', type: 'text' }] }] })
+
+Model.collection({
+  name: 'typedChecks',
+  fields: {
+    title: text({ validate: ({ schema }) => schema.min(3).refine(async value => value.trim() !== '') }),
+    rank: integer({ validate: ({ schema }) => schema.positive() }),
+    // @ts-expect-error numeric validation has no string methods
+    invalidRank: integer({ validate: ({ schema }) => schema.trim() }),
+  },
+})

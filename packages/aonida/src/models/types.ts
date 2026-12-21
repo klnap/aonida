@@ -90,7 +90,7 @@ export interface FieldBase<TType extends string = string> {
   readonly assignment?: 'non-overlapping'
   readonly filter?: RelationshipFilter
   /** Zod 4 rules for a supplied value. Requiredness is controlled separately by `required`. */
-  readonly validate?: import('zod').ZodType
+  readonly validate?: import('./validation.js').FieldValidation<TType>
   readonly localized?: boolean
   readonly defaultValue?: JsonValue
   /** Copies an unset value from a sibling field at create time; dynamic expressions are not evaluated. */

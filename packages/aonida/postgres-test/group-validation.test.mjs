@@ -212,7 +212,32 @@ test('normalizes submitted text once before Zod and preserves it on unrelated up
     const edited = await api.update({ model, id: created.id, expectedVersion: created.version, data: { label: 'New' } })
     expect(edited.sku).toBe('É-ONE')
     expect(calls).toBe(1)
-    await expect(api.create({ model, data: { sku: 45 } })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    await expect(api.create({ model, data: { sku: 45 } })).rejects.toMatchObject({ code: 'INVALID_OPERATION', validation: { reason: 'expectedText' } })
     expect(calls).toBe(1)
+  })
+}, 60000)
+
+test('awaits each refinement once on effective writes and rolls back dependent failures', async () => {
+  let calls = 0
+  const config = Model.collection({
+    name: model, localization: 'none',
+    fields: {
+      code: text({ validate: ({ schema, document }) => schema.refine(async value => {
+        calls++
+        return value !== document.title
+      }, 'Use a distinct code') }),
+      title: text({ validate: z.string().refine(async value => value !== 'reserved') }),
+    },
+    validate: ({ schema }) => schema.refine(async value => value.title !== 'blocked'),
+  })
+  await customScenario([config], async ({ services: { api } }) => {
+    const created = await api.create({ model, data: { code: 'A', title: 'B' } })
+    expect(calls).toBe(1)
+    const update = title => api.update({ model, id: created.id, expectedVersion: created.version, data: { title } })
+    await expect(update('A')).rejects.toMatchObject({ validation: { path: 'document.code' } })
+    await expect(update('reserved')).rejects.toMatchObject({ validation: { path: 'document.title' } })
+    await expect(update('blocked')).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    expect(await update('C')).toMatchObject({ title: 'C', code: 'A', version: created.version + 1 })
+    expect(calls).toBe(5)
   })
 }, 60000)

@@ -12,7 +12,7 @@ import { isRichTextRequiredValue, validateAndNormalizeRichText } from './rich-te
 import { normalizeMediaFraming } from '../media/framing.js'
 import { hasFlag } from 'country-flag-icons'
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from 'aonida/models/exact-number'
-import { validDate, validDateTime, validateRules } from 'aonida/models/validation'
+import { validDate, validDateTime } from 'aonida/models/validation'
 
 const protectedKeys = new Set(['id', 'localeId', 'locale', 'parentId', 'documentId', 'createdAt', 'updatedAt', 'singletonKey'])
 
@@ -118,7 +118,6 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
 }
 
 export function validateValue(field: CompiledField, value: unknown, path: string, options: ValidationOptions): JsonValue {
-  validateRules(field.validate, value, path)
   if (field.type === 'identifier') {
     const identifier = typeof value === 'string' ? normalizeKebabCase(value) : ''
     if (!identifier || [...identifier].length > 128) {

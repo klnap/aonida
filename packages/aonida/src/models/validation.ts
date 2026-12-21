@@ -3,25 +3,144 @@ import type { JsonValue } from '../contracts/wire-types.js'
 import { ValidationError, validationIssuesFrom } from '../errors.js'
 import type { ValidationIssue } from '../errors.js'
 
+import type { CompiledField, CompiledModel } from './schema.js'
+
 const documentSchema = z.record(z.string(), z.json())
+const primitives = { string: z.string(), number: z.number(), boolean: z.boolean(), json: z.json() }
 type DocumentData = Readonly<Record<string, JsonValue>>
-export type ModelValidation = z.ZodType | ((context: {
+type NativeSchema<T extends string> =
+  T extends 'number' | 'integer' | 'percentage' | 'slider' | 'rating' | 'duration' ? z.ZodNumber :
+  T extends 'checkbox' ? z.ZodBoolean :
+  T extends 'text' | 'textarea' | 'email' | 'telephone' | 'identifier' | 'url' | 'slug' | 'code' | 'markdown' | 'date' | 'datetime' | 'time' | 'bigInteger' | 'decimal' | 'currency' | 'country' | 'language' | 'locale' | 'timezone' | 'color' | 'icon' | 'link' | 'userReference' ? z.ZodString :
+  z.ZodType
+
+interface CandidateContext {
+  readonly model: string
+  readonly operation: 'create' | 'update' | 'publish' | 'restore' | 'discard'
+  readonly locale: string | undefined
+  readonly previousDocument: DocumentData | undefined
+}
+
+interface ValidationContext extends CandidateContext {
   readonly z: typeof z
-  readonly schema: typeof documentSchema
   readonly document: DocumentData
+}
+
+export type ModelValidation = z.ZodType | ((context: ValidationContext & {
+  readonly schema: typeof documentSchema
 }) => z.ZodType)
 
-export function validateModelData(validate: ModelValidation | undefined, document: DocumentData, allowMissing = false): void {
-  if (!validate) return
-  if (typeof validate !== 'function') return validateRules(validate, document, 'document', allowMissing)
-  let schema: z.ZodType
-  try {
-    schema = validate({ z, schema: documentSchema, document: structuredClone(document) })
-    if (!schema || typeof schema.safeParse !== 'function') throw new TypeError('Expected a Zod schema.')
-  } catch {
-    throw new ValidationError('The model validate factory must return a Zod schema.')
+export type FieldValidation<T extends string = string> = z.ZodType | {
+  factory(context: ValidationContext & {
+    readonly schema: NativeSchema<T>
+    readonly value: JsonValue | undefined
+    readonly parent: DocumentData
+    readonly path: string
+  }): z.ZodType
+}['factory']
+
+function nativeSchema(field: CompiledField) {
+  switch (field.dataType) {
+    case 'string': case 'date': case 'datetime': case 'decimal': case 'bigInteger': return primitives.string
+    case 'number': return primitives.number
+    case 'boolean': return primitives.boolean
+    default: return primitives.json
   }
-  validateRules(schema, document, 'document', allowMissing)
+}
+
+const planned = new WeakMap<readonly CompiledField[], readonly CompiledField[]>()
+function validators(fields: readonly CompiledField[]): readonly CompiledField[] {
+  const cached = planned.get(fields)
+  if (cached) return cached
+  const active = fields.filter(field => field.validate ||
+    field.fields && validators(field.fields).length ||
+    field.columns && validators(field.columns).length ||
+    field.blocks?.some(block => validators(block.fields).length))
+  planned.set(fields, active)
+  return active
+}
+
+function record(value: JsonValue | undefined): value is DocumentData {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function immutableSnapshot<T>(value: T): T {
+  function freeze(item: unknown) {
+    if (!item || typeof item !== 'object' || Object.isFrozen(item)) return
+    Object.freeze(item)
+    for (const child of Object.values(item)) freeze(child)
+  }
+  const copy = structuredClone(value)
+  freeze(copy)
+  return copy
+}
+
+async function parseCandidate(schema: z.ZodType, input: unknown, path: string, allowMissing: boolean) {
+  let result
+  try {
+    result = await schema.safeParseAsync(input !== null && typeof input === 'object' ? structuredClone(input) : input)
+  } catch {
+    throw new ValidationError('The validation callback failed.')
+  }
+  if (!result.success) {
+    const error = validationError(result.error, undefined, path, allowMissing, input)
+    if (error) throw error
+  }
+}
+
+function resolveSchema(factory: () => z.ZodType): z.ZodType {
+  try {
+    const schema = factory()
+    if (schema && typeof schema.safeParseAsync === 'function') return schema
+  } catch {
+    // Factory exceptions can include protected application data.
+  }
+  throw new ValidationError('A validate factory must return a Zod schema.')
+}
+
+/** One sequential pass per effective candidate. No speculative synchronous parse of async refinements. */
+export async function validateCandidate(model: CompiledModel, data: DocumentData, operation: CandidateContext['operation'],
+  locale?: string, previousDocument?: DocumentData): Promise<void> {
+  const fields = validators(model.fields)
+  if (!fields.length && !model.validate) return
+  const draft = operation !== 'publish'
+  let context: ValidationContext | undefined
+  const snapshot = () => context ??= { z, model: model.id, operation, locale,
+    document: immutableSnapshot(data), previousDocument: previousDocument && immutableSnapshot(previousDocument) }
+
+  async function visit(plan: readonly CompiledField[], parent: DocumentData, prefix: string) {
+    for (const field of plan) {
+      const path = prefix + '.' + field.name
+      const value = Object.hasOwn(parent, field.name) ? parent[field.name] : undefined
+      const validate = field.validate
+      if (validate && (value !== undefined || typeof validate === 'function' && (!draft || !model.publishing))) {
+        const schema = typeof validate === 'function'
+          ? resolveSchema(() => validate({ ...snapshot(), schema: nativeSchema(field), path,
+            parent: parent === data ? snapshot().document : immutableSnapshot(parent), value: immutableSnapshot(value) }))
+          : validate
+        await parseCandidate(schema, value, path, false)
+      }
+      if (field.type === 'group' && field.fields && record(value)) {
+        await visit(validators(field.fields), value, path)
+      } else if (Array.isArray(value) && (field.type === 'array' || field.type === 'blocks')) {
+        for (const [index, row] of value.entries()) {
+          if (!record(row)) continue
+          const children = field.type === 'array' ? field.fields : field.blocks?.find(block => block.id === row.type)?.fields
+          if (children) await visit(validators(children), row, path + '[' + index + ']')
+        }
+      } else if (field.columns && record(value) && Array.isArray(value.rows)) {
+        for (const [index, row] of value.rows.entries()) {
+          if (record(row) && record(row.cells)) await visit(validators(field.columns), row.cells, path + '.rows[' + index + '].cells')
+        }
+      }
+    }
+  }
+  if (fields.length) await visit(fields, data, 'document')
+  const validate = model.validate
+  if (validate) {
+    const schema = typeof validate === 'function' ? resolveSchema(() => validate({ ...snapshot(), schema: documentSchema })) : validate
+    await parseCandidate(schema, data, 'document', draft)
+  }
 }
 
 /** Applies a Zod rule and deliberately discards its parsed output so model data is never rewritten. */

@@ -79,7 +79,7 @@ Register `catalog` in the application's `modules` and keep `article` registered.
 
 Replace `rules` with `validate` on fields and models. Existing Zod schemas can be reused unchanged. The old key is rejected at initialization.
 
-Use Zod 4 schemas for field rules, cross-field model rules, Operations, Events, and Jobs. A field's `required` flag remains a model semantic: it is enforced by publication and other completeness checks, while drafts can be saved incomplete. Field rules validate values supplied for that field; model rules validate the assembled document. For rules that should run while a draft is incomplete, model schema keys must allow omission (for example with `.optional()`), while field `required` and publication checks continue to enforce completeness. Localized rules run against the selected locale without materializing fallback values.
+Use Zod 4 schemas for field rules, cross-field model rules, Operations, Events, and Jobs. A field's `required` flag remains a model semantic: it is enforced by publication and other completeness checks, while drafts can be saved incomplete. Field refinements and model checks run against the assembled document, including unchanged values. For rules that should run while a draft is incomplete, model schema keys must allow omission (for example with `.optional()`), while field `required` and publication checks continue to enforce completeness. Localized rules run against the selected locale without materializing fallback values.
 
 ```ts
 import { Model } from 'aonida'
@@ -307,7 +307,7 @@ export const reservation = Model.collection({
 })
 ```
 
-A synchronous model factory receives the Zod namespace `z`, a reusable JSON record `schema`, and an isolated snapshot `document` of the effective candidate. Narrow JSON values before comparing them. The example compares instants and allows incomplete drafts. Supply explicit offsets for timestamps. A factory must return a Zod schema. Keep it pure and local. Async refinements are unsupported here. Coercion, preprocessing, defaults, transforms and unknown-key stripping inside Zod affect validation only. The framework discards the parsed result.
+A model factory receives the Zod namespace `z`, a reusable JSON record `schema`, and an isolated snapshot `document` of the effective candidate. Narrow JSON values before comparing them. The example compares instants and allows incomplete drafts. Supply explicit offsets for timestamps. A factory must return a Zod schema. The factory runs synchronously. Its returned schema may use async refinements. Keep them local and bounded because writes validate in the mutation transaction. Coercion, preprocessing, defaults, transforms and unknown-key stripping inside Zod affect validation only. The framework discards the parsed result.
 
 ## Normalizing submitted text
 
@@ -328,3 +328,33 @@ export const sku = () => text({
 ```
 
 For text and textarea, the Content create and update paths process submitted strings after before-hooks. The order is Unicode normalization (NFC, NFD, NFKC or NFKD), whitespace trimming, locale-independent case conversion (lower, upper or preserve), then the synchronous custom function. Checks and generated fields see the result. Unset options leave the string alone. Null and non-string values go directly to existing field checks. Write pure, deterministic, idempotent functions. Submitting a whole array resubmits its rows. This pass does not backfill old data, process omitted defaults or rewrite stored snapshots on read, publication or restoration.
+
+## Contextual field validation
+
+### Example Usage
+
+A catalog can reject a discount when a PATCH changes only the regular price.
+
+```ts
+import { Model } from 'aonida'
+import { number, text } from 'aonida/fields'
+
+export const product = Model.collection({
+  name: 'product',
+  fields: {
+    price: number({ min: 0 }),
+    discount: number({
+      min: 0,
+      validate: ({ schema, document }) => schema.refine(value =>
+        typeof document.price !== 'number' || value < document.price,
+        'Discount must be lower than the regular price.',
+      ).optional(),
+    }),
+    sku: text({ validate: ({ z }) => z.string().min(3).optional() }),
+  },
+})
+```
+
+Factories receive `z`, the logical value schema, the current `value`, the effective `document`, the containing `parent` object, and the diagnostic `path`. In array and block children, parent is the current row. A table cell uses the row's cells. The `model` is the model ID, `locale` is the selected locale when present, and `operation` is create, update, publish, discard or restore. The optional `previousDocument` is the prior working state on update, revision restore or draft discard. Snapshots are frozen copies. Native constraints remain independent. Missing values skip field checks on incomplete drafts. For optional values use an optional factory result if omission is valid at publication. Explicit null reaches validation.
+
+Each candidate runs field checks sequentially, then the model check. Return a schema with `schema.refine(async value => ...)` for asynchronous checks. Do not call remote services or issue per-row queries from refinements. A shared document can have multiple publication candidates. Keep error messages free of private values.

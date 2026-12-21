@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { compileAppSchema } from '../application/app-services.js'
 import { ValidationError } from '../errors.js'
 import { Job, parseJobInput } from '../../../modules/jobs/jobs.js'
-import { validateModelData, validateRules } from './validation.js'
+import { validateCandidate, validateRules } from './validation.js'
 
 describe('Zod-backed model rules', () => {
   test('uses the same structured validation contract for inferred Zod job input', () => {
@@ -109,16 +109,37 @@ test('rejects obsolete validation keys with an actionable diagnostic', () => {
   expect(() => compileAppSchema({ models: [{ ...model, fields: [{ ...field, ...legacy }] }] })).toThrow(/rules with validate/)
 })
 
-test('isolates input from factory and refinement mutations and preserves nested issue paths', () => {
+test('isolates input from factory and refinement mutations and preserves nested issue paths', async () => {
   const data = { price: 4, item: { discount: 5 } }
-  expect(() => validateModelData(({ schema, document }) => {
-    Object.assign(document.item!, { discount: 0 })
+  const model = compileAppSchema({ models: [{ id: 'products', localization: 'none', fields: [{ type: 'number', name: 'price' }] }] }).models[0]!
+  await expect(validateCandidate({ ...model, validate: ({ schema, document }) => {
+    expect(Object.isFrozen(document.item)).toBe(true)
     return schema.superRefine((value, context) => {
       Object.assign(value.item!, { discount: 1 })
       context.addIssue({ code: 'custom', path: ['item', 'discount'], message: 'Too high' })
     })
-  }, data)).toThrow(expect.objectContaining({ validation: expect.objectContaining({ path: 'document.item.discount' }) }))
-  validateModelData(z.any().transform(value => { value.item.discount = 0 }), data)
+  } }, data, 'create')).rejects.toMatchObject({ validation: { path: 'document.item.discount' } })
+  await validateCandidate({ ...model, validate: z.any().transform(value => { value.item.discount = 0 }) }, data, 'create')
   expect(data.item.discount).toBe(5)
-  expect(() => validateModelData(() => { throw new Error('confidential') }, data)).toThrow(/must return a Zod schema/)
+  await expect(validateCandidate({ ...model, validate: () => { throw new Error('confidential') } }, data, 'create')).rejects.toThrow(/must return a Zod schema/)
+})
+
+test('runs nested async refinements in order with root, row and previous values', async () => {
+  const calls: string[] = []
+  const model = compileAppSchema({ models: [{
+    id: 'products', localization: 'none',
+    fields: [{ type: 'array', name: 'items', fields: [{ name: 'code', type: 'text',
+      validate: ({ schema, document, parent, previousDocument, path, operation }) => {
+        calls.push(path)
+        expect(operation).toBe('update')
+        expect(previousDocument?.limit).toBe(5)
+        return schema.refine(async value => value !== parent.name && document.limit === 2, 'Invalid code')
+      },
+    }] }],
+  }] }).models[0]!
+  const data = { limit: 2, items: [{ code: 'A', name: 'B' }, { code: 'C', name: 'C' }] }
+  await expect(validateCandidate(model, data, 'update', undefined, { limit: 5 })).rejects.toMatchObject({
+    validation: { path: 'document.items[1].code', literalMessage: 'Invalid code' },
+  })
+  expect(calls).toEqual(['document.items[0].code', 'document.items[1].code'])
 })
