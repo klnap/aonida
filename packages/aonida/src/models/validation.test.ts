@@ -67,14 +67,14 @@ describe('Zod-backed model rules', () => {
 
   test('keeps field and model Zod schemas server-only in compiled metadata', () => {
     const schema = compileAppSchema({ models: [{ id: 'articles', localization: 'none',
-      rules: z.object({ title: z.string().optional() }),
-      fields: [{ name: 'title', type: 'text', rules: z.string().min(2) }],
+      validate: z.object({ title: z.string().optional() }),
+      fields: [{ name: 'title', type: 'text', validate: z.string().min(2) }],
     }] })
     const model = schema.models[0]!
-    expect(model.rules).toBeDefined()
-    expect(model.fields[0]?.rules).toBeDefined()
-    expect(JSON.stringify(model)).not.toContain('rules')
-    expect(Object.keys(model.fields[0]!).includes('rules')).toBe(false)
+    expect(model.validate).toBeDefined()
+    expect(model.fields[0]?.validate).toBeDefined()
+    expect(JSON.stringify(model)).not.toContain('validate')
+    expect(Object.keys(model.fields[0]!).includes('validate')).toBe(false)
   })
 })
 
@@ -99,4 +99,12 @@ test('the issue display limit cannot hide invalid supplied data behind omitted d
     ] }),
   )
   expect(() => validateRules(rules, { rows: rows.slice(0, 50) }, 'document', true)).not.toThrow()
+})
+
+test('rejects obsolete validation keys with an actionable diagnostic', () => {
+  const legacy = { rules: z.string() }
+  const field = { name: 'title', type: 'text' as const }
+  const model = { id: 'article', localization: 'none' as const, fields: [field] }
+  expect(() => compileAppSchema({ models: [{ ...model, ...legacy }] })).toThrow(/rules with validate/)
+  expect(() => compileAppSchema({ models: [{ ...model, fields: [{ ...field, ...legacy }] }] })).toThrow(/rules with validate/)
 })

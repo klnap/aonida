@@ -212,7 +212,8 @@ function declareModel<S extends boolean>(singleton: S) {
       throw new OperationError('INVALID_MODEL', 'Only collections support uploads, hierarchy and ordering.')
     if (['id', 'admin', 'singleton'].some(key => key in options))
       throw new OperationError('INVALID_MODEL', 'Use name and dashboard in model declarations.')
-    checkKeys<ModelOptions>(options, 'model.' + name, { name: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, rules: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+    if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
+    checkKeys<ModelOptions>(options, 'model.' + name, { name: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
     return {
       ...rest, name: options.name as T['name'], id: options.name as T['name'],
       singleton,

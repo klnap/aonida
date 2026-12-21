@@ -22,10 +22,10 @@ describe('PostgreSQL Content lifecycle', () => {
       const runtime = await createAppServices({ models: [{
         id: 'articles', lifecycle: { drafts: true, revisions: true }, localization: 'field',
         fields: [
-          { name: 'title', type: 'text', localized: true, required: true, rules: z.string().min(3) },
+          { name: 'title', type: 'text', localized: true, required: true, validate: z.string().min(3) },
           { name: 'slug', type: 'text', localized: true },
         ],
-        rules: z.object({ title: z.string().optional(), slug: z.string().optional() }).superRefine((value, context) => {
+        validate: z.object({ title: z.string().optional(), slug: z.string().optional() }).superRefine((value, context) => {
           if (value.title !== undefined && value.slug === value.title) {
             context.addIssue({ code: 'custom', path: ['slug'], message: 'Slug must differ from the title.' })
           }

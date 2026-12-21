@@ -27,7 +27,7 @@ export interface CompiledField {
   readonly localized: boolean
   readonly required: boolean
   /** Server-only Zod rules. Kept non-enumerable in compiled models and never sent to clients. */
-  readonly rules?: import('zod').ZodType
+  readonly validate?: import('zod').ZodType
   readonly unique: boolean
   readonly readOnly?: boolean
   readonly trackChanges: boolean
@@ -109,7 +109,7 @@ export interface CompiledModel {
   readonly id: string
   readonly idPrefix: string
   /** Server-only cross-field rules. Kept non-enumerable and never sent to clients. */
-  readonly rules?: import('zod').ZodType
+  readonly validate?: import('zod').ZodType
   readonly singleton: boolean
   readonly publicationCompleteness?: import('./types.js').PublicationCompleteness
   readonly lifecycle: CompiledLifecycle
@@ -219,7 +219,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     const search = compileModelSearch(models.get(model.id)!, model.fields, contributions)
     const adminSearch = compileModelSearch(models.get(model.id)!, model.fields, [], true)
     const compiled: CompiledModel = { ...model, ...(adminSearch ? { adminSearch } : {}), ...(search ? { search } : {}) }
-    if (model.rules) Object.defineProperty(compiled, 'rules', { value: model.rules, enumerable: false })
+    if (model.validate) Object.defineProperty(compiled, 'validate', { value: model.validate, enumerable: false })
     return compiled
   })
   const inactiveModules = config.inactiveModules ?? []
@@ -471,7 +471,7 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
       ...(model.path ? { path: { ...model.path } } : {}),
       ...(manualOrderField !== undefined ? { manualOrderField } : {}),
     }
-    if (model.rules) Object.defineProperty(compiled, 'rules', { value: model.rules, enumerable: false })
+    if (model.validate) Object.defineProperty(compiled, 'validate', { value: model.validate, enumerable: false })
     return compiled
   })
 }
@@ -526,7 +526,7 @@ function compileField(
     compiledColumns = field.columns.map(column => {
       const source = compileField(column, modelId, path, localized, mode, fieldTypes, blockTypes, activeFields, activeBlocks)
       const compiled = { ...source, localized }
-      if (source.rules) Object.defineProperty(compiled, 'rules', { value: source.rules, enumerable: false })
+      if (source.validate) Object.defineProperty(compiled, 'validate', { value: source.validate, enumerable: false })
       return compiled
     })
   }
@@ -617,7 +617,7 @@ function compileField(
     ...('maxRows' in field && field.maxRows !== undefined ? { maxRows: field.maxRows } : {}),
     ...('allowedColumnTypes' in field && field.allowedColumnTypes ? { allowedColumnTypes: [...field.allowedColumnTypes] } : {}),
   }
-  if (field.rules) Object.defineProperty(compiled, 'rules', { value: field.rules, enumerable: false })
+  if (field.validate) Object.defineProperty(compiled, 'validate', { value: field.validate, enumerable: false })
   return compiled
 }
 

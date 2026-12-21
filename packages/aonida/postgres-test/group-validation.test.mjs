@@ -15,7 +15,7 @@ function declaration(single = false, access) {
         fields: { code: text({ localized: false }), label: text({ localized: true }) },
       }),
     },
-    rules: z
+    validate: z
       .object({ info: z.object({ code: z.string(), label: z.string() }) })
       .superRefine(({ info }, ctx) => {
         if (info.code === info.label)
@@ -149,7 +149,7 @@ test('unexpected validation failures block publication without exposing the caus
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
     fields: { title: text({ localized: true }) },
-    rules,
+    validate: rules,
   })
   return customScenario([item], async ({ services: { api }, request }) => {
     const model = 'bulletins'

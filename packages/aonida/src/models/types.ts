@@ -90,7 +90,7 @@ export interface FieldBase<TType extends string = string> {
   readonly assignment?: 'non-overlapping'
   readonly filter?: RelationshipFilter
   /** Zod 4 rules for a supplied value. Requiredness is controlled separately by `required`. */
-  readonly rules?: import('zod').ZodType
+  readonly validate?: import('zod').ZodType
   readonly localized?: boolean
   readonly defaultValue?: JsonValue
   /** Copies an unset value from a sibling field at create time; dynamic expressions are not evaluated. */
@@ -461,7 +461,7 @@ export interface BaseModel {
   readonly search?: import("../../../modules/content/search.js").ModelSearch | false
   readonly fields: readonly Field[]
   /** Zod 4 cross-field rules for the current model data. Keep requiredness on fields. */
-  readonly rules?: import('zod').ZodType
+  readonly validate?: import('zod').ZodType
   readonly localization?: LocalizationMode
   readonly hierarchy?: true
   /** Enables native runtime-managed ordering for this collection. Ordering sources and ranking scopes are configured in the Dashboard. */

@@ -63,13 +63,14 @@ export class FieldRegistry {
     if (reservedFields.has(field.name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase())) fail('RESERVED_FIELD', `Field "${field.name}" at "${path}" conflicts with system metadata after snake_case mapping.`)
     const definition = this.#types.get(field.type)
     if (!definition) unknownDeclaration('UNKNOWN_FIELD_TYPE', `Unknown field type "${field.type}" at ${path}.${field.name}.`, `${path}.${field.name}.type`, field.type, this.#types.keys())
+    if ('rules' in field) fail('INVALID_FIELD', `Replace rules with validate at ${path}.${field.name}.`)
     validateFieldConfiguration(field, definition, path)
     if (field.admin?.translate === true && !['text', 'textarea', 'richText'].includes(field.type) &&
         (this.#owners.get(field.type) === 'core' || definition.dataType !== 'string')) {
       fail('INVALID_FIELD', `Translation opt-in at "${path}.${field.name}" requires text or a custom string field.`)
     }
-    if ('rules' in field && field.rules !== undefined && (!field.rules || typeof field.rules.safeParse !== 'function')) {
-      fail('INVALID_FIELD', `Rules for "${path}.${field.name}" must be a Zod schema.`)
+    if ('validate' in field && field.validate !== undefined && (!field.validate || typeof field.validate.safeParse !== 'function')) {
+      fail('INVALID_FIELD', `Validation for "${path}.${field.name}" must be a Zod schema.`)
     }
     try { definition.validate?.(field) }
     catch (cause) {
@@ -328,7 +329,8 @@ function validateModelShape(model: Model): void {
   if (!model.id?.trim()) fail('INVALID_MODEL', 'Model id cannot be empty.')
   try { validateDocumentIdPrefix(model.idPrefix ?? defaultDocumentIdPrefix(model.id)) }
   catch { fail('INVALID_MODEL', `Model "${model.id}" has an invalid document ID prefix.`) }
-  if (model.rules !== undefined && (!model.rules || typeof model.rules.safeParse !== 'function')) fail('INVALID_MODEL', `Model "${model.id}" rules must be a Zod schema.`)
+  if ('rules' in model) fail('INVALID_MODEL', 'Replace model rules with validate.')
+  if (model.validate !== undefined && (!model.validate || typeof model.validate.safeParse !== 'function')) fail('INVALID_MODEL', `Model "${model.id}" validate must be a Zod schema.`)
   if (model.access !== undefined) {
     const operations = new Set(['read', 'create', 'update', 'delete', 'restore', 'publish', 'unpublish', 'revision'])
     if (!model.access || typeof model.access !== 'object' || Array.isArray(model.access) ||
@@ -462,7 +464,7 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 }
 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
-  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'rules', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'trackChanges', 'content', 'admin']
+  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'trackChanges', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['minLength', 'maxLength'],
     textarea: ['minLength', 'maxLength', 'minRows', 'maxRows'],

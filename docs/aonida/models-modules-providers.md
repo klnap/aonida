@@ -65,7 +65,7 @@ const venue = Model.collection({
   name: 'venue',
   fields: {
     title: text({ required: true }),
-    code: { type: 'venueCode', localized: false, rules: z.string().regex(/^V[0-9]+$/) },
+    code: { type: 'venueCode', localized: false, validate: z.string().regex(/^V[0-9]+$/) },
     story: reference('article'),
   },
 })
@@ -77,6 +77,8 @@ Register `catalog` in the application's `modules` and keep `article` registered.
 
 ## Validation
 
+Replace `rules` with `validate` on fields and models. Existing Zod schemas can be reused unchanged. The old key is rejected at initialization.
+
 Use Zod 4 schemas for field rules, cross-field model rules, Operations, Events, and Jobs. A field's `required` flag remains a model semantic: it is enforced by publication and other completeness checks, while drafts can be saved incomplete. Field rules validate values supplied for that field; model rules validate the assembled document. For rules that should run while a draft is incomplete, model schema keys must allow omission (for example with `.optional()`), while field `required` and publication checks continue to enforce completeness. Localized rules run against the selected locale without materializing fallback values.
 
 ```ts
@@ -87,12 +89,12 @@ import { z } from 'zod'
 const article = Model.collection({
   name: 'article',
   fields: {
-    title: text({ required: true, rules: z.string().min(3) }),
+    title: text({ required: true, validate: z.string().min(3) }),
     start: integer(),
     end: integer(),
   },
   dashboard: { layout: { primary: ['title', ['start', 'end']] } },
-  rules: z.object({ start: z.number().optional(), end: z.number().optional() }).superRefine((value, context) => {
+  validate: z.object({ start: z.number().optional(), end: z.number().optional() }).superRefine((value, context) => {
     if (value.start !== undefined && value.end !== undefined && value.end < value.start) {
       context.addIssue({ code: 'custom', path: ['end'], message: 'End must be after start.' })
     }

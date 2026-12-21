@@ -118,7 +118,7 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
 }
 
 export function validateValue(field: CompiledField, value: unknown, path: string, options: ValidationOptions): JsonValue {
-  validateRules(field.rules, value, path)
+  validateRules(field.validate, value, path)
   if (field.type === 'identifier') {
     const identifier = typeof value === 'string' ? normalizeKebabCase(value) : ''
     if (!identifier || [...identifier].length > 128) {
