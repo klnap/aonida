@@ -1,3 +1,4 @@
+import { inDatabaseTransaction } from './scope.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { DatabaseAdapter, DatabaseTransaction } from '../database/types.js'
 import { OperationError } from "../errors.js"
@@ -9,7 +10,7 @@ export async function runTransaction<T>(
   work: (transaction: DatabaseTransaction, afterCommit: AfterCommit[]) => Promise<T>,
 ): Promise<T> {
   const afterCommit: AfterCommit[] = []
-  const result = await adapter.transaction(transaction => work(transaction, afterCommit))
+  const result = await adapter.transaction(transaction => inDatabaseTransaction(() => work(transaction, afterCommit)))
   try {
     for (const effect of afterCommit) await effect()
   } catch (cause) {

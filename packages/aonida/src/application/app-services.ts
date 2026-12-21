@@ -32,6 +32,10 @@ import { searchModels } from '../models/identity.js'
 import type { ApplicationSearchInput } from '../../../modules/content/search.js'
 import { administrativeFields, createContentSearch } from "../../../modules/content/search.js"
 import type { ContentSearchInput, ContentSearchResult } from "../../../modules/content/search.js"
+import { applicationCaching, type ApplicationCache } from '../providers/cache/application.js'
+import { withCachePool } from '../providers/cache/postgres.js'
+import { poolBinding } from '../database/postgres/owned-pool.js'
+import { transactionActive } from '../execution/scope.js'
 import { cacheSettings } from '../providers/cache/coordinator.js'
 import { createContentCache } from '../../../modules/content/public/cache.js'
 import { createContentAPI } from "../../../modules/content/public/index.js"
@@ -146,6 +150,7 @@ interface AppExecution {
 }
 
 export interface AppServices {
+  readonly cache: ApplicationCache
   readonly moduleLifecycle: ReturnType<typeof createModuleLifecycle>
   /** @internal Execution shared by managed operations, HTTP adapters and the background runner. */
   readonly execution: ReturnType<typeof createExecutionScope<AppExecution>>
@@ -327,11 +332,10 @@ async function closeConfiguredProviders(config: AppDefinition, logger?: Logger):
 
 async function assembleAppServices(root: ReturnType<typeof createServiceContainer>, config: AppDefinition, compiled: ReturnType<typeof compileAppDefinition>, email: EmailService, database: DatabaseAdapter | undefined, execution: AppServices['execution'], getApp?: () => import('./instance.js').App): Promise<AppServices> {
   const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications } = compiled
-  const moduleLifecycle = createModuleLifecycle(root, config.modules?.filter(module => module.enabled === false).map(module => module.name))
   const project = await initializeProject(database, schema, config)
   const redirectsModule = orderedModules.find(module => module.name === 'redirects')
   const redirectsEnabled = redirectsModule?.redirects !== undefined
-  const provider = config.providers?.cache
+  const provider = config.providers?.cache && await withCachePool(config.providers.cache, poolBinding(database))
   const services = root.register({
     database: asValue(database),
     schema: asValue(schema),
@@ -340,6 +344,10 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     ordering: asFunction(({ database, schema }) => createOrderingAPI(database, schema)).singleton(),
   })
   const cache = services.cradle.cache
+  const scopes = cache ?? applicationCaching()
+  const restricted = () => execution.entered() || transactionActive()
+  const moduleLifecycle = createModuleLifecycle(root, config.modules?.filter(module => module.enabled === false).map(module => module.name),
+    owner => scopes.scope('module:' + owner, restricted))
   const contentOptions = { ...config.contentAPI, pagination: paginationLimits(config.pagination) }
   const content = createContentAPI(schema, database?.content, contentOptions, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
   const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects, contentOptions) : undefined
@@ -482,6 +490,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const jobs = domain.jobs
   return {
     moduleLifecycle,
+    cache: scopes.scope('application', restricted),
     config: normalized,
     execution,
     fields,

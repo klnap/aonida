@@ -26,6 +26,10 @@ export function memoryCache(options: CacheOptions & { maxEntries?: number; maxBy
         bytes += entry.size
         return entry.value
       },
+      async pair(key, journal) {
+        const [value, metadata] = await Promise.all([this.get(key, 0), this.get(journal, 0)])
+        return [value, metadata] as const
+      },
       async set(key, value, ttl) { put(key, value, ttl) },
       async replace(key, expected, value, ttl) {
         const previous = entries.get(key)
