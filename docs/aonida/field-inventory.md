@@ -2,6 +2,8 @@
 
 This snapshot covers the 99 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
 
+All 99 runtime exports are distinct factories. The original 62 declarations gained one native measurement declaration, two quantity and dimension helpers, five calendar presets, five media presets, two interactive media presets, one GeoJSON preset and 21 business presets. No utility, alias or type-only export contributes to this count. Conversion helpers live in `aonida/units` and schedule evaluation in `aonida`. The inventory test compares each row with the runtime namespace.
+
 Top-level storage assumes ordinary persisted fields. A group flattens child paths into columns. Arrays and blocks store a single JSONB value and require uniform localization inside that value. Shared and localized columns live on separate tables. Draft and revision snapshots carry logical values including stable row IDs. Computed results are read-time only.
 
 Public filtering and sorting require explicit Content access on the model and field. A listed capability still requires the corresponding operation permission. Group and array filters are structural. A reference requires a public target. Search lists potential indexed text or administrative search sources from the Content search compiler. Field visibility, configured paths and permissions still apply.
