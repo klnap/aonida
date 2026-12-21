@@ -67,13 +67,18 @@ for (const entry of await readdir(dist, { recursive: true, withFileTypes: true }
   if (!entry.isFile() || !/\.(?:js|d\.ts)$/.test(entry.name)) continue
   const path = join(entry.parentPath, entry.name)
   const source = await readFile(path, 'utf8')
-  if (!source.includes('@aonida/')) continue
+  // Keep the private execution barrel relative inside the tarball. Otherwise
+  // downstream declaration emit can select it as an author-facing specifier.
+  const declaration = path.endsWith('.d.ts')
+  if (!source.includes('@aonida/') && !(declaration && source.includes('aonida/internal'))) continue
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
   const edits: { start: number; end: number; value: string }[] = []
   function visit(node: ts.Node) {
     if (ts.isStringLiteral(node) && isModuleSpecifier(node)) {
       const match =
-        internal.get(node.text) ??
+        (declaration && node.text === 'aonida/internal'
+          ? { import: join(dist, 'packages/aonida/src/execution/internal.js'), types: undefined }
+          : internal.get(node.text)) ??
         [...internal].flatMap(([key, target]) => {
           const [prefix, suffix] = key.split('*')
           if (suffix === undefined || !node.text.startsWith(prefix!) || !node.text.endsWith(suffix))
