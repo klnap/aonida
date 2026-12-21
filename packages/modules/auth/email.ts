@@ -28,7 +28,7 @@ export type AuthenticationEmailTemplateInput<K extends AuthenticationEmailKind =
   readonly copy: AuthenticationEmailCopy
 }
 
-/** Authentication-owned presentation for Better Auth's transactional messages. */
+/** Authentication-owned presentation for transactional messages. */
 export interface AuthenticationEmailConfig {
   readonly brandName?: string
   readonly logoUrl?: string

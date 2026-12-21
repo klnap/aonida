@@ -1,5 +1,17 @@
 # Feature Completion Ledger
 
+## Stage 15.6.6 · Authentication and authorization
+
+[Session and authorization examples](aonida/authorization-publication.md) · [Password transition](aonida/password-screening.md) · [Operator recovery](aonida/cli-and-diagnostics.md#local-account-recovery)
+
+Aonida owns opaque browser sessions, Argon2id, mailbox proofs and API keys. Standard App instances reuse the application PostgreSQL pool. Better Auth 1.7.29 and the matching MCP and OAuth provider packages are optional development peers and workspace test dependencies. Only development Remote MCP needs the provider for OAuth grants and tokens. The API key plugin is gone. Historical scrypt reads use Node crypto with an explicit deadline.
+
+Disposable PostgreSQL 18 checks covered fresh Playground planning and an upgrade from 0879d4a with stable account, role, team, invitation, API key, content actor, operation log and migration records. The old browser cookie failed, the prior key worked and the password changed to Argon2id. A blocked login originally read the password before a concurrent replacement committed. Admission now takes the owner lock before reading the credential again. Tests also cover proof consumption, logout against renewal, disabled accounts, credential rotation and revocation across Chromium tabs and a separate process.
+
+On matched local fixtures, top-level statements fell from 3 to 1 for session identity, 14 to 2 across three compatible accessors, 5 to 1 for permissions, 30 to 17 for a restricted list and 12 to 6 for empty media. Login pays for separate network and principal counters, transactional account locking, a fresh credential read and bounded expired-session cleanup. Counts include transaction commands. No network round trips or deployment latency were inferred.
+
+The Management contract changes only its authentication description relative to 0879d4a. The Stage 15.3 comparison still reports the same 103 historical findings on both revisions. No universal in-flight cancellation, production Remote MCP, release approval or independent certification is implied. Historical F8 and external qualification remain open.
+
 ## Stage 15.6.5.A · Search refinement
 
 [Search examples and limits](aonida/search.md) cover opt-in structured highlights, projected product and article hits, and independent group continuation. The palette groups the current window by model. Public search reuses authorized matches for counts and global ranking and joins projected documents using their native ID collation. PostgreSQL regressions cover restricted keys, filtered exact IDs, publication, accent folding, typos, Tiptap extraction and cursor boundaries. Chromium verified two model groups for `lodz`, keyboard navigation, stale responses, permissions and three requests for first, next and previous windows.

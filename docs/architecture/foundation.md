@@ -8,7 +8,7 @@ See the [Stage 06 execution review](unified-execution.md) for transaction paths,
 
 Models own document data. Modules register behavior, Operations run business logic, Events describe outcomes and Jobs defer work. Providers supply infrastructure. Core enforces shared guarantees. Each App resolves its own registrations, initializes required dependencies first, allows optional edges only after startup, and disposes resources in reverse order. Public names map to stable persistence identities independently of presentation and file paths.
 
-- createApp(config) composes one instance per application lifecycle. It owns PostgreSQL, MikroORM metadata, Kysely operations, Better Auth, configured providers, module event listeners, readiness, and orderly shutdown. startApp() is the HTTP host adapter over the same private application host; it is not another application factory.
+- createApp(config) composes one instance per application lifecycle. It owns PostgreSQL, MikroORM metadata, Kysely operations, authentication, configured providers, module event listeners, readiness, and orderly shutdown. startApp() is the HTTP host adapter over the same private application host; it is not another application factory.
 - AppConfig is defined in app.config.ts and contains database, models, modules, and providers, with explicit authentication, Dashboard, media, and delivery policy only where those integrations need it.
 - packages/aonida/src/application/ owns composition and lifecycle. packages/modules/ owns native domain models, operations, validation, business rules, and PostgreSQL query integrations. packages/providers/ owns replaceable technical adapters. The application composition boundary resolves dependencies once and validates deterministic module order and unique contributions.
 - `Config()` accepts explicit imports. `Model.collection()` and `Model.singleton()` share the keyed field normalizer with `Module()` block and extension declarations. Factories in `aonida/fields` retain the storage discriminators, including `checkbox` for `boolean()`. Root and module models enter one model registry. The compiled logical schema drives persistence metadata, validation, API projections, Dashboard metadata, and TypeGen. PostgreSQL is the supported database; MikroORM owns metadata and the connection lifecycle, while Kysely-backed SQL remains the runtime query path.
@@ -22,7 +22,7 @@ Models own document data. Modules register behavior, Operations run business log
 
 The public application exposes app.api, app.auth, app.notifications, app.email, app.media, app.storage, app.locale, app.events, app.jobs, and app.logger. Each capability belongs to its native module or the application foundation; technical providers are replaceable and optional where unrelated application work can proceed without them.
 
-- Better Auth remains internal to the native authentication module. PostgreSQL sessions and IAM records are authoritative. Protected setup, session verification, API-key grants, delegated OAuth grants, and operation access checks remain server-owned.
+- Only optional development Remote MCP OAuth uses Better Auth. PostgreSQL sessions and IAM records are authoritative. Protected setup, session verification, API-key grants, delegated OAuth grants, and operation access checks remain server-owned.
 - Email composes React Email messages and delegates delivery to the configured email adapter. The default development adapter does not deliver. Email send is synchronous; queued delivery must be explicitly requested by a feature.
 - Storage providers are named by purpose. Local Storage is the development default; Sanity remains a provider-specific external asset store. Storage, upload transport, media metadata, and browser/server processing are separate boundaries.
 - Translation is optional. Localized content operations work without a translation provider; external content requires explicit policy. Suggestions are returned for explicit acceptance.
@@ -60,7 +60,7 @@ The application migrator replays the supplied SQL journal and MikroORM files in 
 
 | Native ID | PostgreSQL schema | Responsibility |
 | --- | --- | --- |
-| auth | auth | Better Auth accounts, sessions, OAuth, keys and preferences together with IAM users, administrators, invitations, teams, roles and grants |
+| auth | auth | Aonida accounts, sessions, OAuth, keys and preferences together with IAM users, administrators, invitations, teams, roles and grants |
 | localization | aonida_localization | Locale registry, policies and project settings |
 | content | aonida_content | Trash, activity and revision links, reverse reference index and state, Query Playground persistence |
 | comments | aonida_comments | Threads, comments and editor presence |
@@ -75,7 +75,7 @@ The application migrator replays the supplied SQL journal and MikroORM files in 
 
 The application keeps its own history, unassigned models and default Redirects in public. Registered owners keep their hashed schemas, model records, revisions, pair tables and projection functions. PostgreSQL extensions are shared infrastructure. Content search remains an explicitly provisioned, rebuildable projection in `tbd_search`. Its logical Media cursor follows the managed table. Search triggers run on backing records.
 
-The adapter supplies domain query contracts on the active EntityManager's Kysely context. For example, Jobs supplies the terminal execution predicate used by Transfer. Media supplies the SQL for its central usages. Better Auth retains its existing pool. No owner creates a separate application runtime pool.
+The adapter supplies domain query contracts on the active EntityManager's Kysely context. For example, Jobs supplies the terminal execution predicate used by Transfer. Media supplies the SQL for its central usages. Standard authentication reuses the application pool. Development OAuth retains separate connections. No owner creates a separate application runtime pool.
 
 The adoption manifest enumerates physical tables and required columns. PostgreSQL moves the tables in place with their indexes and constraints. Views follow relation identity. The Media transition updates text bodies of generated projection functions, including retained owners. Readiness compares owner histories and relations, checks for duplicate placement and rejects cross-schema foreign keys involving managed tables. This is a structural check, not a full drift comparison of every function or constraint.
 

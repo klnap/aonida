@@ -286,7 +286,7 @@ export class DashboardClient {
     throw new DashboardAuthRequiredError(result.authentication, result.projectInitialized, result.setupAvailable)
   }
 
-  /** Better Auth lives beside the admin API: /api/auth. Cookies are same-origin and HttpOnly; no token is stored by the browser app. */
+  /** Authentication lives beside the admin API: /api/auth. Cookies are same-origin and HttpOnly; no token is stored by the browser app. */
   async #auth<T>(path: string, method: 'GET' | 'POST', body?: unknown, code?: string): Promise<T> {
     let response: Response
     try {

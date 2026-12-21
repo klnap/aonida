@@ -422,7 +422,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
   })
 
-  // Better Auth owns /api/auth. Only an allow-list of its routes is reachable (see authentication.ts).
+  // Aonida owns /api/auth. Only an allow-list of its routes is reachable (see authentication.ts).
   app.all('/api/auth/*', async context => {
     const host = context.req.header('host') ?? ''
     if (!acceptHost(host)) return errorResponse(context, 403, 'HOST_REJECTED', 'The request Host does not match the application origin.')
@@ -437,7 +437,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       : errorResponse(context, 409, error.code === 'ALREADY_PROVISIONED' ? 'ADMINISTRATOR_EXISTS' : 'SETUP_BUSY', error.message)
   }
 
-  // Invitation tokens are the only public account-establishment path. Better Auth's ordinary sign-up HTTP endpoint
+  // Invitation tokens are the only public account-establishment path. The ordinary sign-up HTTP endpoint
   // remains disabled, and accepted invitees receive no administrator grant.
   app.use('/api/invitations/*', async (context, next) => {
     const host = context.req.header('host') ?? ''

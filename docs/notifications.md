@@ -36,7 +36,7 @@ The framework validates type and category identities, supported channels, data s
 ```ts
 await app.notifications.send({
   type: 'example.review-requested',
-  recipients: ['user:better-auth-user-id'],
+  recipients: ['user:account-id'],
   data: { documentId },
   resource: { kind: 'document', model: 'articles', id: documentId, stage: 'draft' },
   actorId: 'user:actor-id',
@@ -44,7 +44,7 @@ await app.notifications.send({
 })
 ```
 
-This is an in-process server API, not an HTTP send endpoint. Recipients use trusted IAM user identities. PostgreSQL stores the underlying Better Auth user ID and references the native IAM user. A send made inside an existing `DatabaseTransaction` can pass `{ transaction }` as the second argument; comment mutations do so, making comment and notification creation atomic. A repeated recipient and idempotency key is ignored.
+This is an in-process server API, not an HTTP send endpoint. Recipients use trusted IAM user identities. PostgreSQL stores the underlying account ID and references the native IAM user. A send made inside an existing `DatabaseTransaction` can pass `{ transaction }` as the second argument; comment mutations do so, making comment and notification creation atomic. A repeated recipient and idempotency key is ignored.
 
 ## Inbox and preferences
 

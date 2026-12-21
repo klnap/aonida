@@ -263,3 +263,17 @@ content timestamps, versions, revisions, leases, hooks, publication and
 public caches alone. Management reads use PostgreSQL directly. Dashboard
 queries refresh affected metadata and filtered lists after mutations.
 Other open clients see changes on refetch, without push or polling.
+
+## Runtime dependencies and diagnostics
+
+A standard installation uses PostgreSQL, the existing application pool, Node-compatible crypto and the platform build of `@node-rs/argon2`. No OAuth packages, shared cache or background service are needed for login, recovery, password screening, API keys or local MCP. Keep the existing `BETTER_AUTH_SECRET` environment variable or set `authentication.secret`. The historical variable name remains supported to preserve the same secret across replicas.
+
+For development Remote MCP only, install the optional peers before configuring `remoteMcp` in the App.
+
+```sh
+bun add better-auth@1.7.29 @better-auth/mcp@1.7.29 @better-auth/oauth-provider@1.7.29
+```
+
+These packages provide client registration, consent, authorization codes, token verification, rotation and revocation. Aonida validates the browser session before supplying a signed reference to the provider. This does not enable another browser sign-in endpoint. Production Remote MCP remains unavailable.
+
+The authentication logger samples the first and every 256th occurrence of each fixed event per instance. Compare `identity.loaded`, `identity.reused` and `identity.denied` with `grants.hit`, `grants.compiled` and `grants.bypassed`. Check `hash.queued`, `hash.saturated` and `rate.denied` for pressure. Samples carry counts without identifiers. Use the audit trail for individual administrative changes.

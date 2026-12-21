@@ -21,3 +21,15 @@ Keep three [ASVS 5.0.0](https://github.com/OWASP/ASVS/tree/v5.0.0_release) decis
 - **6.2.12** requires breached-password screening. Document a maintained offline set with breach provenance or explicitly enable and qualify the range service. A ranked list alone gives no such assurance. Verify service outage behavior before deployment. Review egress and privacy with the operator.
 
 Run the installed CLI's `config:validate --json` with the intended configuration before rollout. A missing option or empty array adds no exclusions. Null, scalar and malformed entries are invalid. Validate a synthetic excluded value and a distinct permitted control in an isolated installation at setup, invitation, password change, email reset where enabled and operator recovery. Keep production combined login and its separate recovery proof intact. Confirm denial preserves the previous credential and account state. Do not retain passwords, membership digests, tokens or email contents in results.
+
+### Example usage during an upgrade
+
+Apply the normal reviewed migration history. This transition adds no schema migration. Keep existing ownership, audit, invitation, role, team and API key records. Count historical credentials privately before the deadline and arrange recovery for any remaining accounts.
+
+```sql
+SELECT count(*) FROM auth.account
+WHERE "providerId" = 'credential'
+  AND password ~ '^(exact-v1:)?[0-9a-f]{32}:[0-9a-f]{128}$';
+```
+
+Remove the temporary deadline after the transition. Aonida uses the runtime scrypt implementation only during that window. Online screening uses a padded range request with a five-second timeout and a 256 KiB response limit. A failed or malformed response prevents enrollment or replacement.

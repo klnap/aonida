@@ -47,7 +47,7 @@ describe('native Email Service', () => {
       providers: { email: { adapter: { name: 'consumer', delivers: true, async send(message) { subject = message.subject; return { accepted: true } } }, from: 'cms@example.test' } },
     })
     try {
-      const result = await runtime.email.send({ to: 'user@example.test', subject: 'Module message', text: 'Independent of Better Auth.' })
+      const result = await runtime.email.send({ to: 'user@example.test', subject: 'Module message', text: 'Independent of authentication.' })
       expect(result.accepted).toBe(true)
       expect(subject).toBe('Module message')
     } finally { await runtime.close() }

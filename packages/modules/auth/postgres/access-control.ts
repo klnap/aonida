@@ -3,7 +3,7 @@ import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessRol
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Database } from 'aonida/database/postgres'
 
-/** RBAC records are application state; Better Auth remains authoritative for credentials and sessions. */
+/** RBAC records are application state; PostgreSQL is authoritative for credentials and sessions. */
 export function postgresAccessControl(db: Database): AccessControlDatabaseOperations {
   const role = (row: Record<string, unknown>): AccessRoleRecord => ({
     id: String(row.id),
