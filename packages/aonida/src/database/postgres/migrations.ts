@@ -1,3 +1,4 @@
+import { portableIndexes } from './portable-indexes.js'
 import { claimsTable, declaredStorage, recordModelIdentities, inventorySql, ownerBoundarySql } from './owner-migrations.js'
 import { physicalIdentifier } from './schema.js'
 import { consolidate, sharedStorage, nativeStatuses, migrateNative, nativeBaseline, nativeMigrations } from './native-owners.js'
@@ -13,7 +14,7 @@ import { planReferencePairs, recordTable } from './reference-pairs.js'
 import { buildEntitySchemas } from './entities.js'
 import type { PostgresSchema } from './schema.js'
 import { sql } from './orm/index.js'
-import type { Database } from './orm/index.js'
+import type { Database } from './types.js'
 import { databaseOf, ormContextName } from './orm/index.js'
 import { hierarchyRootStatements } from "../../../../modules/taxonomy/postgres/hierarchy-schema.js"
 import { orderableRootStatements } from "../../../../modules/ordering/postgres/orderable-schema.js"
@@ -170,7 +171,7 @@ export interface MigrateOptions {
   readonly recoverOutOfOrder?: readonly string[]
 }
 
-export interface MigrateResult { readonly native?: Awaited<ReturnType<typeof migrateNative>>; readonly adopted: readonly string[]; readonly applied: readonly string[] }
+export interface MigrateResult { readonly native?: { owner: string; schema: string; applied: string[] }[]; readonly adopted: readonly string[]; readonly applied: readonly string[] }
 
 /**
  * Explicit, application-run migration. Nothing in the application services calls this.
@@ -549,6 +550,7 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
 export interface CreateMigrationOptions extends SchemaDiffOptions {
   readonly folder: string
   readonly name?: string
+  readonly portable?: boolean
   readonly publicEntrypoint?: boolean
 }
 
@@ -564,6 +566,8 @@ export async function writeMigration(options: CreateMigrationOptions, up: readon
     .map(entry => [entry.document.name, entry.model.id]))
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
   const name = `Migration${stamp}${options.name ? `_${options.name.replace(/[^A-Za-z0-9]+/g, '_')}` : ''}`
+  const plan = options.portable ? portableIndexes(options.schema, up) : undefined
+  const bindings = plan?.bindings.length ? '\n  static readonly exactIdentifiers = ' + JSON.stringify(plan.bindings) : ''
   const lines = (statements: readonly string[]) => statements.map(statement => `    this.addSql(${JSON.stringify(`${statement};`)})`).join('\n')
   const file = join(options.folder, 'orm', `${name}.ts`)
   await mkdir(join(options.folder, 'orm'), { recursive: true })
@@ -571,9 +575,9 @@ export async function writeMigration(options: CreateMigrationOptions, up: readon
 
 /** Generated from the compiled schema. Review it before applying. Migrations are forward-only: undo a change with a new migration. */
 export class ${name} extends Migration {
-  static readonly storageIdentities = ${JSON.stringify(identities)}
+  static readonly storageIdentities = ${JSON.stringify(identities)}${bindings}
   override up(): void {
-${lines(up)}
+${lines(plan?.sql ?? up)}
   }
 }
 `, { flag: 'wx' })

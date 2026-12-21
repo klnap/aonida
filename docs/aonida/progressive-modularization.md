@@ -148,3 +148,7 @@ The dry run verifies storage and history without running the transformation. App
 Package authors add reviewed files with `aonida migration:create add_stock --module catalog`. Consumers update the dependency and lockfile, inspect status, run `aonida migrate` and verify readiness. For a configurable module factory, pass `enabled: false` through to `Module()`. Drain existing processes before disabling. Active contributions disappear. Retained tables and histories survive disabling and removal. Re-enable with the same identity, dependencies and complete history. Recheck permissions before restoring traffic.
 
 If adoption fails, keep the transition file and inspect both histories. Correct the data or deployment on an isolated copy and retry the same transition. Repeating a completed adoption leaves it in place. Never insert migration rows by hand. For installation upgrades and interrupted independent histories, follow [PostgreSQL and migrations](migrations.md).
+
+## Example Usage — optional package integration
+
+For a warehouse that can operate independently of orders, use [two public facades and an optional integration module](external-modules.md#one-package-with-separate-entry-points). Give each independent history its own directory. Keep an additive field extension in the target owner's reviewed schema, with explicit model consent through `allowExtensions`. Use a separate related model when the two packages must migrate or deactivate independently.

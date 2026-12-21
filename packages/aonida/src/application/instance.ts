@@ -1,3 +1,4 @@
+import { tagFacade, type Tags } from './tags.js'
 import { bindControlledWrite, businessActivity } from '../../../modules/content/controlled.js'
 import { rateLimiter, BudgetExceeded, type Budget } from './rate-limit.js'
 import { executeBusinessOperation } from './business.js'
@@ -133,7 +134,6 @@ export interface AppAPI {
   findOne(input: DocumentInput<'findOne'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['findOne']>
   search(input: GroupSearchInput, options?: DocumentOptions): Promise<GroupSearchResult>
   search(input: ApplicationSearchInput, options?: DocumentOptions): Promise<ApplicationSearchResult>
-  tags<const C extends import('../contracts/dashboard/tags.js').TagCommand>(command: C, options?: DocumentOptions): Promise<import('../contracts/dashboard/tags.js').TagResponse<C>>
   find(input: DocumentInput<'find'> & { readonly select?: Readonly<Record<string, true>> }, options?: DocumentOptions): ReturnType<LocalTransactionAPI['find']>
   create(input: DocumentInput<'create'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['create']>
   execute<Input, Output, Raw = unknown>(operation: Operation<Input, Output, Raw>, input: NoInfer<RequestInput<Input, Raw>>, options?: ExecutionOptions): Promise<Output>
@@ -171,6 +171,8 @@ export type Media = {
 }
 
 export interface App {
+  readonly tags: Tags
+  withRequest<T>(request: Request, work: () => T | Promise<T>): Promise<T>
   readonly rateLimit: ReturnType<typeof rateLimiter>
   readonly cache: import('../providers/cache/application.js').ApplicationCache
   readonly modules: ModuleResolver<Record<string, unknown>>
@@ -253,7 +255,7 @@ type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' | 'work
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
-  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'tags' | 'count' | 'findById' | 'findOne'> & DocumentMethods<C, Pick<AppAPI, 'paginate' | 'find' | 'create' | 'search'>>
+  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'count' | 'findById' | 'findOne'> & DocumentMethods<C, Pick<AppAPI, 'paginate' | 'find' | 'create' | 'search'>>
 }
 /** Compose a non-HTTP App. Authorized operations receive a transaction-bound context. */
 export function createApp<const C extends AppConfig>(config: C, options?: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean }): Promise<ConfiguredApp<C>>
@@ -286,12 +288,15 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     void pending.finally(() => executions.delete(pending)).catch(() => undefined)
     return pending
   }
+  function actorContext(actor: TrustedActor, source: 'local-api' | 'studio', correlationId?: string) {
+    const identity = actorOperationContext(actor, source,
+      actor.type === 'user' ? undefined : allSecretFieldPermissions(services.schema.models, actor))
+    return Object.freeze({ ...identity, correlationId: correlationId ?? services.execution.current()?.context.correlationId ?? crypto.randomUUID() })
+  }
   const inActorScope = async <T>(actorInput: unknown, source: 'local-api' | 'studio', work: (actor: TrustedActor, context: OperationContext) => T | Promise<T>, correlationId?: string): Promise<T> => {
     const actor = await authentication.currentActor(actorInput)
     if (!actor) throw new OperationError('RECORD_ACCESS_DENIED', 'A current trusted actor is required for application execution.')
-    const identity = actorOperationContext(actor, source,
-      actor.type === 'user' ? undefined : allSecretFieldPermissions(services.schema.models, actor))
-    const context = Object.freeze({ ...identity, correlationId: correlationId ?? services.execution.current()?.context.correlationId ?? crypto.randomUUID() })
+    const context = actorContext(actor, source, correlationId)
     return services.execution.run({ actor, context }, () => work(actor, context))
   }
 
@@ -370,7 +375,9 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         const run = readOnly ? services.readDocuments : services.api.transaction
         return await run(async (transaction, database) => {
           const ctx = makeContext(transaction, context, actor, execution.locale, () => contextActive)
-          return services.execution.run({ actor, context, ...(execution.locale && { locale: execution.locale }), transaction, ...(database.receipts && { receipts: database.receipts }), ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
+          return services.execution.run({ actor, context, ...(execution.locale && { locale: execution.locale }), transaction,
+            ...(!readOnly && { tagTransaction: callback => transaction.participate(() => callback(transaction, database)) }),
+            ...(database.receipts && { receipts: database.receipts }), ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
             transaction.participate(() => work(ctx)))
         })
       } finally { contextActive = false }
@@ -551,6 +558,36 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   const publicApp: App = Object.freeze<App>({
     rateLimit: rateLimiter(services.database, config.encryption?.namespace, 'application'),
     cache: services.cache,
+    withRequest: (request, work) => track(async () => {
+      const active = services.execution.current()
+      if (active) {
+        if (active.request !== request || !active.actor || active.transaction)
+          throw new OperationError('RECORD_ACCESS_DENIED', 'Cannot replace an active execution with another request.')
+        return work()
+      }
+      // The authentication layer caches by Request identity. Start fresh even
+      // when a host reuses a Request after a previous callback has completed.
+      const result = await publicApp.auth.authenticate(new Request(request.url, { headers: request.headers }))
+      if (result.status !== 'ok') throw new OperationError(
+        result.status === 'rate-limited' ? 'RATE_LIMITED' : result.status === 'unavailable' ? 'DATABASE_CONNECTION_ERROR' : 'RECORD_ACCESS_DENIED',
+        'This request requires current authentication.')
+      const actor = result.actor
+      const context = actorContext(actor, 'local-api')
+      return services.execution.run({ request, actor, context }, work)
+    }),
+    tags: tagFacade((command, options = {}) => {
+      const active = services.execution.current()
+      if (active && (!active.actor || options.actor !== undefined && options.actor !== active.actor))
+        return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'Nested tag calls cannot change actors.'))
+      const source = active?.context.source === 'studio' ? 'studio' : 'local-api'
+      if (active?.transaction) {
+        if (!active.tagTransaction || !active.actor || !active.isActive?.() || active.workflow ||
+            !['assign', 'remove', 'replace', 'assigned'].includes(command.action))
+          return Promise.reject(new OperationError('INVALID_OPERATION', 'Only resource assignments may join a writable document transaction.'))
+        return services.tags(command, active.actor, source, active.tagTransaction)
+      }
+      return track(() => inActorScope(options.actor ?? active?.actor, source, actor => services.tags(command, actor, source)))
+    }),
     modules: modules.resolver,
     api: Object.freeze<AppAPI>({
       execute,
@@ -563,12 +600,6 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       count: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.count(input), true),
       findById: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findById(input), true),
       findOne: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findOne(input), true),
-      tags: (command, options = {}) => {
-        const active = services.execution.current()
-        if (active?.transaction || active && options.actor && options.actor !== active.actor)
-          throw new OperationError('INVALID_OPERATION', 'Run tag commands outside nested document transactions.')
-        return track(() => inActorScope(options.actor ?? active?.actor, 'local-api', actor => services.tags(command, actor)))
-      },
       find: ({ select, ...input }, options = {}) => runAuthorized(options, async ctx =>
         selectDocuments(await ctx.documents.find(input), select, services.schema.models.find(model => model.id === input.model)), true),
       create: (input, options = {}) => runAuthorized(options, ctx => {

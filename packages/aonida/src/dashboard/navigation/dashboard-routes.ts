@@ -28,6 +28,7 @@ export const dashboardRoutes = {
   playground: '/ui-playground',
   settings: '/settings',
   settingsSubpage: '/settings/$',
+  extensionRecord: '/extensions/$extension/$contribution/$recordId',
   extension: '/extensions/$extension/$contribution',
 } as const
 
@@ -71,8 +72,9 @@ export function dashboardPagePath(path: string): string {
   return `${dashboardBasePath}${path}`
 }
 
-export function dashboardExtensionPath(extension: string, contribution: string): string {
-  return `${dashboardBasePath}/extensions/${encodeURIComponent(extension)}/${encodeURIComponent(contribution)}`
+export function dashboardExtensionPath(extension: string, contribution: string, recordId?: string): string {
+  if (recordId !== undefined && !isDocumentId(recordId)) throw Error('Expected a document ID.')
+  return `${dashboardBasePath}/extensions/${encodeURIComponent(extension)}/${encodeURIComponent(contribution)}${recordId ? '/' + recordId : ''}`
 }
 
 /** An asset's identity includes its upload collection. */

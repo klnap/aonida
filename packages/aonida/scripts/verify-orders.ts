@@ -199,8 +199,9 @@ await withDatabase(async (url, sql) => {
         if (process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE) {
           const edit = await seed('ORD-4')
           const conflict = await seed('ORD-5')
+          const dispatch = await seed('ORD-6')
           await run(['node', join(import.meta.dir, 'dashboard/orders.mjs')], {
-            ...env, ORDER_ID: other.id, ORDER_EDIT: edit.id, ORDER_CONFLICT: conflict.id, ORDER_READER: reader.id,
+            ...env, ORDER_DISPATCH: dispatch.id, ORDER_ID: other.id, ORDER_EDIT: edit.id, ORDER_CONFLICT: conflict.id, ORDER_READER: reader.id,
             ORDER_SESSIONS: JSON.stringify({ owner: owner.cookie, writer: writer.cookie, reader: reader.cookie }),
           })
         }

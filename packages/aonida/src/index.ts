@@ -20,11 +20,12 @@ export type { AppConfig } from './application/config.js'
 export type { AuthenticationEmailConfig, AuthenticationEmailCopy, AuthenticationEmailDataByKind, AuthenticationEmailInput, AuthenticationEmailKind, AuthenticationEmailTemplateInput } from '@aonida/modules/auth/email'
 export { createApp } from './application/instance.js'
 export { Event, Operation } from './application/instance.js'
-export type { App, AppAPI, AppAuth, AppContext, AppEventContext as EventContext, AppImportExport, AppLocale, InputParser } from './application/instance.js'
+export type { App, AppAPI, AppAuth, AppContext, AppEvent, AppEventContext as EventContext, AppImportExport, AppLocale, InputParser } from './application/instance.js'
 
 
 export { Workflow, Step, WorkflowRetry } from '../../modules/workflows/contracts.js'
-export type { Steps, RunId, WorkflowSnapshot, Workflows } from '../../modules/workflows/contracts.js'
+export type { Steps, RunId, WorkflowSnapshot, WorkflowDefinition, Workflows } from '../../modules/workflows/contracts.js'
 
 export type { ModuleResolver, ModuleServiceContext } from './models/types.js'
 export { occurrences, isOpenAt } from './models/calendar.js'
+export type { Tags } from './application/tags.js'

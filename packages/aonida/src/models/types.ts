@@ -522,6 +522,8 @@ export interface ModelIndex {
 }
 
 export interface BaseModel {
+  /** Only listed modules may contribute additive fields. The model owner manages their storage. */
+  readonly allowExtensions?: readonly string[]
   readonly encrypted?: boolean
   readonly tableName?: string
   readonly indexes?: readonly ModelIndex[]

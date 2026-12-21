@@ -1,3 +1,4 @@
+import { bindIndexes } from './portable-indexes.js'
 import { moveHistory, rebind } from './shared-storage.js'
 import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
@@ -6,7 +7,8 @@ import { pathToFileURL } from 'node:url'
 import { Client } from 'pg'
 import { Migration, Migrator } from '@mikro-orm/migrations'
 import { MikroORM, type EntityManager } from '@mikro-orm/postgresql'
-import { createOrm, databaseOf, ormContextName, sql, type Database } from './orm/index.js'
+import { createOrm, databaseOf, ormContextName, sql } from './orm/index.js'
+import type { Database } from './types.js'
 import type { MigrationStatus } from 'aonida/database'
 
 const historyTable = 'mikro_orm_migrations'
@@ -185,7 +187,7 @@ export function ownerDependencySql(schema: string, selection?: string): string {
 }
 
 type Adoption = (db: Database) => Promise<void>
-function guardedMigration(entry: OwnerMigration, schema: string, adopt?: Adoption): MigrationClass {
+function guardedMigration(entry: OwnerMigration, schema: string, adopt?: Adoption, indexKeyId?: string): MigrationClass {
   return class OwnerGuardedMigration extends Migration {
     override async up(): Promise<void> { await this.runGuarded(entry.migration, 'up', schema) }
     override async down(): Promise<void> { await this.runGuarded(entry.migration, 'down', schema) }
@@ -217,7 +219,9 @@ function guardedMigration(entry: OwnerMigration, schema: string, adopt?: Adoptio
         if (!migration.adopt) throw new OwnerMigrationError('A reviewed adopt() implementation is required.')
         await migration.adopt()
       } else await source[direction]()
-      const queries = source.getQueries()
+      const bindings = (MigrationType as { exactIdentifiers?: Parameters<typeof bindIndexes>[1] }).exactIdentifiers
+      const queries = source.getQueries().map(query => bindings && !adopt && typeof query === 'string'
+        ? bindIndexes(query, bindings, indexKeyId) : query)
       if (queries.some(query => typeof query === 'string' && /\bDROP\b[^;]*\bCASCADE\b/i.test(query))) {
         throw new OwnerMigrationError('DROP ... CASCADE is prohibited in owner migrations.')
       }
@@ -283,14 +287,14 @@ async function checkedHistory(client: Client, owner: string, entries: readonly O
   return executed
 }
 
-async function ownerOrm(options: OwnerMigrationOptions, schema: string, entries: readonly OwnerMigration[], adopt?: Adoption): Promise<MikroORM> {
+async function ownerOrm(options: OwnerMigrationOptions, schema: string, entries: readonly OwnerMigration[], adopt?: Adoption, indexKeyId?: string): Promise<MikroORM> {
   return MikroORM.init({
     contextName: ormContextName(),
     driverOptions: { options: '-c search_path=public,pg_temp' },
     clientUrl: options.url, entities: [], discovery: { warnWhenNoEntities: false }, pool: { min: 0, max: 2 },
     extensions: [Migrator], migrations: {
       schema, tableName: ownerHistory(options.owner),
-      migrationsList: entries.map((entry, index) => ({ name: entry.name, class: guardedMigration(entry, options.owner, index === 0 ? adopt : undefined) })),
+      migrationsList: entries.map((entry, index) => ({ name: entry.name, class: guardedMigration(entry, options.owner, index === 0 ? adopt : undefined, indexKeyId) })),
       transactional: true, allOrNothing: true, snapshot: false, silent: true,
       // MikroORM 7 eagerly creates its migration table in the default schema
       // during extension initialization unless schema fan-out is enabled. The
@@ -305,7 +309,7 @@ export function migrateOwner(options: OwnerMigrationOptions): Promise<OwnerMigra
   return runOwner(options)
 }
 
-export async function runOwner(options: OwnerMigrationOptions, adopt?: Adoption): Promise<OwnerMigrationResult> {
+export async function runOwner(options: OwnerMigrationOptions, adopt?: Adoption, indexKeyId?: string): Promise<OwnerMigrationResult> {
   const schema = migrationOwnerSchema(options.owner)
   const entries = await loadOwnerMigrations(options.folder)
   const lock = new Client({ connectionString: options.url, connectionTimeoutMillis: 10_000 })
@@ -321,7 +325,7 @@ export async function runOwner(options: OwnerMigrationOptions, adopt?: Adoption)
       await lock.query(claimsTable)
     const [existingDependency] = (await lock.query(ownerDependencySql(options.owner))).rows
     if (existingDependency) throw new OwnerMigrationError(`Owner schema ${schema} already has a cross-owner dependency (${existingDependency.object} -> ${existingDependency.dependency}). Resolve it before applying owner migrations.`)
-    orm = await ownerOrm(options, schema, entries, adopt)
+    orm = await ownerOrm(options, schema, entries, adopt, indexKeyId)
     const migrator = orm.migrator as Migrator
     const applied = (await migrator.up(adopt ? { migrations: [entries[0]!.name] } : {})).map(migration => migration.name)
     return { owner: options.owner, schema, applied }

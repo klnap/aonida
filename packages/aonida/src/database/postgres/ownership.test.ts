@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vite-plus/test'
 import { buildEntitySchemas } from './entities.js'
 import { compilePostgresSchema } from './schema.js'
 import { crossOwnerReferenceDropStatements } from './migrations.js'
+import { bindIndexes } from './portable-indexes.js'
 import type { CompiledSchema } from '../../models/schema.js'
 import type { PostgresSchema } from './schema.js'
 import { compileAppSchema } from '../../application/app-services.js'
@@ -9,6 +10,18 @@ import { Model, text } from '../../models/declarations.js'
 import { Module } from '../../models/types.js'
 
 describe('model persistence ownership', () => {
+  test('binds only canonical exact lookup slots and leaves SQL literals unchanged', () => {
+    const key = 'a'.repeat(24)
+    const bindings = [{ exact: 'serial_exact' }]
+    expect(bindIndexes(`SELECT "@exact:0", 'it''s "@exact:0"'`, bindings, key))
+      .toBe(`SELECT "serial_exact_${key}", 'it''s "@exact:0"'`)
+    for (const slot of ['', '-0', '00', '0e2', '1']) {
+      expect(() => bindIndexes(`SELECT "@exact:${slot}"`, bindings, key)).toThrow(/Invalid exact lookup/)
+    }
+    expect(() => bindIndexes('SELECT "@exact:0"', [{ exact: 'bad"name' }], key)).toThrow()
+    expect(() => bindIndexes('SELECT "@exact:0"', bindings)).toThrow(/encryption configuration/)
+  })
+
   test('keeps content references scalar while preserving same-owner locale and revision foreign keys', () => {
     const schema = {
       models: [{
@@ -46,7 +59,7 @@ describe('model persistence ownership', () => {
   })
 
   test('retains disabled module models and extensions only in the persistence schema', () => {
-    const articles = Model.collection({ name: 'articles', localization: 'none', fields: { title: text() } })
+    const articles = Model.collection({ name: 'articles', allowExtensions: ['archive'], localization: 'none', fields: { title: text() } })
     const archive = Model.collection({ name: 'archive', localization: 'none', migrations: 'owners/archive', fields: { title: text() } })
     const inactive = Module({
       name: 'archive',
@@ -113,4 +126,28 @@ test('storage identity survives module extraction and validates normalized names
     const other = Model.collection({ name: 'other', tableName, fields: { label: text() } })
     expect(() => compilePostgresSchema(compileAppSchema({ models: [product, other] }))).toThrow()
   }
+})
+
+test('extension requires model consent, a direct owner dependency and a new field', () => {
+  const compile = (consent: string[], required: string[], name = 'note') => compileAppSchema({
+    models: [],
+    modules: [
+      Module({ name: 'review', modules: { required }, extensions: [{ model: 'item', fields: { [name]: text() } }] }),
+      Module({ name: 'catalog', models: [Model.collection({
+        name: 'item', allowExtensions: consent, fields: { title: text({ immutable: true }) },
+      })] }),
+    ],
+  })
+  expect(() => compile([], ['catalog'])).toThrow(/allowExtensions/)
+  expect(() => compile(['review'], [])).toThrow(/require "catalog"/)
+  expect(() => compile(['review'], ['catalog'], 'title')).toThrow(/conflicts/)
+  expect(compile(['review'], ['catalog']).models[0]?.fields.map(field => field.name)).toEqual(['title', 'note'])
+})
+
+test('draft snapshots require the extension and active target to share a lifecycle', () => {
+  const review = Module({ name: 'review', extensions: [{ model: 'item', fields: { note: text() } }] })
+  const item = Model.collection({ name: 'item', allowExtensions: ['review'], lifecycle: { drafts: true, revisions: true },
+    fields: { title: text() } })
+  expect(() => compileAppSchema({ models: [item], modules: [review({ enabled: false })] })).toThrow(/draft and revision/)
+  expect(compileAppSchema({ models: [item], modules: [review] }).models[0]?.fields.map(field => field.name)).toEqual(['title', 'note'])
 })

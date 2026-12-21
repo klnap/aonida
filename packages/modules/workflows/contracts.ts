@@ -12,7 +12,7 @@ export interface Step<I, O> {
 }
 // Keep the contextual signature separate from the callable value for output inference.
 export type Workflow<N extends string, I, O> = WorkflowDefinition<N, I, O>
-interface WorkflowDefinition<N extends string, I, O> {
+export interface WorkflowDefinition<N extends string, I, O> {
   readonly name: N
   readonly version: number
   /** Pin closure, parser and dependency changes that cannot be inferred from function source. */

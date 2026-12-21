@@ -4,7 +4,7 @@ import { fakeStorage } from '../testing/fakes.js'
 import { FieldRegistry } from './registry.js'
 
 const text = (name) => ({ name, type: 'text' })
-const story = { id: 'story', localization: 'none', fields: [text('title')] }
+const story = { id: 'story', allowExtensions: ['news'], localization: 'none', fields: [text('title')] }
 const quote = { id: 'quote', summary: ['caption'], fields: [text('caption')] }
 const sections = { name: 'sections', type: 'blocks', blocks: ['quote'] }
 const extend = (...fields) => ({ model: 'story', fields })

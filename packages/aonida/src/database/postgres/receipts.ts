@@ -1,4 +1,5 @@
-import { sql, type Executor } from './orm/index.js'
+import { sql } from './orm/sql.js'
+import type { Executor } from './types.js'
 import { OperationError } from '../../errors.js'
 
 export const receiptSchema = [

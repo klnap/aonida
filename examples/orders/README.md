@@ -43,3 +43,11 @@ Close the App on shutdown. Shipment writes the order, a separate timeline projec
 ## Maintainer verification
 
 Use an isolated installed copy outside the checkout with the starter and Orders migration histories. From the framework workspace run `bun packages/aonida/scripts/verify-orders.ts /absolute/path/to/consumer` with `AONIDA_TEST_POSTGRES_ADMIN_URL` pointing to disposable loopback PostgreSQL. Provide `AONIDA_DASHBOARD_PLAYWRIGHT_MODULE` and `AONIDA_DASHBOARD_CHROMIUM` for browser checks. The harness verifies a second empty migration diff, exact owner histories, employee grants, role revocation, contention, receipt replay, independent App lifetimes, disabled-module denial and transactional effects. The partial role lacks activity message read access, forcing rollback after the order change.
+
+### Example Usage — dispatch queue
+
+Install the matching React, TanStack Router, TanStack Query and Zod dependencies in the host. For this build the example used React 19.3.1, @tanstack/react-router 1.170.46, @tanstack/react-query 5.108.4 and Zod 4.6.6. Keep these shared when packaging the UI.
+
+Open **Dispatch queue** as the shipper in draft mode. Filter pending orders, choose an order and open **Prepare shipment**. Choose collection or provide a courier reference such as AB-1234, enter the package count and date, and confirm. Do not enter personal information in timeline notes. The form shares its validation schema with the server and loads on navigation. Review the refreshed order and activity. An ambiguous response offers a retry for the same intent while the view remains mounted. After leaving the screen, check the saved order and timeline first.
+
+To distribute the module, replace its application-relative migration path with a URL relative to the compiled module entry, ship the compiled history and export the Dashboard separately. See [independent modules](../../docs/aonida/external-modules.md).

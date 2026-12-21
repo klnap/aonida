@@ -189,22 +189,20 @@ existing article and its ID in `articleId`:
 
 ```ts
 const options = { actor }
-const result = await app.api.tags({
-  action: 'create', name: 'Editorial', color: '#4263eb',
+const editorial = await app.tags.create({
+  data: { name: 'Editorial', color: '#4263eb' },
 }, options)
-const editorial = result.tags[0]!
 const scope = { model: 'articles', documentIds: [articleId], locale: 'en' }
-await app.api.tags({ action: 'assign', ...scope, ids: [editorial.id] }, options)
+await app.tags.assign({ ...scope, ids: [editorial.id] }, options)
 const page = await app.api.find({
   model: 'articles', locale: 'en',
   tags: { ids: [editorial.id], match: 'all', includeDescendants: true },
 }, options)
 ```
 
-Send the same command as JSON to `POST /api/admin/management/v1/tags`.
-Responses include `tags`, `total`, `assignments` keyed by document ID and
-`changed`. Use `list` with optional `search`, `page` and `limit` (default 100,
-maximum 500), `read` by ID, or `assigned` with the resource scope above.
+The Management wire format remains a flat command such as `{ action: "assign", model, documentIds, ids }`. Send it as JSON to `POST /api/admin/management/v1/tags`.
+List returns `results` and `pagination`. Other responses include `tags`, `total`, `assignments` keyed by document ID and
+`changed`. Use `list` with optional `search` and `pagination: { page, limit }` (maximum 500), `read` by ID, or `assigned` with the resource scope above.
 `assign` and `remove` accept up to 100 document IDs from one model and 50
 tag IDs per atomic command. Repeating either is safe. Each resource can have
 up to 50 tags. To replace the entire set, send `replace` with `model`,
@@ -257,7 +255,7 @@ Structural writes serialize on the catalog. Merge also fences assignment
 writes during transfer. Ordinary assignments lock the affected resources
 and share-lock selected tags.
 
-Tag commands run in their own transaction outside document transactions.
+The Local API uses `app.tags`. Assignment inspection, assignment, removal and replacement can join a writable document transaction, including an Operation. Other tag calls require an independent boundary. See [the campaign example](external-modules.md#authenticated-integrations-and-native-tags).
 Changed commands record one organizational operation summary. They leave
 content timestamps, versions, revisions, leases, hooks, publication and
 public caches alone. Management reads use PostgreSQL directly. Dashboard

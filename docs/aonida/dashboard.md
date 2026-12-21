@@ -24,3 +24,37 @@ Use `routes` to add pages, `actions` to add commands and `widgets` to render com
 Use `modelViews.orderActivity.CollectionRoute` to replace the collection view for just that model. Use `views.CollectionRoute` for a default replacement across models. Register only one replacement per view and scope. Keep permissions and access rules on the server even when a command has an availability condition.
 
 For a route with label `modules.catalog.guide`, declare `dashboardTranslations: { en: { guide: 'Venue guide' } }` on the server module named `catalog`. The module namespace is added automatically. Register the route on the matching browser extension. Without the translation, the navigation label can fall back to “This action is unavailable.” even when the route is accessible.
+
+## Module record routes
+
+### Example Usage
+
+Use the shared router to open one saved order from a queue. In the Orders package, `dispatch.tsx` exports the queue by default and a named `OrderDetail` component accepting `{ documentId: string }`. The server module supplies the navigation label. Configure a route per contribution and gate it on the owning module.
+
+```tsx
+import { lazy } from 'react'
+import { Link } from '@tanstack/react-router'
+import { dashboardRoutes, type DashboardConfig } from 'aonida/dashboard'
+
+export const config: DashboardConfig = {
+  extensions: [{
+    id: 'orders', module: 'orders',
+    routes: [{
+      id: 'dispatch', label: 'modules.orders.dispatch',
+      available: ({ administrator, permissions, stage }) => stage === 'draft' &&
+        (administrator === true || permissions?.includes('orders:ship') === true),
+      component: lazy(() => import('./dispatch.js')),
+      record: lazy(() => import('./dispatch.js').then(view => ({ default: view.OrderDetail }))),
+    }],
+  }],
+}
+
+export function OrderLink({ id }: { id: string }) {
+  return <Link to={dashboardRoutes.extensionRecord}
+    params={{ extension: 'orders', contribution: 'dispatch', recordId: id }}>Review order</Link>
+}
+```
+
+The queue and detail share the availability check, including direct visits and browser history. The Dashboard validates the ID shape. Fetch the record through the authorized client and handle unavailable records without disclosing their existence. Gate the actual operation and all reads on the server. Include the required model and field grants in UI checks.
+
+Use `dashboardExtensionPath('orders', 'dispatch', id)` for a URL. See [the operational form](external-modules.md#dashboard-and-content-boundaries). Place optional views behind dynamic imports in the browser entry. Disabling server registration hides gated contributions. It cannot remove statically imported code from an existing build. Never import handlers or secrets into either browser chunk.

@@ -7,7 +7,7 @@ import { lifecycleMismatch, planSchema, writeMigration } from './migrations.js'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { CompiledSchema, MigrationStatus } from '../index.js'
-import { migrateOwner, transitionRegistered, migrationOwnerSchema, readOwnerStatuses, OwnerMigrationError } from './owner-migrations.js'
+import { runOwner, transitionRegistered, migrationOwnerSchema, readOwnerStatuses, OwnerMigrationError } from './owner-migrations.js'
 import type { PostgresSchema } from './schema.js'
 
 export function registeredOwners(schema: CompiledSchema, options: { url: string; folder: string }) {
@@ -49,7 +49,7 @@ export async function createRegisteredMigrations(schema: CompiledSchema, options
     const models = physical.models.filter(model => (modelOwner(schema, model.model.id) ?? '') === entry.owner)
     const redirects = entry.owner ? entry.owner === 'module:redirects' && schema.redirects : physical.redirects
     if (entry.owner && !models.length && !redirects) continue
-    const input = { ...options, folder: entry.folder, publicEntrypoint: true,
+    const input = { ...options, folder: entry.folder, publicEntrypoint: true, portable: !!entry.owner,
       schema: { models, ...(redirects && { redirects: true as const }) } }
     plans.push({ input, statements: await planSchema(input, 'public', physical, undefined, !!entry.owner) })
   }
@@ -75,7 +75,7 @@ export async function migrateRegisteredOwners(schema: CompiledSchema, options: {
     const results = []
     for (const entry of owners) {
       if (before.owners?.some(item => item.owner === entry.owner && item.state === 'pending'))
-        results.push(await migrateOwner(entry))
+        results.push(await runOwner(entry, undefined, [...schema.models, ...schema.retainedModels ?? []].find(model => model.indexKeyId)?.indexKeyId))
     }
     const after = await inspect()
     if (after.state !== 'up-to-date') throw new OwnerMigrationError(after.detail ?? 'Registered persistence is incomplete after migration.')
@@ -117,11 +117,16 @@ export async function registeredStatus(base: MigrationStatus, schema: CompiledSc
           ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS columns, obj_description(c.oid,'pg_class') AS tag
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE (n.nspname='public' OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$') AND c.relname IN (${sql.join(tables)}) AND c.relkind IN ('r','p','v','m','f')`)
-      const missingColumn = [model.document, model.localized].some(table => {
-        if (!table) return false
+      let missingColumn = false
+      for (const table of [model.document, model.localized]) {
+        if (!table) continue
         const stored = rows.find(row => row.nspname === namespace && row.relname === table.name)
-        return table.columns.some(column => !stored?.columns.includes(column.name))
-      })
+        // A pending additive upgrade must never rebind existing lookup data.
+        if (stored && table.columns.some(column => column.lookup && !stored.columns.includes(column.name) &&
+          table.columns.some(sealed => sealed.encrypted && sealed.fieldPath?.join('.') === column.fieldPath?.join('.') && stored.columns.includes(sealed.name))))
+          state = 'incompatible'
+        missingColumn ||= table.columns.some(column => !stored?.columns.includes(column.name))
+      }
       if (applied === 0 && rows.length > 0 || rows.some(row => row.nspname !== namespace ||
           !['r', 'p'].includes(row.relkind) && !(row.relkind === 'v' && row.writable && String(row.tag).startsWith('model-pair:'))) ||
           (state === 'up-to-date' && (rows.length !== tables.length || missingColumn))) state = 'incompatible'

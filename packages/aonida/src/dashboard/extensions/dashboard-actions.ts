@@ -13,6 +13,9 @@ import type { DashboardModel } from 'aonida/contracts/dashboard'
 export type DashboardActionSurface = 'dashboard' | 'collection' | 'document'
 
 export interface DashboardActionContext {
+  /** Supplied for page and route availability. Presentation hints only. */
+  readonly permissions?: readonly string[]
+  readonly administrator?: boolean
   readonly surface: DashboardActionSurface
   readonly stage: 'draft' | 'published'
   readonly model?: string | undefined
@@ -56,6 +59,8 @@ export interface RegisteredPageAction extends DashboardAction {
 }
 
 export interface DashboardExtensionRoute {
+  /** Optional detail view under this route, with the same availability check. */
+  readonly record?: ComponentType<{ readonly documentId: string }>
   readonly id: string
   readonly label: `modules.${string}.${string}`
   readonly component: ComponentType

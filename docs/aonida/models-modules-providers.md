@@ -15,6 +15,7 @@ import { boolean, group, reference, richText, text } from 'aonida/fields'
 const author = Model.collection({ name: 'author', fields: { name: text({ required: true }) } })
 const article = Model.collection({
   name: 'article',
+  allowExtensions: ['review'],
   localization: 'field',
   lifecycle: { drafts: true, revisions: true },
   access: { delete: false },
@@ -837,3 +838,25 @@ Only `headline` and `completion` enter the document. Use `badge` for a short
 scalar or `statistic` for a numeric value. Progress requires a percentage.
 Summaries exclude sensitive and conditionally visible fields. They do not
 grant read access, compute aggregates or add schema columns.
+
+## Localization inheritance
+
+### Example Usage
+
+A catalog shares its SKU and price across languages. Its label and group of promotional fields follow the selected locale.
+
+```ts
+import { Model } from 'aonida'
+import { decimal, group, text } from 'aonida/fields'
+
+export const product = Model.collection({
+  name: 'product', localization: 'field',
+  fields: {
+    sku: text(), price: decimal(),
+    name: text({ localized: true }),
+    promotion: group({ localized: true, fields: { headline: text(), summary: text() } }),
+  },
+})
+```
+
+Omitting `localization` selects `document`. Eligible values follow the locale by default, with `localized: false` for shared values. In `field` mode opt in with `localized: true`. Children inherit their group's choice. Array and block items follow their container's storage rules. Use `none` to prohibit localized fields. Review storage changes before changing a field's mode. See [simple models and additive extensions](external-modules.md).

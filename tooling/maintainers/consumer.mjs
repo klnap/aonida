@@ -314,7 +314,8 @@ createClient({})
           '--emitDeclarationOnly',
           '--declarationDir',
           declarations,
-          '--skipLibCheck',
+          '--skipLibCheck', 'false',
+          '--types', 'node',
           '--target',
           'ES2022',
           '--moduleResolution',
@@ -336,7 +337,7 @@ createClient({})
       for (const file of ['app.config.d.ts', 'module-example.d.mts']) {
         const output = await readFile(join(declarations, file), 'utf8')
         assert.match(output, /export declare const (blog|inventory)\b/)
-        assert.doesNotMatch(output, /publicContract|awilix/i)
+        assert.doesNotMatch(output, /publicContract|awilix|aonida\/internal/i)
       }
     }
     console.log(manager, 'verified', origin)

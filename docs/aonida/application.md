@@ -6,6 +6,8 @@ Use [application modules](models-modules-providers.md#application-modules) for o
 
 ## Read and create documents
 
+Use [app.withRequest](external-modules.md#authenticated-integrations-and-native-tags) for custom HTTP handlers making several Local API calls. Authentication and correlation span the callback. Each ordinary call retains its own transaction.
+
 Use the Actor returned by authentication at the request boundary. Inside an operation, omit the second argument to share its Actor and transaction. The document service checks grants and field access. It assigns new IDs using the registered model prefix.
 
 ```ts

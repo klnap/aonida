@@ -38,7 +38,7 @@ test('disabled and removed module persistence remains intact without runtime reg
     ],
   })
   const active = {
-    models: [Model.collection({ name: 'articles', localization: 'none', fields: { title: text() } })],
+    models: [Model.collection({ name: 'articles', allowExtensions: ['archive'], localization: 'none', fields: { title: text() } })],
     modules: [archive],
   }
   const activeSchema = compileAppSchema(active)
