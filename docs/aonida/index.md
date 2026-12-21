@@ -16,7 +16,7 @@ For a new field or relationship begin with the model guide, then check authoriza
 - [Offline password screening](password-screening.md)
 - [Migrations and PostgreSQL](migrations.md)
 - [PostgreSQL search](search.md)
-- [Published Content cache](caching.md)
+- [Application and published Content caching](caching.md)
 - [Dashboard extensions](dashboard.md)
 - [Dashboard design system](dashboard-design.md)
 - [Developer and agent interfaces](agent-experience.md)
