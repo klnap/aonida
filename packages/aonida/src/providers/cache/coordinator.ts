@@ -1,5 +1,6 @@
+import { binaryBinding, cacheCodec, type Stored } from './codec.js'
 import { applicationCaching } from './application.js'
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { cacheEpoch, compareCacheVersions } from '../../database/cache-version.js'
 import type { JsonValue } from '../../models/types.js'
 import { OperationError } from '../../errors.js'
@@ -10,13 +11,13 @@ export interface VersionSource {
 
 const fingerprintOf = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('base64url')
 
-export interface CacheStore {
-  get(key: string, maxBytes: number): Promise<string | undefined>
+export interface CacheStore<T = string> {
+  get(key: string, maxBytes: number): Promise<T | undefined>
   /** Return payload then namespace journal in one bounded read, in that order. */
-  pair?(key: string, journal: string, maxBytes: number): Promise<readonly [string | undefined, string | undefined]>
-  set(key: string, value: string, ttlMs: number): Promise<void>
+  pair?(key: string, journal: string, maxBytes: number): Promise<readonly [T | undefined, T | undefined]>
+  set(key: string, value: T, ttlMs: number): Promise<void>
   /** Atomically store only if the physical value still matches the bounded lookup. */
-  replace?(key: string, expected: string | undefined, value: string, ttlMs: number): Promise<boolean>
+  replace?(key: string, expected: T | undefined, value: T, ttlMs: number): Promise<boolean>
   close(): void | Promise<void>
   usage?(): { entries: number; bytes: number; evictions: number }
 }
@@ -59,14 +60,16 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
   const minUses = limit(provider.minUses, 1, 16)
   const uses = new Map<string, number>()
   const secret = identity?.secret ?? randomBytes(32)
-  const sign = (key: string, value: string) => createHmac('sha256', secret).update(key).update(':').update(value).digest('base64url')
+  const sign = (key: string, value: Stored) => createHmac('sha256', secret).update(key).update(':').update(value).digest('base64url')
   const { representation } = policy
   const counters = { staticHits: 0, staticBytes: 0, hits: 0, misses: 0, bypasses: 0, coalesced: 0, invalidations: 0, providerErrors: 0, providerTimeouts: 0,
     rejected: 0, attempts: 0, aborted: 0, mismatches: 0, conflicts: 0, incomparable: 0, newer: 0, suspectedRollback: 0,
     corrupt: 0, oversized: 0, versionBypasses: 0, validations: 0, validationMs: 0, lookupMs: 0, populationMs: 0, fills: 0 }
   const flights = new Map<string, Promise<string | undefined>>()
   const observed = new Map<string, string>()
-  let store: CacheStore | undefined
+  const binding = binaryBinding(provider.open)
+  const codec = cacheCodec(binding?.enabled ?? false, bytes)
+  let store: CacheStore<Stored> | undefined
   let specification: string | undefined
   let pending = 0
   let closed = false
@@ -82,9 +85,9 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     } catch { return }
     finally { clearTimeout(timer) }
   }
-  async function access<T>(work: (s: CacheStore) => Promise<T>, deadline: number) {
+  async function access<T>(work: (s: CacheStore<Stored>) => Promise<T>, deadline: number) {
     if (closed || retryAfter > Date.now()) return
-    const result = await attempt(async () => closed ? undefined : ({ value: await work(store ??= provider.open()) }),
+    const result = await attempt(async () => closed ? undefined : ({ value: await work(store ??= binding?.open() ?? provider.open()) }),
       Math.min(timeout, deadline - Date.now()))
     if (!result) {
       counters.providerErrors++
@@ -93,7 +96,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     return result
   }
   const application = applicationCaching({
-    ttl, bytes,
+    ttl, bytes, codec,
     sign: (key, value) => sign(JSON.stringify(['application-v1', identity?.namespace, key]), value),
     available: () => !closed && retryAfter <= Date.now(),
     access: work => access(work, Date.now() + timeout),
@@ -132,7 +135,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
       return result
     },
     stats() {
-      const stats = { ...counters, ...application.stats(), pending }
+      const stats = { ...counters, ...application.stats(), ...codec.metrics, pending }
       try {
         const usage = store?.usage?.()
         if (usage && [usage.entries, usage.bytes, usage.evictions].every(n => Number.isSafeInteger(n) && n >= 0)) {
@@ -204,11 +207,15 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
         check()
         if (!entry) return bypass()
         if (entry.value !== undefined) {
-          const raw = entry.value
-          if (typeof raw === 'string' && Buffer.byteLength(raw) <= bytes && /^[A-Za-z0-9_-]{43}/.test(raw) &&
-              timingSafeEqual(Buffer.from(raw.slice(0,43)), Buffer.from(sign(physical, raw.slice(43))))) {
+          const raw = codec.decode(entry.value, body => sign(physical, body))
+          if (raw === null) return bypass()
+          if (raw === undefined && Buffer.isBuffer(entry.value)) {
+            counters.corrupt++
+            return bypass()
+          }
+          if (raw !== undefined) {
             try {
-              const [expires, evidence, data] = JSON.parse(raw.slice(43))
+              const [expires, evidence, data] = JSON.parse(raw)
               if (expires > Date.now() && evidence === before) {
                 validated()
                 counters.hits++
@@ -253,7 +260,7 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
             check()
             validated()
             finish(JSON.stringify(data))
-            const signed = sign(physical, raw) + raw
+            const signed = codec.encode(raw, body => sign(physical, body))
             const stored = await access(async s => {
               if (!s.replace) throw Error('Atomic cache replacement unavailable')
               return s.replace(physical, entry.value, signed, duration)

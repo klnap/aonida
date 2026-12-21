@@ -29,6 +29,11 @@ for (const [name, factory] of Object.entries(providers)) {
         const b = name === 'memory' ? a : second.cache
         try {
           expect(await a.get('missing')).toBeUndefined()
+          const catalog = 'Łódź 物'.repeat(600)
+          expect(await a.set('catalog', catalog, { tags: ['catalog'] })).toBe(true)
+          expect(await b.get('catalog')).toBe(catalog)
+          expect(await b.set('catalog', catalog + '!')).toBe(true)
+          expect(await a.get('catalog')).toBe(catalog + '!')
           let calls = 0
           const values = await Promise.all(Array.from({ length: 8 }, () => a.remember('summary', async () => {
             calls++

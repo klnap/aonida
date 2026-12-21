@@ -1,5 +1,25 @@
 # Framework cache architecture
 
+## Stage 15.6.7.A · Signed binary storage
+
+The coordinator uses one internal codec for result envelopes. Memory and Redis advertise a versioned binary opener on their factory function. Direct text stores and decorators retain the string contract. Metadata journals and short-lived fill witnesses remain plain and signed so older writers can still advance generations. PostgreSQL keeps its existing unlogged table and extended-storage text column. No migration or compression setting is required.
+
+The plain layout remains the 43 ASCII bytes of the key-bound HMAC followed by JSON. Binary uses the same signature width over the key and **all** stored body bytes, including a non-UTF-8 discriminator (FF for Zstd, FE for Gzip) and native frame. Compare-and-swap always receives the original stored representation. Redis reads binary ranges in the existing command or paired script. No extra lookup is needed. Memory retains one exactly sized buffer for a compressed value. A reader that cannot verify or inflate a binary result bypasses publication to that slot. The logical admission limit includes the signature and the native output bound subtracts its size. Decoding also requires valid UTF-8. Capability detection probes round trips and rejection of over-limit output once per loaded codec implementation.
+
+### Local observations
+
+Synthetic public catalog of 110 similarly described products, Node 26.13.1 on loopback. Medians in milliseconds for 80 warm reads and 80 distinct cold keys per mode, with an initialized journal. These are local observations with variable CPU and network costs.
+
+| Store | Warm plain / auto | Cold plain / auto | Complete entry bytes plain / auto |
+| --- | --- | --- | --- |
+| Memory | 0.243 / 0.243 | 0.495 / 0.779 | Same envelope format as Redis |
+| Redis 8.0.5 | 0.802 / 0.548 | 1.924 / 1.331 | 17143 / 534 |
+| Valkey 9.0.6 | 0.498 / 0.421 | 1.193 / 1.630 | 17143 / 534 |
+
+Redis and Valkey reported 20632 / 792 and 20640 / 800 bytes of server memory per key respectively. Their separate journals were 117 bytes of payload. PostgreSQL stored 17143 bytes of text in 860 column bytes using pglz. Its 117-byte journal stayed uncompressed. These figures exclude indexes and transport framing. Warm application hits still use one paired read and zero SQL for Memory or RESP, one statement for PostgreSQL. A witnessed cold fill adds two conditional writes. Strict Content validation remains separate.
+
+With a 1 MiB Memory budget and 5000 entry ceiling, 1800 distinct catalog writes retained 60 plain or 1652 compressed results plus a journal. Process CPU rose from 652 to 778 ms. Observed GC time rose from 32 to 44 ms. Heap, external allocations and RSS vary with collection timing. Eight back-to-back synchronous native Zstd encodes delayed a scheduled immediate by a median 0.18 ms for 16 KiB inputs and 9.54 ms near 1 MiB. Asynchronous submission measured 0.65 and 5.38 ms respectively. The synchronous path keeps ordinary operations simple and bounded. Profile large bursts separately and consider the opt-out. No production throughput or cloud cost conclusion follows.
+
 ## Stage 15.6.7 · Implementation decisions
 
 [Public API, examples and operations](../aonida/caching.md). The paths below are relative to `packages/aonida/src` unless noted.
@@ -11,7 +31,7 @@
 | CONSOLIDATE | `application/app-services.ts#assembleAppServices` uses one Awilix singleton for strict and application work. `application/module-lifecycle.ts#scopedApp` binds a facade by owner, including setup and services. No module registry changes. Management OpenAPI serialization uses one coordinator-owned immutable string. |
 | IMPLEMENT | `providers/cache/application.ts#applicationCaching` controls plain JSON admission, scoped tags, TTL, flight identity, conditional publication and diagnostics. `execution/scope.ts`, `execution/transaction.ts` and `database/postgres/orm/index.ts#databaseOf` protect managed scopes and transactions including retained async callbacks. |
 | RETAIN SEPARATELY | Snapshot memoization cannot outlive its transaction. Account, role and team evidence, request identity, bounded static grant reuse, session and credential admission retain their existing lifetimes. Dynamic policy checks must run. Media thumbnails are binary, access-checked and locally bounded. Compiled model, localization and search metadata already belong to an App or snapshot. |
-| DEFER | Remote caching of cheap lookups, personal Dashboard data and feature or schema decisions lacks a cost or equivalence case. No extra stores, automatic query interception, distributed locks or bulk API. No compression or at-rest envelope encryption. Small summaries saved little transfer, PostgreSQL already has TOAST, and codecs, key rotation and cold starts add work. Integrity alone provides no confidentiality. |
+| DEFER | Remote caching of cheap lookups, personal Dashboard data and feature or schema decisions lacks a cost or equivalence case. No extra stores, automatic query interception, distributed locks or bulk API. At-rest envelope encryption still requires key management and rotation. Integrity alone provides no confidentiality. |
 
 ### Why these boundaries
 
@@ -61,7 +81,7 @@ Official documentation snapshots consulted 2026-12-19. These are design comparis
 
 ## Scope and defaults
 
-Omit `providers.cache` by default. After explicit preparation, `memoryCache()` gives each App a private LRU with 1,024 entries, 16 MiB of UTF-8 keys and values, 256 KiB per envelope, a 15 minute TTL with up to 10% downward jitter and a 50 ms provider timeout. Closing the App clears the store and timer. The [consumer guide](../aonida/caching.md) includes setup, privileges, shared identity, custom provider lifecycle and recovery. Each provider opens a store with bounded get, expiring set, close and optional usage reporting.
+Omit `providers.cache` by default. After explicit preparation, `memoryCache()` gives each App a private LRU with 1,024 entries, 16 MiB of keys and retained payloads, 256 KiB per envelope, a 15 minute TTL with up to 10% downward jitter and a 50 ms provider timeout. Closing the App clears the store and timer. The [consumer guide](../aonida/caching.md) includes setup, privileges, shared identity, custom provider lifecycle and recovery. Each provider opens a store with bounded get, expiring set, close and optional usage reporting.
 
 Only anonymous published Content reads qualify. Eligible operations are find, findOne, findById, single and count with supported fields, filters, sorts, projections and page pagination. Empty lists and zero counts can be reused. Null results and exceptions are never stored. Skip drafts, revisions, previews, scoped grants, policy-dependent models, composites, search, cursor pagination, ranking, hierarchy, paths, uploads, structured fields and unsupported dependencies. Local API, editing, sessions and Management responses stay outside this cache. Remote MCP restrictions are unchanged.
 

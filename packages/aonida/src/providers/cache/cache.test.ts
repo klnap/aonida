@@ -223,3 +223,18 @@ test('reuse admission skips one-off fills and admits a repeated key', async () =
     expect(cache.stats()).toMatchObject({ rejected: 1, fills: 1, hits: 1 })
   } finally { await cache.close() }
 })
+
+test('compressed Content hits still require the exact version and logical size admission', async () => {
+  const { cache } = fixture(memoryCache({ maxEntryBytes: 4096 }))
+  let version = '00000000-0000-4000-8000-000000000001:1,1'
+  const read = (text: string) => cache.read(plan, true, { version: async () => version }, Date.now() + 1000, () => {}, async () => text)
+  try {
+    const body = 'x'.repeat(3000)
+    expect(await read(body)).toBe(body)
+    expect(await read('unused')).toBe(body)
+    version = '00000000-0000-4000-8000-000000000001:1,2'
+    expect(await read(body + body)).toBe(body + body)
+    expect(await read('fresh')).toBe('fresh')
+    expect(cache.stats()).toMatchObject({ compressed: 1, hits: 1, oversized: 1, fills: 2 })
+  } finally { await cache.close() }
+})
