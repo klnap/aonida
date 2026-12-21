@@ -98,7 +98,7 @@ test('managed usage metadata and ordered occurrences survive migration and index
     const usage = { model: 'pairUpload', assetId, caption: 'Original' }
     const slides = [{ id: 'itm_01m9qxh9chen8t6p536wzprsvt', asset: usage }]
     await sql`INSERT INTO pair_upload (id) VALUES (${assetId})`
-    await sql`INSERT INTO aonida_media.media (model,id,storage,object_key,state,kind,created_at)
+    await sql`INSERT INTO public.media (model,id,storage,object_key,state,kind,created_at)
       VALUES ('pairUpload',${assetId},'original','image.jpg','ready','image',now())`
     await sql`INSERT INTO pair_gallery (id,cover,slides) VALUES ('gallery',${JSON.stringify(usage)}::jsonb,${JSON.stringify(slides)}::jsonb)`
     await sql`INSERT INTO pair_gallery_attachments_relations VALUES ('gallery',${assetId},0)`
@@ -110,15 +110,15 @@ test('managed usage metadata and ordered occurrences survive migration and index
     await sql`DELETE FROM pair_gallery_attachments_relations WHERE source_id='gallery'`
     await sql`INSERT INTO pair_gallery_attachments_relations VALUES ('gallery',${assetId},0)`
     await sql`UPDATE pair_gallery SET cover=jsonb_set(cover,'{caption}','"Updated"')`
-    await sql`INSERT INTO aonida_media.media_reference (asset_model,asset_id,owner_model,owner_id,scope,record_id,locale,path)
+    await sql`INSERT INTO public.media_reference (asset_model,asset_id,owner_model,owner_id,scope,record_id,locale,path)
       VALUES ('pairUpload',${assetId},'disabled','old','working','old','','image')`
     const app = await createAppServices({ models, database: postgres({ url }) })
     try {
       await app.database!.transaction!(tx => tx.media!.rebuildIndex())
-      expect(await sql`SELECT owner_model FROM aonida_media.media_reference WHERE asset_id=${assetId} ORDER BY owner_model`)
+      expect(await sql`SELECT owner_model FROM public.media_reference WHERE asset_id=${assetId} ORDER BY owner_model`)
         .toEqual([{ owner_model: 'disabled' }, { owner_model: 'pairGallery' }, { owner_model: 'pairGallery' }, { owner_model: 'pairGallery' }])
       expect(await sql`SELECT cover, slides FROM pair_gallery`).toEqual([{ cover: { ...usage, caption: 'Updated' }, slides }])
-      expect(await sql`SELECT storage FROM aonida_media.media WHERE id=${assetId}`).toEqual([{ storage: 'original' }])
+      expect(await sql`SELECT storage FROM public.media WHERE id=${assetId}`).toEqual([{ storage: 'original' }])
     } finally { await app.close() }
   })
 }, 30000)

@@ -1,5 +1,5 @@
 import { physicalIdentifier } from './schema.js'
-import { migrateNative, nativeBaseline, nativeMigrations } from './native-owners.js'
+import { consolidate, sharedStorage, nativeStatuses, migrateNative, nativeBaseline, nativeMigrations } from './native-owners.js'
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -245,8 +245,20 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
       const baseline = names.indexOf(nativeBaseline)
       if (baseline < 0) return { applied: await run(pending), native: [] }
       const applied = await run(pending.filter(name => names.indexOf(name) <= baseline))
+      const db = databaseOf(em)
+      const shared = await sharedStorage(db)
       const native = await migrateNative(em, migrator!, options.hierarchy === true)
-      applied.push(...await run(pending.filter(name => names.indexOf(name) > baseline)))
+      const rest = pending.filter(name => names.indexOf(name) > baseline)
+      if (!shared) {
+        // Replay the immutable Playground projections while their native dependencies exist.
+        const historical = rest.filter(name => name < 'Migration20261220130001')
+        applied.push(...await run(historical))
+        const installed = await nativeStatuses(db, options.hierarchy === true, true)
+        await consolidate(db, installed.map(item => item.owner.slice(7)), true)
+      }
+      applied.push(...await run(rest.filter(name => !applied.includes(name))))
+      const invalid = (await nativeStatuses(db, options.hierarchy === true)).find(item => item.state !== 'up-to-date')
+      if (invalid) throw new MigrationHistoryError('Invalid shared storage for ' + invalid.owner)
       return { applied, native }
     })
     if (lost) throw new MigrationHistoryError(`The migration lock connection failed during the run: ${lost.message}`)
@@ -357,7 +369,7 @@ export function lifecycleMismatch(entry: PostgresSchema['models'][number], has: 
 }
 
 export async function planSchema(options: SchemaDiffOptions, namespace = 'public', targets?: PostgresSchema,
-  namespaces?: ReadonlyMap<string, string>): Promise<readonly string[]> {
+  namespaces?: ReadonlyMap<string, string>, independent = false): Promise<readonly string[]> {
   const client = new Client({ connectionString: options.url })
   await client.connect()
   const catalog = new Map<string, string | null>()
@@ -388,13 +400,13 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
       if (conflict.rows.length) throw new MigrationHistoryError('Reconcile conflicting owner storage before planning migrations: ' + conflict.rows[0].relname)
     }
   } finally { await client.end() }
-  const pairs = planReferencePairs(options.schema, catalog, namespace, targets, namespaces)
+  const pairs = planReferencePairs(options.schema, catalog, namespace, targets, namespaces, independent)
   const native: string[] = []
-  if (namespace !== 'public' && options.schema.redirects) {
+  if ((independent || namespace !== 'public') && options.schema.redirects) {
     if (catalog.has('cms_redirect_scope') !== catalog.has('cms_redirect_rule')) throw new MigrationHistoryError('Incomplete Redirects owner tables.')
     if (!catalog.has('cms_redirect_rule')) native.push(...redirectsSchemaStatements.map(statement => statement.replaceAll('public.', '')))
   }
-  if (namespace !== 'public' && !options.schema.models.length) return native
+  if ((independent || namespace !== 'public') && !options.schema.models.length) return native
   const orm = await MikroORM.init({
     contextName: ormContextName(),
     clientUrl: options.url, schema: namespace, discovery: { warnWhenNoEntities: false },
@@ -417,11 +429,11 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
       return [...native, ...modelDdl, ...pairs.statements]
     }
     // The application seeds model registrations after the native installations.
-    const allModels = (targets ?? options.schema).models
+    const allModels = options.schema.models
     const hierarchical = allModels.filter(entry => entry.model.hierarchy)
     const orderable = allModels.filter(entry => entry.model.orderable)
     let redirectStatements: readonly string[] = []
-    if (options.schema.redirects) {
+    if (!independent && options.schema.redirects) {
       const [redirectTables] = await databaseOf(orm.em).execute(sql`SELECT
         to_regclass('public.cms_redirect_rule') IS NOT NULL AS rules,
         to_regclass('public.cms_redirect_scope') IS NOT NULL AS scopes`)
@@ -460,16 +472,16 @@ export async function planSchema(options: SchemaDiffOptions, namespace = 'public
     const statements = automatic.filter(statement => !legacy.has(statement.replace('"public".', '').toLowerCase()))
     guard(statements)
     const configured = hierarchical.length
-      ? new Set((await db.execute(sql`SELECT model FROM aonida_hierarchy.cms_hierarchy_settings`)).map(row => String(row.model)))
+      ? new Set((await db.execute(sql`SELECT model FROM public.cms_hierarchy_settings`)).map(row => String(row.model)))
       : new Set<string>()
     const orderingConfigured = orderable.length
-      ? new Set((await db.execute(sql`SELECT model FROM aonida_ordering.cms_ordering_rankings WHERE source = 'global' AND context_id = ''`)).map(row => String(row.model)))
+      ? new Set((await db.execute(sql`SELECT model FROM public.cms_ordering_rankings WHERE source = 'global' AND context_id = ''`)).map(row => String(row.model)))
       : new Set<string>()
     const roots = [
       ...hierarchical.filter(entry => !configured.has(entry.model.id)).flatMap(entry => hierarchyRootStatements(entry, namespaces?.get(entry.document.name))),
       ...orderable.filter(entry => !orderingConfigured.has(entry.model.id)).flatMap(entry => orderableRootStatements(entry, namespaces?.get(entry.document.name))),
     ]
-    return [...referenceDrops, ...statements, ...roots, ...redirectStatements, ...pairs.statements]
+    return [...native, ...referenceDrops, ...statements, ...roots, ...redirectStatements, ...pairs.statements]
   } finally { await orm.close() }
 }
 

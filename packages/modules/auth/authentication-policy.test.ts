@@ -281,7 +281,7 @@ test('key verification failures and issuer loss never fall back to a session', a
     verifyApiKey.mockRejectedValue(new Error('unavailable'))
     expect(await auth.actor(machineRequest())).toEqual({ status: 'unavailable' })
     expect(query).toHaveBeenCalledTimes(2)
-    expect(query.mock.calls.every(([statement]) => statement.includes('cms_administrators') && !statement.includes('auth.session'))).toBe(true)
+    expect(query.mock.calls.every(([statement]) => statement.includes('cms_administrators') && !statement.includes('public.session'))).toBe(true)
   } finally { await auth.close() }
 })
 

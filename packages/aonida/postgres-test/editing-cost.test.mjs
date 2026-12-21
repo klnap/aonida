@@ -39,7 +39,7 @@ test.skipIf(process.env.AONIDA_MEASURE_EDITING !== '1')('attribute editing state
     const result = await measure('autosave', () => client.updateDocument(model, ref, { locale, scope: 'localized', expectedVersion: document.version,
       data: { name: 'Edited' }, mode: 'autosave', edit: { clientId, releaseOnSave: true, fences, paths: [['name']] } }))
     expect(result.document.name).toBe('Edited')
-    expect(await sql`SELECT path FROM aonida_content.field_leases WHERE document_id = ${ref}`).toEqual([])
+    expect(await sql`SELECT path FROM public.field_leases WHERE document_id = ${ref}`).toEqual([])
     await measure('strictSave', () => client.updateDocument(model, ref, { locale, scope: 'localized', expectedVersion: result.document.version, data: { name: 'Next' } }))
     const ids = [ref]
     for (let n = 1; n <= 4; n++) {

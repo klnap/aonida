@@ -36,7 +36,7 @@ test(
       const body = { trashedAt, expectedVersion, impactToken: impact.token }
       const path = '/api/admin/models/memos/documents/' + id + '/trash'
       const history = async () =>
-        await sql`SELECT id,action,changes,revision_references FROM aonida_content.operation_logs WHERE resource_id IN (${id},${revisionId}) ORDER BY id`
+        await sql`SELECT id,action,changes,revision_references FROM public.operation_logs WHERE resource_id IN (${id},${revisionId}) ORDER BY id`
       const original = await history()
       expect(JSON.stringify(original)).toContain('Retired memo label')
       for (const invalid of [
@@ -56,13 +56,13 @@ test(
         await request(path, 'DELETE', { ...body, ...stale }, 409)
       }
       expect(await history()).toEqual(original)
-      await sql`ALTER TABLE aonida_content.operation_logs ADD CONSTRAINT reject_purge CHECK (action <> 'content.purge') NOT VALID`
+      await sql`ALTER TABLE public.operation_logs ADD CONSTRAINT reject_purge CHECK (action <> 'content.purge') NOT VALID`
       try {
         await expect(client.purgeTrash({ model, id, ...body })).rejects.toMatchObject({
           code: 'DATABASE_OPERATION_ERROR',
         })
       } finally {
-        await sql`ALTER TABLE aonida_content.operation_logs DROP CONSTRAINT reject_purge`
+        await sql`ALTER TABLE public.operation_logs DROP CONSTRAINT reject_purge`
       }
       expect(await history()).toEqual(original)
       expect((await api.listTrash({ pagination: { total: true }, model })).results).toMatchObject([
@@ -109,7 +109,7 @@ test(
       expect(['REFERENCE_BUSY', 'CONCURRENCY_CONFLICT']).toContain(rejected.reason.code)
       await expect(confirm()).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
       const audit =
-        await sql`SELECT operation_id FROM aonida_content.operation_logs WHERE action='content.purge' AND resource_id=${id}`
+        await sql`SELECT operation_id FROM public.operation_logs WHERE action='content.purge' AND resource_id=${id}`
       expect(audit).toEqual([{ operation_id: accepted[0].value.operationId }])
       expect(await api.listTrash({ pagination: { total: true }, model })).toMatchObject({ results: [], pagination: { total: { items: 0 } } })
     }),

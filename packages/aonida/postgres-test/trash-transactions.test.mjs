@@ -29,7 +29,7 @@ function scenario(name, exercise) {
           impactToken: (await client.previewImpact({ ...identity, operation: 'purge' })).token,
         }
         const audit = () =>
-          sql`SELECT action,version_before,version_after FROM aonida_content.operation_logs WHERE resource_id=${id} AND action IN ('content.restoreTrash','content.purge')`
+          sql`SELECT action,version_before,version_after FROM public.operation_logs WHERE resource_id=${id} AND action IN ('content.restoreTrash','content.purge')`
         const unchanged = async () => {
           expect(await audit()).toEqual([])
           expect((await api.listTrash({ pagination: { total: true }, model })).results).toMatchObject([
@@ -114,7 +114,7 @@ for (const [first, second] of [
 scenario(
   'a caught restore audit failure rolls back the entire transaction including later writes',
   async ({ api, receipt, sql, unchanged, restored }) => {
-    await sql`ALTER TABLE aonida_content.operation_logs ADD CONSTRAINT refuse_restore CHECK(action <> 'content.restoreTrash') NOT VALID`
+    await sql`ALTER TABLE public.operation_logs ADD CONSTRAINT refuse_restore CHECK(action <> 'content.restoreTrash') NOT VALID`
     try {
       let other
       await expect(
@@ -128,7 +128,7 @@ scenario(
       expect(other.title).toBe('Independent')
       expect(await sql`SELECT id FROM memos WHERE id=${other.id}`).toEqual([])
     } finally {
-      await sql`ALTER TABLE aonida_content.operation_logs DROP CONSTRAINT refuse_restore`
+      await sql`ALTER TABLE public.operation_logs DROP CONSTRAINT refuse_restore`
     }
     await unchanged()
     expect(await api.restoreTrash(receipt)).toBe(true)

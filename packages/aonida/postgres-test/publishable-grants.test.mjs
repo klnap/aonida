@@ -79,7 +79,7 @@ test(
           locales: input.locales,
           contentGrants: malformed,
         })
-        await sql`UPDATE auth.apikey SET metadata=${metadata} WHERE id=${replacement.credential.id}`
+        await sql`UPDATE public.apikey SET metadata=${metadata} WHERE id=${replacement.credential.id}`
         expect((await authentication.currentActor(fresh.actor)).access.content).toEqual([])
       }
       await client.revokeCredential(replacement.credential.id)
@@ -129,10 +129,10 @@ for (const failure of ['exception', 'skipped update'])
         const { credential } = await client.createCredential(issue)
         if (failure === 'skipped update')
           await client.updateCredential(credential.id, { ...input, name: 'Skip' })
-        const active = () => sql`SELECT id FROM auth.apikey WHERE enabled`
+        const active = () => sql`SELECT id FROM public.apikey WHERE enabled`
         await sql`CREATE FUNCTION auth.reject_retirement() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN IF OLD.name = 'News reader' THEN RAISE EXCEPTION 'private retirement failure'; END IF; RETURN NULL; END $$`
-        await sql`CREATE TRIGGER reject_retirement BEFORE UPDATE ON auth.apikey
+        await sql`CREATE TRIGGER reject_retirement BEFORE UPDATE ON public.apikey
       FOR EACH ROW WHEN (OLD.enabled AND NOT NEW.enabled)
       EXECUTE FUNCTION auth.reject_retirement()`
         try {
@@ -140,7 +140,7 @@ for (const failure of ['exception', 'skipped update'])
             status: 500,
           })
         } finally {
-          await sql`DROP TRIGGER reject_retirement ON auth.apikey`
+          await sql`DROP TRIGGER reject_retirement ON public.apikey`
         }
         expect(await active()).toEqual([{ id: credential.id }])
         expect((await client.listCredentials()).map((item) => item.id)).toEqual([credential.id])

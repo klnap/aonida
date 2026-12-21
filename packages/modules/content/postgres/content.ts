@@ -59,7 +59,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
       return sql`SELECT p.id AS logical_id, ${localized ? sql`l.id` : sql`NULL::text`} AS locale_id,
         ${links(parent, 'p')} AS shared_links, ${links(localized, 'l')} AS locale_links${sql.join(fields, sql``)}
         FROM ${parentSource} AS p${localeJoin}
-        WHERE ${gate} AND ${localePolicyAllows} AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash t WHERE t.model = ${model.model.id} AND t.document_id = p.id)
+        WHERE ${gate} AND ${localePolicyAllows} AND NOT EXISTS (SELECT 1 FROM public.content_trash t WHERE t.model = ${model.model.id} AND t.document_id = p.id)
           ${model.model.upload ? sql`AND EXISTS (SELECT 1 FROM ${publicAssets} m WHERE m.model = ${model.model.id} AND m.id = p.id)` : sql``}`
     }
     const ids = grants.flatMap(grant => grant.ids === 'all' ? [] : [...grant.ids])

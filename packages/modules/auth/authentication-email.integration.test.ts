@@ -124,10 +124,10 @@ describe('Authentication Email Service integration', () => {
         for (let attempt = 0; attempt < 50 && !events.some(event => event.event === 'recovery-email.failed'); attempt++) await new Promise(resolve => setTimeout(resolve, 20))
         expect(events.some(event => event.event === 'otp-email.failed' && event.code === 'OTP_EMAIL_FAILED')).toBe(true)
         expect(events.some(event => event.event === 'recovery-email.failed' && event.code === 'RECOVERY_EMAIL_FAILED')).toBe(true)
-        const credentials = await sql.unsafe(`SELECT identifier FROM auth."verification" WHERE identifier = $1 OR identifier LIKE 'reset-password:%'`, [`sign-in-otp-${address}`]) as { identifier: string }[]
+        const credentials = await sql.unsafe(`SELECT identifier FROM public."verification" WHERE identifier = $1 OR identifier LIKE 'reset-password:%'`, [`sign-in-otp-${address}`]) as { identifier: string }[]
         expect(credentials.some(row => row.identifier === `sign-in-otp-${address}`)).toBe(false)
         expect(credentials.some(row => row.identifier.startsWith('reset-password:'))).toBe(false)
-        expect(await sql`SELECT id FROM auth.verification WHERE identifier LIKE 'mailbox:%' OR identifier LIKE 'recovery:%'`).toHaveLength(0)
+        expect(await sql`SELECT id FROM public.verification WHERE identifier LIKE 'mailbox:%' OR identifier LIKE 'recovery:%'`).toHaveLength(0)
         expect(JSON.stringify(events)).not.toContain('provider credential must stay private')
       } finally { await auth.close() }
     })
@@ -266,7 +266,7 @@ test('password enrollment, change and recovery share the local screen while lega
       const next = crypto.randomUUID()
       expect((await post('reset-password', { token, newPassword: next })).status).toBe(200)
       const legacy = await hashPassword(password)
-      await sql.unsafe('UPDATE auth.account SET password = $1 WHERE "providerId" = $2', [legacy, 'credential'])
+      await sql.unsafe('UPDATE public.account SET password = $1 WHERE "providerId" = $2', [legacy, 'credential'])
       const old = await post('sign-in/email', { email, password: normalized })
       expect(old.status).toBe(200)
       const oldCookie = old.headers.getSetCookie()[0]!.split(';')[0]!
@@ -310,7 +310,7 @@ test('combined policy requires both factors before issuing a session and preserv
       expect((await post('request-password-reset', { email })).status).toBe(404)
       expect((await post('sign-in/email-otp', { email })).status).toBe(404)
       expect((await post('sign-in/email', { email, password })).status).toBe(401)
-      expect((await sql.unsafe('select id from auth.session')).length).toBe(0)
+      expect((await sql.unsafe('select id from public.session')).length).toBe(0)
       const send = () => post('email-otp/send-verification-otp', { email, type: 'email-verification' })
       const first = await send()
       const previous = first.headers.getSetCookie()[0]!.split(';')[0]!
@@ -326,13 +326,13 @@ test('combined policy requires both factors before issuing a session and preserv
       const login = (binding: string) => post('sign-in/email', { email, password }, code, binding)
       expect((await login('')).status).toBe(401)
       expect((await login(previous)).ok).toBe(false)
-      expect(await sql.unsafe('select id from auth.session')).toHaveLength(0)
+      expect(await sql.unsafe('select id from public.session')).toHaveLength(0)
       const attempts = await Promise.all([login(challenge), login(challenge)])
       expect(attempts.map(response => response.status).sort()).toEqual([200, 400])
       const result = attempts.find(response => response.ok)!
       const cookie = result.headers.getSetCookie().find(item => item.startsWith('__Host-tbd.session_token='))!.split(';')[0]!
       expect((await auth.actor(new Request(origin, { headers: { cookie } }))).status).toBe('ok')
-      expect(await sql.unsafe('select id from auth.session')).toHaveLength(1)
+      expect(await sql.unsafe('select id from public.session')).toHaveLength(1)
       const replacement = crypto.randomUUID()
       await expect(auth.operatorResetPassword(email, replacement)).rejects.toThrow('identity proof')
       expect((await auth.actor(new Request(origin, { headers: { cookie } }))).status).toBe('ok')
@@ -341,10 +341,10 @@ test('combined policy requires both factors before issuing a session and preserv
       approvedId = 'unavailable'
       await expect(auth.operatorResetPassword(email, replacement)).rejects.toThrow('identity proof')
       expect((await post('revoke-sessions', { currentPassword: password }, '', cookie)).status).toBe(200)
-      approvedId = String((await sql.unsafe('select id from auth."user"'))[0]!.id)
+      approvedId = String((await sql.unsafe('select id from public."user"'))[0]!.id)
       await auth.operatorResetPassword(email, replacement)
       await expect(auth.operatorResetPassword(email, password)).rejects.toThrow('identity proof')
-      expect(await sql.unsafe('select id from auth.session')).toHaveLength(0)
+      expect(await sql.unsafe('select id from public.session')).toHaveLength(0)
     } finally { await auth.close() }
   })
 }, 30_000)
@@ -371,13 +371,13 @@ test('only explicit activity renews a live human session and rotation preserves 
     }), '127.0.0.1').then(response => response.json())
     const request = () => new Request(origin, { headers: { cookie } })
     const clocks = async () => (await sql.unsafe(`SELECT extract(epoch from ("expiresAt" - now()))::int AS remaining,
-      extract(epoch from ("expiresAt" - "createdAt"))::int AS lifetime FROM auth.session`))[0]!
+      extract(epoch from ("expiresAt" - "createdAt"))::int AS lifetime FROM public.session`))[0]!
     try {
       await auth.provisionSuperAdmin({ name: 'Owner', email, password })
       cookie = sessionCookie(await post('sign-in/email', { email, password }))
       expect((await clocks()).remaining).toBeGreaterThan(3590)
       expect((await clocks()).remaining).toBeLessThanOrEqual(3600)
-      await sql.unsafe(`UPDATE auth.session SET "createdAt" = now() - interval '2 hours',
+      await sql.unsafe(`UPDATE public.session SET "createdAt" = now() - interval '2 hours',
         "updatedAt" = now() - interval '59 minutes', "expiresAt" = now() + interval '1 minute'`)
       expect(await read()).toBeTruthy()
       expect(await read(true, 'cross-site')).toBeTruthy()
@@ -385,7 +385,7 @@ test('only explicit activity renews a live human session and rotation preserves 
       expect((await clocks()).remaining).toBeLessThanOrEqual(60)
       expect(await read(true)).toBeTruthy()
       expect((await clocks()).remaining).toBeGreaterThan(3590)
-      await sql.unsafe(`UPDATE auth.session SET "createdAt" = now() - interval '24 hours 1 second',
+      await sql.unsafe(`UPDATE public.session SET "createdAt" = now() - interval '24 hours 1 second',
         "updatedAt" = now() - interval '59 minutes', "expiresAt" = now() + interval '1 minute'`)
       expect((await auth.actor(request())).status).toBe('unauthenticated')
       expect((await auth.humanActor(request())).status).toBe('unauthenticated')
@@ -396,7 +396,7 @@ test('only explicit activity renews a live human session and rotation preserves 
       const replacementCookie = sessionCookie(await post('sign-in/email', { email, password }))
       expect(replacementCookie).not.toBe(cookie)
       cookie = replacementCookie
-      await sql.unsafe(`UPDATE auth.session SET "createdAt" = now() - interval '23 hours 55 minutes',
+      await sql.unsafe(`UPDATE public.session SET "createdAt" = now() - interval '23 hours 55 minutes',
         "expiresAt" = now() + interval '2 minutes'`)
       await Promise.all([read(true), read(true), read()])
       expect((await clocks()).lifetime).toBe(86400)
@@ -406,7 +406,7 @@ test('only explicit activity renews a live human session and rotation preserves 
       expect((await clocks()).lifetime).toBe(86400)
       const actor = await auth.actor(request())
       if (actor.status !== 'ok') throw new Error('Expected authenticated session')
-      await sql.unsafe(`UPDATE auth.session SET "createdAt" = now() - interval '24 hours', "expiresAt" = now()`)
+      await sql.unsafe(`UPDATE public.session SET "createdAt" = now() - interval '24 hours', "expiresAt" = now()`)
       expect(await Promise.all([read(true), read(true), read()])).toEqual([null, null, null])
       expect(await auth.currentActor(actor.actor)).toBeUndefined()
       expect((await auth.humanActor(request())).status).toBe('unauthenticated')
@@ -415,7 +415,7 @@ test('only explicit activity renews a live human session and rotation preserves 
       cookie = sessionCookie(await post('sign-in/email', { email, password: replacement }))
       expect(cookie === previous).toBe(false)
       expect((await clocks()).remaining).toBeGreaterThan(3590)
-      await sql.unsafe(`UPDATE auth.session SET "updatedAt" = now() - interval '61 minutes', "expiresAt" = now() - interval '1 minute'`)
+      await sql.unsafe(`UPDATE public.session SET "updatedAt" = now() - interval '61 minutes', "expiresAt" = now() - interval '1 minute'`)
       expect(await read(true)).toBeNull()
       expect((await auth.actor(request())).status).toBe('unauthenticated')
     } finally { await auth.close() }
@@ -438,17 +438,17 @@ test('setup identifies failed project initialization before account creation wit
         code: 'UNAVAILABLE',
         message: 'Project initialization failed. Check project settings and model migrations before retrying setup.',
       })
-      expect(await sql.unsafe('select id from auth."user"')).toHaveLength(0)
-      await sql`ALTER TABLE auth.cms_administrators ADD CONSTRAINT reject_setup CHECK (false)`
+      expect(await sql.unsafe('select id from public."user"')).toHaveLength(0)
+      await sql`ALTER TABLE public.cms_administrators ADD CONSTRAINT reject_setup CHECK (false)`
       await expect(auth.provisionSuperAdmin(input)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
-      expect(await sql`SELECT id FROM auth."user"`).toHaveLength(0)
-      expect(await sql`SELECT id FROM auth.account`).toHaveLength(0)
-      await sql`ALTER TABLE auth.cms_administrators DROP CONSTRAINT reject_setup`
+      expect(await sql`SELECT id FROM public."user"`).toHaveLength(0)
+      expect(await sql`SELECT id FROM public.account`).toHaveLength(0)
+      await sql`ALTER TABLE public.cms_administrators DROP CONSTRAINT reject_setup`
       await auth.provisionSuperAdmin(input, async () => {})
       const invite = { email: 'invited@example.test', firstName: 'New', lastName: 'Member', password: crypto.randomUUID() }
       const ids = await Promise.all([auth.establishInvitedAccount(invite), auth.establishInvitedAccount(invite)])
       expect(ids[0]).toBe(ids[1])
-      expect(await sql`SELECT id FROM auth.account WHERE "userId" = ${ids[0]!}`).toHaveLength(1)
+      expect(await sql`SELECT id FROM public.account WHERE "userId" = ${ids[0]!}`).toHaveLength(1)
     } finally { await auth.close() }
   })
 })
@@ -480,7 +480,7 @@ test('two operators share one expiring approval and require fresh proof after in
     const second = open()
     try {
       await first.provisionSuperAdmin({ name: 'Owner', email, password: crypto.randomUUID() })
-      await sql.unsafe('insert into trial_approval select id, now() from auth."user"')
+      await sql.unsafe('insert into trial_approval select id, now() from public."user"')
       const reset = (auth: typeof first) => auth.operatorResetPassword(email, crypto.randomUUID())
       await expect(reset(first)).rejects.toThrow('identity proof')
       await sql.unsafe("update trial_approval set deadline = now() + interval '1 minute'")
@@ -488,7 +488,7 @@ test('two operators share one expiring approval and require fresh proof after in
       await expect(reset(first)).rejects.toThrow('identity proof')
       interrupted = false
       await expect(reset(second)).rejects.toThrow('identity proof')
-      await sql.unsafe(`insert into trial_approval select id, now() + interval '1 minute' from auth."user"`)
+      await sql.unsafe(`insert into trial_approval select id, now() + interval '1 minute' from public."user"`)
       const results = await Promise.allSettled([reset(first), reset(second)])
       expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
       const denied = results.find(result => result.status === 'rejected')
@@ -514,17 +514,17 @@ test('operator reset rolls password and challenge retirement back when session d
     try {
       await auth.provisionSuperAdmin({ name: 'Owner', email, password })
       expect((await login(password)).status).toBe(200)
-      await sql`INSERT INTO auth.verification (id,identifier,value,"expiresAt")
-        SELECT 'test','reset-password:fixture',id,now()+interval '1 hour' FROM auth."user"`
-      await sql`CREATE TABLE prevent_session_delete (id text REFERENCES auth.session(id))`
-      await sql`INSERT INTO prevent_session_delete SELECT id FROM auth.session`
+      await sql`INSERT INTO public.verification (id,identifier,value,"expiresAt")
+        SELECT 'test','reset-password:fixture',id,now()+interval '1 hour' FROM public."user"`
+      await sql`CREATE TABLE prevent_session_delete (id text REFERENCES public.session(id))`
+      await sql`INSERT INTO prevent_session_delete SELECT id FROM public.session`
       await expect(auth.operatorResetPassword(email, replacement)).rejects.toThrow('could not be confirmed')
-      expect(await sql`SELECT id FROM auth.verification WHERE id='test'`).toHaveLength(1)
+      expect(await sql`SELECT id FROM public.verification WHERE id='test'`).toHaveLength(1)
       expect((await login(password)).status).toBe(200)
       await sql`DROP TABLE prevent_session_delete`
       await auth.operatorResetPassword(email, replacement)
-      expect(await sql`SELECT id FROM auth.session`).toHaveLength(0)
-      expect(await sql`SELECT id FROM auth.verification WHERE id='test'`).toHaveLength(0)
+      expect(await sql`SELECT id FROM public.session`).toHaveLength(0)
+      expect(await sql`SELECT id FROM public.verification WHERE id='test'`).toHaveLength(0)
       expect((await login(password)).status).toBe(401)
       expect((await login(replacement)).status).toBe(200)
     } finally { await auth.close() }
@@ -549,7 +549,7 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
       const login = await signIn()
       const cookie = login.headers.getSetCookie()[0]!.split(';')[0]!
       const handle = (await login.json()).token
-      const [row] = await sql`SELECT id, token, "userId" FROM auth.session`
+      const [row] = await sql`SELECT id, token, "userId" FROM public.session`
       expect(handle === row!.id && cookie.includes(handle) === false).toBe(true)
       expect(cookie.includes(String(row!.token))).toBe(false)
       const request = (value: string) => new Request(origin, { headers: { cookie: value } })
@@ -558,9 +558,9 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
       }
       expect((await second.sessionIdentity(request(cookie))).status).toBe('ok')
       await sql`CREATE TABLE touches (at timestamptz)`
-      await sql`UPDATE auth.session SET "updatedAt" = now() - interval '20 minutes', "createdAt" = now() - interval '20 minutes', "expiresAt" = now() + interval '40 minutes'`
+      await sql`UPDATE public.session SET "updatedAt" = now() - interval '20 minutes', "createdAt" = now() - interval '20 minutes', "expiresAt" = now() + interval '40 minutes'`
       await sql`CREATE FUNCTION track_touch() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO public.touches VALUES (now()); RETURN NEW; END'`
-      await sql`CREATE TRIGGER session_touch AFTER UPDATE ON auth.session FOR EACH ROW EXECUTE FUNCTION track_touch()`
+      await sql`CREATE TRIGGER session_touch AFTER UPDATE ON public.session FOR EACH ROW EXECUTE FUNCTION track_touch()`
       const touch = (auth: typeof first) => auth.handle(new Request(origin + '/api/auth/get-session', {
         headers: { cookie, 'sec-fetch-site': 'same-origin', 'x-aonida-activity': '1' },
       }), '127.0.0.1')
@@ -570,13 +570,13 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
       const admitted = await first.humanActor(request(cookie))
       if (admitted.status !== 'ok') throw new Error('Expected authenticated session')
       for (const offset of ['-61 minutes', '5 minutes']) {
-        await sql`UPDATE auth.session SET "createdAt" = now() - interval '2 hours',
+        await sql`UPDATE public.session SET "createdAt" = now() - interval '2 hours',
           "updatedAt" = now() + ${offset}::interval, "expiresAt" = now() + interval '30 minutes'`
         expect(await (await touch(second)).json()).toBeNull()
         expect(await first.currentActor(admitted.actor)).toBeUndefined()
         expect(await second.listUserSessions(String(row!.userId))).toEqual([])
       }
-      await sql`UPDATE auth.session SET "updatedAt" = now()`
+      await sql`UPDATE public.session SET "updatedAt" = now()`
       expect((await second.sessionIdentity(request(cookie))).status).toBe('ok')
       // Queue logout before renewal on the same row. Wait for the actual lock
       // chain so scheduler timing cannot turn this into two sequential requests.
@@ -584,10 +584,10 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
       let renewal!: Promise<Response>
       // Commit the test clock adjustment before taking the barrier. A new tuple
       // version during the wait would let both writers race again on that version.
-      await sql`UPDATE auth.session SET "updatedAt" = now() - interval '20 minutes',
+      await sql`UPDATE public.session SET "updatedAt" = now() - interval '20 minutes',
         "expiresAt" = now() + interval '40 minutes' WHERE id = ${row!.id}`
       await sql.begin(async tx => {
-        await tx`SELECT id FROM auth.session WHERE id = ${row!.id} FOR UPDATE`
+        await tx`SELECT id FROM public.session WHERE id = ${row!.id} FOR UPDATE`
         logout = first.handle(new Request(origin + '/api/auth/sign-out', {
           method: 'POST', headers: { origin, cookie },
         }), '127.0.0.1')
@@ -604,7 +604,7 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
       })
       expect((await logout).status).toBe(200)
       expect(await (await renewal).json()).toBeNull()
-      expect(await sql`SELECT id FROM auth.session`).toHaveLength(0)
+      expect(await sql`SELECT id FROM public.session`).toHaveLength(0)
       expect(await sql`SELECT at FROM touches`).toHaveLength(5)
       const other = (await signIn()).headers.getSetCookie()[0]!.split(';')[0]!
       expect((await second.sessionIdentity(request(other))).status).toBe('ok')
@@ -617,18 +617,18 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
       let pending!: Promise<Response>
       const replacement = await createPasswordCodec().hash(crypto.randomUUID())
       await sql.begin(async tx => {
-        await tx`SELECT id FROM auth."user" WHERE id = ${row!.userId} FOR UPDATE`
+        await tx`SELECT id FROM public."user" WHERE id = ${row!.userId} FOR UPDATE`
         pending = signIn()
         const deadline = AbortSignal.timeout(8000)
         while (!(await tx`SELECT pid FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`).length) {
           deadline.throwIfAborted()
         }
-        await tx`UPDATE auth.account SET password = ${replacement} WHERE "userId" = ${row!.userId}`
+        await tx`UPDATE public.account SET password = ${replacement} WHERE "userId" = ${row!.userId}`
       })
       const stale = await pending
       expect(stale.status).toBe(401)
       expect(stale.headers.has('set-cookie')).toBe(false)
-      expect(await sql`SELECT id FROM auth.session`).toHaveLength(0)
+      expect(await sql`SELECT id FROM public.session`).toHaveLength(0)
     } finally { await Promise.all([first.close(), second.close()]) }
   })
 }, 30000)
@@ -654,13 +654,13 @@ test('development OAuth registration accepts only a live Aonida browser session'
         name: 'Reader', redirectUris: ['https://reader.example.test/return'],
       })
       await register()
-      expect(await sql`SELECT id FROM auth."oauthClient"`).toHaveLength(1)
+      expect(await sql`SELECT id FROM public."oauthClient"`).toHaveLength(1)
       const logout = await auth.handle(new Request(origin + '/api/auth/sign-out', {
         method: 'POST', headers: { origin, cookie },
       }), '127.0.0.1')
       expect(logout.status).toBe(200)
       await expect(register()).rejects.toThrow()
-      expect(await sql`SELECT id FROM auth."oauthClient"`).toHaveLength(1)
+      expect(await sql`SELECT id FROM public."oauthClient"`).toHaveLength(1)
     } finally { await auth.close() }
   })
 }, 30000)

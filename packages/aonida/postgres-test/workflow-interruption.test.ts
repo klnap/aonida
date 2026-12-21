@@ -26,17 +26,17 @@ test('native continuation survives worker death before and after the Operation c
         else expect(signal).toBe('SIGKILL')
       }
     }
-    const effects = () => sql`SELECT * FROM aonida_outbox.content_outbox_event`
+    const effects = () => sql`SELECT * FROM public.content_outbox_event`
     await worker('before')
     expect(await effects()).toHaveLength(0)
-    await sql`UPDATE aonida_jobs.cms_job_execution SET lease_until=now() - interval '1 second' WHERE status='running'`
+    await sql`UPDATE public.cms_job_execution SET lease_until=now() - interval '1 second' WHERE status='running'`
     await worker('after')
     expect(await effects()).toHaveLength(1)
-    expect(await sql`SELECT status, body->'commands'->0->>'result' AS receipt FROM aonida_workflows.workflow_run`)
+    expect(await sql`SELECT status, body->'commands'->0->>'result' AS receipt FROM public.workflow_run`)
       .toEqual([{ status: 'queued',receipt: 'HAT' }])
     await worker('recover')
     expect(await effects()).toHaveLength(1)
-    expect(await sql`SELECT status, body->>'output' AS output FROM aonida_workflows.workflow_run`)
+    expect(await sql`SELECT status, body->>'output' AS output FROM public.workflow_run`)
       .toEqual([{ status: 'succeeded',output: 'HAT' }])
   })
 },120000)

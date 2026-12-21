@@ -58,14 +58,14 @@ export function orderableRootStatements(entry: PostgresModelSchema, namespace = 
   const table = `"${namespace.replaceAll('"', '""')}"."${entry.document.name.replaceAll('"', '""')}"`
   const manual = entry.model.manualOrderField ? entry.document.columns.find(column => column.fieldPath?.join('.') === entry.model.manualOrderField) : undefined
   const order = manual ? `p."${manual.name.replaceAll('"', '""')}" ASC NULLS LAST, p.created_at, p.id` : 'p.created_at, p.id'
-  const seed = `INSERT INTO aonida_ordering.cms_ordering_positions (model, source, context_id, locale, document_id, rank)
+  const seed = `INSERT INTO public.cms_ordering_positions (model, source, context_id, locale, document_id, rank)
       SELECT ${model}, 'global', '', '', p.id,
         (row_number() OVER (ORDER BY ${order}) * 4294967296)::bigint
       FROM ${table} p
       ON CONFLICT DO NOTHING`
   return [
-    `INSERT INTO aonida_ordering.cms_ordering_rankings (model, source) VALUES (${model}, 'global') ON CONFLICT DO NOTHING`,
-    `INSERT INTO aonida_ordering.cms_ordering_scope_versions (model, source, context_id, locale) VALUES (${model}, 'global', '', '') ON CONFLICT DO NOTHING`,
+    `INSERT INTO public.cms_ordering_rankings (model, source) VALUES (${model}, 'global') ON CONFLICT DO NOTHING`,
+    `INSERT INTO public.cms_ordering_scope_versions (model, source, context_id, locale) VALUES (${model}, 'global', '', '') ON CONFLICT DO NOTHING`,
     namespace === 'public' ? seed :
       `DO $seed$ BEGIN IF to_regclass('${table.replaceAll("'", "''")}') IS NOT NULL THEN ${seed}; END IF; END $seed$`,
   ]

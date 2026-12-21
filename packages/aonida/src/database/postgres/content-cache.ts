@@ -2,14 +2,13 @@ import { createHash } from 'node:crypto'
 import { createOrm, databaseOf, sql } from './orm/index.js'
 import type { CompiledSchema } from '../index.js'
 import { compilePostgresSchema, physicalIdentifier, type PostgresSchema } from './schema.js'
-import { routeOwnedModels } from './registered-owners.js'
 import { recordTable } from './reference-pairs.js'
 
 const globals = [
-  'aonida_content.content_trash',
-  'aonida_localization.cms_content_locales',
-  'aonida_localization.cms_model_locale_policies',
-  'aonida_localization.cms_project_settings',
+  'public.content_trash',
+  'public.cms_content_locales',
+  'public.cms_model_locale_policies',
+  'public.cms_project_settings',
 ]
 
 // An installation is specific to the physical routing, including module owners.
@@ -22,32 +21,31 @@ export function cacheLayout(schema: PostgresSchema) {
 
 // Called explicitly by the migration role after model reconciliation, never at startup.
 export async function provisionCache(url: string, logical: CompiledSchema) {
-  const schema = routeOwnedModels(logical, compilePostgresSchema(logical))
+  const schema = compilePostgresSchema(logical)
   const orm = await createOrm({ url, maxConnections: 1 })
   try {
     await databaseOf(orm.em).transaction(async tx => {
       await tx.execute(sql`SET LOCAL lock_timeout = '5s'`)
       await tx.execute(sql`SELECT pg_advisory_xact_lock(94071354)`)
-      await tx.execute(sql`CREATE SCHEMA IF NOT EXISTS aonida_cache`)
-      await tx.execute(sql`CREATE TABLE IF NOT EXISTS aonida_cache.versions (
+      await tx.execute(sql`CREATE TABLE IF NOT EXISTS public.aonida_cache_versions (
         model text NOT NULL, slot integer NOT NULL, writer xid8 DEFAULT pg_current_xact_id(), token bigint NOT NULL DEFAULT 1,
         PRIMARY KEY (model, slot))`)
-      await tx.execute(sql`CREATE TABLE IF NOT EXISTS aonida_cache.sources (
+      await tx.execute(sql`CREATE TABLE IF NOT EXISTS public.aonida_cache_sources (
         model text NOT NULL, relation regclass PRIMARY KEY, handler oid NOT NULL, layout text NOT NULL)`)
-      await tx.execute(sql`CREATE TABLE IF NOT EXISTS aonida_cache.history (
+      await tx.execute(sql`CREATE TABLE IF NOT EXISTS public.aonida_cache_history (
         singleton boolean PRIMARY KEY CHECK (singleton), epoch uuid NOT NULL DEFAULT gen_random_uuid())`)
       // Reconciliation resets disposable counters. Always retire the old namespace atomically.
-      await tx.execute(sql`INSERT INTO aonida_cache.history(singleton) VALUES (true)
+      await tx.execute(sql`INSERT INTO public.aonida_cache_history(singleton) VALUES (true)
         ON CONFLICT (singleton) DO UPDATE SET epoch = gen_random_uuid()`)
-      await tx.execute(sql`CREATE OR REPLACE FUNCTION aonida_cache.advance() RETURNS trigger
+      await tx.execute(sql`CREATE OR REPLACE FUNCTION public.aonida_cache_advance() RETURNS trigger
         LANGUAGE plpgsql SET search_path = pg_catalog AS $$
         DECLARE
           resource text;
           xid xid8 := pg_current_xact_id();
           stripe integer := mod(xid::text::bigint,32);
         BEGIN
-          SELECT model INTO STRICT resource FROM aonida_cache.sources WHERE relation = TG_RELID;
-          IF EXISTS (SELECT FROM aonida_cache.versions WHERE model = resource AND writer = xid) THEN
+          SELECT model INTO STRICT resource FROM public.aonida_cache_sources WHERE relation = TG_RELID;
+          IF EXISTS (SELECT FROM public.aonida_cache_versions WHERE model = resource AND writer = xid) THEN
             RETURN NULL;
           END IF;
           -- Never queue behind a different writer while holding another resource.
@@ -55,8 +53,8 @@ export async function provisionCache(url: string, logical: CompiledSchema) {
           WHILE NOT pg_try_advisory_xact_lock(94071354, stripe) LOOP
             stripe := stripe + 1;
           END LOOP;
-          INSERT INTO aonida_cache.versions(model, slot) VALUES (resource, stripe)
-          ON CONFLICT (model,slot) DO UPDATE SET token = aonida_cache.versions.token + 1, writer = EXCLUDED.writer;
+          INSERT INTO public.aonida_cache_versions(model, slot) VALUES (resource, stripe)
+          ON CONFLICT (model,slot) DO UPDATE SET token = public.aonida_cache_versions.token + 1, writer = EXCLUDED.writer;
           RETURN NULL;
         END $$`)
       const sources = new Map(globals.map(name => [name, '*']))
@@ -89,30 +87,30 @@ export async function provisionCache(url: string, logical: CompiledSchema) {
       }
       const layout = cacheLayout(schema)
       // A conflicting, application-owned trigger must cause provisioning to fail.
-      const previous = await tx.execute(sql`SELECT n.nspname, c.relname FROM aonida_cache.sources s
+      const previous = await tx.execute(sql`SELECT n.nspname, c.relname FROM public.aonida_cache_sources s
         JOIN pg_trigger t ON t.oid=s.handler AND t.tgrelid=s.relation
         JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE t.tgname='aonida_cache_version' AND t.tgfoid='aonida_cache.advance()'::regprocedure`)
+        WHERE t.tgname='aonida_cache_version' AND t.tgfoid='public.aonida_cache_advance()'::regprocedure`)
       for (const row of previous) {
         await tx.execute(sql`DROP TRIGGER aonida_cache_version ON ${sql.identifier(row.nspname, row.relname)}`)
       }
-      await tx.execute(sql`DELETE FROM aonida_cache.sources`)
-      await tx.execute(sql`DELETE FROM aonida_cache.versions`)
+      await tx.execute(sql`DELETE FROM public.aonida_cache_sources`)
+      await tx.execute(sql`DELETE FROM public.aonida_cache_versions`)
       // Upgrade the pre-release UUID table only after discarding its old contents.
       await tx.execute(sql`DO $$ BEGIN
-        IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='aonida_cache.versions'::regclass
+        IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='public.aonida_cache_versions'::regclass
                    AND attname='token' AND atttypid='uuid'::regtype) THEN
-          ALTER TABLE aonida_cache.versions ALTER COLUMN token DROP DEFAULT,
+          ALTER TABLE public.aonida_cache_versions ALTER COLUMN token DROP DEFAULT,
             ALTER COLUMN token TYPE bigint USING 1::bigint, ALTER COLUMN token SET DEFAULT 1;
         END IF;
       END $$`)
       for (const [name, model] of [...sources].sort()) {
         const table = sql.identifier(...name.split('.'))
         await tx.execute(sql`CREATE TRIGGER aonida_cache_version AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
-          ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION aonida_cache.advance()`)
-        await tx.execute(sql`INSERT INTO aonida_cache.sources SELECT ${model},tgrelid,oid,${layout}
+          ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION public.aonida_cache_advance()`)
+        await tx.execute(sql`INSERT INTO public.aonida_cache_sources SELECT ${model},tgrelid,oid,${layout}
           FROM pg_trigger WHERE tgrelid=to_regclass(${name}) AND tgname='aonida_cache_version'`)
-        await tx.execute(sql`INSERT INTO aonida_cache.versions(model,slot) VALUES (${model},-1) ON CONFLICT DO NOTHING`)
+        await tx.execute(sql`INSERT INTO public.aonida_cache_versions(model,slot) VALUES (${model},-1) ON CONFLICT DO NOTHING`)
       }
     })
   } finally { await orm.close() }
@@ -126,14 +124,14 @@ export function versionReader(schema: PostgresSchema, orm: Awaited<ReturnType<ty
     layout ??= cacheLayout(schema)
     onQuery?.()
     const [row] = await databaseOf(orm.em).execute(sql`
-      SELECT (SELECT epoch::text FROM aonida_cache.history WHERE singleton) || ':' ||
+      SELECT (SELECT epoch::text FROM public.aonida_cache_history WHERE singleton) || ':' ||
              string_agg(total::text, ',' ORDER BY model COLLATE "C") AS version
-      FROM (SELECT model, sum(token) AS total FROM aonida_cache.versions
+      FROM (SELECT model, sum(token) AS total FROM public.aonida_cache_versions
             WHERE model = ANY(${keys}::text[]) GROUP BY model HAVING bool_or(slot = -1)) evidence
       HAVING NOT pg_catalog.pg_is_in_recovery() AND count(*) = ${keys.length}
         AND (SELECT count(DISTINCT s.model) = ${keys.length}
-              AND bool_and(t.oid IS NOT NULL AND t.tgtype = 60 AND t.tgfoid = 'aonida_cache.advance()'::regprocedure AND t.tgenabled IN ('O','A') AND s.layout = ${layout})
-             FROM aonida_cache.sources s LEFT JOIN pg_catalog.pg_trigger t
+              AND bool_and(t.oid IS NOT NULL AND t.tgtype = 60 AND t.tgfoid = 'public.aonida_cache_advance()'::regprocedure AND t.tgenabled IN ('O','A') AND s.layout = ${layout})
+             FROM public.aonida_cache_sources s LEFT JOIN pg_catalog.pg_trigger t
                ON t.oid = s.handler AND t.tgrelid = s.relation
              WHERE s.model = ANY(${keys}::text[]))`)
     return typeof row?.version === 'string' ? row.version : undefined

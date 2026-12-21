@@ -123,7 +123,7 @@ test(
         `CREATE FUNCTION public.reject_session_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test cleanup failure'; END; $$`,
       )
       await f.sql.unsafe(
-        `CREATE TRIGGER reject_cleanup BEFORE DELETE ON auth.session FOR EACH ROW EXECUTE FUNCTION public.reject_session_cleanup()`,
+        `CREATE TRIGGER reject_cleanup BEFORE DELETE ON public.session FOR EACH ROW EXECUTE FUNCTION public.reject_session_cleanup()`,
       )
       try {
         await expect(
@@ -144,7 +144,7 @@ test(
           sessions: 1,
         })
       } finally {
-        await f.sql.unsafe('DROP TRIGGER reject_cleanup ON auth.session')
+        await f.sql.unsafe('DROP TRIGGER reject_cleanup ON public.session')
       }
       const active = await admin.setUserStatus(target.userId, version, 'active')
       expect(active.status).toBe('active')
@@ -155,8 +155,8 @@ test(
 
 async function account(sql, id) {
   const [row] = await sql`SELECT status, version,
-    (SELECT count(*)::int FROM auth.session WHERE "userId" = ${id}) AS sessions
-    FROM auth.cms_users WHERE user_id = ${id}`
+    (SELECT count(*)::int FROM public.session WHERE "userId" = ${id}) AS sessions
+    FROM public.cms_users WHERE user_id = ${id}`
   return row
 }
 

@@ -41,11 +41,11 @@ test('nested authorized effects and undo data roll back on failed checkpoint and
         async (db,state) => { await db.workflows.save(state); if (abort) throw Error('abort') })
       await expect(invoke('')).rejects.toThrow()
       await expect(invoke('one',true)).rejects.toThrow()
-      expect(await sql`SELECT * FROM aonida_outbox.content_outbox_event`).toHaveLength(0)
+      expect(await sql`SELECT * FROM public.content_outbox_event`).toHaveLength(0)
       expect(await transaction(services, db => db.workflows.read(id))).toEqual(run)
       await invoke('two')
       await expect(invoke('three')).rejects.toThrow()
-      expect(await sql`SELECT * FROM aonida_outbox.content_outbox_event`).toHaveLength(1)
+      expect(await sql`SELECT * FROM public.content_outbox_event`).toHaveLength(1)
       expect(await transaction(services, db => db.workflows.read(id))).toMatchObject({
         commands: [{ result: 'two', done: true, undo: { name: child.name, input: 'two' } }],
       })

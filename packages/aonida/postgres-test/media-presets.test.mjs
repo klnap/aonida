@@ -27,7 +27,7 @@ test('asset usage constraints read authoritative metadata and roll back invalid 
     const usage = { model: 'catalogAsset', assetId, alt: 'Product' }
     const metadata = { filename: 'cover.jpg', contentType: 'image/jpeg', size: 256, width: 1600, height: 900 }
     await sql`insert into catalog_asset (id) values (${assetId})`
-    await sql`insert into aonida_media.media (model,id,storage,object_key,state,kind,created_at,file)
+    await sql`insert into public.media (model,id,storage,object_key,state,kind,created_at,file)
       values ('catalogAsset',${assetId},'original','cover.jpg','ready','image',now(),${JSON.stringify(metadata)}::jsonb)`
     const create = data => api.create({ model, data })
     await expect(create({ cover: { ...usage, alt: '' } })).rejects.toMatchObject({ validation: { path: 'document.cover' } })
@@ -35,10 +35,10 @@ test('asset usage constraints read authoritative metadata and roll back invalid 
     await expect(create({ trailer: usage })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
     expect((await create({ cover: usage })).cover).toEqual(usage)
     for (const width of [800, 1400]) {
-      await sql`update aonida_media.media set file=${JSON.stringify({ ...metadata, width })}::jsonb where id=${assetId}`
+      await sql`update public.media set file=${JSON.stringify({ ...metadata, width })}::jsonb where id=${assetId}`
       await expect(create({ cover: usage })).rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
     }
-    const replace = (kind, file) => sql`update aonida_media.media set kind=${kind}, file=${JSON.stringify(file)}::jsonb where id=${assetId}`
+    const replace = (kind, file) => sql`update public.media set kind=${kind}, file=${JSON.stringify(file)}::jsonb where id=${assetId}`
     for (const [field, kind, seconds] of [['podcast', 'audio', 7200], ['trailer', 'video', 300]]) {
       const details = { filename: 'sample', size: 1024, contentType: kind + '/mp4' }
       for (const duration of [undefined, seconds + 1]) {

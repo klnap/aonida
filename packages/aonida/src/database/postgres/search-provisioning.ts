@@ -1,6 +1,5 @@
 import { createOrm, databaseOf } from './orm/index.js'
 import { sql } from './orm/sql.js'
-import { routeOwnedModels } from './registered-owners.js'
 import { OperationError } from '../../errors.js'
 import type { CompiledSchema } from '../index.js'
 import { recordTable } from './reference-pairs.js'
@@ -15,33 +14,28 @@ export interface PostgresSearchProvisioning {
 const migrationError = (message: string) => new OperationError('DATABASE_MIGRATION_ERROR', message)
 
 function sourceRelation(name: string, fallback: string) {
-  // Keep the existing logical source and resumable cursor when the Media table moves.
-  if (name === 'media') return { schema: 'aonida_media', table: name, qualifiedName: qualified('aonida_media', name), owned: true }
-  const owned = /^(aonida_owner_[a-f0-9]{48})\.([a-z_][a-z0-9_]*)$/.exec(name)
-  const schema = owned?.[1] ?? fallback
-  const table = owned?.[2] ?? name
-  return { schema, table, qualifiedName: qualified(schema, table), owned: !!owned }
+  return { schema: fallback, table: name, qualifiedName: qualified(fallback, name), owned: false }
 }
 
 export async function postgresSearchStatus({ url, schema }: PostgresSearchProvisioning) {
   const orm = await createOrm({ url, maxConnections: 1 })
   try {
     const db = databaseOf(orm.em)
-    const [info] = await db.execute(sql`SELECT to_regclass('tbd_search.state') IS NOT NULL AS installed,
+    const [info] = await db.execute(sql`SELECT to_regclass('public.aonida_search_state') IS NOT NULL AS installed,
       (SELECT count(*) FROM pg_extension WHERE extname IN ('pg_trgm','unaccent')) = 2 AS extensions`)
     const absent = { prepared: false, ready: false, pending: 0, model: undefined }
     if (!info?.extensions) throw migrationError('Provision pg_trgm and unaccent with the database owner before indexing.')
     if (!info.installed) return absent
     const [state] = await db.execute(sql`SELECT fingerprint, ready, to_jsonb(s)->>'rebuild_model' AS model,
-      source_schema = current_schema() AND environment = tbd_search.environment() AS compatible,
-      (SELECT count(*)::int FROM tbd_search.sources WHERE NOT done) AS pending FROM tbd_search.state s`)
-    if (!state?.compatible || state.fingerprint !== searchFingerprint(routeOwnedModels(schema, compilePostgresSchema(schema)))) return absent
+      source_schema = current_schema() AND environment = public.aonida_search_environment() AS compatible,
+      (SELECT count(*)::int FROM public.aonida_search_sources WHERE NOT done) AS pending FROM public.aonida_search_state s`)
+    if (!state?.compatible || state.fingerprint !== searchFingerprint(compilePostgresSchema(schema))) return absent
     return { prepared: true, ready: Boolean(state.ready), pending: Number(state.pending), model: state.model ? String(state.model) : undefined }
   } finally { await orm.close() }
 }
 
 export async function preparePostgresSearch({ url, schema }: PostgresSearchProvisioning, options: { readonly rebuild?: boolean; readonly model?: string } = {}): Promise<void> {
-  const physical = routeOwnedModels(schema, compilePostgresSchema(schema))
+  const physical = compilePostgresSchema(schema)
   const sources = searchSources(physical)
   const fingerprint = searchFingerprint(physical)
   const orm = await createOrm({ url, maxConnections: 1 })
@@ -64,8 +58,8 @@ export async function preparePostgresSearch({ url, schema }: PostgresSearchProvi
       const unaccent = extension('unaccent')
       if (!trigram || !unaccent) throw migrationError('Install pg_trgm and unaccent with the database provisioning role before preparing content search.')
       await tx.execute(sql.raw(searchInfrastructure(unaccent, trigram)))
-      const [current] = await tx.execute(sql`SELECT fingerprint, ready, rebuild_model, source_schema, trigram_schema, unaccent_schema, environment FROM tbd_search.state`)
-      const [metadata] = await tx.execute(sql`SELECT tbd_search.environment() AS environment`)
+      const [current] = await tx.execute(sql`SELECT fingerprint, ready, rebuild_model, source_schema, trigram_schema, unaccent_schema, environment FROM public.aonida_search_state`)
+      const [metadata] = await tx.execute(sql`SELECT public.aonida_search_environment() AS environment`)
       if (typeof metadata?.environment !== 'string') throw migrationError('The required extension dictionaries are unavailable.')
       if (current && (current.source_schema !== ownerSchema || current.trigram_schema !== trigram || current.unaccent_schema !== unaccent)) {
         throw migrationError('Content or extension schema changed. Restore the original schemas or remove the derived search schema with the database owner before reprovisioning.')
@@ -82,7 +76,7 @@ export async function preparePostgresSearch({ url, schema }: PostgresSearchProvi
         }
       }
       if (current?.fingerprint === fingerprint && current.environment === metadata.environment && !options.rebuild && scoped === undefined) return
-      const existing = await tx.execute(sql`SELECT source, handler FROM tbd_search.sources ORDER BY source`)
+      const existing = await tx.execute(sql`SELECT source, handler FROM public.aonida_search_sources ORDER BY source`)
       // Lock content first, in a consistent order, before taking the projection table lock.
       const sourceNames = new Set([...existing.map(item => String(item.source)), ...sources.map(source => source.table)])
       const backing = new Map<string, string>()
@@ -98,12 +92,12 @@ export async function preparePostgresSearch({ url, schema }: PostgresSearchProvi
       }
       if (scoped) {
         const media = physical.models.some(entry => entry.model.id === scoped && entry.model.upload)
-        await tx.execute(sql`DELETE FROM tbd_search.entries WHERE model = ${scoped}`)
+        await tx.execute(sql`DELETE FROM public.aonida_search_entries WHERE model = ${scoped}`)
         for (const source of sources) {
           if (!source.triggerOnly && (source.model === scoped || (media && source.table === 'media')))
-            await tx.execute(sql`UPDATE tbd_search.sources SET cursor = NULL, done = false WHERE source = ${source.table}`)
+            await tx.execute(sql`UPDATE public.aonida_search_sources SET cursor = NULL, done = false WHERE source = ${source.table}`)
         }
-        await tx.execute(sql`UPDATE tbd_search.state SET ready = false, rebuild_model = ${scoped}`)
+        await tx.execute(sql`UPDATE public.aonida_search_state SET ready = false, rebuild_model = ${scoped}`)
         return
       }
       const next = new Set(sources.map(source => source.table))
@@ -123,13 +117,13 @@ export async function preparePostgresSearch({ url, schema }: PostgresSearchProvi
         if (row?.name) await tx.execute(sql.raw(`DROP TRIGGER IF EXISTS tbd_search_sync ON ${name}`))
         await tx.execute(sql.raw(`DROP FUNCTION IF EXISTS ${dbObject(String(old.handler))}(jsonb, boolean)`))
       }
-      await tx.execute(sql`TRUNCATE tbd_search.entries, tbd_search.sources`)
+      await tx.execute(sql`TRUNCATE public.aonida_search_entries, public.aonida_search_sources`)
       for (const source of sources) {
         const { schema, table, owned } = sourceRelation(source.table, ownerSchema)
         await tx.execute(sql.raw(installSource({ ...source, table: backing.get(source.table) ?? table }, schema, owned)))
-        await tx.execute(sql`INSERT INTO tbd_search.sources (source, handler, done) VALUES (${source.table}, ${source.handler}, ${source.triggerOnly === true})`)
+        await tx.execute(sql`INSERT INTO public.aonida_search_sources (source, handler, done) VALUES (${source.table}, ${source.handler}, ${source.triggerOnly === true})`)
       }
-      await tx.execute(sql`INSERT INTO tbd_search.state (fingerprint, source_schema, trigram_schema, unaccent_schema, environment, ready)
+      await tx.execute(sql`INSERT INTO public.aonida_search_state (fingerprint, source_schema, trigram_schema, unaccent_schema, environment, ready)
         VALUES (${fingerprint}, ${ownerSchema}, ${trigram}, ${unaccent}, ${metadata.environment}, false)
         ON CONFLICT (singleton) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, environment = EXCLUDED.environment, ready = false, rebuild_model = NULL`)
     })
@@ -145,7 +139,7 @@ export interface SearchBackfillProgress {
 /** One bounded, resumable batch. The caller deliberately schedules any subsequent batches. */
 export async function backfillPostgresSearch({ url, schema }: PostgresSearchProvisioning, limit = 100): Promise<SearchBackfillProgress> {
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw migrationError('Search backfill batch size must be from 1 to 500.')
-  const physical = routeOwnedModels(schema, compilePostgresSchema(schema))
+  const physical = compilePostgresSchema(schema)
   const sources = searchSources(physical)
   const fingerprint = searchFingerprint(physical)
   const orm = await createOrm({ url, maxConnections: 1 })
@@ -154,12 +148,12 @@ export async function backfillPostgresSearch({ url, schema }: PostgresSearchProv
       await tx.execute(sql`SET LOCAL statement_timeout = '20s'`)
       await tx.execute(sql`SET LOCAL lock_timeout = '3s'`)
       await tx.execute(sql`SELECT pg_advisory_xact_lock(94071330)`)
-      const [state] = await tx.execute(sql`SELECT fingerprint, ready, rebuild_model, source_schema, environment = tbd_search.environment() AS compatible FROM tbd_search.state`)
+      const [state] = await tx.execute(sql`SELECT fingerprint, ready, rebuild_model, source_schema, environment = public.aonida_search_environment() AS compatible FROM public.aonida_search_state`)
       if (state?.fingerprint !== fingerprint || !state.compatible) throw migrationError('Prepare search for this schema and database environment before running its backfill.')
       if (state.ready) return { ready: true, rows: 0 }
-      const [progress] = await tx.execute(sql`SELECT source, cursor FROM tbd_search.sources WHERE NOT done ORDER BY source LIMIT 1`)
+      const [progress] = await tx.execute(sql`SELECT source, cursor FROM public.aonida_search_sources WHERE NOT done ORDER BY source LIMIT 1`)
       if (!progress) {
-        await tx.execute(sql`UPDATE tbd_search.state SET ready = true`)
+        await tx.execute(sql`UPDATE public.aonida_search_state SET ready = true`)
         return { ready: true, rows: 0 }
       }
       const source = sources.find(item => item.table === progress.source)
@@ -181,9 +175,9 @@ export async function backfillPostgresSearch({ url, schema }: PostgresSearchProv
       `)
       const end = records.at(-1)?.cursor
       const done = records.length < limit
-      await tx.execute(sql`UPDATE tbd_search.sources SET cursor = ${JSON.stringify(end ?? cursor ?? null) === 'null' ? null : JSON.stringify(end ?? cursor)}::jsonb, done = ${done} WHERE source = ${source.table}`)
-      const [pending] = await tx.execute(sql`SELECT EXISTS (SELECT 1 FROM tbd_search.sources WHERE NOT done) AS incomplete`)
-      if (!pending?.incomplete) await tx.execute(sql`UPDATE tbd_search.state SET ready = true`)
+      await tx.execute(sql`UPDATE public.aonida_search_sources SET cursor = ${JSON.stringify(end ?? cursor ?? null) === 'null' ? null : JSON.stringify(end ?? cursor)}::jsonb, done = ${done} WHERE source = ${source.table}`)
+      const [pending] = await tx.execute(sql`SELECT EXISTS (SELECT 1 FROM public.aonida_search_sources WHERE NOT done) AS incomplete`)
+      if (!pending?.incomplete) await tx.execute(sql`UPDATE public.aonida_search_state SET ready = true`)
       return { ready: !pending?.incomplete, rows: records.length, source: source.table }
     })
   } finally { await orm.close() }

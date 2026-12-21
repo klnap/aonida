@@ -36,7 +36,7 @@ export function postgresNotifications(db: Executor, activeUser: (id: string, loc
       const result = await rows(db, sql`with eligible as materialized (
         ${activeUser(input.recipientId, true)}
       ), inserted as (
-        insert into aonida_notifications.cms_notifications
+        insert into public.cms_notifications
           (id, recipient_id, type, category, data, actor_id, resource, group_key, idempotency_key, created_at)
         select ${crypto.randomUUID()}, user_id, ${input.type}, ${input.category}, ${JSON.stringify(input.data)}::jsonb,
           ${input.actorId ?? null}, ${input.resource ? JSON.stringify(input.resource) : null}::jsonb,
@@ -59,9 +59,9 @@ export function postgresNotifications(db: Executor, activeUser: (id: string, loc
       if (cursor) clauses.push(sql`(created_at, id) < (${cursor.date}::timestamptz, ${cursor.id}::uuid)`)
       const [result, count] = await Promise.all([
         rows(db, sql`select id, type, category, data, actor_id, resource, group_key, created_at, created_at::text as cursor_time, read_at
-          from aonida_notifications.cms_notifications where ${sql.join(clauses, sql` and `)}
+          from public.cms_notifications where ${sql.join(clauses, sql` and `)}
           order by created_at desc, id desc limit ${limit + 1}`),
-        rows(db, sql`select count(*)::int as count from aonida_notifications.cms_notifications where ${base} and read_at is null`),
+        rows(db, sql`select count(*)::int as count from public.cms_notifications where ${base} and read_at is null`),
       ])
       const page = result.slice(0, limit).map(notification)
       const last = page.at(-1)
@@ -72,39 +72,39 @@ export function postgresNotifications(db: Executor, activeUser: (id: string, loc
       if (input.after) clauses.push(sql`resource > ${JSON.stringify(input.after)}::jsonb`)
       if (input.ids) clauses.push(sql`id = any(${input.ids}::uuid[])`)
       if (input.unread) clauses.push(sql`read_at is null`)
-      const result = await rows(db, sql`select distinct resource from aonida_notifications.cms_notifications
+      const result = await rows(db, sql`select distinct resource from public.cms_notifications
         where ${sql.join(clauses, sql` and `)} order by resource limit ${Math.max(1, Math.min(100, input.limit))}`)
       return result.map(row => row.resource as NotificationResource)
     },
     async setRead(input) {
       if (!input.ids.length) return 0
       const timestamp = input.read ? sql`coalesce(read_at, now())` : sql`null`
-      const result = await rows(db, sql`update aonida_notifications.cms_notifications set read_at = ${timestamp}
+      const result = await rows(db, sql`update public.cms_notifications set read_at = ${timestamp}
         where ${activeRecipient(input.recipientId)} and id = any(${input.ids}::uuid[]) and ${visible(input.visibleResources)} returning id`)
       return result.length
     },
     async markAllRead(recipientId, visibleResources) {
       const result = await rows(db, sql`with changed as (
-        update aonida_notifications.cms_notifications set read_at = now() where ${activeRecipient(recipientId)} and read_at is null and ${visible(visibleResources)} returning 1
+        update public.cms_notifications set read_at = now() where ${activeRecipient(recipientId)} and read_at is null and ${visible(visibleResources)} returning 1
       ) select count(*)::int as count from changed`)
       return Number(result[0]?.count ?? 0)
     },
     async preferences(recipientId) {
-      const result = await rows(db, sql`select category, channel, enabled from aonida_notifications.cms_notification_preferences where ${activeRecipient(recipientId)} order by category, channel`)
+      const result = await rows(db, sql`select category, channel, enabled from public.cms_notification_preferences where ${activeRecipient(recipientId)} order by category, channel`)
       return result.map(row => ({ category: String(row.category), channel: row.channel as 'inApp' | 'email', enabled: row.enabled === true }))
     },
     async savePreferences(recipientId, preferences) {
       const eligible = await rows(db, activeUser(recipientId, true))
       if (!eligible.length) return
-      await db.execute(sql`delete from aonida_notifications.cms_notification_preferences where recipient_id = ${recipientId}`)
-      for (const preference of preferences) await db.execute(sql`insert into aonida_notifications.cms_notification_preferences (recipient_id, category, channel, enabled)
+      await db.execute(sql`delete from public.cms_notification_preferences where recipient_id = ${recipientId}`)
+      for (const preference of preferences) await db.execute(sql`insert into public.cms_notification_preferences (recipient_id, category, channel, enabled)
         values (${recipientId}, ${preference.category}, ${preference.channel}, ${preference.enabled})`)
     },
     async prune(cutoff, limit) {
       const result = await rows(db, sql`with expired as (
-        select id from aonida_notifications.cms_notifications where created_at < ${cutoff}::timestamptz order by created_at limit ${Math.max(1, Math.min(limit, 5000))}
+        select id from public.cms_notifications where created_at < ${cutoff}::timestamptz order by created_at limit ${Math.max(1, Math.min(limit, 5000))}
       ), deleted as (
-        delete from aonida_notifications.cms_notifications n using expired where n.id = expired.id returning 1
+        delete from public.cms_notifications n using expired where n.id = expired.id returning 1
       ) select count(*)::int as count from deleted`)
       return Number(result[0]?.count ?? 0)
     },

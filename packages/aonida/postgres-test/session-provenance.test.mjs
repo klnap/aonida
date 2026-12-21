@@ -50,7 +50,7 @@ test(
           'ipAddress',
           'userAgent',
         ])
-      await sql`UPDATE auth.session SET "expiresAt"=now()-interval '1 minute' WHERE id=${id}`
+      await sql`UPDATE public.session SET "expiresAt"=now()-interval '1 minute' WHERE id=${id}`
       expect(await auth.currentActor(actor)).toBeUndefined()
       expect(await auth.currentActor(refreshed)).toBeUndefined()
       for (const method of ['actor', 'humanActor', 'sessionIdentity'])
@@ -67,7 +67,7 @@ test(
       const ready = { schema: 'available', superAdmin: 'provisioned' }
       expect(await auth.status()).toEqual(ready)
       expect(await auth.hasSuperAdmin()).toBe(true)
-      await sql`ALTER TABLE auth.cms_administrators RENAME TO unavailable_administrators`
+      await sql`ALTER TABLE public.cms_administrators RENAME TO unavailable_administrators`
       try {
         expect(await auth.status()).toEqual({ schema: 'incompatible', superAdmin: 'unknown' })
         await expect(auth.hasSuperAdmin()).rejects.toMatchObject({ code: 'UNAVAILABLE' })
@@ -89,9 +89,9 @@ test('administrative revocation checks ownership and reports exactly one concurr
     const revoke = () => auth.revokeUserSession(owner.id, target)
     expect((await Promise.all([revoke(), revoke()])).sort()).toEqual([false, true])
     const [remaining] = await auth.listUserSessions(owner.id)
-    await sql`UPDATE auth.session SET "createdAt" = now() - interval '25 hours', "expiresAt" = now() + interval '10 minutes' WHERE id = ${remaining.id}`
+    await sql`UPDATE public.session SET "createdAt" = now() - interval '25 hours', "expiresAt" = now() + interval '10 minutes' WHERE id = ${remaining.id}`
     expect(await auth.listUserSessions(owner.id)).toEqual([])
     await auth.revokeUserSessions(owner.id)
-    expect(await sql`SELECT id FROM auth.session WHERE "userId" = ${owner.id}`).toEqual([])
+    expect(await sql`SELECT id FROM public.session WHERE "userId" = ${owner.id}`).toEqual([])
     await expect(second.getOwnProfile()).rejects.toMatchObject({ status: 401 })
   }), 30000)

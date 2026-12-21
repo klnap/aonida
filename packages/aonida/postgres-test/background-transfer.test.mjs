@@ -32,7 +32,7 @@ function transfers(run, read = (object) => object, put = (adapter, input) => ada
       const client = await dashboard()
       const execute = () => services.jobs.processBatch({ limit: 1 })
       const artifacts = () =>
-        sql`SELECT storage_key, purpose FROM aonida_transfer.cms_transfer_artifact`
+        sql`SELECT storage_key, purpose FROM public.cms_transfer_artifact`
       const all = async () => (await services.api.find({ model, locale })).results
       await run({
         client,
@@ -210,9 +210,9 @@ test(
           config,
           locale,
         )
-        await sql`UPDATE aonida_jobs.cms_job_execution SET input = input - 'inputSha256' WHERE id = ${job.id}::uuid`
+        await sql`UPDATE public.cms_job_execution SET input = input - 'inputSha256' WHERE id = ${job.id}::uuid`
         if (replace)
-          await sql`UPDATE aonida_transfer.cms_transfer_artifact SET id = ${crypto.randomUUID()}::uuid WHERE job_id = ${job.id}::uuid`
+          await sql`UPDATE public.cms_transfer_artifact SET id = ${crypto.randomUUID()}::uuid WHERE job_id = ${job.id}::uuid`
         await execute()
         expect((await client.contentTransferJob(job.id)).status).toBe(
           replace ? 'failed' : 'succeeded',
@@ -406,7 +406,7 @@ test(
         locale,
       )
       const [input] = await artifacts()
-      await sql`UPDATE aonida_transfer.cms_transfer_artifact SET expires_at = now() - interval '1 minute' WHERE job_id = ${job.id}::uuid`
+      await sql`UPDATE public.cms_transfer_artifact SET expires_at = now() - interval '1 minute' WHERE job_id = ${job.id}::uuid`
       failDeletes(true)
       const outcome = await execute()
       expect(storage.calls.all.some((call) => call.method === 'get')).toBe(false)
@@ -428,12 +428,12 @@ test(
   'failed job registration removes the private file and leaves no import to claim',
   () =>
     transfers(async ({ client, sql, storage, artifacts, all, execute }) => {
-      await sql`ALTER TABLE aonida_jobs.cms_job_execution ADD CONSTRAINT reject_import CHECK (job_name <> 'content-transfer.import') NOT VALID`
+      await sql`ALTER TABLE public.cms_job_execution ADD CONSTRAINT reject_import CHECK (job_name <> 'content-transfer.import') NOT VALID`
       const queue = () => client.queueContentImport(model, file(['news,News,news']), config, locale)
       try {
         await expect(queue()).rejects.toMatchObject({ status: 500 })
       } finally {
-        await sql`ALTER TABLE aonida_jobs.cms_job_execution DROP CONSTRAINT reject_import`
+        await sql`ALTER TABLE public.cms_job_execution DROP CONSTRAINT reject_import`
       }
       const uploads = storage.calls.all.filter((call) => call.method === 'put')
       expect(uploads).toHaveLength(1)
@@ -655,7 +655,7 @@ test(
         const bind = repository.bindStorageKey
         let claimed
         repository.bindStorageKey = async (id, staging, key) => {
-          await sql`UPDATE aonida_transfer.cms_transfer_artifact SET id=gen_random_uuid(), storage_key=${key} WHERE id=${id}::uuid`
+          await sql`UPDATE public.cms_transfer_artifact SET id=gen_random_uuid(), storage_key=${key} WHERE id=${id}::uuid`
           claimed = await bind(id, staging, key)
           return claimed
         }
@@ -692,7 +692,7 @@ test('a short private input cannot commit a valid prefix or leave a locked strea
         locale,
       )
       // Isolate the byte-count check from digest verification for legacy jobs.
-      await sql`UPDATE aonida_jobs.cms_job_execution SET input = input - 'inputSha256' WHERE id = ${job.id}::uuid`
+      await sql`UPDATE public.cms_job_execution SET input = input - 'inputSha256' WHERE id = ${job.id}::uuid`
       await execute()
       expect(await services.jobs.get(job.id)).toMatchObject({ status: 'failed' })
       expect(body.locked).toBe(false)

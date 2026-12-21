@@ -12,11 +12,11 @@ describe('PostgreSQL content releases', () => {
       await migrate({ url, folder: playgroundMigrations })
       const ownerId = `release-owner-${randomUUID()}`
       const editorId = `release-editor-${randomUUID()}`
-      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${ownerId}, 'Release Super Admin', ${`${ownerId}@example.test`}, false)`
-      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${editorId}, 'Release Editor', ${`${editorId}@example.test`}, false)`
-      await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES (${ownerId}, 'first-administrator')`
-      await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name, status) VALUES (${ownerId}, 'Release', 'Super Admin', 'active')`
-      await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name, status) VALUES (${editorId}, 'Release', 'Editor', 'active')`
+      await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${ownerId}, 'Release Super Admin', ${`${ownerId}@example.test`}, false)`
+      await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${editorId}, 'Release Editor', ${`${editorId}@example.test`}, false)`
+      await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES (${ownerId}, 'first-administrator')`
+      await sql`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${ownerId}, 'Release', 'Super Admin', 'active')`
+      await sql`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${editorId}, 'Release', 'Editor', 'active')`
 
       let editorCanPublishEnglish = true
       const runtime = await createAppServices({ models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true },
@@ -68,7 +68,7 @@ describe('PostgreSQL content releases', () => {
         expect(publishedFirst?.identifier).toBe('one')
         expect(publishedPolish?.identifier).toBe('one')
         expect(publishedSecond?.name).toBe('Second')
-        const rows = await sql`SELECT status, jsonb_array_length(history) AS history_count FROM aonida_publication.cms_content_release WHERE id = ${release.id}::uuid`
+        const rows = await sql`SELECT status, jsonb_array_length(history) AS history_count FROM public.cms_content_release WHERE id = ${release.id}::uuid`
         expect(rows[0]).toMatchObject({ status: 'completed', history_count: 1 })
 
         const revisionBound = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Selected historical title', identifier: 'revision-bound' } })
@@ -141,26 +141,26 @@ describe('PostgreSQL content releases', () => {
             startsAt: new Date(Date.now() + 500).toISOString(), timeZone: 'Europe/Warsaw', includeShared: true,
             expectedVersion: draft.version!, impactTokens: [{ locale: 'en', token: impact.token }] }, editorId)
         }
-        const [schedulesBeforeFailedEnqueue] = await sql`SELECT count(*)::int AS count FROM aonida_publication.cms_publication_schedule`
-        const [publicationJobsBeforeFailedEnqueue] = await sql`SELECT count(*)::int AS count FROM aonida_jobs.cms_job_execution WHERE job_name = 'cms.publication.execute'`
+        const [schedulesBeforeFailedEnqueue] = await sql`SELECT count(*)::int AS count FROM public.cms_publication_schedule`
+        const [publicationJobsBeforeFailedEnqueue] = await sql`SELECT count(*)::int AS count FROM public.cms_job_execution WHERE job_name = 'cms.publication.execute'`
         await sql.unsafe(`CREATE FUNCTION fail_publication_job_enqueue() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.job_name = 'cms.publication.execute' THEN RAISE EXCEPTION 'fixture publication enqueue failure'; END IF; RETURN NEW; END $$`)
-        await sql.unsafe('CREATE TRIGGER fail_publication_job_enqueue BEFORE INSERT ON aonida_jobs.cms_job_execution FOR EACH ROW EXECUTE FUNCTION fail_publication_job_enqueue()')
+        await sql.unsafe('CREATE TRIGGER fail_publication_job_enqueue BEFORE INSERT ON public.cms_job_execution FOR EACH ROW EXECUTE FUNCTION fail_publication_job_enqueue()')
         await expect(schedule('failed-enqueue')).rejects.toThrow()
-        await sql.unsafe('DROP TRIGGER fail_publication_job_enqueue ON aonida_jobs.cms_job_execution')
+        await sql.unsafe('DROP TRIGGER fail_publication_job_enqueue ON public.cms_job_execution')
         await sql.unsafe('DROP FUNCTION fail_publication_job_enqueue()')
-        expect((await sql`SELECT count(*)::int AS count FROM aonida_publication.cms_publication_schedule`)[0]?.count).toBe(schedulesBeforeFailedEnqueue!.count)
-        expect((await sql`SELECT count(*)::int AS count FROM aonida_jobs.cms_job_execution WHERE job_name = 'cms.publication.execute'`)[0]?.count).toBe(publicationJobsBeforeFailedEnqueue!.count)
+        expect((await sql`SELECT count(*)::int AS count FROM public.cms_publication_schedule`)[0]?.count).toBe(schedulesBeforeFailedEnqueue!.count)
+        expect((await sql`SELECT count(*)::int AS count FROM public.cms_job_execution WHERE job_name = 'cms.publication.execute'`)[0]?.count).toBe(publicationJobsBeforeFailedEnqueue!.count)
         const permitted = await schedule('scoped-schedule')
         await expect(runtime.publicationSchedules.update(permitted.id, { expectedVersion: permitted.version, endsAt: new Date(Date.now() + 60_000).toISOString() }, editorId)).rejects.toMatchObject({ code: 'INVALID_OPERATION', message: expect.stringContaining('publication:schedule-unpublish') })
         expect(await runtime.publicationSchedules.get(permitted.id)).toMatchObject({ version: permitted.version, startExecutionId: permitted.startExecutionId })
-        const [jobsBeforeFailedReschedule] = await sql`SELECT count(*)::int AS count FROM aonida_jobs.cms_job_execution WHERE job_name = 'cms.publication.execute'`
+        const [jobsBeforeFailedReschedule] = await sql`SELECT count(*)::int AS count FROM public.cms_job_execution WHERE job_name = 'cms.publication.execute'`
         await sql.unsafe(`CREATE FUNCTION fail_publication_schedule_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture schedule update failure'; END $$`)
-        await sql.unsafe('CREATE TRIGGER fail_publication_schedule_update BEFORE UPDATE ON aonida_publication.cms_publication_schedule FOR EACH ROW EXECUTE FUNCTION fail_publication_schedule_update()')
+        await sql.unsafe('CREATE TRIGGER fail_publication_schedule_update BEFORE UPDATE ON public.cms_publication_schedule FOR EACH ROW EXECUTE FUNCTION fail_publication_schedule_update()')
         await expect(runtime.publicationSchedules.update(permitted.id, { expectedVersion: permitted.version, startsAt: new Date(Date.now() + 60_000).toISOString() }, editorId)).rejects.toMatchObject({ code: 'DATABASE_TRANSACTION_ERROR', message: expect.stringContaining('P0001') })
-        await sql.unsafe('DROP TRIGGER fail_publication_schedule_update ON aonida_publication.cms_publication_schedule')
+        await sql.unsafe('DROP TRIGGER fail_publication_schedule_update ON public.cms_publication_schedule')
         await sql.unsafe('DROP FUNCTION fail_publication_schedule_update()')
         expect(await runtime.publicationSchedules.get(permitted.id)).toMatchObject({ status: 'scheduled', version: permitted.version, startsAt: permitted.startsAt })
-        expect((await sql`SELECT count(*)::int AS count FROM aonida_jobs.cms_job_execution WHERE job_name = 'cms.publication.execute'`)[0]?.count).toBe(jobsBeforeFailedReschedule!.count)
+        expect((await sql`SELECT count(*)::int AS count FROM public.cms_job_execution WHERE job_name = 'cms.publication.execute'`)[0]?.count).toBe(jobsBeforeFailedReschedule!.count)
         await new Promise(resolve => setTimeout(resolve, 650))
         await runtime.jobs.processBatch({ limit: 10 })
         expect(await runtime.contentReleases.get(scopedReleaseJob.id)).toMatchObject({ status: 'completed' })

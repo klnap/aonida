@@ -59,11 +59,11 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
   async function persist(transaction: Execute, events: readonly unknown[], recipients: readonly string[]) {
       await outboxOperation('append events', () => transaction(sql`
           WITH inserted AS (
-            INSERT INTO aonida_outbox.content_outbox_event (id, event)
+            INSERT INTO public.content_outbox_event (id, event)
             SELECT (event->>'id')::uuid, event FROM jsonb_array_elements(${JSON.stringify(events)}::jsonb) AS item(event)
             RETURNING id
           )
-          INSERT INTO aonida_outbox.content_outbox_delivery (event_id, target)
+          INSERT INTO public.content_outbox_delivery (event_id, target)
           SELECT id, target FROM inserted CROSS JOIN jsonb_array_elements_text(${JSON.stringify(recipients)}::jsonb) AS names(target)
         `))
   }
@@ -93,7 +93,7 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
         const token = crypto.randomUUID()
         const [claim] = await outboxOperation('claim deliveries', () => execute(sql`
           WITH candidate AS (
-            SELECT event_id, target FROM aonida_outbox.content_outbox_delivery
+            SELECT event_id, target FROM public.content_outbox_delivery
             WHERE status = 'pending' AND available_at <= statement_timestamp()
               AND (target NOT LIKE '@%' OR target IN (
                 SELECT jsonb_array_elements_text(${JSON.stringify((activeHandlers ?? []).map(id => '@' + id))}::jsonb)))
@@ -101,7 +101,7 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
             ORDER BY available_at, event_id, target LIMIT 1 FOR UPDATE SKIP LOCKED
           ),
           claimed AS (
-            UPDATE aonida_outbox.content_outbox_delivery d
+            UPDATE public.content_outbox_delivery d
             SET lease_token = CASE WHEN d.attempts >= 8 THEN NULL ELSE ${token}::uuid END,
               lease_until = CASE WHEN d.attempts >= 8 THEN NULL ELSE clock_timestamp() + (${outboxLeaseMs} * interval '1 millisecond') END,
               attempts = LEAST(d.attempts + 1, 8),
@@ -113,7 +113,7 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
             FROM candidate c WHERE d.event_id = c.event_id AND d.target = c.target
             RETURNING d.event_id, d.target, d.attempts, d.status
           )
-          SELECT e.event, c.target, c.attempts, c.status FROM claimed c JOIN aonida_outbox.content_outbox_event e ON e.id = c.event_id
+          SELECT e.event, c.target, c.attempts, c.status FROM claimed c JOIN public.content_outbox_event e ON e.id = c.event_id
         `)) as { event: OutboxEvent; target: string; attempts: number; status: string }[]
         if (!claim) break
         if (claim.status === 'exhausted') { summary.exhausted++; continue }
@@ -173,7 +173,7 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
         const jitteredBackoffMs = backoffCeilingMs / 2 + Math.random() * backoffCeilingMs / 2
         const delay = Math.min(86_400, Math.ceil(Math.max(jitteredBackoffMs, retryAfterMs ?? 0) / 1000))
         const recorded = await outboxOperation('record delivery outcome', () => execute(sql`
-          UPDATE aonida_outbox.content_outbox_delivery
+          UPDATE public.content_outbox_delivery
           SET status = ${status}, last_outcome = ${outcome}, last_error_code = ${errorCode}, last_http_status = ${httpStatus}, lease_token = NULL, lease_until = NULL,
             available_at = clock_timestamp() + (${delay} * interval '1 second'),
             finished_at = CASE WHEN ${status} = 'pending' THEN NULL ELSE clock_timestamp() END
@@ -192,13 +192,13 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
     },
     async status(): Promise<OutboxStatus> {
       const bound = 10_001
-      const count = (condition: SQL) => sql`(SELECT count(*)::int FROM (SELECT 1 FROM aonida_outbox.content_outbox_delivery WHERE ${condition} LIMIT ${bound}) AS bounded)`
+      const count = (condition: SQL) => sql`(SELECT count(*)::int FROM (SELECT 1 FROM public.content_outbox_delivery WHERE ${condition} LIMIT ${bound}) AS bounded)`
       const [row] = await outboxOperation('read outbox status', () => execute(sql`
         SELECT ${count(sql`status = 'pending'`)} AS pending,
           ${count(sql`status = 'pending' AND lease_until > clock_timestamp()`)} AS claimed,
           ${count(sql`status = 'accepted'`)} AS accepted, ${count(sql`status = 'skipped'`)} AS skipped,
           ${count(sql`status = 'rejected'`)} AS rejected, ${count(sql`status = 'exhausted'`)} AS exhausted,
-          (SELECT EXTRACT(EPOCH FROM clock_timestamp() - min(available_at))::float FROM aonida_outbox.content_outbox_delivery
+          (SELECT EXTRACT(EPOCH FROM clock_timestamp() - min(available_at))::float FROM public.content_outbox_delivery
             WHERE status = 'pending' AND available_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until <= clock_timestamp())) AS oldest_due
       `)) as Record<string, number | null>[]
       const bounded = (value: number | null | undefined) => ({ count: Math.min(Number(value ?? 0), bound - 1), capped: Number(value ?? 0) >= bound })
@@ -213,7 +213,7 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
       const rows = await outboxOperation('list outbox failures', () => execute(sql`
         SELECT d.event_id, d.target, d.status, d.attempts, d.last_outcome, d.last_error_code, d.last_http_status, d.finished_at,
           e.event->>'type' AS event_type, e.event->>'subject' AS subject
-        FROM aonida_outbox.content_outbox_delivery d JOIN aonida_outbox.content_outbox_event e ON e.id = d.event_id
+        FROM public.content_outbox_delivery d JOIN public.content_outbox_event e ON e.id = d.event_id
         WHERE d.status IN ('rejected', 'exhausted')
         ORDER BY d.finished_at DESC NULLS LAST, d.event_id, d.target
         LIMIT ${limit + 1} OFFSET ${(page - 1) * limit}
@@ -235,7 +235,7 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
       // delivery can never be touched. The event identity is unchanged (receivers deduplicate on source and id);
       // attempts restart at zero for a fresh bounded budget; last_* keep the previous diagnosis until the next attempt.
       const requeued = await outboxOperation('retry outbox delivery', () => execute(sql`
-        UPDATE aonida_outbox.content_outbox_delivery
+        UPDATE public.content_outbox_delivery
         SET status = 'pending', attempts = 0, available_at = clock_timestamp(), finished_at = NULL, lease_token = NULL, lease_until = NULL
         WHERE event_id = ${eventId}::uuid AND target = ${target} AND status IN ('rejected', 'exhausted') AND lease_token IS NULL
         RETURNING event_id
@@ -244,17 +244,17 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
         options.logger?.({ level: 'info', component: 'outbox', event: 'delivery.manual-retry', eventId, target })
         return { retried: true }
       }
-      const [existing] = await outboxOperation('inspect outbox delivery', () => execute(sql`SELECT status, lease_until > clock_timestamp() AS leased FROM aonida_outbox.content_outbox_delivery WHERE event_id = ${eventId}::uuid AND target = ${target}`)) as { status: string; leased: boolean | null }[]
+      const [existing] = await outboxOperation('inspect outbox delivery', () => execute(sql`SELECT status, lease_until > clock_timestamp() AS leased FROM public.content_outbox_delivery WHERE event_id = ${eventId}::uuid AND target = ${target}`)) as { status: string; leased: boolean | null }[]
       if (!existing) return { retried: false, reason: 'not-found' }
       return { retried: false, reason: existing.status === 'pending' && existing.leased ? 'active' : 'not-terminal' }
     },
     async prune() {
       const removed = await outboxOperation('prune completed events', () => execute(sql`
         WITH candidates AS (
-          SELECT e.id FROM aonida_outbox.content_outbox_event e
+          SELECT e.id FROM public.content_outbox_event e
           WHERE e.created_at < clock_timestamp() - interval '30 days'
             AND NOT EXISTS (
-              SELECT 1 FROM aonida_outbox.content_outbox_delivery d WHERE d.event_id = e.id
+              SELECT 1 FROM public.content_outbox_delivery d WHERE d.event_id = e.id
               AND (
                 d.status = 'pending'
                 OR d.status IN ('accepted', 'skipped') AND (d.finished_at IS NULL OR d.finished_at >= clock_timestamp() - interval '30 days')
@@ -263,14 +263,14 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions,
             )
           ORDER BY e.created_at, e.id LIMIT 1000 FOR UPDATE SKIP LOCKED
         )
-        DELETE FROM aonida_outbox.content_outbox_event e USING candidates c
+        DELETE FROM public.content_outbox_event e USING candidates c
         WHERE e.id = c.id AND NOT EXISTS (
           -- Cascading deletion is safe only if every reviewed delivery is still
           -- unchanged and lockable. A concurrent retry must survive cleanup.
-          SELECT target, status, finished_at FROM aonida_outbox.content_outbox_delivery WHERE event_id = c.id
+          SELECT target, status, finished_at FROM public.content_outbox_delivery WHERE event_id = c.id
           EXCEPT
           SELECT * FROM (
-            SELECT target, status, finished_at FROM aonida_outbox.content_outbox_delivery
+            SELECT target, status, finished_at FROM public.content_outbox_delivery
             WHERE event_id = c.id FOR UPDATE SKIP LOCKED
           ) locked
         ) RETURNING e.id

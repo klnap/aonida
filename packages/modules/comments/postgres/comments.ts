@@ -34,19 +34,19 @@ function thread(row: Row): CommentThread {
 }
 
 const threadProjection = sql`t.*, to_jsonb(c) as root,
-  (select count(*)::int from aonida_comments.editorial_comments r where r.thread_id = t.id and not r.is_root) as replies`
-const threadJoin = sql`aonida_comments.editorial_comment_threads t join aonida_comments.editorial_comments c on c.thread_id = t.id and c.is_root`
+  (select count(*)::int from public.editorial_comments r where r.thread_id = t.id and not r.is_root) as replies`
+const threadJoin = sql`public.editorial_comment_threads t join public.editorial_comments c on c.thread_id = t.id and c.is_root`
 
 export function postgresComments(db: Executor): CommentStorage {
   async function insert(threadId: string, comment: CommentEntry, root: boolean) {
-    await db.execute(sql`insert into aonida_comments.editorial_comments (id, thread_id, is_root, author, content, created_at, reply_to_comment_id)
+    await db.execute(sql`insert into public.editorial_comments (id, thread_id, is_root, author, content, created_at, reply_to_comment_id)
       values (${comment.id}, ${threadId}, ${root}, ${JSON.stringify(comment.author)}::jsonb, ${JSON.stringify(comment.content)}::jsonb, ${comment.createdAt}, ${comment.replyToCommentId ?? null})`)
   }
 
   return {
     async presence(input) {
       const result = await rows(db, sql`select actor, locale, field_path, activity, updated_at, expires_at
-        from aonida_comments.cms_editor_presence where model = ${input.model} and document_id = ${input.id} and expires_at > now()
+        from public.cms_editor_presence where model = ${input.model} and document_id = ${input.id} and expires_at > now()
         order by updated_at desc, actor_id, session_id, client_id`)
       return result.map((row): EditorPresence => ({ actor: row.actor as CommentIdentity,
         locale: typeof row.locale === 'string' ? row.locale : null,
@@ -54,7 +54,7 @@ export function postgresComments(db: Executor): CommentStorage {
         activity: 'editing', updatedAt: time(row.updated_at), expiresAt: time(row.expires_at) }))
     },
     async heartbeat(input) {
-      await db.execute(sql`insert into aonida_comments.cms_editor_presence
+      await db.execute(sql`insert into public.cms_editor_presence
         (model, document_id, actor_id, session_id, client_id, actor, locale, field_path, activity, updated_at, expires_at)
         values (${input.model}, ${input.id}, ${input.actor.id}, ${input.sessionId}, ${input.clientId}, ${JSON.stringify(input.actor)}::jsonb,
           ${input.locale}, ${input.fieldPath ? JSON.stringify(input.fieldPath) : null}::jsonb, 'editing', ${input.now.toISOString()}, ${input.expiresAt.toISOString()})
@@ -63,18 +63,18 @@ export function postgresComments(db: Executor): CommentStorage {
           activity = excluded.activity, updated_at = excluded.updated_at, expires_at = excluded.expires_at`)
     },
     async leave(input) {
-      await db.execute(sql`delete from aonida_comments.cms_editor_presence where model = ${input.model} and document_id = ${input.id}
+      await db.execute(sql`delete from public.cms_editor_presence where model = ${input.model} and document_id = ${input.id}
         and actor_id = ${input.actorId} and session_id = ${input.sessionId} and client_id = ${input.clientId}`)
     },
     async prunePresence(limit = 500) {
       const result = await rows(db, sql`with expired as (
-          select ctid from aonida_comments.cms_editor_presence where expires_at <= now() order by expires_at limit ${limit}
-        ) delete from aonida_comments.cms_editor_presence p using expired where p.ctid = expired.ctid returning p.client_id`)
+          select ctid from public.cms_editor_presence where expires_at <= now() order by expires_at limit ${limit}
+        ) delete from public.cms_editor_presence p using expired where p.ctid = expired.ctid returning p.client_id`)
       return result.length
     },
     async anchors(input) {
       return (await rows(db, sql`select t.anchor, (count(*) filter (where t.resolved_at is null))::int as open
-        from aonida_comments.editorial_comment_threads t where ${identity(input)} group by t.anchor`))
+        from public.editorial_comment_threads t where ${identity(input)} group by t.anchor`))
         .map(row => ({ anchor: row.anchor as CommentAnchor, open: Number(row.open) }))
     },
     async list(input) {
@@ -96,24 +96,24 @@ export function postgresComments(db: Executor): CommentStorage {
       if (!input.length) return []
       const result = await rows(db, sql`select t.model, t.document_id, t.anchor, t.id as thread_id, c.id as comment_id
         from jsonb_to_recordset(${JSON.stringify(input)}::jsonb) as target("threadId" text, "commentId" text)
-        join aonida_comments.editorial_comment_threads t on t.id = target."threadId"
-        join aonida_comments.editorial_comments c on c.thread_id = t.id and c.id = target."commentId"`)
+        join public.editorial_comment_threads t on t.id = target."threadId"
+        join public.editorial_comments c on c.thread_id = t.id and c.id = target."commentId"`)
       return result.map(row => ({ model: String(row.model), id: String(row.document_id), anchor: row.anchor as CommentAnchor,
         threadId: String(row.thread_id), commentId: String(row.comment_id) }))
     },
     async create(input) {
-      await db.execute(sql`insert into aonida_comments.editorial_comment_threads (id, model, document_id, anchor_key, anchor, created_at)
+      await db.execute(sql`insert into public.editorial_comment_threads (id, model, document_id, anchor_key, anchor, created_at)
         values (${input.threadId}, ${input.model}, ${input.id}, ${commentAnchorKey(input.anchor)}, ${JSON.stringify(input.anchor)}::jsonb, ${input.root.createdAt})`)
       await insert(input.threadId, input.root, true)
     },
     async replies(threadId, offset, limit, around) {
       const targetCte = around ? sql`target as (
-        select created_at, id from aonida_comments.editorial_comments
+        select created_at, id from public.editorial_comments
         where thread_id = ${threadId} and id = ${around} and not is_root
       ),` : sql``
       const requestedOffset = around ? sql`case when exists (select 1 from target) then coalesce((
         select ((count(*) / ${limit}) * ${limit})::int
-        from aonida_comments.editorial_comments prior cross join target
+        from public.editorial_comments prior cross join target
         where prior.thread_id = ${threadId} and not prior.is_root
           and (prior.created_at, prior.id) < (target.created_at, target.id)
       ), -1) else -1 end` : sql`${offset}::int`
@@ -125,12 +125,12 @@ export function postgresComments(db: Executor): CommentStorage {
           c.created_at, c.edited_at, c.version, c.reply_to_comment_id,
           target.author as reply_target_author, target.content as reply_target_content
         from requested left join lateral (
-          select comment.* from aonida_comments.editorial_comments comment
+          select comment.* from public.editorial_comments comment
           where comment.thread_id = ${threadId} and not comment.is_root
           order by comment.created_at, comment.id
           limit ${limit + 1} offset greatest(requested.page_offset, 0)
         ) c on requested.page_offset >= 0
-        left join aonida_comments.editorial_comments target on target.id = c.reply_to_comment_id and target.thread_id = c.thread_id
+        left join public.editorial_comments target on target.id = c.reply_to_comment_id and target.thread_id = c.thread_id
         order by c.created_at, c.id`)
       const first = result[0]
       if (!first) return { items: [], offset, next: null, previous: null, targetFound: !around }
@@ -155,39 +155,39 @@ export function postgresComments(db: Executor): CommentStorage {
       }
     },
     async replyTarget(threadId, commentId) {
-      return (await rows(db, sql`select id from aonida_comments.editorial_comments
+      return (await rows(db, sql`select id from public.editorial_comments
         where thread_id = ${threadId} and id = ${commentId} limit 1`)).length === 1
     },
     async participants(threadId) {
-      const result = await rows(db, sql`select distinct author ->> 'id' as id from aonida_comments.editorial_comments where thread_id = ${threadId}`)
+      const result = await rows(db, sql`select distinct author ->> 'id' as id from public.editorial_comments where thread_id = ${threadId}`)
       return result.flatMap(row => typeof row.id === 'string' ? [row.id] : [])
     },
     async reply(threadId, comment) {
       await insert(threadId, comment, false)
-      await db.execute(sql`update aonida_comments.editorial_comment_threads set version = version + 1 where id = ${threadId}`)
+      await db.execute(sql`update public.editorial_comment_threads set version = version + 1 where id = ${threadId}`)
     },
     async edit(input) {
-      const edited = await rows(db, sql`update aonida_comments.editorial_comments set content = ${JSON.stringify(input.content)}::jsonb,
+      const edited = await rows(db, sql`update public.editorial_comments set content = ${JSON.stringify(input.content)}::jsonb,
         edited_at = ${input.editedAt}, version = version + 1
         where thread_id = ${input.threadId} and id = ${input.commentId} and author ->> 'id' = ${input.actorId} and version = ${input.version}
         returning id`)
       return edited.length === 1
     },
     async delete(input) {
-      const deleted = await rows(db, sql`delete from aonida_comments.editorial_comments c using aonida_comments.editorial_comment_threads t
+      const deleted = await rows(db, sql`delete from public.editorial_comments c using public.editorial_comment_threads t
         where c.thread_id = t.id and t.id = ${input.threadId} and c.id = ${input.commentId}
           and c.author ->> 'id' = ${input.actorId} and c.version = ${input.version}
         returning c.id, c.is_root`)
       if (deleted.length !== 1) return false
       if (deleted[0]?.is_root === true) {
-        await db.execute(sql`delete from aonida_comments.editorial_comment_threads where id = ${input.threadId}`)
+        await db.execute(sql`delete from public.editorial_comment_threads where id = ${input.threadId}`)
       } else {
-        await db.execute(sql`update aonida_comments.editorial_comment_threads set version = version + 1 where id = ${input.threadId}`)
+        await db.execute(sql`update public.editorial_comment_threads set version = version + 1 where id = ${input.threadId}`)
       }
       return true
     },
     async resolve(input) {
-      const updated = await rows(db, sql`update aonida_comments.editorial_comment_threads set resolved_at = ${input.resolvedAt},
+      const updated = await rows(db, sql`update public.editorial_comment_threads set resolved_at = ${input.resolvedAt},
         resolved_by = ${input.actor ? JSON.stringify(input.actor) : null}::jsonb, version = version + 1
         where id = ${input.threadId} and version = ${input.version} returning id`)
       return updated.length === 1
@@ -196,11 +196,11 @@ export function postgresComments(db: Executor): CommentStorage {
 }
 
 export function commentCounts(input: DocumentReference): SQL {
-  return sql`(SELECT count(*)::int FROM aonida_comments.editorial_comment_threads WHERE model = ${input.model} AND document_id = ${input.id}) AS threads,
-            (SELECT count(*)::int FROM aonida_comments.editorial_comments c JOIN aonida_comments.editorial_comment_threads t ON t.id = c.thread_id
+  return sql`(SELECT count(*)::int FROM public.editorial_comment_threads WHERE model = ${input.model} AND document_id = ${input.id}) AS threads,
+            (SELECT count(*)::int FROM public.editorial_comments c JOIN public.editorial_comment_threads t ON t.id = c.thread_id
               WHERE t.model = ${input.model} AND t.document_id = ${input.id}) AS comments`
 }
 
 export async function purgeComments(executor: Executor, input: DocumentReference) {
-  await executor.execute(sql`DELETE FROM aonida_comments.editorial_comment_threads WHERE model = ${input.model} AND document_id = ${input.id}`)
+  await executor.execute(sql`DELETE FROM public.editorial_comment_threads WHERE model = ${input.model} AND document_id = ${input.id}`)
 }

@@ -136,7 +136,7 @@ export async function native({ host, ids, log, sql }) {
           )
         })
       const schedule = await app.jobs.createSchedule({ ...item, everyMs: 60000 })
-      await sql.query('update aonida_jobs.cms_job_schedule set next_run_at=now() where id=$1', [
+      await sql.query('update public.cms_job_schedule set next_run_at=now() where id=$1', [
         schedule.id,
       ])
       const tick = await time('schedule', () => app.processJobs())

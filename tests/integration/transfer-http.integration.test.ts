@@ -18,10 +18,10 @@ test('Management transfer jobs use durable private files and current authorizati
       await migrate({ url, folder: playgroundMigrations })
       await sql`ALTER TABLE categories ADD COLUMN details_note text, ADD COLUMN details_restricted text`
       for (const id of ['transfer-owner', 'transfer-editor', 'transfer-peer']) {
-        await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
-        await sql`INSERT INTO auth.cms_users (user_id) VALUES (${id})`
+        await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
+        await sql`INSERT INTO public.cms_users (user_id) VALUES (${id})`
       }
-      await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('transfer-owner', 'first-administrator')`
+      await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('transfer-owner', 'first-administrator')`
       const storage = localStorage({ id: 'private-transfer-fixture', directory, durable: true })
       const afterCommit = Promise.withResolvers<void>()
       const resume = Promise.withResolvers<void>()
@@ -92,7 +92,7 @@ test('Management transfer jobs use durable private files and current authorizati
         expect(download.headers.get('cache-control')).toBe('private, no-store')
         expect(await download.json()).toMatchObject({ documents: [{ id: source.id, data: { identifier: 'ordinary-export' } }] })
         expect((await request(`${jobPath(exported.id)}/artifact`, undefined, 'transfer-peer')).status).toBe(404)
-        const [artifact] = await sql`SELECT id, storage_key FROM aonida_transfer.cms_transfer_artifact WHERE job_id = ${exported.id}::uuid AND purpose = 'output'`
+        const [artifact] = await sql`SELECT id, storage_key FROM public.cms_transfer_artifact WHERE job_id = ${exported.id}::uuid AND purpose = 'output'`
         expect(await storage.stat(artifact!.storage_key)).not.toBeNull()
 
         const partlyVisible = await runtime.api.create({ model: 'categories', data: {
@@ -178,10 +178,10 @@ test('Management transfer jobs use durable private files and current authorizati
         expect(await worker.api.count({ model: 'categories', where: { identifier: { eq: 'revoked-input' } } })).toBe(0)
         expect((await runtime.database!.documents.notifications!.list({ recipientId: 'transfer-editor' })).items.map(item => item.type))
           .toEqual(expect.arrayContaining(['job.succeeded', 'job.failed']))
-        await sql`UPDATE aonida_transfer.cms_transfer_artifact SET expires_at = clock_timestamp() - interval '1 minute' WHERE id = ${artifact!.id}::uuid`
+        await sql`UPDATE public.cms_transfer_artifact SET expires_at = clock_timestamp() - interval '1 minute' WHERE id = ${artifact!.id}::uuid`
         await worker.jobs.processBatch({ limit: 1 })
         expect(await storage.stat(artifact!.storage_key)).toBeNull()
-        expect(await sql`SELECT id FROM aonida_transfer.cms_transfer_artifact WHERE id = ${artifact!.id}::uuid`).toEqual([])
+        expect(await sql`SELECT id FROM public.cms_transfer_artifact WHERE id = ${artifact!.id}::uuid`).toEqual([])
       } finally {
         await worker.close()
         await runtime.close()

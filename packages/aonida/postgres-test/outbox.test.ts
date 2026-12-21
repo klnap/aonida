@@ -45,15 +45,15 @@ describe('transactional outbox', () => {
     await withOutbox(async (outbox, db, dispatched, _setDispatch, peer) => {
       const item = event(crypto.randomUUID())
       await db.transaction(async tx => { await outbox.append(query => tx.execute(query), [item]) })
-      await db.execute(sql`UPDATE aonida_outbox.content_outbox_event SET created_at = now() - interval '100 days'`)
-      await db.execute(sql`UPDATE aonida_outbox.content_outbox_delivery SET status = 'exhausted', finished_at = now() - interval '91 days'`)
+      await db.execute(sql`UPDATE public.content_outbox_event SET created_at = now() - interval '100 days'`)
+      await db.execute(sql`UPDATE public.content_outbox_delivery SET status = 'exhausted', finished_at = now() - interval '91 days'`)
       const removed = await pruneDuringRetry(peer,
-        tx => tx`UPDATE aonida_outbox.content_outbox_delivery SET status = 'pending', finished_at = NULL`,
+        tx => tx`UPDATE public.content_outbox_delivery SET status = 'pending', finished_at = NULL`,
         () => outbox.prune())
       expect(removed).toBe(0)
       expect((await outbox.process()).accepted).toBe(1)
       expect(dispatched).toEqual([item.id])
-      await db.execute(sql`UPDATE aonida_outbox.content_outbox_delivery SET finished_at = now() - interval '31 days'`)
+      await db.execute(sql`UPDATE public.content_outbox_delivery SET finished_at = now() - interval '31 days'`)
       expect(await outbox.prune()).toBe(1)
     })
   }, 120_000)
@@ -62,12 +62,12 @@ describe('transactional outbox', () => {
     await withOutbox(async (outbox, db, dispatched) => {
       const [due, later] = ids(2).map(event)
       await db.transaction(async tx => { await outbox.append(query => tx.execute(query), [due!, later!]) })
-      await db.execute(sql`UPDATE aonida_outbox.content_outbox_delivery SET available_at = clock_timestamp() + interval '1 day' WHERE event_id = ${later!.id}::uuid`)
+      await db.execute(sql`UPDATE public.content_outbox_delivery SET available_at = clock_timestamp() + interval '1 day' WHERE event_id = ${later!.id}::uuid`)
       expect((await outbox.process()).accepted).toBe(1)
       expect(dispatched).toEqual([due!.id])
-      expect(await db.execute(sql`SELECT status, attempts FROM aonida_outbox.content_outbox_delivery WHERE event_id = ${later!.id}::uuid`))
+      expect(await db.execute(sql`SELECT status, attempts FROM public.content_outbox_delivery WHERE event_id = ${later!.id}::uuid`))
         .toEqual([{ status: 'pending', attempts: 0 }])
-      await db.execute(sql`UPDATE aonida_outbox.content_outbox_delivery SET available_at = clock_timestamp() WHERE event_id = ${later!.id}::uuid`)
+      await db.execute(sql`UPDATE public.content_outbox_delivery SET available_at = clock_timestamp() WHERE event_id = ${later!.id}::uuid`)
       expect((await outbox.process()).accepted).toBe(1)
       expect(dispatched).toEqual([due!.id, later!.id])
     })
@@ -80,7 +80,7 @@ describe('transactional outbox', () => {
       await Promise.all([1, 2, 3, 4].map(() => outbox.process({ limit: 24 })))
       expect(dispatched).toHaveLength(24)
       expect(new Set(dispatched).size).toBe(24)
-      expect(await db.execute(sql`SELECT status, count(*)::int AS n FROM aonida_outbox.content_outbox_delivery GROUP BY status`)).toEqual([{ status: 'accepted', n: 24 }])
+      expect(await db.execute(sql`SELECT status, count(*)::int AS n FROM public.content_outbox_delivery GROUP BY status`)).toEqual([{ status: 'accepted', n: 24 }])
     })
   }, 120_000)
 
@@ -90,11 +90,11 @@ describe('transactional outbox', () => {
       await db.transaction(async tx => { await outbox.append(query => tx.execute(query), [item!]) })
       setDispatch(async ({ targets }) => ({ status: 'failed', results: targets.map(target => ({ target, status: 'failed' as const, retryable: true, error: { code: 'HTTP_503', message: 'HTTP 503 unavailable' } })) }))
       expect(await outbox.process({ limit: 1 })).toMatchObject({ retrying: 1 })
-      await db.execute(sql`UPDATE aonida_outbox.content_outbox_delivery SET available_at = clock_timestamp() WHERE event_id = ${item!.id}::uuid`)
+      await db.execute(sql`UPDATE public.content_outbox_delivery SET available_at = clock_timestamp() WHERE event_id = ${item!.id}::uuid`)
 
       setDispatch(async () => { throw Object.assign(new Error('receiver may already have accepted the event'), { code: 'ECONNRESET' }) })
       expect(await outbox.process({ limit: 1 })).toMatchObject({ retrying: 1 })
-      await db.execute(sql`UPDATE aonida_outbox.content_outbox_delivery SET available_at = clock_timestamp() WHERE event_id = ${item!.id}::uuid`)
+      await db.execute(sql`UPDATE public.content_outbox_delivery SET available_at = clock_timestamp() WHERE event_id = ${item!.id}::uuid`)
 
       setDispatch(async ({ targets }) => ({ status: 'accepted', results: targets.map(target => ({ target, status: 'accepted' as const })) }))
       expect(await outbox.process({ limit: 1 })).toMatchObject({ accepted: 1 })
@@ -109,7 +109,7 @@ describe('transactional outbox', () => {
       await db.transaction(async tx => { await outbox.append(query => tx.execute(query), [item!]) })
       setDispatch(async ({ targets }) => ({ status: 'failed', results: targets.map(target => ({ target, status: 'failed' as const, retryable: true, error: { code: 'HTTP_503', message: 'HTTP 503 unavailable' } })) }))
       for (let attempt = 1; attempt <= 8; attempt++) {
-        await db.execute(sql`UPDATE aonida_outbox.content_outbox_delivery SET available_at = clock_timestamp() WHERE event_id = ${item!.id}::uuid`)
+        await db.execute(sql`UPDATE public.content_outbox_delivery SET available_at = clock_timestamp() WHERE event_id = ${item!.id}::uuid`)
         const result = await outbox.process({ limit: 1 })
         expect(result[attempt === 8 ? 'exhausted' : 'retrying']).toBe(1)
       }
@@ -136,10 +136,10 @@ describe('transactional outbox', () => {
       await started
       controller.abort(new Error('worker shutting down'))
       expect(await processing).toMatchObject({ accepted: 0, retrying: 0 })
-      expect(await db.execute(sql`SELECT attempts, lease_token IS NOT NULL AS leased FROM aonida_outbox.content_outbox_delivery WHERE event_id = ${item!.id}::uuid`))
+      expect(await db.execute(sql`SELECT attempts, lease_token IS NOT NULL AS leased FROM public.content_outbox_delivery WHERE event_id = ${item!.id}::uuid`))
         .toEqual([{ attempts: 1, leased: true }])
 
-      await db.execute(sql`UPDATE aonida_outbox.content_outbox_delivery SET lease_until = clock_timestamp() - interval '1 second', available_at = clock_timestamp() WHERE event_id = ${item!.id}::uuid`)
+      await db.execute(sql`UPDATE public.content_outbox_delivery SET lease_until = clock_timestamp() - interval '1 second', available_at = clock_timestamp() WHERE event_id = ${item!.id}::uuid`)
       setDispatch(async ({ targets }) => ({ status: 'accepted', results: targets.map(target => ({ target, status: 'accepted' as const })) }))
       expect(await outbox.process({ limit: 1 })).toMatchObject({ accepted: 1 })
       expect(dispatched).toEqual([item!.id, item!.id])

@@ -105,15 +105,15 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     const values = [token, lifetime]
     // A concurrent refresh must recheck the live row after waiting. Only real, explicitly
     // reported interaction can renew it. Skip touches in the first ten seconds of a window.
-    if (activity) await client.query(`UPDATE auth.session s SET "updatedAt" = clock_timestamp(),
+    if (activity) await client.query(`UPDATE public.session s SET "updatedAt" = clock_timestamp(),
       "expiresAt" = least(s."createdAt" + $2 * interval '1 second', clock_timestamp() + interval '1 hour')
-      FROM auth.cms_users c WHERE c.user_id = s."userId" AND c.status = 'active' AND ${live}
+      FROM public.cms_users c WHERE c.user_id = s."userId" AND c.status = 'active' AND ${live}
         AND s."expiresAt" <= clock_timestamp() + interval '3590 seconds'
         AND s."expiresAt" < s."createdAt" + $2 * interval '1 second'`, values)
     const result = await client.query<Session>(`SELECT s.id, s."userId", s."createdAt", s."expiresAt", u.email, u.name, c.status,
-      EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.id) AS granted
-      FROM auth.session s JOIN auth."user" u ON u.id = s."userId"
-      JOIN auth.cms_users c ON c.user_id = u.id WHERE ${live} ${lock ? 'FOR UPDATE OF s' : ''}`, values)
+      EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS granted
+      FROM public.session s JOIN public."user" u ON u.id = s."userId"
+      JOIN public.cms_users c ON c.user_id = u.id WHERE ${live} ${lock ? 'FOR UPDATE OF s' : ''}`, values)
     const row = result.rows[0]
     return row && { ...row, createdAt: new Date(row.createdAt), expiresAt: new Date(row.expiresAt) }
   }
@@ -121,10 +121,10 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
   async function account(email: string, client: Pool | PoolClient = pool, lock = false) {
     // A statement can take its snapshot before waiting for a password writer.
     // Lock the owner first so the credential read uses a fresh READ COMMITTED snapshot.
-    if (lock) await client.query('SELECT id FROM auth."user" WHERE email = $1 FOR UPDATE', [email])
+    if (lock) await client.query('SELECT id FROM public."user" WHERE email = $1 FOR UPDATE', [email])
     const result = await client.query<Account>(`SELECT u.id, u.email, u.name, u."emailVerified", c.status,
-      (SELECT password FROM auth.account WHERE "userId" = u.id AND "providerId" = 'credential') AS password
-      FROM auth."user" u JOIN auth.cms_users c ON c.user_id = u.id WHERE u.email = $1
+      (SELECT password FROM public.account WHERE "userId" = u.id AND "providerId" = 'credential') AS password
+      FROM public."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE u.email = $1
       ${lock ? 'FOR UPDATE OF u, c' : ''}`, [email])
     return result.rows[0]
   }
@@ -132,14 +132,14 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
   async function create(client: PoolClient, user: Account, headers: Headers, address?: string, prior?: Session, url?: string) {
     // Bound retirement on admission. The owner lock is held, and busy rows are
     // left for later. Validation always checks the deadlines independently.
-    await client.query(`DELETE FROM auth.session WHERE id IN (
-      SELECT id FROM auth.session WHERE "userId" = $1 AND ("expiresAt" <= clock_timestamp()
+    await client.query(`DELETE FROM public.session WHERE id IN (
+      SELECT id FROM public.session WHERE "userId" = $1 AND ("expiresAt" <= clock_timestamp()
         OR "createdAt" + $2 * interval '1 second' <= clock_timestamp()
         OR "updatedAt" + interval '1 hour' <= clock_timestamp())
       ORDER BY "expiresAt", id LIMIT 32 FOR UPDATE SKIP LOCKED)`, [user.id, lifetime])
     const token = random()
     const id = random()
-    const result = await client.query(`INSERT INTO auth.session (id, "userId", token, "createdAt", "updatedAt", "expiresAt", "ipAddress", "userAgent")
+    const result = await client.query(`INSERT INTO public.session (id, "userId", token, "createdAt", "updatedAt", "expiresAt", "ipAddress", "userAgent")
       SELECT $1,$2,$3,started,t,least(t + interval '1 hour', started + $4 * interval '1 second'),$5,$6
       FROM (SELECT t, coalesce($7::timestamptz, t) AS started FROM (SELECT clock_timestamp() AS t) instant) times
       WHERE started + $4 * interval '1 second' > t`,
@@ -155,7 +155,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     const maximum = recovery || path === '/email-otp/send-verification-otp' ? 3 : 5
     const buckets = [[digest('network:' + path, address), maximum], [digest('principal:' + path, identifier || address), maximum]] as const
     for (const [key, ceiling] of buckets) {
-      const result = await pool.query(`INSERT INTO auth.rate_limit AS r (id, key, count, "lastRequest")
+      const result = await pool.query(`INSERT INTO public.rate_limit AS r (id, key, count, "lastRequest")
         VALUES ($1,$2,1,floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint)
         ON CONFLICT (key) DO UPDATE SET count = CASE WHEN r."lastRequest" <= excluded."lastRequest" - $3 THEN 1 ELSE r.count+1 END,
           "lastRequest" = CASE WHEN r."lastRequest" <= excluded."lastRequest" - $3 THEN excluded."lastRequest" ELSE r."lastRequest" END
@@ -165,12 +165,12 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     }
     if (randomInt(16) === 0) {
       await pool.query(`WITH expired AS (
-        SELECT id FROM auth.rate_limit WHERE key LIKE 'browser:%'
+        SELECT id FROM public.rate_limit WHERE key LIKE 'browser:%'
           AND "lastRequest" < extract(epoch FROM clock_timestamp()) * 1000 - 300000
           LIMIT 128 FOR UPDATE SKIP LOCKED
-      ), retired AS (DELETE FROM auth.rate_limit WHERE id IN (SELECT id FROM expired))
-      DELETE FROM auth.verification WHERE id IN (
-        SELECT id FROM auth.verification WHERE "expiresAt" <= clock_timestamp()
+      ), retired AS (DELETE FROM public.rate_limit WHERE id IN (SELECT id FROM expired))
+      DELETE FROM public.verification WHERE id IN (
+        SELECT id FROM public.verification WHERE "expiresAt" <= clock_timestamp()
         AND (identifier LIKE 'mailbox:%' OR identifier LIKE 'recovery:%') LIMIT 64 FOR UPDATE SKIP LOCKED)`)
     }
     return true
@@ -180,10 +180,10 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
   const purpose = requireEmailCode ? 'email-verification' : 'sign-in'
   const challengeId = (userId: string, reset: boolean) => (reset ? 'recovery:' : 'mailbox:') + userId
   async function retire(client: PoolClient, user: Account) {
-    await client.query(`DELETE FROM auth.verification WHERE identifier IN ($1,$2,$3,$4)
+    await client.query(`DELETE FROM public.verification WHERE identifier IN ($1,$2,$3,$4)
       OR (identifier LIKE 'reset-password:%' AND value = $5)`,
     [challengeId(user.id, true), challengeId(user.id, false), 'sign-in-otp-' + user.email, 'email-verification-otp-' + user.email, user.id])
-    await client.query('DELETE FROM auth.session WHERE "userId" = $1', [user.id])
+    await client.query('DELETE FROM public.session WHERE "userId" = $1', [user.id])
   }
 
   async function send(email: string, reset: boolean) {
@@ -196,8 +196,8 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
       const current = await account(email, client, true)
       if (current?.status !== 'active') return
       const identifier = challengeId(current.id, reset)
-      await client.query('DELETE FROM auth.verification WHERE identifier = $1', [identifier])
-      await client.query(`INSERT INTO auth.verification (id, identifier, value, "expiresAt")
+      await client.query('DELETE FROM public.verification WHERE identifier = $1', [identifier])
+      await client.query(`INSERT INTO public.verification (id, identifier, value, "expiresAt")
         VALUES ($1,$2,$3,clock_timestamp() + $4 * interval '1 second')`, [id, identifier, '0:' + proof, reset ? 3600 : 300])
       return current
     })
@@ -211,30 +211,30 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     } catch {
       options.logger({ level: 'error', component: 'authentication', event: reset ? 'recovery-email.failed' : 'otp-email.failed',
         code: reset ? 'RECOVERY_EMAIL_FAILED' : 'OTP_EMAIL_FAILED' })
-      await pool.query('DELETE FROM auth.verification WHERE id = $1', [id])
+      await pool.query('DELETE FROM public.verification WHERE id = $1', [id])
     }
     return response
   }
 
   async function consumeCode(client: PoolClient, user: Account, binding: string, code: string) {
-    const result = await client.query<{ id: string; value: string }>(`SELECT id, value FROM auth.verification
+    const result = await client.query<{ id: string; value: string }>(`SELECT id, value FROM public.verification
       WHERE identifier = $1 AND "expiresAt" > clock_timestamp() FOR UPDATE`, [challengeId(user.id, false)])
     const row = result.rows[0]
     if (!row || result.rowCount !== 1 || !/^[012]:[A-Za-z0-9_-]{43}$/.test(row.value)) return false
     const accepted = timingSafeEqual(Buffer.from(row.value.slice(2)), Buffer.from(digest(purpose, binding + code)))
     if (accepted || row.value.startsWith('2:')) {
-      const removed = await client.query('DELETE FROM auth.verification WHERE id = $1 AND "expiresAt" > clock_timestamp()', [row.id])
+      const removed = await client.query('DELETE FROM public.verification WHERE id = $1 AND "expiresAt" > clock_timestamp()', [row.id])
       return accepted && removed.rowCount === 1
     }
-    await client.query('UPDATE auth.verification SET value = $2 WHERE id = $1', [row.id, (Number(row.value[0]) + 1) + row.value.slice(1)])
+    await client.query('UPDATE public.verification SET value = $2 WHERE id = $1', [row.id, (Number(row.value[0]) + 1) + row.value.slice(1)])
     return false
   }
 
   async function replace(client: PoolClient, user: Account, hash: string) {
-    const updated = await client.query(`UPDATE auth.account SET password = $2, "updatedAt" = clock_timestamp()
+    const updated = await client.query(`UPDATE public.account SET password = $2, "updatedAt" = clock_timestamp()
       WHERE "userId" = $1 AND "providerId" = 'credential'`, [user.id, hash])
     if (updated.rowCount === 0) {
-      await client.query(`INSERT INTO auth.account (id, "userId", "accountId", "providerId", password, "updatedAt")
+      await client.query(`INSERT INTO public.account (id, "userId", "accountId", "providerId", password, "updatedAt")
         VALUES ($1, $2, $2, 'credential', $3, clock_timestamp())`, [random(), user.id, hash])
     } else if (updated.rowCount !== 1) throw new Error('Ambiguous recovery account.')
     await retire(client, user)
@@ -244,15 +244,15 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     if (!/^[\w-]{86}$/.test(token)) return failure(400, 'INVALID_TOKEN')
     const id = token.slice(0, 43)
     const proof = '0:' + digest('reset', token.slice(43))
-    const { rows } = await pool.query<{ email: string; id: string }>(`SELECT u.email, u.id FROM auth.verification v
-      JOIN auth."user" u ON v.identifier = 'recovery:' || u.id WHERE v.id = $1 AND v.value = $2 AND v."expiresAt" > clock_timestamp()`, [id, proof])
+    const { rows } = await pool.query<{ email: string; id: string }>(`SELECT u.email, u.id FROM public.verification v
+      JOIN public."user" u ON v.identifier = 'recovery:' || u.id WHERE v.id = $1 AND v.value = $2 AND v."expiresAt" > clock_timestamp()`, [id, proof])
     const target = rows[0]
     if (!target) return failure(400, 'INVALID_TOKEN')
     const hash = await password.hash(next)
     return transaction(async client => {
       const user = await account(target.email, client, true)
       if (user?.id !== target.id || user.status !== 'active') return failure(400, 'INVALID_TOKEN')
-      const used = await client.query(`DELETE FROM auth.verification WHERE id = $1 AND value = $2
+      const used = await client.query(`DELETE FROM public.verification WHERE id = $1 AND value = $2
         AND identifier = $3 AND "expiresAt" > clock_timestamp()`, [id, proof, challengeId(user.id, true)])
       if (!used.rowCount) return failure(400, 'INVALID_TOKEN')
       await replace(client, user, hash)
@@ -280,8 +280,8 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
       if (combined && !await consumeCode(client, user, binding!, code as string)) return failure(400, 'INVALID_OTP')
       if (otpOnly && !user.emailVerified) {
         await retire(client, user)
-        await client.query(`DELETE FROM auth.account WHERE "userId" = $1 AND "providerId" = 'credential'`, [user.id])
-        await client.query('UPDATE auth."user" SET "emailVerified" = true, "updatedAt" = clock_timestamp() WHERE id = $1', [user.id])
+        await client.query(`DELETE FROM public.account WHERE "userId" = $1 AND "providerId" = 'credential'`, [user.id])
+        await client.query('UPDATE public."user" SET "emailVerified" = true, "updatedAt" = clock_timestamp() WHERE id = $1', [user.id])
       }
       return create(client, user, headers, address, undefined, url)
     })
@@ -299,7 +299,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
         return json({ session: { id: session.id, token: session.id, userId: session.userId, createdAt: session.createdAt, expiresAt: session.expiresAt },
           user: { id: session.userId, name: session.name, email: session.email } })
       }
-      const result = await pool.query(`SELECT id, id AS token, "createdAt", "expiresAt", "userAgent", "ipAddress" FROM auth.session
+      const result = await pool.query(`SELECT id, id AS token, "createdAt", "expiresAt", "userAgent", "ipAddress" FROM public.session
         WHERE "userId" = $1 AND "expiresAt" > clock_timestamp() AND "updatedAt" BETWEEN "createdAt" AND clock_timestamp()
         AND "updatedAt" + interval '1 hour' > clock_timestamp()
         AND "createdAt" + $2 * interval '1 second' > clock_timestamp()
@@ -309,7 +309,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
     if (!source || (site && site !== 'same-origin' && site !== 'none' && !trustedOrigins.has(source))) return failure(403, 'ORIGIN_REJECTED')
     if (path === '/sign-out') {
       const token = credential(headers)
-      if (token) await pool.query('DELETE FROM auth.session WHERE token = $1', [token])
+      if (token) await pool.query('DELETE FROM public.session WHERE token = $1', [token])
       return issue(ok(), sessionName, '', 0)
     }
     const input = await bodyOf(request)
@@ -349,11 +349,11 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
       }
       if (path === '/revoke-session') {
         if (!valid(input.token)) return failure(400, 'INVALID_REQUEST')
-        await client.query('DELETE FROM auth.session WHERE "userId" = $1 AND id = $2', [user.id, input.token])
+        await client.query('DELETE FROM public.session WHERE "userId" = $1 AND id = $2', [user.id, input.token])
       } else if (path === '/revoke-other-sessions') {
-        await client.query('DELETE FROM auth.session WHERE "userId" = $1 AND id <> $2', [user.id, session.id])
+        await client.query('DELETE FROM public.session WHERE "userId" = $1 AND id <> $2', [user.id, session.id])
       } else if (path === '/revoke-sessions') {
-        await client.query('DELETE FROM auth.session WHERE "userId" = $1', [user.id])
+        await client.query('DELETE FROM public.session WHERE "userId" = $1', [user.id])
       } else return failure(404, 'NOT_FOUND')
       return path === '/revoke-sessions' || input.token === session.id ? issue(ok(), sessionName, '', 0) : ok()
     })

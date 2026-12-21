@@ -1,3 +1,4 @@
+import { moveHistory, rebind } from './shared-storage.js'
 import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
@@ -18,13 +19,39 @@ interface OwnerMigration { readonly name: string; readonly migration: MigrationC
 
 export class OwnerMigrationError extends Error {}
 
-/** Stable schema owner identity. Migration history and unqualified DDL are isolated in this schema. */
-export function migrationOwnerSchema(owner: string): string {
+export function legacyOwnerSchema(owner: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(owner)) throw new OwnerMigrationError('Migration owner must be a stable, non-empty identifier of at most 128 characters.')
   return `aonida_owner_${createHash('sha256').update(owner).digest('hex').slice(0, 48)}`
 }
 
-async function loadOwnerMigrations(folder: string): Promise<OwnerMigration[]> {
+export function migrationOwnerSchema(owner: string): string {
+  legacyOwnerSchema(owner)
+  return 'public'
+}
+
+export function ownerHistory(owner: string) {
+  legacyOwnerSchema(owner)
+  const readable = owner.replace(/^module:/, '').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 17)
+  return historyTable + '_' + readable + '_' + createHash('sha256').update(owner).digest('hex').slice(0, 16)
+}
+
+export const claimsTable = `CREATE TABLE IF NOT EXISTS public.aonida_storage_owners (
+  kind text NOT NULL, identity text NOT NULL, owner text NOT NULL, PRIMARY KEY(kind,identity))`
+
+// Names survive dump/restore. Use OIDs only inside one locked migration.
+export const inventorySql = `SELECT 'relation' AS kind, c.relname::text AS identity, c.oid
+  FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p','v','m','S','f')
+  UNION ALL SELECT 'routine', p.proname || '(' || oidvectortypes(p.proargtypes) || ')', p.oid
+    FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.prokind IN ('f','p','w')
+  UNION ALL SELECT 'type', t.typname, t.oid FROM pg_type t
+    WHERE t.typnamespace='public'::regnamespace AND t.typrelid=0 AND t.typtype IN ('e','d')`
+
+function owned(owner: string) {
+  return `managed AS (SELECT i.* FROM (${inventorySql}) i JOIN public.aonida_storage_owners o USING(kind,identity)
+    WHERE o.owner='${owner}')`
+}
+
+export async function loadOwnerMigrations(folder: string): Promise<OwnerMigration[]> {
   const folderInfo = await stat(folder).catch(error => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new OwnerMigrationError(`Owner migration directory "${folder}" does not exist.`)
     throw error
@@ -56,39 +83,42 @@ async function loadOwnerMigrations(folder: string): Promise<OwnerMigration[]> {
 
 function ownerBoundarySql(schema: string): string {
   const owner = schema.replaceAll("'", "''")
-  const external = `left(n.nspname,3) <> 'pg_' AND n.nspname <> 'information_schema' AND n.nspname <> '${owner}'`
+  const external = `left(n.nspname,3) <> 'pg_' AND n.nspname <> 'information_schema'`
   return `
-    WITH objects(kind, identity, definition) AS (
+    WITH ${owned(owner)}, objects(kind, identity, definition) AS (
       -- Start the UNION with text. PostgreSQL's name type truncates qualified identities to 63 bytes.
       SELECT 'schema', n.nspname::text, n.nspowner::regrole::text || ':' || coalesce(n.nspacl::text,'') FROM pg_namespace n WHERE ${external}
       UNION ALL SELECT 'relation', n.nspname || '.' || c.relname,
-        c.relkind::text || ':' || c.relowner::regrole::text || ':' || coalesce(c.relacl::text,'')
-        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND c.relkind IN ('r','p','v','m','f','S')
+        c.oid::text || ':' || c.relrowsecurity::text || ':' || c.relkind::text || ':' || c.relowner::regrole::text || ':' || coalesce(c.relacl::text,'')
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND c.relkind IN ('r','p','v','m','f','S')
       UNION ALL SELECT 'column', n.nspname || '.' || c.relname || '.' || a.attname,
         format_type(a.atttypid,a.atttypmod) || ':' || a.attnotnull::text || ':' || coalesce(pg_get_expr(d.adbin,d.adrelid),'') || ':' || coalesce(a.attacl::text,'')
         FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
         LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
-        WHERE ${external} AND a.attnum>0 AND NOT a.attisdropped AND c.relkind IN ('r','p','v','m','f')
+        WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND a.attnum>0 AND NOT a.attisdropped AND c.relkind IN ('r','p','v','m','f')
       UNION ALL SELECT 'constraint', n.nspname || '.' || c.relname || '.' || co.conname, pg_get_constraintdef(co.oid)
-        FROM pg_constraint co JOIN pg_class c ON c.oid=co.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external}
+        FROM pg_constraint co JOIN pg_class c ON c.oid=co.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
       UNION ALL SELECT 'domain_constraint', n.nspname || '.' || t.typname || '.' || co.conname, pg_get_constraintdef(co.oid)
-        FROM pg_constraint co JOIN pg_type t ON t.oid=co.contypid JOIN pg_namespace n ON n.oid=t.typnamespace WHERE ${external}
+        FROM pg_constraint co JOIN pg_type t ON t.oid=co.contypid JOIN pg_namespace n ON n.oid=t.typnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='type' AND oid=t.oid)
       UNION ALL SELECT 'index', n.nspname || '.' || c.relname || '.' || i.relname, pg_get_indexdef(i.oid)
-        FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external}
+        FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
+      UNION ALL SELECT 'sequence', n.nspname || '.' || c.relname, to_jsonb(seq)::text
+        FROM pg_sequence seq JOIN pg_class c ON c.oid=seq.seqrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
       UNION ALL SELECT 'view', n.nspname || '.' || c.relname, pg_get_viewdef(c.oid,true)
-        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND c.relkind IN ('v','m')
-      UNION ALL SELECT 'trigger', n.nspname || '.' || c.relname || '.' || t.tgname, pg_get_triggerdef(t.oid,true)
-        FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT t.tgisinternal
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND c.relkind IN ('v','m')
+      UNION ALL SELECT 'trigger', n.nspname || '.' || c.relname || '.' || t.tgname, t.tgenabled::text || pg_get_triggerdef(t.oid,true)
+        FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid) AND NOT t.tgisinternal
       UNION ALL SELECT 'routine', n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', pg_get_functiondef(p.oid) || ':' || coalesce(p.proacl::text,'')
-        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE ${external} AND p.prokind IN ('f','p','w')
+        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='routine' AND oid=p.oid) AND p.prokind IN ('f','p','w')
       UNION ALL SELECT 'type', n.nspname || '.' || t.typname,
         t.typtype::text || ':' || coalesce(labels.enum_labels,'') || ':' || coalesce(t.typacl::text,'')
         FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
         LEFT JOIN LATERAL (SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder)::text AS enum_labels FROM pg_enum e WHERE e.enumtypid=t.oid) labels ON true
-        WHERE ${external} AND t.typrelid=0 AND t.typtype IN ('e','d')
+        WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='type' AND oid=t.oid) AND t.typrelid=0 AND t.typtype IN ('e','d')
       UNION ALL SELECT 'policy', n.nspname || '.' || c.relname || '.' || p.polname,
         p.polcmd::text || ':' || p.polpermissive::text || ':' || coalesce(pg_get_expr(p.polqual,p.polrelid),'') || ':' || coalesce(pg_get_expr(p.polwithcheck,p.polrelid),'')
-        FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external}
+        FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${external} AND NOT EXISTS (SELECT FROM managed WHERE kind='relation' AND oid=c.oid)
       UNION ALL SELECT 'event_trigger', e.evtname, e.evtevent || ':' || e.evtenabled::text || ':' || e.evtowner::regrole::text || ':' || coalesce(e.evttags::text,'')
         FROM pg_event_trigger e
       UNION ALL SELECT 'extension', e.extname, e.extversion || ':' || n.nspname || ':' || e.extowner::regrole::text
@@ -108,29 +138,30 @@ function ownerBoundarySql(schema: string): string {
 function ownerDependencySql(schema: string): string {
   const owner = schema.replaceAll("'", "''")
   return `
-    WITH namespaces(classid,objid,nspid) AS (
-      SELECT 'pg_class'::regclass,c.oid,c.relnamespace FROM pg_class c
-      UNION ALL SELECT 'pg_proc'::regclass,p.oid,p.pronamespace FROM pg_proc p
-      UNION ALL SELECT 'pg_type'::regclass,t.oid,t.typnamespace FROM pg_type t
-      UNION ALL SELECT 'pg_rewrite'::regclass,r.oid,c.relnamespace FROM pg_rewrite r JOIN pg_class c ON c.oid=r.ev_class
-      UNION ALL SELECT 'pg_trigger'::regclass,t.oid,c.relnamespace FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
-      UNION ALL SELECT 'pg_constraint'::regclass,c.oid,r.relnamespace FROM pg_constraint c JOIN pg_class r ON r.oid=c.conrelid
-      UNION ALL SELECT 'pg_attrdef'::regclass,d.oid,c.relnamespace FROM pg_attrdef d JOIN pg_class c ON c.oid=d.adrelid
-      UNION ALL SELECT 'pg_policy'::regclass,p.oid,c.relnamespace FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid
-    ), edges AS (
-      SELECT dn.nspname AS dependent, rn.nspname AS referenced, d.deptype,
-        pg_describe_object(d.classid,d.objid,d.objsubid) AS object,
-        pg_describe_object(d.refclassid,d.refobjid,d.refobjsubid) AS dependency
-      FROM pg_depend d
-      JOIN namespaces ds ON ds.classid=d.classid AND ds.objid=d.objid
-      JOIN pg_namespace dn ON dn.oid=ds.nspid
-      JOIN namespaces rs ON rs.classid=d.refclassid AND rs.objid=d.refobjid
-      JOIN pg_namespace rn ON rn.oid=rs.nspid
-      WHERE d.deptype NOT IN ('i','e')
+    WITH ${owned(owner)}, objects(classid,objid) AS (
+      SELECT 'pg_class'::regclass,oid FROM managed WHERE kind='relation'
+      UNION ALL SELECT 'pg_proc'::regclass,oid FROM managed WHERE kind='routine'
+      UNION ALL SELECT 'pg_type'::regclass,oid FROM managed WHERE kind='type'
+      UNION ALL SELECT 'pg_class'::regclass,indexrelid FROM pg_index JOIN managed ON indrelid=managed.oid AND kind='relation'
+      UNION ALL SELECT 'pg_type'::regclass,t.oid FROM pg_type t JOIN managed m ON t.typrelid=m.oid AND m.kind='relation'
+      UNION ALL SELECT 'pg_rewrite'::regclass,r.oid FROM pg_rewrite r JOIN managed m ON r.ev_class=m.oid AND kind='relation'
+      UNION ALL SELECT 'pg_trigger'::regclass,t.oid FROM pg_trigger t JOIN managed m ON t.tgrelid=m.oid AND kind='relation'
+      UNION ALL SELECT 'pg_constraint'::regclass,c.oid FROM pg_constraint c JOIN managed m ON c.conrelid=m.oid AND kind='relation'
+      UNION ALL SELECT 'pg_attrdef'::regclass,d.oid FROM pg_attrdef d JOIN managed m ON d.adrelid=m.oid AND kind='relation'
+      UNION ALL SELECT 'pg_policy'::regclass,p.oid FROM pg_policy p JOIN managed m ON p.polrelid=m.oid AND kind='relation'
     )
-    SELECT dependent,referenced,object,dependency FROM edges
-    WHERE (dependent='${owner}' AND referenced NOT IN ('${owner}','pg_catalog','information_schema'))
-       OR (referenced='${owner}' AND dependent NOT IN ('${owner}','pg_catalog','information_schema'))
+    SELECT pg_describe_object(d.classid,d.objid,d.objsubid) AS object,
+      pg_describe_object(d.refclassid,d.refobjid,d.refobjsubid) AS dependency
+    FROM pg_depend d LEFT JOIN objects a ON (a.classid,a.objid)=(d.classid,d.objid)
+      LEFT JOIN objects b ON (b.classid,b.objid)=(d.refclassid,d.refobjid)
+    WHERE (a.objid IS NULL) <> (b.objid IS NULL) AND d.deptype='n'
+      AND d.refclassid IN ('pg_class'::regclass,'pg_proc'::regclass,'pg_type'::regclass)
+      AND d.classid IN ('pg_class'::regclass,'pg_proc'::regclass,'pg_type'::regclass,'pg_rewrite'::regclass,
+        'pg_trigger'::regclass,'pg_constraint'::regclass,'pg_attrdef'::regclass,'pg_policy'::regclass)
+      AND NOT EXISTS (SELECT FROM pg_depend ext WHERE ext.classid=d.refclassid AND ext.objid=d.refobjid AND ext.deptype='e')
+      AND NOT EXISTS (SELECT FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+        WHERE d.classid='pg_trigger'::regclass AND t.oid=d.objid AND
+          (t.tgname,p.proname) IN (('tbd_search_sync','aonida_search_on_change'),('aonida_cache_version','aonida_cache_advance')))
     LIMIT 1
   `
 }
@@ -141,8 +172,13 @@ function guardedMigration(entry: OwnerMigration, schema: string): MigrationClass
     override async down(): Promise<void> { await this.runGuarded(entry.migration, 'down', schema) }
 
     private async runGuarded(MigrationType: MigrationClass, direction: 'up' | 'down', ownerSchema: string): Promise<void> {
-      await this.execute(`SET LOCAL search_path TO "${ownerSchema}", pg_catalog`)
-      const before = String((await this.execute(ownerBoundarySql(ownerSchema)))[0]?.snapshot ?? '[]')
+      const path = 'SET LOCAL search_path TO public, pg_temp'
+      await this.execute(path)
+      const snapshot = async () => (await this.execute(ownerBoundarySql(ownerSchema)))[0]?.snapshot
+      const before = await snapshot()
+      const inventory = await this.execute(inventorySql)
+      const rows = async () => JSON.stringify(await this.execute('SELECT * FROM public.aonida_storage_owners ORDER BY kind, identity'))
+      const claims = await rows()
       const source = new MigrationType(this.driver, this.config)
       if (this.ctx) source.setTransactionContext(this.ctx)
       await source[direction]()
@@ -150,43 +186,31 @@ function guardedMigration(entry: OwnerMigration, schema: string): MigrationClass
       if (queries.some(query => typeof query === 'string' && /\bDROP\b[^;]*\bCASCADE\b/i.test(query))) {
         throw new OwnerMigrationError('DROP ... CASCADE is prohibited in owner migrations.')
       }
-      // MikroORM's migrations.schema scopes its own history table; it does not
-      // change PostgreSQL's search_path for consumer migration statements. Keep
-      // unqualified DDL inside the owner schema for the full migration transaction.
-      this.addSql(`SET LOCAL search_path TO "${ownerSchema}", pg_catalog`)
-      for (const query of queries) this.addSql(query)
-      const safeSnapshot = before.replaceAll("'", "''")
-      this.addSql(`DO $aonida_owner$
-      DECLARE actual jsonb := (${ownerBoundarySql(ownerSchema)})::jsonb;
-        baseline jsonb := '${safeSnapshot}'::jsonb;
-        changed jsonb;
-      BEGIN
-        IF actual IS DISTINCT FROM baseline THEN
-          SELECT jsonb_agg(jsonb_build_object('change', change, 'kind', item->>0, 'object', item->>1)) INTO changed
-          FROM (
-            SELECT 'added' AS change, current_item.value AS item
-            FROM jsonb_array_elements(actual) current_item(value)
-            WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(baseline) previous_item(value) WHERE previous_item.value = current_item.value)
-            UNION ALL
-            SELECT 'removed' AS change, previous_item.value AS item
-            FROM jsonb_array_elements(baseline) previous_item(value)
-            WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(actual) current_item(value) WHERE current_item.value = previous_item.value)
-            LIMIT 10
-          ) differences;
-          RAISE EXCEPTION 'OWNER_SCHEMA_BOUNDARY_VIOLATION: migration changed database structure outside owner ${ownerSchema}'
-            USING DETAIL = coalesce(changed, '[]'::jsonb)::text;
-        END IF;
-        IF EXISTS (${ownerDependencySql(ownerSchema)}) THEN
-          RAISE EXCEPTION 'OWNER_SCHEMA_BOUNDARY_VIOLATION: cross-owner PostgreSQL dependency detected for ${ownerSchema}';
-        END IF;
-      END; $aonida_owner$`)
+      if (!source.isTransactional()) throw new OwnerMigrationError('Owner migrations must be transactional.')
+      for (const query of queries) await this.execute(query)
+      await this.execute(path)
+      const violation = (reason: string) => new OwnerMigrationError('OWNER_SCHEMA_BOUNDARY_VIOLATION: ' + reason)
+      if (claims !== await rows()) throw violation('ownership records changed')
+      const previous = new Set(inventory.map(row => JSON.stringify([row.kind, row.identity])))
+      const current = await this.execute(inventorySql)
+      for (const { kind, identity } of current) {
+        if (previous.has(JSON.stringify([kind, identity]))) continue
+        if (/^(aonida_|mikro_orm_migrations|pg_)/i.test(identity)) throw violation('reserved name ' + identity)
+        await this.execute('INSERT INTO public.aonida_storage_owners(kind,identity,owner) VALUES (?,?,?)',
+          [kind, identity, ownerSchema])
+      }
+      if (before !== await snapshot()) throw violation('migration changed database structure outside owner ' + ownerSchema)
+      await this.execute(`DELETE FROM public.aonida_storage_owners o WHERE owner=? AND NOT EXISTS
+        (SELECT FROM (${inventorySql}) i WHERE (o.kind,o.identity)=(i.kind,i.identity))`, [ownerSchema])
+      if ((await this.execute(ownerDependencySql(ownerSchema))).length)
+        throw violation('cross-owner PostgreSQL dependency detected for ' + ownerSchema)
     }
   }
 }
 
 export interface OwnerMigrationOptions {
   readonly url: string
-  /** Stable module or model identifier. It maps to a private PostgreSQL schema. */
+  /** Stable module or model identifier. It selects an independent public history. */
   readonly owner: string
   /** Owner's independent `orm/*.ts` migration directory. */
   readonly folder: string
@@ -206,8 +230,8 @@ async function acquireLock(client: Client, waitMs: number): Promise<void> {
 }
 
 // Recheck under the migration lock, including direct API calls without registeredStatus.
-async function checkedHistory(client: Client, schema: string, entries: readonly OwnerMigration[]) {
-  const table = `"${schema}"."${historyTable}"`
+async function checkedHistory(client: Client, owner: string, entries: readonly OwnerMigration[]) {
+  const table = `public."${ownerHistory(owner)}"`
   const exists = (await client.query('SELECT to_regclass($1) AS history', [table])).rows[0].history
   const executed: string[] = exists
     ? (await client.query(`SELECT name FROM ${table} ORDER BY id`)).rows.map(row => row.name)
@@ -222,8 +246,8 @@ async function ownerOrm(options: OwnerMigrationOptions, schema: string, entries:
     contextName: ormContextName(),
     clientUrl: options.url, entities: [], discovery: { warnWhenNoEntities: false }, pool: { min: 0, max: 2 },
     extensions: [Migrator], migrations: {
-      schema, tableName: historyTable,
-      migrationsList: entries.map(entry => ({ name: entry.name, class: guardedMigration(entry, schema) })),
+      schema, tableName: ownerHistory(options.owner),
+      migrationsList: entries.map(entry => ({ name: entry.name, class: guardedMigration(entry, options.owner) })),
       transactional: true, allOrNothing: true, snapshot: false, silent: true,
       // MikroORM 7 eagerly creates its migration table in the default schema
       // during extension initialization unless schema fan-out is enabled. The
@@ -233,7 +257,7 @@ async function ownerOrm(options: OwnerMigrationOptions, schema: string, entries:
   })
 }
 
-/** Apply one owner's migration history. DDL runs with the owner's schema as search_path. */
+/** Apply one owner's migration history. DDL and ownership changes share the history transaction. */
 export async function migrateOwner(options: OwnerMigrationOptions): Promise<OwnerMigrationResult> {
   const schema = migrationOwnerSchema(options.owner)
   const entries = await loadOwnerMigrations(options.folder)
@@ -244,9 +268,9 @@ export async function migrateOwner(options: OwnerMigrationOptions): Promise<Owne
   try {
     await acquireLock(lock, options.lockWaitMs ?? defaultLockWaitMs)
     locked = true
-    await checkedHistory(lock, schema, entries)
-    await lock.query(`CREATE SCHEMA IF NOT EXISTS "${schema}"`)
-    const [existingDependency] = (await lock.query(ownerDependencySql(schema))).rows
+    await checkedHistory(lock, options.owner, entries)
+    await lock.query(claimsTable)
+    const [existingDependency] = (await lock.query(ownerDependencySql(options.owner))).rows
     if (existingDependency) throw new OwnerMigrationError(`Owner schema ${schema} already has a cross-owner dependency (${existingDependency.object} -> ${existingDependency.dependency}). Resolve it before applying owner migrations.`)
     orm = await ownerOrm(options, schema, entries)
     const migrator = orm.migrator as Migrator
@@ -284,14 +308,14 @@ export async function readOwnerStatuses(db: Database, owners: readonly OwnerMigr
       try { manifests.set(entry.owner, (await loadOwnerMigrations(entry.folder)).map(item => item.name)) }
       catch (error) { statuses.set(entry.owner, { state: 'unavailable', detail: error instanceof Error ? error.message : 'The owner migration manifest is unavailable.' }) }
     }
-    const schemas = [...manifests.keys()].map(owner => ({ owner, schema: migrationOwnerSchema(owner) }))
+    const schemas = [...manifests.keys()].map(owner => ({ owner, schema: ownerHistory(owner) }))
     if (!schemas.length) continue
     try {
-      const tables = await db.execute(sql`SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relname=${historyTable} AND n.nspname IN (${sql.join(schemas.map(item => item.schema))})`)
-      const existing = new Set(tables.map(row => row.nspname))
+      const tables = await db.execute(sql`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname IN (${sql.join(schemas.map(item => item.schema))})`)
+      const existing = new Set(tables.map(row => row.relname))
       const reads = schemas.filter(item => existing.has(item.schema)).map(({ owner, schema }) =>
-        sql`SELECT ${owner}::text AS owner, ARRAY(SELECT name::text FROM ${sql.identifier(schema, historyTable)} ORDER BY id) AS names`)
+        sql`SELECT ${owner}::text AS owner, ARRAY(SELECT name::text FROM ${sql.identifier('public', schema)} ORDER BY id) AS names`)
       const rows = reads.length ? await db.execute(sql.join(reads, sql` UNION ALL `)) : []
       const histories = new Map<string, string[]>(rows.map(row => [row.owner, row.names]))
       for (const [owner, names] of manifests) statuses.set(owner, compareHistory(names, histories.get(owner) ?? []))
@@ -324,7 +348,7 @@ export async function rollbackOwnerMigration(options: OwnerMigrationOptions & { 
   try {
     await acquireLock(lock, options.lockWaitMs ?? defaultLockWaitMs)
     locked = true
-    const latest = (await checkedHistory(lock, schema, entries)).at(-1)
+    const latest = (await checkedHistory(lock, options.owner, entries)).at(-1)
     if (!latest) throw new OwnerMigrationError(`Owner "${options.owner}" has no applied migration to roll back.`)
     if (latest !== options.migration) throw new OwnerMigrationError(`Only the latest owner migration can be rolled back; latest is "${latest}".`)
     orm = await ownerOrm(options, schema, entries)
@@ -338,4 +362,56 @@ export async function rollbackOwnerMigration(options: OwnerMigrationOptions & { 
     await lock.end().catch(error => { failure ??= error })
     if (failure) throw failure
   }
+}
+
+// A hash alone is never authority to move storage. Require both the registered
+// manifest and its non-empty immutable ledger. Stop on unsupported objects.
+export async function transitionRegistered(db: Database, entries: readonly OwnerMigrationOptions[]) {
+  if (!entries.length) return
+  const namespaces = entries.map(entry => legacyOwnerSchema(entry.owner))
+  const existing = await db.execute(sql`SELECT nspname FROM pg_namespace WHERE nspname IN (${sql.join(namespaces)})`)
+  if (!existing.length) return
+  await db.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(94071331)`)
+    for (const entry of entries) {
+      const schema = legacyOwnerSchema(entry.owner)
+      if (!existing.some(row => row.nspname === schema)) continue
+      const [old] = await tx.execute(sql`SELECT to_regclass(${schema + '.mikro_orm_migrations'}) AS history,
+        to_regclass(${'public.' + ownerHistory(entry.owner)}) AS current`)
+      if (!old.history) continue
+      const executed = await tx.execute(sql`SELECT name FROM ${sql.identifier(schema, historyTable)} ORDER BY id`)
+      const manifest = await loadOwnerMigrations(entry.folder)
+      const status = compareHistory(manifest.map(item => item.name), executed.map(row => row.name))
+      if (old.current || !executed.length || status.state === 'incompatible')
+        throw new OwnerMigrationError('Review conflicting historical migration owner ' + entry.owner)
+      const objects = await tx.execute(sql`SELECT c.relname, c.relkind,
+        EXISTS(SELECT FROM pg_depend WHERE classid='pg_class'::regclass AND objid=c.oid AND deptype='e') AS extension
+        FROM pg_class c WHERE relnamespace=to_regnamespace(${schema}) AND relkind NOT IN ('i','I','S')
+        AND relname <> 'mikro_orm_migrations'`)
+      const routines = await tx.execute(sql`SELECT oid, proname, pg_get_function_identity_arguments(oid) AS args,
+        prosecdef, prokind, EXISTS(SELECT FROM pg_depend WHERE classid='pg_proc'::regclass
+          AND objid=p.oid AND deptype='e') AS extension FROM pg_proc p WHERE pronamespace=to_regnamespace(${schema})`)
+      if (objects.some(row => row.extension || !['r','v','m'].includes(row.relkind)) ||
+          routines.some(row => row.extension || row.prosecdef || row.prokind !== 'f'))
+        throw new OwnerMigrationError('Review unsupported objects in ' + schema)
+      await tx.execute(sql.raw(claimsTable))
+      await moveHistory(tx, schema, ownerHistory(entry.owner))
+      const previous = await tx.execute(sql.raw(inventorySql))
+      for (const { relkind, relname } of objects) {
+        const kind = relkind === 'r' ? 'TABLE' : relkind === 'v' ? 'VIEW' : 'MATERIALIZED VIEW'
+        await tx.execute(sql`ALTER ${sql.raw(kind)} ${sql.identifier(schema, relname)} SET SCHEMA public`)
+      }
+      for (const { proname, args } of routines)
+        await tx.execute(sql`ALTER FUNCTION ${sql.identifier(schema, proname)}(${sql.raw(args)}) SET SCHEMA public`)
+      for (const { oid } of routines) await rebind(tx, oid, schema)
+      const remaining = await tx.execute(sql`SELECT relname FROM pg_class WHERE relnamespace=to_regnamespace(${schema})
+        UNION ALL SELECT typname FROM pg_type WHERE typnamespace=to_regnamespace(${schema})`)
+      if (remaining.length) throw new OwnerMigrationError('Review remaining objects in ' + schema)
+      const after = await tx.execute(sql.raw(inventorySql))
+      for (const item of after) if (!previous.some(row => row.kind === item.kind && row.oid === item.oid))
+        await tx.execute(sql`INSERT INTO public.aonida_storage_owners VALUES (${item.kind}, ${item.identity}, ${entry.owner})`)
+      if ((await tx.execute(sql.raw(ownerDependencySql(entry.owner)))).length)
+        throw new OwnerMigrationError('Review cross-owner dependencies for ' + entry.owner)
+    }
+  })
 }

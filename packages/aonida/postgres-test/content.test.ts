@@ -131,7 +131,7 @@ describe('PostgreSQL Content lifecycle', () => {
         // Shared links must resolve in every published source locale, excluding draft-only translations.
         const rebuild = () => runtime.api.reindexReferences({ model: 'articles', context: { actor: { type: 'system', id: 'test' } } })
         await expect(rebuild()).resolves.toEqual({ model: 'articles', documents: 1, references: 2 })
-        const projections = () => sql`SELECT stage,target_id FROM aonida_content.content_reference_index
+        const projections = () => sql`SELECT stage,target_id FROM public.content_reference_index
           WHERE source_model='articles' AND source_id=${article.id} ORDER BY stage`
         const valid = [{ stage: 'draft', target_id: category.id }, { stage: 'published', target_id: category.id }]
         expect(await projections()).toEqual(valid)
@@ -298,7 +298,7 @@ describe('PostgreSQL Content lifecycle', () => {
         await expect(runtime.api.restoreRevision({ model: 'articles', id: article.id, locale: 'en', includeShared: true, revisionId: creation.id, expectedVersion: currentVersion }))
           .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         await expect(runtime.api.findById({ model: 'articles', id: article.id, locale: 'en' })).resolves.toMatchObject({ category: keep.id })
-        expect(await sql.unsafe(`SELECT id FROM aonida_content.operation_logs WHERE resource_type='document' AND resource_model=$1
+        expect(await sql.unsafe(`SELECT id FROM public.operation_logs WHERE resource_type='document' AND resource_model=$1
           AND resource_id=$2 AND action='content.purge'`, ['categories', retire.id]))
           .toHaveLength(1)
       } finally { await runtime.close() }

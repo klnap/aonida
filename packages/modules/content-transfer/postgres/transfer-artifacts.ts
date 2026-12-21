@@ -15,32 +15,32 @@ const record = (row: Row): ImportExportArtifactRecord => ({
 export function postgresImportExportArtifacts(db: Executor, terminalExecution: (id: SQL) => SQL): ImportExportArtifactDatabaseOperations {
   return {
     async create(input) {
-      await db.execute(sql`INSERT INTO aonida_transfer.cms_transfer_artifact
+      await db.execute(sql`INSERT INTO public.cms_transfer_artifact
         (id, job_id, owner_id, storage_id, storage_key, purpose, filename, content_type, size, expires_at)
         VALUES (${input.id}::uuid, ${input.jobId}::uuid, ${input.ownerId}, ${input.storageId}, ${input.storageKey},
           ${input.purpose}, ${input.filename}, ${input.contentType}, ${input.size}, ${input.expiresAt}::timestamptz)`)
     },
     async get(input) {
-      const rows = await db.execute(sql`SELECT * FROM aonida_transfer.cms_transfer_artifact
+      const rows = await db.execute(sql`SELECT * FROM public.cms_transfer_artifact
         WHERE job_id = ${input.jobId}::uuid AND owner_id = ${input.ownerId} AND purpose = ${input.purpose}`)
       return rows[0] ? record(rows[0] as Row) : null
     },
     async bindStorageKey(id, stagingKey, storageKey) {
-      const rows = await db.execute(sql`UPDATE aonida_transfer.cms_transfer_artifact SET storage_key = ${storageKey}
+      const rows = await db.execute(sql`UPDATE public.cms_transfer_artifact SET storage_key = ${storageKey}
         WHERE id = ${id}::uuid AND storage_key = ${stagingKey} RETURNING id`)
       return rows.length === 1
     },
     async delete(id) {
-      const rows = await db.execute(sql`DELETE FROM aonida_transfer.cms_transfer_artifact WHERE id = ${id}::uuid RETURNING id`)
+      const rows = await db.execute(sql`DELETE FROM public.cms_transfer_artifact WHERE id = ${id}::uuid RETURNING id`)
       return rows.length > 0
     },
     async listExpired(now, limit) {
       const rows = await db.execute(sql`WITH expired AS (
-        SELECT a.id FROM aonida_transfer.cms_transfer_artifact a
+        SELECT a.id FROM public.cms_transfer_artifact a
         WHERE a.expires_at <= ${now}::timestamptz OR
           (a.purpose = 'input' AND ${terminalExecution(sql`a.job_id`)})
         ORDER BY a.expires_at, a.id LIMIT ${Math.max(1, Math.min(500, limit))}
-      ) SELECT a.* FROM aonida_transfer.cms_transfer_artifact a JOIN expired e ON e.id = a.id`)
+      ) SELECT a.* FROM public.cms_transfer_artifact a JOIN expired e ON e.id = a.id`)
       return rows.map(row => record(row as Row))
     },
   }

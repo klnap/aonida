@@ -36,12 +36,12 @@ function publication(name, exercise) {
         // Move both persisted clocks together so the real worker can claim just this phase.
         async function run(record, phase = 'start') {
           if (phase === 'end' || phase === 'expired') {
-            await sql`UPDATE aonida_publication.cms_publication_schedule SET starts_at=now()-interval '2 minutes', ends_at=now()-interval '1 minute' WHERE id=${record.id}::uuid`
+            await sql`UPDATE public.cms_publication_schedule SET starts_at=now()-interval '2 minutes', ends_at=now()-interval '1 minute' WHERE id=${record.id}::uuid`
           } else {
-            await sql`UPDATE aonida_publication.cms_publication_schedule SET starts_at=now()-interval '1 minute' WHERE id=${record.id}::uuid`
+            await sql`UPDATE public.cms_publication_schedule SET starts_at=now()-interval '1 minute' WHERE id=${record.id}::uuid`
           }
           const execution = phase === 'end' ? record.endExecutionId : record.startExecutionId
-          await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now()-interval '1 minute' WHERE id=${execution}::uuid`
+          await sql`UPDATE public.cms_job_execution SET scheduled_at=now()-interval '1 minute' WHERE id=${execution}::uuid`
           await jobs.processBatch({ limit: 10 })
           return schedules.get(record.id)
         }
@@ -164,7 +164,7 @@ publication(
       })
     expect(await schedules.list({ documentId: input.documentId })).toEqual([])
     expect(
-      await sql`SELECT id FROM aonida_jobs.cms_job_execution WHERE job_name='cms.publication.execute'`,
+      await sql`SELECT id FROM public.cms_job_execution WHERE job_name='cms.publication.execute'`,
     ).toEqual([])
   },
 )
@@ -195,12 +195,12 @@ publication(
   async ({ schedules, owner, review, run, live, jobs, dashboard, sql, key }) => {
     const client = await dashboard()
     const pending = await schedules.create(await review(), owner)
-    await sql`ALTER TABLE aonida_content.operation_logs ADD CONSTRAINT reject_publication CHECK (action <> 'content.publish') NOT VALID`
+    await sql`ALTER TABLE public.operation_logs ADD CONSTRAINT reject_publication CHECK (action <> 'content.publish') NOT VALID`
     let failed
     try {
       failed = await run(pending)
     } finally {
-      await sql`ALTER TABLE aonida_content.operation_logs DROP CONSTRAINT reject_publication`
+      await sql`ALTER TABLE public.operation_logs DROP CONSTRAINT reject_publication`
     }
     expect(await live()).toBeNull()
     expect(await jobs.get(pending.startExecutionId)).toMatchObject({ status: 'failed' })
@@ -220,7 +220,7 @@ publication(
     })
     expect(await live()).toMatchObject({ name: 'Reviewed' })
     expect(
-      await sql`SELECT id FROM aonida_content.operation_logs WHERE action='content.publish' AND resource_id=${key.id}`,
+      await sql`SELECT id FROM public.operation_logs WHERE action='content.publish' AND resource_id=${key.id}`,
     ).toHaveLength(1)
   },
 )
@@ -232,22 +232,22 @@ publication(
     const pending = await schedules.create({ ...(await review()), endsAt: future(10) }, owner)
     const active = await run(pending)
     expect(active.status).toBe('active')
-    await sql`ALTER TABLE aonida_content.operation_logs ADD CONSTRAINT reject_withdrawal CHECK (action <> 'content.unpublish') NOT VALID`
+    await sql`ALTER TABLE public.operation_logs ADD CONSTRAINT reject_withdrawal CHECK (action <> 'content.unpublish') NOT VALID`
     let failed
     try {
       failed = await run(active, 'end')
     } finally {
-      await sql`ALTER TABLE aonida_content.operation_logs DROP CONSTRAINT reject_withdrawal`
+      await sql`ALTER TABLE public.operation_logs DROP CONSTRAINT reject_withdrawal`
     }
     expect(failed).toMatchObject({ status: 'failed', lastPhase: 'unpublish' })
     expect(JSON.stringify(failed.failure)).not.toContain('reject_withdrawal')
     expect(await live()).toMatchObject({ name: 'Reviewed' })
     const retry = () => client.retryPublicationSchedule(failed.id, failed.version)
-    await sql`ALTER TABLE aonida_jobs.cms_job_execution ADD CONSTRAINT reject_retry CHECK (job_name <> 'cms.publication.execute') NOT VALID`
+    await sql`ALTER TABLE public.cms_job_execution ADD CONSTRAINT reject_retry CHECK (job_name <> 'cms.publication.execute') NOT VALID`
     try {
       await expect(retry()).rejects.toMatchObject({ status: 500 })
     } finally {
-      await sql`ALTER TABLE aonida_jobs.cms_job_execution DROP CONSTRAINT reject_retry`
+      await sql`ALTER TABLE public.cms_job_execution DROP CONSTRAINT reject_retry`
     }
     expect(await schedules.get(failed.id)).toEqual(failed)
     const resumed = await retry()
@@ -266,7 +266,7 @@ publication(
 )
 
 const executions = (sql) =>
-  sql`SELECT id, status, scheduled_at FROM aonida_jobs.cms_job_execution WHERE job_name='cms.publication.execute' ORDER BY id`
+  sql`SELECT id, status, scheduled_at FROM public.cms_job_execution WHERE job_name='cms.publication.execute' ORDER BY id`
 
 publication(
   'invalid edits preserve the reviewed window and both queued executions',
@@ -338,11 +338,11 @@ publication(
     const before = await executions(sql)
     const removeEnd = () =>
       schedules.update(pending.id, { expectedVersion: pending.version, endsAt: null }, owner)
-    await sql`ALTER TABLE aonida_jobs.cms_job_execution ADD CONSTRAINT reject_cancel CHECK (status <> 'cancelled') NOT VALID`
+    await sql`ALTER TABLE public.cms_job_execution ADD CONSTRAINT reject_cancel CHECK (status <> 'cancelled') NOT VALID`
     try {
       await expect(removeEnd()).rejects.toThrow()
     } finally {
-      await sql`ALTER TABLE aonida_jobs.cms_job_execution DROP CONSTRAINT reject_cancel`
+      await sql`ALTER TABLE public.cms_job_execution DROP CONSTRAINT reject_cancel`
     }
     expect(await schedules.get(pending.id)).toEqual(pending)
     expect(await executions(sql)).toEqual(before)

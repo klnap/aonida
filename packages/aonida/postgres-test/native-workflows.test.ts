@@ -58,7 +58,7 @@ test('ambiguous effects stop until audited resolution and idempotent retries reu
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'succeeded', output: 1 })
     const second = await app.workflows.start(safe,'b',{ actor })
     await app.processJobs()
-    await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
+    await sql`UPDATE public.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
     await processReady(app)
     expect(await app.workflows.get(second,{ actor })).toMatchObject({ status: 'succeeded',output: 2,attempts: 2 })
     expect(calls).toHaveLength(3)
@@ -150,7 +150,7 @@ test('returns correlate early and late events, release the worker, sleep, time o
     for (const [id,output] of [[early,'early'],[late,'late'],[expire,'expired']] as const)
       expect(await fresh.app.workflows.get(id,fresh)).toMatchObject({ status: 'succeeded',output })
     expect(await fresh.app.workflows.get(cancelled,fresh)).toMatchObject({ status: 'cancelled' })
-    expect(await sql`SELECT * FROM aonida_workflows.workflow_signal WHERE NOT closed`).toHaveLength(0)
+    expect(await sql`SELECT * FROM public.workflow_signal WHERE NOT closed`).toHaveLength(0)
   })
 },60000)
 
@@ -163,9 +163,9 @@ test('explicit system profiles start from a durable subscription and a recurring
     await app.events.emit(event,'event')
     expect(await app.processOutbox()).toMatchObject({ accepted: 1 })
     const schedule = await app.jobs.createSchedule({ name: 'workflows.start.catalog.import',input: {},everyMs: 60000 })
-    await sql`UPDATE aonida_jobs.cms_job_schedule SET next_run_at=now() - interval '1 second' WHERE id=${schedule.id}`
+    await sql`UPDATE public.cms_job_schedule SET next_run_at=now() - interval '1 second' WHERE id=${schedule.id}`
     await processReady(app)
-    expect(await sql`SELECT body->>'output' AS value FROM aonida_workflows.workflow_run ORDER BY value`)
+    expect(await sql`SELECT body->>'output' AS value FROM public.workflow_run ORDER BY value`)
       .toEqual([{ value: 'EVENT' },{ value: 'SCHEDULE' }])
   })
 },60000)
@@ -299,7 +299,7 @@ test('worker shutdown reaches the transactional Operation and leaves its occurre
     await app.processJobs({ signal: controller.signal })
     expect(controller.signal.aborted).toBe(true)
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ completed: 0 })
-    await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
+    await sql`UPDATE public.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
     await processReady(app)
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'succeeded',output: 'text' })
     expect(calls).toBe(2)
@@ -346,13 +346,13 @@ test('interrupted deliveries cannot invoke a transactional occurrence a fourth t
     for (let i=0; i<4; i++) {
       controller = new AbortController()
       await app.processJobs({ signal: controller.signal })
-      await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
+      await sql`UPDATE public.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
     }
     expect(calls).toBe(3)
     expect(await app.workflows.get(id,{ actor })).toMatchObject({
       status: 'failed',code: 'ACTION_FAILED',outcome: 'rolledBack',attempts: 3,completed: 0,retryable: false,
     })
-    expect(await sql`SELECT delivery FROM aonida_workflows.workflow_run WHERE id=${id}`).toEqual([{ delivery: null }])
+    expect(await sql`SELECT delivery FROM public.workflow_run WHERE id=${id}`).toEqual([{ delivery: null }])
   })
 },60000)
 
@@ -430,7 +430,7 @@ test('checkpoint locks serialize IAM revocation with local effects', async () =>
         IF NEW.body->'attempts'->-1->>'outcome' = 'completed' THEN PERFORM pg_advisory_xact_lock(931); END IF;
         RETURN NEW;
       END $$;
-      CREATE TRIGGER checkpoint BEFORE UPDATE ON aonida_workflows.workflow_run
+      CREATE TRIGGER checkpoint BEFORE UPDATE ON public.workflow_run
         FOR EACH ROW EXECUTE FUNCTION checkpoint_barrier()`)
     // Observe the actual lock chain, without assuming an elapsed delay means a writer blocked.
     async function commitFirst(mutate: () => Promise<unknown>) {
@@ -459,7 +459,7 @@ test('checkpoint locks serialize IAM revocation with local effects', async () =>
       }
       expect(revoked).toBe(true)
     }
-    const effects = () => sql`SELECT * FROM aonida_outbox.content_outbox_event`
+    const effects = () => sql`SELECT * FROM public.content_outbox_event`
     const inspect = (id: typeof forward) => app.workflows.get(id,{ actor: owner })
     const forward = await app.workflows.start(flow,'save',{ actor })
     await commitFirst(() => iam.assignRoles({ actorId,userId,roleIds: [] }))

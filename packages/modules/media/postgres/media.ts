@@ -31,7 +31,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     const refs = extractMediaReferences(model.model, data, uploads)
     const values = refs.map(reference => sql`(${reference.model}, ${reference.assetId}, ${model.model.id}, ${ownerId}, ${scope}, ${recordId}, ${locale}, ${reference.path})`)
     for (let offset = 0; offset < values.length; offset += 500) {
-      await db.execute(sql`INSERT INTO aonida_media.media_reference (asset_model, asset_id, owner_model, owner_id, scope, record_id, locale, path)
+      await db.execute(sql`INSERT INTO public.media_reference (asset_model, asset_id, owner_model, owner_id, scope, record_id, locale, path)
         VALUES ${sql.join(values.slice(offset, offset + 500), sql`, `)} ON CONFLICT DO NOTHING`)
     }
     return refs.length
@@ -66,18 +66,18 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     listCatalog: input => readWindow(tx => postgresMediaCatalog(tx, models, fingerprint, tagPredicate).listCatalog(input)),
     async invalidateIndex() {
       await operations.lockIndex()
-      await db.execute(sql`DELETE FROM aonida_media.media_index_state WHERE id = 'references'`)
+      await db.execute(sql`DELETE FROM public.media_index_state WHERE id = 'references'`)
     },
     async lockIndex(mode) {
       await db.execute(mode === 'edit'
         ? sql`SELECT pg_advisory_xact_lock_shared(741129, 9)`
         : sql`SELECT pg_advisory_xact_lock(741129, 9)`)
-      await db.execute(sql`DELETE FROM aonida_media.media_index_state WHERE id = 'references' AND schema <> ${fingerprint}`)
+      await db.execute(sql`DELETE FROM public.media_index_state WHERE id = 'references' AND schema <> ${fingerprint}`)
     },
     async syncDocument(input) {
       const model = models.get(input.model)!
       if (!canReference(model)) return
-      await db.execute(sql`DELETE FROM aonida_media.media_reference WHERE owner_model = ${input.model} AND owner_id = ${input.id} AND scope <> 'revision' AND field IS NULL`)
+      await db.execute(sql`DELETE FROM public.media_reference WHERE owner_model = ${input.model} AND owner_id = ${input.id} AND scope <> 'revision' AND field IS NULL`)
       await sync(model, input.id)
     },
     async rebuildIndex() {
@@ -85,23 +85,23 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       let count = 0
       for (const model of models.values()) {
         // Disabled owners retain their references and still protect managed resources.
-        await db.execute(sql`DELETE FROM aonida_media.media_reference WHERE owner_model = ${model.model.id} AND scope <> 'revision' AND field IS NULL`)
+        await db.execute(sql`DELETE FROM public.media_reference WHERE owner_model = ${model.model.id} AND scope <> 'revision' AND field IS NULL`)
         count += await sync(model)
         if (!model.revisionTable || !canReference(model)) continue
         for (const row of rows(await db.execute(sql`SELECT id, document_id, locale, snapshot FROM ${sql.identifier(model.revisionTable)}`))) {
           count += await writeReferences(model, String(row.document_id), 'revision', String(row.id), String(row.locale ?? ''), row.snapshot)
         }
       }
-      await db.execute(sql`INSERT INTO aonida_media.media_index_state (id, schema) VALUES ('references', ${fingerprint})
+      await db.execute(sql`INSERT INTO public.media_index_state (id, schema) VALUES ('references', ${fingerprint})
         ON CONFLICT (id) DO UPDATE SET schema = EXCLUDED.schema`)
       return count
     },
     async checkDeletion(input) {
       const target = models.get(input.model)!
       await db.execute(sql`SELECT id FROM ${sql.identifier(target.document.name)} WHERE id = ${input.id} FOR UPDATE`)
-      const state = rows(await db.execute(sql`SELECT schema FROM aonida_media.media_index_state WHERE id = 'references'`))[0]
+      const state = rows(await db.execute(sql`SELECT schema FROM public.media_index_state WHERE id = 'references'`))[0]
       if (state?.schema !== fingerprint) throw new OperationError('RELATIONSHIP_CONFLICT', 'Media deletion is disabled until the reference index is rebuilt for the current schema.', { errorReason: 'mediaReferenceIndexUnavailable' })
-      const owner = rows(await db.execute(sql`SELECT owner_model, owner_id, scope FROM aonida_media.media_reference
+      const owner = rows(await db.execute(sql`SELECT owner_model, owner_id, scope FROM public.media_reference
         WHERE asset_model = ${input.model} AND asset_id = ${input.id} LIMIT 1`))[0]
       if (owner) throw new OperationError('RELATIONSHIP_CONFLICT', `Asset is referenced by ${owner.owner_model}/${owner.owner_id} (${owner.scope}).`, { errorReason: 'mediaDeleteReferences' })
     },
@@ -112,36 +112,36 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
           state = EXCLUDED.state, kind = COALESCE(EXCLUDED.kind, media.kind),
           file = CASE WHEN ${input.file !== undefined} THEN EXCLUDED.file ELSE media.file END,
           upload_intent = CASE WHEN ${input.uploadIntent !== undefined} THEN EXCLUDED.upload_intent ELSE media.upload_intent END`
-      const written = rows(await db.execute(sql`INSERT INTO aonida_media.media (model, id, storage, object_key, state, kind, created_at, file, upload_intent)
+      const written = rows(await db.execute(sql`INSERT INTO public.media (model, id, storage, object_key, state, kind, created_at, file, upload_intent)
         VALUES (${input.model}, ${input.id}, ${input.storage}, ${input.objectKey}, ${input.state}, ${input.kind ?? null}, ${input.createdAt}, ${input.file ? JSON.stringify(input.file) : null}::jsonb,
           ${input.uploadIntent ? JSON.stringify(input.uploadIntent) : null}::jsonb)
         ${conflict} RETURNING id`))
       if (written.length === 0) throw new OperationError('UNIQUE_CONFLICT', 'The media asset identity is already reserved.', { errorReason: 'mediaIdentityReserved' })
     },
     async updateUploadIntent(input: DocumentReference & { readonly intent: MediaUploadIntentRecord }) {
-      const updated = rows(await db.execute(sql`UPDATE aonida_media.media SET upload_intent = ${JSON.stringify(input.intent)}::jsonb
+      const updated = rows(await db.execute(sql`UPDATE public.media SET upload_intent = ${JSON.stringify(input.intent)}::jsonb
         WHERE model = ${input.model} AND id = ${input.id} AND state = 'staged' RETURNING id`))
       if (!updated.length) throw new OperationError('UPLOAD_FAILED', 'The upload intent is no longer active.', { errorReason: 'mediaUploadReservationUnavailable' })
     },
     async findObject(input) {
-      const row = rows(await db.execute(sql`SELECT * FROM aonida_media.media WHERE model = ${input.model} AND id = ${input.id}`))[0]
+      const row = rows(await db.execute(sql`SELECT * FROM public.media WHERE model = ${input.model} AND id = ${input.id}`))[0]
       return row ? objectRecord(row) : null
     },
     async findObjects(model, ids) {
       if (!ids.length) return []
       const targets = sql.join(ids.map(id => sql`${id}`), sql`, `)
-      return rows(await db.execute(sql`SELECT * FROM aonida_media.media WHERE model = ${model} AND id IN (${targets})`)).map(objectRecord)
+      return rows(await db.execute(sql`SELECT * FROM public.media WHERE model = ${model} AND id IN (${targets})`)).map(objectRecord)
     },
     async lockObject(input, skipLocked = false) {
-      const row = rows(await db.execute(sql`SELECT * FROM aonida_media.media WHERE model = ${input.model} AND id = ${input.id}
+      const row = rows(await db.execute(sql`SELECT * FROM public.media WHERE model = ${input.model} AND id = ${input.id}
         FOR UPDATE ${skipLocked ? sql`SKIP LOCKED` : sql``}`))[0]
       return row ? objectRecord(row) : null
     },
     async removeObject(input) {
-      await db.execute(sql`DELETE FROM aonida_media.media WHERE model = ${input.model} AND id = ${input.id}`)
+      await db.execute(sql`DELETE FROM public.media WHERE model = ${input.model} AND id = ${input.id}`)
     },
     async listObjects() {
-      return rows(await db.execute(sql`SELECT * FROM aonida_media.media ORDER BY model, id`)).map(objectRecord)
+      return rows(await db.execute(sql`SELECT * FROM public.media ORDER BY model, id`)).map(objectRecord)
     },
     async putRendition(input: MediaRenditionRecord) {
       const conflict = input.state === 'staged' ? sql`ON CONFLICT DO NOTHING` : sql`
@@ -151,7 +151,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
           file = EXCLUDED.file, created_at = EXCLUDED.created_at
         WHERE media_renditions.state = 'staged'
           AND media_renditions.storage = EXCLUDED.storage`
-      const written = rows(await db.execute(sql`INSERT INTO aonida_media.media_renditions
+      const written = rows(await db.execute(sql`INSERT INTO public.media_renditions
         (model, asset_id, rendition_id, storage, object_key, state, kind, recipe, created_at, file)
         VALUES (${input.model}, ${input.id}, ${input.renditionId}, ${input.storage}, ${input.objectKey}, ${input.state},
           ${input.kind}, ${JSON.stringify(input.recipe)}::jsonb, ${input.createdAt}, ${input.file ? JSON.stringify(input.file) : null}::jsonb)
@@ -159,26 +159,26 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       if (written.length === 0) throw new OperationError('UNIQUE_CONFLICT', 'The rendition identity is already reserved.', { errorReason: 'mediaIdentityReserved' })
     },
     async findRendition(input) {
-      const row = rows(await db.execute(sql`SELECT * FROM aonida_media.media_renditions
+      const row = rows(await db.execute(sql`SELECT * FROM public.media_renditions
         WHERE model = ${input.model} AND asset_id = ${input.id} AND rendition_id = ${input.renditionId}`))[0]
       return row ? renditionRecord(row) : null
     },
     async lockRendition(input, skipLocked = false) {
-      const row = rows(await db.execute(sql`SELECT * FROM aonida_media.media_renditions
+      const row = rows(await db.execute(sql`SELECT * FROM public.media_renditions
         WHERE model = ${input.model} AND asset_id = ${input.id} AND rendition_id = ${input.renditionId}
         FOR UPDATE ${skipLocked ? sql`SKIP LOCKED` : sql``}`))[0]
       return row ? renditionRecord(row) : null
     },
     async listRenditions(input) {
-      return rows(await db.execute(sql`SELECT * FROM aonida_media.media_renditions
+      return rows(await db.execute(sql`SELECT * FROM public.media_renditions
         WHERE model = ${input.model} AND asset_id = ${input.id}
         ORDER BY created_at DESC, rendition_id`)).map(renditionRecord)
     },
     async listAllRenditions() {
-      return rows(await db.execute(sql`SELECT * FROM aonida_media.media_renditions ORDER BY model, asset_id, created_at, rendition_id`)).map(renditionRecord)
+      return rows(await db.execute(sql`SELECT * FROM public.media_renditions ORDER BY model, asset_id, created_at, rendition_id`)).map(renditionRecord)
     },
     async removeRendition(input) {
-      await db.execute(sql`DELETE FROM aonida_media.media_renditions
+      await db.execute(sql`DELETE FROM public.media_renditions
         WHERE model = ${input.model} AND asset_id = ${input.id} AND rendition_id = ${input.renditionId}`)
     },
     async findVisualAssetIds(input) {
@@ -188,7 +188,7 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       const where = input.where ? sql`AND ${mediaRecordPredicate(input.where, models.get(input.model)!)}` : sql``
       const kind = input.kind ? sql`object.kind = ${input.kind}` : sql`object.kind IN ('image', 'video')`
       const { rows, pagination } = await readWindow(tx => databaseWindow(tx, {
-        ...input.window, select: sql`object.id`, from: sql`FROM aonida_media.media object
+        ...input.window, select: sql`object.id`, from: sql`FROM public.media object
         JOIN ${sql.identifier(table.name)} asset ON asset.id = object.id
         WHERE object.model = ${input.model} AND object.state = 'ready' AND ${kind} ${search} ${where}`,
         order: [
@@ -213,14 +213,14 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     insertRevision: (input: { model: string; documentId: string; id: string; locale?: string; snapshot: unknown }) =>
       writeReferences(models.get(input.model)!, input.documentId, 'revision', input.id, input.locale ?? '', input.snapshot),
     async purgeReferences(input: DocumentReference) {
-      await db.execute(sql`DELETE FROM aonida_media.media_reference WHERE owner_model = ${input.model} AND owner_id = ${input.id}`)
+      await db.execute(sql`DELETE FROM public.media_reference WHERE owner_model = ${input.model} AND owner_id = ${input.id}`)
     },
     async removeRevisionReferences(ids: readonly string[]) {
-      await db.execute(sql`DELETE FROM aonida_media.media_reference WHERE scope = 'revision'
+      await db.execute(sql`DELETE FROM public.media_reference WHERE scope = 'revision'
         AND record_id IN (${sql.join(ids.map(id => sql`${id}`), sql`, `)})`)
     },
     async deleteRevisions(input: DocumentReference) {
-      await db.execute(sql`DELETE FROM aonida_media.media_reference WHERE owner_model = ${input.model} AND owner_id = ${input.id} AND scope = 'revision'`)
+      await db.execute(sql`DELETE FROM public.media_reference WHERE owner_model = ${input.model} AND owner_id = ${input.id} AND scope = 'revision'`)
     },
   }
 }

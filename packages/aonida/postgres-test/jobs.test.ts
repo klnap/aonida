@@ -35,13 +35,13 @@ describe('PostgreSQL jobs', () => {
   test('applies the app-owned forward migration on a fresh isolated database', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
-      const tables = await sql.unsafe(`SELECT to_regclass('aonida_jobs.cms_job_execution') AS executions,
-        to_regclass('aonida_jobs.cms_job_attempt') AS attempts, to_regclass('aonida_jobs.cms_job_schedule') AS schedules,
-        to_regclass('aonida_jobs.cms_job_worker') AS workers`) as { executions: string | null; attempts: string | null; schedules: string | null; workers: string | null }[]
-      expect(tables[0]?.executions).toBe('aonida_jobs.cms_job_execution')
-      expect(tables[0]?.attempts).toBe('aonida_jobs.cms_job_attempt')
-      expect(tables[0]?.schedules).toBe('aonida_jobs.cms_job_schedule')
-      expect(tables[0]?.workers).toBe('aonida_jobs.cms_job_worker')
+      const tables = await sql.unsafe(`SELECT to_regclass('public.cms_job_execution') AS executions,
+        to_regclass('public.cms_job_attempt') AS attempts, to_regclass('public.cms_job_schedule') AS schedules,
+        to_regclass('public.cms_job_worker') AS workers`) as { executions: string | null; attempts: string | null; schedules: string | null; workers: string | null }[]
+      expect(tables[0]?.executions).toBe('public.cms_job_execution')
+      expect(tables[0]?.attempts).toBe('public.cms_job_attempt')
+      expect(tables[0]?.schedules).toBe('public.cms_job_schedule')
+      expect(tables[0]?.workers).toBe('public.cms_job_worker')
     })
   })
 
@@ -52,7 +52,7 @@ describe('PostgreSQL jobs', () => {
       await jobs.registerWorker({ id: activeId, leaseMs: 30_000 })
       expect(await jobs.workerStatus()).toEqual({ active: 1, stale: 0 })
       await jobs.registerWorker({ id: staleId, leaseMs: 30_000 })
-      await sql.unsafe(`UPDATE aonida_jobs.cms_job_worker SET started_at = clock_timestamp() - interval '3 minutes', heartbeat_at = clock_timestamp() - interval '2 minutes', expires_at = clock_timestamp() - interval '1 minute' WHERE id = $1`, [staleId])
+      await sql.unsafe(`UPDATE public.cms_job_worker SET started_at = clock_timestamp() - interval '3 minutes', heartbeat_at = clock_timestamp() - interval '2 minutes', expires_at = clock_timestamp() - interval '1 minute' WHERE id = $1`, [staleId])
       expect(await jobs.workerStatus()).toEqual({ active: 1, stale: 1 })
       await jobs.unregisterWorker(activeId)
       expect(await jobs.workerStatus()).toEqual({ active: 0, stale: 1 })
@@ -74,7 +74,7 @@ describe('PostgreSQL jobs', () => {
           await transaction.jobs.enqueue({ id, name: 'test.transactional', input: {}, scheduledAt: new Date().toISOString(), maxAttempts: 1 })
           throw new Error('force operation rollback')
         })).rejects.toThrow('force operation rollback')
-        const rows = await sql.unsafe('SELECT id FROM aonida_jobs.cms_job_execution WHERE id = $1', [id])
+        const rows = await sql.unsafe('SELECT id FROM public.cms_job_execution WHERE id = $1', [id])
         expect(rows).toHaveLength(0)
       } finally { await runtime.close() }
     })
@@ -156,7 +156,7 @@ describe('PostgreSQL jobs', () => {
         const { id } = await runtime.jobs.enqueue(job.name, {})
         expect(await runtime.jobs.processBatch()).toMatchObject({ failed: 1 })
         expect(await runtime.jobs.get(id)).toMatchObject({ status: 'queued', attempts: 1, retryAvailable: false })
-        await sql.unsafe('UPDATE aonida_jobs.cms_job_execution SET scheduled_at = clock_timestamp() WHERE id = $1', [id])
+        await sql.unsafe('UPDATE public.cms_job_execution SET scheduled_at = clock_timestamp() WHERE id = $1', [id])
         expect(await runtime.jobs.processBatch()).toMatchObject({ completed: 1 })
         expect(keys).toEqual([id, id])
         const done = await runtime.jobs.get(id)
@@ -273,7 +273,7 @@ describe('PostgreSQL jobs', () => {
       const expiredChain = randomUUID(), expiredIds = [randomUUID(), randomUUID()]
       await jobs.createGroup({ id: expiredChain, kind: 'chain', jobs: expiredIds.map(id => ({ id, name: 'test.rebuild', input: {}, scheduledAt: new Date().toISOString(), maxAttempts: 1 })) })
       await jobs.claim({ owner: 'expired-worker', limit: 1, leaseMs: 5000 })
-      await sql.unsafe("UPDATE aonida_jobs.cms_job_execution SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1", [expiredIds[0]])
+      await sql.unsafe("UPDATE public.cms_job_execution SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1", [expiredIds[0]])
       expect(await jobs.claim({ owner: 'recovery-worker', limit: 2, leaseMs: 5000 })).toHaveLength(0)
       expect(await jobs.getGroup(expiredChain)).toMatchObject({ status: 'failed', failed: 1, cancelled: 1, queued: 0 })
       expect((await jobs.get(expiredIds[1]!))?.status).toBe('cancelled')
@@ -329,12 +329,12 @@ describe('PostgreSQL jobs', () => {
         id: randomUUID(), name: 'test.rebuild', input: {}, scheduledAt: new Date().toISOString(), maxAttempts: 1,
       })) })
       expect(await jobs.claim({ owner: 'first', limit: 20, leaseMs: 5000 })).toHaveLength(20)
-      await sql.unsafe("UPDATE aonida_jobs.cms_job_execution SET lease_until = clock_timestamp() - interval '1 second' WHERE status = 'running'")
+      await sql.unsafe("UPDATE public.cms_job_execution SET lease_until = clock_timestamp() - interval '1 second' WHERE status = 'running'")
       const before = queryCount()
       expect(await jobs.claim({ owner: 'second', limit: 20, leaseMs: 5000 })).toHaveLength(0)
       // Reap, claim, lock affected groups, then count from a fresh snapshot.
       expect(queryCount() - before).toBe(4)
-      expect(await sql`SELECT count(*)::int AS total FROM aonida_jobs.cms_job_group WHERE status='failed' AND failed=1 AND cancelled=1`).toEqual([{ total: 20 }])
+      expect(await sql`SELECT count(*)::int AS total FROM public.cms_job_group WHERE status='failed' AND failed=1 AND cancelled=1`).toEqual([{ total: 20 }])
     })
   })
 
@@ -344,7 +344,7 @@ describe('PostgreSQL jobs', () => {
       const owner = 'first'
       await jobs.claim({ owner, limit: 1, leaseMs: 5000 })
       await jobs.requestCancel(id)
-      await sql.unsafe("UPDATE aonida_jobs.cms_job_execution SET lease_until = clock_timestamp() - interval '1 second' WHERE id=$1", [id])
+      await sql.unsafe("UPDATE public.cms_job_execution SET lease_until = clock_timestamp() - interval '1 second' WHERE id=$1", [id])
       expect(await jobs.heartbeat({ owner, id, leaseMs: 5000 })).toMatchObject({ owned: false })
       expect(await jobs.complete({ owner, id, result: null })).toBe(false)
       expect(await jobs.claim({ owner: 'second', limit: 1, leaseMs: 5000 })).toHaveLength(0)
@@ -357,12 +357,12 @@ describe('PostgreSQL jobs', () => {
       const created = await row(jobs)
       await jobs.claim({ owner: 'worker-old', limit: 1, leaseMs: 5000 })
       expect(await jobs.progress({ id: created.id, owner: 'worker-old', progress: { percent: 5 } })).toBe(true)
-      await sql.unsafe('UPDATE aonida_jobs.cms_job_execution SET lease_until = clock_timestamp() - interval \'1 second\' WHERE id = $1', [created.id])
+      await sql.unsafe('UPDATE public.cms_job_execution SET lease_until = clock_timestamp() - interval \'1 second\' WHERE id = $1', [created.id])
       const [recovered] = await jobs.claim({ owner: 'worker-new', limit: 1, leaseMs: 5000 })
       expect(recovered?.attempts).toBe(2)
       expect(await jobs.complete({ id: created.id, owner: 'worker-old', result: null })).toBe(false)
       expect(await jobs.progress({ id: created.id, owner: 'worker-old', progress: { percent: 99 } })).toBe(false)
-      const attempts = await sql.unsafe('SELECT status FROM aonida_jobs.cms_job_attempt WHERE execution_id = $1 ORDER BY attempt', [created.id]) as { status: string }[]
+      const attempts = await sql.unsafe('SELECT status FROM public.cms_job_attempt WHERE execution_id = $1 ORDER BY attempt', [created.id]) as { status: string }[]
       expect(attempts.map(item => item.status)).toEqual(['lease_lost', 'running'])
     })
   })
@@ -383,13 +383,13 @@ describe('PostgreSQL jobs', () => {
       const schedule = await jobs.createSchedule({ id: randomUUID(), name: 'test.rebuild', input: {}, recurrence: { kind: 'interval', everyMs: 1000 }, nextRunAt: new Date(Date.now() + 1000).toISOString(), timeZone: 'UTC', overlap: 'skip', maxAttempts: 2 })
       expect(await jobs.updateSchedule(schedule.id, { recurrence: { kind: 'interval', everyMs: 2000 }, nextRunAt: new Date(Date.now() + 2000).toISOString(), timeZone: 'America/New_York', overlap: 'allow' })).toBe(true)
       expect((await jobs.listSchedules()).find(item => item.id === schedule.id)).toMatchObject({ recurrence: { kind: 'interval', everyMs: 2000 }, timeZone: 'America/New_York', overlap: 'allow' })
-      await sql.unsafe('UPDATE aonida_jobs.cms_job_schedule SET next_run_at = clock_timestamp() - interval \'1 hour\' WHERE id = $1', [schedule.id])
+      await sql.unsafe('UPDATE public.cms_job_schedule SET next_run_at = clock_timestamp() - interval \'1 hour\' WHERE id = $1', [schedule.id])
       const advance = (schedule: { recurrence: JobRecurrence }, now: string) => new Date(Date.parse(now) + (schedule.recurrence.kind === 'interval' ? schedule.recurrence.everyMs : 60_000)).toISOString()
       expect(await jobs.processSchedules({ now: new Date().toISOString(), limit: 10, nextRun: advance })).toBe(1)
       expect(await jobs.processSchedules({ now: new Date().toISOString(), limit: 10, nextRun: advance })).toBe(0)
-      const executions = await sql.unsafe('SELECT id FROM aonida_jobs.cms_job_execution WHERE schedule_id = $1', [schedule.id]) as { id: string }[]
+      const executions = await sql.unsafe('SELECT id FROM public.cms_job_execution WHERE schedule_id = $1', [schedule.id]) as { id: string }[]
       expect(executions).toHaveLength(1)
-      const [stored] = await sql.unsafe('SELECT next_run_at FROM aonida_jobs.cms_job_schedule WHERE id = $1', [schedule.id]) as { next_run_at: Date }[]
+      const [stored] = await sql.unsafe('SELECT next_run_at FROM public.cms_job_schedule WHERE id = $1', [schedule.id]) as { next_run_at: Date }[]
       expect(new Date(stored!.next_run_at).getTime()).toBeGreaterThan(Date.now() - 1000)
     })
   })
@@ -454,7 +454,7 @@ describe('PostgreSQL jobs', () => {
         await expect(jobs.updateSchedule(id, { input: { label: ' ' }, everyMs: 2000 })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
         await expect(jobs.updateSchedule(id, { timeZone: 'Unknown/Zone' })).rejects.toThrow(RangeError)
         expect(await jobs.listSchedules()).toEqual(paused)
-        await sql.unsafe("UPDATE aonida_jobs.cms_job_schedule SET next_run_at = clock_timestamp() - interval '3 days' WHERE id = $1", [id])
+        await sql.unsafe("UPDATE public.cms_job_schedule SET next_run_at = clock_timestamp() - interval '3 days' WHERE id = $1", [id])
         expect(await jobs.processBatch()).toMatchObject({ schedules: 0, claimed: 0 })
         expect(await jobs.setScheduleActive(id, true)).toBe(true)
         expect(await jobs.processBatch()).toMatchObject({ schedules: 1, completed: 1 })
@@ -507,7 +507,7 @@ describe('PostgreSQL jobs', () => {
       expect((await jobs.listSchedules()).find(item => item.id === schedule.id)).toMatchObject({ recurrence: { kind: 'calendar', cron: '0 30 2 * * *' }, timeZone: 'Europe/Warsaw' })
       expect(await jobs.processSchedules({ now: '2026-03-29T01:30:00.000Z', limit: 10, nextRun: (entry, now) =>
         CronExpressionParser.parse(entry.recurrence.kind === 'calendar' ? entry.recurrence.cron : '* * * * *', { currentDate: now, tz: entry.timeZone }).next().toDate().toISOString() })).toBe(1)
-      const [row] = await sql.unsafe('SELECT next_run_at FROM aonida_jobs.cms_job_schedule WHERE id = $1', [schedule.id]) as { next_run_at: Date }[]
+      const [row] = await sql.unsafe('SELECT next_run_at FROM public.cms_job_schedule WHERE id = $1', [schedule.id]) as { next_run_at: Date }[]
       expect(new Date(row!.next_run_at).toISOString()).toBe('2026-03-30T00:30:00.000Z')
     })
   })

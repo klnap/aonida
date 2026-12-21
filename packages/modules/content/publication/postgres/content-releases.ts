@@ -11,7 +11,7 @@ export function postgresContentReleases(execute: Execute,
 ): ContentReleaseDatabaseOperations {
   return {
     async create(input) {
-      const rows = await execute(sql`INSERT INTO aonida_publication.cms_content_release
+      const rows = await execute(sql`INSERT INTO public.cms_content_release
         (id, name, description, status, entries, scheduled_at, time_zone, execution_id, history, created_by, failure_code, failure_message, result)
         VALUES (${input.id}::uuid, ${input.name}, ${input.description ?? null}, ${input.status}, ${JSON.stringify(input.entries)}::jsonb,
           ${input.scheduledAt ?? null}::timestamptz, ${input.timeZone ?? null}, ${input.executionId ?? null}::uuid,
@@ -20,11 +20,11 @@ export function postgresContentReleases(execute: Execute,
       return map(rows[0]!)
     },
     async get(id) {
-      const rows = await execute(sql`SELECT * FROM aonida_publication.cms_content_release WHERE id = ${id}::uuid`)
+      const rows = await execute(sql`SELECT * FROM public.cms_content_release WHERE id = ${id}::uuid`)
       return rows[0] ? map(rows[0]) : null
     },
     async list({ window, status, createdBy, scope }) {
-      const from = sql`FROM aonida_publication.cms_content_release
+      const from = sql`FROM public.cms_content_release
         WHERE (${status ?? null}::text IS NULL OR status = ${status ?? null})
           AND (${createdBy ?? null}::text IS NULL OR created_by = ${createdBy ?? null})
           AND ${scope === undefined ? sql`TRUE` : sql`NOT EXISTS (
@@ -45,13 +45,13 @@ export function postgresContentReleases(execute: Execute,
     },
     async listScheduledRange({ from, to, limit }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('Content release calendar range limit must be between 1 and 1000.')
-      const rows = await execute(sql`SELECT * FROM aonida_publication.cms_content_release
+      const rows = await execute(sql`SELECT * FROM public.cms_content_release
         WHERE scheduled_at >= ${from}::timestamptz AND scheduled_at < ${to}::timestamptz
         ORDER BY scheduled_at, id LIMIT ${limit}`)
       return rows.map(map)
     },
     async update(input) {
-      const rows = await execute(sql`UPDATE aonida_publication.cms_content_release SET
+      const rows = await execute(sql`UPDATE public.cms_content_release SET
         name = COALESCE(${input.name ?? null}, name),
         description = CASE WHEN ${input.description === undefined} THEN description ELSE ${input.description ?? null} END,
         entries = COALESCE(${input.entries === undefined ? null : JSON.stringify(input.entries)}::jsonb, entries),
@@ -68,7 +68,7 @@ export function postgresContentReleases(execute: Execute,
       return rows[0] ? map(rows[0]) : null
     },
     async claim({ id, expectedVersion, executionId }) {
-      const rows = await execute(sql`UPDATE aonida_publication.cms_content_release SET status = 'executing', execution_id = ${executionId}::uuid,
+      const rows = await execute(sql`UPDATE public.cms_content_release SET status = 'executing', execution_id = ${executionId}::uuid,
         history = CASE WHEN history @> jsonb_build_array(jsonb_build_object('id', ${executionId}::text)) THEN history
           ELSE history || jsonb_build_array(jsonb_build_object('id', ${executionId}::text, 'status', 'running', 'startedAt', clock_timestamp())) END,
         version = version + 1, updated_at = clock_timestamp()
@@ -96,7 +96,7 @@ function map(row: Record<string, unknown>): StoredContentRelease {
 
 // Called under the document write lock. Failed releases may still be retried.
 export function releaseUsesRevision(id: SQL): SQL {
-  return sql`EXISTS (SELECT 1 FROM aonida_publication.cms_content_release r
+  return sql`EXISTS (SELECT 1 FROM public.cms_content_release r
     CROSS JOIN LATERAL jsonb_array_elements(r.entries) item
     WHERE r.status NOT IN ('completed','cancelled','archived') AND (item -> 'revisionIds') ? ${id})`
 }

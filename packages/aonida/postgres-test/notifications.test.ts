@@ -19,8 +19,8 @@ describe('persistent notifications', () => {
       await migrate({ url, folder })
       const email = `notification-${crypto.randomUUID()}@example.test`
       const userId = email.split('@')[0]!
-      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${userId}, 'Mailpit User', ${email}, true)`
-      await sql`INSERT INTO auth.cms_users (user_id) VALUES (${userId})`
+      await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${userId}, 'Mailpit User', ${email}, true)`
+      await sql`INSERT INTO public.cms_users (user_id) VALUES (${userId})`
       let runtime!: Awaited<ReturnType<typeof createAppServices>>
       runtime = await createAppServices({
         models: [], database: postgres({ url, maxConnections: 4 }),
@@ -41,8 +41,8 @@ describe('persistent notifications', () => {
   test('queues notification email atomically and rechecks recipient preferences before delivery', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder })
-      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('email-user', 'Email User', 'email-user@example.test', true)`
-      await sql`INSERT INTO auth.cms_users (user_id) VALUES ('email-user')`
+      await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES ('email-user', 'Email User', 'email-user@example.test', true)`
+      await sql`INSERT INTO public.cms_users (user_id) VALUES ('email-user')`
       const sent: Array<{ subject: string; html?: string }> = []
       let runtime!: Awaited<ReturnType<typeof createAppServices>>
       runtime = await createAppServices({
@@ -75,10 +75,10 @@ describe('persistent notifications', () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder })
       for (const id of ['user-a', 'user-b', 'not-admin']) {
-        await sql.unsafe('INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, $1, $2, true)', [id, `${id}@example.test`])
+        await sql.unsafe('INSERT INTO public."user" (id, name, email, "emailVerified") VALUES ($1, $1, $2, true)', [id, `${id}@example.test`])
       }
-      await sql.unsafe("INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('user-a', 'first-administrator')")
-      await sql`INSERT INTO auth.cms_users (user_id) VALUES ('user-a')`
+      await sql.unsafe("INSERT INTO public.cms_administrators (user_id, origin) VALUES ('user-a', 'first-administrator')")
+      await sql`INSERT INTO public.cms_users (user_id) VALUES ('user-a')`
 
       const makeRuntime = () => createAppServices({
         models: [],
@@ -101,12 +101,12 @@ describe('persistent notifications', () => {
           idempotencyKey: 'review:record-1:v1', groupKey: 'record:record-1',
         }
         await expect(runtime.notifications.send(event)).resolves.toEqual({ created: 1, duplicates: 0, skipped: 0 })
-        await sql`INSERT INTO auth.cms_users (user_id) VALUES ('user-b')`
+        await sql`INSERT INTO public.cms_users (user_id) VALUES ('user-b')`
         await expect(runtime.notifications.send({ ...event, recipients: ['user:user-b'] })).resolves.toEqual({ created: 1, duplicates: 0, skipped: 0 })
         expect(await runtime.database!.documents.notifications!.list({ recipientId: 'user-b', visibleResources: [] })).toEqual({ items: [], nextCursor: null, unreadCount: 0 })
-        await sql`UPDATE auth.cms_users SET status = 'inactive' WHERE user_id = 'user-b'`
+        await sql`UPDATE public.cms_users SET status = 'inactive' WHERE user_id = 'user-b'`
         await expect(runtime.notifications.send({ ...event, recipients: ['user:user-b'], idempotencyKey: 'inactive' })).resolves.toEqual({ created: 0, duplicates: 0, skipped: 1 })
-        await sql`DELETE FROM aonida_notifications.cms_notifications WHERE recipient_id = 'user-b'`
+        await sql`DELETE FROM public.cms_notifications WHERE recipient_id = 'user-b'`
 
         await expect(runtime.notifications.send(event)).resolves.toEqual({ created: 0, duplicates: 1, skipped: 0 })
         const concurrent = await Promise.all(Array.from({ length: 10 }, () => runtime.notifications.send({ ...event, idempotencyKey: 'review:concurrent:v1' })))
@@ -157,7 +157,7 @@ describe('persistent notifications', () => {
         })).rejects.toThrow('force rollback')
         expect((await store.list({ recipientId: 'user-a', limit: 50 })).items.map(item => item.id)).toEqual(beforeRollback.items.map(item => item.id))
 
-        await sql.unsafe("UPDATE aonida_notifications.cms_notifications SET created_at = now() - interval '100 days' WHERE recipient_id = 'user-a'")
+        await sql.unsafe("UPDATE public.cms_notifications SET created_at = now() - interval '100 days' WHERE recipient_id = 'user-a'")
         let pruned = 0
         while (true) {
           const batch = await runtime.notifications.prune({ retentionDays: 90, batchSize: 1 })
@@ -182,9 +182,9 @@ describe('persistent notifications', () => {
   test('measures bounded inbox operations at representative recipient histories', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder })
-      await sql.unsafe('INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, $1, $2, true)', ['user-a', 'user-a@example.test'])
-      await sql.unsafe("INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('user-a', 'first-administrator')")
-      await sql`INSERT INTO auth.cms_users (user_id) VALUES ('user-a')`
+      await sql.unsafe('INSERT INTO public."user" (id, name, email, "emailVerified") VALUES ($1, $1, $2, true)', ['user-a', 'user-a@example.test'])
+      await sql.unsafe("INSERT INTO public.cms_administrators (user_id, origin) VALUES ('user-a', 'first-administrator')")
+      await sql`INSERT INTO public.cms_users (user_id) VALUES ('user-a')`
 
       const started = performance.now()
       let runtime = await createAppServices({
@@ -202,13 +202,13 @@ describe('persistent notifications', () => {
         const metrics: Record<string, number> = {}
         let previous = 0
         for (const expected of [100, 1_000, 10_000]) {
-          await sql.unsafe(`INSERT INTO aonida_notifications.cms_notifications
+          await sql.unsafe(`INSERT INTO public.cms_notifications
             (id, recipient_id, type, category, data, actor_id, resource, group_key, idempotency_key, created_at)
             SELECT gen_random_uuid(), 'user-a', CASE WHEN n % 2 = 0 THEN 'comment.mentioned' ELSE 'comment.reply' END,
               CASE WHEN n % 2 = 0 THEN 'collaboration.mentions' ELSE 'collaboration.replies' END,
               '{}'::jsonb, NULL, NULL, NULL, 'perf:' || n, now() - (n || ' seconds')::interval
             FROM generate_series($1::int, $2::int) AS n`, [previous + 1, expected])
-          await sql.unsafe('ANALYZE aonida_notifications.cms_notifications')
+          await sql.unsafe('ANALYZE public.cms_notifications')
           const begin = performance.now()
           const first = await store.list({ recipientId: 'user-a', limit: 50 })
           metrics[`count+firstPage:${expected}`] = performance.now() - begin
@@ -241,7 +241,7 @@ describe('persistent notifications', () => {
         metrics.markTenRead = performance.now() - updateStart
 
         const plan = await sql.unsafe(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
-          SELECT id FROM aonida_notifications.cms_notifications WHERE recipient_id = 'user-a' AND category = 'collaboration.mentions'
+          SELECT id FROM public.cms_notifications WHERE recipient_id = 'user-a' AND category = 'collaboration.mentions'
           ORDER BY created_at DESC, id DESC LIMIT 50`) as { 'QUERY PLAN': unknown }[]
         const createStart = performance.now()
         const created = await Promise.all(Array.from({ length: 100 }, (_, index) => runtime.notifications.send({
@@ -256,7 +256,7 @@ describe('persistent notifications', () => {
         expect(duplicateResults.reduce((sum, item) => sum + item.created, 0)).toBe(1)
         expect(duplicateResults.reduce((sum, item) => sum + item.duplicates, 0)).toBe(9)
         metrics.concurrentIdempotency10 = performance.now() - duplicateStart
-        await sql.unsafe(`INSERT INTO aonida_notifications.cms_notifications
+        await sql.unsafe(`INSERT INTO public.cms_notifications
           (id, recipient_id, type, category, data, actor_id, resource, group_key, idempotency_key, created_at)
           SELECT gen_random_uuid(), 'user-a', 'performance.sample', 'performance.samples', '{}'::jsonb, NULL, NULL, NULL,
             'perf-expired:' || n, now() - interval '100 days' FROM generate_series(1, 100) AS n`)

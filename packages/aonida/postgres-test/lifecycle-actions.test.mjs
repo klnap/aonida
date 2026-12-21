@@ -80,7 +80,7 @@ test('Management, stale Dashboard clients, leases, bulk previews and schedules e
       await expect(publicationSchedules.create({ model: name, documentId: id, action: 'publish', locales: ['en'],
         expectedVersion: version, timeZone: 'UTC', startsAt: new Date(Date.now() + 600000).toISOString() }, owner.id))
         .rejects.toMatchObject(disabled('publish'))
-      expect(await sql`SELECT path FROM aonida_content.field_leases WHERE document_id=${id}`).toEqual([])
+      expect(await sql`SELECT path FROM public.field_leases WHERE document_id=${id}`).toEqual([])
       expect(await api.findById({ model: name, id, locale: 'en', stage: 'draft' })).toMatchObject({ ...data, version })
     })
 }, 30000)
@@ -102,8 +102,8 @@ test('a worker starting with new configuration fails an old schedule without pub
       authentication: { baseURL: 'http://127.0.0.1:4178', secret: crypto.randomUUID() },
     }, { root: aonidaRepositoryRoot, production: false })
     try {
-      await sql`UPDATE aonida_publication.cms_publication_schedule SET starts_at=now()-interval '1 minute' WHERE id=${pending.id}::uuid`
-      await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now()-interval '1 minute' WHERE id=${pending.startExecutionId}::uuid`
+      await sql`UPDATE public.cms_publication_schedule SET starts_at=now()-interval '1 minute' WHERE id=${pending.id}::uuid`
+      await sql`UPDATE public.cms_job_execution SET scheduled_at=now()-interval '1 minute' WHERE id=${pending.startExecutionId}::uuid`
       expect(await next.services.contentReleases.cancel(queued.id, queued.version, owner.id)).toMatchObject({ status: 'cancelled' })
       await next.services.jobs.processBatch({ limit: 10 })
       expect(await next.services.publicationSchedules.get(pending.id)).toMatchObject({

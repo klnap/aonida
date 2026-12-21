@@ -43,10 +43,10 @@ function grantTest(name, exercise) {
     () =>
       withDatabase(async (url, sql) => {
         await migrate({ url, folder: playgroundMigrations })
-        await sql`INSERT INTO auth."user" (id,name,email,"emailVerified") VALUES ('owner','Owner','owner@example.test',true)`
-        await sql`INSERT INTO auth.cms_administrators (user_id,origin) VALUES ('owner','first-administrator')`
-        await sql`INSERT INTO auth.cms_users (user_id,first_name,last_name) VALUES ('owner','Owner','Example')`
-        await sql`INSERT INTO auth."oauthClient" (id,"clientId",name,"redirectUris","createdAt") VALUES ('client','reader','Reader','["https://app.example.test/return","https://app.example.test/again"]'::jsonb,now())`
+        await sql`INSERT INTO public."user" (id,name,email,"emailVerified") VALUES ('owner','Owner','owner@example.test',true)`
+        await sql`INSERT INTO public.cms_administrators (user_id,origin) VALUES ('owner','first-administrator')`
+        await sql`INSERT INTO public.cms_users (user_id,first_name,last_name) VALUES ('owner','Owner','Example')`
+        await sql`INSERT INTO public."oauthClient" (id,"clientId",name,"redirectUris","createdAt") VALUES ('client','reader','Reader','["https://app.example.test/return","https://app.example.test/again"]'::jsonb,now())`
         verify.mockReset().mockResolvedValue(true)
         createOAuthClient.mockReset()
         oauth2Consent.mockReset().mockResolvedValue({ url: callback })
@@ -65,9 +65,9 @@ function grantTest(name, exercise) {
         const decide = (patch = {}) =>
           remote.decideAuthorization(new Headers(), administrator, { ...decision, ...patch })
         const stored = () =>
-          sql`SELECT permissions,models,locales,"offlineAccess" FROM auth.mcp_grant WHERE "clientId"='reader' AND "userId"='owner'`
+          sql`SELECT permissions,models,locales,"offlineAccess" FROM public.mcp_grant WHERE "clientId"='reader' AND "userId"='owner'`
         const consent = () =>
-          sql`INSERT INTO auth."oauthConsent" (id,"clientId","userId",scopes,"createdAt","updatedAt") VALUES ('consent','reader','owner','["documents:read"]'::jsonb,now(),now())`
+          sql`INSERT INTO public."oauthConsent" (id,"clientId","userId",scopes,"createdAt","updatedAt") VALUES ('consent','reader','owner','["documents:read"]'::jsonb,now(),now())`
         const accept = vi.fn(async () => new Response('accepted'))
         const protect = () => remote.protect(new Request(resource), accept)
         try {
@@ -118,7 +118,7 @@ grantTest(
     verify.mockResolvedValueOnce(false)
     await expect(decide()).rejects.toThrow(/no longer valid/)
     expect(await remote.describeAuthorization('x'.repeat(8193))).toBeUndefined()
-    await sql`UPDATE auth."oauthClient" SET disabled=true`
+    await sql`UPDATE public."oauthClient" SET disabled=true`
     await expect(decide()).rejects.toThrow(/no longer valid/)
     expect(oauth2Consent).toHaveBeenCalledTimes(1)
     expect(await stored()).toEqual([])
@@ -149,16 +149,16 @@ grantTest(
     const actor = accept.mock.calls[0][0]
     expect(auth.isTrustedActor(actor)).toBe(true)
     expect(actor.access.permissions).toEqual(['documents:read'])
-    await sql`UPDATE auth.mcp_grant SET models='["news","pages"]',locales='["de","pl"]',permissions='["documents:read","schema:read"]'`
+    await sql`UPDATE public.mcp_grant SET models='["news","pages"]',locales='["de","pl"]',permissions='["documents:read","schema:read"]'`
     const current = await auth.currentActor(actor)
     expect(current.access).toEqual({
       permissions: ['documents:read'],
       models: ['news'],
       locales: ['pl'],
     })
-    await sql`UPDATE auth.mcp_grant SET models='"*"',locales='"*"'`
+    await sql`UPDATE public.mcp_grant SET models='"*"',locales='"*"'`
     expect((await auth.currentActor(current)).access).toEqual(current.access)
-    await sql`DELETE FROM auth."oauthConsent"`
+    await sql`DELETE FROM public."oauthConsent"`
     expect(await auth.currentActor(actor)).toBeUndefined()
     expect((await protect()).status).toBe(401)
     expect(accept).toHaveBeenCalledTimes(1)
@@ -174,18 +174,18 @@ grantTest(
     expect(missing.headers.get('cache-control')).toBe('no-store')
     expect(missing.headers.get('www-authenticate')).toContain('invalid_token')
     await consent()
-    await sql`UPDATE auth.cms_users SET status='inactive'`
+    await sql`UPDATE public.cms_users SET status='inactive'`
     expect((await protect()).status).toBe(401)
-    await sql`UPDATE auth.cms_users SET status='active'`
+    await sql`UPDATE public.cms_users SET status='active'`
     claims.scope = ['schema:read']
     expect((await protect()).status).toBe(403)
     claims.scope = ['documents:read']
-    await sql`DELETE FROM auth.cms_administrators`
+    await sql`DELETE FROM public.cms_administrators`
     expect((await protect()).status).toBe(403)
     expect(await remote.removeApplication('reader')).toBe(true)
     expect(await remote.removeApplication('reader')).toBe(false)
     expect(await stored()).toEqual([])
-    expect(await sql`SELECT id FROM auth."oauthConsent"`).toHaveLength(0)
+    expect(await sql`SELECT id FROM public."oauthConsent"`).toHaveLength(0)
     expect((await protect()).status).toBe(401)
     expect(accept).not.toHaveBeenCalled()
   },
@@ -275,7 +275,7 @@ grantTest(
     await decide({ models: '*', locales: '*' })
     await consent()
     oauth2Consent.mockImplementationOnce(async () => {
-      await sql`UPDATE auth."oauthConsent" SET "updatedAt"=clock_timestamp()`
+      await sql`UPDATE public."oauthConsent" SET "updatedAt"=clock_timestamp()`
       throw new Error('response lost')
     })
     await expect(decide({ offlineAccess: false })).rejects.toThrow('response lost')
@@ -297,12 +297,12 @@ grantTest(
     await consent()
     const next = { models: ['articles', 'pages'], locales: ['de', 'pl'] }
     oauth2Consent.mockImplementationOnce(async () => {
-      await sql`ALTER TABLE auth.mcp_grant ADD CONSTRAINT reject_final CHECK (NOT (models ? 'pages'))`
+      await sql`ALTER TABLE public.mcp_grant ADD CONSTRAINT reject_final CHECK (NOT (models ? 'pages'))`
       return { url: callback }
     })
     await expect(decide(next)).rejects.toThrow(/reject_final/)
     expect(await stored()).toMatchObject([{ models: ['articles'], locales: ['pl'] }])
-    await sql`ALTER TABLE auth.mcp_grant DROP CONSTRAINT reject_final`
+    await sql`ALTER TABLE public.mcp_grant DROP CONSTRAINT reject_final`
     expect(await decide(next)).toEqual({ url: callback })
     expect(await stored()).toMatchObject([next])
   },
@@ -326,7 +326,7 @@ grantTest(
       await expect(register([callback], name)).rejects.toThrow(RangeError)
     for (const urls of [[], Array(6).fill(callback)])
       await expect(register(urls)).rejects.toThrow(RangeError)
-    await sql`INSERT INTO auth."oauthClient" (id,"clientId",name,"redirectUris","createdAt") SELECT 'app'||n,'app'||n,'Test','[]'::jsonb,now() FROM generate_series(1,49) n`
+    await sql`INSERT INTO public."oauthClient" (id,"clientId",name,"redirectUris","createdAt") SELECT 'app'||n,'app'||n,'Test','[]'::jsonb,now() FROM generate_series(1,49) n`
     await expect(register([callback])).rejects.toThrow(/Too many/)
     expect(createOAuthClient).not.toHaveBeenCalled()
     expect(await stored()).toEqual([])
@@ -341,7 +341,7 @@ grantTest(
       ['web', callback],
     ]) {
       createOAuthClient.mockImplementationOnce(async () => {
-        await sql`INSERT INTO auth."oauthClient" (id,"clientId",name,"redirectUris","createdAt") VALUES (${type},${type},'Reader',jsonb_build_array(${uri}::text),now())`
+        await sql`INSERT INTO public."oauthClient" (id,"clientId",name,"redirectUris","createdAt") VALUES (${type},${type},'Reader',jsonb_build_array(${uri}::text),now())`
         return { client_id: type }
       })
       const result = await remote.registerApplication(new Headers(), {

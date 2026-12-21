@@ -304,13 +304,13 @@ test('tag grants never imply resource reads, bulk access or content writes and r
     await editor('tags','POST',{ action:'delete',id:tag.id },403)
     await grant([...read,...allRead,'tags:assign'])
     await editor('tags','POST',{ ...assignment,documentIds:[doc.id,other.id] },403)
-    expect(await context.sql`SELECT * FROM aonida_content.tag_assignments`).toEqual([])
+    expect(await context.sql`SELECT * FROM public.aonida_tag_assignments`).toEqual([])
     expect((await editor('tags','POST',assignment)).changed).toBe(1)
     await grant([...read,...allRead])
     await editor('tags','POST',{ ...assignment,documentIds:[other.id] },403)
     await grant([])
     await editor('tags','POST',{ action:'assigned',model,documentIds:[doc.id] },403)
-    expect(await context.sql`SELECT action FROM aonida_content.operation_logs WHERE action LIKE 'tags.%' ORDER BY created_at`).toEqual([
+    expect(await context.sql`SELECT action FROM public.operation_logs WHERE action LIKE 'tags.%' ORDER BY created_at`).toEqual([
       { action:'tags.create' },{ action:'tags.assign' },
     ])
   })

@@ -72,9 +72,9 @@ async function collectionMatches(db: Executor, schema: PostgresSchema, input: Pu
   try {
     const rows = await db.execute(sql`
       SELECT ready, fingerprint, trigram_schema::text,
-        set_config('pg_trgm.word_similarity_threshold', '0.42', true), tbd_search."normalize"(${input.query}) AS query,
-        environment = tbd_search.environment() AS extensions_ready
-      FROM tbd_search.state WHERE source_schema = current_schema()
+        set_config('pg_trgm.word_similarity_threshold', '0.42', true), public.aonida_search_normalize(${input.query}) AS query,
+        environment = public.aonida_search_environment() AS extensions_ready
+      FROM public.aonida_search_state WHERE source_schema = current_schema()
     `) as readonly typeof state[]
     state = rows[0]
   } catch (error) {
@@ -96,42 +96,42 @@ async function collectionMatches(db: Executor, schema: PostgresSchema, input: Pu
 
   const locale = input.locale ?? ''
   const locales = admin?.allLocales ? admin.locales ?? [] : locale ? [locale] : []
-  const eligible = sql`FROM tbd_search.entries e
+  const eligible = sql`FROM public.aonida_search_entries e
     WHERE e.model = ${input.model} AND e.stage = ${input.stage}
       AND EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id COLLATE "default")
       AND e.weight > 0 AND e.field = ANY(ARRAY[${sql.join(fields.map(field => sql`${field}`), sql`, `)}]::text[])
       AND (e.locale = '' OR e.locale = ANY(ARRAY[${sql.join(locales.map(code => sql`${code}`), sql`, `)}]::text[]))
-      AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash trash WHERE trash.model = e.model AND trash.document_id = e.document_id)
+      AND NOT EXISTS (SELECT 1 FROM public.content_trash trash WHERE trash.model = e.model AND trash.document_id = e.document_id)
       AND EXISTS (
-        SELECT 1 FROM tbd_search.entries root
+        SELECT 1 FROM public.aonida_search_entries root
         WHERE (root.model, root.stage, root.document_id, root.locale, root.field) =
           (e.model, e.stage, e.document_id, '', '')
           AND (NOT root.localized OR ${!!admin?.allLocales} OR EXISTS (
-            SELECT 1 FROM tbd_search.entries translation
+            SELECT 1 FROM public.aonida_search_entries translation
             WHERE (translation.model, translation.stage, translation.document_id, translation.locale, translation.field) =
               (e.model, e.stage, e.document_id, ${locale}, '')
           ))
       )
       AND (e.kind <> 'media' OR EXISTS (
-        SELECT 1 FROM tbd_search.entries asset
+        SELECT 1 FROM public.aonida_search_entries asset
         WHERE (asset.model, asset.stage, asset.document_id, asset.locale, asset.field) =
           (e.model, e.stage, e.document_id, '', '@asset')
       ))`
   const branches: SQL[] = []
   if ((!admin || admin.matchIdentity) && isDocumentId(input.query)) {
     branches.push(sql`SELECT e.document_id, 1::integer AS tier, 1::real AS relevance
-      FROM tbd_search.entries e WHERE e.model = ${input.model} AND e.stage = ${input.stage}
+      FROM public.aonida_search_entries e WHERE e.model = ${input.model} AND e.stage = ${input.stage}
         AND e.field = '' AND e.document_id = ${input.query}
         AND EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id COLLATE "default")
-        AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash trash
+        AND NOT EXISTS (SELECT 1 FROM public.content_trash trash
           WHERE trash.model = e.model AND trash.document_id = e.document_id)
         AND (NOT e.localized OR ${!!admin?.allLocales} OR EXISTS (
-          SELECT 1 FROM tbd_search.entries translation
+          SELECT 1 FROM public.aonida_search_entries translation
           WHERE (translation.model, translation.stage, translation.document_id, translation.locale, translation.field) =
             (e.model, e.stage, e.document_id, ${locale}, '')
         ))
         AND (e.kind <> 'media' OR EXISTS (
-          SELECT 1 FROM tbd_search.entries asset
+          SELECT 1 FROM public.aonida_search_entries asset
           WHERE (asset.model, asset.stage, asset.document_id, asset.locale, asset.field) =
             (e.model, e.stage, e.document_id, '', '@asset')
         ))`)
@@ -156,9 +156,9 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
         await db.execute(sql`SET LOCAL plan_cache_mode = force_custom_plan`)
         await db.execute(sql`SET LOCAL pg_trgm.word_similarity_threshold = '0.42'`)
         const [state] = await db.execute(sql`
-          SELECT ready, fingerprint, trigram_schema::text, tbd_search."normalize"(${input.query}) AS query,
-            environment = tbd_search.environment() AS extensions_ready
-          FROM tbd_search.state WHERE source_schema = current_schema()
+          SELECT ready, fingerprint, trigram_schema::text, public.aonida_search_normalize(${input.query}) AS query,
+            environment = public.aonida_search_environment() AS extensions_ready
+          FROM public.aonida_search_state WHERE source_schema = current_schema()
         `) as readonly { ready: boolean; fingerprint: string; trigram_schema: string; query: string; extensions_ready: boolean }[]
         if (!state || state.fingerprint !== fingerprint || !state.extensions_ready) throw unavailable()
         if (!state.ready) throw new OperationError('SEARCH_INDEX_INCOMPLETE', 'Finish the search backfill before using content search.')
@@ -168,23 +168,23 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
         const technicalId = input.exactId
         if ([...normalized].length > 256) throw new OperationError('QUERY_VALIDATION_ERROR', 'The normalized search term is too long.')
         if (!hasText && !technicalId) return { results: [], pagination: pageMetadata(input.window.plan, 0, { total: 0, prev: false, next: false }) }
-        const eligible = sql`FROM tbd_search.entries e JOIN grants g USING (model)
+        const eligible = sql`FROM public.aonida_search_entries e JOIN grants g USING (model)
           WHERE e.stage = ${input.stage}
             AND (g.ids = '"all"'::jsonb OR g.ids ? e.document_id)
             AND (e.locale = '' OR g.locales ? e.locale)
-            AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash trash WHERE trash.model = e.model AND trash.document_id = e.document_id)
+            AND NOT EXISTS (SELECT 1 FROM public.content_trash trash WHERE trash.model = e.model AND trash.document_id = e.document_id)
             AND EXISTS (
-              SELECT 1 FROM tbd_search.entries root WHERE (root.model, root.stage, root.document_id, root.locale, root.field) =
+              SELECT 1 FROM public.aonida_search_entries root WHERE (root.model, root.stage, root.document_id, root.locale, root.field) =
                 (e.model, e.stage, e.document_id, '', '')
               AND (NOT root.localized OR e.locale <> '' OR (${input.allLocales} AND e.stage = 'draft') OR EXISTS (
                 SELECT 1 FROM jsonb_array_elements_text(g.locales) AS requested(locale)
-                JOIN tbd_search.entries translation ON
+                JOIN public.aonida_search_entries translation ON
                   (translation.model, translation.stage, translation.document_id, translation.locale, translation.field) =
                   (e.model, e.stage, e.document_id, requested.locale, '')
               ))
             )
             AND (e.kind <> 'media' OR EXISTS (
-              SELECT 1 FROM tbd_search.entries asset WHERE (asset.model, asset.stage, asset.document_id, asset.locale, asset.field) =
+              SELECT 1 FROM public.aonida_search_entries asset WHERE (asset.model, asset.stage, asset.document_id, asset.locale, asset.field) =
                 (e.model, e.stage, e.document_id, '', '@asset')
             ))`
         const fields = sql`${eligible} AND e.weight > 0 AND g.fields ? e.field`
@@ -209,16 +209,16 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
               CASE WHEN g.fields ? ${searchFilename} THEN filename.label END AS filename
             FROM matches m
             JOIN grants g USING (model)
-            JOIN tbd_search.entries root ON (root.model, root.stage, root.document_id, root.locale, root.field) =
+            JOIN public.aonida_search_entries root ON (root.model, root.stage, root.document_id, root.locale, root.field) =
               (m.model, m.stage, m.document_id, '', '')
             LEFT JOIN LATERAL (
               SELECT l.locale, l.label FROM jsonb_array_elements_text(g.locales) WITH ORDINALITY AS preferred(code, position)
-              JOIN tbd_search.entries l ON (l.model, l.stage, l.document_id, l.locale, l.field) =
+              JOIN public.aonida_search_entries l ON (l.model, l.stage, l.document_id, l.locale, l.field) =
                 (m.model, m.stage, m.document_id, preferred.code, '')
               WHERE root.localized AND (m.locale = '' OR m.locale = l.locale)
               ORDER BY preferred.position LIMIT 1
             ) selected ON true
-            LEFT JOIN tbd_search.entries filename ON m.kind = 'media' AND
+            LEFT JOIN public.aonida_search_entries filename ON m.kind = 'media' AND
               (filename.model, filename.stage, filename.document_id, filename.locale, filename.field) =
                 (m.model, m.stage, m.document_id, '', ${searchFilename})
           ), best AS (
@@ -275,7 +275,7 @@ function textMatches(raw: string, columns: SQL, fields: SQL, locales: readonly s
       ]
       for (const { tier, query } of queries) branches.push(sql`SELECT ${columns}, ${sql.raw(String(tier))} AS tier,
         ts_rank_cd(e.tokens, ${query}, 33) AS relevance
-        ${fields} AND tbd_search.language(e.locale) = ${config} AND e.tokens IS NOT NULL AND e.tokens @@ ${query}`)
+        ${fields} AND public.aonida_search_language(e.locale) = ${config} AND e.tokens IS NOT NULL AND e.tokens @@ ${query}`)
     }
     if (!quoted) branches.push(sql`SELECT ${columns}, 6 AS tier, (e.weight / 4.0)::real AS relevance
       ${text} AND e.normalized IS NOT NULL AND e.normalized LIKE ${'%' + escaped + '%'} ESCAPE '!'`)

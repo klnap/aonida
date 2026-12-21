@@ -267,7 +267,7 @@ export function createAuthentication(options: AuthenticationOptions, application
   }
   const remote = options.remote ? validateRemote(options.remote, base, options.production) : undefined
   const oauth = remote ? developmentOAuth() : undefined
-  const connection = { connectionString: options.databaseUrl, connectionTimeoutMillis: 10_000, options: '-c search_path=auth' }
+  const connection = { connectionString: options.databaseUrl, connectionTimeoutMillis: 10_000, options: '-c search_path=public,pg_temp' }
   const owned = applicationPool && !remote ? undefined : new Pool({ ...connection, max: 3 })
   const pool = owned ?? applicationPool!
   // Consent decisions must leave the provider's own database connections available.
@@ -350,8 +350,8 @@ export function createAuthentication(options: AuthenticationOptions, application
   async function insertAccount(client: Pool | PoolClient, name: string, email: string, hash: string) {
     const id = randomBytes(24).toString('base64url')
     await client.query(`WITH principal AS (
-      INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, $2, $3, false) RETURNING id
-    ) INSERT INTO auth.account (id, "userId", "accountId", "providerId", password, "updatedAt")
+      INSERT INTO public."user" (id, name, email, "emailVerified") VALUES ($1, $2, $3, false) RETURNING id
+    ) INSERT INTO public.account (id, "userId", "accountId", "providerId", password, "updatedAt")
       SELECT $4, id, id, 'credential', $5, clock_timestamp() FROM principal`,
     [id, name, email, randomBytes(24).toString('base64url'), hash])
     return id
@@ -439,7 +439,7 @@ export function createAuthentication(options: AuthenticationOptions, application
       // A credential is only as durable as the administrator who issued it: an issuer whose grant was removed (or who no
       // longer exists) takes the credential with them. No independent unmanaged service identities exist in this product.
       const issuer = result.key.referenceId
-      if (!issuer || !(await pool.query(`SELECT 1 FROM auth.cms_administrators a JOIN auth.cms_users u ON u.user_id = a.user_id
+      if (!issuer || !(await pool.query(`SELECT 1 FROM public.cms_administrators a JOIN public.cms_users u ON u.user_id = a.user_id
         WHERE a.user_id = $1 AND u.status = 'active'`, [issuer])).rowCount) return { status: 'forbidden' }
       const metadata = typeof result.key.metadata === 'string' ? safeJson(result.key.metadata) : result.key.metadata
       const scope = (metadata && typeof metadata === 'object' ? metadata : {}) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown }
@@ -504,13 +504,13 @@ export function createAuthentication(options: AuthenticationOptions, application
         throw new ProvisioningError('INVALID', `Use valid names and a password of ${minPasswordLength} to 128 characters.`)
       }
       if (await blockedPassword(input.password)) throw new ProvisioningError('INVALID', chooseAnother)
-      const existing = await pool.query('SELECT id FROM auth."user" WHERE lower(email) = $1 LIMIT 1', [email])
+      const existing = await pool.query('SELECT id FROM public."user" WHERE lower(email) = $1 LIMIT 1', [email])
       if (existing.rows[0]?.id) return String(existing.rows[0].id)
       try {
         return await insertAccount(pool, `${firstName} ${lastName}`, email, await passwordCodec.hash(input.password))
       } catch {
         // A concurrent valid invitation acceptance may have created the same identity.
-        const raced = await pool.query('SELECT id FROM auth."user" WHERE lower(email) = $1 LIMIT 1', [email])
+        const raced = await pool.query('SELECT id FROM public."user" WHERE lower(email) = $1 LIMIT 1', [email])
         if (raced.rows[0]?.id) return String(raced.rows[0].id)
         options.logger({ level: 'error', component: 'authentication', event: 'invitation.account.failed', code: 'INVITATION_ACCOUNT_FAILED' })
         throw new ProvisioningError('UNAVAILABLE', 'The invited account could not be established. Retry the invitation link.')
@@ -525,14 +525,14 @@ export function createAuthentication(options: AuthenticationOptions, application
     },
     /** A single statement retires all sessions visible at deletion, including expired rows. */
     async revokeUserSessions(userId: string): Promise<void> {
-      await pool.query('DELETE FROM auth.session WHERE "userId" = $1', [userId])
+      await pool.query('DELETE FROM public.session WHERE "userId" = $1', [userId])
       record('sessions.revoked')
     },
     /** Never fetch bearer material for administrative session inventory. */
     async listUserSessions(userId: string): Promise<readonly { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }[]> {
       const { rows } = await pool.query<{
         id: string; createdAt: Date; expiresAt: Date; ipAddress: string | null; userAgent: string | null
-      }>(`SELECT id, "createdAt", "expiresAt", "ipAddress", "userAgent" FROM auth.session
+      }>(`SELECT id, "createdAt", "expiresAt", "ipAddress", "userAgent" FROM public.session
         WHERE "userId" = $1 AND "expiresAt" > clock_timestamp() AND "updatedAt" BETWEEN "createdAt" AND clock_timestamp()
           AND "updatedAt" + interval '1 hour' > clock_timestamp()
           AND "createdAt" + $2 * interval '1 second' > clock_timestamp()
@@ -541,7 +541,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     },
     /** Check ownership and consume the same row atomically. */
     async revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
-      const result = await pool.query('DELETE FROM auth.session WHERE "userId" = $1 AND id = $2', [userId, sessionId])
+      const result = await pool.query('DELETE FROM public.session WHERE "userId" = $1 AND id = $2', [userId, sessionId])
       if (result.rowCount === 1) record('session.revoked')
       return result.rowCount === 1
     },
@@ -575,13 +575,13 @@ export function createAuthentication(options: AuthenticationOptions, application
         const sessionId = actorSessions.get(trusted)
         if (!sessionId) return undefined
         const userId = trusted.id.replace(/^user:/, '')
-        const current = await pool.query(`SELECT 1 FROM auth."session" s
-          JOIN auth.cms_users u ON u.user_id = s."userId" AND u.status = 'active'
+        const current = await pool.query(`SELECT 1 FROM public."session" s
+          JOIN public.cms_users u ON u.user_id = s."userId" AND u.status = 'active'
           WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > clock_timestamp()
             AND s."updatedAt" BETWEEN s."createdAt" AND clock_timestamp()
             AND s."updatedAt" + interval '1 hour' > clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()
-            AND (($4::boolean AND EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id))
-              OR (NOT $4::boolean AND NOT EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id)))`, [sessionId, userId, lifetime, trusted.superAdmin])
+            AND (($4::boolean AND EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.user_id))
+              OR (NOT $4::boolean AND NOT EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.user_id)))`, [sessionId, userId, lifetime, trusted.superAdmin])
         if (!current.rowCount) return undefined
         if (!options.resolveUserAccess) return trusted.superAdmin ? trusted : undefined
         const access = await options.resolveUserAccess(userId)
@@ -593,8 +593,8 @@ export function createAuthentication(options: AuthenticationOptions, application
       if (trusted.type === 'machine') {
         const keyId = trusted.id.replace(/^key:/, '')
         const { rows } = await pool.query(`SELECT k."referenceId", k.name, k.permissions, k.metadata
-          FROM auth.apikey k JOIN auth.cms_administrators a ON a.user_id = k."referenceId"
-          JOIN auth.cms_users u ON u.user_id = a.user_id AND u.status = 'active'
+          FROM public.apikey k JOIN public.cms_administrators a ON a.user_id = k."referenceId"
+          JOIN public.cms_users u ON u.user_id = a.user_id AND u.status = 'active'
           WHERE k.id = $1 AND k.enabled = true AND (k."expiresAt" IS NULL OR k."expiresAt" > now())`, [keyId])
         const row = rows[0]
         if (!row?.referenceId) return undefined
@@ -614,8 +614,8 @@ export function createAuthentication(options: AuthenticationOptions, application
         FROM mcp_grant g
         JOIN "oauthClient" oc ON oc."clientId" = g."clientId" AND oc.disabled IS NOT TRUE
         JOIN "oauthConsent" c ON c."userId" = g."userId" AND c."clientId" = g."clientId"
-        JOIN auth.cms_users u ON u.user_id = g."userId" AND u.status = 'active'
-        LEFT JOIN auth.cms_administrators a ON a.user_id = g."userId"
+        JOIN public.cms_users u ON u.user_id = g."userId" AND u.status = 'active'
+        LEFT JOIN public.cms_administrators a ON a.user_id = g."userId"
         WHERE g."userId" = $1 AND g."clientId" = $2 LIMIT 1`, [userId, trusted.clientId])
       const row = rows[0]
       if (!row || row.administrator !== true) return undefined
@@ -676,17 +676,17 @@ export function createAuthentication(options: AuthenticationOptions, application
       try {
         // A single snapshot verifies SELECT access to every required table, even when empty.
         const result = await pool.query(`SELECT
-          EXISTS (SELECT 1 FROM auth."user"), EXISTS (SELECT 1 FROM auth."session"),
-          EXISTS (SELECT 1 FROM auth."account"), EXISTS (SELECT 1 FROM auth."verification"),
-          EXISTS (SELECT 1 FROM auth.rate_limit),
+          EXISTS (SELECT 1 FROM public."user"), EXISTS (SELECT 1 FROM public."session"),
+          EXISTS (SELECT 1 FROM public."account"), EXISTS (SELECT 1 FROM public."verification"),
+          EXISTS (SELECT 1 FROM public.rate_limit),
           ${remote ? `EXISTS (SELECT 1 FROM "oauthClient"), EXISTS (SELECT 1 FROM "oauthConsent"),
             EXISTS (SELECT 1 FROM mcp_grant), EXISTS (SELECT 1 FROM jwks),` : ''}
-          EXISTS (SELECT 1 FROM auth.cms_administrators) AS provisioned`)
+          EXISTS (SELECT 1 FROM public.cms_administrators) AS provisioned`)
         return { schema: 'available', superAdmin: result.rows[0].provisioned ? 'provisioned' : 'unprovisioned' }
       } catch (error) { return { schema: isMissingRelation(error) || (error as { code?: string })?.code === '42703' ? 'incompatible' : 'unavailable', superAdmin: 'unknown' } }
     },
     async hasSuperAdmin(): Promise<boolean> {
-      try { return Boolean((await pool.query('SELECT 1 FROM auth.cms_administrators LIMIT 1')).rowCount) }
+      try { return Boolean((await pool.query('SELECT 1 FROM public.cms_administrators LIMIT 1')).rowCount) }
       catch (error) { throw new ProvisioningError('UNAVAILABLE', isMissingRelation(error) ? 'The authentication schema is not migrated. Apply the migrations first.' : 'Authentication storage is unavailable.') }
     },
     /**
@@ -711,7 +711,7 @@ export function createAuthentication(options: AuthenticationOptions, application
           if (Date.now() >= deadline) throw new ProvisioningError('BUSY', 'Another provisioning attempt is in progress. Try again shortly.')
           await new Promise(resolve => setTimeout(resolve, 250))
         }
-        if ((await client.query('SELECT 1 FROM auth.cms_administrators LIMIT 1')).rowCount) throw new ProvisioningError('ALREADY_PROVISIONED', 'A Super Admin already exists. The setup credential no longer provisions accounts.')
+        if ((await client.query('SELECT 1 FROM public.cms_administrators LIMIT 1')).rowCount) throw new ProvisioningError('ALREADY_PROVISIONED', 'A Super Admin already exists. The setup credential no longer provisions accounts.')
         try { await beforeAccount?.() }
         catch (error) {
           if (error instanceof ProvisioningError) throw error
@@ -722,8 +722,8 @@ export function createAuthentication(options: AuthenticationOptions, application
         await client.query('BEGIN')
         try {
           const userId = await insertAccount(client, name, email, hash)
-          await client.query('INSERT INTO auth.cms_administrators (user_id, origin) VALUES ($1, $2)', [userId, 'first-administrator'])
-          await client.query(`INSERT INTO auth.cms_users (user_id, first_name, last_name)
+          await client.query('INSERT INTO public.cms_administrators (user_id, origin) VALUES ($1, $2)', [userId, 'first-administrator'])
+          await client.query(`INSERT INTO public.cms_users (user_id, first_name, last_name)
             VALUES ($1, $2, '') ON CONFLICT (user_id) DO NOTHING`, [userId, name.trim().slice(0, 120)])
           await client.query('COMMIT')
         } catch (error) {
@@ -756,7 +756,7 @@ export function createAuthentication(options: AuthenticationOptions, application
       if (kind === 'secret' && input.contentGrants !== undefined) throw new RangeError('Content API field grants belong to Publishable Keys.')
       if (kind === 'publishable' && input.fieldGrants !== undefined) throw new RangeError('Secret field grants belong to Secret Keys.')
       if (kind === 'secret' && input.fieldGrants === undefined) throw new RangeError('Secret Keys require an explicit field permission matrix.')
-      const existing = await pool.query('SELECT count(*)::int AS count FROM auth.apikey WHERE enabled = true AND ("expiresAt" IS NULL OR "expiresAt" > now())')
+      const existing = await pool.query('SELECT count(*)::int AS count FROM public.apikey WHERE enabled = true AND ("expiresAt" IS NULL OR "expiresAt" > now())')
       if (Number(existing.rows[0]?.count) >= 200) throw new RangeError('Too many active credentials. Revoke unused keys first.')
       const grants: Record<string, string[]> = {}
       for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
@@ -770,7 +770,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     async listCredentials(): Promise<readonly ManagementCredential[]> {
       const { rows } = await pool.query(`SELECT k.id, k.name, k.start, k.enabled, k."expiresAt", k."createdAt", k."lastRequest", k.permissions, k.metadata,
         u.id AS "issuerId", u.name AS "issuerName", u.email AS "issuerEmail"
-        FROM auth.apikey k LEFT JOIN auth."user" u ON u.id = k."referenceId" ORDER BY k."createdAt" DESC LIMIT 200`)
+        FROM public.apikey k LEFT JOIN public."user" u ON u.id = k."referenceId" ORDER BY k."createdAt" DESC LIMIT 200`)
       const now = Date.now()
       return rows.map((row): ManagementCredential => {
         const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
@@ -789,7 +789,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     /** Disables a credential. Verification fails from the next request; work already authorized is not cancelled. */
     async revokeCredential(id: string): Promise<boolean | 'busy'> {
       return withCredentialMutationLock(id, async client => {
-        const result = await client.query('UPDATE auth.apikey SET enabled = false, "updatedAt" = clock_timestamp() WHERE id = $1 AND enabled', [id])
+        const result = await client.query('UPDATE public.apikey SET enabled = false, "updatedAt" = clock_timestamp() WHERE id = $1 AND enabled', [id])
         if (result.rowCount !== 1) return false
         options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
         return true
@@ -797,7 +797,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     },
     async updateCredential(id: string, input: Omit<CredentialInput, 'kind'>): Promise<boolean | 'busy'> {
       return withCredentialMutationLock(id, async client => {
-        const { rows } = await client.query('SELECT "referenceId", metadata, enabled, "expiresAt" FROM auth.apikey WHERE id = $1', [id])
+        const { rows } = await client.query('SELECT "referenceId", metadata, enabled, "expiresAt" FROM public.apikey WHERE id = $1', [id])
         const row = rows[0]
         const owner = row?.referenceId as string | undefined
         if (!owner) return false
@@ -817,7 +817,7 @@ export function createAuthentication(options: AuthenticationOptions, application
         if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
         const grants: Record<string, string[]> = {}
         for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
-        const updated = await client.query(`UPDATE auth.apikey SET name = $2, permissions = $3, metadata = $4,
+        const updated = await client.query(`UPDATE public.apikey SET name = $2, permissions = $3, metadata = $4,
           "expiresAt" = clock_timestamp() + $5 * interval '24 hours', "updatedAt" = clock_timestamp()
           WHERE id = $1 AND enabled AND ("expiresAt" IS NULL OR "expiresAt" > clock_timestamp())`,
         [id, name, JSON.stringify(grants), JSON.stringify({ ...metadata, kind, models: input.models, locales: input.locales,
@@ -827,7 +827,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     },
     async rotateCredential(id: string): Promise<{ readonly id: string; readonly secret: string } | undefined | 'busy'> {
       return withCredentialMutationLock(id, async client => {
-        const { rows } = await client.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM auth.apikey WHERE id = $1 AND enabled = true', [id])
+        const { rows } = await client.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM public.apikey WHERE id = $1 AND enabled = true', [id])
         const row = rows[0]
         if (!row?.referenceId) return undefined
         const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
@@ -838,10 +838,10 @@ export function createAuthentication(options: AuthenticationOptions, application
           permissions: {}, metadata: {}, userId: String(row.referenceId) }, client)
         // Keep the exact expiry and grants, including restrictions unknown to this runtime.
         const updated = await client.query(`WITH retired AS (
-          UPDATE auth.apikey SET enabled = false, "updatedAt" = clock_timestamp()
+          UPDATE public.apikey SET enabled = false, "updatedAt" = clock_timestamp()
           WHERE id = $1 AND enabled AND ("expiresAt" IS NULL OR "expiresAt" > clock_timestamp())
           RETURNING "expiresAt", permissions, metadata, "rateLimitMax", "rateLimitTimeWindow"
-        ) UPDATE auth.apikey k SET "expiresAt" = r."expiresAt", permissions = r.permissions, metadata = r.metadata,
+        ) UPDATE public.apikey k SET "expiresAt" = r."expiresAt", permissions = r.permissions, metadata = r.metadata,
           "rateLimitMax" = r."rateLimitMax", "rateLimitTimeWindow" = r."rateLimitTimeWindow"
           FROM retired r WHERE k.id = $2`, [id, replacement.id])
         if (updated.rowCount !== 1) throw new Error('The previous key could not be revoked.')
@@ -855,7 +855,7 @@ export function createAuthentication(options: AuthenticationOptions, application
       if (password.length < minPasswordLength || password.length > 128) throw new Error(`Use a password of ${minPasswordLength} to 128 characters.`)
       if (await blockedPassword(password)) throw new ProvisioningError('INVALID', chooseAnother)
       const account = await pool.query<{ id: string; email: string }>(
-        'SELECT id, email FROM auth."user" WHERE email = $1', [email.trim().toLowerCase()])
+        'SELECT id, email FROM public."user" WHERE email = $1', [email.trim().toLowerCase()])
       const found = account.rows[0]
       if (!found) throw new Error('No such user.')
       const userId = found.id
@@ -870,17 +870,17 @@ export function createAuthentication(options: AuthenticationOptions, application
       const client = await pool.connect()
       try {
         await client.query('BEGIN')
-        const locked = await client.query('SELECT id FROM auth."user" WHERE id = $1 AND email = $2 FOR UPDATE', [userId, found.email])
+        const locked = await client.query('SELECT id FROM public."user" WHERE id = $1 AND email = $2 FOR UPDATE', [userId, found.email])
         if (locked.rowCount !== 1) throw new Error('Recovery account changed.')
-        const updated = await client.query(`UPDATE auth.account SET password = $2, "updatedAt" = clock_timestamp()
+        const updated = await client.query(`UPDATE public.account SET password = $2, "updatedAt" = clock_timestamp()
           WHERE "userId" = $1 AND "providerId" = 'credential'`, [userId, hash])
         if (updated.rowCount === 0) {
-          await client.query(`INSERT INTO auth.account (id, "userId", "accountId", "providerId", password, "updatedAt")
+          await client.query(`INSERT INTO public.account (id, "userId", "accountId", "providerId", password, "updatedAt")
             VALUES ($1, $2, $2, 'credential', $3, clock_timestamp())`, [randomBytes(24).toString('hex'), userId, hash])
         } else if (updated.rowCount !== 1) throw new Error('Ambiguous recovery account.')
-        await client.query(`DELETE FROM auth.verification WHERE (identifier LIKE 'reset-password:%' AND value = $1)
+        await client.query(`DELETE FROM public.verification WHERE (identifier LIKE 'reset-password:%' AND value = $1)
           OR identifier IN ($2, $3, 'recovery:' || $1, 'mailbox:' || $1)`, [userId, `sign-in-otp-${found.email}`, `email-verification-otp-${found.email}`])
-        await client.query('DELETE FROM auth.session WHERE "userId" = $1', [userId])
+        await client.query('DELETE FROM public.session WHERE "userId" = $1', [userId])
         await client.query('COMMIT')
       } catch {
         await client.query('ROLLBACK')
@@ -939,7 +939,7 @@ function validateRemote(remote: RemoteMcpOptions, base: URL, production: boolean
  */
 type OAuth = ReturnType<typeof developmentOAuth>
 function remotePlugins({ jwt, mcp }: OAuth, remote: ValidatedRemote, dashboardPath: string, pool: Pool): never[] {
-  const administrator = async (userId: string | undefined) => userId !== undefined && Boolean((await pool.query(`SELECT 1 FROM auth.cms_administrators a JOIN auth.cms_users u ON u.user_id = a.user_id
+  const administrator = async (userId: string | undefined) => userId !== undefined && Boolean((await pool.query(`SELECT 1 FROM public.cms_administrators a JOIN public.cms_users u ON u.user_id = a.user_id
     WHERE a.user_id = $1 AND u.status = 'active'`, [userId])).rowCount)
   return [
     jwt({ disableSettingJwtHeader: true }),
@@ -994,8 +994,8 @@ function createRemote(context: { oauth: OAuth; providerHeaders(input: Headers): 
         FROM mcp_grant g
         JOIN "oauthClient" oc ON oc."clientId" = g."clientId" AND oc.disabled IS NOT TRUE
         JOIN "oauthConsent" c ON c."userId" = g."userId" AND c."clientId" = g."clientId"
-        JOIN auth.cms_users u ON u.user_id = g."userId" AND u.status = 'active'
-        LEFT JOIN auth.cms_administrators a ON a.user_id = g."userId"
+        JOIN public.cms_users u ON u.user_id = g."userId" AND u.status = 'active'
+        LEFT JOIN public.cms_administrators a ON a.user_id = g."userId"
         WHERE g."userId" = $1 AND g."clientId" = $2 LIMIT 1`, [userId, clientId])
       const row = rows[0]
       if (!row) return { status: 'revoked' }
@@ -1050,7 +1050,7 @@ function createRemote(context: { oauth: OAuth; providerHeaders(input: Headers): 
       g."userId", g.permissions, g.models, g.locales, g."offlineAccess", g."createdAt" AS "grantedAt", u.name AS "userName", u.email AS "userEmail"
     FROM "oauthClient" oc
     LEFT JOIN mcp_grant g ON g."clientId" = oc."clientId" AND EXISTS (SELECT 1 FROM "oauthConsent" c WHERE c."userId" = g."userId" AND c."clientId" = g."clientId")
-    LEFT JOIN auth."user" u ON u.id = g."userId"`
+    LEFT JOIN public."user" u ON u.id = g."userId"`
 
   return {
     resource: remote.resource,

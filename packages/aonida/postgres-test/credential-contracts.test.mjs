@@ -32,7 +32,7 @@ function check(name, work) {
       scenario(async ({ dashboard, sql, request }) => {
         const client = await dashboard()
         const state = () =>
-          sql`SELECT id,enabled,name,permissions,metadata,"expiresAt" FROM auth.apikey ORDER BY id`
+          sql`SELECT id,enabled,name,permissions,metadata,"expiresAt" FROM public.apikey ORDER BY id`
         await work({ client, state, request })
       }),
     60000,

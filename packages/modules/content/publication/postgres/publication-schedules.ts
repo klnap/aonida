@@ -11,7 +11,7 @@ export function postgresPublicationSchedules(execute: Execute,
 ): PublicationScheduleDatabaseOperations {
   return {
     async create(input) {
-      const rows = await execute(sql`INSERT INTO aonida_publication.cms_publication_schedule
+      const rows = await execute(sql`INSERT INTO public.cms_publication_schedule
         (id, model, document_id, locales, action, starts_at, ends_at, time_zone, expected_version, include_shared, content_hash, published_hash,
           impact_tokens, status, created_by, start_execution_id, end_execution_id, last_execution_id, last_phase, result, generation)
         VALUES (${input.id}::uuid, ${input.model}, ${input.documentId}, ${JSON.stringify(input.locales)}::jsonb, ${input.action},
@@ -22,11 +22,11 @@ export function postgresPublicationSchedules(execute: Execute,
       return map(rows[0]!)
     },
     async get(id) {
-      const rows = await execute(sql`SELECT * FROM aonida_publication.cms_publication_schedule WHERE id = ${id}::uuid`)
+      const rows = await execute(sql`SELECT * FROM public.cms_publication_schedule WHERE id = ${id}::uuid`)
       return rows[0] ? map(rows[0]) : null
     },
     async list({ window, status, model, documentId, locale, createdBy }) {
-      const from = sql`FROM aonida_publication.cms_publication_schedule
+      const from = sql`FROM public.cms_publication_schedule
         WHERE (${status ?? null}::text IS NULL OR status = ${status ?? null})
           AND (${model ?? null}::text IS NULL OR model = ${model ?? null})
           AND (${documentId ?? null}::text IS NULL OR document_id = ${documentId ?? null})
@@ -42,7 +42,7 @@ export function postgresPublicationSchedules(execute: Execute,
     },
     async listRange({ from, to, limit }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('Publication calendar range limit must be between 1 and 1000.')
-      const rows = await execute(sql`SELECT * FROM aonida_publication.cms_publication_schedule
+      const rows = await execute(sql`SELECT * FROM public.cms_publication_schedule
         WHERE (starts_at >= ${from}::timestamptz AND starts_at < ${to}::timestamptz)
           OR (ends_at >= ${from}::timestamptz AND ends_at < ${to}::timestamptz)
         ORDER BY CASE WHEN starts_at >= ${from}::timestamptz AND starts_at < ${to}::timestamptz THEN starts_at ELSE ends_at END, id LIMIT ${limit}`)
@@ -50,11 +50,11 @@ export function postgresPublicationSchedules(execute: Execute,
     },
     async claim({ id, phase, executionId, now }) {
       if (phase === 'publish') {
-        await execute(sql`UPDATE aonida_publication.cms_publication_schedule SET status = 'expired', failure_code = 'WINDOW_ELAPSED',
+        await execute(sql`UPDATE public.cms_publication_schedule SET status = 'expired', failure_code = 'WINDOW_ELAPSED',
           failure_message = 'The complete publication window elapsed before the publication worker ran.', version = version + 1, updated_at = clock_timestamp()
           WHERE id = ${id}::uuid AND status = 'scheduled' AND ends_at IS NOT NULL AND ends_at <= ${now}::timestamptz`)
       }
-      const rows = await execute(sql`UPDATE aonida_publication.cms_publication_schedule SET
+      const rows = await execute(sql`UPDATE public.cms_publication_schedule SET
         status = CASE WHEN ${phase} = 'publish' THEN 'publishing' ELSE 'unpublishing' END,
         last_execution_id = ${executionId}::uuid, last_phase = ${phase}, version = version + 1, updated_at = clock_timestamp()
         WHERE id = ${id}::uuid
@@ -66,7 +66,7 @@ export function postgresPublicationSchedules(execute: Execute,
       return rows[0] ? map(rows[0]) : null
     },
     async update(input) {
-      const rows = await execute(sql`UPDATE aonida_publication.cms_publication_schedule SET status = ${input.status},
+      const rows = await execute(sql`UPDATE public.cms_publication_schedule SET status = ${input.status},
         starts_at = COALESCE(${input.startsAt ?? null}::timestamptz, starts_at),
         ends_at = CASE WHEN ${input.endsAt === undefined} THEN ends_at ELSE ${input.endsAt ?? null}::timestamptz END,
         start_execution_id = CASE WHEN ${input.startExecutionId === undefined} THEN start_execution_id ELSE ${input.startExecutionId ?? null}::uuid END,
@@ -82,21 +82,21 @@ export function postgresPublicationSchedules(execute: Execute,
       return rows[0] ? map(rows[0]) : null
     },
     async cancel({ id, expectedVersion }) {
-      const rows = await execute(sql`UPDATE aonida_publication.cms_publication_schedule SET status = 'cancelled', version = version + 1,
+      const rows = await execute(sql`UPDATE public.cms_publication_schedule SET status = 'cancelled', version = version + 1,
         updated_at = clock_timestamp() WHERE id = ${id}::uuid AND version = ${expectedVersion} AND status = 'scheduled' RETURNING *`)
       return rows[0] ? map(rows[0]) : null
     },
     async beginModify({ id, expectedVersion }) {
-      const rows = await execute(sql`UPDATE aonida_publication.cms_publication_schedule SET status = 'modifying', version = version + 1,
+      const rows = await execute(sql`UPDATE public.cms_publication_schedule SET status = 'modifying', version = version + 1,
         updated_at = clock_timestamp() WHERE id = ${id}::uuid AND version = ${expectedVersion} AND status IN ('scheduled','active') RETURNING *`)
       return rows[0] ? map(rows[0]) : null
     },
     async prune({ before, limit }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new RangeError('Publication schedule retention batches must be between 1 and 500.')
       const rows = await execute(sql`WITH old AS (
-        SELECT id FROM aonida_publication.cms_publication_schedule WHERE status IN ('completed','failed','conflict','expired','cancelled') AND updated_at < ${before}::timestamptz
+        SELECT id FROM public.cms_publication_schedule WHERE status IN ('completed','failed','conflict','expired','cancelled') AND updated_at < ${before}::timestamptz
         ORDER BY updated_at, id LIMIT ${limit}
-      ) DELETE FROM aonida_publication.cms_publication_schedule s USING old WHERE s.id = old.id RETURNING s.id`)
+      ) DELETE FROM public.cms_publication_schedule s USING old WHERE s.id = old.id RETURNING s.id`)
       return rows.length
     },
   }

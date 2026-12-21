@@ -26,8 +26,8 @@ test(
   () =>
     customScenario([briefs], async ({ services: { api }, sql, owner }) => {
       const former = 'former-editor'
-      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${former}, 'Former', 'former@example.test', false)`
-      await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name) VALUES (${former}, 'Former', 'Editor')`
+      await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${former}, 'Former', 'former@example.test', false)`
+      await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES (${former}, 'Former', 'Editor')`
       const draft = await api.create({
         model,
         data: {
@@ -39,7 +39,7 @@ test(
           sections: [{ type: 'review', editor: former }],
         },
       })
-      await sql`UPDATE auth.cms_users SET status='inactive' WHERE user_id=${former}`
+      await sql`UPDATE public.cms_users SET status='inactive' WHERE user_id=${former}`
       const key = { model, id: draft.id }
       const [first, other] = draft.tasks
       const saved = await api.update({
@@ -106,8 +106,8 @@ test(
   () =>
     customScenario([briefs], async ({ services: { api }, sql, owner }) => {
       const former = 'previous-reviewer'
-      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${former}, 'Former', 'former@example.test', false)`
-      await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name) VALUES (${former}, 'Former', 'Editor')`
+      await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${former}, 'Former', 'former@example.test', false)`
+      await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES (${former}, 'Former', 'Editor')`
       const draft = await api.create({
         model,
         data: { info: { lead: former }, tasks: [{ label: 'Original' }] },
@@ -119,7 +119,7 @@ test(
         expectedVersion: draft.version,
         data: { tasks: [{ label: 'Changed' }] },
       })
-      await sql`UPDATE auth.cms_users SET status='inactive' WHERE user_id=${former}`
+      await sql`UPDATE public.cms_users SET status='inactive' WHERE user_id=${former}`
       const restore = (expectedVersion) =>
         api.restoreRevision({ ...key, revisionId: original.id, expectedVersion })
       const retained = await restore(edited.version)
@@ -136,7 +136,7 @@ test(
         info: { lead: owner.id },
       })
       expect(await api.findRevisions(key)).toEqual(before)
-      await sql`UPDATE auth.cms_users SET status='active' WHERE user_id=${former}`
+      await sql`UPDATE public.cms_users SET status='active' WHERE user_id=${former}`
       expect(await restore(changed.version)).toMatchObject({ info: { lead: former } })
     }),
   30000,

@@ -68,7 +68,7 @@ test('upgrades the historical assets view in place and preserves media, grants a
         'Review changed or incomplete model-pair storage for assets',
       )
       await sql`INSERT INTO assets (id,name) VALUES ('cover','Cover')`
-      await sql`INSERT INTO aonida_media.media (model,id,storage,object_key,state,kind,created_at)
+      await sql`INSERT INTO public.media (model,id,storage,object_key,state,kind,created_at)
         VALUES ('assets','cover','original','cover.jpg','ready','image',now())`
       await sql`INSERT INTO assets (id,name,poster) VALUES ('movie','Clip','cover')`
       await sql`INSERT INTO downloads (id,name) VALUES ('download','File')`
@@ -76,8 +76,8 @@ test('upgrades the historical assets view in place and preserves media, grants a
       await sql`INSERT INTO example_records (id,name) VALUES ('example','Record')`
       await sql`GRANT SELECT (name) ON public.assets TO PUBLIC`
       await sql`CREATE VIEW public.poster_files AS SELECT a.id, a.name, a.poster, m.object_key, r.usage
-        FROM public.assets a JOIN aonida_media.media_reference r ON r.owner_id=a.id AND r.owner_model='assets'
-        JOIN aonida_media.media m ON m.model=r.asset_model AND m.id=r.asset_id WHERE r.field='poster'`
+        FROM public.assets a JOIN public.media_reference r ON r.owner_id=a.id AND r.owner_model='assets'
+        JOIN public.media m ON m.model=r.asset_model AND m.id=r.asset_id WHERE r.field='poster'`
       const identity =
         () => sql`SELECT c.oid, c.relowner, c.relacl, a.attacl, p.oid AS writer, p.proacl
         FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attname='name'

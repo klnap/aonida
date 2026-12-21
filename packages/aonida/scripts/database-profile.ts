@@ -163,7 +163,7 @@ await withDatabase(async (url, sql) => {
       document: await sql`SELECT * FROM profile_posts`,
       pairs: await sql`SELECT * FROM profile_posts_profile_people`,
       projection:
-        await sql`SELECT * FROM aonida_content.content_reference_index WHERE source_model='profile_posts'`,
+        await sql`SELECT * FROM public.content_reference_index WHERE source_model='profile_posts'`,
       revisions: await sql`SELECT * FROM profile_posts_revisions`,
     })
     const times = async (
@@ -203,7 +203,7 @@ await withDatabase(async (url, sql) => {
       assert.equal((await app.api.findById({ ...key, locale: 'pl' }))?.title, 'Profil')
       assert.equal(await app.api.findById({ ...key, locale: 'pl', stage: 'published' }), null)
     }
-    await sql`INSERT INTO aonida_localization.cms_content_locales(code,label,direction)
+    await sql`INSERT INTO public.cms_content_locales(code,label,direction)
       VALUES ('de','Deutsch','ltr'),('fr','Français','ltr'),('es','Español','ltr') ON CONFLICT DO NOTHING`
     if (!storageOnly) await sql`CREATE EXTENSION IF NOT EXISTS pg_stat_statements`
     const queries = async () =>
@@ -291,9 +291,9 @@ await withDatabase(async (url, sql) => {
         assert.equal((await restricted.api.find({ model, locale })).results.length, 1)
       } finally { await restricted.close() }
       const owner = crypto.randomUUID()
-      await sql`INSERT INTO auth."user" (id,name,email,"emailVerified") VALUES (${owner},'Publisher',${owner + '@example.test'},false)`
-      await sql`INSERT INTO auth.cms_administrators (user_id,origin) VALUES (${owner},'first-administrator')`
-      await sql`INSERT INTO auth.cms_users (user_id,first_name,last_name,status) VALUES (${owner},'Profile','Publisher','active')`
+      await sql`INSERT INTO public."user" (id,name,email,"emailVerified") VALUES (${owner},'Publisher',${owner + '@example.test'},false)`
+      await sql`INSERT INTO public.cms_administrators (user_id,origin) VALUES (${owner},'first-administrator')`
+      await sql`INSERT INTO public.cms_users (user_id,first_name,last_name,status) VALUES (${owner},'Profile','Publisher','active')`
       const releaseDoc = await app.api.create({ model, locale, data: { title: 'Release', slug: 'release' } })
       const release = await app.contentReleases.create({ name: 'Concurrent release', entries: [{
         model, documentId: releaseDoc.id, operation: 'publish', locales: [locale], expectedVersion: releaseDoc.version!, includeShared: true,
@@ -476,14 +476,14 @@ await withDatabase(async (url, sql) => {
             SELECT id,parent_id,locale,'draft','create',1,0,
               jsonb_build_object('slug',slug,'title',title,'body',body,'author',${people[0]}::text,'credits','[]'::jsonb)
             FROM fixtures WHERE NOT live`
-          await tx`INSERT INTO aonida_content.content_reference_index
+          await tx`INSERT INTO public.content_reference_index
             (source_model,source_id,target_model,target_id,path,kind,stage,scope)
             SELECT 'profile_posts','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),'profile_people',${people[0]},'author','relationship','draft','shared'
             FROM generate_series(${offset + 1}::int,${end}::int) i`
           await tx`INSERT INTO profile_posts_profile_people(status,field,source_id,position,target_id)
             SELECT 'published','author','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),0,${people[0]}
             FROM generate_series(${offset + 1}::int,${end}::int) i WHERE i%5<3`
-          await tx`INSERT INTO aonida_content.content_reference_index
+          await tx`INSERT INTO public.content_reference_index
             (source_model,source_id,target_model,target_id,path,kind,stage,scope)
             SELECT 'profile_posts','profile_posts_01ma4s8p5qeqr90d71'||lpad(i::text,8,'0'),'profile_people',${people[0]},'author','relationship','published','shared'
             FROM generate_series(${offset + 1}::int,${end}::int) i WHERE i%5<3`
@@ -511,7 +511,7 @@ await withDatabase(async (url, sql) => {
       assert.equal(
         (
           await sql`SELECT count(*)::int n FROM profile_posts_profile_people p FULL JOIN
-        (SELECT * FROM aonida_content.content_reference_index WHERE source_model='profile_posts' AND stage='published') r
+        (SELECT * FROM public.content_reference_index WHERE source_model='profile_posts' AND stage='published') r
         ON p.source_id=r.source_id AND p.target_id=r.target_id AND p.field=r.path
         AND p.status=r.stage
         WHERE p.source_id IS NULL OR r.source_id IS NULL`
@@ -520,7 +520,7 @@ await withDatabase(async (url, sql) => {
       )
       emit(
         'counts',
-        await sql`SELECT (SELECT count(*) FROM profile_posts_locales) translations,(SELECT count(*) FROM profile_posts_records WHERE published_at IS NOT NULL) published,(SELECT count(*) FROM profile_posts_profile_people) pairs,(SELECT count(*) FROM aonida_content.content_reference_index) projections`,
+        await sql`SELECT (SELECT count(*) FROM profile_posts_locales) translations,(SELECT count(*) FROM profile_posts_records WHERE published_at IS NOT NULL) published,(SELECT count(*) FROM profile_posts_profile_people) pairs,(SELECT count(*) FROM public.content_reference_index) projections`,
       )
       emit('draft-storage', await sql`SELECT status, count(*), avg(pg_column_size(snapshot)) AS average_bytes,
         sum(pg_column_size(snapshot)) AS payload_bytes FROM profile_posts_revisions GROUP BY status`)
@@ -742,7 +742,7 @@ await withDatabase(async (url, sql) => {
         })
       }
       const ordered = `SELECT to_jsonb(p),to_jsonb(l) FROM profile_posts p JOIN profile_posts_locales l
-        ON l.parent_id=p.id AND l.locale='en' WHERE NOT EXISTS (SELECT 1 FROM aonida_content.content_trash t
+        ON l.parent_id=p.id AND l.locale='en' WHERE NOT EXISTS (SELECT 1 FROM public.content_trash t
           WHERE t.model='profile_posts' AND t.document_id=p.id) ORDER BY p.created_at DESC,p.id ASC LIMIT 25`
       const original = await sql.unsafe(ordered)
       // Reconstruct the no-index control only in this disposable database.

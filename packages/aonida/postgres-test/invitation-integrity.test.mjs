@@ -23,7 +23,7 @@ function invitation(exercise) {
           { token, password, ...names, ...input },
           status,
         )
-      const users = () => sql`SELECT id FROM auth."user" WHERE email=${email}`
+      const users = () => sql`SELECT id FROM public."user" WHERE email=${email}`
       const pending = () => services.accessManagement.inspectInvitation(token)
       await exercise({
         accept,
@@ -87,11 +87,11 @@ test(
       expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1)
       expect(results.find((x) => x.status === 'rejected').reason.code).toBe('INVALID_OPERATION')
       expect(await pending()).toBeNull()
-      expect(await sql`SELECT role_id FROM auth.cms_user_roles WHERE user_id=${ids[0]}`).toEqual([
+      expect(await sql`SELECT role_id FROM public.cms_user_roles WHERE user_id=${ids[0]}`).toEqual([
         { role_id: role.id },
       ])
       expect(
-        await sql`SELECT user_id FROM auth.cms_administrators WHERE user_id=${ids[0]}`,
+        await sql`SELECT user_id FROM public.cms_administrators WHERE user_id=${ids[0]}`,
       ).toEqual([])
     }),
   30000,
@@ -102,7 +102,7 @@ test(
   () =>
     invitation(async ({ accept, users, pending, sql, login }) => {
       const before = await pending()
-      await sql`ALTER TABLE auth."user" ADD CONSTRAINT reject_invitee CHECK (email <> 'invited@example.test') NOT VALID`
+      await sql`ALTER TABLE public."user" ADD CONSTRAINT reject_invitee CHECK (email <> 'invited@example.test') NOT VALID`
       try {
         const response = await accept({}, 503)
         expect(response.error.code).toBe('AUTHENTICATION_UNAVAILABLE')
@@ -110,7 +110,7 @@ test(
         expect(await users()).toEqual([])
         expect(await pending()).toEqual(before)
       } finally {
-        await sql`ALTER TABLE auth."user" DROP CONSTRAINT reject_invitee`
+        await sql`ALTER TABLE public."user" DROP CONSTRAINT reject_invitee`
       }
       await accept()
       await login(email)

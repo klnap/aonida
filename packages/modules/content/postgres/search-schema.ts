@@ -4,11 +4,11 @@ import { searchFilename } from '../search.js'
 import type { CompiledSearchField } from 'aonida/database'
 import type { PhysicalTable, PostgresSchema } from 'aonida/database/postgres'
 
-export const searchSchema = 'tbd_search'
+export const searchSchema = 'public'
 const identity = (value: string) => '"' + value.replaceAll('"', '""') + '"'
 const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'"
 const qualified = (schema: string, name: string) => `${identity(schema)}.${identity(name)}`
-const dbObject = (name: string) => qualified(searchSchema, name)
+const dbObject = (name: string) => qualified(searchSchema, 'aonida_search_' + name)
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const languageConfigurations = new Map([
   ['en', 'english'], ['de', 'german'], ['fr', 'french'], ['es', 'spanish'], ['it', 'italian'], ['pt', 'portuguese'],
@@ -53,7 +53,7 @@ export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
         `INSERT INTO ${dbObject('entries')} (model, stage, document_id, locale, field, kind, localized, label)
           VALUES (${rowKey}, '', ${kind}, ${Boolean(localized)}, ${titleExpression})
           ON CONFLICT (model, stage, document_id, locale, field) DO UPDATE SET label = EXCLUDED.label
-          WHERE entries.label IS DISTINCT FROM EXCLUDED.label;`,
+          WHERE aonida_search_entries.label IS DISTINCT FROM EXCLUDED.label;`,
         ...allowed.map(field => fieldInsert(table, field, rowKey, kind, Boolean(localized), filter)),
       ].join('\n')
       const remove = `DELETE FROM ${dbObject('entries')} WHERE ${filter} AND field NOT IN ('@asset', '@filename');`
@@ -114,7 +114,7 @@ export function searchSources(schema: PostgresSchema): readonly SearchSource[] {
             NULLIF(${dbObject('normalize')}(left(filename, 512)), ''), NULLIF(left(filename, 240), '')
           FROM (SELECT p_row->'file'->>'filename' AS filename) f
           ON CONFLICT (model, stage, document_id, locale, field) DO UPDATE SET normalized = EXCLUDED.normalized, label = EXCLUDED.label
-          WHERE (entries.normalized, entries.label) IS DISTINCT FROM (EXCLUDED.normalized, EXCLUDED.label);
+          WHERE (aonida_search_entries.normalized, aonida_search_entries.label) IS DISTINCT FROM (EXCLUDED.normalized, EXCLUDED.label);
           END IF;
         END IF;
       ELSE
@@ -153,7 +153,7 @@ function fieldInsert(table: PhysicalTable, field: CompiledSearchField, rowKey: s
         ${field.prose ? 'NULL' : 'v_text'},
         ${field.exact ? 'NULL' : `setweight(to_tsvector(${dbObject('language')}(${localeExpression(table)}), v_text), '${weight === 3 ? 'A' : weight === 2 ? 'B' : 'D'}')`})
       ON CONFLICT (model, stage, document_id, locale, field) DO UPDATE SET normalized = EXCLUDED.normalized, tokens = EXCLUDED.tokens
-      WHERE (entries.normalized, entries.tokens) IS DISTINCT FROM (EXCLUDED.normalized, EXCLUDED.tokens);
+      WHERE (aonida_search_entries.normalized, aonida_search_entries.tokens) IS DISTINCT FROM (EXCLUDED.normalized, EXCLUDED.tokens);
     END IF;`
 }
 
@@ -167,8 +167,7 @@ export function searchInfrastructure(unaccentSchema: string, trigramSchema: stri
   const unaccent = qualified(unaccentSchema, 'unaccent')
   const trigrams = qualified(trigramSchema, 'gin_trgm_ops')
   return `
-    CREATE SCHEMA IF NOT EXISTS ${searchSchema};
-    REVOKE ALL ON SCHEMA ${searchSchema} FROM PUBLIC;
+
     CREATE TABLE IF NOT EXISTS ${dbObject('entries')} (
       model text NOT NULL, stage text NOT NULL CHECK (stage IN ('draft', 'published')), document_id text COLLATE "C" NOT NULL,
       locale text NOT NULL, field text NOT NULL, kind text NOT NULL, localized boolean NOT NULL DEFAULT false,
@@ -249,13 +248,13 @@ function changeTrigger(name: string) {
           ) THEN RETURN NEW; END IF;
           IF (OLD.id, to_jsonb(OLD)->>'document_id', to_jsonb(OLD)->>'locale', to_jsonb(OLD)->>'parent_id', to_jsonb(OLD)->>'model')
             IS DISTINCT FROM (NEW.id, to_jsonb(NEW)->>'document_id', to_jsonb(NEW)->>'locale', to_jsonb(NEW)->>'parent_id', to_jsonb(NEW)->>'model') THEN
-            EXECUTE format('SELECT %I.%I($1, true)', 'tbd_search', TG_ARGV[0]) USING to_jsonb(OLD);
+            EXECUTE format('SELECT %I.%I($1, true)', 'public', 'aonida_search_' || TG_ARGV[0]) USING to_jsonb(OLD);
           END IF;
         ELSIF TG_OP = 'DELETE' THEN
-          EXECUTE format('SELECT %I.%I($1, true)', 'tbd_search', TG_ARGV[0]) USING to_jsonb(OLD);
+          EXECUTE format('SELECT %I.%I($1, true)', 'public', 'aonida_search_' || TG_ARGV[0]) USING to_jsonb(OLD);
         END IF;
         IF TG_OP <> 'DELETE' THEN
-          EXECUTE format('SELECT %I.%I($1, false)', 'tbd_search', TG_ARGV[0]) USING to_jsonb(NEW);
+          EXECUTE format('SELECT %I.%I($1, false)', 'public', 'aonida_search_' || TG_ARGV[0]) USING to_jsonb(NEW);
           RETURN NEW;
         END IF;
         RETURN OLD;

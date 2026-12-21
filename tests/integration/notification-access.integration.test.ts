@@ -11,10 +11,10 @@ test('notification routes apply current document, locale, comment and team grant
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     for (const id of ['inbox-owner', 'inbox-user', 'inbox-peer']) {
-      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
-      await sql`INSERT INTO auth.cms_users (user_id) VALUES (${id})`
+      await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
+      await sql`INSERT INTO public.cms_users (user_id) VALUES (${id})`
     }
-    await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('inbox-owner', 'first-administrator')`
+    await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('inbox-owner', 'first-administrator')`
     const requestFailures: unknown[] = []
     const runtime = await createAppServices({
       models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: [
@@ -85,7 +85,7 @@ test('notification routes apply current document, locale, comment and team grant
       await send('locale', { ...doc, locale: 'pl' })
       await send('missing-comment', { ...comment, commentId: crypto.randomUUID() })
       await send('unlinked')
-      await sql`UPDATE aonida_notifications.cms_notifications SET created_at = CASE WHEN resource IS NULL
+      await sql`UPDATE public.cms_notifications SET created_at = CASE WHEN resource IS NULL
         THEN '2026-12-09 19:00:00.000500+00'::timestamptz ELSE '2026-12-09 19:00:00.000400+00'::timestamptz END`
       const one = await page('?limit=1&category=fixture.notice')
       expect(one).toMatchObject({ unreadCount: 3, items: [{ resource: null }] })
@@ -97,7 +97,7 @@ test('notification routes apply current document, locale, comment and team grant
       const accessible = current.items.find(item => item.resource?.kind === 'document.comment')!
       expect((await request(`/${accessible.id}`)).status).toBe(200)
       expect((await request(`/${accessible.id}`, undefined, 'inbox-peer')).status).toBe(404)
-      const unavailable = await sql`SELECT id FROM aonida_notifications.cms_notifications WHERE recipient_id = 'inbox-user' AND idempotency_key = 'hidden'`
+      const unavailable = await sql`SELECT id FROM public.cms_notifications WHERE recipient_id = 'inbox-user' AND idempotency_key = 'hidden'`
       expect(await (await request('/read-state', { action: 'read', ids: [unavailable[0]!.id] })).json()).toEqual({ changed: 0 })
 
       const reduced = await runtime.accessManagement.updateRole({ id: role.id, name: role.name, expectedVersion: role.version,
@@ -136,7 +136,7 @@ test('notification routes apply current document, locale, comment and team grant
       expect([deletedComment.status, await deletedComment.text(), requestFailures]).toEqual([200, '{"ok":true}', []])
       expect((await app.request(`${commentUrl}&view=thread&thread=${posted.threadId}`, { headers: { host: 'localhost' } })).status).toBe(404)
 
-      await sql`UPDATE auth.cms_users SET status = 'inactive' WHERE user_id = 'inbox-user'`
+      await sql`UPDATE public.cms_users SET status = 'inactive' WHERE user_id = 'inbox-user'`
       expect((await request()).status).toBe(403)
     } finally { await runtime.close() }
   })

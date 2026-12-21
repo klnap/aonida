@@ -62,7 +62,7 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
         const [referencesRemain] = await sql.unsafe("SELECT count(*)::int AS count FROM reference_sources WHERE target=$1", [target.id]) as { count: number }[]
         expect(targetStillExists).toBeDefined()
         expect(Number(referencesRemain?.count)).toBe(1)
-        const indexed = await sql.unsafe('SELECT target_id,weak FROM aonida_content.content_reference_index WHERE source_model=$1 AND source_id=$2', ['reference_sources', source.id])
+        const indexed = await sql.unsafe('SELECT target_id,weak FROM public.content_reference_index WHERE source_model=$1 AND source_id=$2', ['reference_sources', source.id])
         expect(indexed).toEqual([{ target_id: target.id, weak: false }])
       } finally {
         await runtime.close()
@@ -118,7 +118,7 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
       try {
         const assetId = 'asset_01m9qxh9chen8t6p536wzprsvs'
         await sql`INSERT INTO asset (id) VALUES (${assetId})`
-        await sql`INSERT INTO aonida_media.media (model,id,storage,object_key,state,kind,created_at)
+        await sql`INSERT INTO public.media (model,id,storage,object_key,state,kind,created_at)
           VALUES ('asset',${assetId},'original','image.jpg','ready','image',now())`
         const cover = { model: 'asset', assetId }
         const target = await app.api.create({ model: 'reference_targets', data: { title: 'Target' } })
@@ -142,9 +142,9 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
         expect(await sql`SELECT pg_try_advisory_xact_lock(741129, 9) AS maintenance`).toEqual([{ maintenance: true }])
         expect(await peer.api.findById({ model: 'story', id: left.id })).toMatchObject({ title: 'Before', cover })
         await peer.api.update({ atomic: true, model: 'story', id: left.id, data: { title: 'Reviewed' } })
-        expect(await sql`SELECT count(*)::int AS n FROM aonida_content.content_reference_index
+        expect(await sql`SELECT count(*)::int AS n FROM public.content_reference_index
           WHERE target_id=${target.id} AND source_model='reference_sources'`).toEqual([{ n: 2 }])
-        expect(await sql`SELECT count(*)::int AS n FROM aonida_media.media_reference
+        expect(await sql`SELECT count(*)::int AS n FROM public.media_reference
           WHERE asset_id=${assetId} AND owner_model='story'`).toEqual([{ n: 2 }])
       } finally { await peer.close(); await app.close() }
     })
@@ -168,7 +168,7 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
         await runtime.api.update({ atomic: true, model: 'reference_nodes', id: self.id, data: { related: other.id } })
         await runtime.api.update({ atomic: true, model: 'reference_nodes', id: other.id, data: { related: self.id } })
 
-        const references = await sql.unsafe(`SELECT source_id,target_id FROM aonida_content.content_reference_index
+        const references = await sql.unsafe(`SELECT source_id,target_id FROM public.content_reference_index
           WHERE source_model='reference_nodes' AND target_model='reference_nodes' ORDER BY source_id`)
         expect(references).toEqual([
           { source_id: self.id, target_id: other.id },
@@ -230,7 +230,7 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
         await expect(runtime.api.unpublish({ model: 'published_targets', id: target.id, locale: 'en', expectedVersion: publishedTarget.version }))
           .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
         await expect(runtime.api.findById({ model: 'published_targets', id: target.id, locale: 'en', stage: 'published' })).resolves.toMatchObject({ title: 'Target' })
-        expect(await sql.unsafe(`SELECT count(*)::int AS count FROM aonida_content.content_reference_index
+        expect(await sql.unsafe(`SELECT count(*)::int AS count FROM public.content_reference_index
           WHERE source_model='published_sources' AND source_id=$1 AND target_id=$2 AND stage='published'`, [source.id, target.id]))
           .toEqual([{ count: 1 }])
       } finally { await runtime.close() }

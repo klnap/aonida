@@ -138,7 +138,7 @@ describe('PostgreSQL orderable rankings', () => {
         expect(competing.filter(result => result.status === 'fulfilled')).toHaveLength(1)
         const staleConcurrent = competing.find(result => result.status === 'rejected')
         expect(staleConcurrent?.status === 'rejected' && staleConcurrent.reason.code).toBe('CONCURRENCY_CONFLICT')
-        await raw.unsafe(`UPDATE aonida_ordering.cms_ordering_positions SET rank = 0 WHERE model = 'products' AND source = 'global' AND context_id = '' AND locale = 'en'`)
+        await raw.unsafe(`UPDATE public.cms_ordering_positions SET rank = 0 WHERE model = 'products' AND source = 'global' AND context_id = '' AND locale = 'en'`)
         const tied = await ops.snapshot({ ...identity, locale: 'en', offset: 0, limit: 50 })
         expect(tied.items.map(item => item.id)).toEqual(['doc_a', 'doc_b', 'doc_c', 'doc_d'])
         let ordered = tied.items.map(item => item.id)
@@ -162,7 +162,7 @@ describe('PostgreSQL orderable rankings', () => {
           expect(saved.version).toBe(version + Number(changed))
           version = saved.version
         }
-        await raw.unsafe(`UPDATE aonida_ordering.cms_ordering_positions SET rank = CASE document_id
+        await raw.unsafe(`UPDATE public.cms_ordering_positions SET rank = CASE document_id
           WHEN 'doc_a' THEN 9223372036854775804 WHEN 'doc_b' THEN 9223372036854775805
           WHEN 'doc_c' THEN 9223372036854775806 ELSE 9223372036854775807 END
           WHERE model = 'products' AND source = 'global' AND context_id = '' AND locale = 'en'`)
@@ -171,7 +171,7 @@ describe('PostgreSQL orderable rankings', () => {
         expect(overflowMove.items.map(item => item.id)).toEqual(['doc_b', 'doc_c', 'doc_d', 'doc_a'])
         const stale = await ops.save({ ...identity, locale: 'en', expectedVersion: english.version, placements: [{ id: 'doc_b', beforeId: 'doc_c' }] }).catch(error => error)
         expect(stale.code).toBe('CONCURRENCY_CONFLICT')
-        const persisted = await db.execute(sql`SELECT document_id FROM aonida_ordering.cms_ordering_positions WHERE model = 'products' AND source = 'global' AND context_id = '' AND locale = 'pl' ORDER BY rank, document_id COLLATE "C"`)
+        const persisted = await db.execute(sql`SELECT document_id FROM public.cms_ordering_positions WHERE model = 'products' AND source = 'global' AND context_id = '' AND locale = 'pl' ORDER BY rank, document_id COLLATE "C"`)
         expect(persisted.map(row => String(row.document_id))).toEqual(['doc_a', 'doc_d', 'doc_c', 'doc_b'])
 
         const sourceKey = 'out:products:categories'

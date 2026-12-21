@@ -47,7 +47,7 @@ test('document, nested operation, outbox and checkpoint share cancellation and c
     subscriptions: [(app: import('../src/index.js').App) => app.events.on(created,async () => {},{ id: 'reserve.record' })] }
   await fixture(feature,async ({ app,actor,sql,host,reopen }) => {
     const rows = () => app.api.find({ pagination: { total: true }, model: 'reservation' },{ actor })
-    const events = () => sql`SELECT id FROM aonida_outbox.content_outbox_event`
+    const events = () => sql`SELECT id FROM public.content_outbox_event`
     const invalid = await app.workflows.start(flow,'invalid',{ actor })
     await processReady(app)
     expect(await app.workflows.get(invalid,{ actor })).toMatchObject({ status: 'failed',outcome: 'rolledBack',committedEffects: 0 })
@@ -135,7 +135,7 @@ test('independent provider receipts survive rejection, lost response, invalid ou
     }
     const retry = await app.workflows.start(safe,'retry',{ actor })
     await app.processJobs()
-    await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
+    await sql`UPDATE public.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
     const fresh = await reopen(feature)
     await processReady(fresh.app)
     expect(await fresh.app.workflows.get(retry,fresh)).toMatchObject({ status: 'succeeded',attempts: 2,output: 'existing' })
@@ -179,7 +179,7 @@ test('bounded competing workers preserve terminal runs and recover missing deliv
     for (const id of ids) expect((await persisted(sql,id)).body.attempts).toHaveLength(1)
     const missing = await app.workflows.start(flow,42,{ actor })
     const before = await persisted(sql,missing)
-    await sql`DELETE FROM aonida_jobs.cms_job_execution WHERE id=${before.delivery}`
+    await sql`DELETE FROM public.cms_job_execution WHERE id=${before.delivery}`
     await processReady(app)
     expect(await app.workflows.get(missing,{ actor })).toMatchObject({
       status: 'failed',code: 'DELIVERY_EXHAUSTED',outcome: 'notStarted',retryable: true,attempts: 0,
@@ -246,7 +246,7 @@ test('actor boundaries apply to controls, deferred human actions and grant expir
     const grant = (await persisted(sql,expired)).body.grant
     expect(grant.expires-Date.now()).toBeGreaterThan(90*86400000-10000)
     expect(grant.expires-Date.now()).toBeLessThanOrEqual(90*86400000)
-    await sql`UPDATE aonida_workflows.workflow_run SET body=jsonb_set(body,'{grant,expires}','0') WHERE id=${expired}`
+    await sql`UPDATE public.workflow_run SET body=jsonb_set(body,'{grant,expires}','0') WHERE id=${expired}`
     await processReady(app)
     expect(await app.workflows.get(other,{ actor })).toBeNull()
     await expect(app.workflows.wait(other,{ actor,timeoutMs: 0 })).rejects.toThrow()
@@ -278,13 +278,13 @@ test('attempt ceiling rejects dispatch above 1024 and retention preserves unreso
     const fits = await start(), over = await start()
     for (const [id,count] of [[fits,1023],[over,1024]] as const) {
       const past = Array.from({ length: count },(_,i) => ({ key: '["item"]',job: 'past',started: i,deliveryAttempt: i+1,outcome: 'interrupted' }))
-      await sql`UPDATE aonida_workflows.workflow_run SET body=jsonb_set(body,'{attempts}',${JSON.stringify(past)}::jsonb) WHERE id=${id}`
+      await sql`UPDATE public.workflow_run SET body=jsonb_set(body,'{attempts}',${JSON.stringify(past)}::jsonb) WHERE id=${id}`
     }
     await processReady(app)
     expect(await app.workflows.get(fits,{ actor })).toMatchObject({ status: 'succeeded',attempts: 1024 })
     expect(await app.workflows.get(over,{ actor })).toMatchObject({ status: 'failed',code: 'LIMIT',attempts: 1024,retryable: false })
     expect(calls).toBe(1)
-    await sql`UPDATE aonida_workflows.workflow_run SET updated_at=now()-interval '91 days'`
+    await sql`UPDATE public.workflow_run SET updated_at=now()-interval '91 days'`
     await app.processJobs()
     expect(await app.workflows.get(fits,{ actor })).toBeNull()
     expect((await persisted(sql,over)).body.attempts).toHaveLength(1024)
@@ -311,10 +311,10 @@ test('wait generations retain ownership, release the worker and keep cancellatio
     const separate = await app.workflows.start(flow,'tenant-b/item',{ actor })
     await processReady(app)
     expect(await app.workflows.get(collision,{ actor })).toMatchObject({ status: 'failed',code: 'ACCESS_DENIED' })
-    await sql`UPDATE aonida_workflows.workflow_signal SET updated_at=now()-interval '91 days'`
+    await sql`UPDATE public.workflow_signal SET updated_at=now()-interval '91 days'`
     await app.processJobs()
-    expect(await sql`SELECT run_id FROM aonida_workflows.workflow_signal WHERE NOT closed`).toHaveLength(2)
-    expect(await sql`SELECT id FROM aonida_jobs.cms_job_execution WHERE status='running'`).toHaveLength(0)
+    expect(await sql`SELECT run_id FROM public.workflow_signal WHERE NOT closed`).toHaveLength(2)
+    expect(await sql`SELECT id FROM public.cms_job_execution WHERE status='running'`).toHaveLength(0)
     expect(await sql`SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'`).toHaveLength(0)
     const fresh = await reopen(feature)
     const signal = async (token: string,value: string) => {
@@ -369,7 +369,7 @@ test('shutdown during compensation resumes only the unfinished release after res
     expect(attempts).toEqual(['second', 'first'])
     const fresh = await reopen(feature)
     expect(await fresh.app.workflows.get(id, fresh)).toMatchObject({ compensatedEffects: 1 })
-    await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
+    await sql`UPDATE public.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
     await processReady(fresh.app)
     expect(await fresh.app.workflows.get(id, fresh)).toMatchObject({ status: 'compensated', compensatedEffects: 2 })
     expect(attempts).toEqual(['second', 'first', 'first'])

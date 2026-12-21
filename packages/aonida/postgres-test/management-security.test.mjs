@@ -195,12 +195,12 @@ test(
         await accept(403, headers)
       }
       await accept(413, { 'content-length': '16385' })
-      expect(await sql`SELECT id FROM auth."user" WHERE email=${email}`).toEqual([])
+      expect(await sql`SELECT id FROM public."user" WHERE email=${email}`).toEqual([])
       expect((await request('access/invitations?status=pending&pagination={"total":true}')).pagination.total.items).toBe(1)
       expect(await accept(201, { 'sec-fetch-site': 'same-origin' })).toEqual({ accepted: true })
       await accept(400)
       expect((await request('access/invitations?status=accepted&pagination={"total":true}')).pagination.total.items).toBe(1)
-      expect(await sql`SELECT id FROM auth."user" WHERE email=${email}`).toHaveLength(1)
+      expect(await sql`SELECT id FROM public."user" WHERE email=${email}`).toHaveLength(1)
     }),
   60000,
 )

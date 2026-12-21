@@ -51,9 +51,9 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
             ${framing} AS framing,
             ${target}::text AS poster_model, ${posterId} AS poster_id, poster.file AS poster_file, ${posterFraming} AS poster_framing
           FROM ${sql.identifier(entry.document.name)} asset
-          LEFT JOIN aonida_media.media object ON object.model = ${id} AND object.id = asset.id AND object.state = 'ready'
+          LEFT JOIN public.media object ON object.model = ${id} AND object.id = asset.id AND object.state = 'ready'
           ${posterDocumentJoin}
-          LEFT JOIN aonida_media.media poster ON poster.model = ${target} AND poster.id = ${posterId}
+          LEFT JOIN public.media poster ON poster.model = ${target} AND poster.id = ${posterId}
             AND poster.state = 'ready' AND poster.kind = 'image' ${posterEntry ? sql`` : sql`AND FALSE`}
           WHERE asset.id IS NOT NULL ${recordConstraint} ${metadataSearch(entry.document, input.searchFields.get(id) ?? [], input.search)}
             ${input.tags ? sql`AND ${tagPredicate(input.tags, id, sql`asset.id`)}` : sql``}
@@ -148,14 +148,14 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       const result = rows(await db.execute(sql`
         WITH refs AS (
           SELECT *, (path LIKE '%.poster' OR ${assetPoster}) AS poster
-          FROM aonida_media.media_reference WHERE asset_model = ${input.model} AND asset_id = ${input.id}
+          FROM public.media_reference WHERE asset_model = ${input.model} AND asset_id = ${input.id}
             ${ownerAccess.length ? sql`AND ${sql.join(ownerAccess, sql` AND `)}` : sql``}
         ), page AS (
           SELECT *, row_number() OVER (ORDER BY scope, owner_model, owner_id, locale, record_id, path) AS page_ordinal
           FROM refs ORDER BY scope, owner_model, owner_id, locale, record_id, path
           LIMIT ${input.limit} OFFSET ${input.offset}
         ), titles AS (${titles})
-        SELECT EXISTS (SELECT 1 FROM aonida_media.media_index_state WHERE id = 'references' AND schema = ${fingerprint}) AS ready,
+        SELECT EXISTS (SELECT 1 FROM public.media_index_state WHERE id = 'references' AND schema = ${fingerprint}) AS ready,
           count(*) AS total,
           count(DISTINCT (owner_model, owner_id)) AS documents,
           count(*) FILTER (WHERE scope = 'working') AS working,

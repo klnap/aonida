@@ -14,10 +14,10 @@ test('translation authorizes both locale snapshots and reviews selected structur
     await migrate({ url, folder: playgroundMigrations })
     await sql`ALTER TABLE categories_locales ADD COLUMN specs jsonb, ADD COLUMN body jsonb, ADD COLUMN details_subtitle text`
     for (const id of ['translator', 'translation-owner']) {
-      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
-      await sql`INSERT INTO auth.cms_users (user_id) VALUES (${id})`
+      await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
+      await sql`INSERT INTO public.cms_users (user_id) VALUES (${id})`
     }
-    await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('translation-owner', 'first-administrator')`
+    await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('translation-owner', 'first-administrator')`
     const deterministic = deterministicTranslationProvider()
     const requests: string[][] = []
     let duringCall: (() => Promise<void>) | undefined

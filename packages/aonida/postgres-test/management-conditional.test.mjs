@@ -137,7 +137,7 @@ test('leases guard every writer and fence expired editors, including same-accoun
     }, status)
     await save(b, fences, 1, 409)
     await save(a, fences, 1, 200)
-    await sql`UPDATE aonida_content.field_leases SET expires_at = now() - interval '1 second'`
+    await sql`UPDATE public.field_leases SET expires_at = now() - interval '1 second'`
     await coordinate(a, 'sync', fences, 409)
     const second = (await coordinate(b, 'acquire')).leases[0]
     expect(second.fence).not.toBe(first.fence)

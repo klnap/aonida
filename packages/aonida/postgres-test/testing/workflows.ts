@@ -49,7 +49,7 @@ export async function fixture(feature: Module, work: (context: {
 }
 export async function persisted(sql: TestSQL, id: string) {
   const [row] = await sql.unsafe<{ body: Run; delivery: string | null }>(
-    'SELECT body,delivery FROM aonida_workflows.workflow_run WHERE id=$1',[id])
+    'SELECT body,delivery FROM public.workflow_run WHERE id=$1',[id])
   if (!row) throw Error('Expected persisted workflow')
   return row
 }
