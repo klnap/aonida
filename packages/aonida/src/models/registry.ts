@@ -1,3 +1,4 @@
+import { isTextField } from './text-field.js'
 import { paginationLimits } from '../../../modules/content/pagination.js'
 import { normalizeModule, validModuleName, moduleMetadata } from './module-definition.js'
 import { validDate, validDateTime } from './validation.js'
@@ -466,8 +467,8 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
   const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'trackChanges', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
-    text: ['minLength', 'maxLength'],
-    textarea: ['minLength', 'maxLength', 'minRows', 'maxRows'],
+    text: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength'],
+    textarea: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength', 'minRows', 'maxRows'],
     identifier: ['from', 'previousName'],
     email: ['minLength', 'maxLength'], telephone: ['minLength', 'maxLength'], url: ['minLength', 'maxLength'],
     slug: ['source', 'minLength', 'maxLength'], color: ['alpha', 'palette'], code: ['language'],
@@ -486,6 +487,13 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     table: ['columns', 'maxColumns', 'maxRows', 'allowedColumnTypes'],
     assetUsage: ['relationTo'],
     richText: ['editor'],
+  }
+  if (isTextField(field)) {
+    if (field.trim !== undefined && typeof field.trim !== 'boolean' ||
+        field.case !== undefined && !['upper', 'lower', 'preserve'].includes(field.case) ||
+        field.unicode !== undefined && !['NFC', 'NFD', 'NFKC', 'NFKD'].includes(field.unicode) ||
+        field.normalize !== undefined && typeof field.normalize !== 'function')
+      fail('INVALID_FIELD', `Invalid text normalization at "${path}.${field.name}".`)
   }
   const allowed = new Set([...baseKeys, ...(specificKeys[field.type] ?? [])])
   for (const key of Object.keys(field)) if (!allowed.has(key) && !definition.allowedProperties?.includes(key)) unknownDeclaration('INVALID_FIELD', `Property "${key}" is not valid for field type "${field.type}" at "${path}.${field.name}".`, `${path}.${field.name}`, key, [...allowed, ...(definition.allowedProperties ?? [])])

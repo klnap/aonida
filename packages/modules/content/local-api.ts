@@ -1,3 +1,4 @@
+import { normalizePatch } from './normalize-patch.js'
 import { administrativeFields } from './search.js'
 import { validateTagFilter } from './tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
@@ -684,7 +685,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         throw new OperationError('RELATIONSHIP_CONFLICT', 'A permanently deleted document identity cannot be reused.', { errorReason: 'mediaIdentityReserved' })
       }
     }
-    const hooked = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
+    const hooked = normalizePatch(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection))
     assertNoGeneratedInput(model.fields, hooked)
     const defaults = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
     const materialized = await withGenerated(model, mergeFieldInput(model.fields, defaults.document, hooked), locale, connection, undefined, input.context)
@@ -720,7 +721,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })) {
       throw new OperationError('DUPLICATE_DOCUMENT_LOCALE', `Document "${input.id}" already has locale "${locale}".`)
     }
-    const hooked = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
+    const hooked = normalizePatch(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection))
     assertNoGeneratedInput(model.fields, hooked)
     assertInputScope(model.fields, hooked, 'localized')
     const defaults = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: !input.explicitOnly && !model.publishing, allowGenerated: true, generateIdentifiers: true, scopes: ['localized'], richText, validateCustomField })
@@ -780,7 +781,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       if (!model.upload) throw new OperationError('INVALID_OPERATION', 'The updated-at precondition is only supported for upload collections.')
       if (current.document.updatedAt !== input.expectedUpdatedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'This asset changed after it was opened. Reload it before saving.', { errorReason: 'documentChanged' })
     }
-    const hooked = await runHooks(model.id, 'update', 'before', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
+    const hooked = normalizePatch(model.fields, await runHooks(model.id, 'update', 'before', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection))
     if (model.upload && typeof hooked.poster === 'string') {
       const currentAsset = await connection.media?.findObject({ model: model.id, id: input.id })
       if (currentAsset?.kind !== 'video') throw new OperationError('RELATIONSHIP_CONFLICT', 'Only a video asset can have a poster.', { errorReason: 'mediaPosterRequiresVideo' })
@@ -846,7 +847,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     requireLifecycleAction(model, current ? 'update' : 'create')
     if (!current) {
       if (input.expectedVersion !== undefined) throw new OperationError('CONCURRENCY_CONFLICT', 'The expected singleton no longer exists.')
-      const data = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
+      const data = normalizePatch(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection))
       if (scope) assertInputScope(model.fields, data, scope === 'shared' ? 'document' : 'localized')
       assertNoGeneratedInput(model.fields, data)
       const defaults = splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })

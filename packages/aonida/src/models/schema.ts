@@ -1,3 +1,4 @@
+import { isTextField } from './text-field.js'
 import { compileLifecycle, type CompiledLifecycle } from './lifecycle.js'
 import { unknownDeclaration } from '../declaration-checks.js'
 import { defaultDocumentIdPrefix } from './identity.js'
@@ -45,6 +46,7 @@ export interface CompiledField {
   readonly max?: number
   readonly step?: number
   readonly precision?: number
+  readonly normalize?: (value: string) => string
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
@@ -638,6 +640,17 @@ function compileField(
     ...('maxColumns' in field && field.maxColumns !== undefined ? { maxColumns: field.maxColumns } : {}),
     ...('maxRows' in field && field.maxRows !== undefined ? { maxRows: field.maxRows } : {}),
     ...('allowedColumnTypes' in field && field.allowedColumnTypes ? { allowedColumnTypes: [...field.allowedColumnTypes] } : {}),
+  }
+  if (isTextField(field) &&
+      (field.trim || field.unicode || field.case === 'upper' || field.case === 'lower' || field.normalize)) {
+    const { trim, unicode, case: casing, normalize } = field
+    Object.defineProperty(compiled, 'normalize', { value: (input: string) => {
+      let value = unicode ? input.normalize(unicode) : input
+      if (trim) value = value.trim()
+      if (casing === 'upper') value = value.toUpperCase()
+      if (casing === 'lower') value = value.toLowerCase()
+      return normalize ? normalize(value) : value
+    } })
   }
   if (field.validate) Object.defineProperty(compiled, 'validate', { value: field.validate, enumerable: false })
   return compiled

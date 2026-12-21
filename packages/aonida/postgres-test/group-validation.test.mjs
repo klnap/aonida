@@ -191,3 +191,28 @@ test('revision restoration validates the effective draft against current shared 
     expect(await api.findById({ ...key, stage: 'draft' })).toMatchObject({ version: edited.version, info: { label: 'New' } })
   })
 }, 60000)
+
+test('normalizes submitted text once before Zod and preserves it on unrelated updates', async () => {
+  let calls = 0
+  const config = Model.collection({
+    name: model,
+    localization: 'none',
+    fields: {
+      sku: text({
+        trim: true, unicode: 'NFC', case: 'upper', unique: true,
+        normalize: value => { calls++; return value.replaceAll(' ', '-') },
+        validate: z.string().regex(/^É-/),
+      }),
+      label: text(),
+    },
+  })
+  await customScenario([config], async ({ services: { api } }) => {
+    const created = await api.create({ model, data: { sku: '  e\u0301 one  ' } })
+    expect(created.sku).toBe('É-ONE')
+    const edited = await api.update({ model, id: created.id, expectedVersion: created.version, data: { label: 'New' } })
+    expect(edited.sku).toBe('É-ONE')
+    expect(calls).toBe(1)
+    await expect(api.create({ model, data: { sku: 45 } })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    expect(calls).toBe(1)
+  })
+}, 60000)

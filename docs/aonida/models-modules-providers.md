@@ -308,3 +308,23 @@ export const reservation = Model.collection({
 ```
 
 A synchronous model factory receives the Zod namespace `z`, a reusable JSON record `schema`, and an isolated snapshot `document` of the effective candidate. Narrow JSON values before comparing them. The example compares instants and allows incomplete drafts. Supply explicit offsets for timestamps. A factory must return a Zod schema. Keep it pure and local. Async refinements are unsupported here. Coercion, preprocessing, defaults, transforms and unknown-key stripping inside Zod affect validation only. The framework discards the parsed result.
+
+## Normalizing submitted text
+
+### Example Usage
+
+```ts
+import { text } from 'aonida/fields'
+
+export const sku = () => text({
+  required: true,
+  unique: true,
+  localized: false,
+  unicode: 'NFC',
+  trim: true,
+  case: 'upper',
+  normalize: value => value.replaceAll(' ', '-'),
+})
+```
+
+For text and textarea, the Content create and update paths process submitted strings after before-hooks. The order is Unicode normalization (NFC, NFD, NFKC or NFKD), whitespace trimming, locale-independent case conversion (lower, upper or preserve), then the synchronous custom function. Checks and generated fields see the result. Unset options leave the string alone. Null and non-string values go directly to existing field checks. Write pure, deterministic, idempotent functions. Submitting a whole array resubmits its rows. This pass does not backfill old data, process omitted defaults or rewrite stored snapshots on read, publication or restoration.

@@ -105,6 +105,10 @@ export interface FieldBase<TType extends string = string> {
 }
 
 export interface TextField extends FieldBase<'text' | 'textarea'> {
+  readonly trim?: boolean
+  readonly case?: 'upper' | 'lower' | 'preserve'
+  readonly unicode?: 'NFC' | 'NFD' | 'NFKC' | 'NFKD'
+  readonly normalize?: (value: string) => string
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
