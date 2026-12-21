@@ -16,7 +16,8 @@
 - Media presets validate original metadata through existing reference batches. Eighteen media, declaration and reference-pair checks passed. Structured embeds and image map data passed two focused URL, geometry and nested reference tests. Visual editing remains open.
 - Rich text policies and structured links passed targeted validation tests. Association metadata uses stable nested rows and existing pair projection. PostgreSQL verified duplicate rejection, order, stale writes and empty repeat migration. Independent reverse metadata queries remain unsupported.
 - GeoJSON and 21 business presets use existing scalar and JSON fields. Two geographic tests and 21 preset compilation and validation tests passed. Identifier presets need separate access and redaction policy. No new external services.
-- Remaining work includes async execution outside transaction locks, scoped services, advisory issues, sensitive fields, telephone editor, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
+- Telephone editor uses the shared parser in a lazy component. Isolated Chromium interactions passed with light and dark viewport settings, preferred-country search, keyboard choice, national and international input, extensions, invalid edits, read-only and reset. No HTTP requests during interactions. Full document editor qualification remains open.
+- Remaining work includes async execution outside transaction locks, scoped services, advisory issues, sensitive fields, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
 - Encryption and protected search remain outside this stage.
 
 ## Stage 15.6.7.B · SQLite cache provider

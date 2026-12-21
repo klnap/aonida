@@ -469,6 +469,8 @@ With no default country, supply an international number beginning with +. Never 
 
 Allowed types are mobile, fixedLine, fixedLineOrMobile, tollFree, premiumRate, sharedCost, voip, personalNumber, pager, uan and voicemail. An ambiguous classification matches only fixedLineOrMobile. Non-geographic numbers can pass without a country allowlist. Country restrictions require an identified country.
 
+The Dashboard loads its telephone editor and full metadata when needed. Use dashboard.preferredCountries to order the selector, showFlags to include country flags and format to choose national or international display. Preferred countries never supply a missing default. Search by country name or calling code. Entering a valid international number selects its country automatically.
+
 Before migrating an installation, audit existing values and potential canonical duplicates. Resolve national numbers using trusted country data and review invalid values individually. Existing rows are not rewritten on read or unrelated scalar PATCH. Resubmitted values, including complete nested rows and publication candidates, must pass the new checks. Backfill explicitly before relying on canonical uniqueness.
 
 ## Converting units

@@ -1,26 +1,10 @@
 import { createRequire } from 'node:module'
-import type { CountryCode, PhoneNumberType } from 'libphonenumber-js/max'
+import type { CountryCode } from 'libphonenumber-js/max'
 import { fail } from '../errors.js'
 import type { Field } from './types.js'
 
-const numberTypes = {
-  mobile: 'MOBILE', fixedLine: 'FIXED_LINE', fixedLineOrMobile: 'FIXED_LINE_OR_MOBILE',
-  tollFree: 'TOLL_FREE', premiumRate: 'PREMIUM_RATE', sharedCost: 'SHARED_COST',
-  voip: 'VOIP', personalNumber: 'PERSONAL_NUMBER', pager: 'PAGER', uan: 'UAN', voicemail: 'VOICEMAIL',
-} as const satisfies Record<string, PhoneNumberType>
-
-export interface TelephoneOptions {
-  readonly defaultCountry?: CountryCode
-  readonly countries?: readonly CountryCode[]
-  readonly types?: readonly (keyof typeof numberTypes)[]
-  readonly extension?: boolean
-}
-
-export interface TelephonePresentation {
-  readonly preferredCountries?: readonly CountryCode[]
-  readonly showFlags?: boolean
-  readonly format?: 'national' | 'international'
-}
+import { numberTypes, parseTelephone, type TelephoneOptions, type TelephonePresentation } from '../contracts/dashboard/telephone.js'
+export type { TelephoneOptions, TelephonePresentation } from '../contracts/dashboard/telephone.js'
 
 let metadata: typeof import('libphonenumber-js/max') | undefined
 const library = () => metadata ??= createRequire(import.meta.url)('libphonenumber-js/max') as typeof import('libphonenumber-js/max')
@@ -44,15 +28,5 @@ export function telephoneOptions(field: Field, path: string): TelephoneOptions {
 }
 
 export function canonicalTelephone(value: string, options: TelephoneOptions = {}): string | undefined {
-  if (!value) return ''
-  if (value.length > 250) return
-  const input = value.trim()
-  if (!options.defaultCountry && !input.startsWith('+')) return
-  const phone = library().parsePhoneNumberFromString(input, {
-    extract: false, ...(options.defaultCountry && { defaultCountry: options.defaultCountry }),
-  })
-  if (!phone?.isValid() || phone.ext && !options.extension) return
-  if (options.countries && (!phone.country || !options.countries.includes(phone.country))) return
-  if (options.types && !options.types.some(type => numberTypes[type] === phone.getType())) return
-  return phone.ext ? phone.number + ';ext=' + phone.ext : phone.number
+  return value ? parseTelephone(value, options, library().parsePhoneNumberFromString) : ''
 }
