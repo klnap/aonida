@@ -118,7 +118,8 @@ export interface FieldBase<TType extends string = string> {
   readonly immutable?: TType extends 'computed' | 'generated' ? never : boolean
   /** Copies an unset value from a sibling field at create time; dynamic expressions are not evaluated. */
   readonly defaultFrom?: string
-  readonly unique?: boolean
+  readonly index?: TType extends 'text' | 'textarea' | 'email' | 'telephone' | 'url' | 'slug' | 'identifier' | 'color' | 'icon' | 'code' | 'markdown' | 'link' | 'externalReference' | 'number' | 'integer' | 'percentage' | 'slider' | 'rating' | 'bigInteger' | 'decimal' | 'checkbox' | 'select' | 'radioGroup' | 'segmentedControl' | 'buttonGroup' | 'cardSelect' | 'alignment' | 'country' | 'language' | 'locale' | 'currency' | 'timezone' | 'date' | 'datetime' | 'time' | 'duration' | 'generated' ? boolean : never
+  readonly unique?: TType extends 'group' | 'array' | 'blocks' ? never : boolean
   /** Excludes values from activity diffs and revision detail responses while preserving them in working content. */
   readonly trackChanges?: boolean
   /** Dashboard field presentation. A model's opt-in localized publication policy also respects conditions for localized completeness. */
@@ -478,7 +479,14 @@ export type Field =
   | ComputedField
   | CustomField
 
+export interface ModelIndex {
+  readonly fields: readonly string[]
+  readonly unique?: boolean
+  readonly where?: { readonly field: string; readonly exists: boolean }
+}
+
 export interface BaseModel {
+  readonly indexes?: readonly ModelIndex[]
   /** Reviewed migration directory relative to the App migration root. */
   readonly migrations?: string
   readonly id: string

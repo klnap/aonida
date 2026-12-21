@@ -203,7 +203,11 @@ export const Model = Object.freeze({ collection: declareModel(false), singleton:
 
 function declareModel<S extends boolean>(singleton: S) {
   type Shape = S extends true ? Omit<ModelOptions, 'upload' | 'hierarchy' | 'orderable'> : ModelOptions
-  return <const T extends ModelOptions>(options: Exact<T, Shape>) => {
+  return <const T extends ModelOptions>(options: Exact<T, Shape> & {
+    readonly indexes?: readonly (Fields.ModelIndex & {
+      readonly fields: readonly (keyof T['fields'] | 'createdAt' | 'updatedAt' | `${string}.${string}`)[]
+    })[]
+  }) => {
     const { name, fields, dashboard, ...rest } = options
     // Existing kebab-case identifiers must retain their stored paths and prefixes.
     if (typeof name !== 'string' || !/^(?:[a-z][a-zA-Z0-9]*|[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+)$/.test(name))
@@ -213,7 +217,7 @@ function declareModel<S extends boolean>(singleton: S) {
     if (['id', 'admin', 'singleton'].some(key => key in options))
       throw new OperationError('INVALID_MODEL', 'Use name and dashboard in model declarations.')
     if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
-    checkKeys<ModelOptions>(options, 'model.' + name, { name: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+    checkKeys<ModelOptions>(options, 'model.' + name, { name: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
     return {
       ...rest, name: options.name as T['name'], id: options.name as T['name'],
       singleton,

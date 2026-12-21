@@ -14,7 +14,15 @@ export interface PhysicalColumn {
   readonly relationTo?: string
 }
 
+export interface PhysicalIndex {
+  readonly name: string
+  readonly properties: readonly string[]
+  readonly unique: boolean
+  readonly where?: string
+}
+
 export interface PhysicalTable {
+  readonly indexes?: readonly PhysicalIndex[]
   readonly status?: 'draft' | 'published'
   readonly name: string
   readonly model: string
@@ -92,7 +100,24 @@ function makeTable(model: CompiledModel, name: string, kind: 'document' | 'local
   for (const field of model.fields) addFieldColumns(field, kind, [], columns, names, model.id)
   columns.push({ name: 'created_at', dataType: 'timestamp', unique: false })
   columns.push({ name: 'updated_at', dataType: 'timestamp', unique: false })
-  return { name, model: model.id, kind, columns, ...(model.publishing ? { status: 'published' as const } : {}) }
+  const indexes = (model.indexes ?? []).filter(index => index.localized === (kind === 'localized')).map(index => {
+    function columnName(path: string) {
+      if (path === 'createdAt' || path === 'updatedAt') return physicalIdentifier(path)
+      const column = columns.find(item => item.fieldPath?.join('.') === path)
+      if (!column) throw new OperationError('UNSUPPORTED_FIELD_STORAGE', 'Index requires a scalar column on the same table.')
+      return column.name
+    }
+    const properties = index.fields.map(columnName)
+    if (index.localized) properties.unshift('locale')
+    const predicate = index.where && columnName(index.where.field)
+    const parts = properties.map(key => key.length + '_' + key)
+    if (predicate) parts.push(index.where?.exists ? 'present' : 'absent', predicate)
+    return {
+      name: constraintName(index.unique ? 'uqf' : 'ixf', name, ...parts), properties, unique: Boolean(index.unique),
+      ...(predicate ? { where: '"' + predicate + '" IS ' + (index.where?.exists ? 'NOT ' : '') + 'NULL' } : {}),
+    }
+  })
+  return { name, model: model.id, kind, columns, ...(indexes.length ? { indexes } : {}), ...(model.publishing ? { status: 'published' as const } : {}) }
 }
 
 function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', parentPath: readonly string[], columns: PhysicalColumn[], names: Set<string>, modelId: string, inheritedDefault?: Readonly<Record<string, import('aonida/internal').DatabaseValue>>): void {

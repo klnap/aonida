@@ -358,3 +358,13 @@ Model.collection({
     invalid: text({ defaultValue: async () => 'late' }),
   },
 })
+
+Model.collection({
+  name: 'indexedProducts',
+  indexes: [{ fields: ['brand', 'sku'], unique: true }],
+  fields: { brand: text({ index: true }), sku: text() },
+})
+// @ts-expect-error unknown root index field
+Model.collection({ name: 'badIndex', indexes: [{ fields: ['missing'] }], fields: { sku: text() } })
+// @ts-expect-error structural rows use uniqueBy
+array({ unique: true, fields: { sku: text() } })

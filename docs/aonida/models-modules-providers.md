@@ -416,3 +416,33 @@ export const customer = Model.collection({
 A path starts at the containing object. Prefix it with `$root.` to start at the document. Combine `and`, `or` and `not` with equals, notEquals, in, notIn, exists, string contains and numeric greaterThan, greaterThanOrEqual, lessThan or lessThanOrEqual. Null and absent values fail exists. Zero and false are present. Initialization checks the paths, comparison shape, cycles and condition tree bounds (depth 12 and 128 nodes).
 
 A synchronous `required: ({ document }) => document.category === 'company'` predicate runs only on the server. Requirements apply on ordinary writes without drafts and on publication for publishing models. The conditional read-only setting controls the editor. It grants no permissions. The older boolean read-only setting retains its existing server checks.
+
+## PostgreSQL indexes
+
+### Example Usage
+
+A catalog may reuse a supplier SKU across brands. A compound unique constraint protects the pair even when two workers insert concurrently.
+
+```ts
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
+
+export const catalogItem = Model.collection({
+  name: 'catalogItem',
+  indexes: [
+    { fields: ['brand', 'sku'], unique: true },
+    { fields: ['status', 'createdAt'], where: { field: 'sku', exists: true } },
+  ],
+  fields: {
+    brand: text({ required: true }),
+    sku: text({ required: true }),
+    status: text({ index: true }),
+  },
+})
+```
+
+Field-level `index: true` requests a B-tree. A unique field already supplies an index. Model indexes retain the declared column order. Use dot paths for scalar group children. Localized keys include locale first. All keys and the optional predicate must live on one physical table. The predicate supports IS NOT NULL (`exists: true`) and IS NULL (`exists: false`). Structured JSON, virtual values, nested array rows and relationship pairs cannot be keys.
+
+PostgreSQL permits multiple nulls in a unique key. Require every component for mandatory uniqueness. Constraints apply to physical rows, including retained rows. Publishing collections enforce them when writing the published table. Separate draft and historical snapshots do not reserve values.
+
+Generate and review the migration. Resolve any existing duplicate data explicitly before applying a unique constraint. Removal and renaming remain subject to the existing destructive migration ownership guard. Do not edit historical migrations.

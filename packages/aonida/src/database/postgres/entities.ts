@@ -78,6 +78,10 @@ function modelTable(table: PhysicalTable, singleton: boolean, parentTable: strin
     if (column.unique) uniques.push({ name: constraintName('uq', table.name, ...path), properties: table.kind === 'localized' ? ['locale', column.name] : [column.name] })
     if (column.relationTo) indexes.push({ name: constraintName('ix', table.name, ...path), properties: [column.name] })
   }
+  for (const index of table.indexes ?? []) {
+    const target = index.unique ? uniques : indexes
+    target.push({ name: index.name, properties: [...index.properties], ...(index.where ? { where: index.where } : {}) })
+  }
   return new EntitySchema({ name: table.name, tableName: projected ? recordTable(table.name) : table.name, properties, indexes, uniques, checks } as never)
 }
 

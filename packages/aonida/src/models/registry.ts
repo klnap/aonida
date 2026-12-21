@@ -465,7 +465,7 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 }
 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
-  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'immutable', 'trackChanges', 'content', 'admin']
+  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'trackChanges', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength'],
     textarea: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength', 'minRows', 'maxRows'],
@@ -518,7 +518,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (typeof field.pattern !== 'string' || !isSafeFieldPattern(field.pattern)) fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" must be a valid bounded pattern using literals, character classes, anchors, and at most one quantifier.`)
   }
   if (field.admin !== undefined) validateFieldAdmin(field.admin, field.type, `${path}.${field.name}.admin`)
-  for (const key of ['localized', 'unique', 'immutable'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
+  for (const key of ['localized', 'unique', 'index', 'immutable'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
   if (field.required !== undefined && typeof field.required !== 'boolean' && typeof field.required !== 'function')
     validateCondition(field.required, path + '.' + field.name + '.required')
   if (field.immutable !== undefined && ['computed', 'generated'].includes(field.type)) fail('INVALID_FIELD', 'Derived fields cannot be immutable.')

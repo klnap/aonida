@@ -9,7 +9,8 @@
 - Added candidate validation with typed scalar factories and sequential async Zod refinements. Framework and modules builds, the consumer type project and 52 focused tests passed, including PostgreSQL mutation rollback. Validation still runs inside the existing transaction.
 - Added creation-only default callbacks, sibling dependency resolution and immutable value checks across updates, discard and revision restore. Verified 53 focused tests plus two policy tests and the consumer type project. Static table column defaults only.
 - Added bounded logical conditions, dependency checks, conditional requiredness and document form visibility and read-only evaluation. Framework and modules built, 65 focused tests passed. Browser verification remains open.
-- Remaining work includes async execution outside transaction locks, scoped services, advisory issues, sensitive fields, database indexes, telephone, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
+- Added PostgreSQL scalar, compound, unique and null-predicate indexes. Verified additive schema convergence, concurrent inserts, localized keys, duplicate-data rollback and an indexed lookup on 10,000 rows. Destructive changes retain the reviewed migration requirement.
+- Remaining work includes async execution outside transaction locks, scoped services, advisory issues, sensitive fields, telephone, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
 - Encryption and protected search remain outside this stage.
 
 ## Stage 15.6.7.B · SQLite cache provider

@@ -1,3 +1,4 @@
+import { compileIndexes, type CompiledIndex } from './indexes.js'
 import { comparisons } from '../contracts/dashboard/field-condition.js'
 import { isTextField } from './text-field.js'
 import { compileLifecycle, type CompiledLifecycle } from './lifecycle.js'
@@ -31,6 +32,7 @@ export interface CompiledField {
   readonly requiredWhen?: import('./types.js').FieldRequirement
   /** Server-only Zod rules. Kept non-enumerable in compiled models and never sent to clients. */
   readonly validate?: import('./validation.js').FieldValidation
+  readonly index?: true
   readonly unique: boolean
   readonly readOnly?: boolean
   readonly trackChanges: boolean
@@ -106,6 +108,7 @@ export interface CompiledBlock {
 }
 
 export interface CompiledModel {
+  readonly indexes?: readonly CompiledIndex[]
   readonly access?: import("../../../modules/auth/record-access.js").ModelRecordAccess
   readonly adminSearch?: CompiledModelSearch
   readonly search?: CompiledModelSearch
@@ -459,7 +462,9 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
         !compiledFields.some(field => field.name === manualOrderField && field.type === 'number' && !field.localized && !field.unique))) {
       fail('INVALID_FIELD', `Manual ordering for "${model.id}" requires a shared, non-unique number field on a publishing collection.`)
     }
+    const indexes = compileIndexes(model.id, compiledFields, model.indexes)
     const compiled: CompiledModel = {
+      ...(indexes.length ? { indexes } : {}),
       id: model.id,
       idPrefix: model.idPrefix ?? defaultDocumentIdPrefix(model.id),
       ...(model.access !== undefined ? { access: model.access } : {}),
@@ -569,6 +574,7 @@ function compileField(
     ...(rendererModule ? { rendererModule } : {}),
     localized,
     required: field.type === 'identifier' || field.required === true,
+    ...(field.index ? { index: true as const } : {}),
     unique: field.type === 'identifier' || field.unique === true,
     ...(field.type === 'identifier' && 'from' in field && typeof field.from === 'string' ? { identifierFrom: field.from } : {}),
     ...(field.type === 'identifier' && 'previousName' in field && typeof field.previousName === 'string' ? { previousName: field.previousName } : {}),
