@@ -21,7 +21,16 @@ export async function moveTable(db: Database, schema: string, table: string, nam
   const [check] = await db.execute(sql`SELECT EXISTS (SELECT FROM pg_depend
     WHERE classid='pg_class'::regclass AND objid=to_regclass(${schema + '."' + table + '"'}) AND deptype='e') AS extension`)
   if (check.extension) throw Error('Cannot move extension table ' + table)
-  if (name !== table) await db.execute(sql`ALTER TABLE ${source} RENAME TO ${sql.identifier(name)}`)
+  if (name !== table) {
+    // Both Search and Cache historically used sources_pkey. A table
+    // rename alone leaves the original index and constraint names intact.
+    const indexes = await db.execute(sql`SELECT i.relname FROM pg_class i JOIN pg_index x ON x.indexrelid=i.oid
+      WHERE x.indrelid=to_regclass(${schema + '.' + table})`)
+    for (const index of indexes) if (index.relname.startsWith(table + '_'))
+      await db.execute(sql`ALTER INDEX ${sql.identifier(schema, index.relname)}
+        RENAME TO ${sql.identifier(name + index.relname.slice(table.length))}`)
+    await db.execute(sql`ALTER TABLE ${source} RENAME TO ${sql.identifier(name)}`)
+  }
   await db.execute(sql`ALTER TABLE ${sql.identifier(schema, name)} SET SCHEMA public`)
 }
 

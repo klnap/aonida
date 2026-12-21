@@ -252,8 +252,11 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
       const rest = pending.filter(name => names.indexOf(name) > baseline)
       if (!shared) {
         // Replay the immutable Playground projections while their native dependencies exist.
-        const historical = rest.filter(name => name < 'Migration20261220130001')
+        const projections = ['Migration20261218170338_reference_storage', 'Migration20261218192719_page_order', 'Migration20261220130000_parent_versions']
+        const historical = rest.filter(name => projections.includes(name))
         applied.push(...await run(historical))
+        // The last repair verifies exact historical function bodies before rebinding.
+        if (names.includes(projections[0]!) && !names.includes(projections[2]!)) return { applied, native }
         const installed = await nativeStatuses(db, options.hierarchy === true, true)
         await consolidate(db, installed.map(item => item.owner.slice(7)), true)
       }

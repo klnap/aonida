@@ -25,7 +25,7 @@ async function withOutbox<T>(run: (outbox: ReturnType<typeof postgresOutbox>, db
     })
   } finally { await folder.dispose() }
 }
-const count = async (db: ReturnType<typeof databaseOf>, table: string) => Number((await db.execute(sql`SELECT count(*)::int AS n FROM ${sql.identifier('aonida_outbox',table)}`))[0].n)
+const count = async (db: ReturnType<typeof databaseOf>, table: string) => Number((await db.execute(sql`SELECT count(*)::int AS n FROM ${sql.identifier('public',table)}`))[0].n)
 const ids = (n: number) => Array.from({ length: n }, () => crypto.randomUUID())
 
 describe('transactional outbox', () => {

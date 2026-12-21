@@ -14,8 +14,6 @@ import type { TestSQL } from '../../../tooling/testing/postgres/support.js'
 
 async function withJobs<T>(run: (jobs: ReturnType<typeof postgresJobs>, sql: TestSQL, queryCount: () => number) => Promise<T>): Promise<T> {
   return withDatabase(async (url, sql) => {
-    await sql.unsafe('CREATE SCHEMA aonida_jobs')
-    await sql.unsafe('SET search_path TO aonida_jobs, public')
     for (const statement of jobsSchemaStatements) await sql.unsafe(statement)
     const orm = await createOrm({ url, maxConnections: 8 })
     const db = databaseOf(orm.em)
@@ -38,10 +36,10 @@ describe('PostgreSQL jobs', () => {
       const tables = await sql.unsafe(`SELECT to_regclass('public.cms_job_execution') AS executions,
         to_regclass('public.cms_job_attempt') AS attempts, to_regclass('public.cms_job_schedule') AS schedules,
         to_regclass('public.cms_job_worker') AS workers`) as { executions: string | null; attempts: string | null; schedules: string | null; workers: string | null }[]
-      expect(tables[0]?.executions).toBe('public.cms_job_execution')
-      expect(tables[0]?.attempts).toBe('public.cms_job_attempt')
-      expect(tables[0]?.schedules).toBe('public.cms_job_schedule')
-      expect(tables[0]?.workers).toBe('public.cms_job_worker')
+      expect(tables[0]?.executions).toBe('cms_job_execution')
+      expect(tables[0]?.attempts).toBe('cms_job_attempt')
+      expect(tables[0]?.schedules).toBe('cms_job_schedule')
+      expect(tables[0]?.workers).toBe('cms_job_worker')
     })
   })
 
