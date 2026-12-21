@@ -8,107 +8,119 @@ Top-level storage assumes ordinary persisted fields. A group flattens child path
 
 Public filtering and sorting require explicit Content access on the model and field. A listed capability still requires the corresponding operation permission. Group and array filters are structural. A reference requires a public target. Search lists potential indexed text or administrative search sources from the Content search compiler. Field visibility, configured paths and permissions still apply.
 
-| Helper | Logical type | PostgreSQL | Specific keys | Public filter / sort | Search |
-| --- | --- | --- | --- | --- | --- |
-| `measurement` | json | jsonb + numeric(180,0) | unit, units, min, max, precision | Local API only / Local API only | — |
-| `dimensions` | group | measurement columns per axis | unit, units, axes, precision | by axis in Local API | — |
-| `quantity` | group | numeric + text | units, defaultUnit, min, max | by child | — |
-| `partialDate` | text | text | precision, approximate, uncertain, intervals | text / lexical | admin |
-| `year` | text | text | year only | text / lexical | admin |
-| `month` | text | text | year and month | text / lexical | admin |
-| `schedule` | json | jsonb | timezone, exceptions, multipleIntervals | no / no | — |
-| `recurrence` | json | jsonb | frequencies, exceptions | no / no | — |
-| `identifier` | string | text | from, previousName | yes / yes | admin |
-| `primitiveList` | json | jsonb | itemType, minItems, maxItems, uniqueItems | no / no | — |
-| `dictionary` | json | jsonb | valueType | no / no | — |
-| `slug` | string | text | source, minLength, maxLength | no / no | admin |
-| `union` | json | jsonb | variants | no / no | — |
-| `computed` | resultType | derived | resultType, expression, precision, scale, roundingMode | no / no | — |
-| `generated` | resultType | result column | resultType, expression, precision, scale, roundingMode | no / no | — |
-| `externalReference` | string | text | allowedHosts | no / no | — |
-| `userReference` | string | text | — | no / no | — |
-| `integer` | number | double precision | min, max, step | no / no | admin |
-| `text` | string | text | trim, case, unicode, normalize, minLength, maxLength | yes / yes | text |
-| `textarea` | string | text | trim, case, unicode, normalize, minLength, maxLength, minRows, maxRows | yes / yes | text |
-| `richText` | richText | jsonb | editor, minLength, maxLength, minWords, maxWords, allowedNodes, allowedMarks, headingLevels, linkProtocols | no / no | text |
-| `reference` | ID or polymorphic | text, pairs or jsonb | target argument, many, inverse, assignment, filter, fields (association rows), minItems and maxItems (rows) | yes / no | — |
-| `media` | json | jsonb | to, many, usage (single only) | no / no | — |
-| `image` | assetUsage | jsonb | accept, maxSize, minWidth, maxWidth, minHeight, maxHeight, aspectRatio, crop, focalPoint, requireAlt | no / no | — |
-| `video` | assetUsage | jsonb | image options, minDuration, maxDuration | no / no | — |
-| `audio` | assetUsage | jsonb | accept, maxSize, minDuration, maxDuration | no / no | — |
-| `file` | assetUsage | jsonb | accept, maxSize | no / no | — |
-| `gallery` | array | jsonb | min, max, to | structural / no | — |
-| `embed` | json | jsonb | providers | no / no | — |
-| `imageMap` | group | source usage + marker array | to, shapes, fields | structural / no | — |
-| `group` | group | child columns | fields | yes / no | — |
-| `array` | array | jsonb | fields, minRows, maxRows, uniqueBy | yes / no | — |
-| `blocks` | blocks | jsonb | blocks, minRows, maxRows | no / no | — |
-| `email` | string | text | minLength, maxLength | no / no | admin |
-| `telephone` | string | text | minLength, maxLength, countries, defaultCountry, types, extension | no / no | — |
-| `url` | string | text | minLength, maxLength | no / no | admin |
-| `color` | string | text | alpha, palette | no / no | — |
-| `icon` | string | text | — | no / no | — |
-| `code` | string | text | language | no / no | — |
-| `markdown` | string | text | — | no / no | — |
-| `number` | number | double precision | min, max, step, precision | yes / yes | admin |
-| `percentage` | number | double precision | min, max, step, precision | no / no | — |
-| `slider` | number | double precision | min, max, step | no / no | — |
-| `rating` | number | double precision | max | no / no | — |
-| `boolean` | boolean | boolean | — | yes / yes | — |
-| `select` | string | text | options, optionsFrom, dependsOn | yes / yes | admin |
-| `radioGroup` | string | text | options, optionsFrom | no / no | — |
-| `segmentedControl` | string | text | options, optionsFrom | no / no | — |
-| `buttonGroup` | string | text | options, optionsFrom | no / no | — |
-| `cardSelect` | string | text | options, optionsFrom | no / no | — |
-| `multiSelect` | json | jsonb | options, optionsFrom, minSelections, maxSelections | no / no | — |
-| `checkboxGroup` | json | jsonb | options, optionsFrom, minSelections, maxSelections | no / no | — |
-| `alignment` | string | text | — | no / no | — |
-| `tags` | json | jsonb | minItems, maxItems | no / no | — |
-| `country` | string | text | — | no / no | — |
-| `language` | string | text | — | no / no | — |
-| `locale` | string | text | — | no / no | — |
-| `currency` | string | text | — | no / no | — |
-| `timezone` | string | text | — | no / no | — |
-| `time` | string | text | — | no / no | — |
-| `duration` | number | double precision | min, max, unit | no / no | — |
-| `dateRange` | json | jsonb | — | no / no | — |
-| `dateTimeRange` | json | jsonb | — | no / no | — |
-| `timeRange` | json | jsonb | — | no / no | — |
-| `geolocation` | json | jsonb | — | no / no | — |
-| `geoJSON` | json | jsonb | geometry, maxBytes, maxPositions | no / no | — |
-| `address` | json | jsonb | — | no / no | — |
-| `bigInteger` | bigInteger | numeric | precision, minValue, maxValue | yes / yes | admin |
-| `decimal` | decimal | numeric | precision, scale, roundingMode, minValue, maxValue | yes / yes | admin |
-| `money` | json | jsonb | precision, scale, roundingMode, currencies | no / no | — |
-| `numberRange` | json | jsonb | min, max | no / no | — |
-| `decimalRange` | json | jsonb | precision, scale, roundingMode, minValue, maxValue | no / no | — |
-| `date` | date | date | — | yes / yes | admin |
-| `datetime` | datetime | timestamp | — | yes / yes | admin |
-| `link` | string or group | text or group columns | types, models, label, target, rel | no / no | — |
-| `json` | json | jsonb | — | no / no | — |
-| `mediaFraming` | json | jsonb | — | no / no | — |
-| `table` | json | jsonb | columns, maxColumns, maxRows, allowedColumnTypes | no / no | — |
-| `barcode` | string | text | preset | yes / yes | text |
-| `qrCode` | string | text | preset | yes / yes | text |
-| `iban` | string | text | preset | yes / yes | text |
-| `bic` | string | text | preset | yes / yes | text |
-| `taxId` | string | text | country | yes / yes | text |
-| `postalCode` | string | text | country | yes / yes | text |
-| `isbn` | string | text | preset | yes / yes | text |
-| `issn` | string | text | preset | yes / yes | text |
-| `orcid` | string | text | preset | yes / yes | text |
-| `doi` | string | text | preset | yes / yes | text |
-| `ipAddress` | string | text | preset | yes / yes | text |
-| `domain` | string | text | preset | yes / yes | text |
-| `hostname` | string | text | preset | yes / yes | text |
-| `uuid` | string | text | preset | yes / yes | text |
-| `semver` | string | text | preset | yes / yes | text |
-| `cron` | string | text | preset | yes / yes | text |
-| `mimeType` | string | text | preset | yes / yes | text |
-| `gradient` | json | jsonb | preset | no / no | — |
-| `colorPalette` | json | jsonb | preset | no / no | — |
-| `socialLink` | string | text | hosts | yes / yes | text |
-| `signature` | json | jsonb | preset | no / no | — |
+## Capability matrix
+
+**S** means supported. **R** means supported with restrictions. **D** means unsupported by design. **N** means not applicable. **M** identifies a missing dedicated control. **U** means unverified. A dash in Search means no native source. The restrictions below apply to every row.
+
+- **Validation** covers direct Zod and asynchronous candidate validation on native inputs. Presets can own their schema and restrict custom options. Use model validation for cross-field rules. The logical type column describes logical storage, not a Zod transformation result. Dates, exact decimals and large integers cross the wire as strings. JSON presets use the structured values in the linked examples.
+- **Defaults and conditions** run at the model boundary. Defaults apply on creation, including explicit sibling dependencies where supported. Required, read-only and visibility rules have different effects. Only server validation and permissions govern a write. Hiding a control preserves its value. Immutable assignments prevent later changes. Derived results are read-only. Presets expose only the options of their own factory.
+- **Index and uniqueness** refer to independent PostgreSQL columns. An index can be declared on eligible group children. Use the model index list for composite uniqueness within one localization scope. The locale is part of each localized key. Use array `uniqueBy` for repeated row values. A measurement index compares canonical quantities. A unique field does not need a duplicate ordinary index. A model index can address a stored scalar even when its preset has no direct index option.
+- **Batch** lists eligible collection operations, subject to tracking, uniqueness, field name, locale, write permission and document state. Text can also support replacement. **Editor** reports interactive evidence for specialized controls. M still permits the underlying JSON editor. Other table cells and per-helper bulk workflows remain unverified unless covered by a specific example. Collection columns exclude sensitive fields.
+- **Transfer, revisions and publication** use the underlying document shape and stable row IDs. Only writable, non-sensitive properties are import candidates. Reference fields require an accessible target. Untracked data is omitted from inspection. Publication revalidates the effective document. Group children can split by locale but repeated structures share their enclosing scope.
+- **Public serialization** requires explicit access. Public filter and sort eligibility below does not grant projection. Local API measurement filters and output units are separate. Dimensions use per-axis Local API predicates, quantity uses child fields and partial dates compare lexically. Omitted precision is never filled for comparison. A sensitive field cannot be public. The three fixed sensitive presets have no opt-out.
+- **Extensibility** follows the registered native storage type. Wrap a helper for reusable configuration or register a module field and renderer. A custom type does not inherit reference traversal or search permission by name.
+
+| Helper | Logical type | PostgreSQL | Specific keys | Public filter / sort | Search | Validation | Defaults | Sensitive | Index | Batch | Editor | Transfer |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `measurement` | json | jsonb + numeric(180,0) | unit, units, min, max, precision | no / no | — | S | R | R | R | D | S | R |
+| `dimensions` | group | measurement columns per axis | unit, units, axes, precision | no / no | — | R | D | D | children | D | R | R |
+| `quantity` | group | numeric + text | units, defaultUnit, min, max | no / no | — | R | D | D | children | D | R | R |
+| `partialDate` | text | text | precision, approximate, uncertain, intervals | no / no | text | R | D | D | R | set | U | R |
+| `year` | text | text | year only | no / no | text | R | D | D | R | set | U | R |
+| `month` | text | text | year and month | no / no | text | R | D | D | R | set | U | R |
+| `schedule` | json | jsonb | timezone, exceptions, multipleIntervals | no / no | — | R | D | D | D | D | M | R |
+| `recurrence` | json | jsonb | frequencies, exceptions | no / no | — | R | D | D | D | D | M | R |
+| `identifier` | string | text | from, previousName | yes / yes | admin | S | U | D | R | D | U | R |
+| `primitiveList` | json | jsonb | itemType, minItems, maxItems, uniqueItems | no / no | — | S | R | R | D | D | U | R |
+| `dictionary` | json | jsonb | valueType | no / no | — | S | R | R | D | D | U | R |
+| `slug` | string | text | source, minLength, maxLength | no / no | admin | S | R | R | R | D | U | R |
+| `union` | json | jsonb | variants | no / no | — | S | R | R | D | D | U | R |
+| `computed` | resultType | derived | resultType, expression, precision, scale, roundingMode | no / no | — | N | N | D | D | D | N | D |
+| `generated` | resultType | result column | resultType, expression, precision, scale, roundingMode | no / no | — | N | N | D | R | D | N | D |
+| `externalReference` | string | text | allowedHosts | no / no | — | S | R | R | R | D | U | R |
+| `userReference` | string | text | — | no / no | — | S | R | D | D | D | U | R |
+| `integer` | number | double precision | min, max, step | no / no | admin | S | R | R | R | D | U | R |
+| `text` | string | text | trim, case, unicode, normalize, minLength, maxLength | yes / yes | text | S | R | R | R | set | U | R |
+| `textarea` | string | text | trim, case, unicode, normalize, minLength, maxLength, minRows, maxRows | yes / yes | text | S | R | R | R | replace | U | R |
+| `richText` | richText | jsonb | editor, minLength, maxLength, minWords, maxWords, allowedNodes, allowedMarks, headingLevels, linkProtocols | no / no | text | S | R | D | D | replace | R | R |
+| `reference` | ID or polymorphic | text, pairs or jsonb | target argument, many, inverse, assignment, filter, fields (association rows), minItems and maxItems (rows) | yes / no | — | S | U | D | U | D | R | R |
+| `media` | json | jsonb | to, many, usage (single only) | no / no | — | S | R | D | D | D | R | R |
+| `image` | assetUsage | jsonb | accept, maxSize, minWidth, maxWidth, minHeight, maxHeight, aspectRatio, crop, focalPoint, requireAlt | no / no | — | R | D | D | D | D | R | R |
+| `video` | assetUsage | jsonb | image options, minDuration, maxDuration | no / no | — | R | D | D | D | D | R | R |
+| `audio` | assetUsage | jsonb | accept, maxSize, minDuration, maxDuration | no / no | — | R | D | D | D | D | R | R |
+| `file` | assetUsage | jsonb | accept, maxSize | no / no | — | R | D | D | D | D | R | R |
+| `gallery` | array | jsonb | min, max, to | no / no | — | R | D | D | D | D | R | R |
+| `embed` | json | jsonb | providers | no / no | — | R | D | D | D | D | M | R |
+| `imageMap` | group | source usage + marker array | to, shapes, fields | no / no | — | R | D | D | children | D | R | R |
+| `group` | group | child columns | fields | yes / no | — | S | R | D | children | D | R | R |
+| `array` | array | jsonb | fields, minRows, maxRows, uniqueBy | yes / no | — | S | D | D | D | D | R | R |
+| `blocks` | blocks | jsonb | blocks, minRows, maxRows | no / no | — | S | D | D | D | D | R | R |
+| `email` | string | text | minLength, maxLength | no / no | admin | S | R | R | R | replace | U | R |
+| `telephone` | string | text | minLength, maxLength, countries, types, defaultCountry, extension | no / no | — | S | R | R | R | replace | S | R |
+| `url` | string | text | minLength, maxLength | no / no | admin | S | R | R | R | replace | U | R |
+| `color` | string | text | alpha, palette | no / no | — | S | R | R | R | D | U | R |
+| `icon` | string | text | — | no / no | — | S | R | R | R | D | U | R |
+| `code` | string | text | language | no / no | — | S | R | R | R | D | U | R |
+| `markdown` | string | text | — | no / no | — | S | R | R | R | replace | U | R |
+| `number` | number | double precision | min, max, step, precision | yes / yes | admin | S | R | R | R | set | U | R |
+| `percentage` | number | double precision | min, max, step, precision | no / no | — | S | R | R | R | D | U | R |
+| `slider` | number | double precision | min, max, step | no / no | — | S | R | R | R | D | U | R |
+| `rating` | number | double precision | max | no / no | — | S | R | R | R | D | U | R |
+| `boolean` | boolean | boolean | — | yes / yes | — | S | R | R | R | set | U | R |
+| `select` | string | text | options (list or callback), optionsFrom, dependsOn | yes / yes | admin | S | R | R | R | set | S | R |
+| `radioGroup` | string | text | options, optionsFrom | no / no | — | S | R | R | R | D | U | R |
+| `segmentedControl` | string | text | options, optionsFrom | no / no | — | S | R | R | R | D | U | R |
+| `buttonGroup` | string | text | options, optionsFrom | no / no | — | S | R | R | R | D | U | R |
+| `cardSelect` | string | text | options, optionsFrom | no / no | — | S | R | R | R | D | U | R |
+| `multiSelect` | json | jsonb | options, optionsFrom, minSelections, maxSelections | no / no | — | S | R | R | D | D | U | R |
+| `checkboxGroup` | json | jsonb | options, optionsFrom, minSelections, maxSelections | no / no | — | S | R | R | D | D | U | R |
+| `alignment` | string | text | — | no / no | — | S | R | R | R | D | U | R |
+| `tags` | json | jsonb | minItems, maxItems | no / no | — | S | R | R | D | D | U | R |
+| `country` | string | text | — | no / no | — | S | R | R | R | D | U | R |
+| `language` | string | text | — | no / no | — | S | R | R | R | D | U | R |
+| `locale` | string | text | — | no / no | — | S | R | R | R | D | U | R |
+| `currency` | string | text | — | no / no | — | S | R | R | R | D | U | R |
+| `timezone` | string | text | — | no / no | — | S | R | R | R | D | U | R |
+| `time` | string | text | — | no / no | — | S | R | R | R | D | U | R |
+| `duration` | number | double precision | min, max, unit | no / no | — | S | R | R | R | D | U | R |
+| `dateRange` | json | jsonb | — | no / no | — | S | R | R | D | D | U | R |
+| `dateTimeRange` | json | jsonb | — | no / no | — | S | R | R | D | D | U | R |
+| `timeRange` | json | jsonb | — | no / no | — | S | R | R | D | D | U | R |
+| `geolocation` | json | jsonb | — | no / no | — | S | R | R | D | D | U | R |
+| `geoJSON` | json | jsonb | geometry, maxBytes, maxPositions | no / no | — | R | D | D | D | D | M | R |
+| `address` | json | jsonb | — | no / no | — | S | R | R | D | D | U | R |
+| `bigInteger` | bigInteger | numeric | precision, minValue, maxValue | yes / yes | admin | S | R | R | R | D | U | R |
+| `decimal` | decimal | numeric | precision, scale, roundingMode, minValue, maxValue | yes / yes | admin | S | R | R | R | D | U | R |
+| `money` | json | jsonb | precision, scale, roundingMode, currencies | no / no | — | S | R | R | D | D | U | R |
+| `numberRange` | json | jsonb | min, max | no / no | — | S | R | R | D | D | U | R |
+| `decimalRange` | json | jsonb | precision, scale, roundingMode, minValue, maxValue | no / no | — | S | R | R | D | D | U | R |
+| `date` | date | date | — | yes / yes | admin | S | R | R | R | set | U | R |
+| `datetime` | datetime | timestamp | — | yes / yes | admin | S | R | R | R | set | U | R |
+| `link` | string or group | text or group columns | types, models, label, target, rel | no / no | — | S | U | D | U | D | U | R |
+| `json` | json | jsonb | — | no / no | — | S | R | R | D | D | U | R |
+| `mediaFraming` | json | jsonb | — | no / no | — | S | R | R | D | D | U | R |
+| `table` | json | jsonb | columns, maxColumns, maxRows, allowedColumnTypes | no / no | — | S | R | D | D | D | R | R |
+| `barcode` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `qrCode` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `iban` | string | text | preset | no / no | — | R | D | fixed | R | D | U | D |
+| `bic` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `taxId` | string | text | country | no / no | — | R | D | fixed | R | D | U | D |
+| `postalCode` | string | text | country | no / no | text | R | D | R | R | set | U | R |
+| `isbn` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `issn` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `orcid` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `doi` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `ipAddress` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `domain` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `hostname` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `uuid` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `semver` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `cron` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `mimeType` | string | text | preset | no / no | text | R | D | R | R | set | U | R |
+| `gradient` | json | jsonb | preset | no / no | — | R | D | R | D | D | U | R |
+| `colorPalette` | json | jsonb | preset | no / no | — | R | D | R | D | D | U | R |
+| `socialLink` | string | text | hosts | no / no | text | R | D | R | U | set | U | R |
+| `signature` | json | jsonb | preset | no / no | — | R | D | fixed | D | D | U | D |
 
 ## Sensitive fields
 
