@@ -1,0 +1,114 @@
+import { test, expect } from 'vite-plus/test'
+import { scenario } from './testing/management.mjs'
+import { Model, text, telephone, measurement, select } from '../src/models/declarations.js'
+import { createRequire } from 'node:module'
+const tools = process.env.AONIDA_BROWSER_TOOLS
+const origin = 'http://127.0.0.1:4178'
+const models = [
+  Model.collection({
+    name: 'managed',
+    localization: 'none',
+    fields: {
+      title: text(),
+      phone: telephone({ defaultCountry: 'PL' }),
+      weight: measurement({ unit: 'kg', units: ['kg', 'lb'], precision: 3 }),
+      country: select({ options: ['PL', 'DE'] }),
+      city: select({
+        dependsOn: ['country'],
+        options: ({ document }) => (document.country === 'PL' ? ['Warsaw'] : ['Berlin']),
+      }),
+    },
+    lifecycle: { drafts: true, revisions: true },
+  }),
+]
+test.runIf(tools)(
+  'specialized fields in the managed collection editor',
+  async () =>
+    scenario(
+      async (context) => {
+        const { dashboard, services } = context
+        const { chromium } = createRequire(tools + '/package.json')('playwright')
+        const browser = await chromium.launch({ executablePath: process.env.CHROME })
+        try {
+          const client = await dashboard()
+          const { id } = await services.api.create({
+            model: 'managed',
+            data: { title: 'Fixture', country: 'PL', weight: { value: '10', unit: 'lb' } },
+          })
+          const page = await browser.newPage({ viewport: { width: 1440, height: 950 } })
+          page.setDefaultTimeout(10000)
+          const calls = []
+          const errors = []
+          page.on('pageerror', (err) => errors.push(err.message))
+
+          await page.route('**/*', async (r) => {
+            const req = r.request(),
+              url = new URL(req.url()),
+              path = url.pathname
+            if (url.origin !== origin) return r.abort()
+            if (path.startsWith('/api/')) {
+              calls.push(
+                path.endsWith('/tags') ? req.postDataJSON().action : req.method() + ' ' + path,
+              )
+              const result = await client.fetcher(req.url(), {
+                method: req.method(),
+                headers: req.headers(),
+                body: req.postData(),
+              })
+              return r.fulfill({
+                status: result.status,
+                contentType: result.headers.get('content-type') || 'application/json',
+                body: Buffer.from(await result.arrayBuffer()),
+              })
+            }
+            if (/^\/dashboard\/_assets\/[A-Za-z0-9._-]+$/.test(path))
+              return r.fulfill({ path: process.env.AONIDA_BROWSER_BUILD + '/' + path.slice(11) })
+            if (req.resourceType() !== 'document') return r.abort()
+            return r.fulfill({ path: process.env.AONIDA_BROWSER_BUILD + '/index.html' })
+          })
+
+          await page.goto(origin + '/dashboard/managed/' + id)
+          await page.locator('input[type=tel]').waitFor()
+          await page.locator('input[inputmode=decimal]').waitFor()
+          expect(calls.filter((s) => s.endsWith('field-options'))).toHaveLength(0)
+          const choose = async (control, value) => {
+            await control.click()
+            await page.getByRole('option', { name: value, exact: true }).click()
+          }
+          await choose(page.locator('#field-city'), 'Warsaw')
+          expect(calls.filter((s) => s.endsWith('field-options'))).toHaveLength(1)
+          await choose(page.getByLabel('Measurement unit', { exact: true }), 'kg')
+          const weight = page.locator('input[inputmode=decimal]')
+          expect(await weight.inputValue()).toBe('4.536')
+          const phone = page.locator('input[type=tel]')
+          await phone.fill('512 345 678')
+          await phone.press('Tab')
+          const read = () => services.api.findById({ model: 'managed', id, stage: 'draft' })
+          await expect
+            .poll(async () => (await read()).phone, { timeout: 10000 })
+            .toBe('+48512345678')
+          expect((await read()).weight).toEqual({ value: '10', unit: 'lb' })
+          expect((await read()).city).toBe('Warsaw')
+          await weight.fill('4.25')
+          await weight.press('Tab')
+          await expect
+            .poll(async () => (await read()).weight, { timeout: 10000 })
+            .toEqual({ value: '4.25', unit: 'kg' })
+          await choose(page.locator('#field-country'), 'DE')
+          await page.getByText('This choice is unavailable. Select another value.').waitFor()
+          await choose(page.locator('#field-city'), 'Berlin')
+          await expect.poll(async () => (await read()).city, { timeout: 10000 }).toBe('Berlin')
+          expect(calls.filter((s) => s.endsWith('field-options'))).toHaveLength(2)
+          expect(errors).toEqual([])
+        } finally {
+          await browser.close()
+        }
+      },
+      [],
+      undefined,
+      undefined,
+      undefined,
+      { models },
+    ),
+  90000,
+)
