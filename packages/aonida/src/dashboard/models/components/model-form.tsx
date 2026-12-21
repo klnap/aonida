@@ -2817,7 +2817,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       if (field.type !== 'json' && fieldHasUnparsedInput()) dashboardToast.error(uiMessage('validation.invalidJson'))
       else setFocused(true)
     }) : undefined,
-    onCopyValue: !mixedGroup ? copy : undefined,
+    onCopyValue: !mixedGroup && !field.sensitive ? copy : undefined,
     onPasteValue: !disabled && !pasting && !repeatable && !mixedGroup ? () => void paste() : undefined,
     onUndo: !disabled && availablePasteHistory && !availablePasteHistory.undone ? travelPaste : undefined,
     onRedo: !disabled && availablePasteHistory?.undone ? travelPaste : undefined,
