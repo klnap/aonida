@@ -1,4 +1,5 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto'
+import type { cacheCodec, Stored } from './codec.js'
+import { randomUUID } from 'node:crypto'
 import type { CacheStore } from './coordinator.js'
 
 export interface CacheWriteOptions {
@@ -26,9 +27,10 @@ export interface ApplicationCache {
 interface Runtime {
   ttl: number
   bytes: number
-  sign(key: string, value: string): string
+  codec: ReturnType<typeof cacheCodec>
+  sign(key: string, value: Stored): string
   available(): boolean
-  access<T>(work: (store: CacheStore) => Promise<T>): Promise<{ value: T } | undefined>
+  access<T>(work: (store: CacheStore<Stored>) => Promise<T>): Promise<{ value: T } | undefined>
 }
 
 // A bounded, signed invalidation journal per owner. Lost metadata is a miss.
@@ -84,13 +86,12 @@ export function applicationCaching(runtime?: Runtime) {
     const raw = JSON.stringify(value)
     return runtime!.sign(key, raw) + raw
   }
-  function decode<T>(key: string, raw?: string): T | undefined {
+  function decode<T>(key: string, raw?: Stored): T | undefined {
     if (raw === undefined) return
-    if (typeof raw === 'string' && Buffer.byteLength(raw) <= runtime!.bytes && /^[\w-]{43}/.test(raw)) {
-      const body = raw.slice(43)
-      if (timingSafeEqual(Buffer.from(raw.slice(0, 43)), Buffer.from(runtime!.sign(key, body)))) {
-        try { return JSON.parse(body) } catch { /* Corrupt entries are misses. */ }
-      }
+    const body = runtime!.codec.decode(raw, value => runtime!.sign(key, value))
+    if (body === null) return
+    if (body !== undefined) {
+      try { return JSON.parse(body) } catch { /* Corrupt entries are misses. */ }
     }
     metrics.ttlCorrupt++
   }
@@ -147,6 +148,7 @@ export function applicationCaching(runtime?: Runtime) {
       }
       if (!journal) return
       const entry = decode<Entry>(key, previous)
+      if (!entry && Buffer.isBuffer(previous)) return
       let hit: Entry | undefined
       if (entry?.data !== undefined) {
         if (entry.expires <= Date.now()) metrics.ttlExpired++
@@ -177,8 +179,9 @@ export function applicationCaching(runtime?: Runtime) {
       if (closed) return false
       if (state.hit?.data === data && state.hit.ttl === ttl && state.hit.generation === version &&
         JSON.stringify(state.hit.tags) === JSON.stringify(deps)) return true
-      const raw = encode(state.key, { data, ttl, generation: version, tags: deps, expires: Date.now() + ttl, nonce: randomUUID() })
-      if (Buffer.byteLength(raw) > runtime!.bytes) { metrics.ttlOversized++; return false }
+      const body = JSON.stringify({ data, ttl, generation: version, tags: deps, expires: Date.now() + ttl, nonce: randomUUID() })
+      if (Buffer.byteLength(body) + 43 > runtime!.bytes) { metrics.ttlOversized++; return false }
+      const raw = runtime!.codec.encode(body, value => runtime!.sign(state.key, value))
       const result = await runtime!.access(s => s.replace?.(state.key, state.previous, raw, ttl) ?? Promise.resolve(false))
       if (result?.value) metrics.ttlFills++
       else metrics.ttlAborted++

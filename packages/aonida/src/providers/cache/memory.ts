@@ -1,10 +1,11 @@
+import { binaryStore, type Stored } from './codec.js'
 import { limit, type CacheOptions, type CacheProvider } from './coordinator.js'
 
-export function memoryCache(options: CacheOptions & { maxEntries?: number; maxBytes?: number } = {}): CacheProvider {
+export function memoryCache(options: CacheOptions & { compression?: boolean; maxEntries?: number; maxBytes?: number } = {}): CacheProvider {
   const capacity = limit(options.maxEntries, 1024, 100000)
   const budget = limit(options.maxBytes, 16 * 1024 * 1024, 1024 ** 3)
-  return { ...options, open() {
-    const entries = new Map<string, { value: string; expires: number; size: number }>()
+  return { ...options, open: binaryStore(options.compression, () => {
+    const entries = new Map<string, { value: Stored; expires: number; size: number }>()
     let bytes = 0
     let evictions = 0
     const remove = (key: string) => {
@@ -40,7 +41,7 @@ export function memoryCache(options: CacheOptions & { maxEntries?: number; maxBy
       usage: () => ({ bytes, entries: entries.size, evictions }),
       close() { clearInterval(timer); entries.clear(); bytes = 0 },
     }
-    function put(key: string, value: string, ttl: number) {
+    function put(key: string, value: Stored, ttl: number) {
       const size = Buffer.byteLength(value) + Buffer.byteLength(key)
       if (size > budget) return false
       remove(key)
@@ -52,5 +53,5 @@ export function memoryCache(options: CacheOptions & { maxEntries?: number; maxBy
       bytes += size
       return true
     }
-  } }
+  }) }
 }

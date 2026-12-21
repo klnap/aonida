@@ -1,18 +1,19 @@
+import { binaryStore, storedValue } from './codec.js'
 import { OperationError } from '../../errors.js'
 import { cacheSettings, type CacheOptions, type CacheProvider } from './coordinator.js'
 
 /** One lazy, disposable connection per application. The cache controller bounds retries. */
 export function redisCache(options: CacheOptions & {
-  url: string; namespace: string; secret: string
+  compression?: boolean; url: string; namespace: string; secret: string
 }): CacheProvider {
-  const { url, namespace, secret, ...limits } = options
+  const { compression, url, namespace, secret, ...limits } = options
   const endpoint = typeof url === 'string' && URL.canParse(url) ? new URL(url) : undefined
   if (!endpoint || !['redis:', 'rediss:'].includes(endpoint.protocol) || !endpoint.hostname ||
     endpoint.search || endpoint.hash || !/^\/?\d*$/.test(endpoint.pathname))
     throw new OperationError('INVALID_CONFIG', 'Supply a Redis or TLS Redis cache URL with an optional database number.')
   const provider: CacheProvider = {
     ...limits, identity: () => ({ namespace, secret }),
-    open() {
+    open: binaryStore(compression, () => {
       type Client = import('ioredis').Redis
       let client: Client | undefined
       let connecting: Promise<Client> | undefined
@@ -47,13 +48,13 @@ export function redisCache(options: CacheOptions & {
       return {
         async get(key, maxBytes) {
           // Inclusive end allows the envelope verifier to reject a truncated oversized value.
-          return await execute(c => c.getrange(key, 0, maxBytes)) || undefined
+          return storedValue(await execute(c => c.getrangeBuffer(key, 0, maxBytes)))
         },
         async pair(key, journal, maxBytes) {
-          const values = await execute(c => c.eval(
+          const values = await execute(c => c.callBuffer('EVAL',
             "return {redis.call('GETRANGE', KEYS[1], 0, ARGV[1]), redis.call('GETRANGE', KEYS[2], 0, ARGV[1])}",
-            2, key, journal, maxBytes)) as [string, string]
-          return [values[0] || undefined, values[1] || undefined] as const
+            2, key, journal, maxBytes)) as [Buffer, Buffer]
+          return [storedValue(values[0]), storedValue(values[1])] as const
         },
         async set(key, value, ttl) { await execute(c => c.set(key, value, 'PX', ttl)) },
         async replace(key, expected, value, ttl) {
@@ -70,7 +71,7 @@ export function redisCache(options: CacheOptions & {
         },
         close() { closed = true; client?.disconnect() },
       }
-    },
+    }),
   }
   const { timeout } = cacheSettings(provider)
   return provider
