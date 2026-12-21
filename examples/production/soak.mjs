@@ -88,7 +88,7 @@ try {
       }
       if (tick === 0) {
         const order = await app.api.create({ model: 'order', data: { number: label + '-' + minute, state: 'pending' } }, access)
-        const shipment = await app.api.execute('orders.shipOrder', { id: order.id }, access)
+        const shipment = await app.api.execute('orders.shipOrder', { id: order.id, expectedVersion: order.version }, { ...access, idempotencyKey: crypto.randomUUID() })
         assert.equal(shipment.orderId, order.id)
         job = await app.jobs.enqueue('trial.square', 11)
         flow = await app.workflows.start('trial.import', 'Window ' + minute, { ...access, idempotencyKey: label + '-' + minute })

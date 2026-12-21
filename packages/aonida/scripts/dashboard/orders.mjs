@@ -8,17 +8,10 @@ try {
   for (const name of ['owner', 'writer', 'reader']) {
     const page = await browser.newPage()
     page.on('pageerror', error => console.error(error.message.slice(0, 200)))
-    const signIn = () => page.request.post(origin + '/api/auth/sign-in/email', {
-      headers: { origin }, data: { email: name + '@example.test', password: process.env.ORDER_TEST_PASSWORD },
-    })
-    let login = await signIn()
-    if (login.status() === 429) {
-      const seconds = Number(login.headers()['retry-after'] ?? 60)
-      assert.ok(seconds > 0 && seconds <= 120)
-      await new Promise(resolve => setTimeout(resolve, (seconds + 1) * 1000))
-      login = await signIn()
-    }
-    assert.equal(login.status(), 200)
+    const jar = JSON.parse(process.env.ORDER_SESSIONS)
+    await page.context().addCookies(jar[name].split('; ').map(pair => ({
+      name: pair.slice(0, pair.indexOf('=')), value: pair.slice(pair.indexOf('=') + 1), url: origin,
+    })))
     if (name === 'owner') {
       const post = await page.request.post(origin + '/api/admin/models/order/documents/' + process.env.ORDER_ID + '/comments?stage=draft', {
         headers: { origin }, data: { action: 'create', anchor: { scope: 'document' },
@@ -41,12 +34,30 @@ try {
       assert.equal(inbox.items[0].resource.commentId, mention.commentId)
     }
     const timeline = page.getByRole('region', { name: 'Order timeline' })
-    await timeline.getByText(name === 'writer' ? 'Order shipped' : 'Activity unavailable.', { exact: false }).waitFor({ timeout: 12000 })
-    const items = await timeline.getByRole('listitem').allTextContents()
-    assert.equal(items.length, name === 'writer' ? 2 : 0)
     if (name === 'writer') {
-      assert.match(items[0], /Order received/)
-      assert.match(items[1], /Order shipped/)
+      await timeline.getByText('No activity yet.').waitFor({ timeout: 12000 })
+      const keys = []
+      await page.route('**/management/v1/operations/orders.shipOrder', async route => {
+        keys.push(route.request().headers()['idempotency-key'])
+        const response = await route.fetch()
+        assert.equal(response.status(), 200)
+        if (keys.length === 1) return route.abort('failed') // lose the response after commit
+        await route.fulfill({ response })
+      })
+      const button = timeline.getByRole('button', { name: 'Ship order' })
+      await button.evaluate(element => { element.click(); element.click() })
+      await timeline.getByText(/Shipment unconfirmed/).waitFor()
+      assert.equal(keys.length, 1)
+      await timeline.getByRole('button', { name: 'Retry shipment' }).click()
+      await timeline.getByText(/Shipment confirmed/).waitFor()
+      await timeline.getByText(/Order shipped/).waitFor()
+      assert.equal(await timeline.getByRole('listitem').count(), 1)
+      assert.ok(keys[0])
+      assert.deepEqual(keys, [keys[0], keys[0]])
+    } else {
+      await timeline.getByText('Activity unavailable.').waitFor({ timeout: 12000 })
+      assert.equal(await timeline.getByRole('button', { name: 'Ship order' }).count(), 0)
+      assert.equal(await timeline.getByRole('listitem').count(), 0)
     }
     await page.goto(origin + '/dashboard/inbox')
     const mentions = page.getByRole('button', { name: 'Mentions only', exact: true })
@@ -60,5 +71,5 @@ try {
     assert.deepEqual(await group.locator('[aria-pressed=true]').allTextContents(), ['All'])
     await page.close()
   }
-  console.log('Verified authorized, chronological and denied Dashboard timelines and reader-only mention delivery.')
+  console.log('Verified authorized shipment, duplicate suppression, lost-response recovery, restricted timelines and reader-only mention delivery.')
 } finally { await browser.close() }

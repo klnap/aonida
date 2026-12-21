@@ -114,7 +114,7 @@ try {
     }
     if (multi) {
       data.order = (await app.api.create({ model: 'order', data: { number: '0001', state: 'pending' } }, access)).id
-      await app.api.execute('orders.shipOrder', { id: data.order }, access)
+      await app.api.execute('orders.shipOrder', { id: data.order, expectedVersion: 1 }, { ...access, idempotencyKey: crypto.randomUUID() })
       data.flow = await app.workflows.start('trial.import', 'Durable', { ...access, idempotencyKey: 'durable' })
     }
     save()

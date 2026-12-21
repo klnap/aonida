@@ -40,6 +40,7 @@ const trial = Module({
 const profile = process.env.PROFILE ?? 'C'
 export default Config({
   database: { url: process.env.DATABASE_URL! }, models: [article, author, asset],
+  ...(profile === 'C' && { encryption: { key: process.env.KEY_FILE ? readFileSync('/keys/receipts', 'utf8').trim() : process.env.AONIDA_BUILD_KEY! } }),
   modules: profile === 'A' ? [] : profile === 'B' ? [trial] : [trial, orders],
   delivery: { outbox: { source: 'https://cms:8443/', targets: [] } },
   authentication: {
