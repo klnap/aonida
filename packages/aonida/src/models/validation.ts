@@ -1,3 +1,4 @@
+import { conditionValue, evaluateCondition } from '../contracts/dashboard/field-condition.js'
 import { z } from 'zod'
 import type { JsonValue } from '../contracts/wire-types.js'
 import { ValidationError, validationIssuesFrom } from '../errors.js'
@@ -52,7 +53,7 @@ const planned = new WeakMap<readonly CompiledField[], readonly CompiledField[]>(
 function validators(fields: readonly CompiledField[]): readonly CompiledField[] {
   const cached = planned.get(fields)
   if (cached) return cached
-  const active = fields.filter(field => field.validate ||
+  const active = fields.filter(field => field.validate || field.requiredWhen ||
     field.fields && validators(field.fields).length ||
     field.columns && validators(field.columns).length ||
     field.blocks?.some(block => validators(block.fields).length))
@@ -112,6 +113,20 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
     for (const field of plan) {
       const path = prefix + '.' + field.name
       const value = Object.hasOwn(parent, field.name) ? parent[field.name] : undefined
+      const requirement = field.requiredWhen
+      if (requirement && (!draft || !model.publishing)) {
+        let required: boolean
+        try {
+          required = typeof requirement === 'function'
+            ? requirement({ document: snapshot().document, parent: immutableSnapshot(parent), path, locale })
+            : evaluateCondition(requirement, leaf => conditionValue(leaf, parent, data))
+          if (typeof required !== 'boolean') throw new TypeError()
+        } catch { throw new ValidationError('The required predicate must return a boolean.') }
+        if (required && (value == null || typeof value === 'string' && !value.trim() || Array.isArray(value) && !value.length)) {
+          throw new ValidationError('A required field is missing.', { validation: { path, reason: 'required' },
+            validationIssues: [{ path, code: 'custom', message: 'A required field is missing.' }] })
+        }
+      }
       const validate = field.validate
       if (validate && (value !== undefined || typeof validate === 'function' && (!draft || !model.publishing))) {
         const schema = typeof validate === 'function'

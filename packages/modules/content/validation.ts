@@ -1,6 +1,6 @@
 import { normalizeKebabCase } from 'aonida/models/kebab-case'
 import { isSafeRichTextUrl } from './rich-text/url.js'
-import { conditionValue, matchesCondition } from './field-condition.js'
+import { conditionValue, evaluateCondition } from './field-condition.js'
 import { normalizeAssetUsage } from '../media/usage.js'
 import { OperationError } from "aonida/errors"
 import type { FieldValidation } from "aonida/errors"
@@ -70,7 +70,7 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
     }
     if (field.type === 'generated' && !Object.hasOwn(input, field.name)) continue
     const condition = field.admin?.condition
-    const active = scope !== 'localized' || !options.conditionRoot || !condition || matchesCondition(conditionValue(condition, input, options.conditionRoot), condition)
+    const active = scope !== 'localized' || !options.conditionRoot || !condition || evaluateCondition(condition, leaf => conditionValue(leaf, input, options.conditionRoot))
     const fieldOptions = active ? { ...options, siblingValues: input } : { ...options, complete: false, siblingValues: input }
     const supplied = Object.hasOwn(input, field.name)
     if (field.type === 'group') {

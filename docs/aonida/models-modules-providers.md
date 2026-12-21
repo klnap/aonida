@@ -383,3 +383,36 @@ export const inventory = Model.collection({
 Defaults supply missing properties during creation after before-hooks. Sibling dependencies resolve before text normalization, independent of declaration order. Null, empty strings, false, zero and empty arrays are supplied values. A synchronous default can read the model ID, field path, locale and a limited actor identity (type and nullable ID). It must return JSON or undefined. Defaults are suggestions. Never rely on them to establish ownership or permissions. Explicit-only locale creation skips initialization. Ordinary updates and restoring or discarding a draft do not invoke initializers.
 
 An immutable value is protected after the first non-null assignment, including false, zero and empty strings. An equivalent normalized assignment is allowed. Within arrays and blocks, the original row ID identifies each protected value. Reordering is allowed. Removing a protected row or changing its block type is rejected. A new locale has its own localized assignments. Restoration and discard must preserve assigned values. There is no administrator override.
+
+## Conditional field behavior
+
+### Example Usage
+
+A business registration form can keep an invoice identifier when an editor temporarily switches the customer category.
+
+```ts
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
+
+const business = { and: [
+  { field: 'category', equals: 'company' },
+  { field: 'country', in: ['PL', 'CZ'] },
+] }
+
+export const customer = Model.collection({
+  name: 'customer',
+  fields: {
+    category: text(),
+    country: text(),
+    status: text(),
+    taxNumber: text({
+      required: business,
+      dashboard: { condition: business, readOnly: { field: 'status', equals: 'approved' } },
+    }),
+  },
+})
+```
+
+A path starts at the containing object. Prefix it with `$root.` to start at the document. Combine `and`, `or` and `not` with equals, notEquals, in, notIn, exists, string contains and numeric greaterThan, greaterThanOrEqual, lessThan or lessThanOrEqual. Null and absent values fail exists. Zero and false are present. Initialization checks the paths, comparison shape, cycles and condition tree bounds (depth 12 and 128 nodes).
+
+A synchronous `required: ({ document }) => document.category === 'company'` predicate runs only on the server. Requirements apply on ordinary writes without drafts and on publication for publishing models. The conditional read-only setting controls the editor. It grants no permissions. The older boolean read-only setting retains its existing server checks.

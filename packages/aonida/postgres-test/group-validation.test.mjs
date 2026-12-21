@@ -269,3 +269,25 @@ test('resolves default dependencies once, normalizes before immutable checks and
     expect(calls).toBe(1)
   })
 }, 60000)
+
+test('conditional requirements see the effective document and conditional read-only remains presentation only', async () => {
+  const company = { and: [{ field: 'kind', equals: 'company' }, { not: { field: 'country', notIn: ['PL', 'CZ'] } }] }
+  const config = Model.collection({
+    name: model, localization: 'none', lifecycle: { drafts: false, revisions: true },
+    fields: {
+      kind: text(), country: text(),
+      tax: text({ required: company, dashboard: { condition: company, readOnly: company } }),
+      description: text({ required: ({ document }) => document.kind === 'other' }),
+    },
+  })
+  await customScenario([config], async ({ services: { api } }) => {
+    const created = await api.create({ model, data: { kind: 'individual', country: 'PL' } })
+    const key = { model, id: created.id, expectedVersion: created.version }
+    const change = data => api.update({ ...key, data })
+    await expect(change({ kind: 'company' })).rejects.toMatchObject({ validation: { path: 'document.tax', reason: 'required' } })
+    await expect(change({ kind: 'other' })).rejects.toMatchObject({ validation: { path: 'document.description', reason: 'required' } })
+    const updated = await change({ kind: 'company', tax: 'CODE' })
+    expect(updated.tax).toBe('CODE')
+    expect(await api.update({ ...key, expectedVersion: updated.version, data: { kind: 'individual' } })).toMatchObject({ tax: 'CODE' })
+  })
+}, 60000)

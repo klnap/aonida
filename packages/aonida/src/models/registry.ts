@@ -518,7 +518,9 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (typeof field.pattern !== 'string' || !isSafeFieldPattern(field.pattern)) fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" must be a valid bounded pattern using literals, character classes, anchors, and at most one quantifier.`)
   }
   if (field.admin !== undefined) validateFieldAdmin(field.admin, field.type, `${path}.${field.name}.admin`)
-  for (const key of ['required', 'localized', 'unique', 'immutable'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
+  for (const key of ['localized', 'unique', 'immutable'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
+  if (field.required !== undefined && typeof field.required !== 'boolean' && typeof field.required !== 'function')
+    validateCondition(field.required, path + '.' + field.name + '.required')
   if (field.immutable !== undefined && ['computed', 'generated'].includes(field.type)) fail('INVALID_FIELD', 'Derived fields cannot be immutable.')
   if (field.unique && ['group', 'array', 'blocks'].includes(field.type)) fail('INVALID_FIELD', `unique is not supported on structural field "${path}.${field.name}".`)
   if (field.trackChanges !== undefined && typeof field.trackChanges !== 'boolean') fail('INVALID_FIELD', `trackChanges at "${path}.${field.name}" must be a boolean.`)
@@ -707,7 +709,8 @@ function validateFieldAdmin(value: Field['admin'], fieldType: string, path: stri
   if (value.currency !== undefined && (fieldType !== 'number' || typeof value.currency !== 'string' || !/^[A-Za-z]{3}$/.test(value.currency))) {
     fail('INVALID_FIELD', `Admin currency at "${path}.currency" requires a number field and a three-letter currency code.`)
   }
-  for (const key of ['readOnly', 'hidden', 'translate'] as const) if (value[key] !== undefined && typeof value[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${key}" must be a boolean.`)
+  if (value.readOnly !== undefined && typeof value.readOnly !== 'boolean') validateCondition(value.readOnly, path + '.readOnly')
+  for (const key of ['hidden', 'translate'] as const) if (value[key] !== undefined && typeof value[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${key}" must be a boolean.`)
   if (value.order !== undefined && (typeof value.order !== 'number' || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000)) {
     fail('INVALID_FIELD', `Admin presentation order at "${path}.order" must be an integer from -10000 to 10000.`)
   }
@@ -723,26 +726,31 @@ function validateFieldAdmin(value: Field['admin'], fieldType: string, path: stri
   if (value.conditionDescription !== undefined && value.condition === undefined) {
     fail('INVALID_FIELD', `"${path}.conditionDescription" requires a condition.`)
   }
-  if (value.condition === undefined) return
-  if (!isObject(value.condition)) fail('INVALID_FIELD', `Condition at "${path}.condition" must be an object.`)
-  const condition = value.condition
-  for (const key of Object.keys(condition)) if (!['field', 'equals', 'notEquals', 'in', 'notIn'].includes(key)) {
-    fail('INVALID_FIELD', `Condition option "${key}" is not supported at "${path}.condition".`)
+  if (value.condition !== undefined) validateCondition(value.condition, path + '.condition')
+}
+
+function validateCondition(input: unknown, path: string, depth = 0, budget = { left: 128 }): void {
+  if (!isObject(input) || depth > 12 || --budget.left < 0) fail('INVALID_FIELD', `Invalid or excessive condition at "${path}".`)
+  const keys = Object.keys(input)
+  if (keys.length === 1 && ('and' in input || 'or' in input || 'not' in input)) {
+    const children = 'not' in input ? [input.not] : 'and' in input ? input.and : input.or
+    if (!Array.isArray(children) || !children.length) fail('INVALID_FIELD', `Empty condition at "${path}".`)
+    for (const child of children) validateCondition(child, path, depth + 1, budget)
+    return
   }
-  if (typeof condition.field !== 'string' || !/^(?:\$root\.)?[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*$/.test(condition.field)) {
-    fail('INVALID_FIELD', `Condition at "${path}.condition.field" must be a field name or dot-separated field path, optionally prefixed with "$root.".`)
+  if (typeof input.field !== 'string' || !/^(?:\$root\.)?[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*$/.test(input.field))
+    fail('INVALID_FIELD', `Condition at "${path}.field" must name a field path.`)
+  const operator = keys.find(key => key !== 'field')
+  if (keys.length !== 2 || !operator) fail('INVALID_FIELD', `Condition at "${path}" must define exactly one comparison operator.`)
+  const value = input[operator]
+  switch (operator) {
+    case 'equals': case 'notEquals': if (isJsonValue(value)) return; break
+    case 'in': case 'notIn': if (Array.isArray(value) && value.length && value.every(item => isJsonValue(item))) return; break
+    case 'contains': if (typeof value === 'string') return; break
+    case 'exists': if (typeof value === 'boolean') return; break
+    case 'greaterThan': case 'greaterThanOrEqual': case 'lessThan': case 'lessThanOrEqual': if (Number.isFinite(value)) return; break
   }
-  const operators = ['equals', 'notEquals', 'in', 'notIn'].filter(key => Object.hasOwn(condition, key))
-  if (operators.length !== 1) fail('INVALID_FIELD', `Condition at "${path}.condition" must define exactly one comparison operator.`)
-  const operator = operators[0]!
-  const expected = condition[operator as keyof typeof condition]
-  if (operator === 'in' || operator === 'notIn') {
-    if (!Array.isArray(expected) || expected.length === 0 || !expected.every(item => isJsonValue(item))) {
-      fail('INVALID_FIELD', `Condition "${operator}" at "${path}.condition" must contain at least one JSON value.`)
-    }
-  } else if (!isJsonValue(expected)) {
-    fail('INVALID_FIELD', `Condition "${operator}" at "${path}.condition" must be a JSON value.`)
-  }
+  fail('INVALID_FIELD', `Invalid condition operator or operand at "${path}.${operator}".`)
 }
 
 export function isJsonValue(value: unknown, active = new Set<object>()): value is import('./types.js').JsonValue {

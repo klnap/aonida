@@ -8,7 +8,8 @@
 - Focused verification included the framework build and 34 tests across model validation, declarations, array keys, patch normalization and localized group validation on disposable PostgreSQL 18.7. No release or production qualification.
 - Added candidate validation with typed scalar factories and sequential async Zod refinements. Framework and modules builds, the consumer type project and 52 focused tests passed, including PostgreSQL mutation rollback. Validation still runs inside the existing transaction.
 - Added creation-only default callbacks, sibling dependency resolution and immutable value checks across updates, discard and revision restore. Verified 53 focused tests plus two policy tests and the consumer type project. Static table column defaults only.
-- Remaining work includes async execution outside transaction locks, scoped services, advisory issues, conditional behavior, sensitive fields, database indexes, telephone, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
+- Added bounded logical conditions, dependency checks, conditional requiredness and document form visibility and read-only evaluation. Framework and modules built, 65 focused tests passed. Browser verification remains open.
+- Remaining work includes async execution outside transaction locks, scoped services, advisory issues, sensitive fields, database indexes, telephone, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
 - Encryption and protected search remain outside this stage.
 
 ## Stage 15.6.7.B · SQLite cache provider

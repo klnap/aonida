@@ -7,7 +7,7 @@ import type { FieldIssue } from "aonida/errors"
 import type { RichTextFeatureRegistry } from './rich-text/features.js'
 import { isRichTextRequiredValue } from './rich-text/validation.js'
 import { validateValue } from './validation.js'
-import { conditionValue, matchesCondition } from './field-condition.js'
+import { conditionValue, evaluateCondition } from './field-condition.js'
 
 export function fieldRecord(value: unknown): Readonly<Record<string, JsonValue>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, JsonValue>> : {}
@@ -99,7 +99,7 @@ export function localizationReadiness(fields: readonly CompiledField[], data: Re
       const path = prefix ? `${prefix}.${field.name}` : field.name
       const value = values[field.name]
       const condition = field.admin?.condition
-      const active = parentActive && (options.scope === 'shared' || !condition || matchesCondition(conditionValue(condition, values, data), condition))
+      const active = parentActive && (options.scope === 'shared' || !condition || evaluateCondition(condition, leaf => conditionValue(leaf, values, data)))
       if (field.type === 'group') {
         visit(field.fields ?? [], fieldRecord(value), path, active)
         continue

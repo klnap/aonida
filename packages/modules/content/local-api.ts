@@ -2982,7 +2982,7 @@ function assertReadonlyFields(fields: readonly CompiledField[], input: Readonly<
     const path = parent ? `${parent}.${field.name}` : field.name
     const next = input[field.name]
     const previous = existing[field.name]
-    if (field.admin?.readOnly && !equalContent(next, previous)) throw new OperationError('INVALID_OPERATION', `Read-only field "${path}" cannot be changed.`)
+    if (field.admin?.readOnly === true && !equalContent(next, previous)) throw new OperationError('INVALID_OPERATION', `Read-only field "${path}" cannot be changed.`)
     if (field.type === 'group' && isRecord(next)) assertReadonlyFields(field.fields ?? [], next, isRecord(previous) ? previous : {}, path)
     if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(next)) for (const item of next) {
       if (!isRecord(item)) continue

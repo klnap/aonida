@@ -11,6 +11,28 @@ export type LocalizationMode = 'none' | 'field' | 'document'
 export type { JsonValue } from '../contracts/wire-types.js'
 
 
+export interface FieldComparison {
+  readonly field: string
+  readonly equals?: JsonValue
+  readonly notEquals?: JsonValue
+  readonly in?: readonly JsonValue[]
+  readonly notIn?: readonly JsonValue[]
+  readonly exists?: boolean
+  readonly contains?: string
+  readonly greaterThan?: number
+  readonly greaterThanOrEqual?: number
+  readonly lessThan?: number
+  readonly lessThanOrEqual?: number
+}
+export type FieldCondition = FieldComparison | { readonly and: readonly FieldCondition[] } |
+  { readonly or: readonly FieldCondition[] } | { readonly not: FieldCondition }
+export type FieldRequirement = FieldCondition | ((context: {
+  readonly document: Readonly<Record<string, JsonValue>>
+  readonly parent: Readonly<Record<string, JsonValue>>
+  readonly path: string
+  readonly locale: string | undefined
+}) => boolean)
+
 export interface FieldAdminConfig {
   /** Three-letter display currency for number fields. Values stay in the configured currency units. */
   readonly currency?: string
@@ -25,16 +47,9 @@ export interface FieldAdminConfig {
     readonly description?: LocalizedDashboardText
   }
   readonly conditionDescription?: LocalizedDashboardText
-  readonly readOnly?: boolean
+  readonly readOnly?: boolean | FieldCondition
   readonly hidden?: boolean
-  readonly condition?: {
-    /** A root field name, a path relative to this field's group, or `$root.<path>`. */
-    readonly field: string
-    readonly equals?: JsonValue
-    readonly notEquals?: JsonValue
-    readonly in?: readonly JsonValue[]
-    readonly notIn?: readonly JsonValue[]
-  }
+  readonly condition?: FieldCondition
 }
 
 /** Built-in semantic icon choices for block presentation. */
@@ -92,7 +107,7 @@ export interface FieldBase<TType extends string = string> {
   readonly pattern?: string
   readonly prefix?: LocalizedDashboardText
   readonly suffix?: LocalizedDashboardText
-  readonly required?: boolean
+  readonly required?: boolean | FieldRequirement
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
   readonly filter?: RelationshipFilter

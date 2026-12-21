@@ -1,3 +1,4 @@
+import { comparisons } from '../contracts/dashboard/field-condition.js'
 import { isTextField } from './text-field.js'
 import { compileLifecycle, type CompiledLifecycle } from './lifecycle.js'
 import { unknownDeclaration } from '../declaration-checks.js'
@@ -27,6 +28,7 @@ export interface CompiledField {
   readonly rendererModule?: string
   readonly localized: boolean
   readonly required: boolean
+  readonly requiredWhen?: import('./types.js').FieldRequirement
   /** Server-only Zod rules. Kept non-enumerable in compiled models and never sent to clients. */
   readonly validate?: import('./validation.js').FieldValidation
   readonly unique: boolean
@@ -655,6 +657,8 @@ function compileField(
       return normalize ? normalize(value) : value
     } })
   }
+  if (typeof field.required === 'function' || typeof field.required === 'object')
+    Object.defineProperty(compiled, 'requiredWhen', { value: typeof field.required === 'function' ? field.required : structuredClone(field.required) })
   if (typeof field.defaultValue === 'function') Object.defineProperty(compiled, 'initialize', { value: field.defaultValue })
   if (field.validate) Object.defineProperty(compiled, 'validate', { value: field.validate, enumerable: false })
   return compiled
@@ -831,23 +835,45 @@ function validateFieldDefaults(fields: readonly CompiledField[], modelId: string
   }
 }
 
-function validateFieldConditions(fields: readonly CompiledField[], rootFields: readonly CompiledField[], modelId: string): void {
+function validateFieldConditions(fields: readonly CompiledField[], rootFields: readonly CompiledField[], modelId: string,
+  edges = new Map<CompiledField, Set<CompiledField>>()): void {
   for (const field of fields) {
-    const condition = field.admin?.condition
-    if (condition) {
-      const rootRelative = condition.field.startsWith('$root.')
-      const reference = rootRelative ? condition.field.slice(6) : condition.field
-      if (!resolveConditionDefinition(rootRelative ? rootFields : fields, reference.split('.'))) {
-        const parts = reference.split('.')
-        const leaf = parts.pop()!
-        const scope = rootRelative ? rootFields : fields
-        const siblings = parts.length ? resolveConditionDefinition(scope, parts)?.fields ?? [] : scope
-        unknownDeclaration('INVALID_FIELD', `Condition at "${modelId}.${field.path}.admin.condition.field" references an unknown field or traverses a non-group field: "${condition.field}".`, `${modelId}.${field.path}.dashboard.condition.field`, leaf, siblings.map(item => item.name))
+    const dependencies = new Set<CompiledField>()
+    edges.set(field, dependencies)
+    for (const tree of [field.admin?.condition, field.admin?.readOnly, field.requiredWhen]) {
+      if (!tree || typeof tree !== 'object') continue
+      for (const condition of comparisons(tree)) {
+        const rootRelative = condition.field.startsWith('$root.')
+        const reference = rootRelative ? condition.field.slice(6) : condition.field
+        const source = resolveConditionDefinition(rootRelative ? rootFields : fields, reference.split('.'))
+        if (!source) {
+          const parts = reference.split('.')
+          const leaf = parts.pop()!
+          const scope = rootRelative ? rootFields : fields
+          const siblings = parts.length ? resolveConditionDefinition(scope, parts)?.fields ?? [] : scope
+          unknownDeclaration('INVALID_FIELD', `Condition at "${modelId}.${field.path}.admin.condition.field" references an unknown field or traverses a non-group field: "${condition.field}".`, `${modelId}.${field.path}.dashboard.condition.field`, leaf, siblings.map(item => item.name))
+        }
+        if (condition.contains !== undefined && source.dataType !== 'string' ||
+            [condition.greaterThan, condition.greaterThanOrEqual, condition.lessThan, condition.lessThanOrEqual].some(item => item !== undefined) && source.dataType !== 'number')
+          fail('INVALID_FIELD', `Condition on "${modelId}.${field.path}" is incompatible with "${source.path}".`)
+        dependencies.add(source)
       }
     }
-    if (field.fields) validateFieldConditions(field.fields, rootFields, modelId)
-    for (const block of field.blocks ?? []) validateFieldConditions(block.fields, rootFields, modelId)
+    if (field.fields) validateFieldConditions(field.fields, rootFields, modelId, edges)
+    for (const block of field.blocks ?? []) validateFieldConditions(block.fields, rootFields, modelId, edges)
   }
+  if (fields !== rootFields) return
+  const visiting = new Set<CompiledField>()
+  const done = new Set<CompiledField>()
+  function visit(field: CompiledField) {
+    if (done.has(field)) return
+    if (visiting.has(field)) fail('INVALID_FIELD', `Circular condition at "${modelId}.${field.path}".`)
+    visiting.add(field)
+    for (const dependency of edges.get(field) ?? []) visit(dependency)
+    visiting.delete(field)
+    done.add(field)
+  }
+  for (const field of edges.keys()) visit(field)
 }
 
 function resolveConditionDefinition(fields: readonly CompiledField[], path: readonly string[]): CompiledField | undefined {

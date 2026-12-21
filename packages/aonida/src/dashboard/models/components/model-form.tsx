@@ -57,7 +57,7 @@ import type { DashboardBootstrap, DashboardDocument, DashboardDocumentResult, Da
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import type { LocalizationVariant, LocalizationWorkspace, TranslationReviewState } from '@aonida/modules/browser'
 import type { FieldIssue, ValidationIssue } from '@aonida/modules/browser'
-import { matchesCondition, equalContent } from 'aonida/contracts/dashboard'
+import { comparisons, evaluateCondition, equalContent } from 'aonida/contracts/dashboard'
 import { resolveDashboardText } from 'aonida/models/i18n'
 import { EditorialGrid, EditorialGridCell } from '../../components/editorial-grid.js'
 import { TranslationCell } from './translation-cell.js'
@@ -1800,11 +1800,11 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
         renderCell={(id, code, position) => {
           const row = rows.find(item => item.id === id)!
           const name = pathFor(code) + '.' + id
-          const disabled = row.conditions.some(({ path, condition }) => {
-            const key = resolveConditionPath(path, condition.field)
+          const disabled = row.conditions.some(({ path, condition }) => !evaluateCondition(condition, leaf => {
+            const key = resolveConditionPath(path, leaf.field)
             const local = valueAt(values, pathFor(code) + '.' + key)
-            return !matchesCondition(local === undefined ? valueAt(values, 'shared.' + key) : local, condition)
-          })
+            return local === undefined ? valueAt(values, 'shared.' + key) : local
+          }))
           const value = valueAt(values, name)
           const src = source && source !== code ? valueAt(values, pathFor(source) + '.' + id) : undefined
           return disabled ? <EditorialGridCell position={position}><span aria-label={t('errors.methodUnavailable')}>—</span></EditorialGridCell>
@@ -1952,15 +1952,17 @@ type WorkspaceCondition = { readonly path: string; readonly description?: string
 
 function useUnavailableCondition(conditions: readonly WorkspaceCondition[], scope: string, fallback?: string): WorkspaceCondition | undefined {
   const { control } = useFormContext<FieldValues>()
-  const paths = conditions.flatMap(({ path, condition }) => {
-    const reference = resolveConditionPath(path, condition.field)
-    return [`${scope}.${reference}`, `${fallback ?? scope}.${reference}`]
-  })
+  const paths = conditions.flatMap(({ path, condition }) => comparisons(condition).flatMap(leaf => {
+    const reference = resolveConditionPath(path, leaf.field)
+    return [scope ? scope + '.' + reference : reference, fallback ? fallback + '.' + reference : scope ? scope + '.' + reference : reference]
+  }))
   const values = useWatch({ control, name: paths, disabled: conditions.length === 0 })
-  return conditions.find(({ condition }, index) => {
-    const value = values[index * 2] === undefined ? values[index * 2 + 1] : values[index * 2]
-    return !matchesCondition(value, condition)
-  })
+  const observed = new Map(paths.map((path, i) => [path, values[i]]))
+  return conditions.find(({ path, condition }) => !evaluateCondition(condition, leaf => {
+    const reference = resolveConditionPath(path, leaf.field)
+    const value = observed.get(scope ? scope + '.' + reference : reference)
+    return value === undefined && fallback ? observed.get(fallback + '.' + reference) : value
+  }))
 }
 
 function SharedWorkspaceField({ field, path, conditions, contained, anchor, disabled, model, client, locale, metadata, onFieldHistory, comments }: {
@@ -2518,7 +2520,7 @@ function FieldAvailability(props: FieldRendererProps) {
   const activeTab = useContext(ActiveEditorTab)
   if (!activeTab && props.field.type === 'richText') return null
   const condition = props.field.admin?.condition
-  if (condition) return <ConditionalField {...props} condition={condition} />
+  if (condition || typeof props.field.admin?.readOnly === 'object') return <ConditionalField {...props} />
   return <FieldWithInjections {...props} />
 }
 
@@ -2577,22 +2579,24 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
   </div>
 }
 
-function ConditionalField({ condition, ...props }: FieldRendererProps & { condition: NonNullable<NonNullable<DashboardField['admin']>['condition']> }) {
+function ConditionalField(props: FieldRendererProps) {
   const { t } = useTranslation('dashboard')
-  const { control } = useFormContext<FieldValues>()
-  const scope = /^(translations\.l\d+|shared)\./.exec(props.field.name)?.[1]
-  const relativeName = scope ? props.field.name.slice(scope.length + 1) : props.field.name
-  const path = resolveConditionPath(relativeName, condition!.field)
-  const [primary, shared] = useWatch({ control, name: [scope ? `${scope}.${path}` : path, scope ? `shared.${path}` : path] })
-  const value = primary === undefined ? shared : primary
-  if (!matchesCondition(value, condition)) return <Text size="xsmall" className="py-2 text-ui-fg-subtle">
+  const scope = /^(translations\.l\d+|shared)\./.exec(props.field.name)?.[1] ?? ''
+  const path = scope ? props.field.name.slice(scope.length + 1) : props.field.name
+  const { condition, readOnly } = props.field.admin ?? {}
+  const checks: WorkspaceCondition[] = []
+  if (condition) checks.push({ path, condition })
+  if (typeof readOnly === 'object') checks.push({ path, condition: { not: readOnly } })
+  const unavailable = useUnavailableCondition(checks, scope, scope ? 'shared' : undefined)
+  if (condition && unavailable?.condition === condition) return <Text size="xsmall" className="py-2 text-ui-fg-subtle">
     {props.field.label ?? humanize(props.field.name)} · {props.field.admin?.conditionDescription ?? conditionExplanation(condition, t)}
   </Text>
-  return <FieldWithInjections {...props} />
+  return <FieldWithInjections {...props} disabled={props.disabled || Boolean(unavailable)} />
 }
 
 function conditionExplanation(condition: WorkspaceCondition['condition'], t: TFunction<'dashboard'>) {
-  return t('editor.fields.conditionUnavailable', { field: humanize(condition.field.split('.').at(-1) ?? condition.field) })
+  const field = comparisons(condition)[0]!.field
+  return t('editor.fields.conditionUnavailable', { field: humanize(field.split('.').at(-1) ?? field) })
 }
 
 function useCommentAnchor(field: DashboardField, locale: string | undefined, comments?: FieldComments): CommentAnchor | undefined {
