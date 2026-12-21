@@ -510,3 +510,18 @@ await app.api.find({
 ```
 
 The required reference unit defines the scale for min and max. Omitting units allows just that unit. Submit a decimal string with at most 48 integer and 32 fractional digits. Original strings and unit symbols survive round trips in JSONB. PostgreSQL also stores an exact integer comparison key in a NUMERIC(180,0) column with the suffix _base. The adapter writes both together. Only the server supplies the key. An index targets that key. Draft queries derive the key from the working snapshot. Conversions for top-level Local API find results use precision (0–32, default 32) and bind the chosen units to the cursor. Omitting units returns the original representation. HTTP response conversion, custom unit registration and aggregate conversions are unavailable. Changing unit families requires explicit data migration and revalidation of historical snapshots.
+
+## Dimensions and packaged stock
+
+### Example Usage
+
+A parts catalog can compare diameters in millimetres even when suppliers use centimetres. Keep packaging separate because the number of pieces per box varies by product.
+
+```ts
+import { dimensions, quantity } from 'aonida/fields'
+
+const size = dimensions({ unit: 'mm', units: ['cm', 'mm'], axes: ['diameter', 'thickness'] })
+const stock = quantity({ units: ['piece', 'box'], defaultUnit: 'piece', min: 0 })
+```
+
+Both helpers create groups with ordinary nested fields and group localization. Dimensions default to width, height and depth. Configure 1–32 distinct camelCase axes. Each required axis holds a nonnegative measurement, for example `{ value: '1.50', unit: 'cm' }`. Filter by a path such as `size.diameter`. Quantity contains a required decimal string and a required unit from the declared list. Creation fills a missing unit in supplied stock. The decimal uses the framework default of 18 fractional places. Optional min and max are safe integers. Filter by unit as well as value to avoid mixing package types.

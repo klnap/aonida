@@ -1,6 +1,6 @@
 # Native field inventory
 
-This snapshot covers the 63 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
+This snapshot covers the 65 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
 
 Top-level storage assumes ordinary persisted fields. A group flattens child paths into columns. Arrays and blocks store a single JSONB value and require uniform localization inside that value. Shared and localized columns live on separate tables. Draft and revision snapshots carry logical values including stable row IDs. Computed results are read-time only.
 
@@ -9,6 +9,8 @@ Public filtering and sorting require explicit Content access on the model and fi
 | Helper | Logical type | PostgreSQL | Specific keys | Public filter / sort | Search |
 | --- | --- | --- | --- | --- | --- |
 | `measurement` | json | jsonb + numeric(180,0) | unit, units, min, max, precision | Local API only / Local API only | — |
+| `dimensions` | group | measurement columns per axis | unit, units, axes, precision | by axis in Local API | — |
+| `quantity` | group | numeric + text | units, defaultUnit, min, max | by child | — |
 | `identifier` | string | text | from, previousName | yes / yes | admin |
 | `primitiveList` | json | jsonb | itemType, minItems, maxItems, uniqueItems | no / no | — |
 | `dictionary` | json | jsonb | valueType | no / no | — |

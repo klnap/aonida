@@ -7,3 +7,4 @@ export {
   dateTimeRange, timeRange, geolocation, address, bigInteger, decimal, money, numberRange, decimalRange,
   date, datetime, link, json, mediaFraming, table,
 } from './models/declarations.js'
+export { dimensions, quantity } from './models/quantities.js'
