@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Combobox } from '../../components/ui/combobox.js'
 import { Input } from '../../components/ui/input.js'
-import { convert, type Unit } from '../../../models/unit-conversion.js'
+import { convert, type Unit } from '../../../contracts/dashboard/unit-conversion.js'
 
 type Props = {
   config: { unit: Unit; units: readonly Unit[]; precision: number }
