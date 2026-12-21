@@ -300,7 +300,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         catch (error) { throw invalid(path, error instanceof Error ? error.message : 'invalid media framing', { reason: 'invalidMediaFraming' }) }
       }
       if (field.type === 'multiSelect' || field.type === 'checkboxGroup') {
-        if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && choiceOptions(field, options).some(option => option.value === item)) || new Set(value).size !== value.length) throw invalid(path, 'expected a list of unique configured choices', { reason: 'invalidOption' })
+        if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && (field.resolveOptions !== undefined || choiceOptions(field, options).some(option => option.value === item))) || new Set(value).size !== value.length) throw invalid(path, 'expected a list of unique configured choices', { reason: 'invalidOption' })
         if ('minSelections' in field && field.minSelections !== undefined && value.length < field.minSelections) throw invalid(path, `select at least ${field.minSelections} choices`, { reason: 'invalid' })
         if ('maxSelections' in field && field.maxSelections !== undefined && value.length > field.maxSelections) throw invalid(path, `select no more than ${field.maxSelections} choices`, { reason: 'invalid' })
         break

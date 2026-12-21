@@ -46,29 +46,36 @@ export const externalReference = scalar<Fields.ExternalReferenceField>()('extern
 export const userReference = scalar<Omit<Fields.UserReferenceField, 'relationTo' | 'weak' | 'hasMany'>>()('userReference')
 export const rating = scalar<Fields.RatingField>()('rating')
 export const boolean = scalar<Fields.CheckboxField>()('checkbox')
-type SelectInput = Omit<Options<Fields.SelectField>, 'resolveOptions' | 'dependsOn' | 'options' | 'optionsFrom'>
+type SelectInput = Omit<Options<Fields.SelectField>, 'validate' | 'resolveOptions' | 'dependsOn' | 'options' | 'optionsFrom'>
 type LiteralChoice = string | Fields.SelectOption
 type StaticSelect = SelectInput & { readonly options?: readonly LiteralChoice[]; readonly optionsFrom?: Fields.DynamicOptionsSource }
 type ContextSelect = SelectInput & { readonly options: import('./validation.js').OptionSource; readonly dependsOn?: readonly string[] }
 type NamedChoice<T> = T extends string ? { readonly value: T; readonly label: T } : T
-export function select<const T extends ContextSelect>(options: Exact<T, ContextSelect>): Omit<T, 'options'> & {
-  readonly type: 'select'; readonly resolveOptions: T['options']
+export const select = choice('select')
+function choice<K extends 'select' | Fields.OptionField['type'] | Fields.MultiSelectField['type']>(type: K) {
+  type Limits = { readonly validate?: import('./validation.js').FieldValidation<K> } &
+    (K extends Fields.MultiSelectField['type'] ? Pick<Fields.MultiSelectField, 'minSelections' | 'maxSelections'> : {})
+  function declare(): { readonly type: K }
+  function declare<const T extends ContextSelect & Limits>(options: Exact<T, ContextSelect & Limits>):
+    Omit<T, 'options'> & { readonly type: K; readonly resolveOptions: T['options'] }
+  function declare<const T extends StaticSelect & Limits>(options: Exact<T, StaticSelect & Limits>):
+    Omit<T, 'options'> & { readonly type: K } &
+      (T extends { options: readonly (infer C)[] } ? { readonly options: readonly NamedChoice<C>[] } : {})
+  function declare(input: StaticSelect | ContextSelect = {}) {
+    const { options, ...rest } = input
+    if (typeof options === 'function') return { ...rest, type, resolveOptions: options }
+    if ('dependsOn' in input) throw new OperationError('INVALID_FIELD', 'dependsOn requires contextual options.')
+    return { ...rest, type, ...(options && { options: options.map(item =>
+      typeof item === 'string' ? { value: item, label: item } : item) }) }
+  }
+  return declare
 }
-export function select<const T extends StaticSelect = {}>(options?: Exact<T, StaticSelect>): Omit<T, 'options'> & { readonly type: 'select' } &
-  (T extends { options: readonly (infer C)[] } ? { readonly options: readonly NamedChoice<C>[] } : {})
-export function select(input: StaticSelect | ContextSelect = {}): { readonly type: 'select'; readonly options?: readonly Fields.SelectOption[]; readonly resolveOptions?: Fields.SelectField['resolveOptions'] } {
-  const { options, ...rest } = input
-  if (typeof options === 'function') return { ...rest, type: 'select', resolveOptions: options }
-  if ('dependsOn' in input) throw new OperationError('INVALID_FIELD', 'dependsOn requires a contextual select source.')
-  return { ...rest, type: 'select', ...(options && { options: options.map(item =>
-    typeof item === 'string' ? { value: item, label: item } : item) }) }
-}
-export const radioGroup = scalar<Fields.RadioGroupField>()('radioGroup')
-export const segmentedControl = scalar<Fields.SegmentedControlField>()('segmentedControl')
-export const buttonGroup = scalar<Fields.ButtonGroupField>()('buttonGroup')
-export const cardSelect = scalar<Fields.CardSelectField>()('cardSelect')
-export const multiSelect = scalar<Fields.MultiSelectField>()('multiSelect')
-export const checkboxGroup = scalar<Fields.MultiSelectField>()('checkboxGroup')
+export const radioGroup = choice('radioGroup')
+export const segmentedControl = choice('segmentedControl')
+export const buttonGroup = choice('buttonGroup')
+export const cardSelect = choice('cardSelect')
+export const multiSelect = choice('multiSelect')
+export const checkboxGroup = choice('checkboxGroup')
 export const alignment = scalar<Fields.AlignmentField>()('alignment')
 export const tags = scalar<Fields.TagsField>()('tags')
 export const country = scalar<Fields.CountryField>()('country')

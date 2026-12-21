@@ -3053,7 +3053,9 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !input.value} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
     </div>} /> : field.type === 'alignment' ? <Controller control={control} name={name} render={({ field: input }) => <div role="group" {...controlAssociation} className="flex flex-wrap gap-2">
       {(['left', 'center', 'right', 'justify'] as const).map(value => <Button key={value} type="button" size="sm" variant={input.value === value ? 'secondary' : "secondary"} aria-pressed={input.value === value} disabled={disabled} onClick={() => input.onChange(value)}>{humanize(value)}</Button>)}
-    </div>} /> : field.type === 'multiSelect' || field.type === 'checkboxGroup' ? <Controller control={control} name={name} render={({ field: input }) => {
+    </div>} /> : field.optionSource ? <ContextualSelect field={field} source={field.optionSource}
+      client={client} disabled={disabled} modelId={modelId} locale={locale} controlId={controlId} />
+    : field.type === 'multiSelect' || field.type === 'checkboxGroup' ? <Controller control={control} name={name} render={({ field: input }) => {
       const selected = Array.isArray(input.value) ? input.value.filter((value): value is string => typeof value === 'string') : []
       return <div role="group" {...controlAssociation} className="grid gap-2">{options.map(option => <label key={option.value} className="flex items-center gap-2 text-sm">
         <Checkbox checked={selected.includes(option.value)} disabled={disabled} onCheckedChange={checked => input.onChange(checked ? [...selected, option.value] : selected.filter(value => value !== option.value))} />{option.label}
@@ -3063,9 +3065,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     </RadioGroup>} /> : ['segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) ? <Controller control={control} name={name} render={({ field: input }) => <div role="group" {...controlAssociation} className="flex flex-wrap gap-2">
       {options.map(option => <Button key={option.value} type="button" size={field.type === 'cardSelect' ? "default" : "sm"} variant={input.value === option.value ? 'secondary' : "secondary"} aria-pressed={input.value === option.value}
         disabled={disabled} onClick={() => input.onChange(option.value)}>{option.label}</Button>)}
-    </div>} /> : field.type === 'select' && field.optionSource ? <ContextualSelect field={field} source={field.optionSource}
-      client={client} disabled={disabled} modelId={modelId} locale={locale} controlId={controlId} />
-    : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
+    </div>} /> : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
       const current = options.find(option => option.value === input.value) ?? null
       return <div className="flex min-w-0 items-center gap-2">
         <Combobox.Root items={options} value={current} disabled={disabled}
@@ -3136,15 +3136,20 @@ function ContextualSelect({ field, source, client, disabled, modelId, locale, co
     enabled: active && ready && !disabled, retry: false, gcTime: 0, refetchOnWindowFocus: false,
   })
   const items = choices.data ?? []
+  const multiple = field.type === 'multiSelect' || field.type === 'checkboxGroup'
+  const selections: string[] = multiple && Array.isArray(input.value) ? input.value : []
   const current = items.find(option => option.value === input.value)
   const selected = current ?? (typeof input.value === 'string' && input.value ? { label: input.value, value: input.value } : null)
   return <div className="grid gap-1">
-    <Combobox.Root items={items} value={selected} disabled={disabled || !ready}
+    <Combobox.Root items={multiple ? items.filter(option => !selections.includes(option.value)) : items} value={selected} disabled={disabled || !ready}
       onOpenChange={open => { if (open) activate(true) }}
       itemToStringLabel={option => option.label} itemToStringValue={option => option.value}
       isItemEqualToValue={(option, value) => option.value === value.value}
       filter={(option, query) => option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())}
-      onValueChange={option => input.onChange(option?.value ?? null)}>
+      onValueChange={option => {
+        if (!multiple) input.onChange(option?.value ?? null)
+        else if (option && !selections.includes(option.value)) input.onChange([...selections, option.value])
+      }}>
       <Combobox.Trigger id={controlId} data-editorial-control ref={input.ref} onBlur={input.onBlur}
         aria-invalid={fieldState.invalid} aria-labelledby={controlId + '-label'}>
         {selected?.label ?? t('editor.fields.selectPlaceholder')}
@@ -3155,6 +3160,16 @@ function ContextualSelect({ field, source, client, disabled, modelId, locale, co
         <Combobox.List><Combobox.Collection>{option => <Combobox.Item key={option.value} value={option}>{option.label}</Combobox.Item>}</Combobox.Collection></Combobox.List>
       </Combobox.Content>
     </Combobox.Root>
+    {selections.map(value => {
+      const match = items.find(item => item.value === value)
+      return <div key={value} className="flex items-center gap-2">
+        <Text size="small">{match?.label ?? value}</Text>
+        {(!ready || choices.isSuccess && !match) && <Text role="status" size="small">{t('editor.fields.staleOption')}</Text>}
+        <Button type="button" disabled={disabled} onClick={() => input.onChange(selections.filter(item => item !== value))}>
+          {t('editor.fields.clearDate')} {match?.label ?? value}
+        </Button>
+      </div>
+    })}
     {choices.isError && <Button type="button" disabled={disabled || !ready} onClick={() => void choices.refetch()}>{t('editor.fields.retryOptions')}</Button>}
     {selected && (!ready || choices.isSuccess && !current) && <Text role="status" size="small">{t('editor.fields.staleOption')}</Text>}
     {selected && !field.required && <Button type="button" disabled={disabled} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}

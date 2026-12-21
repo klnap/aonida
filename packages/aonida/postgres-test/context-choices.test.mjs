@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { Model, text, select } from '../src/models/declarations.js'
+import { Model, text, select, radioGroup, segmentedControl, buttonGroup, cardSelect, multiSelect, checkboxGroup } from '../src/models/declarations.js'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { customScenario } from './testing/management.mjs'
 
@@ -65,5 +65,25 @@ test('Dashboard binds declared dependencies and the authenticated actor only', (
     expect(calls).toEqual([{ actor: 'user', parent: { enabled: 'yes' }, document: { enabled: 'yes' }, cancelled: false }])
     const client = await dashboard()
     expect(await client.fieldOptions(name, "city", ["no"], undefined, new AbortController().signal)).toEqual([])
+  })
+}, 60000)
+
+test('all contextual choice controls validate each submitted member and selection counts', () => {
+  const options = () => ['a', 'b', 'c']
+  const customer = model({
+    radio: radioGroup({ options }), segment: segmentedControl({ options }),
+    button: buttonGroup({ options }), card: cardSelect({ options }),
+    many: multiSelect({ options, maxSelections: 2 }), checks: checkboxGroup({ options }),
+  })
+  return customScenario([customer], async ({ services: { api } }) => {
+    const data = { radio: 'a', segment: 'a', button: 'a', card: 'a', many: ['a', 'b'], checks: ['c'] }
+    const create = values => api.create({ model: name, data: values })
+    expect(await create(data)).toMatchObject(data)
+    for (const key of Object.keys(data)) {
+      const invalid = Array.isArray(data[key]) ? ['a', 'bogus'] : 'bogus'
+      await expect(create({ ...data, [key]: invalid })).rejects.toMatchObject({ validation: { path: 'document.' + key } })
+    }
+    for (const many of [['a', 'a'], ['a', 'b', 'c']])
+      await expect(create({ ...data, many })).rejects.toMatchObject({ validation: { path: 'document.many' } })
   })
 }, 60000)

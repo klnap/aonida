@@ -475,8 +475,8 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     slug: ['source', 'minLength', 'maxLength'], color: ['alpha', 'palette'], code: ['language'],
     externalReference: ['allowedHosts'], computed: ['resultType', 'expression', 'precision', 'scale', 'roundingMode'], generated: ['resultType', 'expression', 'precision', 'scale', 'roundingMode'],
     number: ['min', 'max', 'step', 'precision'], integer: ['min', 'max', 'step'], percentage: ['min', 'max', 'step', 'precision'], slider: ['min', 'max', 'step'], rating: ['max'],
-    select: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'], radioGroup: ['options', 'optionsFrom'], segmentedControl: ['options', 'optionsFrom'], buttonGroup: ['options', 'optionsFrom'], cardSelect: ['options', 'optionsFrom'],
-    multiSelect: ['options', 'optionsFrom', 'minSelections', 'maxSelections'], checkboxGroup: ['options', 'optionsFrom', 'minSelections', 'maxSelections'],
+    select: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'], radioGroup: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'], segmentedControl: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'], buttonGroup: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'], cardSelect: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'],
+    multiSelect: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn', 'minSelections', 'maxSelections'], checkboxGroup: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn', 'minSelections', 'maxSelections'],
     primitiveList: ['itemType', 'minItems', 'maxItems', 'uniqueItems'], tags: ['minItems', 'maxItems'], dictionary: ['valueType'],
     link: ['types', 'models'],
     measurement: ['unit', 'units', 'min', 'max', 'precision'],
@@ -602,7 +602,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   for (const [key, value] of [['minimum', minimum], ['maximum', maximum]] as const) if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || (!numericLimit && (!Number.isInteger(value) || value < 0)))) fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be ${numericLimit ? 'a finite number' : 'a non-negative integer'}.`)
   if (minimum !== undefined && maximum !== undefined && minimum > maximum) fail('INVALID_FIELD', `Minimum exceeds maximum at "${path}.${field.name}".`)
   if (typeof field.defaultValue === 'number' && (minimum !== undefined && field.defaultValue < minimum || maximum !== undefined && field.defaultValue > maximum || field.type === 'integer' && !Number.isSafeInteger(field.defaultValue) || field.type === 'percentage' && (field.defaultValue < 0 || field.defaultValue > 100) || field.type === 'rating' && (!Number.isInteger(field.defaultValue) || field.defaultValue < 0 || field.defaultValue > (field.max ?? 5)))) fail('INVALID_FIELD', `Numeric defaultValue is outside the configured range at "${path}.${field.name}".`)
-  if (isSelectField(field) && field.type === 'select' && field.resolveOptions !== undefined) {
+  if (isSelectField(field) && field.resolveOptions !== undefined) {
     const dependencies = field.dependsOn ?? []
     if (typeof field.resolveOptions !== 'function' || field.options !== undefined || field.optionsFrom !== undefined ||
         !Array.isArray(dependencies) || dependencies.length > 16 || dependencies.length !== new Set(dependencies).size ||
@@ -630,6 +630,8 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (typeof field.defaultValue === 'string' && !optionValues.has(field.defaultValue)) fail('INVALID_FIELD', `Default value is not a choice option at "${path}.${field.name}".`)
     if (Array.isArray(field.defaultValue) && field.defaultValue.some(value => typeof value !== 'string' || !optionValues.has(value))) fail('INVALID_FIELD', `Default value contains an unavailable choice at "${path}.${field.name}".`)
     if (Array.isArray(field.defaultValue) && ('minSelections' in field && field.minSelections !== undefined && field.defaultValue.length < field.minSelections || 'maxSelections' in field && field.maxSelections !== undefined && field.defaultValue.length > field.maxSelections)) fail('INVALID_FIELD', `Default selection count is outside the configured limits at "${path}.${field.name}".`)
+  }
+  if (isSelectField(field)) {
     if ('minSelections' in field && field.minSelections !== undefined && (!Number.isInteger(field.minSelections) || field.minSelections < 0) || 'maxSelections' in field && field.maxSelections !== undefined && (!Number.isInteger(field.maxSelections) || field.maxSelections < 1)) fail('INVALID_FIELD', `Selection limits at "${path}.${field.name}" must be non-negative integers.`)
     if ('minSelections' in field && 'maxSelections' in field && field.minSelections !== undefined && field.maxSelections !== undefined && field.minSelections > field.maxSelections) fail('INVALID_FIELD', `minSelections exceeds maxSelections at "${path}.${field.name}".`)
   }

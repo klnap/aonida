@@ -14,7 +14,7 @@ type DocumentData = Readonly<Record<string, JsonValue>>
 type NativeSchema<T extends string> =
   T extends 'number' | 'integer' | 'percentage' | 'slider' | 'rating' | 'duration' ? z.ZodNumber :
   T extends 'checkbox' ? z.ZodBoolean :
-  T extends 'select' | 'text' | 'textarea' | 'email' | 'telephone' | 'identifier' | 'url' | 'slug' | 'code' | 'markdown' | 'date' | 'datetime' | 'time' | 'bigInteger' | 'decimal' | 'currency' | 'country' | 'language' | 'locale' | 'timezone' | 'color' | 'icon' | 'link' | 'userReference' ? z.ZodString :
+  T extends 'select' | 'radioGroup' | 'segmentedControl' | 'buttonGroup' | 'cardSelect' | 'text' | 'textarea' | 'email' | 'telephone' | 'identifier' | 'url' | 'slug' | 'code' | 'markdown' | 'date' | 'datetime' | 'time' | 'bigInteger' | 'decimal' | 'currency' | 'country' | 'language' | 'locale' | 'timezone' | 'color' | 'icon' | 'link' | 'userReference' ? z.ZodString :
   z.ZodType
 
 interface CandidateContext {
@@ -193,7 +193,10 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
           const document = dependencies()
           const choices = await loadFieldOptions(field.resolveOptions, { document, actor, signal, path, locale, model: model.id,
             parent: parent === data ? document : immutableSnapshot(parent), app: appFor(field.path) })
-          accepted = choices.some(choice => choice.value === value)
+          const available = new Set(choices.map(choice => choice.value))
+          accepted = field.type === 'multiSelect' || field.type === 'checkboxGroup'
+            ? Array.isArray(value) && value.every(item => available.has(item))
+            : typeof value === 'string' && available.has(value)
         }
         if (!accepted) throw new ValidationError('Unavailable selection.', { validation: { path, reason: 'invalid' },
           validationIssues: [{ path, code: 'custom', message: 'Select an available option.' }] })

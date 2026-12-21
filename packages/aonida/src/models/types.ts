@@ -196,18 +196,19 @@ export interface DynamicOptionsSource {
   readonly choices: Readonly<Record<string, readonly SelectOption[]>>
 }
 
-export interface SelectField extends FieldBase<'select'> {
+interface ChoiceSource {
   readonly resolveOptions?: import('./validation.js').OptionSource
   readonly dependsOn?: readonly string[]
   readonly options?: readonly SelectOption[]
   readonly optionsFrom?: DynamicOptionsSource
 }
 
-export interface RadioGroupField extends FieldBase<'radioGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
-export interface SegmentedControlField extends FieldBase<'segmentedControl'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
-export interface ButtonGroupField extends FieldBase<'buttonGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
-export interface CardSelectField extends FieldBase<'cardSelect'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
-export interface MultiSelectField extends FieldBase<'multiSelect' | 'checkboxGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource; readonly minSelections?: number; readonly maxSelections?: number }
+export interface SelectField extends FieldBase<'select'>, ChoiceSource {}
+export interface RadioGroupField extends FieldBase<'radioGroup'>, ChoiceSource {}
+export interface SegmentedControlField extends FieldBase<'segmentedControl'>, ChoiceSource {}
+export interface ButtonGroupField extends FieldBase<'buttonGroup'>, ChoiceSource {}
+export interface CardSelectField extends FieldBase<'cardSelect'>, ChoiceSource {}
+export interface MultiSelectField extends FieldBase<'multiSelect' | 'checkboxGroup'>, ChoiceSource { readonly minSelections?: number; readonly maxSelections?: number }
 export type OptionField = RadioGroupField | SegmentedControlField | ButtonGroupField | CardSelectField
 export type CheckboxGroupField = MultiSelectField & { readonly type: 'checkboxGroup' }
 export interface AlignmentField extends FieldBase<'alignment'> {}

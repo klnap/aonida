@@ -68,12 +68,12 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `rating` | number | double precision | max | no / no | — | S | R | R | R | D | U | R |
 | `boolean` | boolean | boolean | — | yes / yes | — | S | R | R | R | set | U | R |
 | `select` | string | text | options (list or callback), optionsFrom, dependsOn | yes / yes | admin | S | R | R | R | set | S | R |
-| `radioGroup` | string | text | options, optionsFrom | no / no | — | S | R | R | R | D | U | R |
-| `segmentedControl` | string | text | options, optionsFrom | no / no | — | S | R | R | R | D | U | R |
-| `buttonGroup` | string | text | options, optionsFrom | no / no | — | S | R | R | R | D | U | R |
-| `cardSelect` | string | text | options, optionsFrom | no / no | — | S | R | R | R | D | U | R |
-| `multiSelect` | json | jsonb | options, optionsFrom, minSelections, maxSelections | no / no | — | S | R | R | D | D | U | R |
-| `checkboxGroup` | json | jsonb | options, optionsFrom, minSelections, maxSelections | no / no | — | S | R | R | D | D | U | R |
+| `radioGroup` | string | text | options (list or callback), optionsFrom, dependsOn | no / no | — | S | R | R | R | D | U | R |
+| `segmentedControl` | string | text | options (list or callback), optionsFrom, dependsOn | no / no | — | S | R | R | R | D | U | R |
+| `buttonGroup` | string | text | options (list or callback), optionsFrom, dependsOn | no / no | — | S | R | R | R | D | U | R |
+| `cardSelect` | string | text | options (list or callback), optionsFrom, dependsOn | no / no | — | S | R | R | R | D | U | R |
+| `multiSelect` | json | jsonb | options (list or callback), optionsFrom, dependsOn, minSelections, maxSelections | no / no | — | S | R | R | D | D | U | R |
+| `checkboxGroup` | json | jsonb | options (list or callback), optionsFrom, dependsOn, minSelections, maxSelections | no / no | — | S | R | R | D | D | U | R |
 | `alignment` | string | text | — | no / no | — | S | R | R | R | D | U | R |
 | `tags` | json | jsonb | minItems, maxItems | no / no | — | S | R | R | D | D | U | R |
 | `country` | string | text | — | no / no | — | S | R | R | R | D | U | R |

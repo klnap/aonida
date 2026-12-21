@@ -1,6 +1,6 @@
 import { test, expect } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
-import { Model, text, telephone, measurement, select } from '../src/models/declarations.js'
+import { Model, text, telephone, measurement, select, multiSelect } from '../src/models/declarations.js'
 import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
@@ -10,11 +10,12 @@ const models = [
     dashboard: { layout: { primary: [
       { type: 'row', fields: ['title'], legend: 'Copy', collapsible: true },
       { type: 'preview', id: 'title-preview', label: 'Title preview', field: 'title' },
-      'phone', 'weight', 'country', 'city',
+      'phone', 'weight', 'country', 'city', 'extras',
     ] } },
     localization: 'none',
     fields: {
       title: text(),
+      extras: multiSelect({ options: () => ['Gift', 'Wrap'] }),
       phone: telephone({ defaultCountry: 'PL' }),
       weight: measurement({ unit: 'kg', units: ['kg', 'lb'], precision: 3 }),
       country: select({ options: ['PL', 'DE'] }),
@@ -108,6 +109,9 @@ test.runIf(tools)(
           await choose(page.locator('#field-city'), 'Berlin')
           await expect.poll(async () => (await read()).city, { timeout: 10000 }).toBe('Berlin')
           expect(calls.filter((s) => s.endsWith('field-options'))).toHaveLength(2)
+          await choose(page.locator('#field-extras'), 'Gift')
+          await choose(page.locator('#field-extras'), 'Wrap')
+          await expect.poll(async () => (await read()).extras, { timeout: 10000 }).toEqual(['Gift', 'Wrap'])
           expect(errors).toEqual([])
         } finally {
           await browser.close()

@@ -692,7 +692,7 @@ function compileField(
   }
   if (typeof field.required === 'function' || typeof field.required === 'object')
     Object.defineProperty(compiled, 'requiredWhen', { value: typeof field.required === 'function' ? field.required : structuredClone(field.required) })
-  if (field.type === 'select' && 'resolveOptions' in field && field.resolveOptions) {
+  if ('resolveOptions' in field && field.resolveOptions) {
     Object.defineProperty(compiled, 'resolveOptions', { value: field.resolveOptions })
     Object.assign(compiled, { dependsOn: [...(field.dependsOn ?? [])] })
   }
