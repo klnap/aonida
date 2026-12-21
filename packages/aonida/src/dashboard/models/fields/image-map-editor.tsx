@@ -11,6 +11,17 @@ type Geometry = ({ type: 'point' } & Point) | ({ type: 'rectangle'; width: numbe
 type Marker = { id: string; geometry?: Geometry; metadata?: Record<string, unknown> }
 type Props = { client: DashboardClient; field: DashboardField; disabled: boolean }
 
+// The nested JSON control can contain incomplete geometry while a user edits it.
+// Keep those rows in the form for validation and correction.
+function drawable(shape?: Geometry) {
+  const validPoint = (point: Point) => Number.isFinite(point?.x) && Number.isFinite(point?.y)
+  if (shape?.type === 'polygon') return Array.isArray(shape.points) && shape.points.length <= 128 &&
+    shape.points.every(validPoint) ? shape : undefined
+  if (shape?.type === 'point' && validPoint(shape)) return shape
+  if (shape?.type === 'rectangle' && validPoint(shape) && Number.isFinite(shape.width) &&
+      Number.isFinite(shape.height)) return shape
+}
+
 export function ImageMapFieldControl({ client, field, disabled }: Props) {
   const { control, setValue } = useFormContext()
   const value = useWatch({ control, name: field.name })
@@ -24,7 +35,7 @@ export function ImageMapFieldControl({ client, field, disabled }: Props) {
   const [selected, select] = useState<string>()
   const [cursor, move] = useState<Point>({ x: .5, y: .5 })
   const marker = markers.find(item => item.id === selected)
-  const geometry = marker?.geometry
+  const geometry = drawable(marker?.geometry)
   if (!source?.assetId || !source.model) return null
   const write = (rows: Marker[]) => {
     if (!disabled) setValue(field.name + '.markers', rows, { shouldDirty: true, shouldValidate: true })
@@ -69,7 +80,7 @@ export function ImageMapFieldControl({ client, field, disabled }: Props) {
           if (bounds.width && bounds.height) place({ x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height })
         }}>
         {markers.map(item => {
-          const g = item.geometry
+          const g = drawable(item.geometry)
           return <g key={item.id} strokeWidth=".005" stroke={item === marker ? '#fbbf24' : '#fff'} fill="#2563eb" fillOpacity=".55"
             onClick={event => { event.stopPropagation(); select(item.id) }}>
             {g?.type === 'point' && <circle cx={g.x} cy={g.y} r=".014" />}
@@ -88,7 +99,7 @@ export function ImageMapFieldControl({ client, field, disabled }: Props) {
     </div>
     <div className="flex flex-wrap gap-2">{markers.map((item, index) =>
       <Button type="button" size="sm" key={item.id} aria-pressed={marker === item} onClick={() => select(item.id)}>
-        {index + 1} · {item.geometry?.type}
+        {index + 1} · {drawable(item.geometry)?.type ?? '—'}
       </Button>)}</div>
     {geometry && <div className="grid grid-cols-2 gap-2">
       {geometry.type === 'polygon' && Array.isArray(geometry.points) && geometry.points.map((point, index) =>
@@ -102,7 +113,10 @@ export function ImageMapFieldControl({ client, field, disabled }: Props) {
         {coordinate(t('media.imageMap.width', 'Width'), geometry.width, width => edit({ ...geometry, width }), 1 - geometry.x, Number.EPSILON)}
         {coordinate(t('media.imageMap.height', 'Height'), geometry.height, height => edit({ ...geometry, height }), 1 - geometry.y, Number.EPSILON)}
       </>}
-      <Button type="button" disabled={disabled} onClick={() => { write(markers.filter(item => item !== marker)); select(undefined) }}>{t('common.actions.delete', 'Delete')}</Button>
     </div>}
+    {marker && <Button type="button" disabled={disabled} onClick={() => {
+      write(markers.filter(item => item !== marker))
+      select(undefined)
+    }}>{t('common.actions.delete', 'Delete')}</Button>}
   </section>
 }
