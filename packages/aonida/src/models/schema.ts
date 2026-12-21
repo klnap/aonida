@@ -1,3 +1,4 @@
+import { mediaPolicy, type MediaPolicy } from './media-presets.js'
 import { compileMeasurement, type MeasurementConfig } from './measurement.js'
 import { telephoneOptions } from './telephone.js'
 import { compileIndexes, type CompiledIndex } from './indexes.js'
@@ -19,6 +20,7 @@ import { validateComputationGraph } from "../../../modules/content/computation.j
 import type { StorageAdapter } from '../providers/storage/types.js'
 
 export interface CompiledField {
+  readonly usage?: MediaPolicy
   readonly name: string
   readonly path: string
   readonly type: string
@@ -643,7 +645,7 @@ function compileField(
       ...(field.inverse ? { inverse: field.inverse } : {}),
       ...(field.assignment ? { assignment: field.assignment } : {}),
       ...(field.filter ? { filter: { ...field.filter } } : {}),
-    } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo } : {}),
+    } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo, ...('usage' in field && field.usage !== undefined && { usage: mediaPolicy(field.usage) }) } : {}),
     ...(field.type === 'userReference' && !field.relationTo ? { nativeUserDirectory: true as const } : {}),
     ...(field.type === 'polymorphicRelationship' && 'targets' in field ? { targets: [...field.targets], hasMany: field.hasMany === true } : {}),
     ...(field.type === 'union' && 'variants' in field ? { variants: field.variants.map(variant => ({ ...variant, label: normalizeDashboardText(variant.label, `${modelId}.${path}.${variant.id}.label`) })) } : {}),

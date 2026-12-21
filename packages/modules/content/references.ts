@@ -8,6 +8,7 @@ export interface ContentReference {
   readonly path: string
   readonly kind: 'relationship' | 'link' | 'media'
   readonly weak?: boolean
+  readonly usage?: CompiledField['usage']
   readonly mediaKind?: 'visual' | 'image' | 'video'
 }
 
@@ -21,10 +22,10 @@ export function inspectReferences(model: CompiledModel, data: unknown, uploads: 
     const target = parseContentLink(href)
     if (target) references.push({ ...target, path, kind: uploads.has(target.model) ? 'media' : 'link' })
   }
-  const usage = (value: unknown, path: string, mediaKind: NonNullable<ContentReference['mediaKind']>) => {
+  const usage = (value: unknown, path: string, mediaKind: ContentReference['mediaKind'], constraints?: CompiledField['usage']) => {
     const { model: assetModel, assetId, poster } = normalizeAssetUsage(value)
-    if (poster && mediaKind === 'image') throw new TypeError('Image usages cannot have a video poster.')
-    references.push({ model: assetModel, id: assetId, path, kind: 'media', mediaKind: poster && mediaKind === 'visual' ? 'video' : mediaKind })
+    if (poster && (!mediaKind || mediaKind === 'image')) throw new TypeError('Image usages cannot have a video poster.')
+    references.push({ model: assetModel, id: assetId, path, kind: 'media', ...(constraints && { usage: constraints }), ...(mediaKind && { mediaKind: poster && mediaKind === 'visual' ? 'video' : mediaKind }) })
     if (poster) references.push({ model: poster.model, id: poster.assetId, path: `${path}.poster`, kind: 'media', mediaKind: 'image' })
   }
   const richText = (node: unknown, fieldPath: string, anchor = fieldPath): void => {
@@ -46,7 +47,10 @@ export function inspectReferences(model: CompiledModel, data: unknown, uploads: 
       const value = values[field.name]
       if (value == null) continue
       const path = parent ? `${parent}.${field.name}` : field.name
-      if (field.type === 'assetUsage') usage(value, path, 'visual')
+      if (field.type === 'assetUsage') {
+        const kind = field.usage?.kind ?? 'visual'
+        usage(value, path, kind === 'file' || kind === 'audio' ? undefined : kind, field.usage)
+      }
       else if (field.type === 'link') link(value, path)
       else if (field.type === 'relationship' && field.relationTo) {
         const media = uploads.has(field.relationTo)

@@ -281,7 +281,7 @@ export async function referenceIssues(db: DatabaseOperations, schema: CompiledSc
     }
     if (definition.upload && (stage === 'published' || lock || options.requireMedia)) {
       const object = media.get(key)
-      const available = object?.state === 'ready' && (!ref.mediaKind || (ref.mediaKind === 'visual' ? object.kind === 'image' || object.kind === 'video' : object.kind === ref.mediaKind))
+      const available = object?.state === 'ready' && matchesUsage(object, ref.usage) && (!ref.mediaKind || (ref.mediaKind === 'visual' ? object.kind === 'image' || object.kind === 'video' : object.kind === ref.mediaKind))
       options.onTarget?.(ref, available, snapshot)
       if (!available) {
         issues.push(issue(ref.path, 'MEDIA_UNAVAILABLE', 'The referenced media asset is unavailable or has an incompatible type.'))
@@ -318,4 +318,27 @@ export function trashWithReceipt(api: Pick<import('./types.js').LocalAPI, 'trans
           ...(entry.version === undefined ? {} : { version: entry.version }) } }
       : { deleted }
   })
+}
+
+
+function matchesUsage(object: import('../media/persistence.js').MediaObjectRecord, rule: ContentReference['usage']) {
+  if (!rule) return true
+  if (object.kind !== rule.kind) return false
+  const file = object.file
+  if (rule.accept && (!file || !rule.accept.includes(file.contentType)) ||
+      rule.maxSize !== undefined && (!file || !(file.size <= rule.maxSize))) return false
+  function within(value?: number, minimum?: number, maximum?: number) {
+    return minimum === undefined && maximum === undefined ||
+      value !== undefined && Number.isFinite(value) && value >= (minimum ?? 0) && value <= (maximum ?? Infinity)
+  }
+  if ((rule.kind === 'video' || rule.kind === 'audio') &&
+      !within(file?.duration, rule.minDuration, rule.maxDuration)) return false
+  if (rule.kind === 'image' || rule.kind === 'video') {
+    if (!within(file?.width, rule.minWidth, rule.maxWidth) || !within(file?.height, rule.minHeight, rule.maxHeight)) return false
+    if (rule.aspectRatio) {
+      const [x, y] = rule.aspectRatio.split(':').map(Number)
+      if (!file?.width || !file.height || file.width * y! !== file.height * x!) return false
+    }
+  }
+  return true
 }

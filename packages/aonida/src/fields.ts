@@ -9,3 +9,4 @@ export {
 } from './models/declarations.js'
 export { dimensions, quantity } from './models/quantities.js'
 export { year, month, partialDate, recurrence, schedule } from './models/calendar.js'
+export { image, video, audio, file, gallery } from './models/media-presets.js'

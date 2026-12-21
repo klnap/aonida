@@ -556,3 +556,23 @@ Schedule stores weekly keys sun through sat. An omitted day starts no intervals.
 Recurrence implements a [subset of RFC 5545](https://www.rfc-editor.org/rfc/rfc5545#section-3.3.10) with daily, weekly, monthly and yearly frequencies. Use UTC timestamps at second precision, an optional interval of 1–1000 and either count or inclusive until. Invalid calendar occurrences are skipped before counting. Up to 512 optional exceptions are removed after counting. Request 1–1000 results per call. Expansion stops at year 9999 or fails after 10,000 candidates. No arbitrary RRULE parsing or local-time recurrence is provided.
 
 Schedules and recurrences use existing JSON fields and Zod validation. They retain group-level localization when nested. They have no specialized editor, server-side occurrence query or automatic scheduling side effects.
+
+## Media usage presets
+
+### Example Usage
+
+A product team can require a landscape cover while keeping the same upload collection available to other users.
+
+```ts
+import { image, gallery, video, audio, file } from 'aonida/fields'
+
+const cover = image({ aspectRatio: '16:9', minWidth: 1200, focalPoint: true, requireAlt: true })
+const slides = gallery({ min: 2, max: 20 })
+const trailer = video({ maxDuration: 300 })
+const podcast = audio({ maxDuration: 7200 })
+const attachment = file({ accept: ['application/pdf'], maxSize: 10_000_000 })
+```
+
+Use the ordinary media usage object with model and assetId. Optional to selects the upload collection. Gallery uses ordered array rows with an asset property and the existing item identity. Set localized on the parent. Upload authorization, deletion protection and revision storage follow the underlying fields.
+
+Reference checks use the server media record. A configured constraint fails when required metadata is unavailable. Limits use bytes, seconds and pixels. MIME values are exact lowercase types. Image and video dimensions and aspectRatio describe the source before cropping. Set crop or focalPoint to false to forbid that framing override. By default they are allowed. requireAlt checks usage text. Audio and file usages do not support framing or posters. File accepts the file asset kind. The presets do not process or fetch files. Existing references are checked at publication. Changing a field restriction does not retroactively rewrite assets or historical snapshots.

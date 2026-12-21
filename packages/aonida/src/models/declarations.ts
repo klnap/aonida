@@ -149,7 +149,7 @@ export function blocks(options: Blocks) {
     ? block : { ...block, fields: normalizeFields(block.fields, block.id) }) }
 }
 
-type MediaOptions = Omit<Options<Fields.AssetUsageField>, 'relationTo'> & { readonly to?: string; readonly many?: boolean }
+type MediaOptions = Omit<Options<Fields.AssetUsageField>, 'relationTo' | 'usage'> & ({ many?: false; usage?: Fields.AssetUsageField['usage'] } | { many: true; usage?: never }) & { readonly to?: string; readonly many?: boolean }
 type MediaUsage = { readonly type: 'assetUsage'; readonly relationTo: string }
 type MediaDefinition<T> = Omit<T, 'to' | 'many'> & (T extends { many: true }
   ? { readonly type: 'array'; readonly fields: readonly [MediaUsage & { readonly name: 'asset'; readonly required: true }] }
@@ -157,6 +157,7 @@ type MediaDefinition<T> = Omit<T, 'to' | 'many'> & (T extends { many: true }
 export function media<const T extends MediaOptions = {}>(options?: Exact<T, MediaOptions>): MediaDefinition<T>
 export function media(options: MediaOptions = {}): MediaDefinition<{}> | MediaDefinition<{ many: true }> {
   const { to, many, ...rest } = options
+  if (many && rest.usage) throw new OperationError('INVALID_FIELD', 'Configure usage on the media item inside an array.')
   if (to !== undefined && !to.trim()) throw new OperationError('INVALID_FIELD', 'Specify a non-empty Media target.')
   const usage = { type: 'assetUsage' as const, relationTo: to ?? '' }
   return many

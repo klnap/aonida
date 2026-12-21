@@ -281,6 +281,14 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.type === 'assetUsage') {
         try {
           const usage = normalizeAssetUsage(value)
+          const rule = field.usage
+          if (rule && (rule.kind === 'file' || rule.kind === 'audio') && (usage.framing || usage.poster))
+            throw new TypeError('Only visual assets support framing or posters.')
+          if (rule && (rule.kind === 'image' || rule.kind === 'video')) {
+            if (rule.requireAlt && !usage.alt?.trim()) throw new TypeError('Alternative text is required.')
+            if (rule.focalPoint === false && usage.framing?.focalPoint || rule.crop === false && usage.framing?.crop)
+              throw new TypeError('This field does not allow the supplied framing.')
+          }
           if (usage.model !== field.relationTo) throw new TypeError('Asset belongs to a different upload collection.')
           return usage as unknown as JsonValue
         } catch (error) {

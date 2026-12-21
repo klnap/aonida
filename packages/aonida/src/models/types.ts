@@ -267,6 +267,7 @@ export interface JSONField extends FieldBase<'json'> {}
 
 /** Normalized, non-destructive crop and focal-point metadata for an image, video or poster. */
 export interface AssetUsageField extends FieldBase<'assetUsage'> {
+  readonly usage?: import('./media-presets.js').MediaPolicy
   readonly relationTo: string
 }
 

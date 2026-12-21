@@ -487,7 +487,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     blocks: ['blocks', 'minRows', 'maxRows'],
     relationship: ['relationTo', 'hasMany', 'weak', 'inverse', 'assignment', 'filter'], userReference: ['relationTo', 'hasMany', 'weak', 'inverse', 'assignment', 'filter'], polymorphicRelationship: ['targets', 'hasMany'], union: ['variants'],
     table: ['columns', 'maxColumns', 'maxRows', 'allowedColumnTypes'],
-    assetUsage: ['relationTo'],
+    assetUsage: ['relationTo', 'usage'],
     richText: ['editor'],
   }
   if (isTextField(field)) {
