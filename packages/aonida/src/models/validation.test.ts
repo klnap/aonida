@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { compileAppSchema } from '../application/app-services.js'
 import { ValidationError } from '../errors.js'
 import { Job, parseJobInput } from '../../../modules/jobs/jobs.js'
-import { validateRules } from './validation.js'
+import { validateModelData, validateRules } from './validation.js'
 
 describe('Zod-backed model rules', () => {
   test('uses the same structured validation contract for inferred Zod job input', () => {
@@ -107,4 +107,18 @@ test('rejects obsolete validation keys with an actionable diagnostic', () => {
   const model = { id: 'article', localization: 'none' as const, fields: [field] }
   expect(() => compileAppSchema({ models: [{ ...model, ...legacy }] })).toThrow(/rules with validate/)
   expect(() => compileAppSchema({ models: [{ ...model, fields: [{ ...field, ...legacy }] }] })).toThrow(/rules with validate/)
+})
+
+test('isolates input from factory and refinement mutations and preserves nested issue paths', () => {
+  const data = { price: 4, item: { discount: 5 } }
+  expect(() => validateModelData(({ schema, document }) => {
+    Object.assign(document.item!, { discount: 0 })
+    return schema.superRefine((value, context) => {
+      Object.assign(value.item!, { discount: 1 })
+      context.addIssue({ code: 'custom', path: ['item', 'discount'], message: 'Too high' })
+    })
+  }, data)).toThrow(expect.objectContaining({ validation: expect.objectContaining({ path: 'document.item.discount' }) }))
+  validateModelData(z.any().transform(value => { value.item.discount = 0 }), data)
+  expect(data.item.discount).toBe(5)
+  expect(() => validateModelData(() => { throw new Error('confidential') }, data)).toThrow(/must return a Zod schema/)
 })

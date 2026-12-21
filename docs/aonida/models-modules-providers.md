@@ -288,3 +288,23 @@ const variants = array({
 ```
 
 Use `uniqueBy: 'sku'` for one key. Dot paths such as `region.code` can traverse groups to a scalar. Each array value is checked independently in one pass over its projected rows. A missing or null component skips the tuple. Empty strings, zero and false participate. Equality uses the stored scalar representation, with case-sensitive strings. The error identifies the later row. Row IDs and ordering remain independent of the key. This provides no uniqueness across documents.
+
+## Model validation factories
+
+### Example Usage
+
+```ts
+import { Model } from 'aonida'
+import { datetime } from 'aonida/fields'
+
+export const reservation = Model.collection({
+  name: 'reservation',
+  fields: { start: datetime({ required: true }), end: datetime({ required: true }) },
+  validate: ({ schema }) => schema.refine(({ start, end }) =>
+    typeof start !== 'string' || typeof end !== 'string' || Date.parse(end) > Date.parse(start),
+    { path: ['end'], message: 'End must follow start.' },
+  ),
+})
+```
+
+A synchronous model factory receives the Zod namespace `z`, a reusable JSON record `schema`, and an isolated snapshot `document` of the effective candidate. Narrow JSON values before comparing them. The example compares instants and allows incomplete drafts. Supply explicit offsets for timestamps. A factory must return a Zod schema. Keep it pure and local. Async refinements are unsupported here. Coercion, preprocessing, defaults, transforms and unknown-key stripping inside Zod affect validation only. The framework discards the parsed result.

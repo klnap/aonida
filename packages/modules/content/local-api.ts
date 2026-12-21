@@ -32,7 +32,7 @@ import type { EmailService } from 'aonida/email'
 import { evaluateComputedFields, expressionFieldPaths } from './computation.js'
 import { fieldPermissionId } from "../auth/permissions.js"
 import { assertInputScope, splitAndValidateDocument } from './validation.js'
-import { validateRules } from 'aonida/models/validation'
+import { validateModelData } from 'aonida/models/validation'
 import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, SingletonUpdateInput, UpdateInput } from './types.js'
 
 const purgeAction = 'content.purge'
@@ -692,7 +692,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const split = splitAndValidateDocument(model.fields, materialized, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
     const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, generateIdentifiers: true, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
     const candidate = mergeFieldData(model.fields, split.document, localized)
-    validateRules(model.validate, candidate, 'document', true)
+    validateModelData(model.validate, candidate, true)
     requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
     await connection.createDocument({ model: model.id, id, data: model.publishing ? {} : split.document })
     if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : localized })
@@ -729,7 +729,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     assertReadonlyFields(model.fields, materialized, {})
     const split = splitAndValidateDocument(model.fields, materialized, { complete: !model.publishing, defaults: !input.explicitOnly && !model.publishing, allowGenerated: true, generateIdentifiers: true, scopes: ['localized'], richText, validateCustomField })
     const candidate = mergeFieldData(model.fields, parent.data, split.locale)
-    validateRules(model.validate, candidate, 'document', true)
+    validateModelData(model.validate, candidate, true)
     if (input.explicitOnly && !hasLocalizedContent(model.fields, split.locale)) {
       throw new OperationError('INVALID_OPERATION', 'Enter localized content before starting a translation.', { errorReason: 'translationContentRequired' })
     }
@@ -793,7 +793,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const materialized: Record<string, JsonValue> = { ...hooked }
     mergeGenerated(model.fields, materialized, generatedSource, scope === 'shared' ? 'document' : scope === 'localized' ? 'localized' : undefined)
     const split = splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField })
-    validateRules(model.validate, mergeFieldInput(model.fields, currentData, materialized), 'document', true)
+    validateModelData(model.validate, mergeFieldInput(model.fields, currentData, mergeFieldData(model.fields, split.document, split.locale)), true)
     assertExistingStructureIds(model.fields, materialized, current, model)
     requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, materialized), locale)
     const paths = merge || connection.leases ? editPaths(model.fields, materialized, locale) : undefined
@@ -855,7 +855,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const split = splitAndValidateDocument(model.fields, materialized, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
       const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, generateIdentifiers: true, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
       const candidate = mergeFieldData(model.fields, split.document, localized)
-      validateRules(model.validate, candidate, 'document', true)
+      validateModelData(model.validate, candidate, true)
       requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
       const id = createDocumentId(model.idPrefix)
       await connection.createDocument({ model: model.id, id, data: model.publishing ? {} : split.document })
@@ -1231,16 +1231,17 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const restoredData = isLocale && !input.includeShared ? mergeFieldInput(model.fields, currentRecord, restored) : restored
     const restoredSplit = splitAndValidateDocument(model.fields, restoredData, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField, normalizeRichTextIds: false, normalizeRichTextAnchors: true })
     requireUpdateRecordAccess(model, input.context, currentRecord, mergeRecordPatch(currentRecord, restoredData), locale)
+    const restoredCandidate = mergeFieldInput(model.fields, currentRecord, mergeFieldData(model.fields, restoredSplit.document, restoredSplit.locale))
+    validateModelData(model.validate, restoredCandidate, true)
     await enforceReferences(connection, model, input.id, analyze(model, restoredData), 'draft', locale)
     if (!model.publishing) {
       const merged = mergeFieldInput(model.fields, currentRecord, restoredData)
       splitAndValidateDocument(model.fields, merged, { complete: true, defaults: false, allowGenerated: true, richText, validateCustomField })
-      validateRules(model.validate, merged, 'document', true)
       if (Object.keys(restoredSplit.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: restoredSplit.document })
       if (locale && current.localeDocument) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument.id, locale, data: restoredSplit.locale })
     }
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    await recordRevision(connection, model.id, input.id, locale, 'restoreRevision', nextVersion, mergeFieldInput(model.fields, currentRecord, mergeFieldData(model.fields, restoredSplit.document, restoredSplit.locale)), input.context?.operationId)
+    await recordRevision(connection, model.id, input.id, locale, 'restoreRevision', nextVersion, restoredCandidate, input.context?.operationId)
     const reread = isLocale && locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
         ...(!input.includeShared ? { stage: 'draft' as const } : {}) })
@@ -2874,7 +2875,7 @@ function revisionDetail(revision: RevisionRecord): RevisionDocument {
 function validatePublication(model: CompiledModel, data: Readonly<Record<string, JsonValue>>, richText: RichTextFeatureRegistry | undefined,
   validateCustomField: (field: import("../../aonida/src/models/schema.js").CompiledField, value: JsonValue, path: string) => import("../../aonida/src/errors.js").OperationMessage | undefined,
   documentId: string, locale: string | undefined, conditional: boolean): void {
-  try { validateRules(model.validate, data, 'document') }
+  try { validateModelData(model.validate, data) }
   catch (error) {
     const validationIssues = error instanceof OperationError ? error.validationIssues ?? [] : []
     const issues = validationIssues.flatMap(item => {

@@ -110,7 +110,7 @@ export interface CompiledModel {
   readonly id: string
   readonly idPrefix: string
   /** Server-only cross-field rules. Kept non-enumerable and never sent to clients. */
-  readonly validate?: import('zod').ZodType
+  readonly validate?: import('./validation.js').ModelValidation
   readonly singleton: boolean
   readonly publicationCompleteness?: import('./types.js').PublicationCompleteness
   readonly lifecycle: CompiledLifecycle

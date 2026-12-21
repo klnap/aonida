@@ -462,7 +462,7 @@ export interface BaseModel {
   readonly search?: import("../../../modules/content/search.js").ModelSearch | false
   readonly fields: readonly Field[]
   /** Zod 4 cross-field rules for the current model data. Keep requiredness on fields. */
-  readonly validate?: import('zod').ZodType
+  readonly validate?: import('./validation.js').ModelValidation
   readonly localization?: LocalizationMode
   readonly hierarchy?: true
   /** Enables native runtime-managed ordering for this collection. Ordering sources and ranking scopes are configured in the Dashboard. */

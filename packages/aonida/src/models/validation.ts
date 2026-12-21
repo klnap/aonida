@@ -1,11 +1,34 @@
+import { z } from 'zod'
+import type { JsonValue } from '../contracts/wire-types.js'
 import { ValidationError, validationIssuesFrom } from '../errors.js'
 import type { ValidationIssue } from '../errors.js'
+
+const documentSchema = z.record(z.string(), z.json())
+type DocumentData = Readonly<Record<string, JsonValue>>
+export type ModelValidation = z.ZodType | ((context: {
+  readonly z: typeof z
+  readonly schema: typeof documentSchema
+  readonly document: DocumentData
+}) => z.ZodType)
+
+export function validateModelData(validate: ModelValidation | undefined, document: DocumentData, allowMissing = false): void {
+  if (!validate) return
+  if (typeof validate !== 'function') return validateRules(validate, document, 'document', allowMissing)
+  let schema: z.ZodType
+  try {
+    schema = validate({ z, schema: documentSchema, document: structuredClone(document) })
+    if (!schema || typeof schema.safeParse !== 'function') throw new TypeError('Expected a Zod schema.')
+  } catch {
+    throw new ValidationError('The model validate factory must return a Zod schema.')
+  }
+  validateRules(schema, document, 'document', allowMissing)
+}
 
 /** Applies a Zod rule and deliberately discards its parsed output so model data is never rewritten. */
 export function validateRules(rules: import('zod').ZodType | undefined, value: unknown, pathPrefix = '', allowMissing = false): void {
   if (!rules) return
   let result: ReturnType<typeof rules.safeParse>
-  try { result = rules.safeParse(value) }
+  try { result = rules.safeParse(value !== null && typeof value === 'object' ? structuredClone(value) : value) }
   catch (cause) { const error = validationError(cause, undefined, pathPrefix, allowMissing, value); if (error) throw error; return }
   if (!result.success) {
     const error = validationError(result.error, undefined, pathPrefix, allowMissing, value)

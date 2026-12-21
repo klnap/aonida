@@ -330,7 +330,7 @@ function validateModelShape(model: Model): void {
   try { validateDocumentIdPrefix(model.idPrefix ?? defaultDocumentIdPrefix(model.id)) }
   catch { fail('INVALID_MODEL', `Model "${model.id}" has an invalid document ID prefix.`) }
   if ('rules' in model) fail('INVALID_MODEL', 'Replace model rules with validate.')
-  if (model.validate !== undefined && (!model.validate || typeof model.validate.safeParse !== 'function')) fail('INVALID_MODEL', `Model "${model.id}" validate must be a Zod schema.`)
+  if (model.validate !== undefined && typeof model.validate !== 'function' && (!model.validate || typeof model.validate.safeParse !== 'function')) fail('INVALID_MODEL', `Model "${model.id}" validate must be a Zod schema.`)
   if (model.access !== undefined) {
     const operations = new Set(['read', 'create', 'update', 'delete', 'restore', 'publish', 'unpublish', 'revision'])
     if (!model.access || typeof model.access !== 'object' || Array.isArray(model.access) ||

@@ -176,3 +176,18 @@ test('unexpected validation failures block publication without exposing the caus
     })
   })
 }, 30000)
+
+test('revision restoration validates the effective draft against current shared values', async () => {
+  const config = declaration()
+  await customScenario([{ ...config, validate: ({ document }) => {
+    expect(document.info).toBeDefined()
+    return config.validate
+  } }], async ({ services: { api } }) => {
+    const draft = await api.create(input('Brochure'))
+    const key = { model, id: draft.id, locale: 'en' }
+    const original = (await api.findRevisions(key)).results[0]
+    const edited = await api.update({ ...key, expectedVersion: draft.version, data: { info: { code: 'Brochure', label: 'New' } } })
+    await expect(api.restoreRevision({ ...key, revisionId: original.id, expectedVersion: edited.version })).rejects.toMatchObject(invalid)
+    expect(await api.findById({ ...key, stage: 'draft' })).toMatchObject({ version: edited.version, info: { label: 'New' } })
+  })
+}, 60000)
