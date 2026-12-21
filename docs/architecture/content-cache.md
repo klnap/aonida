@@ -1,5 +1,32 @@
 # Framework cache architecture
 
+## Stage 15.6.7.B · Native local SQLite
+
+[Configuration, topology and recovery](../aonida/caching.md#sqlite-on-one-host). The same Awilix App singleton opens one lazy native connection through the binary provider binding. Node 26.13.1 and Bun 1.4.5 both reported SQLite 3.54.1. No fallback addon is needed. The App resolves signing material before constructing scoped keys. A private sidecar preserves the random key between restarts unless an explicit deployment identity is supplied.
+
+The [Open Mercato provider](https://github.com/open-mercato/open-mercato/blob/5352ce24b9fd0fae18d9de21333beee1df5d7e21/packages/cache-provider-sqlite/src/index.ts) uses WAL, NORMAL and indexed expiry. Aonida retains its existing signed generation journals and witnesses instead of reverse tag rows. The strict WITHOUT ROWID table uses (namespace, key) as its primary key, BLOB payload and indexed integer expiration. Initialization publishes a closed, initialized file by exclusive hard link. Open checks application ID, format version 1, 4096-byte pages and schema before enabling WAL. No automatic migration or repair.
+
+One prepared statement reads payload and journal. A miss with an existing journal adds a conditional witness and publication. Insert can reclaim an expired slot. Update requires live byte-for-byte evidence. No write transaction spans a callback. One indexed sweep per four mutation attempts removes up to four expired rows, including abandoned generations. The 16384-page cap bounds the main database. WAL starts automatic checkpoints at 256 pages with a 4 MiB journal size target after reuse. At 16 MiB the writer requests a truncating checkpoint and falls back on contention. These are thresholds, not a filesystem quota. The busy wait is at most 3 ms per lock wait or the configured timeout if smaller. A promise deadline cannot preempt synchronous file I/O. See [SQLite WAL](https://sqlite.org/wal.html) and [PRAGMAs](https://sqlite.org/pragma.html).
+
+### Focused local comparison
+
+Node, loopback PostgreSQL, 100000 synthetic orders. 50 timed operations per cell, milliseconds as median / p95. Warm results were primed. Cold keys used a trivial loader. Mixed invalidated one tag every fifth operation. Disabled executes the original loader. Runs were sequential on a shared host. Small timing differences do not establish a provider ranking.
+
+| Store | Indexed lookup | Order aggregate | Warm trivial | Cold trivial | Tag | Clear | Mixed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| off | 0.507 / 1.001 | 8.394 / 11.001 | 0.004 / 0.082 | 0.004 / 0.019 | 0.004 / 0.080 | 0.000 / 0.004 | 0.007 / 0.070 |
+| memory | 0.155 / 0.397 | 0.108 / 0.188 | 0.073 / 0.225 | 0.230 / 0.543 | 0.102 / 0.261 | 0.040 / 0.200 | 0.098 / 0.290 |
+| sqlite | 0.075 / 0.252 | 0.128 / 0.210 | 0.069 / 0.153 | 0.524 / 1.027 | 0.129 / 0.452 | 0.270 / 0.572 | 0.270 / 1.092 |
+| postgres | 1.180 / 1.607 | 1.001 / 1.336 | 0.773 / 1.253 | 2.767 / 3.648 | 1.570 / 2.311 | 1.506 / 2.515 | 1.055 / 3.199 |
+| redis | 0.345 / 0.993 | 0.368 / 0.987 | 0.409 / 0.886 | 1.019 / 2.215 | 0.579 / 1.551 | 0.592 / 1.585 | 0.637 / 1.512 |
+| valkey | 0.499 / 0.944 | 0.396 / 0.893 | 0.598 / 1.100 | 0.902 / 1.929 | 0.731 / 1.444 | 0.838 / 1.447 | 0.653 / 1.912 |
+
+Across 50 warm aggregates SQLite avoided all 50 measured PostgreSQL statements and callbacks. Memory, Redis and Valkey also used zero SQL. PostgreSQL cache used 50 provider statements. Eight simultaneous cold requests with a delayed loader made one aggregate per enabled App versus eight when disabled. Independent Node and Bun pairs exercised shared reads, concurrent writes, delayed fills after delete, tag change and clear, shutdown and WAL recovery after killing a writer during an uncommitted delete. No cross-process single-flight guarantee.
+
+For 400 repeated 110-product catalogs, plain / automatic BLOB totals were 6857200 / 213418 bytes. Closed database files used 7090176 / 393216 bytes. Active WAL files were 1104192 / 1067112 bytes. Process CPU was 252 / 187 ms and observed RSS growth 20.2 / 16.6 MB. Median scheduled immediate delay across eight writes was 4.12 / 3.13 ms. Reopen plus first verified read took 0.97 / 0.89 ms median over 40 trials. GC, OS caching and host load affect these observations.
+
+A 240000-byte fixture reached SQLITE_FULL after 276 entries. Reopen, cleanup and one small write after expiry reused space and left 236 free pages without shrinking the file. Reducing the sweep from 32 to four rows lowered this individual observation from 31.2 to 4.1 ms. A pinned reader delayed checkpoints until the WAL pressure guard bypassed writes. Both runtimes resumed after the reader exited and backoff elapsed. Power loss, network filesystems and production contention remain unqualified.
+
 ## Stage 15.6.7.A · Signed binary storage
 
 The coordinator uses one internal codec for result envelopes. Memory and Redis advertise a versioned binary opener on their factory function. Direct text stores and decorators retain the string contract. Metadata journals and short-lived fill witnesses remain plain and signed so older writers can still advance generations. PostgreSQL keeps its existing unlogged table and extended-storage text column. No migration or compression setting is required.

@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Stage 15.6.7.B · SQLite cache provider
+
+[Developer guide](aonida/caching.md#sqlite-on-one-host) · [Architecture and local measurements](architecture/content-cache.md)
+
+Optional native SQLite stores signed, compressed results on one host. The default private key survives restart. Explicit identity, bounded indexed cleanup, conditional replacement and the existing coordinator preserve cache boundaries. Local Node and Bun processes verified WAL recovery and shared invalidation. The 100000-row order fixture measured 8.394 ms without cache and 0.128 ms for a warm SQLite hit. No primary database change, release, production qualification or change to F8.
+
 ## Stage 15.6.7.A · Unified cache compression
 
 [Configuration and rollout](aonida/caching.md#automatic-storage-compression) · [Storage and measurements](architecture/content-cache.md)
