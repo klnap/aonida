@@ -111,7 +111,7 @@ export class ConsentError extends Error {
   constructor(readonly code: 'INVALID_REQUEST' | 'NOTHING_GRANTED', message: string) { super(message) }
 }
 
-export type RemoteMcp = ReturnType<typeof createRemote>
+export type RemoteMcp = NonNullable<Authentication["remote"]>
 
 export type ActorResult =
   | { readonly status: 'ok'; readonly actor: TrustedActor; readonly setCookies: readonly string[] }
