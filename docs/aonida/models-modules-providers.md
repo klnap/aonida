@@ -576,3 +576,21 @@ const attachment = file({ accept: ['application/pdf'], maxSize: 10_000_000 })
 Use the ordinary media usage object with model and assetId. Optional to selects the upload collection. Gallery uses ordered array rows with an asset property and the existing item identity. Set localized on the parent. Upload authorization, deletion protection and revision storage follow the underlying fields.
 
 Reference checks use the server media record. A configured constraint fails when required metadata is unavailable. Limits use bytes, seconds and pixels. MIME values are exact lowercase types. Image and video dimensions and aspectRatio describe the source before cropping. Set crop or focalPoint to false to forbid that framing override. By default they are allowed. requireAlt checks usage text. Audio and file usages do not support framing or posters. File accepts the file asset kind. The presets do not process or fetch files. Existing references are checked at publication. Changing a field restriction does not retroactively rewrite assets or historical snapshots.
+
+## Interactive media data
+
+### Example Usage
+
+A catalog photograph can link multiple products without copying the product records. An editorial video can be represented by a provider URL without accepting arbitrary HTML.
+
+```ts
+import { embed, imageMap, reference, text } from 'aonida/fields'
+
+const clip = embed({ providers: ['youtube', 'vimeo'] })
+const scene = imageMap({ shapes: ['point', 'rectangle', 'polygon'],
+  fields: { product: reference('product'), title: text() } })
+```
+
+Embed accepts a strict pair such as `{ provider: 'vimeo', url: 'https://vimeo.com/123' }`. Select YouTube watch, shorts, embed or short links, Vimeo numeric links, Spotify track, album, playlist, episode or show links, SoundCloud artist/track paths or Figma file, design or proto paths. Use lowercase provider names. Remove tracking parameters. Validation performs no network access and makes no availability guarantee. Consumers must construct trusted player URLs for their own renderer.
+
+Image maps contain a source image usage and up to 500 ordered markers. Each marker has a stable array ID, metadata from the supplied fields and geometry. Use `{ type: 'point', x: 0.2, y: 0.5 }`, add width and height for rectangles, or supply a polygon with 3–128 distinct points in the points array. Polygons close implicitly. Coordinates are fractions of the oriented original before crop. A consumer must map them through the current crop. Polygon validation checks bounds and nonzero signed area without proving simplicity. Both presets use standard localization and existing JSON, group and array storage. Interactive editing and rendering are separate work.

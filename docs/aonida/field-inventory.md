@@ -1,6 +1,6 @@
 # Native field inventory
 
-This snapshot covers the 75 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
+This snapshot covers the 77 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
 
 Top-level storage assumes ordinary persisted fields. A group flattens child paths into columns. Arrays and blocks store a single JSONB value and require uniform localization inside that value. Shared and localized columns live on separate tables. Draft and revision snapshots carry logical values including stable row IDs. Computed results are read-time only.
 
@@ -36,6 +36,8 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `audio` | assetUsage | jsonb | accept, maxSize, minDuration, maxDuration | no / no | — |
 | `file` | assetUsage | jsonb | accept, maxSize | no / no | — |
 | `gallery` | array | jsonb | min, max, to | structural / no | — |
+| `embed` | json | jsonb | providers | no / no | — |
+| `imageMap` | group | source usage + marker array | to, shapes, fields | structural / no | — |
 | `group` | group | child columns | fields | yes / no | — |
 | `array` | array | jsonb | fields, minRows, maxRows, uniqueBy | yes / no | — |
 | `blocks` | blocks | jsonb | blocks, minRows, maxRows | no / no | — |

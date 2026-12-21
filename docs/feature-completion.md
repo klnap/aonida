@@ -13,6 +13,7 @@
 - Strict international telephone normalization and restrictions use lazily loaded libphonenumber-js/max. Three focused parser/configuration tests and PostgreSQL canonical uniqueness and historical PATCH coverage passed.
 - Exact unit conversion across 19 families and measurement storage with indexed integer comparison keys. Local API find supports measurement operands and output units. Ten focused conversion, index and measurement tests passed on PostgreSQL 18 where applicable. Dashboard, custom families, aggregation and HTTP representations remain open.
 - Dimensions and quantity presets passed two focused tests including PostgreSQL mixed-unit axis queries. Calendar presets support EDTF subsets, bounded UTC recurrence and weekly schedules. Nine calendar tests passed including Warsaw DST transitions. No specialized calendar editor.
+- Media presets validate original metadata through existing reference batches. Eighteen media, declaration and reference-pair checks passed. Structured embeds and image map data passed two focused URL, geometry and nested reference tests. Visual editing remains open.
 - Remaining work includes async execution outside transaction locks, scoped services, advisory issues, sensitive fields, telephone editor, specialized constraints, Dashboard, module and consumer contracts, complete capability verification, performance measurements, consolidated gates and private integration. The inventory describes current eligibility only.
 - Encryption and protected search remain outside this stage.
 
