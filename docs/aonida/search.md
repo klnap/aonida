@@ -1,5 +1,7 @@
 # PostgreSQL search
 
+See [encryption and data protection](encryption.md) for protected field, index, cache and migration rules.
+
 Search uses the application database. No separate server, worker or shared result cache is required. Provision the projection before serving search requests.
 
 ## Use Cases

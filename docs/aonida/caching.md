@@ -1,5 +1,7 @@
 # Application and published Content caching
 
+See [encryption and data protection](encryption.md) for protected field, index, cache and migration rules.
+
 Omit `providers.cache` to disable storage. Use `app.cache` for JSON data that may be briefly stale and is safe for **every** caller in its scope. Eligible published Content queries separately enforce exact PostgreSQL versions. Both paths use the same App coordinator, provider and disposal lifecycle. Neither requires a worker or notifications.
 
 ## Example Usage — Serverless application

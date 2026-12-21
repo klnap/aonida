@@ -13,6 +13,7 @@ For a new field or relationship begin with the model guide, then check authoriza
 - [Application execution and Context](application.md)
 - [Native Workflows](workflows.md)
 - [Authentication, authorization and publication](authorization-publication.md)
+- [Encryption and data protection](encryption.md)
 - [Offline password screening](password-screening.md)
 - [Progressive modularization](progressive-modularization.md)
 - [Migrations and PostgreSQL](migrations.md)
