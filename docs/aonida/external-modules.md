@@ -1,0 +1,262 @@
+# Independent business modules
+
+## Use Cases
+
+- A content team moves an existing catalog into its own package and keeps the original database history.
+- A supplier ships inventory and orders together. Stores install either module or connect both through a third module.
+- A warehouse operator uses a dispatch screen without general permission to edit orders.
+- A campaign manager tags English articles through an authenticated integration.
+
+## Start with the application
+
+### Example Usage
+
+An author directory and articles can start in one file. Omitted localization means document mode. Eligible fields follow the locale and the featured flag is shared.
+
+```ts
+import { Config, Model } from 'aonida'
+import { boolean, reference, text } from 'aonida/fields'
+
+export const author = Model.collection({ name: 'author', fields: { name: text() } })
+export const article = Model.collection({
+  name: 'article',
+  fields: {
+    title: text(),
+    description: text(),
+    featured: boolean({ localized: false }),
+    author: reference('author'),
+  },
+})
+export default Config({ models: [author, article] })
+```
+
+### Example Usage — extract an existing model
+
+Move the two named declarations unchanged into `models.ts`. Keep `author` at application level for now. Move `editorial` into a package later and change the import at the composition boundary.
+
+```ts
+import { Config, Module } from 'aonida'
+import { article, author } from './models.js'
+
+export const editorial = Module({ name: 'editorial', models: [article] })
+export default Config({ models: [author], modules: [editorial] })
+```
+
+Keep the model name, ID prefix, table, field paths, relationships, localization, lifecycle, permissions, encryption namespace and keys stable. Never double-register the model. The same application history still maintains the table. On a disposable restored copy run `aonida models:inspect article --database --json` and `aonida migration:create check_move`. Expect no new file. Check live and draft values, ordered links and old revisions. Review search projection changes separately. Disable dependants together. Register `editorial({ enabled: false })` to keep storage visible to the planner while removing runtime access. Re-enable the same declaration to recover access. Removing code cannot describe retained fields to the planner.
+
+A transfer to a different migration owner requires [reviewed adoption and replay evidence](progressive-modularization.md). An import change alone never grants ownership.
+
+## One package with separate entry points
+
+### Example Usage — inventory, orders and their integration
+
+Put these exports in `src/index.ts` of an ESM package. A warehouse limit belongs to inventory. Only the integration needs to know whether an order exists and fits the limit. This check is advisory. For a reservation, recheck the stock and document version inside an [authorized Operation](business-operations.md).
+
+```ts
+import { Config, Model, Module } from 'aonida'
+import { text } from 'aonida/fields'
+import { z } from 'zod'
+
+export const inventory = Module({
+  name: 'inventory',
+  options: z.strictObject({ limit: z.number().int().positive().default(5) }),
+  services: { limit: ({ options }) => options.limit },
+  api: ({ services }) => ({
+    fits: (units: number) => Number.isSafeInteger(units) && units > 0 && units <= services.limit,
+  }),
+})
+export const orders = Module({
+  name: 'orders',
+  models: [Model.collection({ name: 'order', fields: { number: text() } })],
+  api: ({ app }) => ({
+    exists: async (id: string) => !!await app.api.findById({ model: 'order', id }),
+  }),
+})
+
+type Peers = {
+  inventory: { fits(units: number): boolean }
+  orders: { exists(id: string): Promise<boolean> }
+  notifications: { send(id: string): Promise<void> }
+}
+
+export const inventoryOrders = Module<Peers>()({
+  name: 'inventoryOrders',
+  modules: { required: ['inventory', 'orders'], optional: ['notifications'] },
+  api: ({ modules }) => ({
+    eligible: async (id: string, units: number) =>
+      modules.get('inventory').fits(units) && await modules.get('orders').exists(id),
+    hasNotifications: () => !!modules.optional('notifications'),
+    notify: (id: string) => modules.optional('notifications', service => service.send(id)),
+  }),
+})
+
+export const warehouse = Config({ modules: [inventory({ limit: 100 }), orders, inventoryOrders] })
+export const stockOnly = Config({ modules: [inventory, orders({ enabled: false })] })
+```
+
+Compose the host with named imports from your package. Calling `app.modules.get('inventoryOrders').eligible(id, 3)` within an authenticated scope uses the ordinary order read policy. Keep the `services` object private. Declare the APIs of direct peers in the type parameter and their names in `modules`. Startup rejects missing or disabled required peers, duplicates and dependency cycles. Optional calls skip an absent or disabled peer. Errors from an available callback propagate. Use an outbox subscriber or a job for external delivery after commit.
+
+Only register the modules the host needs. Top-level imports execute JavaScript, so keep registration, service creation, subscriptions and scheduled work in framework declarations. A disabled declaration contributes no active handlers, permissions or UI. Close the App once during shutdown. Installed server code runs with process privileges. Review its source and migrations.
+
+### Example Usage — package layout
+
+Compile `src` to `dist` with declarations and relative ESM imports ending in `.js`. Expose compiled migrations in the files list. Keep the UI entry independent of the server entry. For a package that provides both, use an export map like this one.
+
+```json
+{
+  "name": "@acme/business",
+  "type": "module",
+  "files": ["dist", "migrations"],
+  "exports": {
+    ".": "./dist/index.js",
+    "./ui": "./dist/dashboard/index.js"
+  }
+}
+```
+
+Declare compatible peers for `aonida` and the React, TanStack and Zod packages you import directly. Use one matching React and Query runtime in the host. Include matching Node and React types for authoring. Install the packed dependencies outside the workspace, compile with `strict: true`, `declaration: true`, `skipLibCheck: false` and NodeNext, then check a second consumer with Bundler resolution. Pack with `bun pm pack`. Inspect the emitted declarations for private paths. Test Node and Bun with each module alone, together and disabled. A successful workspace build can hide missing dependencies.
+
+## Schema extensions and upgrades
+
+### Example Usage — a review flag
+
+The catalog owner explicitly accepts fields from review. This is required when upgrading existing extension declarations. The field belongs to review and shares storage with the product. Field mode keeps the SKU shared. The translated label and review note vary by locale.
+
+```ts
+import { Config, Model, Module } from 'aonida'
+import { boolean, text } from 'aonida/fields'
+
+const product = Model.collection({
+  name: 'product', localization: 'field', allowExtensions: ['review'],
+  fields: { sku: text({ unique: true }), name: text({ localized: true }) },
+})
+const catalog = Module({ name: 'catalog', models: [product] })
+const review = Module({
+  name: 'review', modules: { required: ['catalog'] },
+  extensions: [{ model: 'product', fields: {
+    reviewed: boolean(), reviewerNotes: text({ localized: true }),
+  } }],
+})
+export default Config({ modules: [catalog, review] })
+```
+
+An application-owned declaration also needs consent. A module-owned target additionally requires a direct required dependency. Existing paths cannot be replaced. The compiled schema checks new fields against ordinary access, localization, encryption and lifecycle rules. Check Dashboard layouts and permissions explicitly. Extension fields do not retroactively change the TypeScript definition of a separately exported base model.
+
+The model's migration owner generates and reviews the combined schema. A distributed owner must ship the compatible upgrade. Keep new fields optional for old rows and revisions or supply a reviewed backfill. Rebuild search projections when indexed paths change. A disabled plain extension retains its columns. Keep extensions enabled with versioned or draft targets so snapshots preserve all fields. Disable both together or choose a separate related model for independent deployment, protected data or separate histories.
+
+### Example Usage — two customers and one encrypted history
+
+A supplier ships a stock table with exact serial matching. Use the same package at both sites and inject different secrets through each host. Generate the history in the author workspace. With `dist/index.js` as the server entry the following URL points at the package's migration directory.
+
+```ts
+import { Config, Model, Module } from 'aonida'
+import { text } from 'aonida/fields'
+
+export const inventory = Module({
+  name: 'inventory', migrations: new URL('../migrations/owners/inventory/', import.meta.url),
+  models: [Model.collection({
+    name: 'stock', localization: 'field',
+    fields: {
+      serial: text({ encrypted: true, unique: true }),
+      caption: text({ encrypted: true, localized: true, unique: true }),
+    },
+  })],
+})
+export default Config({
+  modules: [inventory],
+  encryption: {
+    activeKey: 'current', keys: { current: process.env.FIELD_KEY! },
+    indexKey: process.env.INDEX_KEY!,
+  },
+})
+```
+
+1. Bootstrap an isolated development database using the starter history and `aonida migrate` before adding inventory. Configure independent random 32-byte base64 secrets as described in [encryption](encryption.md).
+2. Register inventory and run `aonida migration:create stock --module inventory`. Review the forward migration. Compile the owner history from `migrations/owners/inventory/orm` to JavaScript in the same relative directory of the distribution. Ship one copy per migration and import `Migration` from `aonida/migrations`.
+3. At each site register the installed module and run `aonida migrate` and `aonida migration:status --json`. Use the matching framework version. The registered runner resolves the generated logical exact identifiers against local index material. Keep the generated static mappings intact. Do not execute template SQL manually.
+4. For an additive upgrade apply the old package first in the author fixture. Generate and ship a new migration. Verify clean replay, upgrade, unique conflicts and an empty second diff. Never edit a deployed migration.
+
+Existing physical lookup columns stay bound to the installation. Historical literal SQL and adoption baselines remain specific to their original binding. Preserve the index key during field key rotation and retain old decryption keys. A different lookup binding requires a separate offline rebuild with uniqueness verification. Automatic blind-index rotation is unsupported.
+
+## Authenticated integrations and Native Tags
+
+### Example Usage — serve a custom request
+
+A custom endpoint needs two independent authorized reads. Pass the original Fetch request to `withRequest`. The host still owns its HTTP method, origin, CSRF, size limits and safe response handling.
+
+```ts
+import type { App } from 'aonida'
+
+export function editorialPage(app: App, request: Request) {
+  return app.withRequest(request, async () => ({
+    articles: await app.api.find({ model: 'article', locale: 'en' }),
+    authors: await app.api.find({ model: 'author', locale: 'en' }),
+  }))
+}
+```
+
+Authentication establishes a scoped actor and correlation ID. Reusing the same request inside that scope shares its identity. Other requests authenticate independently. Invalid or expired credentials fail before the callback. Await the work before returning. Current permissions still apply to every protected call. Independent server calls can pass `{ actor: identity.actor }` after `app.auth.authenticate(request)` returns status `ok`.
+
+Dashboard and Management handlers already establish their own execution boundaries. Local API calls in services, hooks and nested operations can inherit a current actor. Only a writable document transaction joins related writes. Use `app.api.execute` for an atomic business action. Jobs, workflows and durable event handlers run at separate boundaries. Carry stable references and use their supported authorization mechanisms. Never serialize a request actor into payloads.
+
+### Example Usage — Christmas 2027
+
+A manager creates a campaign once, tags a group of articles, then uses the existing document filter. Creating the hierarchy and assigning documents are independent steps.
+
+```ts
+import type { App } from 'aonida'
+
+export function startCampaign(app: App, request: Request, documentIds: string[]) {
+  return app.withRequest(request, async () => {
+    const root = await app.tags.create({ data: { name: 'Christmas 2027', color: '#dc2626' } })
+    const child = await app.tags.create({
+      data: { name: 'Products', color: '#16a34a', parentId: root.id },
+    })
+    await app.tags.assign({ model: 'article', documentIds, locale: 'en', ids: [child.id] })
+    const catalog = await app.tags.find({ pagination: { mode: 'page', page: 1, limit: 50, total: true } })
+    const articles = await app.api.find({
+      model: 'article', locale: 'en',
+      tags: { ids: [root.id], match: 'all', includeDescendants: true },
+    })
+    return { root, child, catalog, articles }
+  })
+}
+```
+
+Migrate Local API command calls to `app.tags`. `find` returns a page. `findById({ id })`, `create`, `update({ id, data })` and `move({ id, parentId })` return the tag directly. Supply name and color together for metadata updates and include the description to retain it. Use a null parent to move to the root. `merge({ ids, targetId })`, `delete({ id, mode: 'promote' })` or `mode: 'branch'` and assignment operations return command results. The [Management wire format and limits](authorization-publication.md#commands-and-filters) are unchanged.
+
+Use `assigned` with the resource scope to read `assignments[documentId]`. Pass those IDs as `expectedIds` to single-document `replace`. Reconcile a stale set before submitting again. Bulk `assign` and `remove` are idempotent. These four methods can join an authorized writable document transaction. Locks and grants still apply. Keep catalog changes and hierarchy maintenance outside it. Read-only and workflow transactions cannot enlist tag writes.
+
+## Dashboard and Content boundaries
+
+### Example Usage — dispatch an order
+
+Expose the Dashboard config from `@acme/business/ui` and point the host's `dashboard.entry` at a file re-exporting its default. Use [record routes](dashboard.md#module-record-routes) and load the heavy view with `lazy`. Use the existing `aonida/ui` Drawer, fields, buttons and prompt. The schema imported by the browser must contain validation only. Import the server operation using `import type`.
+
+For the Orders example, this function submits the saved ID and version with the key created when the user confirms. Keep that key and payload across a lost response. Discard the intent after confirmation or a definitive rejection. Review conflicts before submitting a changed payload.
+
+```ts
+import type { DashboardClient } from 'aonida/dashboard'
+import type { shipOrder } from './operations/ship-order.operation.js'
+
+export function confirmShipment(client: DashboardClient, id: string, version: number,
+  idempotencyKey: string, signal: AbortSignal) {
+  return client.execute<typeof shipOrder>('orders.shipOrder',
+    { id, expectedVersion: version }, { idempotencyKey, signal })
+}
+```
+
+Get the client from `useDashboardClient()`. Check `useBootstrap()` for session, grants and mutation availability. Keep pending state and form input local, prevent duplicate submissions, show field errors and confirm before leaving dirty forms. Pass cancellation signals and never assume abort undoes a committed operation. Refresh the affected query and call `useInvalidateDocument()` for the order and new activity. Leave unrelated editor drafts alone.
+
+### Example Usage — generate public content types
+
+After changing module registration run `aonida types:generate content.generated.ts` in the consuming app. Only eligible public models and fields in the active schema contribute. Keep private operational data, sensitive values and organizational tags on the server.
+
+```ts
+import { createClient } from '@aonida/sdk'
+import type { ContentSchema } from './content.generated.js'
+
+export const content = createClient<ContentSchema>({ url: 'https://cms.example.com' })
+```
+
+Keep SDK generation explicit and version the output with its consuming frontend. See [field capabilities](field-inventory.md#sensitive-fields) before publishing any projection.

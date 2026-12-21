@@ -255,7 +255,7 @@ Structural writes serialize on the catalog. Merge also fences assignment
 writes during transfer. Ordinary assignments lock the affected resources
 and share-lock selected tags.
 
-Tag commands run in their own transaction outside document transactions.
+The Local API uses `app.tags`. Assignment inspection, assignment, removal and replacement can join a writable document transaction, including an Operation. Other tag calls require an independent boundary. See [the campaign example](external-modules.md#authenticated-integrations-and-native-tags).
 Changed commands record one organizational operation summary. They leave
 content timestamps, versions, revisions, leases, hooks, publication and
 public caches alone. Management reads use PostgreSQL directly. Dashboard
