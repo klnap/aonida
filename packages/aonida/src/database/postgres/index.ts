@@ -67,7 +67,7 @@ export function postgresDatabase(options: PostgresOptions): DatabaseAdapterConfi
       const orm = await createOrm({ url: options.url, ...(options.maxConnections !== undefined ? { maxConnections: options.maxConnections } : {}), ...(options.connectTimeoutSeconds !== undefined ? { connectTimeoutSeconds: options.connectTimeoutSeconds } : {}) })
       try {
         const adapter = createAdapter(options, schema, physical, orm)
-        bindPool(adapter, () => orm.em.getConnection().getNativeClient())
+        bindPool(adapter, options.url, () => orm.em.getConnection().getNativeClient())
         return adapter
       }
       catch (error) {

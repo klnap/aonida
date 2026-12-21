@@ -1,3 +1,4 @@
+import { applicationCaching } from './application.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { cacheEpoch, compareCacheVersions } from '../../database/cache-version.js'
 import type { JsonValue } from '../../models/types.js'
@@ -11,6 +12,8 @@ const fingerprintOf = (value: unknown) => createHash('sha256').update(JSON.strin
 
 export interface CacheStore {
   get(key: string, maxBytes: number): Promise<string | undefined>
+  /** Return payload then namespace journal in one bounded read, in that order. */
+  pair?(key: string, journal: string, maxBytes: number): Promise<readonly [string | undefined, string | undefined]>
   set(key: string, value: string, ttlMs: number): Promise<void>
   /** Atomically store only if the physical value still matches the bounded lookup. */
   replace?(key: string, expected: string | undefined, value: string, ttlMs: number): Promise<boolean>
@@ -58,12 +61,13 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
   const secret = identity?.secret ?? randomBytes(32)
   const sign = (key: string, value: string) => createHmac('sha256', secret).update(key).update(':').update(value).digest('base64url')
   const { representation } = policy
-  const counters = { hits: 0, misses: 0, bypasses: 0, coalesced: 0, invalidations: 0, providerErrors: 0,
+  const counters = { staticHits: 0, staticBytes: 0, hits: 0, misses: 0, bypasses: 0, coalesced: 0, invalidations: 0, providerErrors: 0, providerTimeouts: 0,
     rejected: 0, attempts: 0, aborted: 0, mismatches: 0, conflicts: 0, incomparable: 0, newer: 0, suspectedRollback: 0,
     corrupt: 0, oversized: 0, versionBypasses: 0, validations: 0, validationMs: 0, lookupMs: 0, populationMs: 0, fills: 0 }
   const flights = new Map<string, Promise<string | undefined>>()
   const observed = new Map<string, string>()
   let store: CacheStore | undefined
+  let specification: string | undefined
   let pending = 0
   let closed = false
   let retryAfter = 0
@@ -74,13 +78,13 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       return await Promise.race([Promise.resolve().then(work).finally(() => { pending-- }),
-        new Promise<never>((_, reject) => { timer = setTimeout(reject, budget) })])
+        new Promise<never>((_, reject) => { timer = setTimeout(() => { counters.providerTimeouts++; reject() }, budget) })])
     } catch { return }
     finally { clearTimeout(timer) }
   }
   async function access<T>(work: (s: CacheStore) => Promise<T>, deadline: number) {
     if (closed || retryAfter > Date.now()) return
-    const result = await attempt(async () => ({ value: await work(store ??= provider.open()) }),
+    const result = await attempt(async () => closed ? undefined : ({ value: await work(store ??= provider.open()) }),
       Math.min(timeout, deadline - Date.now()))
     if (!result) {
       counters.providerErrors++
@@ -88,6 +92,12 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     }
     return result
   }
+  const application = applicationCaching({
+    ttl, bytes,
+    sign: (key, value) => sign(JSON.stringify(['application-v1', identity?.namespace, key]), value),
+    available: () => !closed && retryAfter <= Date.now(),
+    access: work => access(work, Date.now() + timeout),
+  })
   async function version(database: VersionSource, ids: string[], deadline: number) {
     const start = performance.now()
     const value = await attempt(() => database.version!(ids), Math.min(250, deadline - Date.now()))
@@ -105,8 +115,24 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     return value
   }
   return {
+    scope: application.scope,
+    // This representation depends only on the loaded build. Keep one immutable
+    // string locally without moving a large static contract through a remote store.
+    staticJSON(_name: 'management-openapi', render: () => string): string {
+      if (specification !== undefined) {
+        counters.staticHits++
+        return specification
+      }
+      const result = render()
+      const size = Buffer.byteLength(result)
+      if (!closed && size <= 512 * 1024) {
+        specification = result
+        counters.staticBytes = size
+      }
+      return result
+    },
     stats() {
-      const stats = { ...counters, pending }
+      const stats = { ...counters, ...application.stats(), pending }
       try {
         const usage = store?.usage?.()
         if (usage && [usage.entries, usage.bytes, usage.evictions].every(n => Number.isSafeInteger(n) && n >= 0)) {
@@ -116,7 +142,11 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
       return stats
     },
     async close() {
+      if (closed) return
       closed = true
+      specification = undefined
+      counters.staticBytes = 0
+      application.close()
       flights.clear()
       observed.clear()
       uses.clear()

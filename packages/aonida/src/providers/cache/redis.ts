@@ -49,6 +49,12 @@ export function redisCache(options: CacheOptions & {
           // Inclusive end allows the envelope verifier to reject a truncated oversized value.
           return await execute(c => c.getrange(key, 0, maxBytes)) || undefined
         },
+        async pair(key, journal, maxBytes) {
+          const values = await execute(c => c.eval(
+            "return {redis.call('GETRANGE', KEYS[1], 0, ARGV[1]), redis.call('GETRANGE', KEYS[2], 0, ARGV[1])}",
+            2, key, journal, maxBytes)) as [string, string]
+          return [values[0] || undefined, values[1] || undefined] as const
+        },
         async set(key, value, ttl) { await execute(c => c.set(key, value, 'PX', ttl)) },
         async replace(key, expected, value, ttl) {
           // Compare exact bytes inside the server. Avoid fetching an oversized forged value.

@@ -1,5 +1,13 @@
 # Feature Completion Ledger
 
+## Stage 15.6.7 · Framework cache and module integration
+
+[Application cache and module examples](aonida/caching.md) · [Architecture and local measurements](architecture/content-cache.md)
+
+Optional `app.cache` uses the existing App provider and bounded, owner-specific invalidation journals. Published Content keeps transactional dependency validation. Managed actor and transaction contexts bypass generic reuse. Static Management OpenAPI rendering reuses one local immutable representation. No new dependencies or automatic schema changes.
+
+Local checks covered Memory, PostgreSQL, Redis and Valkey, independent processes, concurrent misses, late publication, cancellation, rollback, module boundaries and authentication regressions. Local summary medians ranged from 0.12 to 1.32 ms on hits versus 8.71 ms without caching. No production latency, failover or external security qualification is implied. F8 remains unchanged.
+
 ## Stage 15.6.6 · Authentication and authorization
 
 [Session and authorization examples](aonida/authorization-publication.md) · [Password transition](aonida/password-screening.md) · [Operator recovery](aonida/cli-and-diagnostics.md#local-account-recovery)

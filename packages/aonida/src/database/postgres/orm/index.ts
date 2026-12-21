@@ -1,3 +1,4 @@
+import { inDatabaseTransaction } from '../../../execution/scope.js'
 import { IsolationLevel, MikroORM } from '@mikro-orm/postgresql'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import type { Database } from '../types.js'
@@ -16,7 +17,7 @@ const isolation = { 'read committed': IsolationLevel.READ_COMMITTED, 'repeatable
 export function databaseOf(em: EntityManager): Database {
   return {
     async execute(query) { return (await query.execute(em.getKysely())).rows },
-    transaction: (callback, options) => em.transactional(transaction => callback(databaseOf(transaction)), {
+    transaction: (callback, options) => em.transactional(transaction => inDatabaseTransaction(() => callback(databaseOf(transaction))), {
       ...(options?.isolationLevel ? { isolationLevel: isolation[options.isolationLevel] } : {}),
       ...(options?.readOnly ? { readOnly: true } : {}),
     }),

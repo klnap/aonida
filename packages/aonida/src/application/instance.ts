@@ -155,6 +155,7 @@ export type Media = {
 }
 
 export interface App {
+  readonly cache: import('../providers/cache/application.js').ApplicationCache
   readonly modules: ModuleResolver<Record<string, unknown>>
   readonly api: AppAPI
   readonly auth: AppAuth
@@ -496,6 +497,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     }))
   }
   const publicApp: App = Object.freeze<App>({
+    cache: services.cache,
     modules: modules.resolver,
     api: Object.freeze<AppAPI>({
       execute,

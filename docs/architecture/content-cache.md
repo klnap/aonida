@@ -1,4 +1,44 @@
-# Stage 15.4 · Published Content cache
+# Framework cache architecture
+
+## Stage 15.6.7 · Implementation decisions
+
+[Public API, examples and operations](../aonida/caching.md). The paths below are relative to `packages/aonida/src` unless noted.
+
+| Decision | Owner and boundary |
+| --- | --- |
+| REUSE | `providers/cache/coordinator.ts#createCacheCoordinator` owns admission, provider opening, deadlines, backoff, integrity, exact version comparison, coalescing and disposal. `packages/modules/content/public/cache.ts#readDependencies` retains strict eligibility. PostgreSQL epochs, version stripes, locale evidence and HTTP validators are unchanged. |
+| EXTEND | `providers/cache/{memory,postgres,redis}.ts` add payload and journal reads in one operation. PostgreSQL uses the existing result slots. `database/postgres/owned-pool.ts#poolBinding` shares a matching native pool without transferring ownership. Redis and Valkey use the existing lazy client. |
+| CONSOLIDATE | `application/app-services.ts#assembleAppServices` uses one Awilix singleton for strict and application work. `application/module-lifecycle.ts#scopedApp` binds a facade by owner, including setup and services. No module registry changes. Management OpenAPI serialization uses one coordinator-owned immutable string. |
+| IMPLEMENT | `providers/cache/application.ts#applicationCaching` controls plain JSON admission, scoped tags, TTL, flight identity, conditional publication and diagnostics. `execution/scope.ts`, `execution/transaction.ts` and `database/postgres/orm/index.ts#databaseOf` protect managed scopes and transactions including retained async callbacks. |
+| RETAIN SEPARATELY | Snapshot memoization cannot outlive its transaction. Account, role and team evidence, request identity, bounded static grant reuse, session and credential admission retain their existing lifetimes. Dynamic policy checks must run. Media thumbnails are binary, access-checked and locally bounded. Compiled model, localization and search metadata already belong to an App or snapshot. |
+| DEFER | Remote caching of cheap lookups, personal Dashboard data and feature or schema decisions lacks a cost or equivalence case. No extra stores, automatic query interception, distributed locks or bulk API. No compression or at-rest envelope encryption. Small summaries saved little transfer, PostgreSQL already has TOAST, and codecs, key rotation and cold starts add work. Integrity alone provides no confidentiality. |
+
+### Why these boundaries
+
+The supplied Open Mercato study and pinned [service](https://github.com/open-mercato/open-mercato/blob/5352ce24b9fd0fae18d9de21333beee1df5d7e21/packages/cache/src/service.ts), [provider kit](https://github.com/open-mercato/open-mercato/blob/5352ce24b9fd0fae18d9de21333beee1df5d7e21/packages/cache-provider-kit/src/index.ts) and [example](https://github.com/open-mercato/open-mercato/blob/5352ce24b9fd0fae18d9de21333beee1df5d7e21/packages/create-app/template/src/modules/example/lib/todoSummaryCache.ts) informed the common contract, scoped identity, explicit bypass and provider tests. The selected paths still matched at upstream 1f5bffc99c. The measured duplicate COUNT work, late unconditional fills and tag fan-out motivated the following protocol.
+
+1. Read the signed payload and owner journal. A generation combines a random epoch and the highest relevant key or tag sequence. Only matching unexpired payloads qualify. Shared deployment identity uses the namespace and secret. Separate private owners use disjoint keyed digests.
+2. Join only a compatible local flight. On an empty or invalid slot a leader first conditionally installs a unique 30-second witness. This also handles a slot becoming empty again after eviction. A witness is never a hit. It does not prevent independent work on another replica. Publish by comparing the exact prior bytes, including a nonce. Losing that comparison discards the write. A completed invalidation also makes any delayed old generation unreadable.
+3. For delete or any-tag invalidation advance the bounded signed journal with up to eight conditional attempts. Clear replaces the epoch. Contention, loss or size pressure can reduce reuse. This avoids reverse indexes and scanning the entire store. Shared storage must provide read-after-write visibility. Rotate deployment identity after a rollback or replica promotion that could resurrect an earlier journal.
+4. A custom store needs atomic `replace` against the exact prior payload or absence, expiry, bounded reads and safe close. Optional `pair` reads payload before metadata. Otherwise the coordinator performs two reads. Generic publication never falls back to unconditional set. Verify using `packages/aonida/postgres-test/framework-cache.test.ts` and the provider unit suite.
+
+PostgreSQL uses an unlogged disposable table, reducing payload WAL. Large values can still spill to TOAST. Misses write a witness and a result. Identical sets retain the old expiry. Invalidations update one journal, so high write rates can concentrate contention, create dead tuples and consume shared pool slots. Monitor vacuum, table size, expiry cleanup and connection waits. Prefer direct reads for low reuse.
+
+### Local qualification
+
+50 timed samples per cell, loopback, a 100,000-row orders table, warm statement and result paths. Times in ms are median / p95. Cold uses distinct trivial keys after journal initialization. Provider operations count contract calls, not wire packets. SQL counts use PostgreSQL statement statistics. The benchmark exercised the coordinator directly. The App tests exercised pool sharing, isolation and disposal.
+
+| Provider | Indexed lookup | Order summary | Warm trivial | Cold trivial | One tag | Warm SQL / provider calls |
+| --- | --- | --- | --- | --- | --- | --- |
+| Off | 0.53 / 1.03 | 8.71 / 11.71 | 0.002 / 0.009 | 0.002 / 0.008 | bypass | 1 for database work / 0 |
+| Memory | 0.08 / 0.37 | 0.12 / 0.34 | 0.10 / 0.44 | 0.29 / 0.51 | 0.10 / 0.33 | 0 / 1 |
+| PostgreSQL | 1.44 / 2.57 | 1.32 / 2.28 | 1.20 / 1.96 | 4.18 / 7.71 | 2.29 / 4.12 | 1 / 1 |
+| Redis | 0.60 / 1.67 | 0.51 / 1.21 | 0.36 / 1.04 | 2.07 / 2.88 | 1.02 / 2.90 | 0 / 1 |
+| Valkey | 0.94 / 1.70 | 0.64 / 1.52 | 0.94 / 1.58 | 2.67 / 5.88 | 0.83 / 2.71 | 0 / 1 |
+
+Every enabled warm series skipped all 50 callbacks. Cold misses used three provider operations, tag invalidation two. For PostgreSQL each was one statement. Eight simultaneous cold readers with a 25 ms loader delay ran one aggregate per enabled App versus eight with storage off. A second Node process saw and invalidated each shared result. Memory retained about 16.8 kB of keys and values after the series, excluding heap overhead. A refused Redis connection took 3.87 ms once and the following 50 callbacks made zero provider calls during backoff. The build-constant Management JSON was 281,585 bytes. Median rendering took 5.71 ms versus under 0.01 ms for local string reuse before HTTP. These observations exclude production distributions, prolonged outages and failover. Historical F8 and external qualification remain unchanged.
+
+## Stage 15.4 · Published Content cache
 
 ## Current implementation through 15.4.7
 

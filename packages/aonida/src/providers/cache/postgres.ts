@@ -15,6 +15,15 @@ export async function preparePostgresCache(url: string) {
   } finally { await pool.end() }
 }
 
+// The factory retains standalone and separate-database support. App composition
+// supplies the existing native pool only for the identical connection URL.
+const bindings = new WeakMap<CacheProvider, { url: string; open(pool: Pool): ReturnType<CacheProvider['open']> }>()
+export function withCachePool(provider: CacheProvider, connection: { url: string; resolve(): Promise<Pool> } | undefined) {
+  const binding = bindings.get(provider)
+  if (!binding || !connection || binding.url !== connection.url) return provider
+  return connection.resolve().then(pool => ({ ...provider, open: () => binding.open(pool) }))
+}
+
 export function postgresCache(options: CacheOptions & {
   url: string; namespace: string; secret: string; maxEntries?: number
 }): CacheProvider {
@@ -23,10 +32,11 @@ export function postgresCache(options: CacheOptions & {
     throw new OperationError('INVALID_CONFIG', 'Supply a PostgreSQL cache URL.')
   const capacity = limit(maxEntries, 4096, 100000)
   const slot = (key: string) => createHash('sha256').update(key).digest().readUInt32BE() % capacity
-  const provider: CacheProvider = { ...limits, identity: () => ({ namespace, secret }), open() {
-    const pool = new Pool({ connectionString: url, max: 2, connectionTimeoutMillis: timeout,
+  const provider: CacheProvider = { ...limits, identity: () => ({ namespace, secret }), open: () => open() }
+  function open(shared?: Pool): ReturnType<CacheProvider['open']> {
+    const pool = shared ?? new Pool({ connectionString: url, max: 2, connectionTimeoutMillis: timeout,
       statement_timeout: timeout, query_timeout: timeout, idleTimeoutMillis: 10000 })
-    pool.on('error', () => { /* An idle connection failed. Never log the connection string. */ })
+    if (!shared) pool.on('error', () => { /* An idle connection failed. Never log the connection string. */ })
     let sweeping = false
     const timer = setInterval(async () => {
       if (sweeping) return
@@ -61,11 +71,20 @@ export function postgresCache(options: CacheOptions & {
           AND octet_length(payload) <= $4`, [namespace, slot(key), key, maxBytes])
         return result.rows[0]?.payload
       },
+      async pair(key, journal, maxBytes) {
+        const result = await pool.query(`SELECT key,payload FROM aonida_cache.results
+          WHERE namespace=$1 AND slot IN ($2,$3) AND key IN ($4,$5)
+          AND expires > statement_timestamp() AND octet_length(payload) <= $6`,
+          [namespace, slot(key), slot(journal), key, journal, maxBytes])
+        const byKey = new Map<string,string>(result.rows.map(row => [row.key, row.payload]))
+        return [byKey.get(key), byKey.get(journal)] as const
+      },
       async set(key, value, ttl) { await replace(key, await this.get(key, bytes), value, ttl) },
       replace,
-      async close() { clearInterval(timer); await pool.end() },
+      async close() { clearInterval(timer); if (!shared) await pool.end() },
     }
-  } }
+  }
+  bindings.set(provider, { url, open })
   const { timeout, bytes } = cacheSettings(provider)
   return provider
 }

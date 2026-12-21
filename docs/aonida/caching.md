@@ -1,8 +1,123 @@
-# Published Content cache
+# Application and published Content caching
 
-Leave the cache disabled (omit `providers.cache`) for low reuse, very frequent edits or cheap, mostly distinct reads. A warm public list needs one PostgreSQL statement. A new cacheable result normally adds two statements to the existing read. No provider changes the Local API, Dashboard editing, Management, authentication, sessions, remote access or frontend caching.
+Omit `providers.cache` to disable storage. Use `app.cache` for JSON data that may be briefly stale and is safe for **every** caller in its scope. Eligible published Content queries separately enforce exact PostgreSQL versions. Both paths use the same App coordinator, provider and disposal lifecycle. Neither requires a worker or notifications.
 
-## Enable
+## Example Usage — Serverless application
+
+Choose one provider. Memory works well for repeated public calculations on a warm instance. Cold starts lose it. Use a distinct deployment namespace and secret per application and environment for shared storage. Replicas intentionally share only with matching settings. Change the namespace before restoring a database or changing incompatible result formats.
+
+```ts
+import { Config, Module, createApp, memoryCache, postgresCache, redisCache } from 'aonida'
+
+const database = { url: process.env.DATABASE_URL! }
+const shared = { namespace: 'store-production-v2', secret: process.env.CACHE_SECRET! }
+const local = Config({ database, providers: { cache: memoryCache({ ttlMs: 60_000 }) } })
+const sqlStore = Config({ database, providers: { cache: postgresCache({ ...shared, url: database.url }) } })
+const network = Config({ database, providers: {
+  cache: redisCache({ ...shared, url: process.env.REDIS_URL!, timeoutMs: 100 }),
+} })
+const app = await createApp(local)
+```
+
+| Provider | Warm application lookup | Invalidation visibility | Setup |
+| --- | --- | --- | --- |
+| Disabled | Always misses | No storage | Omit provider |
+| Memory | Two local LRU keys, zero SQL | One App | No services |
+| PostgreSQL | One indexed statement | Same writable database | Prepare the result table below |
+| Redis or Valkey | One script, zero SQL | Same standalone server and database | Optional ioredis and ACLs below |
+
+Application-only caching needs no Content triggers. Follow the published Content procedure below to enable strict reuse. For PostgreSQL the built-in adapter shares the App pool when the URL matches exactly. A separate URL or standalone provider owns a small pool. Budget connections across all replicas. Call `await app.close()` on shutdown.
+
+## Application API
+
+- `get<T>(key)` returns `T | undefined`. The type parameter describes the caller's contract and performs no schema validation. `has` is true even for null, false, zero, empty strings, objects and arrays.
+- `set(key, value, options?)`, `delete(key)`, `invalidate({ tags })` and `clear()` return promises of boolean acknowledgement. False includes disabled, bypassed, oversized, unavailable or contested writes. Deleting a missing key can succeed and fence a pending calculation. An identical valid set preserves expiry.
+- `remember(key, load)` and `remember(key, options, load)` infer the resolved callback type. Use the same TTL and tags for a logical calculation. Different options force recomputation. `bypass: true` skips reads, sharing and writes. A signal can detach a waiter without cancelling the shared calculation. Loader errors propagate and release the flight. Loaders should be idempotent and enforce their own I/O deadlines.
+- Use plain JSON up to 64 levels. Unsupported values including undefined, Date, bigint, cycles, sparse arrays, accessors and non-finite numbers skip admission. A loader still returns its result. Concurrent waiters may share a non-serializable result by reference. Stored values are decoded independently. Keys are nonblank Unicode strings up to 512 UTF-8 bytes. Include every public dimension such as language, site and format version.
+- Public `ttl` is an integer from 1 through 86400 **seconds** from publication. Omission uses provider `ttlMs` (default 900000 ms). Expiry can be earlier due to eviction, lost metadata or rotation. Invalid TTL, key and tag inputs reject. Provider errors cause misses and a short backoff. No hidden fallback store is started.
+- Up to 32 case-sensitive tags per call, each nonblank and at most 128 UTF-8 bytes before trimming. Duplicates collapse. Any match invalidates. Empty invalidation lists reject. Tags are private to the application or owning module and independent of editorial Native Tags. Clear rotates only that owner's generation. Neither operation scans keys or immediately erases values.
+- Each owner uses a signed journal with at most 128 distinct deletion and tag markers. Overflow, journal size pressure or expiry after a day without updates can cause wider misses. Reserve capacity for metadata as well as payloads. Missing metadata fails closed. Expired and unreachable values are reclaimed by provider TTL or eviction.
+- Compatible misses share a calculation within an App, with at most 256 tracked flights for up to 30 seconds. Other replicas may compute independently. Invalidation changes the generation even for an empty key. A late writer must still match its original slot, and old generations cannot hit. A caller already reading can finish with the earlier result. A failed invalidation can leave a value readable until expiry.
+
+## Example Usage — E-commerce dashboard
+
+For a store-wide, non-sensitive summary, calculate totals once and invalidate after a successful order commit. Handle unsuccessful invalidation according to the acceptable stale window. Keep user-specific reports outside this cache.
+
+```ts
+declare function totals(): Promise<{ orders: number, revenue: number, recentCustomers: number }>
+const summary = () => app.cache.remember('dashboard:v1', { ttl: 60, tags: ['orders'] }, totals)
+const revenue: number = (await summary()).revenue
+const afterOrderCommit = () => app.cache.invalidate({ tags: ['orders'] })
+const live = await app.cache.remember('dashboard:v1', { bypass: true }, totals)
+```
+
+## Example Usage — Product catalog
+
+Tag both the featured list and count, including empty results. A merchandising change can affect either one.
+
+```ts
+type Product = { id: string, title: string }
+declare function featured(): Promise<Product[]>
+declare function countProducts(): Promise<number>
+await app.cache.set('featured:en', await featured(), { ttl: 600, tags: ['products', 'featured'] })
+await app.cache.set('count', await countProducts(), { ttl: 600, tags: ['products'] })
+const products = await app.cache.get<Product[]>('featured:en')
+const known = await app.cache.has('count')
+const afterCatalogCommit = () => app.cache.invalidate({ tags: ['products'] })
+await app.cache.delete('count')
+```
+
+## Example Usage — Custom inventory module
+
+Core supplies an owner-bound App view in module setup, services and API factories. Another module using the same key has a different journal. Keep reservations inside an authoritative database transaction.
+
+```ts
+declare function availableUnits(): Promise<number>
+const inventory = Module({
+  name: 'inventory',
+  api: ({ app }) => ({
+    summary: () => app.cache.remember('summary', { ttl: 30, tags: ['stock'] }, availableUnits),
+    changed: () => app.cache.invalidate({ tags: ['stock'] }),
+  }),
+})
+const shop = await createApp(Config({ database, modules: [inventory], providers: { cache: memoryCache() } }))
+const units: number = await shop.modules.get('inventory').summary()
+await shop.close()
+```
+
+## Example Usage — External API
+
+Cache a validated public response across callers. Exclude credentials, headers, session data and personal information from keys, values and tags.
+
+```ts
+declare function fetchPublicRates(): Promise<Record<string, number>>
+const rates = await app.cache.remember('public-rates:EUR:v1', fetchPublicRates)
+```
+
+## Example Usage — Cache disabled
+
+The same loader runs on every call when the provider is omitted.
+
+```ts
+const uncached = await createApp(Config({ database }))
+await uncached.cache.remember('public-rates:EUR:v1', fetchPublicRates)
+await uncached.close()
+await app.close()
+```
+
+## Transactions and authorization
+
+Managed execution scopes (including actor-bound operations and jobs) and built-in transaction callbacks, including nested savepoints, conservatively bypass application caching. Reads miss, mutations return false and loaders run directly. Schedule explicit invalidation **after** successful commit outside those scopes. A rollback publishes nothing from those callbacks. External transactions and caller-captured data are invisible to the framework. Never pass an uncommitted result to a loader outside its transaction. A database commit and remote invalidation have a gap. Use authoritative reads for any decision that cannot tolerate it.
+
+Module boundaries prevent accidental key collisions. They do not sandbox trusted application code. Outside managed execution there is no automatic tenant, user or permission partition. Authorize every request independently. Session state, account activation, API key admission, current role evidence and dynamic policies stay on their authoritative paths.
+
+Protected diagnostics separate `application-cache` totals (TTL hits, misses, bypasses, coalescing, pending and aborted fills, rejected or damaged data, observed expiry, invalidation, rotation and static representation bytes and hits) from `content-cache` and shared provider totals. Provider expiry can appear as a miss. No raw keys or values appear. A configured coordinator can retain one build-constant Management OpenAPI JSON string up to 512 KiB locally until close. Headers and authorization are evaluated per request.
+
+## Published Content cache
+
+Leave the cache disabled (omit `providers.cache`) for low reuse, very frequent edits or cheap, mostly distinct reads. A warm eligible public list with Memory needs one PostgreSQL validation statement. A new cacheable result normally adds two statements to the existing read. No provider changes the Local API, Dashboard editing, authentication, sessions, remote access or frontend caching.
+
+### Enable strict validation
 
 Use a matching application build and authoritative writable PostgreSQL primary for every replica. In your existing configuration:
 
