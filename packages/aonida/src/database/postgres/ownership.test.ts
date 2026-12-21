@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vite-plus/test'
 import { buildEntitySchemas } from './entities.js'
 import { compilePostgresSchema } from './schema.js'
 import { crossOwnerReferenceDropStatements } from './migrations.js'
+import { bindIndexes } from './portable-indexes.js'
 import type { CompiledSchema } from '../../models/schema.js'
 import type { PostgresSchema } from './schema.js'
 import { compileAppSchema } from '../../application/app-services.js'
@@ -9,6 +10,18 @@ import { Model, text } from '../../models/declarations.js'
 import { Module } from '../../models/types.js'
 
 describe('model persistence ownership', () => {
+  test('binds only canonical exact lookup slots and leaves SQL literals unchanged', () => {
+    const key = 'a'.repeat(24)
+    const bindings = [{ exact: 'serial_exact' }]
+    expect(bindIndexes(`SELECT "@exact:0", 'it''s "@exact:0"'`, bindings, key))
+      .toBe(`SELECT "serial_exact_${key}", 'it''s "@exact:0"'`)
+    for (const slot of ['', '-0', '00', '0e2', '1']) {
+      expect(() => bindIndexes(`SELECT "@exact:${slot}"`, bindings, key)).toThrow(/Invalid exact lookup/)
+    }
+    expect(() => bindIndexes('SELECT "@exact:0"', [{ exact: 'bad"name' }], key)).toThrow()
+    expect(() => bindIndexes('SELECT "@exact:0"', bindings)).toThrow(/encryption configuration/)
+  })
+
   test('keeps content references scalar while preserving same-owner locale and revision foreign keys', () => {
     const schema = {
       models: [{

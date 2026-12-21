@@ -61,7 +61,10 @@ export function bindIndexes(statement: string, bindings: Identifier[], key?: str
   if (!key || !/^[0-9a-f]{24}$/.test(key)) throw Error('Apply encrypted migrations with the registered App encryption configuration.')
   return statement.replace(tokens, (token, name?: string) => {
     if (!name?.startsWith('@exact:')) return token
-    const id = resolve(bindings[Number(name.slice(7))]!, key)
+    const slot = name.slice(7)
+    const binding = /^(0|[1-9][0-9]*)$/.test(slot) && bindings[Number(slot)]
+    if (!binding) throw Error('Invalid exact lookup binding.')
+    const id = resolve(binding, key)
     if (!/^[a-z][a-z0-9_]{0,62}$/.test(id)) throw Error('Invalid exact lookup identifier.')
     return '"' + id + '"'
   })
