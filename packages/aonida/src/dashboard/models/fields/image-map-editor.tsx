@@ -57,7 +57,7 @@ export function ImageMapFieldControl({ client, field, disabled }: Props) {
     <span id={label}>{t('media.imageMap.canvas', 'Image map editor')}</span>
     <div className="flex flex-wrap gap-2">
       {shapes.map(shape => <Button key={shape} type="button" size="sm" variant="outline" disabled={disabled}
-        aria-pressed={tool === shape} onClick={() => { setTool(shape); setPoints([]) }}>{t('media.imageMap.' + shape, shape)}</Button>)}
+        aria-pressed={tool === shape} onClick={() => { setTool(shape); setPoints([]) }}>{shape === 'point' ? t('media.imageMap.point') : shape === 'rectangle' ? t('media.imageMap.rectangle') : t('media.imageMap.polygon')}</Button>)}
       {points.length > 0 && <Button type="button" disabled={disabled} onClick={() => setPoints(points.slice(0, -1))}>{t('media.imageMap.undo', 'Undo vertex')}</Button>}
       {points.length >= 3 && <Button type="button" disabled={disabled} onClick={() => add({ type: 'polygon', points })}>{t('media.imageMap.finish', 'Finish polygon')}</Button>}
     </div>

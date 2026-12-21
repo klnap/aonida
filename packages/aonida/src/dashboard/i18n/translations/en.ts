@@ -2268,6 +2268,11 @@ export const en = {
 
   // Media library, uploads, metadata, framing, and playback.
   media: {
+    imageMap: {
+      canvas: "Image map editor", undo: "Undo vertex", finish: "Finish polygon",
+      place: "Place at coordinates", width: "Width", height: "Height",
+      point: "Point", rectangle: "Rectangle", polygon: "Polygon",
+    },
     gallery: {
       add: 'Add media',
       media: 'Media',
