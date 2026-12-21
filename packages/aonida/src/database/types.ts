@@ -62,7 +62,7 @@ export interface DatabaseAdapter {
   /** Private content transfer file references. Payload bytes live in a durable private storage adapter. */
   readonly importExportArtifacts?: ImportExportArtifactDatabaseOperations
   readonly redirects?: RedirectDatabaseOperations
-  /** Native role and user-role persistence. Better Auth continues to own credentials and sessions. */
+  /** Native role and user-role persistence. Aonida manages credentials and sessions. */
   readonly accessControl?: AccessControlDatabaseOperations
   readonly editorialFeed?: (query: import("../../../modules/content/editorial-feed.js").EditorialFeedQuery) => Promise<readonly import("../../../modules/content/editorial-feed.js").EditorialFeedEntry[]>
   readonly outbox?: {

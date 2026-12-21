@@ -1,7 +1,7 @@
 import type { MachineAccess } from "../../../modules/auth/authorization.js"
 
 /**
- * The only identities the application domain sees. Authentication (Better Auth in the PostgreSQL integration) establishes
+ * The only identities the application domain sees. Authentication establishes
  * them and the framework authorizes them; AppServices never receives or depends on an authentication session or credential object.
  */
 export interface HumanActor {

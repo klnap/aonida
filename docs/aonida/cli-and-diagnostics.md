@@ -39,7 +39,7 @@ Use `aonida auth:reset-password <email>` only on a trusted host with the intende
 
 With `authentication.requireEmailCode`, configure `authentication.authorizePasswordRecovery` before upgrading or enabling the policy. The callback receives the stored `{ userId, email }` and must asynchronously consume a fresh, account-specific approval from the trusted operator workflow. Bind it to this application and password recovery. Return true only after independent proof at enrollment assurance. A missing callback prevents combined startup. Denial or a service error stops recovery before revocation. Record the decision outside the CLI without passwords or codes. Never use an unconditional approval.
 
-This command replaces the local password on an existing account and revokes sessions. It does not change email, roles, mailbox access requirements or machine permissions. Resolve loss of mailbox access with the identity provider first. Adapter calls are separate. If interrupted, keep traffic paused, obtain fresh approval and repeat the operation before verifying sign-in. Existing sessions can already have been revoked. Treat host and database access as administrative authority.
+This command replaces the local password on an existing account and revokes sessions. It does not change email, roles, mailbox access requirements or machine permissions. Resolve loss of mailbox access with the identity provider first. The password write, outstanding account challenge cleanup and session deletion commit together. External proof approval is consumed separately. If interrupted, keep traffic paused and reconcile the outcome before requesting new approval or retrying. Treat host and database access as administrative authority.
 
 ## Diagnosing a project before startup
 

@@ -128,11 +128,8 @@
     }
   },
   "dependencies": {
-    "@better-auth/api-key": "1.7.29",
-    "@better-auth/mcp": "1.7.29",
-    "@better-auth/oauth-provider": "1.7.29",
+    "@node-rs/argon2": "2.2.2",
     "aonida": "workspace:*",
-    "better-auth": "1.7.29",
     "openjsxl": "1.1.0",
     "pg": "8.23.1",
     "react-email": "6.11.19",
@@ -140,6 +137,9 @@
     "tailwind-variants": "4.1.0"
   },
   "peerDependencies": {
+    "@better-auth/mcp": "1.7.29",
+    "@better-auth/oauth-provider": "1.7.29",
+    "better-auth": "1.7.29",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -150,6 +150,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
+    "@better-auth/mcp": "1.7.29",
+    "@better-auth/oauth-provider": "1.7.29",
+    "better-auth": "1.7.29",
     "@types/bun": "^1.4.5",
     "@types/pg": "8.23.1",
     "@aonida/sdk": "workspace:*",
@@ -199,5 +202,16 @@
     "react-hook-form": "7.92.0",
     "react-i18next": "17.1.13"
   },
-  "private": true
+  "private": true,
+  "peerDependenciesMeta": {
+    "@better-auth/mcp": {
+      "optional": true
+    },
+    "@better-auth/oauth-provider": {
+      "optional": true
+    },
+    "better-auth": {
+      "optional": true
+    }
+  }
 }

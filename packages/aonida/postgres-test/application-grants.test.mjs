@@ -9,16 +9,16 @@ const oauth2Consent = vi.fn()
 const handler = vi.fn()
 const verify = vi.fn()
 let claims
-vi.mock('better-auth', () => ({
-  betterAuth: () => ({ api: { oauth2Consent, createOAuthClient }, handler }),
-}))
-vi.mock('@better-auth/oauth-provider', () => ({
-  verifyOAuthQueryParams: (...args) => verify(...args),
-}))
-vi.mock('@better-auth/mcp', () => ({
-  mcp: () => ({}),
-  requireMcpAuth: (_auth, accept) => (request) => accept(request, claims),
-}))
+vi.mock('../../modules/auth/development-oauth.js', async importOriginal => {
+  const { developmentOAuth } = await importOriginal()
+  return { developmentOAuth: () => ({
+    ...developmentOAuth(),
+    betterAuth: () => ({ api: { oauth2Consent, createOAuthClient }, handler }),
+    verifyOAuthQueryParams: (...args) => verify(...args),
+    mcp: () => ({}),
+    requireMcpAuth: (_auth, accept) => (request) => accept(request, claims),
+  }) }
+})
 const baseURL = 'https://editor.example.test'
 const resource = baseURL + '/mcp'
 const callback = 'https://app.example.test/return'

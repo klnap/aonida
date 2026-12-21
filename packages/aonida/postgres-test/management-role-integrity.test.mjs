@@ -48,7 +48,7 @@ async function member({ request, anonymous, password, deliveries }, role) {
     { token: deliveries.at(-1).token, password, firstName: 'Content', lastName: 'Editor' },
     201,
   )
-  const { users: matches } = await request(users + '?q=editor')
+  const { results: matches } = await request(users + '?q=editor')
   expect(matches).toHaveLength(1)
   return { email, id: matches[0].userId, path: users + '/' + matches[0].userId }
 }
@@ -70,7 +70,7 @@ test(
       await f.services.api.create({ model: 'categories', locale: 'en', data })
       const documents = '/api/admin/models/categories/documents?locale=en'
       const fields = async () => {
-        const { docs } = await current(documents)
+        const { results: docs } = await current(documents)
         expect(docs).toHaveLength(1)
         return Object.keys(data).filter((name) => Object.hasOwn(docs[0], name))
       }
@@ -81,12 +81,12 @@ test(
       await request(teamPath + '/roles', 'PUT', { addRoleIds: [role.id], removeRoleIds: [] })
       await request(teamPath + '/members', 'PUT', { addUserIds: [target.id], removeUserIds: [] })
       expect((await request(path + '/members')).members.map((item) => item.id)).toEqual([target.id])
-      const filter = (mode) => request(users + '?roleId=' + role.id + '&roleAssignment=' + mode)
-      expect((await filter('effective')).total).toBe(1)
+      const filter = (mode) => request(users + '?pagination={"total":true}&roleId=' + role.id + '&roleAssignment=' + mode)
+      expect((await filter('effective')).pagination.total.items).toBe(1)
       await request(target.path + '/roles', 'PUT', { roleIds: [] })
-      expect((await filter('direct')).users).toEqual([])
+      expect((await filter('direct')).results).toEqual([])
       expect((await request(path + '/members')).members).toEqual([])
-      expect((await filter('effective')).users.map((user) => user.userId)).toEqual([target.id])
+      expect((await filter('effective')).results.map((user) => user.userId)).toEqual([target.id])
       expect(await fields()).toEqual(['name'])
       await request(path, 'DELETE', undefined, 400)
       const change = {
@@ -217,13 +217,13 @@ test(
         [2, ['Zulu']],
         [3, []],
       ]) {
-        const result = await request(path + '?limit=1&page=' + page)
-        expect(result.total).toBe(2)
-        expect(result.teams.map((team) => team.name)).toEqual(names)
+        const result = await request(path + '?pagination=' + JSON.stringify({ limit: 1, page, total: true }))
+        expect(result.pagination.total.items).toBe(2)
+        expect(result.results.map((team) => team.name)).toEqual(names)
       }
-      expect(await request(path + '?q=ALP')).toMatchObject({ total: 1, teams: [{ name: 'Alpha' }] })
+      expect(await request(path + '?q=ALP&pagination={"total":true}')).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ name: 'Alpha' }] })
       await request('access/teams/' + teams[0].id, 'DELETE')
-      expect(await request(path)).toMatchObject({ total: 1, teams: [{ name: 'Alpha' }] })
+      expect(await request(path + '?pagination={"total":true}')).toMatchObject({ pagination: { total: { items: 1 } }, results: [{ name: 'Alpha' }] })
       for (const query of ['limit=101', 'page=0', 'q=' + 'a'.repeat(121)])
         await request(path + '?' + query, 'GET', undefined, 400)
       await request(roles + '/' + crypto.randomUUID() + '/teams', 'GET', undefined, 404)

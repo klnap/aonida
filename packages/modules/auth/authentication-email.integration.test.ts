@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { createPasswordCodec } from './password.js'
 import { hashPassword } from 'better-auth/crypto'
 import { describe, expect, test } from 'vite-plus/test'
 import { createElement } from 'react'
@@ -13,7 +14,7 @@ const request = (path: string) => new Request(`http://127.0.0.1:4178/api/auth${p
   method: 'POST', headers: { origin: 'http://127.0.0.1:4178', 'content-type': 'application/json' }, body: '{}',
 })
 
-describe('Better Auth Email Service integration', () => {
+describe('Authentication Email Service integration', () => {
   test('authentication owns safe transactional email rendering, translations, and overrides', async () => {
     let captured: import('aonida/email').EmailMessage | undefined
     const delivery = createEmailService({
@@ -126,6 +127,7 @@ describe('Better Auth Email Service integration', () => {
         const credentials = await sql.unsafe(`SELECT identifier FROM auth."verification" WHERE identifier = $1 OR identifier LIKE 'reset-password:%'`, [`sign-in-otp-${address}`]) as { identifier: string }[]
         expect(credentials.some(row => row.identifier === `sign-in-otp-${address}`)).toBe(false)
         expect(credentials.some(row => row.identifier.startsWith('reset-password:'))).toBe(false)
+        expect(await sql`SELECT id FROM auth.verification WHERE identifier LIKE 'mailbox:%' OR identifier LIKE 'recovery:%'`).toHaveLength(0)
         expect(JSON.stringify(events)).not.toContain('provider credential must stay private')
       } finally { await auth.close() }
     })
@@ -190,7 +192,9 @@ test('production sessions and recovery use host cookies and body-only reset cred
       const otp = />([0-9]{8})</.exec(html)?.[1]
       expect(Boolean(otp)).toBe(true)
       expect((await post('sign-in/email-otp', { email, otp })).status).toBe(401)
-      const verified = await post('sign-in/email-otp', { email, otp }, challenge)
+      const attempts = await Promise.all([1, 2].map(() => post('sign-in/email-otp', { email, otp }, challenge)))
+      expect(attempts.map(response => response.status).sort()).toEqual([200, 400])
+      const verified = attempts.find(response => response.ok)!
       expect(verified.status).toBe(200)
       const otpCookie = verified.headers.getSetCookie()[0]!.split(';')[0]!
       const verifiedActor = () => auth.actor(new Request(origin, { headers: { cookie: otpCookie } }))
@@ -206,7 +210,8 @@ test('production sessions and recovery use host cookies and body-only reset cred
       expect(Boolean(token)).toBe(true)
       const newPassword = crypto.randomUUID()
       expect((await post('reset-password?token=invalid', { newPassword })).status).toBe(400)
-      expect((await post('reset-password', { token, newPassword })).status).toBe(200)
+      const confirmations = await Promise.all([1, 2].map(() => post('reset-password', { token, newPassword })))
+      expect(confirmations.map(response => response.status).sort()).toEqual([200, 400])
       expect((await verifiedActor()).status).not.toBe('ok')
       const recovered = await post('sign-in/email', { email, password: newPassword })
       expect(recovered.status).toBe(200)
@@ -434,7 +439,16 @@ test('setup identifies failed project initialization before account creation wit
         message: 'Project initialization failed. Check project settings and model migrations before retrying setup.',
       })
       expect(await sql.unsafe('select id from auth."user"')).toHaveLength(0)
+      await sql`ALTER TABLE auth.cms_administrators ADD CONSTRAINT reject_setup CHECK (false)`
+      await expect(auth.provisionSuperAdmin(input)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      expect(await sql`SELECT id FROM auth."user"`).toHaveLength(0)
+      expect(await sql`SELECT id FROM auth.account`).toHaveLength(0)
+      await sql`ALTER TABLE auth.cms_administrators DROP CONSTRAINT reject_setup`
       await auth.provisionSuperAdmin(input, async () => {})
+      const invite = { email: 'invited@example.test', firstName: 'New', lastName: 'Member', password: crypto.randomUUID() }
+      const ids = await Promise.all([auth.establishInvitedAccount(invite), auth.establishInvitedAccount(invite)])
+      expect(ids[0]).toBe(ids[1])
+      expect(await sql`SELECT id FROM auth.account WHERE "userId" = ${ids[0]!}`).toHaveLength(1)
     } finally { await auth.close() }
   })
 })
@@ -483,3 +497,170 @@ test('two operators share one expiring approval and require fresh proof after in
     } finally { await Promise.all([first.close(), second.close()]) }
   })
 }, 30_000)
+
+test('operator reset rolls password and challenge retirement back when session deletion fails', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    const auth = createAuthentication({ databaseUrl: url, baseURL: origin, trustedOrigins: [origin],
+      production: true, secret: crypto.randomUUID(), logger: () => {} })
+    const email = 'owner@example.test'
+    const password = crypto.randomUUID()
+    const replacement = crypto.randomUUID()
+    const login = (value: string) => auth.handle(new Request(origin + '/api/auth/sign-in/email', {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: value }),
+    }), '127.0.0.1')
+    try {
+      await auth.provisionSuperAdmin({ name: 'Owner', email, password })
+      expect((await login(password)).status).toBe(200)
+      await sql`INSERT INTO auth.verification (id,identifier,value,"expiresAt")
+        SELECT 'test','reset-password:fixture',id,now()+interval '1 hour' FROM auth."user"`
+      await sql`CREATE TABLE prevent_session_delete (id text REFERENCES auth.session(id))`
+      await sql`INSERT INTO prevent_session_delete SELECT id FROM auth.session`
+      await expect(auth.operatorResetPassword(email, replacement)).rejects.toThrow('could not be confirmed')
+      expect(await sql`SELECT id FROM auth.verification WHERE id='test'`).toHaveLength(1)
+      expect((await login(password)).status).toBe(200)
+      await sql`DROP TABLE prevent_session_delete`
+      await auth.operatorResetPassword(email, replacement)
+      expect(await sql`SELECT id FROM auth.session`).toHaveLength(0)
+      expect(await sql`SELECT id FROM auth.verification WHERE id='test'`).toHaveLength(0)
+      expect((await login(password)).status).toBe(401)
+      expect((await login(replacement)).status).toBe(200)
+    } finally { await auth.close() }
+  })
+}, 30000)
+
+test('browser handles cannot replace the opaque cookie and concurrent activity updates coalesce', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    const options = { databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true,
+      secret: crypto.randomUUID(), logger: () => {} }
+    const first = createAuthentication(options)
+    const second = createAuthentication(options)
+    const email = 'owner@example.test'
+    const password = crypto.randomUUID()
+    try {
+      await first.provisionSuperAdmin({ name: 'Owner', email, password })
+      const signIn = () => first.handle(new Request(origin + '/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
+      }), '127.0.0.1')
+      const login = await signIn()
+      const cookie = login.headers.getSetCookie()[0]!.split(';')[0]!
+      const handle = (await login.json()).token
+      const [row] = await sql`SELECT id, token, "userId" FROM auth.session`
+      expect(handle === row!.id && cookie.includes(handle) === false).toBe(true)
+      expect(cookie.includes(String(row!.token))).toBe(false)
+      const request = (value: string) => new Request(origin, { headers: { cookie: value } })
+      for (const candidate of [handle, row!.token]) {
+        expect((await second.sessionIdentity(request('__Host-tbd.session_token=' + candidate))).status).toBe('unauthenticated')
+      }
+      expect((await second.sessionIdentity(request(cookie))).status).toBe('ok')
+      await sql`CREATE TABLE touches (at timestamptz)`
+      await sql`UPDATE auth.session SET "updatedAt" = now() - interval '20 minutes', "createdAt" = now() - interval '20 minutes', "expiresAt" = now() + interval '40 minutes'`
+      await sql`CREATE FUNCTION track_touch() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO public.touches VALUES (now()); RETURN NEW; END'`
+      await sql`CREATE TRIGGER session_touch AFTER UPDATE ON auth.session FOR EACH ROW EXECUTE FUNCTION track_touch()`
+      const touch = (auth: typeof first) => auth.handle(new Request(origin + '/api/auth/get-session', {
+        headers: { cookie, 'sec-fetch-site': 'same-origin', 'x-aonida-activity': '1' },
+      }), '127.0.0.1')
+      const responses = await Promise.all([touch(first), touch(second), touch(first)])
+      expect(responses.map(response => response.status)).toEqual([200, 200, 200])
+      expect(await sql`SELECT at FROM touches`).toHaveLength(1)
+      const admitted = await first.humanActor(request(cookie))
+      if (admitted.status !== 'ok') throw new Error('Expected authenticated session')
+      for (const offset of ['-61 minutes', '5 minutes']) {
+        await sql`UPDATE auth.session SET "createdAt" = now() - interval '2 hours',
+          "updatedAt" = now() + ${offset}::interval, "expiresAt" = now() + interval '30 minutes'`
+        expect(await (await touch(second)).json()).toBeNull()
+        expect(await first.currentActor(admitted.actor)).toBeUndefined()
+        expect(await second.listUserSessions(String(row!.userId))).toEqual([])
+      }
+      await sql`UPDATE auth.session SET "updatedAt" = now()`
+      expect((await second.sessionIdentity(request(cookie))).status).toBe('ok')
+      // Queue logout before renewal on the same row. Wait for the actual lock
+      // chain so scheduler timing cannot turn this into two sequential requests.
+      let logout!: Promise<Response>
+      let renewal!: Promise<Response>
+      // Commit the test clock adjustment before taking the barrier. A new tuple
+      // version during the wait would let both writers race again on that version.
+      await sql`UPDATE auth.session SET "updatedAt" = now() - interval '20 minutes',
+        "expiresAt" = now() + interval '40 minutes' WHERE id = ${row!.id}`
+      await sql.begin(async tx => {
+        await tx`SELECT id FROM auth.session WHERE id = ${row!.id} FOR UPDATE`
+        logout = first.handle(new Request(origin + '/api/auth/sign-out', {
+          method: 'POST', headers: { origin, cookie },
+        }), '127.0.0.1')
+        const deadline = AbortSignal.timeout(8000)
+        let blocker
+        do {
+          deadline.throwIfAborted()
+          ;[blocker] = await tx`SELECT pid FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`
+        } while (!blocker)
+        renewal = touch(second)
+        while (!(await tx`SELECT pid FROM pg_stat_activity WHERE ${blocker.pid}::int = ANY(pg_blocking_pids(pid))`).length) {
+          deadline.throwIfAborted()
+        }
+      })
+      expect((await logout).status).toBe(200)
+      expect(await (await renewal).json()).toBeNull()
+      expect(await sql`SELECT id FROM auth.session`).toHaveLength(0)
+      expect(await sql`SELECT at FROM touches`).toHaveLength(5)
+      const other = (await signIn()).headers.getSetCookie()[0]!.split(';')[0]!
+      expect((await second.sessionIdentity(request(other))).status).toBe('ok')
+      await first.revokeUserSessions(String(row!.userId))
+      expect((await second.sessionIdentity(request(other))).status).toBe('unauthenticated')
+      expect(await (await touch(second)).json()).toBeNull()
+      expect((await second.sessionIdentity(request(cookie))).status).toBe('unauthenticated')
+      // The owner lock must fence login against a concurrent password replacement.
+      // Let the verification finish, then commit a new credential while admission waits.
+      let pending!: Promise<Response>
+      const replacement = await createPasswordCodec().hash(crypto.randomUUID())
+      await sql.begin(async tx => {
+        await tx`SELECT id FROM auth."user" WHERE id = ${row!.userId} FOR UPDATE`
+        pending = signIn()
+        const deadline = AbortSignal.timeout(8000)
+        while (!(await tx`SELECT pid FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`).length) {
+          deadline.throwIfAborted()
+        }
+        await tx`UPDATE auth.account SET password = ${replacement} WHERE "userId" = ${row!.userId}`
+      })
+      const stale = await pending
+      expect(stale.status).toBe(401)
+      expect(stale.headers.has('set-cookie')).toBe(false)
+      expect(await sql`SELECT id FROM auth.session`).toHaveLength(0)
+    } finally { await Promise.all([first.close(), second.close()]) }
+  })
+}, 30000)
+
+test('development OAuth registration accepts only a live Aonida browser session', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    const auth = createAuthentication({
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: false,
+      secret: crypto.randomUUID(), logger: () => {}, remote: { resource: origin + '/mcp' },
+    })
+    const email = 'owner@example.test'
+    const password = crypto.randomUUID()
+    try {
+      await auth.provisionSuperAdmin({ name: 'Owner', email, password })
+      const login = await auth.handle(new Request(origin + '/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
+      }), '127.0.0.1')
+      expect(login.status).toBe(200)
+      const cookie = login.headers.getSetCookie()[0]!.split(';')[0]!
+      const register = () => auth.remote!.registerApplication(new Headers({ cookie, origin }), {
+        name: 'Reader', redirectUris: ['https://reader.example.test/return'],
+      })
+      await register()
+      expect(await sql`SELECT id FROM auth."oauthClient"`).toHaveLength(1)
+      const logout = await auth.handle(new Request(origin + '/api/auth/sign-out', {
+        method: 'POST', headers: { origin, cookie },
+      }), '127.0.0.1')
+      expect(logout.status).toBe(200)
+      await expect(register()).rejects.toThrow()
+      expect(await sql`SELECT id FROM auth."oauthClient"`).toHaveLength(1)
+    } finally { await auth.close() }
+  })
+}, 30000)

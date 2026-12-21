@@ -66,12 +66,23 @@ test(
       const inactive = await owner.setUserStatus(target.userId, target.version, 'inactive')
       expect(inactive.status).toBe('inactive')
       await expect(member.getOwnProfile()).rejects.toMatchObject({ status: 401 })
-      const blocked = await f.login(email, true)
-      await expect(blocked.getOwnProfile()).rejects.toMatchObject({ status: 403 })
+      // Disabled accounts now fail at login itself, before session issuance.
+      const origin = 'http://127.0.0.1:4178'
+      const blocked = await f.authentication.handle(
+        new Request(origin + '/api/auth/sign-in/email', {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/json' },
+          body: JSON.stringify({ email, password: f.password }),
+        }),
+        '127.0.0.1',
+      )
+      expect(blocked.status).toBe(401)
+      expect(await blocked.json()).toEqual({ code: 'INVALID_CREDENTIALS' })
+      expect(blocked.headers.has('set-cookie')).toBe(false)
+      expect((await account(f.sql, target.userId)).sessions).toBe(0)
       const active = await owner.setUserStatus(target.userId, inactive.version, 'active')
       expect(active.status).toBe('active')
       await expect(member.getOwnProfile()).rejects.toMatchObject({ status: 401 })
-      await expect(blocked.getOwnProfile()).rejects.toMatchObject({ status: 401 })
       expect(await account(f.sql, target.userId)).toEqual({
         status: 'active',
         version: target.version + 2,

@@ -6,6 +6,48 @@ Native IAM and the owning module authorize document and administrative operation
 
 Publishing is enabled per model with `lifecycle: { drafts: true, revisions: true }`. Writes use the existing lifecycle, version checks, and transaction behavior. Public Content API reads return the published representation by default and honor configured model and field grants. Draft access requires an explicitly authorized server-side grant.
 
+## Authentication and session management
+
+Configure `authentication` in the App config. Use one stable secret per installation, shared by every process, and the canonical public origin. A standard App shares the PostgreSQL pool with authentication. Standalone authentication clients manage their own pool. Development Remote MCP retains its provider and separate connections. Keep it disabled in production. Follow the [production login requirements](installation.md) before opening traffic.
+
+A successful login sets an opaque cookie. Only the browser receives the reusable secret. The production cookie has the `__Host-` prefix, Secure, HttpOnly, SameSite=Lax, path / and no Domain. Keep the Dashboard and its API on the same origin. Preserve Host, Origin and Fetch Metadata at ingress. Never log cookies, credential bodies or authorization headers. Browser account responses use no-store. A returned session handle identifies a row for management and cannot authenticate another browser.
+
+A fresh request checks the keyed digest, account status, deadlines and administrator grant on PostgreSQL. Reusing the same Request with unchanged credentials shares a successful lookup. Keep each Request within one incoming operation. An issued actor may need another live check at a service or transaction boundary. Use `app.auth.status()` for readiness and `app.auth.authenticate(request)` for the actor. A database outage can make identity unavailable. Retry a read after recovery. Reconcile a write with an unknown outcome before repeating it.
+
+Only a visible Dashboard interaction reported by a same-origin session check renews idle time. The server coalesces activity within ten seconds. Ordinary reads, refetches and lease renewal do not extend a session. The earlier deadline wins, 60 minutes from accepted activity or 24 hours from authentication. A password change replaces the current cookie and retires other sessions, preserving the original absolute deadline. An idle tab can show old data until it checks again. A new request after committed revocation must resolve current database state. Revocation does not cancel every in-flight operation.
+
+Password and code endpoints use PostgreSQL counters for the network and principal where available. Login allows five attempts per minute, code delivery three per minute and recovery requests three per five minutes. Configure trusted proxy handling for your ingress. Without a trusted client address, traffic can share a fallback budget. A mailbox code expires after five minutes, allows three attempts and requires the initiating browser. A password reset link expires after one hour. Completed resets consume the proof and retire sessions in the same transaction. Production combined login requires independent [operator recovery](cli-and-diagnostics.md#local-account-recovery).
+
+### Use Cases
+
+- **An employee leaves.** Disable the account through Management with its current version. Check the resulting status and session inventory. Revoke independent API credentials as needed. Review direct assignments and team grants before reactivation. Removing a role does not remove another source of the same permission.
+- **A device is lost.** Use session management to revoke the matching session, or revoke other sessions after confirming the current password. Sign out on the current device separately. An administrator can remove a specific session by owner and session ID.
+- **A custom module edits content.** Use the [operation example](application.md#custom-operations) with a declared permission and the authenticated actor. Apply current locale, owner, record and field rules to the resource. Do not copy a role claim into an actor. A publishable key is for explicitly granted public operations. Keep secret keys server-side and administrative endpoints outside the Content SDK.
+- **Several workers serve one site.** Use the same writable PostgreSQL primary and secret. Budget pool capacity and native password memory per warm process, including overlapping deployments. After a restore, keep traffic closed while reconciling grants, retiring restored sessions and outstanding challenges, and rotating any restored machine credentials that should have been revoked. A [shared content cache](caching.md) is optional and cannot validate a session.
+
+### Example Usage
+
+The following request boundary uses the built-in App. Pass the original actor directly to the operation and handle a denied operation independently of authentication.
+
+```ts
+const identity = await app.auth.authenticate(request)
+if (identity.status !== 'ok') throw new Error('Authentication required')
+const result = await app.api.execute(findArticle, { id }, { actor: identity.actor })
+```
+
+See the [complete declaration](application.md#custom-operations) and [password cutover](password-screening.md#credential-upgrade).
+
+## Static permissions and revocation
+
+PostgreSQL supplies current account status, administrator status, direct roles, inherited roles and team membership in one statement for an ordinary access lookup. Checks that need write-time serialization keep their transaction and row locks. A request that already passed admission can finish a read using that identity. Individual session revocation checks both owner and session ID in one deletion.
+
+Each App compiles its permission registry once. It can reuse up to 128 immutable permission unions across identical sets of role IDs, versions and exact allowed permission lists. Large inputs bypass reuse. A change to membership or a role changes the inputs visible to subsequent reads. Even a restored role with a reused version must match the permission list. A cache entry cannot authenticate a session or authorize a resource on its own. This optimization needs no shared cache or expiry timer.
+
+### Use Cases
+
+- When an editor leaves a team, remove the membership and check direct roles and other teams for overlapping grants. A subsequent access lookup includes only remaining sources.
+- When a module restricts edits to a document owner, evaluate that condition for the current document on each operation. A shared role can grant editing capability while the ownership check denies a specific edit.
+
 ## Revision history
 
 Use `findRevisions` with the document ID and the selected locale. Omit the locale for a non-localized model. Use `findRevision` to read a revision by ID. A localized snapshot contains shared values and values for that locale in one object. Ordered relationships contain identifiers. Resolving those identifiers today does not recover the historical contents of the targets.
@@ -221,3 +263,17 @@ content timestamps, versions, revisions, leases, hooks, publication and
 public caches alone. Management reads use PostgreSQL directly. Dashboard
 queries refresh affected metadata and filtered lists after mutations.
 Other open clients see changes on refetch, without push or polling.
+
+## Runtime dependencies and diagnostics
+
+A standard installation uses PostgreSQL, the existing application pool, Node-compatible crypto and the platform build of `@node-rs/argon2`. No OAuth packages, shared cache or background service are needed for login, recovery, password screening, API keys or local MCP. Keep the existing `BETTER_AUTH_SECRET` environment variable or set `authentication.secret`. The historical variable name remains supported to preserve the same secret across replicas.
+
+For development Remote MCP only, install the optional peers before configuring `remoteMcp` in the App.
+
+```sh
+bun add better-auth@1.7.29 @better-auth/mcp@1.7.29 @better-auth/oauth-provider@1.7.29
+```
+
+These packages provide client registration, consent, authorization codes, token verification, rotation and revocation. Aonida validates the browser session before supplying a signed reference to the provider. This does not enable another browser sign-in endpoint. Production Remote MCP remains unavailable.
+
+The authentication logger samples the first and every 256th occurrence of each fixed event per instance. Compare `identity.loaded`, `identity.reused` and `identity.denied` with `grants.hit`, `grants.compiled` and `grants.bypassed`. Check `hash.queued`, `hash.saturated` and `rate.denied` for pressure. Samples carry counts without identifiers. Use the audit trail for individual administrative changes.

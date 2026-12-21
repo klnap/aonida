@@ -1,14 +1,11 @@
+import { authDiagnostics } from './diagnostics.js'
+import { browserSessions } from './browser-sessions.js'
 import { createPasswordCodec, passwordScreen } from './password.js'
-import { createHash, randomBytes, randomInt } from 'node:crypto'
-import { apiKey } from '@better-auth/api-key'
-import { mcp, requireMcpAuth } from '@better-auth/mcp'
-import { verifyOAuthQueryParams } from '@better-auth/oauth-provider'
-import { APIError, createAuthMiddleware } from 'better-auth/api'
-import { betterAuth } from 'better-auth'
+import { createHash, randomBytes } from 'node:crypto'
+import { machineKeys } from './machine-keys.js'
+import { developmentOAuth } from './development-oauth.js'
 import type { BetterAuthOptions } from 'better-auth'
-import { jwt } from 'better-auth/plugins'
-import { emailOTP } from 'better-auth/plugins/email-otp'
-import { Pool } from 'pg'
+import { Pool, type PoolClient } from 'pg'
 import { isPermission, permissions as knownPermissions } from './authorization.js'
 import { OperationError } from 'aonida/errors'
 import { createLayoutPreferences } from './layout-preferences.js'
@@ -19,16 +16,15 @@ import type { Logger } from 'aonida/logging'
 import type { MachineAccess, Permission, PublishableModelGrant, SecretFieldGrant } from './authorization.js'
 
 /**
- * Supported Better Auth integration (`@aonida/modules/auth`). Better Auth owns passwords, sessions,
- * cookies and API-key hashing and verification; this module turns a valid session into a human actor (checked
+ * Aonida owns passwords, sessions and cookies. Better Auth supplies development OAuth.
+ * This module turns a valid session into a human actor (checked
  * against the framework’s administrator grant) and a verified API key into a machine actor that acts as itself with
  * exactly the permissions, models and locales recorded on the key. Applications supply configuration, the HTTP
  * host and this module's transactional email service, which delegates delivery to the application email provider. Nothing here is imported
  * by Core, the public Content API or browser bundles.
  *
- * Persistence: Better Auth's `pg` pool is separate from the application PostgreSQL client, because Better
- * Auth's Kysely dialect needs a `pg` pool. It is owned by this module (at most 3 connections), selects the
- * `auth` schema only for its own connections through `search_path`, and is closed by `close()`.
+ * The application owns the shared pool. Standalone callers and the optional development OAuth
+ * provider use a module-owned pool with an isolated search path.
  */
 export interface AuthenticationOptions {
   readonly databaseUrl: string
@@ -151,8 +147,6 @@ const minPasswordLength = 15
 const apiKeyHeader = 'x-api-key'
 const keyPattern = /^[\x21-\x7e]{16,256}$/
 const provisioningLock = 94071332
-/** Only these Better Auth endpoints are reachable over HTTP. Everything else is refused before it reaches the handler. */
-const revocations = new Set(['/revoke-session', '/revoke-sessions', '/revoke-other-sessions'])
 const allowedRoutes = new Set(['POST /sign-in/email', 'POST /sign-out', 'GET /get-session', 'GET /list-sessions', 'POST /revoke-session', 'POST /revoke-sessions', 'POST /revoke-other-sessions', 'POST /change-password'])
 const otpRoutes = new Set(['POST /email-otp/send-verification-otp', 'POST /sign-in/email-otp'])
 const recoveryRoutes = new Set(['POST /request-password-reset', 'POST /reset-password'])
@@ -227,7 +221,7 @@ function parseSecretFieldGrants(raw: unknown): SecretFieldGrant[] | undefined {
 }
 function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return undefined } }
 
-export function createAuthentication(options: AuthenticationOptions) {
+export function createAuthentication(options: AuthenticationOptions, applicationPool?: Pool) {
   // Actor identity belongs to this Authentication instance. A structural object supplied by a caller is never
   // promoted into the trusted set, and frozen actors cannot have their authority changed after verification.
   const trustedActors = new WeakSet<object>()
@@ -246,7 +240,8 @@ export function createAuthentication(options: AuthenticationOptions) {
   const base = new URL(options.baseURL)
   const lifetime = Math.min(options.sessionDays ?? 1, 1) * 86_400
   if (!Number.isFinite(lifetime) || lifetime < 1) throw new TypeError('Expected a positive session lifetime.')
-  const passwordCodec = createPasswordCodec(options.legacyPasswordUntil)
+  const record = authDiagnostics(options.logger)
+  const passwordCodec = createPasswordCodec(options.legacyPasswordUntil, record)
   const blockedPassword = passwordScreen(base.hostname, options.blockedPasswordSha256, options.checkBreachedPasswords)
   const chooseAnother = 'Choose a different password without common or site-specific terms.'
   if (options.production && (base.protocol !== 'https:' || !options.trustedOrigins.length)) throw new Error('Production authentication requires an https base URL and explicit trusted origins.')
@@ -271,17 +266,32 @@ export function createAuthentication(options: AuthenticationOptions) {
     secret = 'aonida:password-and-code:v1:' + secret
   }
   const remote = options.remote ? validateRemote(options.remote, base, options.production) : undefined
+  const oauth = remote ? developmentOAuth() : undefined
   const connection = { connectionString: options.databaseUrl, connectionTimeoutMillis: 10_000, options: '-c search_path=auth' }
-  const pool = new Pool({ ...connection, max: 3 })
+  const owned = applicationPool && !remote ? undefined : new Pool({ ...connection, max: 3 })
+  const pool = owned ?? applicationPool!
   // Consent decisions must leave the provider's own database connections available.
   const decisions = remote ? new Pool({ ...connection, max: 2 }) : undefined
   // pg evicts disconnected idle clients. Without a listener its pool error would
   // become an uncaught process exception before the next request can reconnect.
-  for (const database of [pool, decisions]) database?.on('error', () => options.logger({ level: 'error', component: 'authentication',
+  for (const database of [owned, decisions]) database?.on('error', () => options.logger({ level: 'error', component: 'authentication',
     event: 'database.connection_lost', code: 'DATABASE_CONNECTION_LOST' }))
   const dashboardPath = options.dashboardPath ?? '/dashboard'
   const recoveryEnabled = !requireEmailCode && options.email?.deliveryAvailable === true && options.passwordRecovery !== false
   const otpEnabled = options.email?.deliveryAvailable === true && options.emailOtp === true
+  const browser = browserSessions({ options, pool, secret, lifetime, password: passwordCodec, blocked: blockedPassword, minLength: minPasswordLength,
+    resume: oauth ? async query => {
+      if (!await oauth.verifyOAuthQueryParams(query, secret)) return
+      // Resume at the local provider after a fresh password check. It validates
+      // the client, redirect URI and PKCE again and always requires consent.
+      const params = new URLSearchParams(query)
+      for (const key of ['sig', 'exp', 'ba_iat', 'ba_pl', 'max_age']) params.delete(key)
+      const prompts = params.getAll('prompt')
+      if (prompts.length > 1 || prompts[0]?.split(' ').includes('none')) return
+      params.set('prompt', (prompts[0] ?? '').split(' ').filter(value => value && value !== 'login').join(' '))
+      return base.origin + '/api/auth/oauth2/authorize?' + params
+    } : undefined,
+  })
   const shared = {
     appName: 'aonida.',
     baseURL: base.origin,
@@ -299,38 +309,23 @@ export function createAuthentication(options: AuthenticationOptions) {
       defaultCookieAttributes: { secure: options.production, path: '/', httpOnly: true, sameSite: 'lax' as const },
     },
   } satisfies BetterAuthOptions
-  // Better Auth hashes and consumes the complete OTP. Only the decimal part travels by email.
-  const challengeCookie = shared.advanced.cookiePrefix + '.login_challenge'
-  function boundCode(challenge: string | null | undefined, code: unknown) {
-    if (!challenge || !/^[a-f0-9]{32}$/.test(challenge) || typeof code !== 'string' || !/^[0-9]{8}$/.test(code)) {
-      throw new APIError('UNAUTHORIZED')
+  // The provider sees only an internal signed reference to a freshly validated
+  // row. Never accept its cookies from a browser or return them in a response.
+  async function providerHeaders(input: Headers) {
+    const headers = new Headers(input)
+    headers.delete('cookie')
+    const token = await browser.providerSession(input)
+    if (oauth && token) {
+      const signed = token + '.' + await oauth.makeSignature(token, shared.secret)
+      headers.set('cookie', shared.advanced.cookiePrefix + '.session_token=' + encodeURIComponent(signed))
     }
-    return challenge + code
+    return headers
   }
-  const auth = betterAuth({
+  const keys = machineKeys(pool)
+  const auth = oauth && remote ? oauth.betterAuth({
     ...shared,
-    databaseHooks: {
-      session: { create: { before: async (session, ctx) => {
-        const rotating = ctx?.path === '/change-password'
-        if (requireEmailCode && !rotating) {
-          const otp = ctx?.headers?.get('x-aonida-login-code')
-          if (ctx?.path !== '/sign-in/email' || !otp) throw new APIError('UNAUTHORIZED')
-          const user = await ctx.context.internalAdapter.findUserById(session.userId)
-          if (!user) throw new APIError('UNAUTHORIZED')
-          await auth.api.verifyEmailOTP({ body: { email: user.email, otp: boundCode(ctx.getCookie(challengeCookie), otp) } })
-        }
-        // Rotation replaces a token, not the original authentication instant.
-        const prior = ctx?.context.session?.session
-        const now = Date.now()
-        if (rotating && (!prior || prior.userId !== session.userId || prior.expiresAt.getTime() <= now)) throw new APIError('UNAUTHORIZED')
-        const createdAt = rotating && prior ? prior.createdAt : session.createdAt
-        const expiresAt = new Date(Math.min(now + 3_600_000, createdAt.getTime() + lifetime * 1000))
-        if (expiresAt.getTime() <= now) throw new APIError('UNAUTHORIZED')
-        return { data: { ...session, createdAt, expiresAt, token: 'v2_' + session.token } }
-      } } },
-    },
     hooks: {
-      before: createAuthMiddleware(async ctx => {
+      before: oauth.createAuthMiddleware(async ctx => {
         if (remote && ctx.path === '/oauth2/token' && ctx.body?.grant_type === 'refresh_token') {
           // Better Auth rotates expiresAt but carries the original authTime forward.
           // Match its default SHA-256 token storage. Missing legacy anchors fail closed.
@@ -339,170 +334,88 @@ export function createAuthentication(options: AuthenticationOptions) {
           const live = digest && await pool.query(`SELECT 1 FROM "oauthRefreshToken"
             WHERE token = $1 AND "authTime" <= clock_timestamp()
               AND "authTime" + $2 * interval '1 second' > clock_timestamp()`, [digest, remote.refreshTokenDays * 86_400])
-          if (!live || !live.rowCount) throw new APIError('BAD_REQUEST', { error: 'invalid_grant', error_description: 'Authorize the application again.' })
+          if (!live || !live.rowCount) throw new oauth.APIError('BAD_REQUEST', { error: 'invalid_grant', error_description: 'Authorize the application again.' })
         }
-        const token = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret)
-        if (token && (ctx.request || !token.startsWith('v2_'))) {
-          // Retire legacy sessions and enforce the absolute deadline even on Better Auth routes.
-          const activity = ctx.path === '/get-session' && ctx.request?.method === 'GET' &&
-            ctx.headers?.get('x-aonida-activity') === '1' && ctx.headers.get('sec-fetch-site') === 'same-origin'
-          await pool.query(`UPDATE "session" SET "updatedAt" = clock_timestamp(),
-            "expiresAt" = CASE WHEN NOT $3::boolean OR "createdAt" > clock_timestamp() THEN to_timestamp(0)
-              ELSE least("createdAt" + $2 * interval '1 second', clock_timestamp() + interval '1 hour') END
-            WHERE token = $1 AND "expiresAt" > clock_timestamp()
-              AND ($4::boolean OR NOT $3::boolean OR "createdAt" > clock_timestamp()
-                OR "createdAt" + $2 * interval '1 second' <= clock_timestamp())`,
-          [token, lifetime, token.startsWith('v2_'), Boolean(activity)])
-        }
-        if (ctx.path === '/email-otp/send-verification-otp' && ctx.body?.type !== (requireEmailCode ? 'email-verification' : 'sign-in')) {
-          throw new APIError('BAD_REQUEST')
-        }
-        if (ctx.path === '/sign-in/email-otp') {
-          return { context: { body: { ...ctx.body, otp: boundCode(ctx.getCookie(challengeCookie), ctx.body?.otp) } } }
-        }
-        if ((ctx.path === '/reset-password' || ctx.path === '/change-password') &&
-          typeof ctx.body?.newPassword === 'string' && ctx.body.newPassword.length <= 128 && await blockedPassword(ctx.body.newPassword)) {
-          throw new APIError('BAD_REQUEST', { code: 'PASSWORD_BLOCKED', message: chooseAnother })
-        }
-        if (!revocations.has(ctx.path)) return
-        const password = ctx.body?.currentPassword
-        if (!ctx.headers || typeof password !== 'string' || !password || password.length > 128) {
-          throw new APIError('FORBIDDEN', { message: 'Confirm your current password.' })
-        }
-        await auth.api.verifyPassword({ headers: ctx.headers, body: { password } })
       }),
     },
-    emailAndPassword: {
-      enabled: true,
-      disableSignUp: true,
-      autoSignIn: false,
-      requireEmailVerification: false,
-      minPasswordLength,
-      password: passwordCodec,
-      revokeSessionsOnPasswordReset: true,
-      resetPasswordTokenExpiresIn: 3600,
-      ...(recoveryEnabled ? {
-        // Better Auth keeps the HTTP response generic for unknown accounts. Delivery is awaited by its background
-        // callback runner; failures are reported without logging the address, URL, or recovery token.
-        sendResetPassword: async ({ user, token }: { user: { name: string; email: string }; token: string }, _request?: Request) => {
-          const resetUrl = `${base.origin}${dashboardPath}/reset-password#token=${encodeURIComponent(token)}`
-          try {
-            const result = await options.email!.sendTemplate({ kind: 'password-recovery', to: user.email, data: { name: user.name, url: resetUrl } })
-            if (!result.accepted) throw new Error('Email adapter accepted no recipients.')
-          } catch {
-            try { await pool.query('DELETE FROM "verification" WHERE "identifier" = $1', [`reset-password:${token}`]) }
-            catch { options.logger({ level: 'error', component: 'authentication', event: 'recovery-token.invalidated.failed', code: 'RECOVERY_TOKEN_INVALIDATION_FAILED' }) }
-            options.logger({ level: 'error', component: 'authentication', event: 'recovery-email.failed', code: 'RECOVERY_EMAIL_FAILED' })
-            throw new Error('Password recovery email could not be sent.')
-          }
-        },
-      } : {}),
-    },
-    // API keys: hashed at rest, finite expiry, named, per-key rate limit, and never a session. The plugin's own HTTP
-    // routes are disabled and not on the allow-list; keys are issued only by createCredential below.
-    plugins: [
-      ...(otpEnabled || requireEmailCode ? [emailOTP({
-        disableSignUp: true,
-        expiresIn: 300,
-        allowedAttempts: 3,
-        storeOTP: 'hashed',
-        generateOTP: (_data, ctx) => {
-          if (!ctx) throw new APIError('BAD_REQUEST')
-          const challenge = randomBytes(16).toString('hex')
-          ctx.setCookie(challengeCookie, challenge, { ...shared.advanced.defaultCookieAttributes, maxAge: 300 })
-          return challenge + randomInt(100_000_000).toString().padStart(8, '0')
-        },
-        sendVerificationOTP: async ({ email, otp, type }) => {
-          if (type !== (requireEmailCode ? 'email-verification' : 'sign-in')) throw new Error('This email OTP operation is not enabled.')
-          try {
-            const result = await options.email!.sendTemplate({ kind: 'email-otp', to: email, data: { otp: otp.slice(-8), expiresInMinutes: 5 } })
-            if (!result.accepted) throw new Error('Email adapter accepted no recipients.')
-          } catch {
-            try { await pool.query('DELETE FROM "verification" WHERE "identifier" = $1', [`${type}-otp-${email}`]) }
-            catch { options.logger({ level: 'error', component: 'authentication', event: 'otp.invalidated.failed', code: 'OTP_INVALIDATION_FAILED' }) }
-            options.logger({ level: 'error', component: 'authentication', event: 'otp-email.failed', code: 'OTP_EMAIL_FAILED' })
-            throw new Error('Sign-in code email could not be sent.')
-          }
-        },
-      })] : []),
-      apiKey({
-      enableSessionForAPIKeys: false, enableMetadata: true, requireName: true, maximumNameLength: 32,
-      defaultPrefix: 'tbd_', defaultKeyLength: 48, startingCharactersConfig: { shouldStore: true, charactersLength: 8 },
-      apiKeyHeaders: apiKeyHeader,
-      // Creation and Dashboard edits enforce whole-day choices. Keep Better Auth's internal minimum at one second so
-      // rotation can preserve the original expiry when a key has less than one day remaining.
-      keyExpiration: { defaultExpiresIn: null, disableCustomExpiresTime: false, minExpiresIn: 1 / 86_400, maxExpiresIn: 365 },
-      rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 600 },
-      }), ...remotePlugins(remote, dashboardPath, pool)],
+    plugins: remotePlugins(oauth, remote, dashboardPath, pool),
     rateLimit: {
       enabled: true, storage: 'database', modelName: 'rate_limit', window: 60, max: 60,
       customRules: {
-        '/sign-in/email': { window: 60, max: 5 },
-        ...Object.fromEntries([...revocations].map(path => [path, { window: 60, max: 5 }])),
-        '/change-password': { window: 60, max: 5 },
-        '/request-password-reset': { window: 300, max: 3 },
-        '/reset-password': { window: 300, max: 5 },
         ...(remote ? { '/oauth2/authorize': { window: 60, max: 30 }, '/oauth2/token': { window: 60, max: 30 }, '/oauth2/revoke': { window: 60, max: 30 } } : {}),
       },
     },
-  })
-  // Same database and secret, never mounted over HTTP: its only use is creating the Super Admin server-side
-  // while public signup stays disabled on the instance above.
-  const provisioningAuth = betterAuth({ ...shared, emailAndPassword: { enabled: true, disableSignUp: false, autoSignIn: false, requireEmailVerification: false, minPasswordLength, password: passwordCodec }, rateLimit: { enabled: false } })
+  }) : undefined
+  // The account and its password must never become visible separately.
+  async function insertAccount(client: Pool | PoolClient, name: string, email: string, hash: string) {
+    const id = randomBytes(24).toString('base64url')
+    await client.query(`WITH principal AS (
+      INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, $2, $3, false) RETURNING id
+    ) INSERT INTO auth.account (id, "userId", "accountId", "providerId", password, "updatedAt")
+      SELECT $4, id, id, 'credential', $5, clock_timestamp() FROM principal`,
+    [id, name, email, randomBytes(24).toString('base64url'), hash])
+    return id
+  }
 
-  const actors = new WeakMap<Request, Promise<ActorResult>>()
-  const humans = new WeakMap<Request, Promise<HumanActorResult>>()
-  const identities = new WeakMap<Request, Promise<SessionIdentityResult>>()
+  // Keep the authority bit private. Public identity consumers receive only frozen identity data.
+  type Evidence = { identity: SessionIdentityResult; administrator: boolean }
+  type Entry = { cookie: string | null; key: string | null; authorization: string | null; pending?: Promise<Evidence>; machine?: Promise<ActorResult> }
+  const resolutions = new WeakMap<Request, Entry>()
+  function entryFor(request: Request) {
+    const cookie = request.headers.get('cookie')
+    const key = request.headers.get(apiKeyHeader)
+    const authorization = request.headers.get('authorization')
+    const prior = resolutions.get(request)
+    if (prior && prior.cookie === cookie && prior.key === key && prior.authorization === authorization) return prior
+    const entry: Entry = { cookie, key, authorization }
+    resolutions.set(request, entry)
+    return entry
+  }
   const isMissingRelation = (error: unknown) => typeof error === 'object' && error !== null && ((error as { code?: string }).code === '42P01' || (error as { code?: string }).code === '3F000')
   const sessionCookie = /(?:^|;\s*)(?:__Host-|__Secure-)?tbd\.session_token=/
 
-  async function resolveHuman(request: Request): Promise<HumanActorResult> {
+  async function loadEvidence(headers: Headers): Promise<Evidence> {
+    const denied = (status: 'unauthenticated' | 'forbidden' | 'unavailable') => ({ identity: { status }, administrator: false })
     try {
-      const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
-      const session = result.response
-      if (!session) return { status: 'unauthenticated' }
-      const live = await pool.query(`SELECT EXISTS (SELECT 1 FROM auth.cms_administrators a
-        JOIN auth.cms_users u ON u.user_id = a.user_id WHERE a.user_id = $2 AND u.status = 'active') AS granted
-        FROM "session" WHERE id = $1 AND "userId" = $2 AND "expiresAt" > clock_timestamp()
-        AND "createdAt" <= clock_timestamp() AND "createdAt" + $3 * interval '1 second' > clock_timestamp()`,
-      [session.session.id, session.user.id, lifetime])
-      if (!live.rowCount) return { status: 'unauthenticated' }
-      if (!live.rows[0].granted) return { status: 'forbidden' }
-      const actor = registerActor<HumanActor>({
-        type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, superAdmin: true, permissions: [],
-      })
-      actorSessions.set(actor, session.session.id)
-      return { status: 'ok', setCookies: result.headers.getSetCookie(), actor }
+      const session = await browser.read(headers)
+      if (!session) return denied('unauthenticated')
+      if (session.status !== 'active') return denied('forbidden')
+      const user = Object.freeze({ id: session.userId, name: session.name, email: session.email })
+      const identity = Object.freeze({ status: 'ok' as const, sessionId: session.id, user, setCookies: Object.freeze([]) })
+      return { identity, administrator: session.granted === true }
     } catch (error) {
-      options.logger({ level: 'error', component: 'authentication', event: 'actor.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
-      return { status: 'unavailable' }
+      options.logger({ level: 'error', component: 'authentication', event: 'identity.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
+      return denied('unavailable')
     }
   }
 
-  /** Authenticated active identity for operation-scoped Management API authorization; it carries no authority. */
-  async function resolveSessionIdentity(request: Request): Promise<SessionIdentityResult> {
-    try {
-      const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
-      const session = result.response
-      if (!session) return { status: 'unauthenticated' }
-      const active = await pool.query(`SELECT u.status FROM "session" s LEFT JOIN auth.cms_users u ON u.user_id = s."userId"
-        WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > clock_timestamp()
-          AND s."createdAt" <= clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()`,
-      [session.session.id, session.user.id, lifetime])
-      if (!active.rowCount) return { status: 'unauthenticated' }
-      if (active.rows[0].status !== 'active') return { status: 'forbidden' }
-      return { status: 'ok', sessionId: session.session.id, user: { id: session.user.id, name: session.user.name, email: session.user.email }, setCookies: result.headers.getSetCookie() }
-    } catch (error) {
-      options.logger({ level: 'error', component: 'authentication', event: 'identity.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
-      return { status: 'unavailable' }
-    }
+  function evidence(request: Request): Promise<Evidence> {
+    const entry = entryFor(request)
+    if (entry.key !== null) return Promise.resolve({ identity: { status: 'unauthenticated' }, administrator: false })
+    if (entry.pending) record('identity.reused')
+    return entry.pending ??= loadEvidence(new Headers(request.headers)).then(result => {
+      if (result.identity.status !== 'ok') delete entry.pending
+      record(result.identity.status === 'ok' ? 'identity.loaded' : 'identity.denied')
+      return result
+    })
+  }
+
+  async function resolveHuman(request: Request): Promise<HumanActorResult> {
+    const { identity, administrator } = await evidence(request)
+    if (identity.status !== 'ok') return { status: identity.status }
+    if (!administrator) return { status: 'forbidden' }
+    const actor = registerActor<HumanActor>({
+      type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email, superAdmin: true, permissions: [],
+    })
+    actorSessions.set(actor, identity.sessionId!)
+    return { status: 'ok', setCookies: identity.setCookies, actor }
   }
 
   /** A verified browser session plus current server-side IAM grants; never accepts caller-supplied role claims. */
   async function resolveRoleActor(request: Request): Promise<HumanActorResult> {
     if (request.headers.has(apiKeyHeader) || !options.resolveUserAccess) return { status: 'forbidden' }
     try {
-      const session = await resolveSessionIdentity(request)
+      const { identity: session } = await evidence(request)
       if (session.status !== 'ok') return { status: session.status }
       const access = await options.resolveUserAccess(session.user.id)
       if (access?.status !== 'active') return { status: 'forbidden' }
@@ -521,9 +434,7 @@ export function createAuthentication(options: AuthenticationOptions) {
   async function resolveMachine(key: string): Promise<ActorResult> {
     if (!keyPattern.test(key)) return { status: 'unauthenticated' }
     try {
-      // Official verification: hash comparison, expiry, enabled flag and the per-key rate limit. Authorization is
-      // decided natively afterwards from what the key records, never from caller-supplied claims.
-      const result = await auth.api.verifyApiKey({ body: { key } })
+      const result = await keys.verify(key)
       if (!result.valid || !result.key) return { status: /rate/i.test(result.error?.code ?? '') ? 'rate-limited' : 'unauthenticated' }
       // A credential is only as durable as the administrator who issued it: an issuer whose grant was removed (or who no
       // longer exists) takes the credential with them. No independent unmanaged service identities exist in this product.
@@ -557,23 +468,19 @@ export function createAuthentication(options: AuthenticationOptions) {
     return forwarded || socketAddress
   }
 
-  const remoteMcp = remote && decisions ? createRemote({ auth, pool, decisions, secret, remote, logger: options.logger, base, registerActor }) : undefined
-  async function withCredentialMutationLock<T>(id: string, operation: () => Promise<T>): Promise<T | 'busy'> {
+  const remoteMcp = remote && decisions && oauth ? createRemote({ oauth, auth, pool, decisions, providerHeaders, secret, remote, logger: options.logger, base, registerActor }) : undefined
+  async function withCredentialMutationLock<T>(id: string, operation: (client: PoolClient) => Promise<T>): Promise<T | 'busy'> {
     const client = await pool.connect()
-    let releaseError: Error | undefined
-    let locked = false
     try {
-      const result = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(hashtextextended($1, 17291)) AS locked', [id])
-      locked = result.rows[0]?.locked === true
-      if (!locked) return 'busy'
-      return await operation()
-    } finally {
-      if (locked) {
-        try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 17291))', [id]) }
-        catch (error) { releaseError = error instanceof Error ? error : new Error('Failed to release credential mutation lock.') }
-      }
-      client.release(releaseError)
-    }
+      await client.query('BEGIN')
+      const result = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_xact_lock(hashtextextended($1, 17291)) AS locked', [id])
+      const value = result.rows[0]?.locked ? await operation(client) : 'busy'
+      await client.query('COMMIT')
+      return value
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally { client.release() }
   }
   return {
     recoveryEnabled,
@@ -597,14 +504,13 @@ export function createAuthentication(options: AuthenticationOptions) {
         throw new ProvisioningError('INVALID', `Use valid names and a password of ${minPasswordLength} to 128 characters.`)
       }
       if (await blockedPassword(input.password)) throw new ProvisioningError('INVALID', chooseAnother)
-      const existing = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
+      const existing = await pool.query('SELECT id FROM auth."user" WHERE lower(email) = $1 LIMIT 1', [email])
       if (existing.rows[0]?.id) return String(existing.rows[0].id)
       try {
-        const created = await provisioningAuth.api.signUpEmail({ body: { name: `${firstName} ${lastName}`, email, password: input.password } })
-        return created.user.id
+        return await insertAccount(pool, `${firstName} ${lastName}`, email, await passwordCodec.hash(input.password))
       } catch {
         // A concurrent valid invitation acceptance may have created the same identity.
-        const raced = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
+        const raced = await pool.query('SELECT id FROM auth."user" WHERE lower(email) = $1 LIMIT 1', [email])
         if (raced.rows[0]?.id) return String(raced.rows[0].id)
         options.logger({ level: 'error', component: 'authentication', event: 'invitation.account.failed', code: 'INVITATION_ACCOUNT_FAILED' })
         throw new ProvisioningError('UNAVAILABLE', 'The invited account could not be established. Retry the invitation link.')
@@ -617,29 +523,27 @@ export function createAuthentication(options: AuthenticationOptions) {
       const result = await options.email.sendTemplate({ kind: 'invitation', to: input.to, data: { url: link.toString(), expiresAt: input.expiresAt } })
       if (!result.accepted) throw new Error('Email delivery was not accepted.')
     },
-    /** Removes every persisted Better Auth session for an account whose access was administratively revoked. */
+    /** A single statement retires all sessions visible at deletion, including expired rows. */
     async revokeUserSessions(userId: string): Promise<void> {
-      const context = await auth.$context
-      const sessions = await context.internalAdapter.listSessions(userId)
-      if (sessions.length) await context.internalAdapter.deleteSessions(sessions.map(session => session.token))
+      await pool.query('DELETE FROM auth.session WHERE "userId" = $1', [userId])
+      record('sessions.revoked')
     },
-    /** Bounded administrative session inventory. Session bearer tokens never leave the authentication package. */
+    /** Never fetch bearer material for administrative session inventory. */
     async listUserSessions(userId: string): Promise<readonly { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }[]> {
-      const context = await auth.$context
-      const sessions = await context.internalAdapter.listSessions(userId)
-      return sessions.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 100).map(session => ({
-        id: session.id, createdAt: session.createdAt.toISOString(), expiresAt: session.expiresAt.toISOString(),
-        ipAddress: session.ipAddress ?? null, userAgent: session.userAgent ?? null,
-      }))
+      const { rows } = await pool.query<{
+        id: string; createdAt: Date; expiresAt: Date; ipAddress: string | null; userAgent: string | null
+      }>(`SELECT id, "createdAt", "expiresAt", "ipAddress", "userAgent" FROM auth.session
+        WHERE "userId" = $1 AND "expiresAt" > clock_timestamp() AND "updatedAt" BETWEEN "createdAt" AND clock_timestamp()
+          AND "updatedAt" + interval '1 hour' > clock_timestamp()
+          AND "createdAt" + $2 * interval '1 second' > clock_timestamp()
+        ORDER BY "createdAt" DESC, id LIMIT 100`, [userId, lifetime])
+      return rows.map(row => ({ ...row, createdAt: new Date(row.createdAt).toISOString(), expiresAt: new Date(row.expiresAt).toISOString() }))
     },
-    /** Revokes one session by its non-secret row ID; the token is resolved and consumed server-side. */
+    /** Check ownership and consume the same row atomically. */
     async revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
-      const context = await auth.$context
-      const sessions = await context.internalAdapter.listSessions(userId)
-      const target = sessions.find(session => session.id === sessionId)
-      if (!target) return false
-      await context.internalAdapter.deleteSessions([target.token])
-      return true
+      const result = await pool.query('DELETE FROM auth.session WHERE "userId" = $1 AND id = $2', [userId, sessionId])
+      if (result.rowCount === 1) record('session.revoked')
+      return result.rowCount === 1
     },
     /** Personal and project-default Dashboard layouts. Humans only; the Admin API authorizes every call. */
     layouts: createLayoutPreferences(pool),
@@ -647,9 +551,12 @@ export function createAuthentication(options: AuthenticationOptions) {
     remote: remoteMcp,
     /** Resolved once per request and cached; the browser never supplies identity or authority. */
     actor(request: Request): Promise<ActorResult> {
-      let pending = actors.get(request)
-      if (!pending) { pending = resolveActor(request); actors.set(request, pending) }
-      return pending
+      const entry = entryFor(request)
+      if (entry.key === null) return resolveHuman(request)
+      return entry.machine ??= resolveActor(request).then(result => {
+        if (result.status !== 'ok') delete entry.machine
+        return Object.freeze(result)
+      })
     },
     /** Checks provenance without providing a way to issue or upgrade actors. */
     isTrustedActor(actor: unknown): actor is TrustedActor {
@@ -668,10 +575,11 @@ export function createAuthentication(options: AuthenticationOptions) {
         const sessionId = actorSessions.get(trusted)
         if (!sessionId) return undefined
         const userId = trusted.id.replace(/^user:/, '')
-        const current = await pool.query(`SELECT 1 FROM "session" s
+        const current = await pool.query(`SELECT 1 FROM auth."session" s
           JOIN auth.cms_users u ON u.user_id = s."userId" AND u.status = 'active'
           WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > clock_timestamp()
-            AND s."createdAt" <= clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()
+            AND s."updatedAt" BETWEEN s."createdAt" AND clock_timestamp()
+            AND s."updatedAt" + interval '1 hour' > clock_timestamp() AND s."createdAt" + $3 * interval '1 second' > clock_timestamp()
             AND (($4::boolean AND EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id))
               OR (NOT $4::boolean AND NOT EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id)))`, [sessionId, userId, lifetime, trusted.superAdmin])
         if (!current.rowCount) return undefined
@@ -685,7 +593,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (trusted.type === 'machine') {
         const keyId = trusted.id.replace(/^key:/, '')
         const { rows } = await pool.query(`SELECT k."referenceId", k.name, k.permissions, k.metadata
-          FROM apikey k JOIN auth.cms_administrators a ON a.user_id = k."referenceId"
+          FROM auth.apikey k JOIN auth.cms_administrators a ON a.user_id = k."referenceId"
           JOIN auth.cms_users u ON u.user_id = a.user_id AND u.status = 'active'
           WHERE k.id = $1 AND k.enabled = true AND (k."expiresAt" IS NULL OR k."expiresAt" > now())`, [keyId])
         const row = rows[0]
@@ -720,19 +628,12 @@ export function createAuthentication(options: AuthenticationOptions) {
         access: { permissions, models: intersectScope(trusted.access.models, parseScope(row.models)), locales: intersectScope(trusted.access.locales, parseScope(row.locales)) } })
     },
     /** Browser session only. The Dashboard and account endpoints never accept an API key. */
-    humanActor(request: Request): Promise<HumanActorResult> {
-      let pending = humans.get(request)
-      if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveHuman(request); humans.set(request, pending) }
-      return pending
-    },
-    /** Resolves an active signed-in user for routes that apply a live role policy themselves. */
-    sessionIdentity(request: Request): Promise<SessionIdentityResult> {
-      let pending = identities.get(request)
-      if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveSessionIdentity(request); identities.set(request, pending) }
-      return pending
+    humanActor: resolveHuman,
+    async sessionIdentity(request: Request): Promise<SessionIdentityResult> {
+      return (await evidence(request)).identity
     },
     roleActor: resolveRoleActor,
-    /** Forwards an allow-listed Better Auth request. The client address header is always set by the server. */
+    /** Dispatches allow-listed browser and development OAuth requests. The client address header is always set by the server. */
     async handle(request: Request, socketAddress: string | undefined): Promise<Response> {
       const path = new URL(request.url).pathname.replace(/^\/api\/auth/, '') || '/'
       const route = `${request.method} ${path}`
@@ -746,6 +647,12 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (path === '/reset-password' && new URL(request.url).search) {
         return Response.json({ code: 'INVALID_REQUEST' }, { status: 400, headers: { 'Cache-Control': 'no-store' } })
       }
+      if (!auth || !remoteRoutes.has(route)) {
+        const response = await browser.handle(request, path, address)
+        if (response.status === 429) record('rate.denied')
+        return response
+      }
+      if (route !== 'GET /oauth2/authorize') headers.delete('cookie')
       // A public client cannot authenticate itself. Require a new decision even
       // when the provider remembers an earlier grant for these scopes.
       if (route === 'GET /oauth2/authorize') {
@@ -759,7 +666,8 @@ export function createAuthentication(options: AuthenticationOptions) {
         url.searchParams.set('prompt', [...requested].join(' '))
         request = new Request(url, { headers, signal: request.signal })
       }
-      const response = await auth.handler(new Request(request, { headers }))
+      const response = await auth.handler(new Request(request, { headers: await providerHeaders(headers) }))
+      response.headers.delete('set-cookie')
       response.headers.set('Cache-Control', 'no-store')
       return response
     },
@@ -768,9 +676,9 @@ export function createAuthentication(options: AuthenticationOptions) {
       try {
         // A single snapshot verifies SELECT access to every required table, even when empty.
         const result = await pool.query(`SELECT
-          EXISTS (SELECT 1 FROM "user"), EXISTS (SELECT 1 FROM "session"),
-          EXISTS (SELECT 1 FROM "account"), EXISTS (SELECT 1 FROM "verification"),
-          EXISTS (SELECT 1 FROM rate_limit),
+          EXISTS (SELECT 1 FROM auth."user"), EXISTS (SELECT 1 FROM auth."session"),
+          EXISTS (SELECT 1 FROM auth."account"), EXISTS (SELECT 1 FROM auth."verification"),
+          EXISTS (SELECT 1 FROM auth.rate_limit),
           ${remote ? `EXISTS (SELECT 1 FROM "oauthClient"), EXISTS (SELECT 1 FROM "oauthConsent"),
             EXISTS (SELECT 1 FROM mcp_grant), EXISTS (SELECT 1 FROM jwks),` : ''}
           EXISTS (SELECT 1 FROM auth.cms_administrators) AS provisioned`)
@@ -783,8 +691,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     },
     /**
      * Creates the Super Admin. `beforeAccount` runs under the same lock and may initialize the project
-     * first. Steps commit separately, so this is recoverable, not atomic: a failure after the user exists but
-     * before the grant leaves an orphan user with no access, and a retry with the same email replaces it.
+     * first. Project initialization commits separately. The user, password, grant and profile commit together.
      * Only one Super Admin can ever exist (guarded by a lock and a unique index).
      */
     async provisionSuperAdmin(input: Provisioning, beforeAccount?: () => Promise<void>): Promise<void> {
@@ -811,14 +718,13 @@ export function createAuthentication(options: AuthenticationOptions) {
           options.logger({ level: 'error', component: 'authentication', event: 'provisioning.failed', code: 'PROJECT_INITIALIZATION_FAILED' })
           throw new ProvisioningError('UNAVAILABLE', 'Project initialization failed. Check project settings and model migrations before retrying setup.')
         }
-        // An earlier interrupted attempt may have left a user without a grant. No other creation path exists, so it is replaced.
-        await client.query('DELETE FROM "user" WHERE lower(email) = $1 AND id NOT IN (SELECT user_id FROM auth.cms_administrators)', [email])
-        const created = await provisioningAuth.api.signUpEmail({ body: { name, email, password: input.password } })
+        const hash = await passwordCodec.hash(input.password)
         await client.query('BEGIN')
         try {
-          await client.query('INSERT INTO auth.cms_administrators (user_id, origin) VALUES ($1, $2)', [created.user.id, 'first-administrator'])
+          const userId = await insertAccount(client, name, email, hash)
+          await client.query('INSERT INTO auth.cms_administrators (user_id, origin) VALUES ($1, $2)', [userId, 'first-administrator'])
           await client.query(`INSERT INTO auth.cms_users (user_id, first_name, last_name)
-            VALUES ($1, $2, '') ON CONFLICT (user_id) DO NOTHING`, [created.user.id, name.trim().slice(0, 120)])
+            VALUES ($1, $2, '') ON CONFLICT (user_id) DO NOTHING`, [userId, name.trim().slice(0, 120)])
           await client.query('COMMIT')
         } catch (error) {
           await client.query('ROLLBACK')
@@ -850,13 +756,13 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (kind === 'secret' && input.contentGrants !== undefined) throw new RangeError('Content API field grants belong to Publishable Keys.')
       if (kind === 'publishable' && input.fieldGrants !== undefined) throw new RangeError('Secret field grants belong to Secret Keys.')
       if (kind === 'secret' && input.fieldGrants === undefined) throw new RangeError('Secret Keys require an explicit field permission matrix.')
-      const existing = await pool.query('SELECT count(*)::int AS count FROM apikey WHERE enabled = true AND ("expiresAt" IS NULL OR "expiresAt" > now())')
+      const existing = await pool.query('SELECT count(*)::int AS count FROM auth.apikey WHERE enabled = true AND ("expiresAt" IS NULL OR "expiresAt" > now())')
       if (Number(existing.rows[0]?.count) >= 200) throw new RangeError('Too many active credentials. Revoke unused keys first.')
       const grants: Record<string, string[]> = {}
       for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
-      const created = await auth.api.createApiKey({ body: { name, ...(input.expiresInDays === null ? {} : { expiresIn: input.expiresInDays * 86_400 }),
+      const created = await keys.issue({ name, ...(input.expiresInDays === null ? {} : { expiresIn: input.expiresInDays * 86_400 }),
         prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: grants,
-        metadata: { kind, models: input.models, locales: input.locales, ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) }, userId: issuerUserId } })
+        metadata: { kind, models: input.models, locales: input.locales, ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) }, userId: issuerUserId })
       options.logger({ level: 'info', component: 'authentication', event: 'credential.created', credentialId: created.id })
       return { id: created.id, secret: created.key }
     },
@@ -864,15 +770,15 @@ export function createAuthentication(options: AuthenticationOptions) {
     async listCredentials(): Promise<readonly ManagementCredential[]> {
       const { rows } = await pool.query(`SELECT k.id, k.name, k.start, k.enabled, k."expiresAt", k."createdAt", k."lastRequest", k.permissions, k.metadata,
         u.id AS "issuerId", u.name AS "issuerName", u.email AS "issuerEmail"
-        FROM apikey k LEFT JOIN "user" u ON u.id = k."referenceId" ORDER BY k."createdAt" DESC LIMIT 200`)
+        FROM auth.apikey k LEFT JOIN auth."user" u ON u.id = k."referenceId" ORDER BY k."createdAt" DESC LIMIT 200`)
       const now = Date.now()
       return rows.map((row): ManagementCredential => {
         const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
-        const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : null
+        const expiresAt = row.expiresAt == null ? null : new Date(row.expiresAt)
         return {
           id: String(row.id), kind: metadata?.kind === 'publishable' ? 'publishable' : 'secret', name: typeof row.name === 'string' ? row.name : 'credential', prefix: typeof row.start === 'string' ? row.start : null,
           status: row.enabled === false ? 'revoked' : expiresAt && expiresAt.getTime() <= now ? 'expired' : 'active',
-          createdAt: (row.createdAt as Date).toISOString(), expiresAt: expiresAt?.toISOString() ?? null, lastUsedAt: row.lastRequest instanceof Date ? row.lastRequest.toISOString() : null,
+          createdAt: new Date(row.createdAt).toISOString(), expiresAt: expiresAt?.toISOString() ?? null, lastUsedAt: row.lastRequest == null ? null : new Date(row.lastRequest).toISOString(),
           issuer: row.issuerId ? { id: String(row.issuerId), name: String(row.issuerName), email: String(row.issuerEmail) } : null,
           permissions: parsePermissions(row.permissions, availablePermissions), models: parseScope(metadata?.models), locales: parseScope(metadata?.locales),
           ...(metadata?.kind === 'publishable' ? { contentGrants: parseContentGrants(metadata.contentGrants) } : {}),
@@ -882,18 +788,16 @@ export function createAuthentication(options: AuthenticationOptions) {
     },
     /** Disables a credential. Verification fails from the next request; work already authorized is not cancelled. */
     async revokeCredential(id: string): Promise<boolean | 'busy'> {
-      return withCredentialMutationLock(id, async () => {
-        const found = await pool.query('SELECT "referenceId" FROM apikey WHERE id = $1', [id])
-        const owner = found.rows[0]?.referenceId as string | undefined
-        if (!owner) return false
-        await auth.api.updateApiKey({ body: { keyId: id, userId: owner, enabled: false } })
+      return withCredentialMutationLock(id, async client => {
+        const result = await client.query('UPDATE auth.apikey SET enabled = false, "updatedAt" = clock_timestamp() WHERE id = $1 AND enabled', [id])
+        if (result.rowCount !== 1) return false
         options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
         return true
       })
     },
     async updateCredential(id: string, input: Omit<CredentialInput, 'kind'>): Promise<boolean | 'busy'> {
-      return withCredentialMutationLock(id, async () => {
-        const { rows } = await pool.query('SELECT "referenceId", metadata, enabled, "expiresAt" FROM apikey WHERE id = $1', [id])
+      return withCredentialMutationLock(id, async client => {
+        const { rows } = await client.query('SELECT "referenceId", metadata, enabled, "expiresAt" FROM auth.apikey WHERE id = $1', [id])
         const row = rows[0]
         const owner = row?.referenceId as string | undefined
         if (!owner) return false
@@ -913,38 +817,35 @@ export function createAuthentication(options: AuthenticationOptions) {
         if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
         const grants: Record<string, string[]> = {}
         for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
-        await auth.api.updateApiKey({ body: { keyId: id, userId: owner, name, expiresIn: input.expiresInDays === null ? null : input.expiresInDays * 86_400,
-          permissions: grants, metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind, models: input.models, locales: input.locales,
-            ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) } } })
-        return true
+        const updated = await client.query(`UPDATE auth.apikey SET name = $2, permissions = $3, metadata = $4,
+          "expiresAt" = clock_timestamp() + $5 * interval '24 hours', "updatedAt" = clock_timestamp()
+          WHERE id = $1 AND enabled AND ("expiresAt" IS NULL OR "expiresAt" > clock_timestamp())`,
+        [id, name, JSON.stringify(grants), JSON.stringify({ ...metadata, kind, models: input.models, locales: input.locales,
+          ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) }), input.expiresInDays])
+        return updated.rowCount === 1
       })
     },
     async rotateCredential(id: string): Promise<{ readonly id: string; readonly secret: string } | undefined | 'busy'> {
-      return withCredentialMutationLock(id, async () => {
-        const { rows } = await pool.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM apikey WHERE id = $1 AND enabled = true', [id])
+      return withCredentialMutationLock(id, async client => {
+        const { rows } = await client.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM auth.apikey WHERE id = $1 AND enabled = true', [id])
         const row = rows[0]
         if (!row?.referenceId) return undefined
         const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
         const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : row.expiresAt ? new Date(String(row.expiresAt)) : null
         if (expiresAt && expiresAt.getTime() <= Date.now()) return undefined
-        const expirySeconds = expiresAt ? Math.floor((expiresAt.getTime() - Date.now()) / 1000) : null
-        if (expirySeconds !== null && expirySeconds < 1) return undefined
-        const grants = parsePermissions(row.permissions, availablePermissions)
         const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
-        const replacementPermissions: Record<string, string[]> = {}
-        for (const permission of grants) { const [resource, action] = permission.split(':') as [string, string]; (replacementPermissions[resource] ??= []).push(action) }
-        const replacement = await auth.api.createApiKey({ body: { name: typeof row.name === 'string' ? row.name : 'rotated key',
-          ...(expirySeconds === null ? {} : { expiresIn: expirySeconds }), prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: replacementPermissions,
-          metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind }, userId: String(row.referenceId) } })
+        const replacement = await keys.issue({ name: row.name ?? 'rotated key', prefix: kind === 'publishable' ? 'pk_' : 'sk_',
+          permissions: {}, metadata: {}, userId: String(row.referenceId) }, client)
+        // Keep the exact expiry and grants, including restrictions unknown to this runtime.
+        const updated = await client.query(`WITH retired AS (
+          UPDATE auth.apikey SET enabled = false, "updatedAt" = clock_timestamp()
+          WHERE id = $1 AND enabled AND ("expiresAt" IS NULL OR "expiresAt" > clock_timestamp())
+          RETURNING "expiresAt", permissions, metadata, "rateLimitMax", "rateLimitTimeWindow"
+        ) UPDATE auth.apikey k SET "expiresAt" = r."expiresAt", permissions = r.permissions, metadata = r.metadata,
+          "rateLimitMax" = r."rateLimitMax", "rateLimitTimeWindow" = r."rateLimitTimeWindow"
+          FROM retired r WHERE k.id = $2`, [id, replacement.id])
+        if (updated.rowCount !== 1) throw new Error('The previous key could not be revoked.')
         const created = { id: replacement.id, secret: replacement.key }
-        try {
-          const updated = await pool.query('UPDATE apikey SET enabled = false WHERE id = $1 AND enabled = true', [id])
-          if (updated.rowCount !== 1) throw new Error('The previous key could not be revoked.')
-        } catch (error) {
-          // The replacement has not been issued. A failed UPDATE may also reject disabling it.
-          await pool.query('DELETE FROM apikey WHERE id = $1 AND "referenceId" = $2', [created.id, row.referenceId])
-          throw error
-        }
         options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
         return created
       })
@@ -953,27 +854,40 @@ export function createAuthentication(options: AuthenticationOptions) {
     async operatorResetPassword(email: string, password: string): Promise<void> {
       if (password.length < minPasswordLength || password.length > 128) throw new Error(`Use a password of ${minPasswordLength} to 128 characters.`)
       if (await blockedPassword(password)) throw new ProvisioningError('INVALID', chooseAnother)
-      const context = await auth.$context
-      const found = await context.internalAdapter.findUserByEmail(email.trim().toLowerCase())
+      const account = await pool.query<{ id: string; email: string }>(
+        'SELECT id, email FROM auth."user" WHERE email = $1', [email.trim().toLowerCase()])
+      const found = account.rows[0]
       if (!found) throw new Error('No such user.')
-      const userId = found.user.id
-      const hash = await context.password.hash(password)
+      const userId = found.id
+      const hash = await passwordCodec.hash(password)
       if (authorizeRecovery) {
         let approved = false
-        try { approved = await authorizeRecovery({ userId, email: found.user.email }) }
+        try { approved = await authorizeRecovery({ userId, email: found.email }) }
         catch { /* Do not expose proofing service errors or proof material to the CLI. */ }
         if (approved !== true) throw new Error('Operator recovery requires fresh identity proof for this account.')
       }
-      // Separate adapter calls. Keep traffic paused and repeat proofing on interruption.
-      await context.internalAdapter.deleteUserSessions(userId)
-      if (await context.internalAdapter.findCredentialAccount(userId)) {
-        await context.internalAdapter.updatePassword(userId, hash)
-      } else {
-        await context.internalAdapter.createAccount({ userId, providerId: 'credential', accountId: userId, password: hash })
-      }
-      await context.internalAdapter.deleteUserSessions(userId)
+      // Never hold a connection during proofing. Recheck the approved account under lock.
+      const client = await pool.connect()
+      try {
+        await client.query('BEGIN')
+        const locked = await client.query('SELECT id FROM auth."user" WHERE id = $1 AND email = $2 FOR UPDATE', [userId, found.email])
+        if (locked.rowCount !== 1) throw new Error('Recovery account changed.')
+        const updated = await client.query(`UPDATE auth.account SET password = $2, "updatedAt" = clock_timestamp()
+          WHERE "userId" = $1 AND "providerId" = 'credential'`, [userId, hash])
+        if (updated.rowCount === 0) {
+          await client.query(`INSERT INTO auth.account (id, "userId", "accountId", "providerId", password, "updatedAt")
+            VALUES ($1, $2, $2, 'credential', $3, clock_timestamp())`, [randomBytes(24).toString('hex'), userId, hash])
+        } else if (updated.rowCount !== 1) throw new Error('Ambiguous recovery account.')
+        await client.query(`DELETE FROM auth.verification WHERE (identifier LIKE 'reset-password:%' AND value = $1)
+          OR identifier IN ($2, $3, 'recovery:' || $1, 'mailbox:' || $1)`, [userId, `sign-in-otp-${found.email}`, `email-verification-otp-${found.email}`])
+        await client.query('DELETE FROM auth.session WHERE "userId" = $1', [userId])
+        await client.query('COMMIT')
+      } catch {
+        await client.query('ROLLBACK')
+        throw new Error('Account recovery could not be confirmed. Reconcile the account before retrying.')
+      } finally { client.release() }
     },
-    async close(): Promise<void> { await Promise.all([pool.end(), decisions?.end()]) },
+    async close(): Promise<void> { await Promise.all([owned?.end(), decisions?.end()]) },
   }
 }
 
@@ -1007,7 +921,7 @@ function validateRemote(remote: RemoteMcpOptions, base: URL, production: boolean
   try { url = new URL(remote.resource) } catch { throw new Error('Remote MCP requires an absolute resource URL.') }
   if (url.origin !== base.origin) throw new Error('The Remote MCP resource must be on the same origin as the authentication base URL.')
   if (url.pathname === '/' || url.search || url.hash || url.username || url.password) throw new Error('The Remote MCP resource must be a path such as /mcp, without query, fragment or credentials.')
-  if (production && url.protocol !== 'https:') throw new Error('Production Remote MCP requires an https resource.')
+  if (production) throw new Error('Remote MCP is available only in development.')
   const permissions = remote.permissions ?? knownPermissions.filter(permission => permission !== 'configuration:write')
   if (!permissions.length || new Set(permissions).size !== permissions.length || permissions.some(permission => !isPermission(permission))) throw new Error('Remote MCP permissions must be a non-empty list of known, unique permissions.')
   const accessTokenSeconds = remote.accessTokenSeconds ?? 900
@@ -1023,8 +937,8 @@ function validateRemote(remote: RemoteMcpOptions, base: URL, production: boolean
  * metadata transport is not established on Bun), so no discovery document advertises them. Session JWTs and ID tokens
  * are not issued for this purpose: the `/token` route is disabled and `openid` is not offered.
  */
-function remotePlugins(remote: ValidatedRemote | undefined, dashboardPath: string, pool: Pool): never[] {
-  if (!remote) return []
+type OAuth = ReturnType<typeof developmentOAuth>
+function remotePlugins({ jwt, mcp }: OAuth, remote: ValidatedRemote, dashboardPath: string, pool: Pool): never[] {
   const administrator = async (userId: string | undefined) => userId !== undefined && Boolean((await pool.query(`SELECT 1 FROM auth.cms_administrators a JOIN auth.cms_users u ON u.user_id = a.user_id
     WHERE a.user_id = $1 AND u.status = 'active'`, [userId])).rowCount)
   return [
@@ -1054,12 +968,13 @@ interface RemoteApi {
   oauth2Consent(input: { headers: Headers; body: { accept: boolean; scope?: string; oauth_query: string } }): Promise<{ url?: string }>
   createOAuthClient(input: { headers: Headers; body: Record<string, unknown> }): Promise<{ client_id: string }>
 }
-type RemoteAuth = Parameters<typeof requireMcpAuth>[0] & { handler(request: Request): Promise<Response>; api: RemoteApi }
+type RemoteAuth = Parameters<OAuth['requireMcpAuth']>[0] & { handler(request: Request): Promise<Response>; api: RemoteApi }
 
 const mcpLimiter = attemptLimiter(600, 60_000)
 
-function createRemote(context: { auth: unknown; pool: Pool; decisions: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerActor<T extends TrustedActor>(actor: T): T }) {
+function createRemote(context: { oauth: OAuth; providerHeaders(input: Headers): Promise<Headers>; auth: unknown; pool: Pool; decisions: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerActor<T extends TrustedActor>(actor: T): T }) {
   const { pool, remote, secret, logger } = context
+  const { APIError, verifyOAuthQueryParams, requireMcpAuth } = context.oauth
   const auth = context.auth as RemoteAuth
   const resourcePath = remote.url.pathname.replace(/\/$/, '')
   const protectedResourcePath = `/.well-known/oauth-protected-resource${resourcePath}`
@@ -1135,7 +1050,7 @@ function createRemote(context: { auth: unknown; pool: Pool; decisions: Pool; sec
       g."userId", g.permissions, g.models, g.locales, g."offlineAccess", g."createdAt" AS "grantedAt", u.name AS "userName", u.email AS "userEmail"
     FROM "oauthClient" oc
     LEFT JOIN mcp_grant g ON g."clientId" = oc."clientId" AND EXISTS (SELECT 1 FROM "oauthConsent" c WHERE c."userId" = g."userId" AND c."clientId" = g."clientId")
-    LEFT JOIN "user" u ON u.id = g."userId"`
+    LEFT JOIN auth."user" u ON u.id = g."userId"`
 
   return {
     resource: remote.resource,
@@ -1176,7 +1091,7 @@ function createRemote(context: { auth: unknown; pool: Pool; decisions: Pool; sec
       const request = await describe(input.oauthQuery)
       if (!request) throw new ConsentError('INVALID_REQUEST', 'This authorization request is no longer valid. Start again from the application.')
       if (!input.accept) {
-        const denied = await auth.api.oauth2Consent({ headers, body: { accept: false, oauth_query: input.oauthQuery } })
+        const denied = await auth.api.oauth2Consent({ headers: await context.providerHeaders(headers), body: { accept: false, oauth_query: input.oauthQuery } })
         if (!denied.url) throw new ConsentError('INVALID_REQUEST', 'The application could not be notified.')
         return { url: denied.url }
       }
@@ -1209,7 +1124,7 @@ function createRemote(context: { auth: unknown; pool: Pool; decisions: Pool; sec
         }
         let accepted
         try {
-          accepted = await auth.api.oauth2Consent({ headers, body: { accept: true, scope: [...granted, ...(offlineAccess ? ['offline_access'] : [])].join(' '), oauth_query: input.oauthQuery } })
+          accepted = await auth.api.oauth2Consent({ headers: await context.providerHeaders(headers), body: { accept: true, scope: [...granted, ...(offlineAccess ? ['offline_access'] : [])].join(' '), oauth_query: input.oauthQuery } })
           if (!accepted.url) throw new ConsentError('INVALID_REQUEST', 'The authorization could not be completed.')
         } catch (error) {
           if (previous && JSON.stringify(before) === JSON.stringify(await consentVersion())) {
@@ -1245,7 +1160,7 @@ function createRemote(context: { auth: unknown; pool: Pool; decisions: Pool; sec
         if (uri.hash || uri.username || uri.password || !(uri.protocol === 'https:' || (uri.protocol === 'http:' && loopback(uri.hostname)))) throw new RangeError('Redirect URIs must use https (http only for localhost), without credentials or a fragment.')
       }
       if (Number((await pool.query('SELECT count(*)::int AS count FROM "oauthClient"')).rows[0]?.count) >= 50) throw new RangeError('Too many applications. Remove unused ones first.')
-      const created = await auth.api.createOAuthClient({ headers, body: {
+      const created = await auth.api.createOAuthClient({ headers: await context.providerHeaders(headers), body: {
         application_type: native ? 'native' : 'web',
         client_name: name, redirect_uris: [...input.redirectUris], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
       } }).catch((error: unknown) => {

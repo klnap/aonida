@@ -46,7 +46,7 @@ export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' 
     readonly checkBreachedPasswords?: boolean
     /** Fixed ISO UTC upgrade deadline for legacy credentials, at most 30 days ahead. */
     readonly legacyPasswordUntil?: string
-    /** Optional Better Auth email-code sign-in; disabled by default. */
+    /** Optional email-code sign-in; disabled by default. */
     readonly emailOtp?: boolean
     /** Require a password and mailbox confirmation together. Disables email-only recovery. */
     readonly requireEmailCode?: boolean

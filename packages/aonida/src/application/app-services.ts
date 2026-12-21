@@ -395,7 +395,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const artifactStorage = storage.private
   const logger: Logger = config.logger ?? (() => undefined)
   const lifecycle = new AbortController()
-  const accessManagement = createAccessManagementAPI(database, permissions, { userFields, fieldTypes: fields, richText })
+  const accessManagement = createAccessManagementAPI(database, permissions, { logger, userFields, fieldTypes: fields, richText })
   const notificationEmailDelivery = email.deliveryAvailable && database?.jobs && database.documents.notifications
     ? createNotificationEmailDelivery() : undefined
   const notificationEmailJob = notificationEmailDelivery && database?.documents.notifications

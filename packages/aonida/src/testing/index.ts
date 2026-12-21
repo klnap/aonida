@@ -36,7 +36,7 @@ export interface CreateTestAppOptions {
 
 export interface TestApp extends App {
   readonly fake: TestFakes
-  /** Authenticate the supplied request through the real Better Auth boundary and execute with its verified Actor. */
+  /** Authenticate the supplied request through the real authentication boundary and execute with its verified Actor. */
   as<Input, Output>(request: Request, operationName: string, input: unknown, options?: { readonly locale?: string }): Promise<unknown>
   as<Input, Output>(request: Request, operation: Operation<Input, Output>, input: unknown, options?: { readonly locale?: string }): Promise<Output>
   /** Alias for close(), suitable for test-framework afterEach hooks. */

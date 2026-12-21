@@ -78,3 +78,20 @@ test(
     }),
   60000,
 )
+
+test('administrative revocation checks ownership and reports exactly one concurrent deletion', () =>
+  scenario(async ({ authentication: auth, owner, dashboard, sql }) => {
+    const second = await dashboard()
+    const sessions = await auth.listUserSessions(owner.id)
+    expect(sessions).toHaveLength(2)
+    const target = sessions[0].id
+    expect(await auth.revokeUserSession(crypto.randomUUID(), target)).toBe(false)
+    const revoke = () => auth.revokeUserSession(owner.id, target)
+    expect((await Promise.all([revoke(), revoke()])).sort()).toEqual([false, true])
+    const [remaining] = await auth.listUserSessions(owner.id)
+    await sql`UPDATE auth.session SET "createdAt" = now() - interval '25 hours', "expiresAt" = now() + interval '10 minutes' WHERE id = ${remaining.id}`
+    expect(await auth.listUserSessions(owner.id)).toEqual([])
+    await auth.revokeUserSessions(owner.id)
+    expect(await sql`SELECT id FROM auth.session WHERE "userId" = ${owner.id}`).toEqual([])
+    await expect(second.getOwnProfile()).rejects.toMatchObject({ status: 401 })
+  }), 30000)

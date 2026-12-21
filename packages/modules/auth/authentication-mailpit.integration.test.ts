@@ -12,7 +12,7 @@ const smtpPort = Number(process.env.MAILPIT_SMTP_PORT ?? 1025)
 const mailpitApi = process.env.MAILPIT_API_URL
 const origin = 'http://127.0.0.1:4178'
 
-describe('Better Auth delivery against Mailpit', () => {
+describe('Authentication delivery against Mailpit', () => {
   test('signs in with delivered OTP and completes delivered password recovery', async () => {
     if (!smtpHost || !mailpitApi) return
     const migrations = await migrationFolder(undefined, true)

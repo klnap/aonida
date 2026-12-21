@@ -3,7 +3,7 @@ import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessRol
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Database } from 'aonida/database/postgres'
 
-/** RBAC records are application state; Better Auth remains authoritative for credentials and sessions. */
+/** RBAC records are application state; PostgreSQL is authoritative for credentials and sessions. */
 export function postgresAccessControl(db: Database): AccessControlDatabaseOperations {
   const role = (row: Record<string, unknown>): AccessRoleRecord => ({
     id: String(row.id),
@@ -47,9 +47,7 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     if (query.userId) conditions.push(sql`EXISTS (SELECT 1 FROM auth.cms_team_members tm WHERE tm.team_id = t.id AND tm.user_id = ${query.userId})`)
     return sql.join(conditions, sql` AND `)
   }
-  const rolesFor = async (tx: Database, userIds: readonly string[], lock = false) => {
-    if (!userIds.length) return new Map<string, AccessUserRoleAssignment[]>()
-    const rows = await tx.execute(sql`WITH direct_roles AS (
+  const roleQuery = (userIds: readonly string[], lock = false) => sql`WITH direct_roles AS (
         SELECT ur.user_id, ur.role_id, true AS direct, NULL::text AS team_id, NULL::text AS team_name
         FROM auth.cms_user_roles ur WHERE ur.user_id IN (${sql.join(userIds.map(id => sql`${id}`))})
         ${lock ? sql`ORDER BY ur.role_id FOR SHARE OF ur` : sql``}
@@ -65,7 +63,12 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
       SELECT a.user_id, a.direct, a.team_id, a.team_name,
         r.id, r.name, r.description, r.permissions, r.version, r.created_at, r.updated_at
       FROM assignments a JOIN auth.cms_roles r ON r.id = a.role_id
-      ORDER BY a.user_id, lower(r.name), r.id, lower(a.team_name), a.team_id ${lock ? sql`FOR SHARE OF r` : sql``}`)
+      ORDER BY a.user_id, lower(r.name), r.id, lower(a.team_name), a.team_id ${lock ? sql`FOR SHARE OF r` : sql``}`
+  const rolesFor = async (tx: Database, userIds: readonly string[], lock = false) => {
+    if (!userIds.length) return new Map<string, AccessUserRoleAssignment[]>()
+    return groupRoles(await tx.execute(roleQuery(userIds, lock)))
+  }
+  const groupRoles = (rows: readonly Record<string, unknown>[]) => {
     const grouped = new Map<string, Map<string, { role: AccessRoleRecord; direct: boolean; teams: { id: string; name: string }[] }>>()
     for (const row of rows) {
       const userId = String(row.user_id)
@@ -79,12 +82,13 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     }
     return new Map([...grouped].map(([userId, byRole]) => [userId, [...byRole.values()].map(assignment => ({ ...assignment, teams: assignment.teams }))]))
   }
+  const teamQuery = (userIds: readonly string[]) => sql`SELECT tm.user_id, t.id, t.name FROM auth.cms_team_members tm
+      JOIN auth.cms_teams t ON t.id = tm.team_id WHERE tm.user_id IN (${sql.join(userIds.map(id => sql`${id}`))})
+      ORDER BY tm.user_id, lower(t.name), t.id`
   const teamsFor = async (tx: Database, userIds: readonly string[]) => {
     const result = new Map<string, AccessTeamReference[]>()
     if (!userIds.length) return result
-    const rows = await tx.execute(sql`SELECT tm.user_id, t.id, t.name FROM auth.cms_team_members tm
-      JOIN auth.cms_teams t ON t.id = tm.team_id WHERE tm.user_id IN (${sql.join(userIds.map(id => sql`${id}`))})
-      ORDER BY tm.user_id, lower(t.name), t.id`)
+    const rows = await tx.execute(teamQuery(userIds))
     for (const row of rows) {
       const userId = String(row.user_id)
       const memberships = result.get(userId) ?? []
@@ -196,21 +200,36 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
       return rows.map(row => ({ id: String(row.id), name: String(row.name), email: String(row.email) }))
     },
     async getUserAuthorization(userId, lock) {
+      if (!lock) {
+        // One statement snapshot. Aggregate the two independent sequences separately so
+        // teams without roles survive and team count never multiplies role assignments.
+        const [row] = await db.execute(sql`SELECT u.id, c.status,
+          EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.id) AS administrator,
+          ARRAY(SELECT to_jsonb(assignment) FROM (${roleQuery([userId])}) assignment) AS assignments,
+          ARRAY(SELECT to_jsonb(team) FROM (${teamQuery([userId])}) team) AS memberships
+          FROM auth."user" u LEFT JOIN auth.cms_users c ON c.user_id = u.id WHERE u.id = ${userId}`)
+        if (!row) return null
+        const effectiveRoleAssignments = groupRoles(row.assignments).get(userId) ?? []
+        const teamMemberships = row.memberships.map((team: AccessTeamReference) => ({ id: team.id, name: team.name }))
+        return { userId: String(row.id), status: row.status === 'active' ? 'active' : 'inactive', superAdmin: row.administrator === true,
+          roles: effectiveRoleAssignments.filter(assignment => assignment.direct).map(assignment => assignment.role),
+          effectiveRoleAssignments, teamMemberships }
+      }
       return db.transaction(async tx => {
-        // Only the final workflow check locks. Read and protect the same grant paths,
+        // Sensitive final checks lock. Read and protect the same grant paths,
         // including shared role definitions, until the surrounding transaction commits.
         const [row] = await tx.execute(sql`SELECT u.id, coalesce(c.status, 'inactive') AS status,
-          EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.id ${lock ? sql`FOR SHARE` : sql``}) AS "superAdmin"
-          FROM auth."user" u ${lock ? sql`JOIN` : sql`LEFT JOIN`} auth.cms_users c ON c.user_id = u.id WHERE u.id = ${userId}
-          ${lock ? sql`FOR SHARE OF u, c` : sql``}`)
+          EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.id FOR SHARE) AS "superAdmin"
+          FROM auth."user" u JOIN auth.cms_users c ON c.user_id = u.id WHERE u.id = ${userId}
+          FOR SHARE OF u, c`)
         if (!row) return null
-        const assignments = await rolesFor(tx, [userId], lock === 'share')
+        const assignments = await rolesFor(tx, [userId], true)
         const teamMemberships = await teamsFor(tx, [userId])
         const effectiveRoleAssignments = assignments.get(userId) ?? []
         return { userId: String(row.id), status: row.status === 'active' ? 'active' : 'inactive', superAdmin: row.superAdmin === true,
           roles: effectiveRoleAssignments.filter(assignment => assignment.direct).map(assignment => assignment.role), effectiveRoleAssignments,
           teamMemberships: teamMemberships.get(userId) ?? [] }
-      }, lock ? {} : { isolationLevel: 'repeatable read', readOnly: true })
+      })
     },
     async getUserProfile(userId) {
       return db.transaction(async tx => {
