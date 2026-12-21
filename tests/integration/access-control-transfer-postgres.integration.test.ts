@@ -10,7 +10,7 @@ test('native user references resolve active identities and preserve historical v
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: migrations.folder })
       await sql.unsafe(`CREATE TABLE public.notes (
-        id text PRIMARY KEY, title text, reviewer text,
+        id text PRIMARY KEY, version integer NOT NULL DEFAULT 1, title text, reviewer text,
         created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
       )`)
       await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES
