@@ -1,3 +1,4 @@
+import { dispatch } from './dispatch.js'
 import { Job, Operation, OperationError } from 'aonida'
 import { z } from 'zod'
 import { orderShipped } from '../events/order-shipped.event.js'
@@ -13,7 +14,7 @@ export const prepareDispatch = Job({
 
 export const shipOrder = Operation({
   name: 'orders.shipOrder',
-  input: z.strictObject({ id: z.string().min(1), expectedVersion: z.number().int().positive() }),
+  input: z.strictObject({ id: z.string().min(1), expectedVersion: z.number().int().positive(), dispatch: dispatch.optional() }),
   output: orderShipped.schema,
   access: { permission: 'orders:ship', humanOnly: true },
   management: true,
@@ -31,8 +32,12 @@ export const shipOrder = Operation({
     await ctx.documents.update({
       model: 'order', id: current.id, expectedVersion: input.expectedVersion, data: { state: 'shipped' },
     })
+    const shipment = input.dispatch
+    const message = shipment
+      ? ['Order shipped', shipment.date, shipment.method, shipment.reference, shipment.packages + ' package(s)', shipment.note].filter(Boolean).join(' · ')
+      : 'Order shipped'
     const activity = await ctx.documents.create({
-      model: 'orderActivity', data: { order: current.id, message: 'Order shipped' },
+      model: 'orderActivity', data: { order: current.id, message },
     })
     await ctx.history.append({ resource: { model: 'order', id: current.id }, action: 'shipped' })
     const payload = { orderId: current.id, activityId: activity.id }

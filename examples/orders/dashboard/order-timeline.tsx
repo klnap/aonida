@@ -3,6 +3,9 @@ import { DashboardRequestError, useBootstrap, useDashboardClient, useInvalidateD
 import type { DashboardFindResult, DashboardInjectionContext } from 'aonida/dashboard'
 import { Button } from 'aonida/ui'
 import { Clock } from 'aonida/icons'
+import type { ComponentType } from 'react'
+import type { z } from 'zod'
+import type { dispatch } from '../operations/dispatch.js'
 import type { shipOrder } from '../operations/ship-order.operation.js'
 
 export function OrderTimeline({ context }: { context: DashboardInjectionContext }) {
@@ -15,7 +18,18 @@ export function OrderTimeline({ context }: { context: DashboardInjectionContext 
     orderId={context.documentId} revision={context.revision} canShip={canShip} />
 }
 
-function Activity({ orderId, revision, canShip }: { orderId: string; revision: number | undefined; canShip: boolean }) {
+type Dispatch = z.output<typeof dispatch>
+export type ShipmentForm = {
+  pending: boolean
+  retry: boolean
+  submit(input?: Dispatch): void
+}
+export function Activity({ orderId, revision, canShip, savedPending, form: Form, refreshOrder }: {
+  orderId: string; revision: number | undefined; canShip: boolean
+  savedPending?: boolean
+  form?: ComponentType<ShipmentForm>
+  refreshOrder?: () => void
+}) {
   const client = useDashboardClient()
   const invalidate = useInvalidateDocument()
   const [page, setPage] = useState(1)
@@ -25,7 +39,7 @@ function Activity({ orderId, revision, canShip }: { orderId: string; revision: n
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState(false)
   const active = useRef<AbortController | null>(null)
-  const intent = useRef<{ key: string; version: number } | null>(null)
+  const intent = useRef<{ key: string; version: number; dispatch?: Dispatch } | null>(null)
 
   useEffect(() => () => active.current?.abort(), [])
   useEffect(() => {
@@ -33,7 +47,8 @@ function Activity({ orderId, revision, canShip }: { orderId: string; revision: n
     setResult(undefined)
     setEligible(false)
     const { signal } = controller
-    if (canShip) client.getDocument('order', orderId, undefined, signal).then(({ document }) => {
+    if (savedPending !== undefined) setEligible(savedPending)
+    else if (canShip) client.getDocument('order', orderId, undefined, signal).then(({ document }) => {
       if (!signal.aborted) setEligible(document?.state === 'pending' && document.version === revision)
     }, () => { if (!signal.aborted) setMessage('Check access and reopen the order.') })
     client.listDocuments('orderActivity', {
@@ -43,23 +58,24 @@ function Activity({ orderId, revision, canShip }: { orderId: string; revision: n
       () => { if (!signal.aborted) setResult(null) },
     )
     return () => controller.abort()
-  }, [client, orderId, page, revision, refresh, canShip])
+  }, [client, orderId, page, revision, refresh, canShip, savedPending])
 
-  async function ship() {
+  async function ship(dispatch?: Dispatch) {
     if (active.current || !revision || !canShip) return
     const controller = active.current = new AbortController()
-    const { key, version } = intent.current ??= { key: crypto.randomUUID(), version: revision }
+    const request = intent.current ??= { key: crypto.randomUUID(), version: revision, ...(dispatch && { dispatch }) }
     setPending(true)
     setMessage('')
     try {
       const receipt = await client.execute<typeof shipOrder>('orders.shipOrder',
-        { id: orderId, expectedVersion: version }, { idempotencyKey: key, signal: controller.signal })
+        { id: orderId, expectedVersion: request.version, ...(request.dispatch && { dispatch: request.dispatch }) }, { idempotencyKey: request.key, signal: controller.signal })
       if (controller.signal.aborted) return
       intent.current = null
-      setMessage('Shipment confirmed. Reopen the order to view the saved state.')
+      setMessage(Form ? 'Shipment confirmed.' : 'Shipment confirmed. Reopen the order to view the saved state.')
+      refreshOrder?.()
       setEligible(false)
       setPage(1)
-      setRefresh(count => count + 1)
+      if (!refreshOrder) setRefresh(count => count + 1)
       void invalidate('order', receipt.orderId)
       void invalidate('orderActivity', receipt.activityId)
     } catch (error) {
@@ -68,7 +84,8 @@ function Activity({ orderId, revision, canShip }: { orderId: string; revision: n
         intent.current = null
         setEligible(false)
         setMessage('Order changed. Review the saved order before shipping.')
-        setRefresh(count => count + 1)
+        refreshOrder?.()
+        if (!refreshOrder) setRefresh(count => count + 1)
       } else if (error instanceof DashboardRequestError && [400, 401, 403, 404].includes(error.status)) {
         intent.current = null
         setEligible(false)
@@ -84,8 +101,10 @@ function Activity({ orderId, revision, canShip }: { orderId: string; revision: n
 
   return <section aria-label="Order timeline" className="space-y-3">
     <h3 className="flex items-center gap-2"><Clock aria-hidden /> Order timeline</h3>
-    {canShip && (eligible || intent.current) && <Button type="button" disabled={pending} loading={pending}
-      onClick={() => void ship()}>{intent.current ? 'Retry shipment' : 'Ship order'}</Button>}
+    {canShip && (eligible || intent.current) && (Form
+      ? <Form pending={pending} retry={!!intent.current && !pending} submit={ship} />
+      : <Button type="button" disabled={pending} loading={pending}
+      onClick={() => void ship()}>{intent.current ? 'Retry shipment' : 'Ship order'}</Button>)}
     {message && <p role="status">{message}</p>}
     {result === null ? <p>Activity unavailable.</p> : !result ? <p>Loading activity…</p> : <>
       {!result.results.length && <p>No activity yet.</p>}

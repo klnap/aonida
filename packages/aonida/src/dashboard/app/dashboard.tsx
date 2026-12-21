@@ -195,6 +195,12 @@ const extensionRoute = createRoute({
   validateSearch: (search: Record<string, unknown>) => ({ stage: search.stage === 'published' ? 'published' as const : 'draft' as const }),
   component: ExtensionRoute,
 })
+const extensionRecordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: dashboardRoutes.extensionRecord,
+  validateSearch: (search: Record<string, unknown>) => ({ stage: search.stage === 'published' ? 'published' as const : 'draft' as const }),
+  component: ExtensionRecordRoute,
+})
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: dashboardRoutes.settings,
@@ -213,7 +219,7 @@ const settingsSubpageRoute = createRoute({
   component: SettingsSubpage,
 })
 const routeTree = rootRoute.addChildren([
-  extensionRoute, settingsRoute.addChildren([localizationSettingsRoute, settingsSubpageRoute]),
+  extensionRoute, extensionRecordRoute, settingsRoute.addChildren([localizationSettingsRoute, settingsSubpageRoute]),
   homeRoute, mediaRoute, mediaDetailRoute, contentHealthRoute, trashRoute, uiPlaygroundRoute,
   collectionRoute.addChildren([collectionIndexRoute, collectionCreateRoute, collectionOrganizeRoute, documentRoute]),
 ])
@@ -483,6 +489,7 @@ function ModelRoute(): UI {
 function pageContext(bootstrap: DashboardBootstrap | undefined, stage: 'draft' | 'published', locale?: string) {
   const scope = resolveLocaleScope(bootstrap, undefined, locale)
   return { surface: 'dashboard' as const, stage, locale: scope.activeLocale,
+    permissions: bootstrap?.permissions ?? [], administrator: bootstrap?.administrator === true,
     allLocales: scope.selection === allLocaleOption, canWrite: stage === 'draft' && bootstrap?.mutationsAllowed === true }
 }
 
@@ -652,7 +659,7 @@ function RootRoute(): UI {
       : routeId === collectionIndexRoute.id && !scope.model ? registry.pages.find(candidate => candidate.path === '/' + params?.model) : undefined
   const currentRef: DashboardDestinationRef | undefined = routeId === mediaDetailRoute.id ? { system: 'media' } : scope.model ? { model: scope.model.id }
     : page ? { page: page.id }
-      : routeId === extensionRoute.id && params?.extension && params.contribution ? { extension: params.extension, route: params.contribution }
+      : (routeId === extensionRoute.id || routeId === extensionRecordRoute.id) && params?.extension && params.contribution ? { extension: params.extension, route: params.contribution }
         : routeId === homeRoute.id ? { system: 'home' }
           : routeId === mediaRoute.id ? { system: 'media' }
             : routeId === contentHealthRoute.id ? { system: 'health' }
@@ -794,6 +801,7 @@ function RootRoute(): UI {
     })
     detail = documentTitle ?? t('editor.document.entity')
   }
+  if (routeId === extensionRecordRoute.id && current) detail = t('editor.document.entity')
   useDashboardTitle(creating && model ? creationTitle(model, t) : detail ?? locationName, documentLanguage)
   if (!data) return <BootstrapState error={bootstrap.error} retrying={bootstrap.isFetching} />
   const origin = historyState.collectionNavigation
@@ -843,6 +851,8 @@ function RootRoute(): UI {
           <BreadcrumbSeparator className="max-[479px]:hidden" />
           <BreadcrumbItem className="min-w-0 truncate">{routeId === mediaDetailRoute.id
             ? <BreadcrumbLink className="min-w-0 truncate" render={<Link to={dashboardRoutes.media} search={normalizeMediaView(rawSearch)} />}>{locationName}</BreadcrumbLink>
+            : routeId === extensionRecordRoute.id && current
+              ? <BreadcrumbLink render={<Link {...targetFor(current.value)} />}>{locationName}</BreadcrumbLink>
             : breadcrumbCollection ? <BreadcrumbLink className="min-w-0 truncate" render={<Link to={dashboardRoutes.model} params={{ model: breadcrumbCollection.id }}
               search={listContext ? { ...listContext.search, page: listContext.originPage, locale: selection } : { locale: selection, stage: scope.stage }}
               onClick={event => {
@@ -1244,11 +1254,28 @@ function SettingsSubpage(): UI {
 function ExtensionRoute(): UI {
   const { extension, contribution } = extensionRoute.useParams()
   const { stage, locale } = extensionRoute.useSearch()
+  return <ExtensionView {...{ extension, contribution, stage, locale }} />
+}
+
+function ExtensionRecordRoute(): UI {
+  const { extension, contribution, recordId } = extensionRecordRoute.useParams()
+  const { stage, locale } = extensionRecordRoute.useSearch()
+  if (!isDocumentId(recordId)) return <DashboardNotFound />
+  return <ExtensionView {...{ extension, contribution, recordId, stage, locale }} />
+}
+
+function ExtensionView({ extension, contribution, recordId, stage, locale }: {
+  extension: string; contribution: string; recordId?: string; stage: 'draft' | 'published'; locale: string | undefined
+}): UI {
   const extensions = useContext(DashboardExtensionsContext)
   const { data, error } = useBootstrap()
   const route = extensions.find(item => item.id === extension)?.routes?.find(item => item.id === contribution)
   if (!data || isUnavailableResource(error) || !route || route.available?.(pageContext(data, stage, locale)) === false) return <DashboardNotFound />
-  return <Suspense fallback={<Skeleton className="h-72 w-full" />}><route.component key={`${extension}/${contribution}`} /></Suspense>
+  const key = JSON.stringify([extension, contribution, recordId, data.sessionRow, data.accessScope])
+  if (recordId && !route.record) return <DashboardNotFound />
+  return <Suspense fallback={<Skeleton className="h-72 w-full" />}>{recordId && route.record
+    ? <route.record key={key} documentId={recordId} />
+    : <route.component key={key} />}</Suspense>
 }
 
 function HomeView(): UI {
