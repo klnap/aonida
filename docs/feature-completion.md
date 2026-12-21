@@ -1,5 +1,7 @@
 # Feature Completion Ledger
 
+**Maintenance** · [Parallel development](maintenance.md#parallel-development) · [Worktree recovery tests](../tooling/maintainers/tasks.test.mjs). Versioned private task records, adaptive local selection and sequential private integration.
+
 **Maintenance** · [Engineering verification policy](quality-gates.md) · [Graph regressions](../tooling/maintainers/verification.test.mjs). Focused local checks, a distribution build without Playground and strict framework and BullMQ checks during emission. Full offline gates remain on PRs and integrated main.
 
 ## Stage 15.6.10 · External module integration and public API consistency
