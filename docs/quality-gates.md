@@ -50,6 +50,8 @@ Use Node 26 and the pinned Bun version at the repository root. Install with `bun
 
 ### Efficient sessions
 
+Follow [parallel development](maintenance.md#parallel-development). Record per-task inputs, process and exit evidence before switching worktrees. Continue independent approved work during local and hosted checks. Reassess transitive inputs after a parent or base update. Keep PR and main checks independent.
+
 Search relevant files once, bound command output and save verbose logs privately. Inspect summaries and failure excerpts. Avoid repeated inventories, large diffs, generated dumps, redundant research, parallel investigations and frequent polling. Give progress updates at meaningful changes. On [resume](maintenance.md#resume), check actual Git state, checkpoint, live processes and completed evidence before continuing. A new session or account does not invalidate evidence.
 
 ### Reproducing automated regression
