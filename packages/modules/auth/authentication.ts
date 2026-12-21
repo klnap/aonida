@@ -1,3 +1,4 @@
+import { authDiagnostics } from './diagnostics.js'
 import { browserSessions } from './browser-sessions.js'
 import { createPasswordCodec, passwordScreen } from './password.js'
 import { createHash, randomBytes } from 'node:crypto'
@@ -244,7 +245,8 @@ export function createAuthentication(options: AuthenticationOptions, application
   const base = new URL(options.baseURL)
   const lifetime = Math.min(options.sessionDays ?? 1, 1) * 86_400
   if (!Number.isFinite(lifetime) || lifetime < 1) throw new TypeError('Expected a positive session lifetime.')
-  const passwordCodec = createPasswordCodec(options.legacyPasswordUntil)
+  const record = authDiagnostics(options.logger)
+  const passwordCodec = createPasswordCodec(options.legacyPasswordUntil, record)
   const blockedPassword = passwordScreen(base.hostname, options.blockedPasswordSha256, options.checkBreachedPasswords)
   const chooseAnother = 'Choose a different password without common or site-specific terms.'
   if (options.production && (base.protocol !== 'https:' || !options.trustedOrigins.length)) throw new Error('Production authentication requires an https base URL and explicit trusted origins.')
@@ -394,8 +396,10 @@ export function createAuthentication(options: AuthenticationOptions, application
   function evidence(request: Request): Promise<Evidence> {
     const entry = entryFor(request)
     if (entry.key !== null) return Promise.resolve({ identity: { status: 'unauthenticated' }, administrator: false })
+    if (entry.pending) record('identity.reused')
     return entry.pending ??= loadEvidence(new Headers(request.headers)).then(result => {
       if (result.identity.status !== 'ok') delete entry.pending
+      record(result.identity.status === 'ok' ? 'identity.loaded' : 'identity.denied')
       return result
     })
   }
@@ -526,6 +530,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     /** A single statement retires all sessions visible at deletion, including expired rows. */
     async revokeUserSessions(userId: string): Promise<void> {
       await pool.query('DELETE FROM auth.session WHERE "userId" = $1', [userId])
+      record('sessions.revoked')
     },
     /** Never fetch bearer material for administrative session inventory. */
     async listUserSessions(userId: string): Promise<readonly { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }[]> {
@@ -541,6 +546,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     /** Check ownership and consume the same row atomically. */
     async revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
       const result = await pool.query('DELETE FROM auth.session WHERE "userId" = $1 AND id = $2', [userId, sessionId])
+      if (result.rowCount === 1) record('session.revoked')
       return result.rowCount === 1
     },
     /** Personal and project-default Dashboard layouts. Humans only; the Admin API authorizes every call. */
@@ -631,7 +637,7 @@ export function createAuthentication(options: AuthenticationOptions, application
       return (await evidence(request)).identity
     },
     roleActor: resolveRoleActor,
-    /** Forwards an allow-listed Better Auth request. The client address header is always set by the server. */
+    /** Dispatches allow-listed browser and development OAuth requests. The client address header is always set by the server. */
     async handle(request: Request, socketAddress: string | undefined): Promise<Response> {
       const path = new URL(request.url).pathname.replace(/^\/api\/auth/, '') || '/'
       const route = `${request.method} ${path}`
@@ -645,7 +651,11 @@ export function createAuthentication(options: AuthenticationOptions, application
       if (path === '/reset-password' && new URL(request.url).search) {
         return Response.json({ code: 'INVALID_REQUEST' }, { status: 400, headers: { 'Cache-Control': 'no-store' } })
       }
-      if (!auth || !remoteRoutes.has(route)) return browser.handle(request, path, address)
+      if (!auth || !remoteRoutes.has(route)) {
+        const response = await browser.handle(request, path, address)
+        if (response.status === 429) record('rate.denied')
+        return response
+      }
       if (route !== 'GET /oauth2/authorize') headers.delete('cookie')
       // A public client cannot authenticate itself. Require a new decision even
       // when the provider remembers an earlier grant for these scopes.

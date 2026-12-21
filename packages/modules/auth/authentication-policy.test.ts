@@ -177,6 +177,9 @@ test('identity coalesces per request while role refresh revokes stale authority'
     query.mockRejectedValueOnce(Object.assign(Error('private database details'), { code: '42P01' }))
     expect(await auth.sessionIdentity(browserRequest())).toEqual({ status: 'unavailable' })
     expect(logger.mock.calls.flat()).toEqual([
+      { level: 'debug', component: 'authentication', event: 'identity.reused', count: 1 },
+      { level: 'debug', component: 'authentication', event: 'identity.loaded', count: 1 },
+      { level: 'debug', component: 'authentication', event: 'identity.denied', count: 1 },
       { level: 'error', component: 'authentication', event: 'role-actor.failed', code: 'AUTH_UNAVAILABLE' },
       { level: 'error', component: 'authentication', event: 'identity.failed', code: 'AUTH_SCHEMA_MISSING' },
     ])

@@ -8,10 +8,15 @@ import { type Options, hash as derive, verify as matches } from '@node-rs/argon2
 // Transfer the slot directly to the oldest waiter to avoid oversubscription.
 const waiting: Array<() => void> = []
 let active = 0
-async function limited<T>(work: () => Promise<T>): Promise<T> {
+type RecordPressure = (event: 'hash.queued' | 'hash.saturated') => void
+async function limited<T>(record: RecordPressure | undefined, work: () => Promise<T>): Promise<T> {
   if (active < 2) active++
   else {
-    if (waiting.length >= 16) throw new Error('Password processing capacity exceeded.')
+    if (waiting.length >= 16) {
+      record?.('hash.saturated')
+      throw new Error('Password processing capacity exceeded.')
+    }
+    record?.('hash.queued')
     await new Promise<void>(resolve => waiting.push(resolve))
   }
   try { return await work() }
@@ -36,14 +41,14 @@ const encode = (password: string) => Buffer.from(password, 'utf16le').toString('
 const exact = 'exact-v1:'
 const legacy = /^[0-9a-f]{32}:[0-9a-f]{128}$/
 
-export function createPasswordCodec(until?: string) {
+export function createPasswordCodec(until?: string, record?: RecordPressure) {
   const cutoff = legacyDeadline(until)
   return {
     hash(password: string) {
-      return limited(() => derive(encode(password), policy))
+      return limited(record, () => derive(encode(password), policy))
     },
     verify({ hash, password }: { hash: string; password: string }) {
-      return limited(async () => {
+      return limited(record, async () => {
         if (typeof hash === 'string' && hash.length <= 180) {
           if (accepted.test(hash)) {
             try { return await matches(hash, encode(password)) }

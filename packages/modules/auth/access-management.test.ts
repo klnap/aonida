@@ -276,11 +276,17 @@ describe('bulk direct role assignment', () => {
 })
 
 test('static grants reuse exact evidence without retaining assignment or account state', async () => {
-  const api = createAccessManagementAPI({ accessControl: store } as unknown as DatabaseAdapter, new PermissionRegistry())
+  const samples: unknown[] = []
+  const api = createAccessManagementAPI({ accessControl: store } as unknown as DatabaseAdapter, new PermissionRegistry(), {
+    logger(entry) { samples.push(entry); throw Error('unavailable logger') },
+  })
   const initial = await api.resolveUser('inherited')
   const repeated = await api.resolveUser('inherited')
   expect(initial?.permissions).toEqual(['documents:read', 'documents:write'])
   expect(repeated?.permissions).toBe(initial?.permissions)
+  expect(samples).toEqual(['grants.compiled', 'grants.hit'].map(event => ({
+    event, component: 'authentication', level: 'debug', count: 1,
+  })))
   expect(Object.isFrozen(initial?.permissions)).toBe(true)
   expect((await api.resolveUser('inactive-inherited'))?.permissions).toEqual([])
   const state = await store.getUserAuthorization('inherited')

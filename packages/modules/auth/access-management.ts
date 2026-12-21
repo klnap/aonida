@@ -1,3 +1,4 @@
+import { authDiagnostics } from './diagnostics.js'
 import type { Paginated, PaginationInput } from '@aonida/sdk/contracts'
 import type { DatabaseAdapter } from "aonida/database"
 import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessRoleTeamListQuery, AccessTeamListQuery, AccessTeamMemberListQuery, AccessTeamRecord, AccessTeamMembershipResult, AccessTeamMember, AccessTeamRoleChangeResult, AccessUserTeamAssignment, AccessUserTeamListQuery, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser } from './persistence.js'
@@ -11,6 +12,7 @@ import type { RichTextFeatureRegistry } from '../content/rich-text/features.js'
 import type { OperationContext } from '../content/types.js'
 
 export interface AccessManagementOptions {
+  readonly logger?: import('aonida/logging').Logger
   readonly userFields?: readonly CompiledField[]
   readonly fieldTypes?: FieldRegistry
   readonly richText?: RichTextFeatureRegistry
@@ -112,6 +114,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     ...role,
     permissions: role.permissions.filter(id => assignable.has(id)),
   })
+  const record = authDiagnostics(options.logger)
   const snapshots = new Map<string, readonly string[]>()
   function compileGrants(roles: readonly AccessRoleRecord[]) {
     // Exact contents also distinguish restored or recreated roles at a reused version.
@@ -120,7 +123,11 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       ? JSON.stringify(roles.map(role => [role.id, role.version, role.permissions])) : undefined
     const reusable = key !== undefined && key.length <= 8192
     const prior = reusable ? snapshots.get(key) : undefined
-    if (prior) return prior
+    if (prior) {
+      record('grants.hit')
+      return prior
+    }
+    record(reusable ? 'grants.compiled' : 'grants.bypassed')
     const grants = Object.freeze([...new Set(roles.flatMap(role => role.permissions))].sort())
     if (reusable) {
       if (snapshots.size >= 128) snapshots.delete(snapshots.keys().next().value!)
