@@ -126,6 +126,7 @@ describe('Authentication Email Service integration', () => {
         const credentials = await sql.unsafe(`SELECT identifier FROM auth."verification" WHERE identifier = $1 OR identifier LIKE 'reset-password:%'`, [`sign-in-otp-${address}`]) as { identifier: string }[]
         expect(credentials.some(row => row.identifier === `sign-in-otp-${address}`)).toBe(false)
         expect(credentials.some(row => row.identifier.startsWith('reset-password:'))).toBe(false)
+        expect(await sql`SELECT id FROM auth.verification WHERE identifier LIKE 'mailbox:%' OR identifier LIKE 'recovery:%'`).toHaveLength(0)
         expect(JSON.stringify(events)).not.toContain('provider credential must stay private')
       } finally { await auth.close() }
     })
@@ -580,9 +581,12 @@ test('browser handles cannot replace the opaque cookie and concurrent activity u
       // chain so scheduler timing cannot turn this into two sequential requests.
       let logout!: Promise<Response>
       let renewal!: Promise<Response>
+      // Commit the test clock adjustment before taking the barrier. A new tuple
+      // version during the wait would let both writers race again on that version.
+      await sql`UPDATE auth.session SET "updatedAt" = now() - interval '20 minutes',
+        "expiresAt" = now() + interval '40 minutes' WHERE id = ${row!.id}`
       await sql.begin(async tx => {
-        await tx`UPDATE auth.session SET "updatedAt" = now() - interval '20 minutes',
-          "expiresAt" = now() + interval '40 minutes' WHERE id = ${row!.id}`
+        await tx`SELECT id FROM auth.session WHERE id = ${row!.id} FOR UPDATE`
         logout = first.handle(new Request(origin + '/api/auth/sign-out', {
           method: 'POST', headers: { origin, cookie },
         }), '127.0.0.1')
