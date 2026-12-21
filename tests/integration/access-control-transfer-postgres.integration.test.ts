@@ -51,8 +51,9 @@ test('native user references resolve active identities and preserve historical v
         expect(column?.data_type).toBe('text')
         await sql`UPDATE public.cms_users SET status = 'inactive' WHERE user_id = 'identity-active'`
         expect(await runtime.accessManagement.lookupActiveUsers()).toEqual([])
-        await expect(runtime.api.update({ model: 'notes', id: created.id, data: { title: 'Preserved' } })).resolves.toMatchObject({ reviewer: 'identity-active' })
-        await expect(runtime.api.update({ model: 'notes', id: created.id, data: { reviewer: 'identity-inactive' } })).rejects.toThrow('active user')
+        const preserved = await runtime.api.update({ model: 'notes', id: created.id, expectedVersion: created.version, data: { title: 'Preserved' } })
+        expect(preserved).toMatchObject({ reviewer: 'identity-active', version: created.version + 1 })
+        await expect(runtime.api.update({ model: 'notes', id: created.id, expectedVersion: preserved.version, data: { reviewer: 'identity-inactive' } })).rejects.toThrow('active user')
       } finally { await runtime.close() }
     })
   } finally { await migrations.dispose() }

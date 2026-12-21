@@ -72,7 +72,7 @@ test(
         expect(await auth.status()).toEqual({ schema: 'incompatible', superAdmin: 'unknown' })
         await expect(auth.hasSuperAdmin()).rejects.toMatchObject({ code: 'UNAVAILABLE' })
       } finally {
-        await sql`ALTER TABLE auth.unavailable_administrators RENAME TO cms_administrators`
+        await sql`ALTER TABLE public.unavailable_administrators RENAME TO cms_administrators`
       }
       expect(await auth.status()).toEqual(ready)
     }),

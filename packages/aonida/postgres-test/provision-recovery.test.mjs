@@ -42,18 +42,19 @@ test(
       } finally {
         await sql`ALTER TABLE public.cms_users DROP CONSTRAINT reject_profile`
       }
-      const [orphan] = await accounts()
-      expect(orphan.id).toBeTruthy()
+      // Account, credential, grant and profile now share one transaction.
+      expect(await accounts()).toEqual([])
+      expect(await sql`SELECT id FROM public.account`).toEqual([])
       expect(await auth.hasSuperAdmin()).toBe(false)
       expect(await sql`SELECT user_id FROM public.cms_administrators`).toEqual([])
       await auth.provisionSuperAdmin(identity(' OWNER@example.test '))
       const users = await accounts()
       expect(users).toHaveLength(1)
-      expect(users[0].id).not.toBe(orphan.id)
+      expect(users[0].id).toBeTruthy()
       expect(await sql`SELECT user_id FROM public.cms_administrators`).toEqual([
         { user_id: users[0].id },
       ])
-      expect(await sql`SELECT id FROM public.account WHERE "userId"=${orphan.id}`).toEqual([])
+      expect(await sql`SELECT "userId" FROM public.account`).toEqual([{ userId: users[0].id }])
       expect(await auth.hasSuperAdmin()).toBe(true)
     }),
   30000,

@@ -1,4 +1,4 @@
-import { OperationError } from '../errors.js'
+import { OperationError } from 'aonida/errors'
 import type { CompiledField } from '../models/schema.js'
 import { loadFieldOptions, type OptionSource } from '../models/validation.js'
 import type { JsonValue } from '../contracts/wire-types.js'

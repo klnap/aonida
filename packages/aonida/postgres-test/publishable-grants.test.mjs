@@ -130,11 +130,11 @@ for (const failure of ['exception', 'skipped update'])
         if (failure === 'skipped update')
           await client.updateCredential(credential.id, { ...input, name: 'Skip' })
         const active = () => sql`SELECT id FROM public.apikey WHERE enabled`
-        await sql`CREATE FUNCTION auth.reject_retirement() RETURNS trigger LANGUAGE plpgsql AS $$
+        await sql`CREATE FUNCTION public.reject_retirement() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN IF OLD.name = 'News reader' THEN RAISE EXCEPTION 'private retirement failure'; END IF; RETURN NULL; END $$`
         await sql`CREATE TRIGGER reject_retirement BEFORE UPDATE ON public.apikey
       FOR EACH ROW WHEN (OLD.enabled AND NOT NEW.enabled)
-      EXECUTE FUNCTION auth.reject_retirement()`
+      EXECUTE FUNCTION public.reject_retirement()`
         try {
           await expect(client.rotateCredential(credential.id)).rejects.toMatchObject({
             status: 500,

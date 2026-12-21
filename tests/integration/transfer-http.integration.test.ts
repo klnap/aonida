@@ -105,7 +105,7 @@ test('Management transfer jobs use durable private files and current authorizati
         expect(await readJob(groupJob.id)).toMatchObject({ status: 'failed' })
         expect((await request(`${jobPath(groupJob.id)}/artifact`)).status).toBe(404)
 
-        await runtime.api.update({ model: 'categories', id: source.id, data: { identifier: 'private-after-export' } })
+        await runtime.api.update({ model: 'categories', id: source.id, expectedVersion: source.version, data: { identifier: 'private-after-export' } })
         const staleDownload = await request(`${jobPath(exported.id)}/artifact`)
         const staleBody = await staleDownload.text()
         expect(staleBody).not.toContain('ordinary-export')

@@ -1,4 +1,3 @@
-import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { compileAppSchema } from '../src/application/app-services.js'
@@ -7,7 +6,7 @@ import { Model, text } from '../src/models/declarations.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
-import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { diffSchema } from '../src/database/postgres/migrations.js'
 import {
   aonidaRepositoryRoot,
   playgroundMigrations,
@@ -16,7 +15,7 @@ import {
 import { Module } from '../src/models/types.js'
 
 test('scoped APIs retain authority and transaction, dormant durable subscriptions resume exactly once', async () => {
-  await withDatabase(async (url) => {
+  await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const model = 'reservation'
     const models = [
@@ -27,16 +26,8 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       }),
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
-    const orm = await MikroORM.init({
-      clientUrl: url,
-      entities: buildEntitySchemas(schema),
-      pool: { min: 0, max: 2 },
-    })
-    try {
-      await orm.schema.create()
-    } finally {
-      await orm.close()
-    }
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const delivered: string[] = []
     const event = Event({ name: 'inventory.reserved', durable: true, schema: z.string() })
     const access = { permission: 'documents:read' } as const

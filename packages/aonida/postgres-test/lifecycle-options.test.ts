@@ -1,7 +1,5 @@
-import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema, createAppServices } from '../src/application/app-services.js'
-import { buildEntitySchemas } from '../src/database/postgres/entities.js'
 import { compilePostgresSchema, postgres } from '../src/database/postgres/index.js'
 import { migrate, diffSchema } from '../src/database/postgres/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -16,8 +14,8 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
           { name: 'slug', type: 'text' as const, localized: false }] }]
       await migrate({ url, folder: playgroundMigrations })
       const schema = compilePostgresSchema(compileAppSchema({ models }))
-      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
-      try { await orm.schema.create() } finally { await orm.close() }
+      const plan = await diffSchema({ url, schema })
+      await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
       expect(await diffSchema({ url, schema })).toEqual([])
       const app = await createAppServices({ models, database: postgres({ url }) })
       const api = app.api
@@ -178,8 +176,8 @@ test('unlocalized drafts retain their publication base without accumulating hist
       fields: [{ name: 'title', type: 'text' as const }] }]
     await migrate({ url, folder: playgroundMigrations })
     const schema = compilePostgresSchema(compileAppSchema({ models }))
-    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
-    try { await orm.schema.create() } finally { await orm.close() }
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const app = await createAppServices({ models, database: postgres({ url }) })
     try {
       const { api } = app

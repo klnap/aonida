@@ -4,7 +4,6 @@ import {
 } from '../../modules/media/protocol/sanity-upload.js'
 import { createAdminAPI } from '../src/api/admin-api.js'
 import { DashboardClient } from '../src/dashboard/api/client.js'
-import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost } from '../src/application/instance.js'
@@ -13,7 +12,7 @@ import { fakeStorage } from '../src/testing/fakes.js'
 import { login } from './testing/workflows.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
-import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { diffSchema } from '../src/database/postgres/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const bytes = Buffer.from(
@@ -75,16 +74,8 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
       ...owners,
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
-    const orm = await MikroORM.init({
-      clientUrl: url,
-      entities: buildEntitySchemas(schema),
-      pool: { min: 0, max: 2 },
-    })
-    try {
-      await orm.schema.create()
-    } finally {
-      await orm.close()
-    }
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const storage = fakeStorage()
     const failures = new Set()
     const failedDeletes = new Set()
