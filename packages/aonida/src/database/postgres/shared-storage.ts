@@ -83,6 +83,7 @@ export async function rebind(db: Database, oid: number, schema?: string) {
   let definition = String(row.definition)
     .replaceAll('aonida_media.media_reference', 'public.media_reference')
     .replaceAll('aonida_cache.', 'public.aonida_cache_')
+  if (String(row.definition).includes('public.aonida_search_')) definition = definition
     .replace(/\bentries\./g, 'aonida_search_entries.')
     .replaceAll('"tbd_search"."', '"public"."aonida_search_')
     .replaceAll("'tbd_search', TG_ARGV[0]", "'public', 'aonida_search_' || TG_ARGV[0]")

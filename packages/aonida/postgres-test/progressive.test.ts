@@ -58,6 +58,11 @@ test('M01–07, M25, M27 reorganize through the public API without DDL or extra 
       expect(await createRegisteredMigrations(schema, { url, folder, name: 'sku' })).toHaveLength(1)
       await migrate({ url, folder })
       expect(await sql`SELECT id,title,sku FROM products`).toEqual([{ id, title: 'Blue', sku: null }])
+      await sql`CREATE TABLE unrelated(id integer)`
+      await writeFile(join(folder, 'orm/Migration20990101000000_external.ts'), `import { Migration } from 'aonida/migrations'
+        export class External extends Migration { up() { this.addSql('ALTER TABLE unrelated ADD COLUMN changed boolean') } }`)
+      await expect(migrate({ url, folder })).rejects.toThrow('outside its ownership')
+      expect(await sql`SELECT column_name FROM information_schema.columns WHERE table_name='unrelated'`).toEqual([{ column_name: 'id' }])
     })
   } finally { await fixture.dispose() }
 }, 30000)
@@ -68,6 +73,8 @@ test('M08–11, M15–18 package baseline, incompatible catalog, adoption, repla
   const directory = join(fixture.folder, 'package', 'migrations')
   const module = Module({ name: 'catalog', migrations: pathToFileURL(directory + '/'), models: [product] })
   const schema = compileAppSchema({ models: [], modules: [module] })
+  const brand = Model.collection({ name: 'brand', localization: 'none', fields: { title: text() } })
+  const upgraded = compileAppSchema({ models: [], modules: [{ ...module, models: [product, brand] }] })
   try {
     await withDatabase(async url => {
       await migrate({ url, folder })
@@ -105,6 +112,7 @@ test('M08–11, M15–18 package baseline, incompatible catalog, adoption, repla
       expect(await adoptOwner(schema, entry, folder, 'apply')).toMatchObject({ state: 'already-adopted' })
       expect(await sql`SELECT * FROM mikro_orm_migrations ORDER BY id`).toEqual(history)
       expect(await sql`SELECT id,title FROM products`).toEqual([{ id: 'doc_keep', title: 'BLUE' }])
+      expect(await createRegisteredMigrations(upgraded, { url, folder, module: 'catalog', name: 'new_brand' })).toHaveLength(1)
       await writeFile(join(directory, 'orm/Migration20990101000000_stock.js'), `import { Migration } from 'aonida/migrations'
         export class Stock extends Migration { up() { this.addSql('ALTER TABLE products ADD COLUMN stock integer DEFAULT 1') } }`)
       const disabled = compileAppSchema({ models: [], modules: [{ ...module, enabled: false }] })
@@ -112,13 +120,14 @@ test('M08–11, M15–18 package baseline, incompatible catalog, adoption, repla
       for (const inactive of [disabled, compileAppSchema({ models: [] })])
         expect(await migrateRegisteredOwners(inactive, { url, folder })).toEqual([])
       await expect(createRegisteredMigrations(compileAppSchema(root), { url, folder })).rejects.toThrow('conflicting owner')
-      await migrateRegisteredOwners(schema, { url, folder })
+      await migrateRegisteredOwners(upgraded, { url, folder })
       expect(await sql`SELECT title,stock FROM products`).toEqual([{ title: 'BLUE', stock: 1 }])
     })
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder })
-      await migrateRegisteredOwners(schema, { url, folder })
-      expect(await sql.unsafe('SELECT name FROM ' + ownerHistory('module:catalog'))).toHaveLength(2)
+      await migrateRegisteredOwners(upgraded, { url, folder })
+      expect(await sql.unsafe('SELECT name FROM ' + ownerHistory('module:catalog'))).toHaveLength(3)
+      expect(await sql`SELECT title FROM brand`).toEqual([])
       expect(await sql`SELECT stock FROM products`).toEqual([])
     })
   } finally { await fixture.dispose() }

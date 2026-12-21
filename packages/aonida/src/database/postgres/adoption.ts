@@ -83,12 +83,16 @@ export async function adoptOwner(schema: CompiledSchema, entry: OwnerMigrationOp
       'Existing history is not the adopted owner.')
       return { owner, state: 'already-adopted' }
     }
-    requireMatch(equal(mapping, baseline.models) && !objects.length, 'Model identity or ownership mismatch.')
+    // On replay a newer package may add models after the pinned baseline.
+    // Only the original set participates in the transfer.
+    const transfer = saved ? baseline.models : mapping
+    requireMatch(equal(transfer, baseline.models) && transfer.every(pair => mapping.some(item => equal(item, pair)))
+      && !objects.length, 'Model identity or ownership mismatch.')
     const verify = async (tx: Database) => {
       requireMatch((await readMigrationStatus(tx, root)).state === 'up-to-date' &&
         equal((await history(tx)).slice(0, plan.application.length), plan.application), 'Application history mismatch.')
       const identities = await tx.execute(sql`SELECT identity,owner FROM public.aonida_storage_owners WHERE kind='model'`)
-      requireMatch(mapping.every(([id, table]) => !identities.some(item => item.identity === table && item.owner !== id)),
+      requireMatch(transfer.every(([id, table]) => !identities.some(item => item.identity === table && item.owner !== id)),
         'Existing application model identity differs from the package.')
       const source = await tx.execute(sql`SELECT kind,identity FROM public.aonida_storage_owners WHERE owner='application'`)
       requireMatch(baseline.objects.every(item => source.some(row => row.kind === item.kind && row.identity === item.identity)),

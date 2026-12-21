@@ -278,17 +278,19 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
       }
       const changes = rest.filter(name => !applied.includes(name))
       if (changes.length) {
-        const protectedObjects = `managed AS (SELECT i.* FROM (${inventorySql}) i
-          JOIN public.aonida_storage_owners o USING(kind,identity) WHERE o.owner <> 'application'
-          UNION ALL SELECT * FROM (${inventorySql}) h WHERE h.kind='relation' AND h.identity LIKE 'mikro_orm_migrations_%')`
-        const snapshot = async () => (await db.execute(sql.raw(ownerBoundarySql('', protectedObjects))))[0].snapshot
+        // A public object without a verified claim is outside the application
+        // boundary too. Add only the new objects before comparing snapshots.
+        const snapshot = async () => (await db.execute(sql.raw(ownerBoundarySql('application'))))[0].snapshot
+        const claims = async () => JSON.stringify(await db.execute(sql`SELECT * FROM public.aonida_storage_owners ORDER BY kind, identity`))
+        const ledger = await claims()
         const before = await snapshot()
         const inventory = await db.execute(sql.raw(inventorySql))
         applied.push(...await run(changes))
-        if (before !== await snapshot()) throw new MigrationHistoryError('Application migration changed a registered owner object.')
+        if (ledger !== await claims()) throw new MigrationHistoryError('Application migration changed ownership records.')
         const objects = await db.execute(sql.raw(inventorySql))
         for (const item of objects) if (!inventory.some(row => row.kind === item.kind && row.identity === item.identity))
           await db.execute(sql`INSERT INTO public.aonida_storage_owners VALUES (${item.kind}, ${item.identity}, 'application')`)
+        if (before !== await snapshot()) throw new MigrationHistoryError('Application migration changed structure outside its ownership.')
         for (const entry of manifest.future) if (changes.includes(entry.name))
           await recordModelIdentities(db, entry.class, 'application')
       }
