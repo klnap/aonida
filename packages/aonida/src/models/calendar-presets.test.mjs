@@ -44,3 +44,15 @@ test('Warsaw spring gap and autumn fold evaluate actual instants', () => {
   expect(open('2024-10-27T00:30Z')).toBe(true)
   expect(open('2024-10-27T01:30Z')).toBe(true)
 })
+
+test('zoned recurrence skips gaps before counting and preserves seconds, folds and UTC boundaries', () => {
+  const rule = { timezone: 'Europe/Warsaw', frequency: 'daily', start: '2026-03-28T01:30:12Z', count: 2 }
+  expect(occurrences(rule, 3)).toEqual([rule.start, '2026-03-30T00:30:12Z'])
+  expect(occurrences({ ...rule, exceptions: [rule.start] }, 3)).toEqual(['2026-03-30T00:30:12Z'])
+  expect(occurrences({ ...rule, start: '2026-10-24T00:30:12Z' }, 2)).toEqual([
+    '2026-10-24T00:30:12Z', '2026-10-25T00:30:12Z',
+  ])
+  expect(occurrences({ ...rule, start: '2026-10-25T01:30:12Z' }, 1)).toEqual(['2026-10-25T01:30:12Z'])
+  expect(occurrences({ ...rule, count: undefined, until: '2026-03-30T00:30:11Z' }, 3)).toEqual([rule.start])
+  expect(() => occurrences({ ...rule, timezone: '+01:00' }, 1)).toThrow()
+})

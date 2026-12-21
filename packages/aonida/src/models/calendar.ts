@@ -50,6 +50,9 @@ export const month = (options: Simple = {}) => partialDate({ ...options, precisi
 const frequencies = ['daily', 'weekly', 'monthly', 'yearly'] as const
 const instant = z.iso.datetime({ precision: 0 }).refine(validDateTime)
 const recurrenceSchema = z.strictObject({
+  timezone: z.string().max(128).refine(zone => {
+    try { formatter(zone); return true } catch { return false }
+  }).optional(),
   start: instant, frequency: z.enum(frequencies), interval: z.int().min(1).max(1000).optional(),
   count: z.int().min(1).max(1000000).optional(), until: instant.optional(),
   exceptions: z.array(instant).max(512).optional(),
@@ -65,12 +68,33 @@ export function recurrence({ frequencies: allowed = frequencies, exceptions = fa
     supported.has(rule.frequency) && (exceptions || rule.exceptions === undefined), 'Unsupported recurrence or exceptions.') })
 }
 
-/** UTC subset of RFC 5545. Skip impossible dates before applying COUNT, then remove EXDATEs. */
+// Encode local components on a UTC timeline for calendar arithmetic only.
+function wallTime(zone: Intl.DateTimeFormat, milliseconds: number) {
+  const parts = Object.fromEntries(zone.formatToParts(milliseconds).map(part => [part.type, part.value]))
+  const wall = new Date(milliseconds)
+  wall.setUTCFullYear(Number(parts.year), Number(parts.month) - 1, Number(parts.day))
+  wall.setUTCHours(Number(parts.hour), Number(parts.minute), Number(parts.second), 0)
+  return wall.valueOf()
+}
+
+function resolveWallTime(zone: Intl.DateTimeFormat, wall: number) {
+  // Probe offsets on both sides of a transition. Round-trip to exclude gaps.
+  let earliest = Infinity
+  for (const sample of [wall - 86400000, wall, wall + 86400000]) {
+    const candidate = wall - (wallTime(zone, sample) - sample)
+    if (candidate < earliest && wallTime(zone, candidate) === wall) earliest = candidate
+  }
+  return earliest
+}
+
+/** Bounded subset of RFC 5545. Skip impossible dates before applying COUNT, then remove EXDATEs. */
 export function occurrences(input: Recurrence, limit: number): string[] {
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('Request 1–1000 occurrences.')
   const rule = recurrenceSchema.parse(input)
   const excluded = new Set(rule.exceptions)
-  const start = new Date(rule.start)
+  const zone = rule.timezone ? formatter(rule.timezone) : undefined
+  const origin = Date.parse(rule.start)
+  const start = new Date(zone ? wallTime(zone, origin) : origin)
   const output: string[] = []
   let count = 0
   for (let i = 0; output.length < limit && count < (rule.count ?? Infinity); i++) {
@@ -82,7 +106,11 @@ export function occurrences(input: Recurrence, limit: number): string[] {
     else next.setUTCDate(start.getUTCDate() + step * (rule.frequency === 'weekly' ? 7 : 1))
     if (!Number.isFinite(next.valueOf()) || next.getUTCFullYear() > 9999) break
     if ((rule.frequency === 'monthly' || rule.frequency === 'yearly') && next.getUTCDate() !== start.getUTCDate()) continue
-    const value = next.toISOString().replace('.000Z', 'Z')
+    const timestamp = i === 0 ? origin : zone ? resolveWallTime(zone, next.valueOf()) : next.valueOf()
+    if (!Number.isFinite(timestamp)) continue
+    const occurrence = new Date(timestamp)
+    if (occurrence.getUTCFullYear() > 9999) break
+    const value = occurrence.toISOString().replace('.000Z', 'Z')
     if (rule.until && value > rule.until) break
     count++
     if (!excluded.has(value)) output.push(value)
@@ -135,7 +163,7 @@ function formatter(timezone: string) {
   if (typeof timezone !== 'string' || !timezone || /^[+-]/.test(timezone)) invalid('Expected an IANA timezone.')
   try {
     return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit',
-      day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
   } catch { return invalid('Expected an IANA timezone.') }
 }
 export function schedule({ timezone, exceptions = false, multipleIntervals = false, ...options }:

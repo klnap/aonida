@@ -557,7 +557,20 @@ The [EDTF subset](https://www.loc.gov/standards/datetime/edtf.html) accepts year
 
 Schedule stores weekly keys sun through sat. An omitted day starts no intervals. Use closed, allDay or up to 48 non-overlapping start-inclusive, end-exclusive HH:mm intervals. Multiple intervals and up to 366 date exceptions require their respective switches. An exception replaces starts on that date. An overnight interval continues from the preceding date. Use the same IANA zone for the declaration and evaluation. Both repeated local times match and skipped times never occur.
 
-Recurrence implements a [subset of RFC 5545](https://www.rfc-editor.org/rfc/rfc5545#section-3.3.10) with daily, weekly, monthly and yearly frequencies. Use UTC timestamps at second precision, an optional interval of 1–1000 and either count or inclusive until. Invalid calendar occurrences are skipped before counting. Up to 512 optional exceptions are removed after counting. Request 1–1000 results per call. Expansion stops at year 9999 or fails after 10,000 candidates. No arbitrary RRULE parsing or local-time recurrence is provided.
+Recurrence implements a [subset of RFC 5545](https://www.rfc-editor.org/rfc/rfc5545#section-3.3.10) with daily, weekly, monthly and yearly frequencies. Use UTC timestamps at second precision, an optional interval of 1–1000 and either count or inclusive until. Invalid calendar occurrences are skipped before counting. Up to 512 optional exceptions are removed after counting. Request 1–1000 results per call. Expansion stops at year 9999 or fails after 10,000 candidates. Add an IANA timezone to the stored rule to repeat at the same local time. Nonexistent times are skipped before counting. Repeated times use the earlier instant, except that the explicit start is always preserved. Boundaries, exceptions and output remain UTC instants. Arbitrary RRULE text is unsupported.
+
+### Example Usage
+
+A Warsaw shop runs a daily demonstration at 10:00 local time. The UTC hour changes when summer time begins.
+
+```ts
+import { occurrences } from 'aonida'
+
+const demonstrations = occurrences({
+  start: '2026-03-28T09:00:00Z', timezone: 'Europe/Warsaw', frequency: 'daily', count: 2,
+}, 2)
+// ['2026-03-28T09:00:00Z', '2026-03-29T08:00:00Z']
+```
 
 Schedules and recurrences use existing JSON fields and Zod validation. They retain group-level localization when nested. They have no specialized editor, server-side occurrence query or automatic scheduling side effects.
 
