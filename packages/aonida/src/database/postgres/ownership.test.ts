@@ -46,7 +46,7 @@ describe('model persistence ownership', () => {
   })
 
   test('retains disabled module models and extensions only in the persistence schema', () => {
-    const articles = Model.collection({ name: 'articles', localization: 'none', fields: { title: text() } })
+    const articles = Model.collection({ name: 'articles', allowExtensions: ['archive'], localization: 'none', fields: { title: text() } })
     const archive = Model.collection({ name: 'archive', localization: 'none', migrations: 'owners/archive', fields: { title: text() } })
     const inactive = Module({
       name: 'archive',
@@ -113,4 +113,20 @@ test('storage identity survives module extraction and validates normalized names
     const other = Model.collection({ name: 'other', tableName, fields: { label: text() } })
     expect(() => compilePostgresSchema(compileAppSchema({ models: [product, other] }))).toThrow()
   }
+})
+
+test('extension requires model consent, a direct owner dependency and a new field', () => {
+  const compile = (consent: string[], required: string[], name = 'note') => compileAppSchema({
+    models: [],
+    modules: [
+      Module({ name: 'review', modules: { required }, extensions: [{ model: 'item', fields: { [name]: text() } }] }),
+      Module({ name: 'catalog', models: [Model.collection({
+        name: 'item', allowExtensions: consent, fields: { title: text({ immutable: true }) },
+      })] }),
+    ],
+  })
+  expect(() => compile([], ['catalog'])).toThrow(/allowExtensions/)
+  expect(() => compile(['review'], [])).toThrow(/require "catalog"/)
+  expect(() => compile(['review'], ['catalog'], 'title')).toThrow(/conflicts/)
+  expect(compile(['review'], ['catalog']).models[0]?.fields.map(field => field.name)).toEqual(['title', 'note'])
 })

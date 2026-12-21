@@ -240,6 +240,12 @@ export class ModelRegistry {
     for (const module of modules) for (const extension of module.extensions ?? []) {
       const target = byId.get(extension.model)
       if (!target) fail('UNKNOWN_EXTENSION_TARGET', `Module "${module.name}" extends unknown model "${extension.model}".`)
+      const owner = modules.find(item => item.models?.some(model => model.id === extension.model))
+      const consent = target.model.allowExtensions
+      if (!Array.isArray(consent) || !consent.includes(module.name))
+        fail('FIELD_EXTENSION_CONFLICT', `Model "${extension.model}" must allow extensions from "${module.name}" in allowExtensions.`)
+      if (owner && owner !== module && !module.modules?.required?.includes(owner.name))
+        fail('FIELD_EXTENSION_CONFLICT', `Module "${module.name}" must require "${owner.name}" to extend "${extension.model}".`)
       const existing = new Set(target.model.fields.map(field => field.name))
       for (const applied of target.extensions) for (const field of applied.fields) existing.add(field.name)
       for (const field of extension.fields) {

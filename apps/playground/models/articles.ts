@@ -4,6 +4,7 @@ import { Hero } from '@aonida/example-module'
 
 export const Articles = Model.collection({
   name: 'articles',
+  allowExtensions: ['example'],
   content: { public: true },
   labels: { singular: 'Article', plural: 'Articles' },
   lifecycle: { drafts: true, revisions: true },
