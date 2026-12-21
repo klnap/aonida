@@ -264,7 +264,7 @@ createClient({})
     // Compile the installed testing and query examples. Never run a documentation snippet.
     const caching = await readFile(join(docs, 'caching.md'), 'utf8')
     const cacheExamples = [...caching.split('## Published Content cache')[0].matchAll(/```ts\r?\n([^]*?)\r?\n```/g)]
-    assert.equal(cacheExamples.length, 6)
+    assert.equal(cacheExamples.length, 7)
     await writeFile(join(cwd, 'cache.mts'), cacheExamples.map(match => match[1]).join('\n'))
     const testing = await readFile(join(docs, 'testing.md'), 'utf8')
     const example = testing.match(/```ts\r?\n([^]*?)\r?\n```/)?.[1]

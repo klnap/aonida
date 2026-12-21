@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Stage 15.6.7.A · Unified cache compression
+
+[Configuration and rollout](aonida/caching.md#automatic-storage-compression) · [Storage and measurements](architecture/content-cache.md)
+
+Memory and Redis-compatible result caches automatically choose bounded native Zstd or Gzip with a boolean opt-out. PostgreSQL uses native TOAST. Local Node and Bun checks covered authenticated frames, legacy text, mixed readers, size limits and four providers. A repetitive 17143-byte catalog entry occupied 534 bytes in Redis and Valkey. Memory held more entries at higher write CPU cost. No new dependency, schema, HTTP compression, deployment or change to F8 and external qualification.
+
 ## Stage 15.6.7 · Framework cache and module integration
 
 [Application cache and module examples](aonida/caching.md) · [Architecture and local measurements](architecture/content-cache.md)

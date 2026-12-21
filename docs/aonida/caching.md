@@ -28,6 +28,37 @@ const app = await createApp(local)
 
 Application-only caching needs no Content triggers. Follow the published Content procedure below to enable strict reuse. For PostgreSQL the built-in adapter shares the App pool when the URL matches exactly. A separate URL or standalone provider owns a small pool. Budget connections across all replicas. Call `await app.close()` on shutdown.
 
+## Automatic storage compression
+
+Memory and Redis (including Valkey) automatically compress eligible application, module and published Content results. Omit `compression` or set it to `true`. PostgreSQL stores text and delegates compression to TOAST. Custom text providers keep their existing contract. Omit the cache provider to disable caching entirely.
+
+The signed JSON envelope must fit `maxEntryBytes` **before** compression. From 1024 UTF-8 bytes the framework tries native Zstd level 1, falling back to Gzip when the runtime lacks working bounded Zstd support. It keeps plain text if neither works, compression fails or the complete binary entry would save no bytes. The key, expiry, authorization checks, Content version validation and HTTP ETag stay unchanged. Integrity checks run before bounded decompression. Compression offers no confidentiality.
+
+### Example Usage — Large product catalog
+
+Use the featured list example below. Repeated properties and descriptions can substantially shrink the stored list and Redis transfer. The count usually stays plain. Both still respond to the same tag invalidation.
+
+### Example Usage — Content-heavy application
+
+Enable the published Content cache as described below. Repeated rich text nodes and translated fields in eligible public results compress automatically. Continue to request each locale separately. The HTTP response is unchanged.
+
+### Example Usage — Small VPS
+
+Use `memoryCache({ maxBytes: 8 * 1024 * 1024 })` for an 8 MiB key and payload budget. Smaller entries can keep more lists resident until the entry limit applies. Allow extra space for metadata, runtime allocations and temporary decoded data. Check process memory and CPU under representative load.
+
+### Example Usage — Disabling compression
+
+For a CPU-bound service with frequent rewrites or little repetition, compare these configurations with the automatic defaults above.
+
+```ts
+const plainLocal = memoryCache({ compression: false })
+const plainNetwork = redisCache({ ...shared, url: process.env.REDIS_URL!, compression: false })
+```
+
+This changes new writes only. Existing plain and supported compressed entries remain readable. For a rolling upgrade, first deploy all readers with compression disabled, then enable automatic writes. A pre-codec reader misses binary entries and may recompute until expiry. An updated reader without the required codec bypasses that entry without replacing it. Keep the same namespace and secret during a compatible upgrade. No bulk purge is needed.
+
+Protected diagnostics include shared codec totals under `content-cache`. Check `zstd` and `gzip` (1 for the selected writer), `compressionAttempts`, `compressed`, `belowThreshold`, `ineffective`, `compressionErrors`, `decompressionErrors` and `unsupportedCodec`. Subtract `encodedBytes` from `originalBytes` for cumulative savings across encoding attempts, including lost conditional writes. Memory's `bytes` reports current key and payload occupancy separately.
+
 ## Application API
 
 - `get<T>(key)` returns `T | undefined`. The type parameter describes the caller's contract and performs no schema validation. `has` is true even for null, false, zero, empty strings, objects and arrays.
@@ -162,7 +193,7 @@ redisCache({
 })
 ```
 
-Use a dedicated standalone Redis or Valkey endpoint with optional `ioredis` installed. Use `rediss://` across a network, restrict credentials and permissions, configure server memory limits and eviction, and monitor the service. Only an optional database number is supported after the host. Choose a unique namespace per deployment (1–100 ASCII letters, digits, dot, underscore or hyphen) and an independent random secret of at least 32 bytes. Keep both stable across its replicas. The cache uses GETRANGE and atomic EVAL with EXISTS, STRLEN, GET and SET PX plus client connection setup. Entries contain public data in plaintext with a keyed integrity check. Treat the service and backups as sensitive. Invalidating content makes old entries unreachable through the application. Physical erasure may require separate operator action.
+Use a dedicated standalone Redis or Valkey endpoint with optional `ioredis` installed. Use `rediss://` across a network, restrict credentials and permissions, configure server memory limits and eviction, and monitor the service. Only an optional database number is supported after the host. Choose a unique namespace per deployment (1–100 ASCII letters, digits, dot, underscore or hyphen) and an independent random secret of at least 32 bytes. Keep both stable across its replicas. The cache uses GETRANGE and atomic EVAL with EXISTS, STRLEN, GET and SET PX plus client connection setup. Entries contain unencrypted public data with a keyed integrity check. Treat the service and backups as sensitive. Invalidating content makes old entries unreachable through the application. Physical erasure may require separate operator action.
 
 Custom `ContentCacheProvider` factories open a `ContentCacheStore` per App. Implement atomic `replace` against the exact prior value (undefined means absent) to enable fills. Bound reads by the supplied size, implement millisecond expiry, release resources on close and avoid internal retries. Without a shared identity each App signs with a private random key.
 
@@ -171,7 +202,7 @@ Custom `ContentCacheProvider` factories open a `ContentCacheStore` per App. Impl
 - The public planner and admission limits run first. Anonymous published single queries support scalar projections, singletons, counts, filters, page pagination and eligible relationship expansion. A missing single result is skipped. Zero totals and empty pages are eligible.
 - Drafts, previews, secret keys, restricted locale grants, models with record access rules, search, composites, ranking, hierarchy, cursors, uploads, Media, Rich Text, structured and computed fields bypass caching when involved. Unsupported dependencies and more than 32 models bypass. Existing public field exposure still applies.
 - PostgreSQL validates all participating models and global localization and trash state together on every lookup. Each affected transaction changes the version in the same commit, including shared and locale edits, references, publication and withdrawal. Reads overlapping a commit can return the prior snapshot. A subsequent validation sees the commit. No notification delivery or local clock establishes freshness. On uncertainty the application uses the ordinary read, which still requires PostgreSQL.
-- Default `ttlMs` is 900000 (maximum 86400000), shortened randomly by up to 10%. Default `maxEntryBytes` is 262144 including the envelope (maximum 1048576). Default `timeoutMs` per provider operation is 50 (maximum 500). Use positive integers. Memory LRU defaults to `maxEntries` 1024 (maximum 100000) and `maxBytes` 16777216 (maximum 1073741824) for UTF-8 keys and values. Allow extra process heap. Expired entries are ignored immediately and swept every 30 seconds. Close the App normally.
+- Default `ttlMs` is 900000 (maximum 86400000), shortened randomly by up to 10%. Default `maxEntryBytes` is 262144 including the envelope (maximum 1048576). Default `timeoutMs` per provider operation is 50 (maximum 500). Use positive integers. Memory LRU defaults to `maxEntries` 1024 (maximum 100000) and `maxBytes` 16777216 (maximum 1073741824) for UTF-8 keys and retained text or binary payloads. Allow extra process heap. Expired entries are ignored immediately and swept every 30 seconds. Close the App normally.
 - Equal requests share work within one App and generation. No distributed locks or stale fallback. Cache operations share a cap of eight outstanding tasks per App. Failed provider access backs off for one second. Missing configuration on a required writer or damaged trigger infrastructure can abort a write. Repair it before retrying confirmed failures.
 
 Under authorized Management diagnostics (`GET /api/admin/management/v1/diagnostics`), look for the `content-cache` capability in `components.checks` when configured. Its status is `unknown` because reporting process totals does not probe provider health. Per-process totals include hits, misses, bypasses, coalescing, observed generation changes, validations, fills, corrupt and oversized entries, provider errors and cumulative validation, lookup and population milliseconds. Population includes the second validation. Memory reports bytes, entries and capacity evictions. Check version bypasses for missing setup or slow validation. Compare PostgreSQL statements separately. These counters contain no filters, keys or values.
