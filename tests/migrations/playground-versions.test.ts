@@ -157,3 +157,34 @@ test('refuses unmarked or incompatible assets projections without adopting or re
     await fixture.dispose()
   }
 }, 30000)
+
+test('M20–21 preserve localized records, revisions and native tag assignments on shared storage', async () => {
+  const fixture = await migrationFolder(undefined, true, previous)
+  const { folder } = fixture
+  try {
+    await withDatabase(async (url, sql) => {
+      const options = { url, folder, hierarchy: true }
+      await migrate(options)
+      await sql`INSERT INTO articles (id) VALUES ('source')`
+      await sql`INSERT INTO articles_locales (id,parent_id,locale,title) VALUES
+        ('localized','source','en','Blue'), ('localized-pl','source','pl','Niebieski')`
+      await sql`INSERT INTO articles_revisions (id,document_id,status,locale,operation,version,snapshot)
+        VALUES ('rev','source','historical','pl','save',1,'{"title":"Błękitny"}')`
+      await sql`INSERT INTO aonida_content.tags (id,name,color) VALUES ('tag','Ocean','#121ebf')`
+      await sql`INSERT INTO aonida_content.tag_assignments VALUES ('articles','source','tag')`
+      const before = await sql`SELECT t.tableoid AS catalog, a.tableoid AS assignments,
+        t.id, t.name, t.color, a.model, a.document_id FROM aonida_content.tags t
+        JOIN aonida_content.tag_assignments a ON t.id=a.tag_id`
+      expect(before).toMatchObject([{ id: 'tag', name: 'Ocean', document_id: 'source' }])
+      await copyFile(join(playgroundMigrations, 'orm', repair + '.ts'), join(folder, 'orm', repair + '.ts'))
+      await migrate(options)
+      expect(await sql`SELECT t.tableoid AS catalog, a.tableoid AS assignments,
+        t.id, t.name, t.color, a.model, a.document_id FROM public.aonida_tags t
+        JOIN public.aonida_tag_assignments a ON t.id=a.tag_id`).toEqual(before)
+      expect(await sql`SELECT id,locale,title FROM articles_locales WHERE parent_id='source' ORDER BY locale`)
+        .toEqual([{ id: 'localized', locale: 'en', title: 'Blue' }, { id: 'localized-pl', locale: 'pl', title: 'Niebieski' }])
+      expect(await sql`SELECT id,version,snapshot FROM articles_revisions WHERE document_id='source'`)
+        .toEqual([{ id: 'rev', version: 1, snapshot: { title: 'Błękitny' } }])
+    })
+  } finally { await fixture.dispose() }
+}, 30000)
