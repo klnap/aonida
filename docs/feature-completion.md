@@ -4,6 +4,10 @@
 
 **Maintenance** · [Engineering verification policy](quality-gates.md) · [Graph regressions](../tooling/maintainers/verification.test.mjs). Focused local checks, a distribution build without Playground and strict framework and BullMQ checks during emission. Full offline gates remain on PRs and integrated main.
 
+## Bulk translation language filters
+
+**VERIFIED** with [five languages](aonida/dashboard.md#bulk-translation-languages) in Chromium. Keyboard selection, search, hidden edits, rejected submission, reveal and reopening a saved pair passed. Changing visibility made no requests. Preference and PostgreSQL regressions cover restricted lists and the all-language write version on models without publication.
+
 ## Dashboard navigation feedback
 
 **VERIFIED** with the [packed Dashboard](aonida/dashboard.md#navigation-feedback) in Chromium. Slow reads keep the shell, block stale interactions and show delayed progress. Cached history did not flash or repeat the list request. Interruption, reduced motion, lazy Orders and recovery after one denied read passed.

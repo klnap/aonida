@@ -142,3 +142,18 @@ test(
     }),
   30000,
 )
+
+test('all-language sheets have a write version even without publication or an active translation', () =>
+  customScenario([Model.collection({ name: model, localization: 'field', fields: { title: text({ localized: true }) } })],
+    async ({ services: { api }, dashboard }) => {
+      const client = await dashboard()
+      const { id, version } = await api.create({ model, locale: 'en', data: { title: 'News' } })
+      const read = () => client.getDocument(model, id, 'pl', undefined, 'draft', true)
+      const initial = await read()
+      expect(initial.document).toBeNull()
+      expect(initial.workspace.version).toBe(version)
+      const input = { model, id, locale: 'pl', expectedVersion: initial.workspace.version, data: { title: 'Wiadomości' } }
+      const updated = await api.createLocale(input)
+      expect((await read()).workspace.version).toBe(updated.version)
+      expect(updated.version).toBeGreaterThan(version)
+    }), 30000)
