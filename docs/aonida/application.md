@@ -272,11 +272,12 @@ An integration can verify an external proof for a user already linked to a local
 ```ts
 import { Config } from 'aonida'
 import { verifyProof, linkedSession } from './identity.js'
+import type { IdentityProvider } from 'aonida'
 
 export default Config({
   authentication: {
     identityProviders: {
-      partner: { verify: verifyProof, session: linkedSession },
+      partner: { verify: verifyProof, session: linkedSession } satisfies IdentityProvider,
     },
   },
 })

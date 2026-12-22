@@ -77,3 +77,12 @@ auth.user?.session
 auth.actor = undefined
 const given: string | undefined = auth.user?.firstName
 void given
+
+const partner: import('aonida').IdentityProvider = {
+  async verify(request) { return request.headers.get('proof') ? 'test' : undefined },
+  async session() { return undefined },
+}
+void partner
+// @ts-expect-error a provider cannot mint a trusted actor
+const mint: import('aonida').IdentityProvider['verify'] = async () => ({ superAdmin: true })
+void mint

@@ -33,7 +33,7 @@ export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' 
   readonly administration?: { readonly readOnly?: boolean }
   readonly delivery?: { readonly localAssetIds?: readonly string[]; readonly outbox?: Omit<NonNullable<PostgresOptions['outbox']>, 'logger'> }
   readonly authentication?: {
-    readonly identityProviders?: NonNullable<import('../../../modules/auth/authentication.js').AuthenticationOptions['identityProviders']>
+    readonly identityProviders?: Readonly<Record<string, import('../../../modules/auth/authentication.js').IdentityProvider>>
     readonly baseURL?: string
     readonly trustedOrigins?: readonly string[]
     readonly secret?: string
