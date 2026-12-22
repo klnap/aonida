@@ -367,3 +367,32 @@ export const loans = Module({
 Include the message key in the module's Dashboard translations. Keep payloads small and non-sensitive. A definition describes a notice and validates its data. It grants no permission to read the referenced document or send a notice on another user's behalf. Email requires a template and configured delivery.
 
 The framework registers its built-in notices through the same module contract under `inboxNotifications`. Choose a distinct module name. Duplicate notification types fail validation before storage opens.
+
+## Register an advisory content rule
+
+### Use Cases
+
+An editorial module can flag a draft without a summary. The editor sees a warning and can still save the record. A module can also consult a declared peer's synchronous policy when deciding whether to show a recommendation.
+
+### Example Usage
+
+```ts
+import { Module } from 'aonida'
+
+export const editorial = Module({
+  name: 'editorial',
+  qualityRules: [{
+    id: 'summary',
+    evaluate({ model, data, scope }) {
+      if (model !== 'article' || scope !== 'shared' || data.summary) return []
+      return [{
+        field: 'summary',
+        message: 'Consider adding a summary.',
+        presentation: { key: 'modules.editorial.summary' },
+      }]
+    },
+  }],
+})
+```
+
+This example assumes a shared `summary` field on `article`. Register the message in the module's Dashboard translations. Checks run synchronously on a read-only copy of each inspected scope. Facade calls use the rule owner's declared dependencies even when the caller can access additional modules. Keep checks free of side effects. Put publication blockers in authoritative validation.

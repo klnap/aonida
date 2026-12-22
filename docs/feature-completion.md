@@ -1,5 +1,15 @@
 # Feature Completion Ledger
 
+## Stage 16.9 Module boundaries and extensions
+
+**A–B · Private Level 2.** The [ownership matrix](architecture/native-module-boundaries.md) distinguishes runtime imports from declared dependencies. Static checks cover source and runtime dependency graphs and retain the cycle gate. New private edges are rejected outside the exact source exceptions. See the [register](architecture/outstanding-qualification.md#engineering-limitations) for remaining migration obligations.
+
+**Registration.** The composition root selects Auth, RBAC and inbox declarations. Four existing inbox types now use the same notification collection as installed modules. The [service tests](../packages/aonida/src/application/app-services.test.ts) cover active and disabled contributions, hidden callbacks and duplicate rejection before database initialization. The [external examples](aonida/external-modules.md#contribute-inbox-notifications) emitted strict NodeNext declarations against a packed framework and ran on Node and Bun. The in-app overload avoids TS2322 and TS2742 without changing validation or email delivery.
+
+**Execution.** In an isolated PostgreSQL request, an advisory rule previously saw the host's notifications module without declaring it. With owner binding it can resolve required inventory, receives a denial for notifications and returns control to the unrestricted host resolver. The same test preserves rollback and durable delivery checks. No schema or historical migration changed.
+
+**Cost.** A local offline empty schema compile took 0.064 ms median before and 0.076 ms after registration changed, over 100 warm samples each. These are isolated compiler observations, with no HTTP or database work added for resolution. They do not measure total startup or qualify F8.
+
 ## Stage 16.8.L Engineering Hardening
 
 **Private Level 2 evidence.** See the [engineering limitations](architecture/outstanding-qualification.md#engineering-limitations) for current decisions. These findings support native migration using the existing module graph. Redirects stays disabled.

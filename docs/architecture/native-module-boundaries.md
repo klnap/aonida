@@ -4,7 +4,7 @@ Stage 16.9.A · Inventory at `fe41533f`. Start with the row for the feature and 
 
 ## Ownership and dependencies
 
-The last column reports outgoing production runtime imports across native folders outside Dashboard, including UI and SQL helpers. These are source dependencies, including legacy private calls. The actual configured dependency graph starts with `rbac → auth` in `auth/security.ts` plus application registrations. Reciprocal folder imports do not imply a file cycle or authorize reciprocal module calls. Never copy them wholesale into required dependencies.
+The last column reports outgoing production runtime imports across native folders outside Dashboard, including UI and SQL helpers. These are source dependencies, including legacy private calls. The configured dependency graph starts with `rbac → auth` in `auth/security.ts`, independent `inboxNotifications` since 16.9.B and explicit application registrations. Reciprocal folder imports do not imply a file cycle or authorize reciprocal module calls. Never copy them wholesale into required dependencies.
 
 | Migration owner and exclusive paths | Domain responsibility | Integration to move or coordinate | Runtime peers |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@ The last column reports outgoing production runtime imports across native folder
 | Media · media/ | uploads, catalog, usage, rendering, processing | api/public-media.ts and api/media-range.ts share delivery. Coordinate storage providers, reference pairs and editor controls | auth, content |
 | Localization · localization/ | locale policies, project settings, translation, glossary | Coordinate locale validation in models/schema.ts, api/management.ts and dashboard/models/components/glossary.ts | comments, content, media |
 | Collaboration · comments/ | discussion, editor presence and coordination | Move admin presence and coordination handlers together with document access checks. Keep presence separate from Auth session activity | auth, localization |
-| Notifications · notifications/ | inbox, templates, mail delivery | Built-in types bypass module contributions in application/app-services.ts. Use Module.notifications in 16.9.B | auth, comments, jobs, localization |
+| Notifications · notifications/ | inbox, templates, mail delivery | Since 16.9.B, application/native-modules.ts selects inboxNotifications through Module.notifications. Keep delivery and templates with their owner. | auth, comments, jobs, localization |
 | Jobs · jobs/ | job claiming, retries, worker state | Keep generic dispatch and transaction scope. Move feature-specific job definitions to the features using them | content |
 | Workflows · workflows/ | durable plans, journal and authority | Coordinate app service construction and database/postgres/native-owners.ts. Preserve replay and authorization on resume | auth, jobs |
 | Transfer · content-transfer/ | import/export and artifacts | Own transfer operations and jobs, coordinate admin handlers and generated clients | auth, content, jobs |
