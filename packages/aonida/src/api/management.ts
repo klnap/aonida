@@ -705,13 +705,22 @@ export interface ManagementCollectionChangeResponse {
   readonly records: readonly CollectionChangeRecord[]
 }
 
+// The original JSON responses are closed. Expose routing only with configuration access.
+export const routingMediaType = 'application/vnd.aonida.localization+json'
+
+export function managementLocale<T extends { group?: string | null; fallback?: string | null }>(
+  { group: _group, fallback: _fallback, ...locale }: T,
+) {
+  return locale
+}
+
 export function managementProjectSummary(project: ProjectLocalizationState): ManagementProjectSummary {
   return {
     initialized: project.initialized,
     ...(project.projectName === undefined ? {} : { projectName: project.projectName }),
     ...(project.defaultLocale === undefined ? {} : { defaultLocale: project.defaultLocale }),
     ...(project.initializedAt === undefined ? {} : { initializedAt: project.initializedAt }),
-    locales: project.locales.map(locale => ({ ...locale })),
+    locales: project.locales.map(managementLocale),
   }
 }
 
@@ -723,7 +732,7 @@ export function managementLocalesResponse(project: ProjectLocalizationState): Ma
   return {
     contractVersion: 1,
     ...(project.defaultLocale === undefined ? {} : { defaultLocale: project.defaultLocale }),
-    locales: project.locales.map(locale => ({ ...locale })),
+    locales: project.locales.map(managementLocale),
   }
 }
 

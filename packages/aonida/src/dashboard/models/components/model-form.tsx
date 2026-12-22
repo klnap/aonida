@@ -61,7 +61,7 @@ import { comparisons, evaluateCondition, equalContent } from 'aonida/contracts/d
 import { resolveDashboardText } from 'aonida/models/i18n'
 import { EditorialGrid, EditorialGridCell } from '../../components/editorial-grid.js'
 import { TranslationCell } from './translation-cell.js'
-import { LocaleLabel, localeName } from '../../components/locale-label.js'
+import { LocaleLabel, groupedLocales, localeName } from '../../components/locale-label.js'
 import { allLocaleOption } from '../../workspace/locale-scope.js'
 import { DocumentNavigation, EditorialFields, editorialField, revealEditorialField } from './editorial-navigation.js'
 import type { EditorialFilter } from './editorial-navigation.js'
@@ -1767,7 +1767,7 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
   const baseline = useRef(structuredClone(initial))
   const [order] = useState(() => workspace.locales.map(item => item.locale))
   const [layout, saveLayout] = useTranslationGridPreference(preferenceScope, model.id)
-  const available = order.filter(code => workspace.locales.some(item => item.locale === code))
+  const available = groupedLocales(order.filter(code => workspace.locales.some(item => item.locale === code)), metadata)
   const visible = visibleLanguages(available, layout.visible)
   const [search, setSearch] = useState('')
   const source = workspace.sourceLocale && available.includes(workspace.sourceLocale)

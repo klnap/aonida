@@ -52,7 +52,7 @@ import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from '../../w
 import { creationTitle, displayValue, formatDate, humanize } from '../../components/dashboard-format.js'
 import { ErrorPanel, InlineError, NotFound } from '../../components/dashboard-states.js'
 import { useBootstrap, useDashboardClient } from '../../api/dashboard-queries.js'
-import { LocaleLabel, localeName } from '../../components/locale-label.js'
+import { LocaleLabel, groupedLocales, localeName } from '../../components/locale-label.js'
 import { Page } from '../../layouts/page.js'
 import { useTranslation } from 'react-i18next'
 import { DashboardMessageError, message, messageText } from '../../i18n/errors.js'
@@ -893,7 +893,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
               <FocusModal.Description ref={spreadsheetTitle} tabIndex={-1} className="text-sm text-ui-fg-subtle">{model.label}</FocusModal.Description>
               {allLocales && <Select size="small" value={cellLocale} onValueChange={value => { if (sheet.commit()) setCellLocale(value) }}>
                 <Select.Trigger aria-label={t('collections.editCells.locale')} className="w-auto"><Select.Value placeholder={t('collections.editCells.chooseLocale')} /></Select.Trigger>
-                <Select.Content>{locales.map(code => <Select.Item value={code} key={code} textValue={localeName(code, localeMetadata)}>
+                <Select.Content>{groupedLocales(locales, localeMetadata).map(code => <Select.Item value={code} key={code} textValue={localeName(code, localeMetadata)}>
                   <LocaleLabel locale={code} metadata={localeMetadata} />
                 </Select.Item>)}</Select.Content>
               </Select>}
@@ -930,7 +930,7 @@ function TranslationCount({ model, id, count, locale, stage }: { model: Dashboar
   const locales = model.effectiveLocales ?? bootstrap.data?.locales ?? []
   const available = new Set(details.data?.translations.map(item => item.locale) ?? [])
   const lifecycle = new Map(details.data?.lifecycle?.locales.map(item => [item.locale, item]) ?? [])
-  const visible = locales.filter(code => `${code} ${localeName(code, bootstrap.data?.localeMetadata)}`.toLowerCase().includes(filter.toLowerCase()))
+  const visible = groupedLocales(locales, bootstrap.data?.localeMetadata).filter(code => `${code} ${localeName(code, bootstrap.data?.localeMetadata)}`.toLowerCase().includes(filter.toLowerCase()))
   return <Popover open={open} onOpenChange={setOpen}><Popover.Trigger asChild><Button type="button" size="sm" variant="secondary" className="font-normal tabular-nums" aria-label={t('collections.translationCount.label', { count, total: locales.length })}>{t('collections.translationCount.fraction', { available: count, configured: locales.length })}</Button></Popover.Trigger><Popover.Content align="start" className="w-[min(310px,calc(100vw-24px))]"><div className="mb-3 grid gap-1 text-sm [&>span]:text-ui-fg-subtle"><strong className="font-normal">{t('collections.translationCount.title')}</strong><span>{t('collections.translationCount.summary', { available: count, configured: locales.length })}</span></div><SearchInput className="mb-2" aria-label={t('collections.translationCount.searchLanguages')} value={filter} onChange={event => setFilter(event.target.value)} />{details.isError ? <InlineError error={details.error} retry={() => void details.refetch()} /> : !details.data ? <div className="grid gap-2"><Skeleton className="h-8 w-full" /><Skeleton className="h-8 w-full" /></div> : <div className="max-h-[min(380px,55vh)] overflow-auto overscroll-contain">{visible.map(code => { const status = stage === 'published' ? lifecycle.get(code)?.published ? 'published' : 'missing' : lifecycle.get(code)?.status ?? (available.has(code) ? 'draft' : 'missing'); return <Link key={code} to={dashboardRoutes.document} params={{ model: model.id, id }} search={{ locale: code, stage }} className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-ui-bg-subtle data-[current=true]:bg-ui-bg-subtle focus-visible:ring-3 focus-visible:ring-ui-border-interactive/30 [&>span:first-child]:grid [&_small]:text-ui-fg-subtle" data-current={code === locale} onClick={() => setOpen(false)}><span><strong className="font-normal"><LocaleLabel locale={code} metadata={bootstrap.data?.localeMetadata} /></strong><small>{code}</small></span><span className="text-xs text-ui-fg-subtle data-[status=published]:text-ui-tag-green-text data-[status=modified]:text-ui-fg-interactive" data-status={status}>{t(`collections.translationCount.status.${status}`)}</span></Link> })}</div>}</Popover.Content></Popover>
 }
 

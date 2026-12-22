@@ -311,7 +311,7 @@ export interface DashboardBootstrap {
   readonly projectInitialized: boolean
   readonly setupAvailable: boolean
   readonly locales: readonly string[]
-  readonly localeMetadata?: Readonly<Record<string, { readonly label?: string; readonly flag?: string; readonly flagUrl?: string; readonly direction?: 'ltr' | 'rtl' }>>
+  readonly localeMetadata?: Readonly<Record<string, { readonly label?: string; readonly group?: string; readonly flag?: string; readonly flagUrl?: string; readonly direction?: 'ltr' | 'rtl' }>>
   readonly defaultLocale?: string
   readonly models: readonly DashboardModel[]
 }

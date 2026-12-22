@@ -1,3 +1,4 @@
+import { CONTENT_QUERY_PATH, createContentRequestHandler } from '../src/api/content-http.js'
 import { bindContentCredential } from '../../modules/content/public/credential-access.js'
 import { postgresCache, preparePostgresCache } from '../src/providers/cache/postgres.js'
 import { expect, test, vi } from 'vite-plus/test'
@@ -487,5 +488,62 @@ test('fresh publishable grants isolate principals, field changes and revocation 
       expect(await app.content.query(query)).toEqual(initial)
       expect((await app.diagnostics()).cache).toMatchObject({ fills: 4, hits: 1, entries: 4 })
     } finally { await app.close() }
+  })
+}, 30000)
+
+test('fallback respects grants, never materializes a translation, and invalidates warm reads across instances', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    let calls = 0
+    const reader = await createAppServices({ models, database: postgres({ url, onQuery: () => { calls++ } }), providers: { cache: memoryCache() } })
+    const writer = await createAppServices({ models, database: postgres({ url }) })
+    try {
+      const model = 'landing'
+      const locale = 'en-US'
+      const api = writer.api
+      const request = { operation: 'single', model, locale, select: { title: true, brand: true } }
+      const read = () => reader.content.query(request)
+      const page = await api.update({ model, locale: 'en', data: { title: 'Home', brand: 'Catalog' } })
+      await writer.project.registerLocale({ code: locale, group: 'English' })
+      expect(await read()).toBeNull()
+      await writer.project.updateLocale({ code: locale, fallback: 'en' })
+      for (let i = 0; i < 2; i++) expect(await read()).toEqual({ title: 'Home', brand: 'Catalog' })
+      const handle = createContentRequestHandler(reader.content)
+      const get = (tag?: string) => handle(new Request('https://test.local' + CONTENT_QUERY_PATH + '?query=' + encodeURIComponent(JSON.stringify(request)),
+        { headers: tag ? { 'If-None-Match': tag } : {} }))
+      const firstTag = (await get()).headers.get('etag')!
+      expect(firstTag).toBeTruthy()
+      expect((await get(firstTag)).status).toBe(304)
+      const fields = ['title', 'brand'].map(path => ({ path, read: true, filter: false, sort: false, search: false }))
+      const scoped = (key: string[], allowed: string[]) => reader.content.query(request, {
+        publishableGrants: [{ model, locales: allowed, operations: ['singleton'], fields }], keyScope: { models: [model], locales: key },
+      })
+      const both = [locale, 'en']
+      expect(await scoped([locale], both)).toBeNull()
+      expect(await scoped(both, [locale])).toBeNull()
+      await expect(scoped(['en'], both)).rejects.toMatchObject({ code: 'CONTENT_KEY_FORBIDDEN' })
+      calls = 0
+      expect(await scoped(both, both)).toEqual({ title: 'Home', brand: 'Catalog' })
+      const routedCalls = calls
+      calls = 0
+      await reader.content.query({ ...request, locale: 'en' }, { keyScope: { models: [model], locales: both } })
+      expect(routedCalls).toBe(calls)
+      expect(await api.get({ model, locale })).toBeNull()
+      const edit = await api.update({ model, id: page.id, locale: 'en', scope: 'localized', expectedVersion: page.version!, data: { title: 'Updated' } })
+      expect(await read()).toEqual({ title: 'Updated', brand: 'Catalog' })
+      const response = await get(firstTag)
+      expect(response.status).toBe(200)
+      const nextTag = response.headers.get('etag')!
+      expect(nextTag).not.toBe(firstTag)
+      await writer.project.updateLocale({ code: locale, fallback: null })
+      expect((await get(nextTag)).status).toBe(200)
+      expect(await read()).toBeNull()
+      await writer.project.updateLocale({ code: locale, fallback: 'en' })
+      await api.createLocale({ model, id: page.id, locale, expectedVersion: edit.version!, data: { title: '' } })
+      expect(await read()).toEqual({ title: '', brand: 'Catalog' })
+    } finally { await reader.close(); await writer.close() }
   })
 }, 30000)
