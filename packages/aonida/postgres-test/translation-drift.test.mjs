@@ -157,3 +157,34 @@ test('all-language sheets have a write version even without publication or an ac
       expect((await read()).workspace.version).toBe(updated.version)
       expect(updated.version).toBeGreaterThan(version)
     }), 30000)
+
+test('batch review checks every baseline atomically and collection counts follow source edits', () =>
+  drift(async ({ services: { api }, dashboard }) => {
+    const client = await dashboard()
+    const { id, version } = await api.create({
+      model, locale: 'en', data: { title: 'Kit', subtitle: 'New', slug: 'kit' },
+    })
+    const other = await api.create({ model, locale: 'en', data: { title: 'Lens' } })
+    const target = await api.createLocale({
+      model, id, locale: 'pl', data: { title: 'Zestaw', subtitle: 'Nowy' }, expectedVersion: version,
+    })
+    const read = async () => (await api.getLocalization({ model, id })).locales.find(item => item.locale === 'pl')
+    const counts = () => api.getTranslationCounts({ model, ids: [id, other.id], reviewLocale: 'pl' })
+    const { reviews, coverage } = await read()
+    expect(coverage).toEqual({ applicable: 2, translated: 2, reviewed: 0, outdated: 0, unreviewed: 2 })
+    expect((await counts())[1].coverage).toMatchObject({ applicable: 1, translated: 0, reviewed: 0 })
+    const batch = additional => client.reviewTranslation(model, id, {
+      field: 'title', locale: 'pl', expectedVersion: target.version, baseline: reviews.title.baseline, additional,
+    })
+    await expect(batch([{ field: 'subtitle', baseline: reviews.title.baseline }])).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    await expect(batch([{ field: 'title', baseline: reviews.title.baseline }])).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+    expect((await read()).coverage).toEqual(coverage)
+    await batch([{ field: 'subtitle', baseline: reviews.subtitle.baseline }])
+    expect((await read()).coverage.reviewed).toBe(2)
+    const update = await api.update({ model, id, locale: 'en', expectedVersion: target.version, data: { subtitle: 'Updated' } })
+    const summary = (await read()).coverage
+    expect(summary).toEqual({ applicable: 2, translated: 2, reviewed: 1, outdated: 1, unreviewed: 0 })
+    expect((await counts())[0].coverage).toEqual(summary)
+    await api.update({ model, id, locale: 'en', expectedVersion: update.version, data: { subtitle: 'New' } })
+    expect((await counts())[0].coverage.reviewed).toBe(2)
+  }), 30000)

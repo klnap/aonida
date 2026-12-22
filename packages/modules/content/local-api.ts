@@ -29,7 +29,7 @@ import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveR
 import { mergePublication } from './snapshot.js'
 import { enforceControlledWrite, isBusinessActivity } from './controlled.js'
 import { diffContent, equalContent } from './diff.js'
-import { fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from './localization.js'
+import { translationCoverage, fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from './localization.js'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization/localization.js'
 import type { EmailService } from 'aonida/email'
 import { evaluateComputedFields, expressionFieldPaths } from './computation.js'
@@ -1556,7 +1556,38 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return null
   }
 
-  async function getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<readonly TranslationCounts[]> {
+  async function reviewEvidence(connection: DatabaseOperations, model: string, ids: readonly string[], source: string, locale?: string) {
+    const reviews = new Map<string, { baseline: string; previousRevision?: string }>()
+    const { docs } = await connection.listOperationRecords({
+      resourceType: 'translation-review', resourceModel: model, action: 'translation.review',
+      latestTranslationReviews: { ids, source }, ...(locale ? { locale } : {}), limit: 100, offset: 0,
+    })
+    for (const record of docs) for (const value of record.changes) {
+      const metadata = fieldRecord(value)
+      if (metadata.sourceLocale !== source || typeof metadata.targetId !== 'string' || typeof metadata.baseline !== 'string') continue
+      const key = JSON.stringify([metadata.targetId, metadata.field ?? record.changedFields[0]])
+      if (!reviews.has(key)) reviews.set(key, { baseline: metadata.baseline, ...(typeof metadata.revision === 'string' ? { previousRevision: metadata.revision } : {}) })
+    }
+    return reviews
+  }
+
+  function fieldReviewStates(fields: readonly CompiledField[], id: string, values: unknown, baselines: ReadonlyMap<string, string | undefined>,
+    reviews: Awaited<ReturnType<typeof reviewEvidence>>) {
+    const result: Record<string, TranslationReviewState> = {}
+    for (const field of fields) {
+      if (!meaningful(field, fieldValue(values, field.path))) continue
+      const baseline = baselines.get(field.path)
+      const reviewed = reviews.get(JSON.stringify([id, field.path]))
+      result[field.path] = {
+        status: !baseline ? 'source-unavailable' : !reviewed ? 'not-reviewed' : baseline === reviewed.baseline ? 'up-to-date' : 'review-needed',
+        ...(baseline ? { baseline } : {}),
+        ...(reviewed?.previousRevision ? { previousRevision: reviewed.previousRevision } : {}),
+      }
+    }
+    return result
+  }
+
+  async function getTranslationCounts(input: { readonly reviewLocale?: string; readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<readonly TranslationCounts[]> {
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
     if (model.localization === 'none') throw new OperationError('INVALID_OPERATION', `Model "${model.id}" does not support translations.`)
@@ -1568,7 +1599,29 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }
     const stored = await connection.getTranslationCounts({ model: model.id, ids, stage })
     const byId = new Map(stored.map(summary => [summary.id, summary.count]))
-    return ids.map(id => ({ id, available: byId.get(id) ?? 0 }))
+    const summaries = ids.map(id => ({ id, available: byId.get(id) ?? 0 }))
+    const source = schema.translationDrift?.sourceLocale
+    const target = input.reviewLocale
+    if (!ids.length || !source || !target || source === target || !model.publishing || stage !== 'draft') return summaries
+    const locales = await modelLocales(model, connection)
+    if (!locales.includes(source) || !locales.includes(target)) return summaries
+    const fields = localizedFields(model.fields, true)
+    const page = async (locale: string) => {
+      const result = await connection.findDocuments({ model: model.id, locale, stage, allLocales: true,
+        where: compileWhere(model, { id: { in: ids } }, stage)!, sort: [], limit: ids.length, offset: 0 })
+      return new Map(result.records.map(record => [record.document.id, record]))
+    }
+    const [sources, targets, reviews] = await Promise.all([page(source), page(target), reviewEvidence(connection, model.id, ids, source, target)])
+    return summaries.map(summary => {
+      const record = targets.get(summary.id)
+      if (!record) return summary
+      const original = sources.get(summary.id)?.localeDocument?.data
+      const baselines = new Map(fields.map(field => [field.path, sourceBaseline(field, fieldValue(original, field.path))]))
+      const stored = record.localeDocument
+      const states = stored ? fieldReviewStates(fields, stored.id, stored.data, baselines, reviews) : {}
+      const values = overlayFields(record.document.data, stored?.data ?? {}, model.fields)
+      return { ...summary, coverage: translationCoverage(model.fields, values, baselines, states) }
+    })
   }
 
   async function getLocalization(input: { model: string; id: string; stage?: 'draft' | 'published'; includeReviews?: boolean; context?: OperationContext }, transaction?: DatabaseTransaction): Promise<LocalizationWorkspace | null> {
@@ -1609,26 +1662,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const sourceLocale = stage === 'draft' && model.publishing && input.includeReviews !== false && configuredSourceLocale && localeCodes.includes(configuredSourceLocale)
       ? configuredSourceLocale : undefined
     const fields = sourceLocale ? localizedFields(model.fields, true) : []
-    const reviews = new Map<string, { baseline: string; previousRevision?: string }>()
-    if (sourceLocale && fields.length) {
-      const wanted = new Set(snapshot.locales.flatMap(item => item.working && item.locale !== sourceLocale
-        ? fields.map(field => JSON.stringify([item.working!.id, field.path])) : []))
-      for (let offset = 0; wanted.size && snapshot.working; offset += 100) {
-        const page = await connection.listOperationRecords({
-          resourceType: 'translation-review', resourceModel: model.id, resourceId: input.id, action: 'translation.review',
-          limit: 100, offset,
-        })
-        for (const record of page.docs) {
-          const metadata = fieldRecord(record.changes[0])
-          if (metadata.sourceLocale !== sourceLocale || typeof metadata.targetId !== 'string' || typeof metadata.baseline !== 'string') continue
-          const key = JSON.stringify([metadata.targetId, record.changedFields[0]])
-          if (!wanted.delete(key)) continue
-          reviews.set(key, { baseline: metadata.baseline, ...(typeof metadata.revision === 'string' ? { previousRevision: metadata.revision } : {}) })
-        }
-        if (page.docs.length < 100) break
-      }
-    }
-
+    const reviews = sourceLocale && fields.length && snapshot.locales.some(item => item.working && item.locale !== sourceLocale)
+      ? await reviewEvidence(connection, model.id, [input.id], sourceLocale) : new Map()
     const source = snapshot.locales.find(item => item.locale === sourceLocale)?.working
     const baselines = new Map(fields.map(field => [field.path, sourceBaseline(field, fieldValue(source?.data, field.path))]))
     const sharedValues = parent ? await computedScope(model, parent.data, undefined, stage, connection, 'document') : null
@@ -1653,18 +1688,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         const modified = item?.working && item.published && !sameJson(item.working.data, item.published.data)
         const hasHierarchyChanges = structural.get(locale)?.has(input.id) ?? false
         const status = !stored ? 'missing' : stage === 'published' ? 'published' : !model.publishing || !item?.published ? 'draft' : modified || hasSharedChanges || hasHierarchyChanges ? 'modified' : 'published'
-        const fieldReviews: Record<string, TranslationReviewState> = {}
-        if (sourceLocale && locale !== sourceLocale && stored) for (const field of fields) {
-          if (!meaningful(field, fieldValue(values, field.path))) continue
-          const baseline = baselines.get(field.path)
-          const reviewed = reviews.get(JSON.stringify([stored.id, field.path]))
-          fieldReviews[field.path] = {
-            status: !baseline ? 'source-unavailable' : !reviewed ? 'not-reviewed' : baseline === reviewed.baseline ? 'up-to-date' : 'review-needed',
-            ...(baseline ? { baseline } : {}),
-            ...(reviewed?.previousRevision ? { previousRevision: reviewed.previousRevision } : {}),
-          }
-        }
+        const fieldReviews = sourceLocale && locale !== sourceLocale && stored
+          ? fieldReviewStates(fields, stored.id, values, baselines, reviews) : {}
         return { locale, values, started, status, published: Boolean(item?.published),
+          ...(input.includeReviews === false ? {} : { coverage: translationCoverage(model.fields,
+            overlayFields(parent?.data ?? {}, values ?? {}, model.fields), baselines, fieldReviews) }),
           ...(hasHierarchyChanges ? { hasHierarchyChanges } : {}),
           ...(stage === 'draft' ? { hasLocalizedChanges: Boolean(item?.working && (!item.published || modified)) } : {}),
           ...readiness,
@@ -1681,25 +1709,38 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     assertTypeId(input.id, 'doc')
     const locale = (await resolveLocale(model, input.locale, db))!
     if (!(await modelLocales(model, db)).includes(sourceLocale)) throw new OperationError('INVALID_LOCALIZATION', `Register and select Translation Drift source locale "${sourceLocale}" for model "${model.id}" before reviewing translations.`)
-    const field = localizedFields(model.fields, true).find(candidate => candidate.path === input.field)
-    if (!field || locale === sourceLocale) throw new OperationError('INVALID_OPERATION', 'Select a reviewable localized field and a different target locale.')
-    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 || !/^[a-f0-9]{64}$/.test(input.baseline)) {
-      throw new OperationError('INVALID_OPERATION', 'Review requires the version and source baseline shown in the editor.')
+    const requested = [input, ...(input.additional ?? [])]
+    if (requested.length > 100 || new Set(requested.map(item => item.field)).size !== requested.length ||
+      !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 || requested.some(item => !/^[a-f0-9]{64}$/.test(item.baseline))) {
+      throw new OperationError('INVALID_OPERATION', 'Review requires a version and source baselines for up to 100 distinct fields.')
     }
+    const available = localizedFields(model.fields, true)
+    const selected = requested.map(item => {
+      const field = available.find(candidate => candidate.path === item.field)
+      if (!field || locale === sourceLocale) throw new OperationError('INVALID_OPERATION', 'Select a reviewable localized field and a different target locale.')
+      return { field, baseline: item.baseline }
+    })
     const version = await lockVersion(db, model.id, input.id, input.expectedVersion)
+    const identity = { model: model.id, id: input.id, ...(input.context ? { context: input.context } : {}) }
+    await assertRecordAccess({ ...identity, operation: 'read', locale: sourceLocale }, db)
+    await assertRecordAccess({ ...identity, operation: 'read', locale }, db)
+    await assertRecordAccess({ ...identity, operation: 'update', locale }, db)
     const source = await db.getDocumentWithLocale({ model: model.id, id: input.id, locale: sourceLocale, stage: 'draft' })
     const target = await db.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'draft' })
-    const baseline = sourceBaseline(field, fieldValue(source?.localeDocument?.data, field.path))
-    if (baseline !== input.baseline) throw new OperationError('CONCURRENCY_CONFLICT', 'The source value changed. Open the latest source and review it again.')
-    if (!target?.localeDocument || !meaningful(field, fieldValue(target.localeDocument.data, field.path))) {
-      throw new OperationError('INVALID_OPERATION', 'Save the target translation before marking it reviewed.')
-    }
     const revision = (await db.listRevisions({ model: model.id, id: input.id, locale: sourceLocale, includeSnapshot: true, limit: 1, offset: 0 })).docs[0]
-    const reference = revision && sourceBaseline(field, fieldValue(revision.snapshot, field.path)) === baseline ? revision.id : undefined
+    const changes = selected.map(({ field, baseline }) => {
+      if (sourceBaseline(field, fieldValue(source?.localeDocument?.data, field.path)) !== baseline) {
+        throw new OperationError('CONCURRENCY_CONFLICT', 'The source value changed. Open the latest source and review it again.')
+      }
+      if (!target?.localeDocument || !meaningful(field, fieldValue(target.localeDocument.data, field.path))) {
+        throw new OperationError('INVALID_OPERATION', 'Save the target translation before marking it reviewed.')
+      }
+      const reference = revision && sourceBaseline(field, fieldValue(revision.snapshot, field.path)) === baseline ? revision.id : undefined
+      return { field: field.path, sourceLocale, targetId: target.localeDocument.id, baseline, ...(reference ? { revision: reference } : {}) }
+    })
     await recordActivity({
       action: 'translation.review', resource: { type: 'translation-review', model: model.id, id: input.id },
-      locale, scope: 'localized', versionBefore: version, versionAfter: version, changedFields: [field.path],
-      changes: [{ sourceLocale, targetId: target.localeDocument.id, baseline, ...(reference ? { revision: reference } : {}) }],
+      locale, scope: 'localized', versionBefore: version, versionAfter: version, changedFields: changes.map(change => change.field), changes,
       ...(input.context ? { context: input.context } : {}),
     }, db, [])
   }

@@ -766,6 +766,23 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         if (input.from) predicates.push(sql`${sql.identifier('created_at')} >= ${input.from}`)
         if (input.to) predicates.push(sql`${sql.identifier('created_at')} < ${input.to}`)
         const where = sql.join(predicates, sql` AND `)
+        if (input.latestTranslationReviews) {
+          const { ids, source } = input.latestTranslationReviews
+          if (!ids.length) return { docs: [], totalDocs: 0 }
+          // Older acknowledgements used the first changed field. A batch carries the path per entry.
+          const latest = rowsOf(await executor.execute(sql`
+            SELECT DISTINCT ON (resource_id, entry->>'targetId', COALESCE(entry->>'field', changed_fields[1]))
+              log.id, operation_id, correlation_id, action, actor_type, actor_id, source, resource_type,
+              resource_model, resource_id, locale, scope, version_before, version_after, created_at,
+              ARRAY[COALESCE(entry->>'field', changed_fields[1])] AS changed_fields,
+              jsonb_build_array(entry) AS changes, revision_references
+            FROM public.operation_logs log CROSS JOIN LATERAL jsonb_array_elements(log.changes) AS items(entry)
+            WHERE ${where} AND resource_id IN (${sql.join(ids.map(id => sql`${id}`), sql`, `)})
+              AND entry->>'sourceLocale' = ${source}
+            ORDER BY resource_id, entry->>'targetId', COALESCE(entry->>'field', changed_fields[1]), created_at DESC, id DESC
+          `))
+          return { docs: latest.map(operationRow), totalDocs: latest.length }
+        }
         if (input.latestForResourceIds?.length) {
           const latest = rowsOf(await executor.execute(sql`
             SELECT DISTINCT ON (resource_id) * FROM ${sql.identifier('public', 'operation_logs')} WHERE ${where}

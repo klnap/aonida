@@ -1157,7 +1157,7 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/locales`, 'POST', input, documentFor(id, input.locale))
   }
 
-  async reviewTranslation(model: string, id: string, input: { locale: string; field: string; baseline: string; expectedVersion: number }): Promise<void> {
+  async reviewTranslation(model: string, id: string, input: { locale: string; field: string; baseline: string; additional?: readonly { field: string; baseline: string }[]; expectedVersion: number }): Promise<void> {
     await this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/translation-review`, 'POST', input,
       (value): value is { reviewed: true } => isRecord(value) && value.reviewed === true)
   }
