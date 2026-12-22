@@ -1,3 +1,4 @@
+import { ViewRegion } from '../view-regions.js'
 import { ListState } from "../view-state.js"
 import { ResourceTags, TagFilterButton, useTagColumn } from '../../components/native-tags.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
@@ -115,10 +116,11 @@ function collectionWhere(model: DashboardModel, search: SearchState): Record<str
   return clauses.length === 1 ? clauses[0] : { and: clauses }
 }
 
-export function ModelTable({ model: id, routeOutlet = false, showHeading = false }: {
+export function ModelTable({ model: id, routeOutlet = false, showHeading = false, initialPageSize = 20 }: {
   model: string
   routeOutlet?: boolean
   showHeading?: boolean
+  initialPageSize?: number | undefined
 }): UI {
   const { t } = useTranslation('dashboard')
   const router = useRouter()
@@ -126,6 +128,8 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
   const location = useRouterState({ select: state => state.location })
   const dashboardClient = useDashboardClient()
   const routeSearch = useSearch({ strict: false })
+  const [limit, setLimit] = useState(initialPageSize)
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("Invalid page size")
   const [tableSearch, setTableSearch] = useState<SearchState>({})
   const search = routeOutlet ? routeSearch : { locale: routeSearch.locale, stage: routeSearch.stage, ...tableSearch }
   const navigate = useNavigate()
@@ -146,7 +150,7 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
     originIndex: location.state.__TSR_index, originPage: search.page ?? 1, anchor: activeLocale }
   const creating = useRouterState({ select: state => state.matches.some(match => match.routeId === dashboardRoutes.create) })
   const organizing = useRouterState({ select: state => state.matches.some(match => match.routeId === dashboardRoutes.organize) })
-  const query = useQuery({ ...collectionOptions(dashboardClient, id, listSearch, locale, allLocales, translation),
+  const query = useQuery({ ...collectionOptions(dashboardClient, id, listSearch, locale, allLocales, translation, limit),
     enabled: Boolean(model && !model.singleton && modelInPerspective(model, stage) && (model.localization === 'none' || locale)),
     placeholderData: (previous: DashboardFindResult | undefined, previousQuery) => previousQuery?.queryKey[2] === id &&
       previousQuery?.queryKey[3] === locale && previousQuery?.queryKey[4] === stage && previousQuery?.queryKey[9] === allLocales ? previous : undefined,
@@ -222,7 +226,7 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
         <Text role="status" size="small" className="px-6 py-10 text-center text-ui-fg-subtle">{t('localization.chooseModelLocale')}</Text>
       </CollectionLayout>
       : !result
-      ? <CollectionLayout heading={showHeading ? <PageHeading title={collectionLabel} subtitle={model.description} actions={createAction} /> : undefined}>
+      ? <ViewRegion name={query.isError ? "error" : "loading"}><CollectionLayout heading={showHeading ? <PageHeading title={collectionLabel} subtitle={model.description} actions={createAction} /> : undefined}>
         {query.isError ? <>
           {listError}
           {(search.q || search.filters || search.filterExpression?.length || search.publication || search.translation || search.sort) && <div className="px-6 py-3">
@@ -231,14 +235,14 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
             </Button>
           </div>}
         </> : <CollectionSkeleton />}
-      </CollectionLayout>
+      </CollectionLayout></ViewRegion>
       : <CollectionTable key={tableScope}
         showHeading={showHeading} selectionKey={selectionKey} persistSelection={Boolean(storageScope && writable)} allLocales={allLocales} model={model}
         locale={locale} stage={stage} writable={writable} mutationsAllowed={bootstrap.data?.mutationsAllowed === true} result={result} page={search.page ?? 1} sort={listSearch.sort ?? '-updatedAt'}
         query={search.q ?? ''} filters={listSearch.filters ?? {}} refreshing={query.isPlaceholderData} updating={query.isFetching} listError={listError} staleRows={!query.data}
         searchState={{ ...listSearch, translation }} navigation={collectionNavigation} locales={model.effectiveLocales ?? bootstrap.data?.locales ?? []}
         localeMetadata={bootstrap.data?.localeMetadata} resolveMatching={resolveMatching}
-        refetchList={async () => { await query.refetch() }} refresh={refresh} openDocument={openDocument} storageScope={storageScope} savedViewKey={savedViewKey}
+        setPageSize={size => { if (!Number.isInteger(size) || size < 1 || size > 100) return; setLimit(size); setSearch({ page: 1 }) }} refetchList={async () => { await query.refetch() }} refresh={refresh} openDocument={openDocument} storageScope={storageScope} savedViewKey={savedViewKey}
         workspaceIdentity={bootstrap.data?.workspaceIdentity} actorIdentity={bootstrap.data?.recoveryIdentity}
         selectedView={search.savedView ?? ''} createAction={createAction} creating={creating}
         onOrganize={() => {
@@ -319,8 +323,9 @@ function RowActionsCell({ document, title }: { document: DashboardDocument; titl
   </DropdownMenu></div>
 }
 
-function CollectionTable({ refetchList, showHeading, allLocales, model, locale, stage, writable, mutationsAllowed, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating, onOrganize, onViewChange, transferEnabled, transferImport, transferExport, transferWhere, transferPublication, transferTranslation,
+function CollectionTable({ setPageSize, refetchList, showHeading, allLocales, model, locale, stage, writable, mutationsAllowed, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating, onOrganize, onViewChange, transferEnabled, transferImport, transferExport, transferWhere, transferPublication, transferTranslation,
   selectionKey, persistSelection, searchState, navigation, locales, localeMetadata, resolveMatching, refresh, openDocument, onQueryChange }: {
+  setPageSize(size: number): void
   refetchList(): Promise<void>
   showHeading: boolean; model: DashboardModel; locale?: string | undefined; allLocales: boolean; stage: 'draft' | 'published'; writable: boolean; mutationsAllowed: boolean
   result: DashboardFindResult; page: number; sort: string; query: string; filters: Readonly<Record<string, string>>
@@ -831,26 +836,29 @@ function CollectionTable({ refetchList, showHeading, allLocales, model, locale, 
     </Text>}
     {notice !== undefined && <Text size="small" role="status" className="text-ui-fg-subtle">{messageText(t, notice)}</Text>}
   </>
-  return <ListState.Provider value={{ model, result, page, setPage: onPage, filters, refreshing: updating,
+  return <ListState.Provider value={{ model, result, page, setPage: onPage, setPageSize, filters, refreshing: updating,
     setFilters: fields => onQueryChange({ filters: fields, page: 1 }), selection: selectedIds,
     setSelection: ids => setSelection(Object.fromEntries(ids.map(id => [id, true]))), refresh: refetchList }}>
+    <ViewRegion name="root">
     {tagRow && <ResourceTags model={model.id} documentIds={[tagRow]} locale={locale} initialOpen onClose={() => setTagRow(undefined)} />}
     {!actionBlocked && !!selectedIds.length && <ResourceTags model={model.id} documentIds={selectedIds} locale={locale} />}
     <InjectionZone name="collection.actions" context={{ model: model.id, stage, locale, canWrite: writable, view: 'collection', query, selection: selectedIds }} />
-    <InjectionZone name="collection.toolbar" context={{ model: model.id, stage, locale, canWrite: writable, view: 'collection', query, selection: selectedIds }} />
-    <InjectionZone name="collection.table" context={{ model: model.id, stage, locale, canWrite: writable, view: 'collection', query, selection: selectedIds }} />
     <DataTable instance={instance} className="min-w-0">
       <CollectionLayout
         tableToolbar={!hierarchyView}
-        heading={showHeading ? <PageHeading title={model.labels?.plural ?? model.label} subtitle={model.description} titleActions={titleActions}
-          actions={hierarchyScope || organizeAction || createAction ? <>{hierarchyScope}{organizeAction}{createAction}</> : undefined} /> : undefined}
-        toolbar={<CollectionToolbar
+        heading={showHeading ? <ViewRegion name="header"><PageHeading title={model.labels?.plural ?? model.label} subtitle={model.description} titleActions={titleActions}
+          actions={hierarchyScope || organizeAction || createAction ? <>{hierarchyScope}{organizeAction}{createAction}</> : undefined} /></ViewRegion> : undefined}
+        toolbar={<ViewRegion name="toolbar">
+          <InjectionZone name="collection.toolbar" context={{ model: model.id, stage, locale, canWrite: writable, view: 'collection', query, selection: selectedIds }} />
+          <CollectionToolbar
           views={hierarchyView ? viewSwitcher : <>{viewSwitcher}{orderedToolbarControls}</>}
           search={hierarchyView && !needsHierarchyLocale ? <SearchInput aria-label={t('hierarchy.search')} value={treeSearch} onChange={event => setTreeSearch(event.target.value)} /> : undefined}
           searchLabel={!hierarchyView && model.titleField ? t('collections.table.searchDocuments') : undefined}
-          tableMode={!hierarchyView} showFilters={!hierarchyView} refreshing={!hierarchyView && updating && !editing} />}
+          tableMode={!hierarchyView} showFilters={!hierarchyView} refreshing={!hierarchyView && updating && !editing} /></ViewRegion>}
         beforeTable={hierarchyView ? undefined : beforeTable}>
-        {hierarchyView
+        <ViewRegion name={result.results.length || hierarchyView ? "content" : "empty"}>
+          <InjectionZone name="collection.table" context={{ model: model.id, stage, locale, canWrite: writable, view: 'collection', query, selection: selectedIds }} />
+          {hierarchyView
           ? hierarchyQuery.isError
             ? <ErrorPanel title={t('collections.unavailable.loadFailed')} error={hierarchyQuery.error} retrying={hierarchyQuery.isFetching} retry={() => void hierarchyQuery.refetch()} />
             : needsHierarchyLocale
@@ -871,8 +879,8 @@ function CollectionTable({ refetchList, showHeading, allLocales, model, locale, 
               filtered: { heading: t('collections.table.noMatches'), description: t('collections.table.adjustSearch') },
             }} />
           </div>}
-        </ContextActions></CollectionCells.Provider>}
-        {!hierarchyView && !staleRows && <DataTable.Pagination translations={paginationLabels} />}
+        </ContextActions></CollectionCells.Provider>}</ViewRegion>
+        {!hierarchyView && !staleRows && <ViewRegion name="pagination"><DataTable.Pagination translations={paginationLabels} /></ViewRegion>}
       </CollectionLayout>
       {!hierarchyView && !actionBlocked && !registry?.paletteOpen && <TableSelectionCommandBar instance={instance} selectedLabel={count => t('collections.selection.selected', { count })} />}
     </DataTable>
@@ -927,6 +935,7 @@ function CollectionTable({ refetchList, showHeading, allLocales, model, locale, 
       activeLocale={allLocales ? undefined : locale} localeMetadata={localeMetadata}
       onClose={() => setOperation(undefined)} onResults={finish} openDocument={openDocument} restoreFocus={restoreFocus} />}
     {transferEnabled && ContentTransferDrawer && <ContentTransferDrawer client={client} model={model} stage={stage} allLocales={allLocales} ids={selectedIds} locales={locales} {...(!allLocales && locale ? { locale } : {})} where={transferWhere} publication={transferPublication} translation={transferTranslation} open={transfer.open} mode={transfer.mode} onOpenChange={open => setTransfer(current => ({ ...current, open }))} onImported={() => { void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] }) }} />}
+    </ViewRegion>
   </ListState.Provider>
 }
 

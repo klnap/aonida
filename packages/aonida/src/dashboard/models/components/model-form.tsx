@@ -1,3 +1,4 @@
+import { ViewRegion } from '../view-regions.js'
 import { Composer, FieldContent } from "../composer.js"
 import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
@@ -1357,14 +1358,17 @@ export function DocumentEditor(props: {
 
   const zoneContext = { model: props.model.id, documentId: props.document.id, locale: props.locale, stage: commentStage, revision: props.document.version ?? 1, canWrite: !editingDisabled, view: 'document' }
   return <FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: pendingEdits || unparsed || state === "failed" || state === "conflict", readOnly: !!editingDisabled || props.model.lifecycle?.actions?.update === false, locked: publishing || conflictDetected.current, submit: async () => { if (!editingDisabled && !publishing && !conflictDetected.current) await flush() } }}><GalleryFields.Provider value={galleries}><ReferenceGalleries.Provider value={referenceGalleries}><FieldFailures.Provider value={fieldFailures}>
+    <ViewRegion name="header">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1">
       <Heading level="h1" className="min-w-0 max-w-full wrap-anywhere">{title}</Heading>
       {props.titleNavigation}
     </div>
+    <InjectionZone name="document.header" context={zoneContext} />
+    </ViewRegion>
     {participants.length > 0 && <div role="status" aria-live="polite">
       {participants.map(person => t('editor.document.presence.editing', { name: person.name, locale: props.locale ?? '' })).join(' · ')}
     </div>}
-    <InjectionZone name="document.header" context={zoneContext} />
+    <ViewRegion name="toolbar">
     <InjectionZone name="editor.toolbar" context={zoneContext} />
     <DocumentToolbar status={publicationStatus} fullWidthDivider={!props.onCloseGuard}
       saveState={!editingDisabled && <>
@@ -1447,7 +1451,7 @@ export function DocumentEditor(props: {
         unpublish: locale => void submit('unpublish', locale),
         ...(!props.readOnly && props.model.publishing ? { review: (opener: HTMLElement | null) => { reviewOpener.current = opener; setReviewOpen(true) } } : {}),
       })}
-    />
+    /></ViewRegion>
     {props.assetPreview}
     <EditorialFields.Provider value={{ filter: editorialFilter, workspace: Boolean(props.workspace), readOnly: editingDisabled,
       historyEpoch: () => historyEpoch.current,
@@ -1477,11 +1481,12 @@ export function DocumentEditor(props: {
     }}>
     <div className={navigationOpen ? 'mx-auto grid min-w-0 w-full items-start gap-6 xl:max-w-[1240px] xl:grid-cols-[minmax(0,920px)_18rem]' : 'min-w-0 w-full'}>
       <form ref={formElement} className={navigationOpen ? 'w-full max-w-[920px] pb-16' : 'mx-auto w-full max-w-[920px] pb-16'} data-read-only={editingDisabled || undefined} onSubmit={event => event.preventDefault()}>
+        <ViewRegion name="content">
         <InjectionZone name="document.main.before" context={zoneContext} />
         <fieldset disabled={publishing} className="min-w-0">
           {props.workspace ? <LocalizationFields workspace={props.workspace} filters={filters} referenceLocale={props.locale} singleLocale={props.allLocales ? undefined : props.locale} onFieldHistory={props.onFieldHistory} model={props.model} client={props.client} metadata={props.localeMetadata} readOnly={editingDisabled} disabled={editingDisabled || publishing} renderValue={props.renderLocalizationValue} flush={flush} onReview={props.onLocalizationSaved} comments={fieldComments} activeTab={activeTab} onTabChange={setActiveTab} /> : <SchemaFieldTabs model={props.model} active={activeTab} onChange={setActiveTab} errors={form.formState.errors} renderField={field => <FieldRenderer key={field.path} field={field} disabled={editingDisabled || publishing} modelId={props.model.id} client={props.client} locale={props.locale} localeMetadata={props.localeMetadata} onFieldHistory={props.onFieldHistory} comments={fieldComments} />} />}
         </fieldset>
-        <InjectionZone name="document.main.after" context={zoneContext} />
+        <InjectionZone name="document.main.after" context={zoneContext} /></ViewRegion>
         <InjectionZone name="editor.panel" context={zoneContext} />
       </form>
       {navigationOpen && <>

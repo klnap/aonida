@@ -28,7 +28,7 @@ type Source<T, I> =
 
 type Cards<T> = { children(item: T): ReactNode; virtual?: boolean; label?: string }
 type Layout<T> =
-  | { kind: 'table'; columns?: readonly (keyof T & string)[] }
+  | { kind: 'table'; pagination?: boolean; columns?: readonly (keyof T & string)[] }
   | ({ kind: 'list' | 'grid' } & Cards<T>)
 
 function Rows<T extends Row>({ items, layout, state }: {
@@ -85,7 +85,7 @@ function Content<T extends Row>({ result, layout, setPage, inherited = false }: 
         <ul aria-label={layout.label} className={layout.kind === 'grid' ? 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3' : 'grid gap-2'}>
           {items.map(item => <li key={item.id}>{layout.children(item)}</li>)}
         </ul>}
-    {(pages || result.hasNextPage || result.hasPreviousPage) && <div className="flex items-center gap-2">
+    {(layout.kind !== 'table' || layout.pagination !== false) && (pages || result.hasNextPage || result.hasPreviousPage) && <div className="flex items-center gap-2">
       <Button type="button" disabled={result.isFetching || !(previous || result.hasPreviousPage)}
         onClick={() => previous ? setPage?.(previous) : result.fetchPreviousPage?.()}>{t('common.actions.previous')}</Button>
       {pagination && pagination.mode === 'page' && <span>{pagination.page}</span>}
@@ -148,11 +148,11 @@ function Present<T extends Row, I>({ source, layout }: { source: Source<T, I>; l
 }
 
 function DataTableRoot<T extends Row = DashboardDocument, I = never>(
-  props: (Source<T, I> & { columns?: readonly (keyof T & string)[] }) |
+  props: (Source<T, I> & { pagination?: boolean; columns?: readonly (keyof T & string)[] }) |
     { instance: UseDataTableReturn<T>; children: ReactNode; className?: string },
 ) {
   if ('instance' in props) return <Table {...props} />
-  return <Present source={props} layout={{ kind: 'table', ...(props.columns && { columns: props.columns }) }} />
+  return <Present source={props} layout={{ kind: 'table', pagination: props.pagination ?? true, ...(props.columns && { columns: props.columns }) }} />
 }
 export const DataTable = Object.assign(DataTableRoot, Table)
 

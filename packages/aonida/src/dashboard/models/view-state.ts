@@ -6,6 +6,7 @@ export interface ListViewState {
   model: DashboardModel
   result: DashboardFindResult
   page: number
+  setPageSize?(size: number): void
   setPage(page: number): void
   filters: Readonly<Record<string, string>>
   setFilters(filters: Record<string, string>): void
@@ -16,6 +17,7 @@ export interface ListViewState {
 }
 
 export interface DetailViewState {
+  title?: string | undefined
   model: DashboardModel
   document: DashboardDocument | null | undefined
   refresh(): void | Promise<void>
