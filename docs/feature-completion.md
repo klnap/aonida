@@ -40,7 +40,7 @@
 
 **VERIFIED** [history workflow](aonida/dashboard.md#revision-comparison) against the existing schema-aware diff and restoration path. Two comparison reads covered initial display and swap in packed Chromium. Change navigation, all fields, a narrow viewport and returning to the editor worked. Focused source and PostgreSQL cases cover stable rows, locale boundaries, unavailable history, hidden values, stale restoration and encrypted comparison counts.
 
-**Access follow-up** A PostgreSQL regression with a non-administrator reproduced historical comparison after current read access was revoked. The correction denies the comparison, history list and restoration. A deleted related document disappears from both sides and the change set. Checks are batched by target model.
+**Access follow-up** A PostgreSQL regression with a non-administrator reproduced historical comparison after current read access was revoked. The correction denies the comparison, history list and restoration. A deleted related document disappears from both sides and the change set. Checks are batched by target model. A scoped editorial account retained authorized group labels in both directions while a protected relationship and array were omitted. Packed Chromium verified response bodies and rendered comparisons after deleting a related record.
 
 ## CLI model inspection
 
