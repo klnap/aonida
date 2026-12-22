@@ -9,7 +9,7 @@ process.once('message', async ({ url,migrations,phase }: { url: string; migratio
     await new Promise<never>(() => {})
   }
   const created = Event({ name: 'items.created', durable: true, schema: z.string() })
-  const insert = Operation({ name: 'items.insert',access,input: z.string(),output: z.string(),workflow: 'transactional',
+  const insert = Operation.mutation({ name: 'items.insert',access,input: z.string(),output: z.string(),workflow: 'transactional',
     async run({ input,app }) {
       await app.events.emit(created,input)
       if (phase === 'before') await pause()

@@ -1,4 +1,4 @@
-import { api, events, jobs, logger, modules, Event, Job, Model, Module, Operation, OperationError } from 'aonida'
+import { events, jobs, logger, modules, Event, Job, Model, Module, Operation, OperationError } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
@@ -22,7 +22,7 @@ const unit = Model.collection({
 })
 
 // Half-open dates. Competing writers must both check and version the same unit row.
-const hold = Operation({
+const hold = Operation.mutation({
   name: 'fleet.hold', access: { permission: 'fleet:hold', humanOnly: true }, input: request,
   async run({ ctx, input }) {
     const current = await ctx.documents.findById({ model: 'rentalUnit', id: input.unitId })
@@ -40,8 +40,7 @@ const hold = Operation({
 })
 type Fleet = { hold(input: Request): Promise<void> }
 export const fleet = Module({
-  name: 'fleet', permissions: { hold: 'Hold a rental unit' }, models: [unit], operations: [hold],
-  api: (): Fleet => ({ hold: input => api.execute(hold, input) }),
+  name: 'fleet', permissions: { hold: 'Hold a rental unit' }, models: [unit], api: { hold },
 })
 
 const order = Model.collection({
@@ -57,7 +56,7 @@ const prepare = Job({
   name: 'rentals.prepare', input: result,
   async run({ input }) { return { reference: input.orderId } },
 })
-export const reserve = Operation({
+export const reserve = Operation.mutation({
   name: 'rentals.reserve', input: request, output: result, access, management: true,
   idempotent: true, rateLimit: { limit: 30, window: 60 },
   async authorizeReplay({ documents, result }) {
@@ -83,7 +82,7 @@ export const rentals = Module({
   name: 'rentals', modules: { required: ['fleet'] }, models: [order],
   extensions: [{ model: 'rentalUnit', fields: { pickupPoint: text() } }],
   permissions: { 'reserve': 'Reserve a unit' },
-  operations: [reserve], jobs: [prepare], events: [reserved],
+  api: { reserve }, jobs: [prepare], events: [reserved],
   subscriptions: [() => events.on(reserved, ({ eventId }) => {
     logger({ level: 'info', event: 'rentals.reserved', component: 'rentals', eventId })
   }, { id: 'rentals.logReservation' })],

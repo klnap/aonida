@@ -16,7 +16,7 @@ assert(['127.0.0.1', '[::1]'].includes(target.hostname) && ['/postgres', '/templ
 assert(!target.search && !target.hash)
 const migrations = resolve('apps/playground/migrations')
 const access = { permission: 'documents:read' } as const
-const echo = Operation({ name: 'probe.echo', workflow: 'transactional', access, input: z.number(),
+const echo = Operation.mutation({ name: 'probe.echo', workflow: 'transactional', access, input: z.number(),
   run: ({ input }) => input })
 const flow = Workflow({ name: 'probe.roundTrip', version: 1, input: z.number(), access,
   system: { access: { permissions: [access.permission], models: [], locales: [] }, scheduleInput: 42 },

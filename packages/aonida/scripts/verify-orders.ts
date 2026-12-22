@@ -121,7 +121,7 @@ await withDatabase(async (url, sql) => {
         const third = await seed('ORD-3')
         const input = { id, expectedVersion: 1 }
         const { Operation } = await import(entry)
-        const direct = Operation({
+        const direct = Operation.mutation({
           name: 'other.edit', access: { permission: 'documents:read' }, input: shipOrder.input,
           run: ({ ctx }: Parameters<typeof shipOrder.run>[0]) => ctx.documents.update({
             model: 'order', id, expectedVersion: 1, data: { state: 'shipped' },

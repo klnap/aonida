@@ -87,3 +87,20 @@ void approved
 host.modules.get('approvals').approve(123)
 // @ts-expect-error object APIs preserve result types
 host.modules.get('approvals').approve('a').unknown()
+
+import { Operation } from 'aonida'
+const availability = Operation.query({
+  input: z.object({ id: z.string() }), output: z.object({ available: z.boolean() }),
+  access: { permission: 'documents:read' }, run: ({ input }) => ({ available: input.id.length > 0 }),
+})
+const stock = Module({ name: 'stock', api: { availability, label: () => 'Stock' } })
+const application = await createApp(Config({ database, modules: [stock] }))
+const stockApi = application.modules.get('stock')
+const answer: boolean = (await stockApi.availability({ id: 'book' })).available
+void answer
+// @ts-expect-error input keeps its Zod contract
+stockApi.availability({ id: 1 })
+// @ts-expect-error output is not any
+;(await stockApi.availability({ id: 'book' })).missing
+// @ts-expect-error operation kind is mandatory
+Operation({})

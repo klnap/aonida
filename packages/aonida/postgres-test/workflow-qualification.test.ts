@@ -15,26 +15,26 @@ test('document, nested operation, outbox and checkpoint share cancellation and c
   const model = Model.collection({ name: 'reservation',localization: 'none',lifecycle: { drafts: true, revisions: true },fields: { title: text() } })
   const created = Event({ name: 'reserve.created',durable: true,schema: z.string() })
   const receipt = z.object({ id: z.string(),version: z.number() })
-  const insert = Operation({ name: 'reserve.insert',workflow: 'transactional',access,input: z.string(),
+  const insert = Operation.mutation({ name: 'reserve.insert',workflow: 'transactional',access,input: z.string(),
     async run({ ctx,input,app }) {
       const row = await ctx.documents.create({ model: 'reservation',data: { title: input } })
       await app.events.emit(created,row.id)
       return { id: row.id,version: row.version! }
     } })
   let loseAck = false
-  const reserve = Operation({ name: 'reserve.hold',workflow: 'transactional',access,input: z.string(),output: receipt,
+  const reserve = Operation.mutation({ name: 'reserve.hold',workflow: 'transactional',access,input: z.string(),output: receipt,
     async run({ input,app }) {
       const row = await app.api.execute(insert,input)
       if (input === 'cancel') { started.open(); await release.ready }
       if (input === 'commit') loseAck = true
       return input === 'invalid' ? { ...row,version: NaN } : row
     } })
-  const undo = Operation({ name: 'reserve.release',workflow: 'transactional',access,input: receipt,
+  const undo = Operation.mutation({ name: 'reserve.release',workflow: 'transactional',access,input: receipt,
     async run({ ctx,input }) {
       return (await ctx.documents.update({ model: 'reservation',id: input.id,expectedVersion: input.version,
         data: { title: 'released' } })).id
     } })
-  const edit = Operation({ name: 'reserve.edit',access,input: receipt,
+  const edit = Operation.mutation({ name: 'reserve.edit',access,input: receipt,
     async run({ ctx,input }) {
       return (await ctx.documents.update({ model: 'reservation',id: input.id,expectedVersion: input.version,
         data: { title: 'newer' } })).id
@@ -160,7 +160,7 @@ test('independent provider receipts survive rejection, lost response, invalid ou
 },30000)
 
 test('bounded competing workers preserve terminal runs and recover missing delivery without replacing the grant',async () => {
-  const action = Operation({ name: 'batch.item',workflow: 'transactional',access,input: z.number(),
+  const action = Operation.mutation({ name: 'batch.item',workflow: 'transactional',access,input: z.number(),
     run({ input }) { return input } })
   const flow = Workflow({ name: 'batch.run',version: 1,input: z.number(),access,
     async run({ step,input }) { return step.run('item',action,input) } })
@@ -193,7 +193,7 @@ test('bounded competing workers preserve terminal runs and recover missing deliv
 
 test('revision mismatch blocks partial replay until the matching worker returns',async () => {
   const calls: string[] = []
-  const action = Operation({ name: 'revision.item',workflow: 'transactional',access,input: z.string(),revision: 'first',
+  const action = Operation.mutation({ name: 'revision.item',workflow: 'transactional',access,input: z.string(),revision: 'first',
     run({ input }) { calls.push(input); return input } })
   const flow = Workflow({ name: 'revision.flow',version: 1,revision: 'original',input: z.string(),access,
     async run({ step,input }) {
@@ -204,7 +204,7 @@ test('revision mismatch blocks partial replay until the matching worker returns'
   await fixture(feature,async ({ app,actor,reopen }) => {
     const id = await app.workflows.start(flow,'first',{ actor })
     await app.processJobs()
-    const changed = await reopen({ ...feature,operations: [Operation({ ...action,revision: 'other' })] })
+    const changed = await reopen({ ...feature,operations: [Operation.mutation({ ...action,revision: 'other' })] })
     await processReady(changed.app)
     expect(await changed.app.workflows.get(id,changed)).toMatchObject({
       status: 'failed',code: 'INCOMPATIBLE',outcome: 'notStarted',retryable: true,committedEffects: 1,
@@ -222,7 +222,7 @@ test('revision mismatch blocks partial replay until the matching worker returns'
 
 test('actor boundaries apply to controls, deferred human actions and grant expiry',async () => {
   let entered = 0
-  const human = Operation({ name: 'scope.approve',workflow: 'transactional',input: z.string(),
+  const human = Operation.mutation({ name: 'scope.approve',workflow: 'transactional',input: z.string(),
     access: { ...access,humanOnly: true },run() { entered++; return 'approved' } })
   const send = Step({ name: 'scope.send',mode: 'external',input: z.string(),output: z.string(),
     async run() { entered++; throw Error('private-provider-detail') } })
@@ -269,7 +269,7 @@ test('actor boundaries apply to controls, deferred human actions and grant expir
 
 test('attempt ceiling rejects dispatch above 1024 and retention preserves unresolved history',async () => {
   let calls = 0
-  const item = Operation({ name: 'budget.item',workflow: 'transactional',access,input: z.string(),
+  const item = Operation.mutation({ name: 'budget.item',workflow: 'transactional',access,input: z.string(),
     run() { calls++; return 'ok' } })
   const flow = Workflow({ name: 'budget.flow',version: 1,access,input: z.string(),
     async run({ step,input }) { return step.run('item',item,input) } })
@@ -338,9 +338,9 @@ test('wait generations retain ownership, release the worker and keep cancellatio
 test('shutdown during compensation resumes only the unfinished release after restart', async () => {
   const started = barrier()
   const attempts: string[] = []
-  const hold = Operation({ name: 'recovery.hold', workflow: 'transactional', access, input: z.string(),
+  const hold = Operation.mutation({ name: 'recovery.hold', workflow: 'transactional', access, input: z.string(),
     run: ({ input }) => input })
-  const release = Operation({ name: 'recovery.release', workflow: 'transactional', access, input: z.string(),
+  const release = Operation.mutation({ name: 'recovery.release', workflow: 'transactional', access, input: z.string(),
     async run({ input, ctx }) {
       attempts.push(input)
       if (attempts.length === 2) {

@@ -115,7 +115,7 @@ export class ModuleRegistry {
   readonly #modules = new Map<string, Module>()
   readonly #workflows = new Map<string, AnyWorkflow>()
   getWorkflow(name: string) { return this.#workflows.get(name) }
-  readonly #operations = new Map<string, { declaration: Operation<any, any>; snapshot: Operation<any, any> }>()
+  readonly #operations = new Map<string, { owner: string; declaration: Operation<any, any>; snapshot: Operation<any, any> }>()
   readonly ordered: readonly Module[]
   readonly #disabledOperations: Set<string>
   constructor(ordered: readonly Module[], inactive: readonly Module[] = []) {
@@ -145,7 +145,8 @@ export class ModuleRegistry {
         fail('INVALID_CONFIG', `Module "${module.name}" operations must be an array.`)
       }
       for (const operation of module.operations ?? []) {
-        if (!operation || typeof operation !== 'object' || !/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(operation.name) ||
+        if (!operation || typeof operation !== 'object' || !['query', 'mutation'].includes(operation.kind) ||
+          operation.kind === 'query' && (operation.idempotent || operation.authorizeReplay) || !/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(operation.name) ||
           !operation.input || typeof operation.input.parse !== 'function' || typeof operation.input.safeParse !== 'function' ||
           operation.output !== undefined && typeof operation.output?.parseAsync !== 'function' ||
           !operation.access || typeof operation.access !== 'object' || Array.isArray(operation.access) ||
@@ -167,7 +168,7 @@ export class ModuleRegistry {
           budget !== undefined && (!budget || !Number.isSafeInteger(budget.limit) || budget.limit < 1 || budget.limit > 1000000 ||
             !Number.isSafeInteger(budget.window) || budget.window < 1 || budget.window > 86400))
           fail('INVALID_CONFIG', `Check output, authorizeReplay and rate limit for "${operation.name}".`)
-        checkKeys(operation, operation.name, { management: true, idempotent: true, authorizeReplay: true, rateLimit: true, workflow: true, revision: true, name: true, input: true, output: true, access: true, run: true })
+        checkKeys(operation, operation.name, { kind: true, management: true, idempotent: true, authorizeReplay: true, rateLimit: true, workflow: true, revision: true, name: true, input: true, output: true, access: true, run: true })
         if (this.#operations.has(operation.name)) fail('DUPLICATE_OPERATION', `Application operation "${operation.name}" is registered more than once.`)
         const access = Object.freeze({ ...operation.access,
           ...(operation.access.additionalPermissions ? { additionalPermissions: Object.freeze([...operation.access.additionalPermissions]) } : {}),
@@ -183,7 +184,7 @@ export class ModuleRegistry {
             fail('INVALID_CONFIG', `Management operation "${operation.name}" needs representable JSON schemas and an explicit, closed output type.`)
           }
         }
-        this.#operations.set(operation.name, { declaration: operation, snapshot })
+        this.#operations.set(operation.name, { owner: module.name, declaration: operation, snapshot })
       }
       this.#modules.set(module.name, module)
     }
@@ -192,9 +193,19 @@ export class ModuleRegistry {
     const module = this.#modules.get(id)
     return module ? cloneModule(module) : undefined
   }
+  /** Safe inventory only. Transport schema generation stays behind explicit exposure. */
+  describeOperations() {
+    return Array.from(this.#operations.values(), ({ owner, snapshot }) => ({
+      name: snapshot.name, owner, kind: snapshot.kind, management: snapshot.management === true,
+      permission: snapshot.access.permission, additionalPermissions: [...snapshot.access.additionalPermissions ?? []],
+      humanOnly: snapshot.access.humanOnly === true, idempotent: snapshot.idempotent === true,
+      rateLimited: !!snapshot.rateLimit, outputValidated: !!snapshot.output,
+    }))
+  }
   readonly management = new Map<string, { input: object; output: object; operation: Operation<any, any> }>()
   getOperation(request: string | Operation<any, any>): Operation<any, any> | undefined {
     if (typeof request === 'string') return this.#operations.get(request)?.snapshot
+    if (!request.name || !['query', 'mutation'].includes(request.kind)) return undefined
     const registered = this.#operations.get(request.name)
     // Standalone operations remain valid, but cannot shadow a module contract.
     if (!registered) return this.#disabledOperations.has(request.name) ? undefined : request

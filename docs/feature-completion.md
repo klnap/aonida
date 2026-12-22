@@ -1,5 +1,9 @@
 # Feature Completion Ledger
 
+## Stage 16.5 operations and automatic CRUD
+
+[Explicit query and mutation descriptors](aonida/business-operations.md#queries-and-mutations-on-a-module) compile from Module.api. [Automatic actions](aonida/application.md#automatic-model-actions) share document authorization. [PostgreSQL qualification](../packages/aonida/postgres-test/operation-kinds.test.ts) covers read-only execution, rollback, scoped approval and revocation. [Next stages](architecture/foundation.md#stage-16-modular-framework-roadmap) remain planned. F8 and production restrictions are unchanged.
+
 ## Stage 16 modular framework
 
 **LOCAL QUALIFICATION** [Wave 1](architecture/foundation.md#stage-16-modular-framework-roadmap) covers module method maps, direct dependencies, permission declarations, cancellation, scoped operation authority and [identity](aonida/application.md#current-actor-and-user). The [installed consumer](../packages/aonida/postgres-test/package-migrations.test.ts) checks public cross-module operations and rollback. [Encrypted extraction](../packages/aonida/postgres-test/encryption.test.mjs) preserves indexed values, publications and revision identity. Existing security and F8 decisions remain open. No enterprise SSO or production Remote MCP qualification.

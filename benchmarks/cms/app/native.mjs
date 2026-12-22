@@ -14,7 +14,7 @@ const ready = Event({
   durable: true,
   schema: z.object({ token: z.string() }),
 })
-const echo = Operation({
+const echo = Operation.mutation({
   name: 'probe.commit',
   input: z.number(),
   workflow: 'transactional',

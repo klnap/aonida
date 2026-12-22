@@ -42,7 +42,7 @@ const flag: boolean = await remember('flag', () => true)
 item?.missing
 // @ts-expect-error overloads preserve the loader return type
 const invalid: string = await remember('count', async () => 1)
-const operation = Operation({
+const operation = Operation.mutation({
   name: 'catalog.double',
   input: z.number(),
   access: { permission: 'documents:read' },

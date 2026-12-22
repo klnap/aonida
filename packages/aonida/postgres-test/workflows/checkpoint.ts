@@ -12,21 +12,21 @@ export const models = [...catalog, Model.collection({
 const access = { permission: 'documents:read' } as const
 const receipt = z.object({ id: z.string(), version: z.number() })
 const input = z.object({ title: z.string() })
-const insert = Operation({
+const insert = Operation.mutation({
   name: 'stock.insert', input, access, output: receipt,
   async run({ input, ctx }) {
     const row = await ctx.documents.create({ model: 'reservation', data: input })
     return { id: row.id, version: row.version! }
   },
 })
-export const reserve = Operation({
+export const reserve = Operation.mutation({
   name: 'stock.reserve', input, access, output: receipt,
   async run({ app, input }) {
     const saved = await app.api.execute(insert, input)
     return input.title === 'invalid' ? { ...saved, version: NaN } : saved
   },
 })
-export const release = Operation({
+export const release = Operation.mutation({
   name: 'stock.release', input: receipt, access, output: receipt,
   async run({ ctx, input }) {
     const row = await ctx.documents.update({ model: 'reservation', id: input.id,

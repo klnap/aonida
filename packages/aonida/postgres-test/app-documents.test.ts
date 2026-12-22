@@ -31,7 +31,7 @@ test('App document calls share a verified session and roll back with their opera
     const delivered: string[] = []
     const attempts: string[] = []
     const external: string[] = []
-    const checkCatalog = Operation({
+    const checkCatalog = Operation.mutation({
       name: 'catalog.checkAccess', input: z.object({}), access: { permission: 'catalog:checkAccess' },
       run: () => true,
     })
@@ -118,7 +118,7 @@ test('App document calls share a verified session and roll back with their opera
       const scope = { model, documentIds: [created.id] }
       const change = { ...scope, ids: [tag.id] }
       let verifiedInvisible = false
-      const assign = Operation({
+      const assign = Operation.mutation({
         name: 'catalog.mark', input: z.object({ rollback: z.boolean() }), access: { permission: 'documents:read' },
         async run({ app, input }) {
           if (!input.rollback) {
@@ -165,7 +165,7 @@ test('App document calls share a verified session and roll back with their opera
       expect(created.id).toMatch(/^product_variant_/)
       const release = Promise.withResolvers<void>()
       let detachedWrite!: Promise<unknown>
-      const rollback = Operation({
+      const rollback = Operation.mutation({
         name: 'catalog.rollback', access: { permission: 'documents:read' }, input: z.object({}),
         async run({ app }) {
           const nested = await app.api.create({ model, data })
@@ -178,7 +178,7 @@ test('App document calls share a verified session and roll back with their opera
       await expect(host.app.api.execute(rollback, {}, options)).rejects.toMatchObject({ code: 'OPERATION_FAILED', operation: 'catalog.rollback', cause: expect.objectContaining({ message: 'rollback probe' }) })
       release.resolve()
       await expect(detachedWrite).rejects.toThrow(/expired/)
-      const invalid = Operation({
+      const invalid = Operation.mutation({
         name: 'catalog.invalid', access: { permission: 'documents:read' }, input: z.object({}), output: z.string().min(1),
         async run({ app }) {
           const nested = await app.api.create({ model, data })
@@ -186,7 +186,7 @@ test('App document calls share a verified session and roll back with their opera
           return ''
         },
       })
-      const outer = Operation({
+      const outer = Operation.mutation({
         name: 'catalog.outer', access: { permission: 'documents:read' }, input: z.object({}),
         async run({ app }) {
           await expect(app.api.execute(invalid, {})).rejects.toMatchObject({ code: 'INVALID_OPERATION_OUTPUT' })
@@ -194,7 +194,7 @@ test('App document calls share a verified session and roll back with their opera
         },
       })
       await expect(host.app.api.execute(outer, {}, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION_OUTPUT' })
-      const commit = Operation({
+      const commit = Operation.mutation({
         name: 'catalog.commit', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ app }) => app.events.emit(updated, { id: created.id }),
       })
@@ -297,7 +297,7 @@ test('App document calls share a verified session and roll back with their opera
       expect((await host.app.api.search({ query: 'example.pdf' }, access)).results).toEqual([])
       await expect(host.app.api.execute(checkCatalog, {}, access)).resolves.toBe(true)
       await expect(host.app.api.execute('catalog.checkAccess', {}, access)).resolves.toBe(true)
-      const collision = Operation({
+      const collision = Operation.mutation({
         name: checkCatalog.name, input: z.object({}), access: { permission: 'documents:read' },
         run: () => 'different contract',
       })
@@ -314,14 +314,14 @@ test('App document calls share a verified session and roll back with their opera
       expect((await host.app.api.search(restricted, options)).results).toMatchObject([{ model: 'notice', data: { id: notice.id } }])
       expect(await host.app.api.search(restricted, access)).toMatchObject({ results: [], pagination: { nav: { has: { next: false } } } })
       const target = { model: 'notice', id: notice.id }
-      const history = Operation({
+      const history = Operation.mutation({
         name: 'catalog.history', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ ctx }) => ctx.documents.findRevisions(target),
       })
       await expect(host.app.api.execute(history, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       const bulletin = await host.services.api.create({ model: 'bulletin', locale: 'en', data: { title: 'News' } })
       const translation = { model: 'bulletin', id: bulletin.id, locale: 'pl' }
-      const translate = Operation({
+      const translate = Operation.mutation({
         name: 'catalog.translateBulletin', access: { permission: 'documents:read' }, input: z.object({}),
         run: async ({ ctx }) => {
           const identity = { model: translation.model, id: translation.id }
@@ -355,7 +355,7 @@ test('App document calls share a verified session and roll back with their opera
       expect((await host.services.api.findById({ ...translation, locale: 'en', stage: 'published' }))?.title).toBe('News')
       const revisions = await host.app.api.execute(history, {}, access)
       const revisionId = revisions.results[0]!.id
-      const restore = Operation({
+      const restore = Operation.mutation({
         name: 'catalog.restore', access: { permission: 'documents:read' }, input: z.object({}),
         async run({ ctx }) {
           const saved = await ctx.documents.update({ ...target, data: { title: 'Second' }, expectedVersion: notice.version! })
@@ -364,19 +364,19 @@ test('App document calls share a verified session and roll back with their opera
       })
       const restored = await host.app.api.execute(restore, {}, access)
       expect(restored.title).toBe('First')
-      const trash = Operation({
+      const trash = Operation.mutation({
         name: 'catalog.trash', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ ctx }) => ctx.documents.delete({ ...target, expectedVersion: restored.version! }),
       })
       await expect(host.app.api.execute(trash, {}, access)).resolves.toBe(true)
       const receipt = (await host.services.api.listTrash({ model: 'notice' })).results[0]!
-      const recover = Operation({
+      const recover = Operation.mutation({
         name: 'catalog.recover', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ ctx }) => ctx.documents.restoreTrash({ ...target, trashedAt: receipt.trashedAt, expectedVersion: receipt.version! }),
       })
       await expect(host.app.api.execute(recover, {}, access)).resolves.toBe(true)
       expect((await host.app.api.find({ pagination: { total: true }, model: 'notice' }, access)).results[0]?.title).toBe('First')
-      const inspect = Operation({
+      const inspect = Operation.mutation({
         name: 'catalog.inspectNotice', access: { permission: 'documents:read' }, input: z.object({}),
         run: async ({ ctx }) => ({
           revision: await ctx.documents.findRevision({ ...target, revisionId }),
@@ -386,7 +386,7 @@ test('App document calls share a verified session and roll back with their opera
       const inspected = await host.app.api.execute(inspect, {}, access)
       expect(inspected.revision?.id).toBe(revisionId)
       expect(inspected.lifecycle).toHaveLength(1)
-      const publishNotice = Operation({
+      const publishNotice = Operation.mutation({
         name: 'catalog.publishNotice', access: { permission: 'documents:read' }, input: z.object({}),
         run: async ({ ctx }) => {
           const draft = await ctx.documents.findById(target)
@@ -396,7 +396,7 @@ test('App document calls share a verified session and roll back with their opera
       const published = await host.app.api.execute(publishNotice, {}, access)
       expect(published.title).toBe('First')
       expect((await host.services.api.findById({ ...target, stage: 'published' }))?.title).toBe('First')
-      const withdraw = Operation({
+      const withdraw = Operation.mutation({
         name: 'catalog.withdrawNotice', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ ctx }) => ctx.documents.unpublish({ ...target, expectedVersion: published.version! }),
       })

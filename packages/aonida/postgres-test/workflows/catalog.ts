@@ -8,7 +8,7 @@ const item = z.object({ title: z.string().min(1) })
 const saved = z.object({ id: z.string(), version: z.number() })
 export const catalog = ['article', 'product'].map(name =>
   Model.collection({ name, localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() } }))
-const create = (model: string) => Operation({
+const create = (model: string) => Operation.mutation({
   name: model + '.draft', access, input: item, output: saved,
   async run({ ctx, input }) {
     const row = await ctx.documents.create({ model, data: input })
@@ -16,7 +16,7 @@ const create = (model: string) => Operation({
   },
 })
 const draft = create('article'), product = create('product')
-const publish = Operation({
+const publish = Operation.mutation({
   name: 'product.publish', access, input: saved, output: z.string(),
   async run({ ctx, input }) {
     const published = await ctx.documents.publish({ model: 'product', id: input.id, expectedVersion: input.version })

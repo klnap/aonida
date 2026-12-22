@@ -55,7 +55,7 @@ test('relationships in nested arrays, inline blocks and polymorphic references n
 })
 
 test('references never mint permissions and optional or transitive grants are insufficient', () => {
-  const operation = Operation({ name: 'loans.run', input: z.string(), access: { permission: 'catalog:approve' }, run: () => true })
+  const operation = Operation.mutation({ name: 'loans.run', input: z.string(), access: { permission: 'catalog:approve' }, run: () => true })
   const feature = Module({ name: 'loans', operations:[operation],modules:{required:['bridge']} })
   expect(() => compileAppSchema({ models: [], modules: [catalog,bridge,feature] })).toThrow(/must require "catalog"/)
   expect(() => compileAppSchema({ models: [], modules: [{name:'loans',operations:[operation]}] })).toThrow(/unregistered/)
@@ -80,7 +80,7 @@ test('capturing a dependency method cannot grant a transitive caller access', as
 })
 
 test.each(['model.asset:read', 'field.asset.title:read'])('generated permission %s also requires its model owner', permission => {
-  const operation = Operation({ name: 'review.check', input: z.string(), access: { permission }, run: () => true })
+  const operation = Operation.mutation({ name: 'review.check', input: z.string(), access: { permission }, run: () => true })
   const review = Module({ name: 'review', operations: [operation] })
   expect(() => compileAppSchema({ models: [], modules: [catalog, review] })).toThrow(/must require "catalog"/)
 })

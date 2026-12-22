@@ -49,7 +49,7 @@ describe('AppServices provider ownership', () => {
 
   test('rejects duplicate module operations before opening the database', async () => {
     let databaseOpened = 0
-    const lookup = Operation({ name: 'catalog.lookup', input: z.object({}), access: { permission: 'documents:read' }, run: () => null })
+    const lookup = Operation.mutation({ name: 'catalog.lookup', input: z.object({}), access: { permission: 'documents:read' }, run: () => null })
     await expect(createAppServices({
       models: [],
       modules: [{ name: 'catalog', operations: [lookup] }, { name: 'search', operations: [lookup] }],
@@ -60,7 +60,7 @@ describe('AppServices provider ownership', () => {
 
   test('rejects operations with unregistered authorization permissions before opening the database', async () => {
     let databaseOpened = 0
-    const operation = Operation({ name: 'catalog.lookup', input: z.object({}), access: { permission: 'catalog:read' }, run: () => null })
+    const operation = Operation.mutation({ name: 'catalog.lookup', input: z.object({}), access: { permission: 'catalog:read' }, run: () => null })
     await expect(createAppServices({
       models: [], modules: [{ name: 'catalog', operations: [operation] }],
       database: { id: 'must-not-open', async initialize() { databaseOpened++; throw new Error('database must not initialize') } },

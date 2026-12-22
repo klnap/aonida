@@ -12,7 +12,7 @@ export const prepareDispatch = Job({
   },
 })
 
-export const shipOrder = Operation({
+export const shipOrder = Operation.mutation({
   name: 'orders.shipOrder',
   input: z.strictObject({ id: z.string().min(1), expectedVersion: z.number().int().positive(), dispatch: dispatch.optional() }),
   output: orderShipped.schema,

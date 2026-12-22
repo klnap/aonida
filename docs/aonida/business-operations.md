@@ -29,7 +29,7 @@ const unit = Model.collection({
   },
 })
 
-export const reserve = Operation({
+export const reserve = Operation.mutation({
   name: 'inventory.reserve',
   input: z.strictObject({ id: z.string().min(1), expectedVersion: z.number().int().positive() }),
   output: z.object({ id: z.string() }),
@@ -52,7 +52,7 @@ export const reserve = Operation({
 })
 
 export const inventory = Module({
-  name: 'inventory', models: [unit], operations: [reserve],
+  name: 'inventory', models: [unit], api: { reserve },
   permissions: { 'reserve': 'Reserve stock' },
 })
 ```
@@ -148,3 +148,39 @@ if (!budget.allowed) return { retryAfter: budget.retryAfter }
 A fixed window starts with its first admitted request. Results contain `allowed`, `limit`, `remaining`, `retryAfter` in seconds and ISO `resetAt`. Use a consistent policy per key, with a limit of 1–1,000,000 and a window of 1–86,400 seconds. Keys are bounded to 512 characters and hashed for storage. Never use raw secrets. The facade uses application or module scope. Declarative limits add registered owner, operation and actor identity. Replicas share PostgreSQL counters within the same database and namespace. Old counters are reclaimed in bounded batches. Authentication and API key budgets remain separate.
 
 Consumption inside a transaction fails. Apply the limit to the outer operation to avoid acquiring another connection while holding the first. Failed business attempts and replay each consume a slot. No limit means no counter query. Limiter failures deny execution. No Redis, additional pool or worker is required.
+
+## Queries and mutations on a module
+
+### Example Usage
+
+A lending office wants an authenticated count of visible loans. Publish the calculation once. Let the existing document service enforce record visibility.
+
+```ts
+import { Module, Operation, api } from 'aonida'
+import { z } from 'zod'
+import { loan } from './models/loan.js'
+
+const statistics = Operation.query({
+  input: z.object({}),
+  output: z.number(),
+  access: { permission: 'loans:statistics' },
+  run: () => api.count({ model: 'loan' }),
+})
+
+export const loans = Module({
+  name: 'loans',
+  models: [loan],
+  permissions: { statistics: 'View loan statistics' },
+  api: { statistics },
+})
+```
+
+Register `loans` in Config. Inside a verified request use `await app.modules.get('loans').statistics({})` with the configured host, or `await api.execute('loans.statistics', {})` for dynamic dispatch. The first form infers the input and result from the module. A caller in another module must declare the dependency and use the provider's API. A role needs both the statistics grant and the relevant model and field access. Neither registration nor management exposure grants access.
+
+Use `Operation.mutation` for writes, as in the reservation example. A descriptor without a name receives its identity from the API key. Use the bound method or compiled name to execute it. A supplied name must agree with the module and key. Keep explicit names for standalone operations and separately registered private workflow steps. Never register the same method twice. A plain function in the API remains an ordinary server helper with no privileged operation authority. Accessors are rejected without evaluation. The old callable Operation constructor has been removed.
+
+A top-level query uses the existing read snapshot. Nested queries share the current transaction and see its pending writes. Managed document writes, mutation calls, history appends, event emission, job submission and other managed business writes are rejected from queries. No automatic caching or deduplication occurs. The framework cannot sandbox arbitrary JavaScript, direct network calls or independently opened connections. Keep query code side-effect free. Infrastructure work such as verifying sessions or charging a configured rate limit may still update technical state.
+
+Mutations share the existing transaction, cancellation signal and correlation identity. Access is checked for each operation. Nested calls cannot change the actor or borrow another operation's write authority. Use `ctx.documents` for a controlled transition. A rate-limited operation must enter outside a transaction. Idempotent mutations require their existing replay authorization and receipts. Other mutations are never retried automatically.
+
+The internal transaction collector can capture up to 64 distinct changed model names and an overflow flag. It follows existing tracked document changes, successful savepoints and transaction commit. It carries no document identifiers, payloads or credentials. This evidence is internal, with no HTTP metadata, browser invalidation or broadcast.

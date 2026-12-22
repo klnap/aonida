@@ -1,3 +1,4 @@
+import { documentReads, guardEffects, inQuery, queryViolation, runQuery } from './query.js'
 import { executionView, activate, deactivate, withinApp } from './runtime.js'
 import { tagFacade, type Tags } from './tags.js'
 import { bindControlledWrite, businessActivity } from '../../../modules/content/controlled.js'
@@ -77,6 +78,7 @@ interface OperationPolicy<Input, Output> {
 }
 
 export interface Operation<Input, Output, Raw = unknown> extends OperationPolicy<Input, Output> {
+  readonly kind: 'query' | 'mutation'
   /** All effects, including hooks and nested Operations, participate in the local transaction. */
   readonly workflow?: 'transactional'
   readonly revision?: string
@@ -88,21 +90,25 @@ export interface Operation<Input, Output, Raw = unknown> extends OperationPolicy
   run(args: { readonly input: Input; readonly app: App; readonly ctx: AppContext }): Promise<Output> | Output
 }
 
-export function Operation<Parser extends InputParser<unknown>, Output, const Name extends string = string>(operation: OperationPolicy<ReturnType<Parser['parse']>, NoInfer<Output>> & {
-  readonly name: Name
-  readonly workflow?: 'transactional'
-  readonly revision?: string
-  readonly input: Parser
-  readonly output?: InputParser<Output>
-  readonly access: OperationAccess
-  readonly run: (args: { readonly input: ReturnType<Parser['parse']>; readonly app: App; readonly ctx: AppContext }) => Promise<Output> | Output
-}): Operation<ReturnType<Parser['parse']>, Output, Parser['_input']> & { readonly name: Name; readonly input: Parser } {
-  if (!/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(operation.name)) throw new TypeError('Operation names must be stable dotted identifiers.')
-  const access = Object.freeze({ ...operation.access,
-    ...(operation.access.additionalPermissions ? { additionalPermissions: Object.freeze([...operation.access.additionalPermissions]) } : {}),
-  })
-  return Object.freeze({ ...operation, access }) as Operation<ReturnType<Parser['parse']>, Output, Parser['_input']> & { readonly name: Name; readonly input: Parser }
+function operationKind<K extends Operation<unknown, unknown>['kind']>(kind: K) {
+  return function declare<Parser extends InputParser<unknown>, Output, const Name extends string = ''>(operation: OperationPolicy<ReturnType<Parser['parse']>, NoInfer<Output>> & {
+    readonly name?: Name
+    readonly workflow?: 'transactional'
+    readonly revision?: string
+    readonly input: Parser
+    readonly output?: InputParser<Output>
+    readonly access: OperationAccess
+    readonly run: (args: { readonly input: ReturnType<Parser['parse']>; readonly app: App; readonly ctx: AppContext }) => Promise<Output> | Output
+  }): Operation<ReturnType<Parser['parse']>, Output, Parser['_input']> & { readonly kind: K; readonly name: Name; readonly input: Parser } {
+    if (kind === 'query' && (operation.idempotent || operation.authorizeReplay)) throw new TypeError('Only mutations support idempotency.')
+    if (operation.name !== undefined && !/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(operation.name)) throw new TypeError('Operation names must be stable dotted identifiers.')
+    const access = Object.freeze({ ...operation.access,
+      ...(operation.access.additionalPermissions ? { additionalPermissions: Object.freeze([...operation.access.additionalPermissions]) } : {}),
+    })
+    return Object.freeze({ ...operation, kind, name: operation.name ?? '', access }) as Operation<ReturnType<Parser['parse']>, Output, Parser['_input']> & { readonly kind: K; readonly name: Name; readonly input: Parser }
+  }
 }
+export const Operation = Object.freeze({ query: operationKind('query'), mutation: operationKind('mutation') })
 
 /** Execute and validate an operation result without exposing potentially sensitive output values in validation errors. */
 export async function invokeOperation<Input, Output>(operation: Operation<Input, Output>, args: { readonly input: Input; readonly app: App; readonly ctx: AppContext }): Promise<Output> {
@@ -125,7 +131,27 @@ type RequestInput<Input, Raw> = unknown extends Raw ? Input : Raw
 type ExecutionOptions = { readonly actor?: unknown; readonly locale?: string; readonly idempotencyKey?: string }
 type DocumentOptions = { readonly actor?: unknown }
 type DocumentInput<K extends 'find' | 'create' | 'count' | 'findOne' | 'findById'> = Omit<Parameters<AppContext['documents'][K]>[0], K extends 'create' ? 'id' : never>
-export interface AppAPI {
+interface ModelActions {
+  get(input: Parameters<AppContext['documents']['get']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['get']>
+  getSingletonIdentity(input: Parameters<AppContext['documents']['getSingletonIdentity']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['getSingletonIdentity']>
+  getTranslationCounts(input: Parameters<AppContext['documents']['getTranslationCounts']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['getTranslationCounts']>
+  getLocalization(input: Parameters<AppContext['documents']['getLocalization']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['getLocalization']>
+  getTranslations(input: Parameters<AppContext['documents']['getTranslations']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['getTranslations']>
+  getLifecycleMetadata(input: Parameters<AppContext['documents']['getLifecycleMetadata']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['getLifecycleMetadata']>
+  findRevisions(input: Parameters<AppContext['documents']['findRevisions']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['findRevisions']>
+  findRevision(input: Parameters<AppContext['documents']['findRevision']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['findRevision']>
+  update(input: Parameters<AppContext['documents']['update']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['update']>
+  delete(input: Parameters<AppContext['documents']['delete']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['delete']>
+  createLocale(input: Parameters<AppContext['documents']['createLocale']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['createLocale']>
+  publish(input: Parameters<AppContext['documents']['publish']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['publish']>
+  publishAll(input: Parameters<AppContext['documents']['publishAll']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['publishAll']>
+  unpublish(input: Parameters<AppContext['documents']['unpublish']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['unpublish']>
+  discardDraft(input: Parameters<AppContext['documents']['discardDraft']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['discardDraft']>
+  deleteLocale(input: Parameters<AppContext['documents']['deleteLocale']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['deleteLocale']>
+  restoreTrash(input: Parameters<AppContext['documents']['restoreTrash']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['restoreTrash']>
+  restoreRevision(input: Parameters<AppContext['documents']['restoreRevision']>[0], options?: DocumentOptions): ReturnType<LocalTransactionAPI['restoreRevision']>
+}
+export interface AppAPI extends ModelActions {
   paginate<const P extends PaginationInput | undefined = undefined>(
     input: Omit<DocumentInput<'find'>, 'pagination'> & { readonly select?: Readonly<Record<string, true>>; readonly pagination?: P },
     options?: DocumentOptions & PaginationIterationOptions,
@@ -259,7 +285,7 @@ export type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' 
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
-  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'count' | 'findById' | 'findOne'> & DocumentMethods<C, Pick<AppAPI, 'paginate' | 'find' | 'create' | 'search'>>
+  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'count' | 'findById' | 'findOne' | Exclude<keyof ModelActions, 'update' | 'delete'>> & DocumentMethods<C, Pick<AppAPI, 'paginate' | 'find' | 'create' | 'search' | 'update' | 'delete'>>
 }
 /** Compose a non-HTTP App. Authorized operations receive a transaction-bound context. */
 export function createApp<const C extends AppConfig>(config: C, options?: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean }): Promise<ConfiguredApp<C>>
@@ -336,6 +362,12 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     if (active?.workflow && (!operation || operation.workflow !== 'transactional' || operation.access.humanOnly || operation.access.permission === 'human' || services.modules.getOperation(operation.name) !== operation))
       return Promise.reject(new OperationError('INVALID_OPERATION', 'Workflow Operations must be registered and transactional.'))
     if (!operation) return Promise.reject(new OperationError('OPERATION_NOT_FOUND', `Application operation "${typeof operationOrName === 'string' ? operationOrName : operationOrName.name}" is not registered.`))
+    if (operation.kind === 'mutation' && inQuery()) return Promise.reject(queryViolation())
+    const dispatch = () => executeResolved(operation, rawInput, execution, active?.locale)
+    return operation.kind === 'query' ? runQuery(dispatch) : dispatch()
+  }
+
+  function executeResolved(operation: Operation<any, any>, rawInput: unknown, execution: ExecutionOptions, locale?: string) {
     const owner = services.modules.getOperation(operation.name) === operation ? modules.operationOwner(operation.name) : undefined
     const app = owner ? modules.view(owner) : application
     let input: unknown
@@ -351,7 +383,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     if ((operation.rateLimit || operation.idempotent || operation.management) && !owner)
       return Promise.reject(new OperationError('INVALID_OPERATION', 'Register this business operation in a module.'))
     const authorize = (actor: TrustedActor) => {
-      const decision = authorizeAccess(actor, operation.access, operationAccessContext(input, execution.locale ?? active?.locale))
+      const decision = authorizeAccess(actor, operation.access, operationAccessContext(input, execution.locale ?? locale))
       if (!decision.allowed || actor.type === 'machine' && actor.kind === 'publishable')
         throw new OperationError('RECORD_ACCESS_DENIED', decision.allowed ? 'Publishable credentials cannot execute operations.' : decision.reason)
     }
@@ -371,7 +403,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         return executeBusinessOperation(operation, ctx, owner, input, execution.idempotencyKey, services.protection,
           parent.receipts, operation.idempotent ? authentication.sessionId(base.actor) : undefined, () => invokeOperation(operation, { input, app, ctx }))
       })
-    }, false, admit)
+    }, operation.kind === 'query', admit)
   }
 
   function runAuthorized<T>(execution: DocumentOptions & { readonly locale?: string }, work: (ctx: AppContext) => Promise<T>, readOnly = false, admit?: (actor: TrustedActor) => Promise<void>): Promise<T> {
@@ -406,6 +438,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     const { participate, hasRecordAccess: _hasRecordAccess, ...transactionServices } = transaction
     const documents = Object.freeze(Object.fromEntries(Object.entries(transactionServices).map(([name, method]) => [
       name, (input: unknown) => {
+        if (inQuery() && !documentReads.has(name)) return Promise.reject(queryViolation())
         if (!isActive()) return Promise.reject(new OperationError('INVALID_OPERATION', 'This execution context is no longer active.'))
         return participate(async () => {
           if (!input || typeof input !== 'object' || Array.isArray(input)) throw new OperationError('INVALID_OPERATION', 'A document service input must be an object.')
@@ -430,6 +463,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       documents,
       history: Object.freeze({
         async append({ resource, action }: Parameters<AppContext['history']['append']>[0]) {
+          if (inQuery()) throw queryViolation()
           if (!owner || !operation || !isActive() || typeof action !== 'string' || !/^[a-z][a-z0-9_]{0,31}$/.test(action))
             throw new OperationError('INVALID_OPERATION', 'Use a registered operation and a bounded action identifier.')
           const { model, id } = resource
@@ -574,7 +608,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         ...(input.highlight ? { meta: { highlights: searchHighlights(data, input.query, [{ path: 'title' }]) } } : {}) })) }
     }))
   }
-  const publicApp: App = Object.freeze<App>({
+  const publicApp: App = guardEffects({
     rateLimit: rateLimiter(services.database, config.encryption?.namespace, 'application'),
     cache: services.cache,
     withRequest: (request, work) => track(async () => {
@@ -616,6 +650,24 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         options: DocumentOptions & PaginationIterationOptions = {},
       ) => iteratePages<import('../../../modules/content/types.js').LocalDocument, P>(
         pagination => publicApp.api.find({ ...input, pagination }, options), input.pagination as P, options),
+      get: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.get(input), true),
+      getSingletonIdentity: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.getSingletonIdentity(input), true),
+      getTranslationCounts: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.getTranslationCounts(input), true),
+      getLocalization: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.getLocalization(input), true),
+      getTranslations: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.getTranslations(input), true),
+      getLifecycleMetadata: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.getLifecycleMetadata(input), true),
+      findRevisions: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findRevisions(input), true),
+      findRevision: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findRevision(input), true),
+      update: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.update(input)),
+      delete: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.delete(input)),
+      createLocale: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.createLocale(input)),
+      publish: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.publish(input)),
+      publishAll: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.publishAll(input)),
+      unpublish: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.unpublish(input)),
+      discardDraft: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.discardDraft(input)),
+      deleteLocale: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.deleteLocale(input)),
+      restoreTrash: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.restoreTrash(input)),
+      restoreRevision: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.restoreRevision(input)),
       count: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.count(input), true),
       findById: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findById(input), true),
       findOne: (input, options = {}) => runAuthorized(options, ctx => ctx.documents.findOne(input), true),
@@ -755,9 +807,9 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     workflows: services.workflowRuntime.api(actor => authentication.currentActor(actor),track),
     jobs: testHooks?.queue ?? queue,
     ready,
-    close,
-    processJobs,
-    processOutbox,
+    close: () => inQuery() ? Promise.reject(queryViolation()) : close(),
+    processJobs: (...args) => inQuery() ? Promise.reject(queryViolation()) : processJobs(...args),
+    processOutbox: (...args) => inQuery() ? Promise.reject(queryViolation()) : processOutbox(...args),
     logger: services.logger,
   })
   application = publicApp
@@ -817,6 +869,7 @@ function createStorageAPI(providers: StorageInstances, track: <T>(work: () => T 
   }
   const api: StorageAPI = {
     put(key, data, options = {}) {
+      if (inQuery()) return Promise.reject(queryViolation())
       return track(async () => {
         const adapter = resolve()
         const bytes = data instanceof Uint8Array ? data : undefined
@@ -830,7 +883,7 @@ function createStorageAPI(providers: StorageInstances, track: <T>(work: () => T 
     },
     exists(key) { return track(async () => (await resolve().stat(key)) !== null) },
     stat(key) { return track(() => resolve().stat(key)) },
-    delete(key) { return track(() => resolve().delete(key)) },
+    delete(key) { if (inQuery()) return Promise.reject(queryViolation()); return track(() => resolve().delete(key)) },
     async *list({ limit = 100, after } = {}) {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000 || (after !== undefined && typeof after !== 'string'))
         throw new OperationError('INVALID_OPERATION', 'Storage listing requires a limit of 1–1000 and an optional previous key.')

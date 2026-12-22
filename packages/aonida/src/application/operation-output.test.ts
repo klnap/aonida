@@ -5,7 +5,7 @@ import type { App, AppContext } from './instance.js'
 
 describe('operation output contracts', () => {
   test('validates handler output before the caller can commit it', async () => {
-    const operation = Operation({
+    const operation = Operation.mutation({
       name: 'catalog.lookup',
       input: z.object({ id: z.string() }),
       output: z.object({ id: z.string().min(2) }),
@@ -22,7 +22,7 @@ describe('operation output contracts', () => {
   })
 
   test('does not disclose invalid output values in contract errors', async () => {
-    const operation = Operation({
+    const operation = Operation.mutation({
       name: 'catalog.lookup',
       input: z.object({}),
       output: z.object({ secret: z.literal('expected') }),
@@ -40,7 +40,7 @@ describe('operation output contracts', () => {
   test('snapshots operation access rules so callers cannot mutate authorization after definition', () => {
     const additionalPermissions = ['media:read']
     const access = { permission: 'documents:read' as const, additionalPermissions }
-    const operation = Operation({
+    const operation = Operation.mutation({
       name: 'catalog.lookup',
       input: z.object({}),
       access,
@@ -54,7 +54,7 @@ describe('operation output contracts', () => {
 
 test('unknown handler outcomes retain the original cause only in process', async () => {
   for (const cause of [new Error('private'), new DOMException('private', 'AbortError')]) {
-    const operation = Operation({
+    const operation = Operation.mutation({
       name: 'catalog.submit', input: z.object({}), access: { permission: 'documents:read' },
       run() { throw cause },
     })

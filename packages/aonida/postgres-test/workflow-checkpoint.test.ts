@@ -12,9 +12,9 @@ test('nested authorized effects and undo data roll back on failed checkpoint and
     await migrate({ url, folder: migrations })
     const access = { permission: 'documents:read' } as const
     const event = Event({ name: 'order.created', durable: true, schema: z.string() })
-    const child = Operation({ name: 'order.create', workflow: 'transactional', input: z.string(), access,
+    const child = Operation.mutation({ name: 'order.create', workflow: 'transactional', input: z.string(), access,
       async run({ input,app }) { await app.events.emit(event,input); return input } })
-    const reserve = Operation({ name: 'order.reserve', workflow: 'transactional', input: z.string(), access, output: z.string().min(1),
+    const reserve = Operation.mutation({ name: 'order.reserve', workflow: 'transactional', input: z.string(), access, output: z.string().min(1),
       async run({ input,app }) { return app.api.execute(child,input) } })
     const flow = Workflow({ name: 'order.submit', version: 1, input: z.string(), access,
       system: { access: { permissions: [access.permission], models: [], locales: [] }, scheduleInput: 'ok' },

@@ -1,5 +1,5 @@
 import type { PaginationInput, Paginated } from '@aonida/sdk/contracts'
-import type { CreateInput, FieldCondition, FindInput, FindResult, LocalDocument } from '../../../modules/content/types.js'
+import type { UpdateInput, SingletonUpdateInput, FindByIdInput, CreateInput, FieldCondition, FindInput, FindResult, LocalDocument } from '../../../modules/content/types.js'
 import type { JsonValue } from '../models/types.js'
 import type { CompiledModel } from '../models/schema.js'
 import { OperationError } from '../errors.js'
@@ -74,6 +74,12 @@ type PathMap<Paths extends { path: string; value: unknown }> = { [P in Paths as 
 type Queryable<C, M> = Pick<Metadata, 'id' | 'createdAt' | 'updatedAt'> & PathMap<QueryPath<C, Fields<M>>>
 type SortKey<C, M> = keyof Queryable<C, M> & string
 type Ordering<C, M> = `${'' | '-'}${SortKey<C, M>}${'' | ':nulls-first' | ':nulls-last'}`
+type SingletonNames<C> = Extract<Registered<C>, { singleton: true }> extends infer M
+  ? M extends { id: infer Id extends string } ? Id : never : never
+type CollectionNames<C> = Exclude<Names<C>, SingletonNames<C>>
+type UpdateOptions<C, N> = N extends SingletonNames<C>
+  ? Omit<SingletonUpdateInput, 'context' | 'model' | 'data'>
+  : Omit<UpdateInput, 'context' | 'model' | 'data' | 'editor'>
 type Options = { readonly actor?: unknown }
 
 /** Narrow the instance API only when the configuration retains literal model names. */
@@ -131,7 +137,12 @@ export type ConfiguredDocuments<C> = {
       readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
     }, options?: Options & import('@aonida/sdk').PaginationIterationOptions,
   ): import('@aonida/sdk').PaginationIterator<Selected<DocumentOf<C, N>, S>, import('@aonida/sdk').IterationMode<P>>
-  create<const N extends Names<C>>(input: Omit<CreateInput, 'context' | 'model' | 'data' | 'id'> & {
+  update<const N extends Names<C>>(input: UpdateOptions<C, NoInfer<N>> & {
+    readonly model: N
+    readonly data: Partial<Data<C, ModelOf<C, NoInfer<N>>>>
+  }, options?: Options): Promise<DocumentOf<C, N>>
+  delete<const N extends CollectionNames<C>>(input: Omit<FindByIdInput, 'context' | 'model'> & { readonly model: N }, options?: Options): Promise<boolean>
+  create<const N extends CollectionNames<C>>(input: Omit<CreateInput, 'context' | 'model' | 'data' | 'id'> & {
     readonly model: N
     readonly data: Data<C, ModelOf<C, NoInfer<N>>>
   }, options?: Options): Promise<DocumentOf<C, N>>

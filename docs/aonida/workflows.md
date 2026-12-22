@@ -12,7 +12,7 @@ import { z } from 'zod'
 
 const article = z.object({ title: z.string().min(1) })
 const access = { permission: 'documents:write' } as const
-const createDraft = Operation({
+const createDraft = Operation.mutation({
   name: 'articles.draft', workflow: 'transactional', input: article, access,
   output: z.object({ id: z.string() }),
   async run({ input, ctx }) {

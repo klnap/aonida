@@ -11,16 +11,16 @@ test('Management and Dashboard share authenticated operation admission and bound
     output: z.object({ units: z.number().int() }),
     run: ({ input }) => ({ units: input.quantity, internal: 'private-value' }),
   }
-  const quote = Operation(definition)
+  const quote = Operation.query(definition)
   const codes = ['BUSINESS_CONFLICT', 'CONCURRENCY_CONFLICT', 'UNIQUE_CONFLICT', 'REFERENCE_BUSY',
     'OPERATION_IN_PROGRESS', 'IDEMPOTENCY_CONFLICT', 'LIMIT_UNAVAILABLE']
   const operations = [quote,
-    Operation({ ...definition, name: 'shipping.hidden', management: false }),
-    Operation({ ...definition, name: 'shipping.human', access: { ...definition.access, humanOnly: true },
+    Operation.mutation({ ...definition, name: 'shipping.hidden', management: false }),
+    Operation.mutation({ ...definition, name: 'shipping.human', access: { ...definition.access, humanOnly: true },
       rateLimit: { limit: 1, window: 60 } }),
-    Operation({ ...definition, name: 'shipping.fail', run() { throw Error('private-value') } }),
-    Operation({ ...definition, name: 'shipping.invalid', run: () => ({ units: 'private-value' }) }),
-    ...codes.map((code, index) => Operation({ ...definition, name: 'shipping.error' + index,
+    Operation.mutation({ ...definition, name: 'shipping.fail', run() { throw Error('private-value') } }),
+    Operation.mutation({ ...definition, name: 'shipping.invalid', run: () => ({ units: 'private-value' }) }),
+    ...codes.map((code, index) => Operation.mutation({ ...definition, name: 'shipping.error' + index,
       run() { throw new OperationError(code, 'private-value') } })),
   ]
   await scenario(async ({ anonymous, request, dashboard, sql }) => {
@@ -69,5 +69,5 @@ test('Management and Dashboard share authenticated operation admission and bound
     await sql`UPDATE public.session SET "expiresAt"=now()-interval '1 minute'`
     await call('quote', 401)
   }, [{ name: 'shipping', operations }, { name: 'offline', enabled: false,
-    operations: [Operation({ ...definition, name: 'shipping.disabled' })] }])
+    operations: [Operation.mutation({ ...definition, name: 'shipping.disabled' })] }])
 }, 45000)

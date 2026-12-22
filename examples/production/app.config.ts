@@ -17,7 +17,7 @@ const article = Model.collection({
   },
 })
 const access = { permission: 'documents:write' } as const
-const record = Operation({
+const record = Operation.mutation({
   name: 'trial.record', input: z.string(), output: z.string(), workflow: 'transactional', access,
   async run({ input, ctx }) {
     return (await ctx.documents.create({ model: 'author', data: { name: input } })).id
