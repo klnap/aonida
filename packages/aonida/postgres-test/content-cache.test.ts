@@ -1,3 +1,4 @@
+import { CONTENT_QUERY_PATH, createContentRequestHandler } from '../src/api/content-http.js'
 import { bindContentCredential } from '../../modules/content/public/credential-access.js'
 import { postgresCache, preparePostgresCache } from '../src/providers/cache/postgres.js'
 import { expect, test, vi } from 'vite-plus/test'
@@ -510,6 +511,12 @@ test('fallback respects grants, never materializes a translation, and invalidate
       expect(await read()).toBeNull()
       await writer.project.updateLocale({ code: locale, fallback: 'en' })
       for (let i = 0; i < 2; i++) expect(await read()).toEqual({ title: 'Home', brand: 'Catalog' })
+      const handle = createContentRequestHandler(reader.content)
+      const get = (tag?: string) => handle(new Request('https://test.local' + CONTENT_QUERY_PATH + '?query=' + encodeURIComponent(JSON.stringify(request)),
+        { headers: tag ? { 'If-None-Match': tag } : {} }))
+      const firstTag = (await get()).headers.get('etag')!
+      expect(firstTag).toBeTruthy()
+      expect((await get(firstTag)).status).toBe(304)
       const fields = ['title', 'brand'].map(path => ({ path, read: true, filter: false, sort: false, search: false }))
       const scoped = (key: string[], allowed: string[]) => reader.content.query(request, {
         publishableGrants: [{ model, locales: allowed, operations: ['singleton'], fields }], keyScope: { models: [model], locales: key },
@@ -527,7 +534,12 @@ test('fallback respects grants, never materializes a translation, and invalidate
       expect(await api.get({ model, locale })).toBeNull()
       const edit = await api.update({ model, id: page.id, locale: 'en', scope: 'localized', expectedVersion: page.version!, data: { title: 'Updated' } })
       expect(await read()).toEqual({ title: 'Updated', brand: 'Catalog' })
+      const response = await get(firstTag)
+      expect(response.status).toBe(200)
+      const nextTag = response.headers.get('etag')!
+      expect(nextTag).not.toBe(firstTag)
       await writer.project.updateLocale({ code: locale, fallback: null })
+      expect((await get(nextTag)).status).toBe(200)
       expect(await read()).toBeNull()
       await writer.project.updateLocale({ code: locale, fallback: 'en' })
       await api.createLocale({ model, id: page.id, locale, expectedVersion: edit.version!, data: { title: '' } })

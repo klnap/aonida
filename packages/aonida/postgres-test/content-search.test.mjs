@@ -414,4 +414,8 @@ test('delivery search matches only the selected public translation while editori
     expect(await read('Coffee')).toEqual([])
     expect(await read('Boisson')).toEqual([{ title: 'Boisson' }])
     expect(await read(id)).toEqual([{ title: 'Boisson' }])
+    const current = await api.findById({ model, id, locale: 'fr' })
+    await api.unpublish({ model, id, locale: 'fr', expectedVersion: current.version })
+    expect(await read('Boisson')).toEqual([])
+    expect(await read('Coffee')).toEqual([{ title: 'Coffee' }])
   }), 30000)
