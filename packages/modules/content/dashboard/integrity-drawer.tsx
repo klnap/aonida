@@ -1,9 +1,9 @@
 import { Icon, StatusBadge, Button, Select, Tabs, Heading, Text, Drawer } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
-import { dashboardRoutes } from 'aonida/dashboard/navigation/dashboard-routes.js'
+import { dashboardMediaId, dashboardRoutes } from 'aonida/dashboard/navigation/dashboard-routes.js'
 import { fieldIssueMessage } from 'aonida/dashboard/i18n/errors.js'
 import { useTranslation } from 'react-i18next'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -11,6 +11,8 @@ import type { IntegrityIssue, ImpactInput, ImpactResult } from '@aonida/modules/
 import type { DashboardClient } from 'aonida/dashboard/api/client.js'
 import type { DashboardModel } from 'aonida/contracts/dashboard'
 import { InlineError } from 'aonida/dashboard/components/dashboard-states.js'
+
+const DependencyGraph = lazy(() => import('./dependency-graph.js'))
 
 export type IntegrityView = 'readiness' | 'dependencies' | 'quality'
 
@@ -89,9 +91,27 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
     queryFn: ({ signal }) => client.previewImpact(impact, signal) })
   const quality = useQuery({ queryKey: ['dashboard', 'integrity', model.id, id, 'quality', stage, selected, version], enabled: view === 'quality',
     queryFn: ({ signal }) => client.inspectQuality(model.id, id, { stage, locale: selected, workspace: allLocales ? 'all' : undefined }, signal) })
-  const dependencies = useQuery({ queryKey: ['dashboard', 'integrity', model.id, id, direction, dependencyStage, selected, page, version], enabled: view === 'dependencies',
-    queryFn: ({ signal }) => client.inspectDependencies(model.id, id, { stage: dependencyStage, locale: selected, direction, page }, signal) })
-  const visibleDependencies = (dependencies.isSuccess ? dependencies.data.entries : []).filter(entry => !unavailableOnly || direction === 'incoming' || entry.available === false)
+  const [trail, setTrail] = useState<{ model: string; id: string; locale?: string | undefined; page: number; direction: typeof direction }[]>([])
+  const [graph, setGraph] = useState(false)
+  const [filter, setFilter] = useState('')
+  const [active, setActive] = useState('')
+  const focus = trail.at(-1) ?? { model: model.id, id, locale: selected }
+  const root = focus.model + '/' + focus.id
+  function navigate(length: number) {
+    const parent = trail[length]
+    setTrail(trail.slice(0, length))
+    setPage(parent?.page ?? 1)
+    if (parent) setDirection(parent.direction)
+    setActive('')
+    setFilter('')
+  }
+  const dependencies = useQuery({ queryKey: ['dashboard', 'integrity', focus.model, focus.id, direction, dependencyStage, focus.locale, page, version], enabled: view === 'dependencies',
+    queryFn: ({ signal }) => client.inspectDependencies(focus.model, focus.id, { stage: dependencyStage, locale: focus.locale, direction, page }, signal) })
+  const matches = (dependencies.isSuccess ? dependencies.data.entries : []).filter(entry =>
+    (!unavailableOnly || direction === 'incoming' || entry.available === false) &&
+    filter.toLocaleLowerCase().split(/\s+/).every(word => [entry.sourceTitle, entry.targetTitle, entry.sourceModel, entry.model, entry.path, entry.locale, entry.kind]
+      .some(value => value?.toLocaleLowerCase().includes(word))))
+  const visibleDependencies = matches.filter(entry => !graph || !active || active === (direction === 'incoming' ? entry.sourceModel + '/' + entry.sourceId : entry.model + '/' + entry.id))
   const result = view === 'readiness' ? readiness : view === 'dependencies' ? dependencies : quality
   const title = view === 'readiness' ? t('integrity.readiness') : view === 'dependencies' ? t('integrity.dependencies') : t('integrity.quality')
   const issues = (view === 'readiness' ? readiness.data?.issues : quality.data?.issues) ?? []
@@ -149,7 +169,7 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
           <div className="flex flex-wrap gap-2">
             <Tabs value={direction} activationMode="manual" onValueChange={value => {
               if (value !== 'incoming' && value !== 'outgoing') return
-              setDirection(value)
+              setActive(''); setDirection(value)
               setPage(1)
             }}>
               <Tabs.List aria-label={t('integrity.direction')}>
@@ -157,18 +177,30 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
                 <Tabs.Trigger value="incoming">{t('integrity.usedBy')}</Tabs.Trigger>
               </Tabs.List>
             </Tabs>
-            {stage === 'draft' && model.publishing && <Select value={dependencyStage} onValueChange={value => { setDependencyStage(value === 'published' ? 'published' : 'draft'); setPage(1) }}>
+            {stage === 'draft' && model.publishing && <Select value={dependencyStage} onValueChange={value => { navigate(0); setDependencyStage(value === 'published' ? 'published' : 'draft'); setPage(1) }}>
               <Select.Trigger aria-label={t('integrity.perspective')}><Select.Value /></Select.Trigger><Select.Content>
                 <Select.Item value="draft">{t('integrity.working')}</Select.Item><Select.Item value="published">{t('common.status.published')}</Select.Item>
               </Select.Content>
             </Select>}
-            {direction === 'outgoing' && <Select value={unavailableOnly ? 'unavailable' : 'all'} onValueChange={value => setUnavailableOnly(value === 'unavailable')}>
+            {direction === 'outgoing' && <Select value={unavailableOnly ? 'unavailable' : 'all'} onValueChange={value => { setActive(''); setUnavailableOnly(value === 'unavailable') }}>
               <Select.Trigger aria-label={t('integrity.pageAvailability')}><Select.Value /></Select.Trigger><Select.Content>
                 <Select.Item value="all">{t('integrity.allOnPage')}</Select.Item><Select.Item value="unavailable">{t('integrity.unavailableOnPage')}</Select.Item>
               </Select.Content>
             </Select>}
           </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="secondary" aria-pressed={graph} onClick={() => { setActive(''); setGraph(!graph) }}>{t(graph ? 'integrity.list' : 'integrity.graph')}</Button>
+            {trail.length > 0 && <Button type="button" size="sm" variant="secondary" onClick={() => navigate(trail.length - 1)}>{t('integrity.collapse')}</Button>}
+            <Button type="button" size="sm" variant="secondary" onClick={() => { navigate(0); setUnavailableOnly(false); setGraph(false); setPage(1) }}>{t('integrity.resetGraph')}</Button>
+          </div>
+          <Text size="small" className="break-all">{root}</Text>
+          <input type="search" className="rounded-md border border-ui-border-base bg-ui-bg-field p-2 text-sm" aria-label={t('integrity.filterPage')} placeholder={t('integrity.filterPage')} value={filter}
+            onChange={event => { setActive(''); setFilter(event.target.value) }} />
           {dependencies.isSuccess && <>
+            <Text size="small" role="status">{t('integrity.loaded', { count: matches.length })}</Text>
+            {graph && <Suspense fallback={<Text>{t('integrity.evaluating')}</Text>}>
+              <DependencyGraph key={root} label={models.find(item => item.id === focus.model)?.label ?? focus.model} root={root} incoming={direction === 'incoming'} entries={matches} active={active} select={setActive} />
+            </Suspense>}
             <ul className="divide-y divide-ui-border-base">{visibleDependencies.map((entry, index) => {
               const relatedModel = models.find(candidate => candidate.id === (direction === 'incoming' ? entry.sourceModel : entry.model))
               const relatedId = direction === 'incoming' ? entry.sourceId : entry.id
@@ -180,18 +212,29 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
                 {(entry.available === false || (direction === 'incoming' && entry.sourceTrashed)) && <div>
                   <StatusBadge color="grey">{t(entry.sourceTrashed ? 'trash.inTrash' : 'integrity.unavailable')}</StatusBadge>
                 </div>}
-                {direction === 'outgoing' && dependencyStage === stage && <Button type="button" className="justify-self-start" variant="ghost" size="sm"
+                {relatedModel && !entry.sourceTrashed && entry.available !== false && trail.length < 4 &&
+                  (relatedModel.id !== model.id || relatedId !== id) && !trail.some(item => item.model === relatedModel.id && item.id === relatedId) &&
+                  (dependencyStage !== 'published' || relatedModel.publishing) && <Button type="button" className="justify-self-start" variant="secondary" size="sm"
+                    onClick={() => {
+                      setTrail([...trail, { model: relatedModel.id, id: relatedId, locale: relatedModel.localization === 'none' ? undefined : entry.locale ?? focus.locale, page, direction }])
+                      setActive('')
+                      setFilter('')
+                      setPage(1)
+                    }}>{t('integrity.expand')}</Button>}
+                {!trail.length && direction === 'outgoing' && dependencyStage === stage && <Button type="button" className="justify-self-start" variant="ghost" size="sm"
                   onClick={() => goToField({ documentId: id, severity: 'warning', code: 'REFERENCE_UNAVAILABLE', message: '', field: entry.path, scope: entry.scope,
                     ...(entry.locale && entry.scope === 'localized' ? { locale: entry.locale } : {}) })}><Icon icon={icons.action.move} />{t('editor.document.outline.jump')}</Button>}
                 {onRelated && dependencyStage === stage && relatedModel && !relatedModel.singleton && !relatedModel.upload &&
                   (direction !== 'incoming' || !entry.sourceTrashed) && entry.available !== false && (stage !== 'published' || relatedModel.publishing) && (relatedModel.id !== model.id || relatedId !== id) && <div className="flex items-center gap-1">
-                    <Button type="button" size="sm" variant="ghost" onClick={() => onRelated('peek', relatedModel.id, relatedId, entry.locale ?? selected)}><Icon icon={icons.action.preview} />{t('common.actions.peek')}</Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => onRelated('peek', relatedModel.id, relatedId, entry.locale ?? focus.locale)}><Icon icon={icons.action.preview} />{t('common.actions.peek')}</Button>
                     {writable && stage === 'draft' && relatedModel.access?.update !== false && <Button type="button" size="sm" variant="ghost"
-                      onClick={() => onRelated('edit', relatedModel.id, relatedId, entry.locale ?? selected)}><Icon icon={icons.action.edit} />{t('common.actions.edit')}</Button>}
+                      onClick={() => onRelated('edit', relatedModel.id, relatedId, entry.locale ?? focus.locale)}><Icon icon={icons.action.edit} />{t('common.actions.edit')}</Button>}
                   </div>}
+                {relatedModel?.upload && !entry.sourceTrashed && entry.available !== false &&
+                  <Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(relatedModel.id, relatedId) }} onClick={onClose} className="text-sm text-ui-fg-interactive">{t('common.actions.openDocument')}</Link>}
                 {relatedModel && !relatedModel.upload && (direction !== 'incoming' || !entry.sourceTrashed) && entry.available !== false && (dependencyStage !== 'published' || relatedModel.publishing) && (relatedModel.singleton
-                  ? <Link to={dashboardRoutes.model} params={{ model: relatedModel.id }} search={{ stage: perspective, locale: entry.locale ?? selected }} onClick={onClose} className="text-sm text-ui-fg-interactive">{t('common.actions.openDocument')}</Link>
-                  : <Link to={dashboardRoutes.document} params={{ model: relatedModel.id, id: relatedId }} search={{ stage: perspective, locale: entry.locale ?? selected }} onClick={onClose} className="text-sm text-ui-fg-interactive">{t('common.actions.openDocument')}</Link>)}
+                  ? <Link to={dashboardRoutes.model} params={{ model: relatedModel.id }} search={{ stage: perspective, locale: entry.locale ?? focus.locale }} onClick={onClose} className="text-sm text-ui-fg-interactive">{t('common.actions.openDocument')}</Link>
+                  : <Link to={dashboardRoutes.document} params={{ model: relatedModel.id, id: relatedId }} search={{ stage: perspective, locale: entry.locale ?? focus.locale }} onClick={onClose} className="text-sm text-ui-fg-interactive">{t('common.actions.openDocument')}</Link>)}
               </li>
             })}</ul>
             {(!dependencies.data.complete || dependencies.data.unsupported) ? <div className="flex flex-wrap items-center gap-2" role="status">
@@ -199,9 +242,9 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
               <Text size="small" className="text-ui-fg-subtle">{t('integrity.incompleteAnalysis')}</Text>
             </div> : !visibleDependencies.length && <Text size="small">{t('integrity.noDependencies')}</Text>}
             {(page > 1 || dependencies.data.hasMore) && <div className="flex items-center justify-between">
-              <Button type="button" size="sm" variant="secondary" disabled={page === 1} onClick={() => setPage(current => current - 1)}><Icon icon={icons.control.left} />{t('common.actions.previous')}</Button>
+              <Button type="button" size="sm" variant="secondary" disabled={page === 1} onClick={() => { setActive(''); setPage(current => current - 1) }}><Icon icon={icons.control.left} />{t('common.actions.previous')}</Button>
               <Text size="small">{t('collections.table.pagination.current', { page })}</Text>
-              <Button type="button" size="sm" variant="secondary" disabled={!dependencies.data.hasMore} onClick={() => setPage(current => current + 1)}><Icon icon={icons.control.right} />{t('common.actions.next')}</Button>
+              <Button type="button" size="sm" variant="secondary" disabled={!dependencies.data.hasMore} onClick={() => { setActive(''); setPage(current => current + 1) }}><Icon icon={icons.control.right} />{t('common.actions.next')}</Button>
             </div>}
           </>}
         </div>}

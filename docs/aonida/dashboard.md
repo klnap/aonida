@@ -119,7 +119,9 @@ On a model with drafts and revisions, use the restore action under the chosen hi
 
 Only saved versions are compared. Stable row identities support reorder detection. Without stable identities review the values and positions directly. Long text may use a whole-value comparison. Current access rules apply and sensitive, encrypted and untracked values are excluded from the comparison. A comparison cannot recover removed schema fields.
 
-Current document read and revision rules apply together even when comparing two historical snapshots. If a referenced target is missing or inaccessible, the comparison omits the enclosing top-level fields referencing that target model on both sides before counting changes. Target IDs are checked in batches of 100 against current working content. References to more than 1,000 distinct records of one target model are omitted. These safeguards can hide other changes in the same group. They leave the stored revision intact.
+Current document read and revision rules apply together even when comparing two historical snapshots. Before computing changes, the server removes an unavailable relationship at the same path on both sides. For example, an editor comparing a product’s details can see revised shipping instructions when the supplier record has been deleted. Plain groups retain authorized siblings. Empty parent groups are pruned. A restricted item hides the entire array, block list, Rich Text field or media usage to protect identities, order and length. The comparison omits removed-schema paths. Stored history is unchanged.
+
+Existing revision permissions still apply. Incomplete field grants and custom target policies can prevent opening history altogether. Comparisons check current working targets in batches of at most 100. Over 1,000 distinct IDs for one model suppress that model’s references.
 
 ## Content Calendar
 
@@ -154,3 +156,18 @@ A translated field may be unreviewed, reviewed against its present source finger
 ### Example Usage
 
 A product team changes only a Polish product description. In the draft product list add **Translation → English · Needs review**, then add **German · Needs review** with OR. Save the perspective to find all products that need either translation. Select AND to require both. Use **Outdated** for changes after prior review. Open the product. A previously reviewed English title stays current. Inspect the description and its Polish source using the field review action. Save the corrected text before confirming. In **Translations**, expand the saved translation summary to confirm the listed pending fields together, up to 100 per action. Repeat for German. English reviews do not acknowledge the German description. If another editor changed the draft, refresh and check the new source before confirming.
+
+## Content dependency graph
+
+### Use Cases
+
+- Check declared relationships, supported Rich Text links and media references in either direction.
+- Inspect an image's current and historical usage before replacement.
+
+### Example Usage
+
+A museum editor opens an artist and chooses **More actions → Dependencies → Used by**. In **Graph**, select an exhibit, exhibition or article to inspect its fields and locales in the list. Choose **Expand references** to center the next neighborhood. Switch to **References** to inspect the media the artist record uses. **Collapse level** returns to the previous page. Use the publishing and deletion checks to confirm actual blockers.
+
+An e-commerce editor opens an image in the Media Library. In its usage panel, select **Graph** and choose a product to isolate its references. Review working, published and historical uses in the list before removing the file.
+
+Graph and list share an authorized page of 25 directed references (10 in media usage). Use the list for keyboard navigation and field links. Drag the graph background to pan or scroll with the keyboard. Multiple paths share a node. A circular arrow marks self-references. Expansion moves the focus up to four levels and skips visited records. Filters narrow the loaded page by title, model, field, kind and locale. Change direction or page to inspect another set. Incomplete analysis means an index, scan limit or unsupported field prevented exhaustive analysis. Ordinary text, external URLs and release membership do not create relationship edges.

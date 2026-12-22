@@ -1,3 +1,4 @@
+import { matchGlossary } from '@aonida/modules/localization'
 import { optionField, requestedOptions } from './field-options.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { documentValidator, matchesRevision } from './document-validator.js'
@@ -373,6 +374,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
             .replace(/\/documents\/([^/]+)\/(?:activity|comparison)$/, '/documents/$1/revisions/role-check')
             .replace(/\/documents\/([^/]+)\/restore-trash$/, '/documents/$1/trash/restore')
           if (context.req.method === 'GET') rolePath = rolePath.replace(/(\/documents\/[^/]+)\/release-preview$/, '$1')
+          if (context.req.method === 'GET') rolePath = rolePath.replace(/(\/documents\/[^/]+)\/glossary$/, '$1')
           let roleMethod = context.req.method
           if (/^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/translate$/.test(requestUrl.pathname) && roleMethod === 'POST') {
             const body = await readBoundedJson(context.req.raw.clone(), 1_048_576)
@@ -3621,6 +3623,34 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     }
   })
 
+  app.get('/api/admin/models/:model/documents/:id/glossary', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const actor = currentActor()
+      const glossary = runtime.schema.models.find(model => model.id === 'translationGlossary')
+      const model = runtime.schema.models.find(item => item.id === context.req.param('model'))
+      if (!model || !glossary || model === glossary || actor?.type !== 'user' ||
+        !actor.superAdmin && !actor.permissions.includes('model.' + permissionSegment(glossary.id) + ':read') ||
+        partialReader(glossary.id) || partialReader(model.id) || glossary.access?.read !== undefined ||
+        glossary.fields.some(field => field.sensitive || field.encrypted)) {
+        return errorResponse(context, 403, 'FORBIDDEN', 'Glossary suggestions are unavailable.')
+      }
+      const source = await resolveLocale(model, requiredString(context.req.query('sourceLocale'), 'sourceLocale'), runtime)
+      const locale = await resolveLocale(model, requiredString(context.req.query('locale'), 'locale'), runtime)
+      if (!source || !locale || source === locale) throw new OperationError('INVALID_LOCALIZATION', 'Choose distinct source and target languages.')
+      await resolveLocale(glossary, source, runtime)
+      await resolveLocale(glossary, locale, runtime)
+      const id = context.req.param('id')
+      const result = await runtime.readDocuments(async (api, db) => {
+        const document = await api.findById({ model: model.id, id, locale: source, stage: 'draft', context: dashboardContext })
+        if (!document) throw new OperationError('RECORD_ACCESS_DENIED', 'Source unavailable.')
+        await api.assertRecordAccess({ operation: 'read', model: model.id, id, locale, stage: 'draft', allowMissingLocale: true, context: dashboardContext })
+        return matchGlossary(db, model, document, source, locale, context.req.raw.signal)
+      })
+      return context.json(result)
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.get('/api/admin/models/:model/documents/:id/translations', async context => {
     try {
       const model = requireModel(models, context.req.param('model'))
@@ -3895,22 +3925,33 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
-  // Check IDs from both snapshots in batches. Suppress the enclosing field on both sides
-  // before calculating changes so removed references cannot leak through the summary.
+  // Plain groups can be projected by key. Lists, Rich Text and media usages
+  // are indivisible here because even an item position can identify a target.
   async function restrictComparisonReferences(model: CompiledModel, locale: string | undefined, snapshots: (Record<string, JsonValue> | null)[]) {
     const uploads = new Set(runtime.schema.models.filter(candidate => candidate.upload).map(candidate => candidate.id))
-    const groups = new Map<string, { ids: Set<string>; fields: Set<string> }>()
+    const groups = new Map<string, Map<string, Set<string>>>()
     const actor = currentActor()
     const hidden = new Set<string>()
-    const root = (path: string) => path.split(/[.[{]/, 1)[0]!
+    const boundary = (path: string) => {
+      let fields = model.fields
+      const names = []
+      for (const name of path.split(/[[{]/, 1)[0]!.split('.')) {
+        names.push(name)
+        const field = fields.find(item => item.name === name)
+        if (field?.type !== 'group') break
+        fields = field.fields ?? []
+      }
+      return names.join('.')
+    }
     for (const snapshot of snapshots) {
       if (!snapshot) continue
       const { references, invalid } = inspectReferences(model, snapshot, uploads, new Set())
-      for (const path of invalid) hidden.add(root(path))
+      for (const path of invalid) hidden.add(boundary(path))
       for (const ref of references) {
-        const group = groups.get(ref.model) ?? { ids: new Set<string>(), fields: new Set<string>() }
-        group.fields.add(root(ref.path))
-        group.ids.add(ref.id)
+        const group = groups.get(ref.model) ?? new Map<string, Set<string>>()
+        const fields = group.get(ref.id) ?? new Set<string>()
+        fields.add(boundary(ref.path))
+        group.set(ref.id, fields)
         groups.set(ref.model, group)
       }
     }
@@ -3918,26 +3959,36 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const target = runtime.schema.models.find(candidate => candidate.id === id)
       const allowed = target && actor?.type === 'user' && (actor.superAdmin ||
         actor.permissions.includes('model.' + permissionSegment(id) + ':read') &&
-        actor.permissions.includes(target?.upload ? 'media:read' : 'documents:read') && !partialReader(id))
-      const ids = [...group.ids]
-      let visible = Boolean(allowed && target && !target.singleton && ids.length <= 1000 && ids.every(value => isDocumentId(value)))
-      if (target && visible) {
+        actor.permissions.includes(target.upload ? 'media:read' : 'documents:read') && !partialReader(id))
+      const visible = new Set<string>()
+      if (target && allowed && !target.singleton && group.size <= 1000) {
         try {
           const language = target.localization === 'none' ? undefined : await resolveLocale(target, locale, runtime)
-          for (let offset = 0; offset < ids.length; offset += 100) {
-            const batch = ids.slice(offset, offset + 100)
-            const total = await runtime.api.count({ model: id, where: { id: { in: batch } },
+          const ids = [...group.keys()].filter(value => isDocumentId(value))
+          const limit = Math.min(100, runtime.config.pagination?.maxLimit ?? 100)
+          for (let offset = 0; offset < ids.length; offset += limit) {
+            const batch = ids.slice(offset, offset + limit)
+            const rows = await runtime.api.find({ model: id, where: { id: { in: batch } }, pagination: { limit },
               ...(language ? { locale: language } : {}), stage: 'draft', context: dashboardContext })
-            if (total !== batch.length) { visible = false; break }
+            for (const row of rows.results) visible.add(row.id)
           }
         } catch (error) {
           if (!(error instanceof OperationError) || !['INVALID_LOCALIZATION', 'RECORD_ACCESS_DENIED'].includes(error.code)) throw error
-          visible = false
+          visible.clear()
         }
       }
-      if (!visible) for (const path of group.fields) hidden.add(path)
+      for (const [key, paths] of group) if (!visible.has(key)) for (const path of paths) hidden.add(path)
     }
-    for (const snapshot of snapshots) if (snapshot) for (const field of hidden) delete snapshot[field]
+    function omit(object: Record<string, JsonValue>, [name, ...tail]: string[]) {
+      if (!name || !Object.hasOwn(object, name)) return
+      const value = object[name]!
+      if (tail.length && isJsonRecord(value)) {
+        omit(value, tail)
+        if (Object.keys(value).length) return
+      }
+      delete object[name]
+    }
+    for (const snapshot of snapshots) if (snapshot) for (const path of hidden) omit(snapshot, path.split('.'))
   }
 
   app.get('/api/admin/models/:model/documents/:id/release-preview', async context => {
@@ -3997,7 +4048,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const compare = (shared?: boolean) => diffContent(compiled, before as Readonly<Record<string, JsonValue>>, after as Readonly<Record<string, JsonValue>>, { stage, ...(locale ? { locale } : {}), ...(shared !== undefined ? { shared } : {}) })
       const diffs = model.localization === 'none' ? [compare()] : [compare(false), compare(true)]
       const diff = { changes: diffs.flatMap(item => item.changes), changedFields: [...new Set(diffs.flatMap(item => item.changedFields))].sort(), comparable: diffs.every(item => item.comparable) }
-      return context.json({ left: { label: leftSide.label, snapshot: leftSide.snapshot, ...(leftSide.revision?.unavailablePaths?.length ? { unavailablePaths: leftSide.revision.unavailablePaths } : {}), ...(leftSide.stage ? { stage: leftSide.stage } : {}) }, right: { label: rightSide.label, snapshot: rightSide.snapshot, ...(rightSide.revision?.unavailablePaths?.length ? { unavailablePaths: rightSide.revision.unavailablePaths } : {}), ...(rightSide.stage ? { stage: rightSide.stage } : {}) }, scope: comparisonScope, diff })
+      return context.json({ left: { label: leftSide.label, snapshot: leftSide.snapshot, ...(leftSide.stage ? { stage: leftSide.stage } : {}) }, right: { label: rightSide.label, snapshot: rightSide.snapshot, ...(rightSide.stage ? { stage: rightSide.stage } : {}) }, scope: comparisonScope, diff })
     } catch (error) { return handleError(context, error) }
   })
 
@@ -4386,7 +4437,9 @@ function safeHistorySnapshot(fields: readonly CompiledField[], input: Readonly<R
   for (const field of fields) {
     if (field.encrypted || field.sensitive || !field.trackChanges || !Object.hasOwn(input, field.name)) continue
     const value = input[field.name]!
-    if (field.type === 'group' && isJsonRecord(value)) output[field.name] = safeHistorySnapshot(field.fields ?? [], value)
+    if (field.type === 'group' && value !== null) {
+      if (isJsonRecord(value)) output[field.name] = safeHistorySnapshot(field.fields ?? [], value)
+    }
     else if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) {
       output[field.name] = value.map(item => {
         if (!isJsonRecord(item)) return item

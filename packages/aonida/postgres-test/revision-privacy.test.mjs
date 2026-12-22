@@ -180,3 +180,33 @@ test('a removed reference is omitted from both comparison snapshots and their ch
     expect(result.diff.changedFields).toEqual(['title'])
   })
 }, 30000)
+
+test('editor compares safe group siblings in both directions without a target model grant', () => {
+  const writer = Model.collection({ name: 'writer', localization: 'none', fields: { title: text() } })
+  const model = 'brief'
+  const brief = Model.collection({ name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
+    fields: { title: text(), details: group({ fields: { label: text(), supplier: reference('writer') } }),
+      rows: array({ fields: { owner: reference('writer') } }) } })
+  return customScenario([writer, brief], async ({ services: { api }, dashboard, login, request, anonymous, deliveries, password }) => {
+    const email = 'reader@example.test'
+    const { role } = await request('access/roles', 'POST', { name: 'Reader',
+      permissions: ['documents:read', 'revisions:read', 'field.writer.title:read', 'model.brief:read',
+        ...['title','details','details.label','details.supplier','rows','rows.owner'].map(path => 'field.brief.' + path + ':read')] }, 201)
+    await request('access/invitations', 'POST', { email, roleIds: [role.id], expiresInDays: 1 }, 201)
+    await anonymous('/api/invitations/accept', 'POST', { token: deliveries[0].token, password, firstName: 'Editorial', lastName: 'Staff' }, 201)
+    const client = await login(email, true)
+    const target = await api.create({ model: 'writer', data: { title: 'Private writer' } })
+    const { id, version } = await api.create({ model, data: { title: 'Example', details: { label: 'Before', supplier: target.id }, rows: [{ owner: target.id }] } })
+    const point = 'revision:' + (await api.findRevisions({ model, id })).results[0].id
+    await api.update({ model, id, expectedVersion: version, data: { details: { label: 'After', supplier: null }, rows: [] } })
+    const compare = (left, right) => client.getRevisionComparison(model, id, left, right)
+    expect((await (await dashboard()).getRevisionComparison(model, id, point, 'draft')).left.snapshot.details.supplier).toBe(target.id)
+    for (const [left, right] of [[point, 'draft'], ['draft', point]]) {
+      const result = await compare(left, right)
+      expect(result.left.snapshot.details).toEqual({ label: left === point ? 'Before' : 'After' })
+      expect(result.right.snapshot.details).toEqual({ label: right === point ? 'Before' : 'After' })
+      expect(JSON.stringify(result)).not.toContain(target.id)
+      expect(JSON.stringify(result)).not.toMatch(/supplier|rows|owner/)
+    }
+  })
+}, 30000)

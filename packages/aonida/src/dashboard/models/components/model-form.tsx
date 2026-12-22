@@ -2213,7 +2213,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
       }} onFieldHistory={onFieldHistory ? (fieldPath, localized, _locale, identity) => onFieldHistory(fieldPath, localized, variant.locale, identity) : undefined} />}
     {model.id !== 'translationGlossary' && glossarySource && glossarySource !== variant.locale &&
       ['text', 'textarea', 'richText'].includes(field.type) && configuration?.models.some(item => item.id === 'translationGlossary') &&
-      <GlossaryHints model={model.id} field={path} sourceLocale={glossarySource} locale={variant.locale}
+      <GlossaryHints documentId={workspace.id} version={workspace.version} model={model.id} field={path} sourceLocale={glossarySource} locale={variant.locale}
         source={valueAt(workspace.locales.find(item => item.locale === glossarySource)?.values, path)} target={value}
         apply={readOnly || disabled || field.type === 'richText' ? undefined : term => {
           if (!copyDisabled.current && !form.getValues(name)) form.setValue(name, term, { shouldDirty: true, shouldValidate: true })

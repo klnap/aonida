@@ -6,7 +6,7 @@
 
 ## Translation glossary
 
-**VERIFIED** [opt-in glossary](aonida/translation-glossary.md) with native PostgreSQL model grants, locale validation, pagination, editing, trash and four focused matching cases. A packed Chromium host made zero glossary reads before opening suggestions and one on demand. Typing, advisory feedback and reopening within the cache window required no further requests. Matching is bounded to the selected glossary page.
+**VERIFIED** [opt-in glossary](aonida/translation-glossary.md) with native PostgreSQL model grants, locale validation, pagination, editing, trash and four focused matching cases. A packed Chromium host made zero glossary reads before opening suggestions and one on demand. Typing, advisory feedback and reopening within the cache window required no further requests. Server matching now covers the authorized catalog independently of management pagination. PostgreSQL found the term on page 80 of 5,000 concepts with 32 statements and a 136-byte response. Chromium used one on-demand request and none while typing. The panel reports incomplete results at the documented limits.
 
 ## Editorial calendar scheduling
 
@@ -40,7 +40,7 @@
 
 **VERIFIED** [history workflow](aonida/dashboard.md#revision-comparison) against the existing schema-aware diff and restoration path. Two comparison reads covered initial display and swap in packed Chromium. Change navigation, all fields, a narrow viewport and returning to the editor worked. Focused source and PostgreSQL cases cover stable rows, locale boundaries, unavailable history, hidden values, stale restoration and encrypted comparison counts.
 
-**Access follow-up** A PostgreSQL regression with a non-administrator reproduced historical comparison after current read access was revoked. The correction denies the comparison, history list and restoration. A deleted related document disappears from both sides and the change set. Checks are batched by target model.
+**Access follow-up** A PostgreSQL regression with a non-administrator reproduced historical comparison after current read access was revoked. The correction denies the comparison, history list and restoration. A deleted related document disappears from both sides and the change set. Checks are batched by target model. A scoped editorial account retained authorized group labels in both directions while a protected relationship and array were omitted. Packed Chromium verified response bodies and rendered comparisons after deleting a related record.
 
 ## CLI model inspection
 
@@ -2224,3 +2224,7 @@ Verification for this consolidation: `bun run --filter aonida typecheck`, `bun r
 | Local runtime and Playground | BLOCKED | PostgreSQL server binaries and Docker Linux engine are unavailable; `127.0.0.1:55432` and Playground readiness returned no response. The persistent Playground database was not touched, and the Playground is not operational at handoff. |
 | Hosted optional providers | IMPLEMENTED WITH EXTERNAL VERIFICATION UNAVAILABLE | Hosted Sanity, Cloudflare, DeepL, Redis, Vercel scheduling and Remote MCP/OAuth remain unverified as recorded. These external limits do not explain the local owner-isolation and queue-ownership gaps. |
 | Candidate identity and verdict | NO-GO for release review | HEAD is `a3ed473019d6d0b98f881184ee23a12b9fba6c06` on `chore/ownership-based-testing`, with 120 modified, 734 deleted and 823 untracked paths. Changes remain uncommitted because they are a broad, pre-existing integration worktree. The candidate does not satisfy mandatory model/module migration ownership, Jobs ownership, ordinary-user Dashboard acceptance, or complete runtime acceptance. No publish, push, release, or deploy was performed. |
+
+## Content dependency graph
+
+**VERIFIED** [Bounded graph and list](aonida/dashboard.md#content-dependency-graph). A cyclic PostgreSQL fixture with 30 related records, a self-reference and restricted access used 5 outgoing and 8 incoming statements per page on both pages. Chromium used one initial request, one to expand and one to reverse direction. Zoom, fit and keyboard selection required none. The graph chunk loads on demand (1.50 kB gzip in the packed host). Media inspection shares the view over existing usage pages.

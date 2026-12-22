@@ -4,7 +4,7 @@ import { Icon, Badge, Button, Heading, Text, Skeleton, Drawer } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { MediaEditorSlot } from './media-editor-slot.js'
 import { dashboardMediaId, dashboardRoutes } from 'aonida/dashboard/navigation/dashboard-routes.js'
-import { Suspense, useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -171,9 +171,13 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
 }
 
 
+const MediaGraph = lazy(() => import('../../../content/dashboard/dependency-graph.js'))
+
 function MediaReferences({ client, asset, bootstrap, suspended = false }: { client: DashboardClient; asset: MediaCatalogEntry; bootstrap: DashboardBootstrap; suspended?: boolean }) {
   const { t } = useTranslation('dashboard')
   const [page, setPage] = useState(1)
+  const [graph, setGraph] = useState(false)
+  const [active, setActive] = useState('')
   const query = useQuery({ queryKey: [...mediaUsageKey, asset.model, asset.id, page],
     queryFn: ({ signal }) => client.mediaUsage(asset, page, signal), enabled: !suspended })
   const data = query.data
@@ -193,7 +197,13 @@ function MediaReferences({ client, asset, bootstrap, suspended = false }: { clie
         <dt>{t('media.historical')}</dt><dd>{data.historical}</dd>
         <dt>{t('media.posters')}</dt><dd>{data.posters}</dd>
       </dl>
+      {data.docs.length > 0 && <Button type="button" size="sm" variant="secondary" onClick={() => { setActive(''); setGraph(!graph) }}>{t(graph ? 'integrity.list' : 'integrity.graph')}</Button>}
+      {graph && <Suspense fallback={<Skeleton className="h-10 w-full" />}>
+        <MediaGraph incoming label={asset.model} root={asset.model + '/' + asset.id} active={active} select={setActive}
+          entries={data.docs.map(ref => ({ model: asset.model, id: asset.id, sourceModel: ref.model, sourceId: ref.id, sourceTitle: ref.title ?? ref.id, path: ref.path }))} />
+      </Suspense>}
       <ul>{data.docs.map((ref, index) => {
+        if (active && active !== ref.model + '/' + ref.id) return null
         const model = bootstrap.models.find(item => item.id === ref.model)
         const label = ref.title ?? ref.id
         const locale = ref.locale ?? (model?.localization === 'none' ? undefined : bootstrap.defaultLocale)
@@ -209,8 +219,8 @@ function MediaReferences({ client, asset, bootstrap, suspended = false }: { clie
         </li>
       })}</ul>
       {data.total > 10 && <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm text-ui-fg-subtle [&>div]:flex [&>div]:items-center [&>div]:gap-2">
-        <Button type="button" size="sm" variant="ghost" disabled={page === 1} onClick={() => setPage(page - 1)}><Icon icon={icons.control.left} />{t('media.previous')}</Button>
-        <Button type="button" size="sm" variant="ghost" disabled={page * 10 >= data.total} onClick={() => setPage(page + 1)}><Icon icon={icons.control.right} />{t('media.next')}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={page === 1} onClick={() => { setActive(''); setPage(page - 1) }}><Icon icon={icons.control.left} />{t('media.previous')}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={page * 10 >= data.total} onClick={() => { setActive(''); setPage(page + 1) }}><Icon icon={icons.control.right} />{t('media.next')}</Button>
       </div>}
       </>}
     </>}
