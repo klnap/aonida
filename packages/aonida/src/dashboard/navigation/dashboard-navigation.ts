@@ -92,15 +92,31 @@ export interface CompileDashboardNavigationInput extends DashboardNavigationConf
   readonly extensions?: readonly DashboardExtension[]
 }
 
-/** Remove configured model links unavailable to this authenticated actor before validating navigation. */
+/** Drop links to registered but inaccessible pages. Unknown destinations still fail validation. */
+export function filterModuleNavigation(
+  navigation: DashboardNavigation | undefined, models: readonly DashboardModel[], administrator: boolean,
+  extensions: readonly DashboardExtension[], pages: readonly DashboardPage[],
+) {
+  if (!navigation) return undefined
+  const visible = new Set(pages.map(page => page.id))
+  const hidden = new Set(extensions.flatMap(extension =>
+    (extension.pages ?? []).filter(page => !visible.has(page.id)).map(page => page.id)))
+  if (administrator && !hidden.size) return navigation
+  return filterDashboardNavigationModels(navigation, models, hidden, !administrator)
+}
+
+/** Remove configured links unavailable to this authenticated actor before validating navigation. */
 export function filterDashboardNavigationModels(
   navigation: DashboardNavigation | undefined,
   models: readonly DashboardModel[],
+  hiddenPages: ReadonlySet<string> = new Set(),
+  filterModels = true,
 ): DashboardNavigation | undefined {
   if (!navigation) return undefined
   const available = new Set(models.map(model => model.id))
   const keepDestination = (destination: DashboardDestinationRef | undefined): boolean =>
-    !destination || !('model' in destination) || available.has(destination.model)
+    !destination || (('page' in destination) ? !hiddenPages.has(destination.page)
+      : !filterModels || !('model' in destination) || available.has(destination.model))
   let count = 0
   const filterItems = (items: readonly DashboardNavigationItem[], depth = 1): DashboardNavigationItem[] => items.flatMap(item => {
     if (depth > maxDepth) return configurationError('navigation', `navigation exceeds the maximum depth of ${maxDepth}.`)
