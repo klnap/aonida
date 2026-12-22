@@ -1,7 +1,7 @@
 import { ConfigurationError } from '../errors.js'
 import { validModuleName } from '../models/module-definition.js'
 
-const services = [
+export const services = [
   'api', 'auth', 'cache', 'email', 'events', 'importExport', 'jobs', 'locale',
   'logger', 'media', 'notifications', 'rateLimit', 'storage', 'tags', 'workflows',
 ]
@@ -14,7 +14,7 @@ const reserved = new Set([
 ])
 
 /** Emit only static application bindings. No App or module implementation is captured. */
-export function facadeSource(entries: readonly { name: string; methods: readonly string[] }[]) {
+export function facadeSource(entries: readonly { name: string; methods: readonly string[] | undefined }[]) {
   const lines = [
     "import { modules, OperationError } from 'aonida'",
     "export { " + services.join(', ') + " } from 'aonida'",
@@ -23,9 +23,25 @@ export function facadeSource(entries: readonly { name: string; methods: readonly
   for (const { name, methods } of [...entries].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     if (names.has(name)) throw new ConfigurationError('Duplicate facade: ' + name)
     names.add(name)
-    if (!methods.length) continue
+    if (methods?.length === 0) continue
     if (!validModuleName(name) || name.includes('-') || reserved.has(name))
       throw new ConfigurationError('Invalid or reserved facade: ' + name)
+    if (!methods) {
+      // Factory methods cannot be enumerated without executing user code.
+      lines.push(
+        'export const ' + name + ' = new Proxy(Object.freeze(Object.create(null)), {',
+        '  get(_, key) {',
+        '    if (typeof key !== "string" || key === "then") return',
+        '    return (...args) => {',
+        '      const method = modules.get("' + name + '")[key]',
+        '      if (!method) throw new OperationError("INVALID_OPERATION", "Missing method ' + name + '." + key)',
+        '      return method(...args)',
+        '    }',
+        '  },',
+        '})',
+      )
+      continue
+    }
     lines.push('export const ' + name + ' = Object.freeze({')
     const seen = new Set<string>()
     for (const key of [...methods].sort()) {

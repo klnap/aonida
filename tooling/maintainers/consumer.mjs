@@ -304,6 +304,18 @@ createClient({})
       ],
       options,
     )
+    // Supply actual generator output without starting a Dashboard build per installer.
+    const host = join(cwd, 'facade-host')
+    await mkdir(host)
+    await writeFile(join(host, 'package.json'), JSON.stringify({
+      type: 'module', imports: { '#aonida/facades': './.aonida/facades.js' },
+    }))
+    await writeFile(join(host, 'app.config.ts'),
+      await readFile(new URL('./fixtures/facades.ts.txt', import.meta.url)))
+    const { generateFacades } = await import(
+      '../../packages/aonida/dist/packages/aonida/src/application/generate-facades.js'
+    )
+    await generateFacades(host, ['loans', 'feature'].map(name => ({ name, api: () => ({}) })))
     for (const mode of ['NodeNext', 'Bundler']) {
       const declarations = join(cwd, 'declarations', mode)
       await run(
@@ -331,6 +343,7 @@ createClient({})
           'configuration.mts',
           'module-example.mts',
           'module-contracts.mts',
+          'facade-host/app.config.ts',
         ],
         options,
       )
