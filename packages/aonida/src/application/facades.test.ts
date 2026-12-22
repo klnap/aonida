@@ -160,3 +160,30 @@ test('peer methods recheck dependencies and restore the caller after nested sync
     await lifecycle.close()
   }
 })
+
+test('captured optional methods cannot cross inactive or disabled application scopes', async () => {
+  const active = createModuleLifecycle()
+  const disabled = createModuleLifecycle(undefined, ['inventory'])
+  const a = { ...fixture('a'), modules: active.resolver }
+  const b = { ...fixture('b'), modules: disabled.resolver }
+  try {
+    await active.initialize(
+      [{ name: 'inventory', api: () => ({ available: () => true }) }],
+      a,
+      new AbortController().signal,
+    )
+    await disabled.initialize([], b, new AbortController().signal)
+    const available = withinApp(a, () =>
+      (modules.optional('inventory') as { available(): boolean }).available,
+    )
+    expect(withinApp(a, available)).toBe(true)
+    withinApp(b, () => {
+      expect(modules.optional('inventory')).toBeUndefined()
+      expect(available).toThrow(/disabled/)
+    })
+    expect(available).toThrow(/No initialized/)
+  } finally {
+    await active.close()
+    await disabled.close()
+  }
+})
