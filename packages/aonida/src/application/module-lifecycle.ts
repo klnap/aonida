@@ -1,4 +1,5 @@
 import { withinApp } from './runtime.js'
+import { validMethods } from '../models/module-definition.js'
 import { asFunction } from 'awilix'
 import { OperationError } from '../errors.js'
 import type { Module, ModuleResolver } from '../models/types.js'
@@ -171,8 +172,7 @@ export function createModuleLifecycle(
         if (
           !api ||
           typeof api !== 'object' ||
-          'then' in api ||
-          ![Object.prototype, null].includes(Object.getPrototypeOf(api))
+          !validMethods(api)
         ) {
           throw new OperationError(
             'MODULE_INITIALIZATION_FAILED',

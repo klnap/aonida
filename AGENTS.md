@@ -1,6 +1,7 @@
 # Aonida maintainers
 
 TypeScript headless CMS and modular application framework. Use English and the Bun workspace. Leave apps/medusa-reference frozen. Register explicitly, keep domain logic in modules, App instances local, PostgreSQL authoritative and browser code server-free. Consumers use public exports only. Preserve persisted IDs, migration history and public contracts.
+Use Module.api, direct dependencies and permission declarations. Assign roles only in RBAC. See [Stage 16](docs/architecture/foundation.md).
 
 Use `Config`, `Model.collection`, `Model.singleton` and `Module` from `aonida`. Import factories from `aonida/fields`, key fields by name and register models explicitly. Prefer singular names for new models. Preserve existing identifiers.
 

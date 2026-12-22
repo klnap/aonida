@@ -40,11 +40,8 @@ test('translation authorizes both locale snapshots and reviews selected structur
         { name: 'specs', ...table({ localized: true, columns: [{ name: 'label', type: 'text', label: 'Label' }, { name: 'quantity', type: 'number', label: 'Quantity' }] }) },
         { name: 'body', type: 'richText', localized: true },
       ] }],
-      modules: [{ name: 'translationFixture', permissions: [
-        { resource: 'read', action: 'en', id: 'read:en', label: 'Read English', group: 'fixture' },
-        { resource: 'read', action: 'pl', id: 'read:pl', label: 'Read Polish', group: 'fixture' },
-        { resource: 'write', action: 'pl', id: 'write:pl', label: 'Write Polish', group: 'fixture' },
-      ] }],
+      modules: [{ name: 'read', permissions: { en: 'Read English', pl: 'Read Polish' } },
+        { name: 'write', permissions: { pl: 'Write Polish' } }],
       providers: { translation: provider },
       database: postgres({ url, maxConnections: 2 }),
     })

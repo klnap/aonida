@@ -63,7 +63,7 @@ type Author<P extends object> = <
       modules?: M
       options?: S
       services?: { [K in keyof F]: (context: Context<S, P, M>) => F[K] }
-      api?: (context: Tools<Context<S, P, M>, F>) => A
+      api?: ((context: Tools<Context<S, P, M>, F>) => A) | (A & { [K in keyof A]: (...args: never[]) => unknown })
       setup?: (context: Tools<Context<S, P, M>, F>) => ReturnType<NonNullable<ModuleContract['setup']>>
     },
 ) => Callable<Descriptor<D> & { readonly name: N }, S, A>
@@ -72,7 +72,7 @@ export function validModuleName(name: unknown): name is string {
   return (
     typeof name === 'string' &&
     (name === 'content-transfer' || /^[a-z][a-zA-Z0-9]*$/.test(name)) &&
-    !(name in Object.prototype) &&
+    !(name in Function.prototype) && name !== 'descriptor' &&
     name !== 'prototype' &&
     name !== 'then'
   )
@@ -110,7 +110,22 @@ export function moduleMetadata(module: Pick<ModuleContract, 'name' | 'title' | '
   return values
 }
 
-function declareModule(source: Base & { options?: ZodObject }) {
+export function validMethods(api: object) {
+  return [null, Object.prototype].includes(Object.getPrototypeOf(api)) &&
+    Reflect.ownKeys(api).every(key => {
+      const field = Object.getOwnPropertyDescriptor(api, key)!
+      return validModuleName(key) && field.enumerable && typeof field.value === 'function'
+    })
+}
+
+// Snapshot author-owned data without cloning schema instances or opaque operation identities.
+function snapshot(value: unknown): unknown {
+  if (Array.isArray(value)) return Object.freeze(value.map(snapshot))
+  if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return value
+  return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, item]) => [key, snapshot(item)])))
+}
+
+function declareModule(source: Base & { options?: ZodObject; api?: object }) {
   if (
     !source ||
     !validModuleName(source.name) ||
@@ -121,9 +136,14 @@ function declareModule(source: Base & { options?: ZodObject }) {
     throw new TypeError(
       'Use a non-reserved camelCase module name and modules.required or modules.optional.',
     )
-  const { options: schema, blocks, extensions, ...definition } = source
+  const { options: schema, blocks, extensions, api, ...definition } = source
+  if (api !== undefined && typeof api !== 'function' && (!api || typeof api !== 'object' || !validMethods(api)))
+    throw new ConfigurationError('Use distinct, non-reserved method names in Module.api.')
+  const methods = typeof api === 'object' ? Object.freeze({ ...api }) : undefined
   const rest = {
     ...definition,
+    ...(api && { api: methods ? () => methods : api }),
+    ...(definition.permissions && { permissions: immutable(definition.permissions) }),
     ...(blocks && { blocks: blocks.map(block => ({ ...block, fields: normalizeFields(block.fields, block.id) })) }),
     ...(extensions && { extensions: extensions.map(extension => ({
       ...extension, fields: normalizeFields(extension.fields, extension.model),
@@ -150,7 +170,8 @@ function declareModule(source: Base & { options?: ZodObject }) {
     ...Object.fromEntries(
       Object.entries(rest)
         .filter(([, v]) => Array.isArray(v))
-        .map(([k, v]) => [k, Object.freeze([...(v as unknown[])])]),
+        .map(([k, v]) => [k, ['models', 'blocks', 'extensions', 'hooks', 'searchableFields'].includes(k)
+          ? snapshot(v) : Object.freeze([...(v as unknown[])])]),
     ),
     ...('services' in rest && { services: Object.freeze({ ...(rest.services as object) }) }),
   })
@@ -202,7 +223,7 @@ function declareModule(source: Base & { options?: ZodObject }) {
         'descriptor',
         '__proto__',
         'constructor',
-      ].includes(key)
+      ].includes(key) || key !== 'name' && key in Function.prototype
     )
       throw new ConfigurationError('Invalid module descriptor property.')
     Object.defineProperty(configure, key, { value, enumerable: true })

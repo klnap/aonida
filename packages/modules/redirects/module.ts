@@ -2,17 +2,7 @@ import type { Module } from 'aonida/models/types'
 import type { RedirectsConfiguration } from './redirects.js'
 
 export function redirectsModule(configuration: RedirectsConfiguration = {}): Module {
-  return { name: 'redirects', redirects: configuration, permissions: [
-    { id: 'redirects:read', resource: 'redirects', action: 'read', label: 'Read redirects', group: 'redirects' },
-    { id: 'redirects:create', resource: 'redirects', action: 'create', label: 'Create redirects', group: 'redirects' },
-    { id: 'redirects:update', resource: 'redirects', action: 'update', label: 'Update redirects', group: 'redirects' },
-    { id: 'redirects:delete', resource: 'redirects', action: 'delete', label: 'Delete redirects', group: 'redirects' },
-    { id: 'redirects:resolve', resource: 'redirects', action: 'resolve', label: 'Resolve redirects', group: 'redirects' },
-    { id: 'redirects:scopes-read', resource: 'redirects', action: 'scopes-read', label: 'Read redirect scopes', group: 'redirects' },
-    { id: 'redirects:scopes-create', resource: 'redirects', action: 'scopes-create', label: 'Create redirect scopes', group: 'redirects' },
-    { id: 'redirects:scopes-update', resource: 'redirects', action: 'scopes-update', label: 'Update redirect scopes', group: 'redirects' },
-    { id: 'redirects:scopes-delete', resource: 'redirects', action: 'scopes-delete', label: 'Delete redirect scopes', group: 'redirects' },
-  ], dashboardTranslations: { en: {
+  return { name: 'redirects', redirects: configuration, permissions: { 'read': 'Read redirects', 'create': 'Create redirects', 'update': 'Update redirects', 'delete': 'Delete redirects', 'resolve': 'Resolve redirects', 'scopes-read': 'Read redirect scopes', 'scopes-create': 'Create redirect scopes', 'scopes-update': 'Update redirect scopes', 'scopes-delete': 'Delete redirect scopes' }, dashboardTranslations: { en: {
     title: 'Redirects', create: 'Create redirect', edit: 'Edit redirect', source: 'Source path', destination: 'Destination path',
     status: 'Status', origin: 'Origin', enabled: 'Enabled', updated: 'Updated', actions: 'Actions', save: 'Save redirect', cancel: 'Cancel',
     notes: 'Editorial notes', preview: 'Preview', sourcePlaceholder: '/old-path', destinationPlaceholder: '/new-path',

@@ -32,7 +32,7 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
     await writeFile(join(cwd, 'package.json'), JSON.stringify({ type: 'module' }))
     execFileSync('npm', ['install', '--ignore-scripts', '--offline', '--no-audit', '--no-fund', '../author/sample-catalog-1.0.0.tgz'], { cwd })
     const config = (declarations: string) => writeFile(join(cwd, 'app.config.ts'), `
-      import { Config } from 'aonida'
+      import { Config, Module } from 'aonida'
       import { product, catalog, inventory } from '@sample/catalog'
       export default Config({ database: { url: process.env.DATABASE_URL! }, ${declarations} })`)
     const dir = join(installed, 'migrations/orm')
@@ -48,6 +48,11 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
         invoke('migrate')
         await sql`INSERT INTO product(id,title) VALUES ('keep','Blue')`
         const before = await sql`SELECT tableoid,id,title FROM product`
+        await config("modules: [Module({ name: 'catalog', models: [product] })]")
+        expect(invoke('migration:create', 'local')).toContain('Nothing to generate')
+        await config('modules: [catalog({ enabled: false })]')
+        expect(invoke('migration:create', 'disabled')).toContain('Nothing to generate')
+        expect(await sql`SELECT tableoid,id,title FROM product`).toEqual(before)
         await config('modules: [catalog, inventory]')
         const model = JSON.parse(invoke('models:inspect', 'product', '--storage', '--json'))
         expect(model.configuration.models[0]).toMatchObject({ module: 'catalog', migrationOwner: 'application', storage: { document: 'product' } })

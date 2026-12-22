@@ -32,7 +32,7 @@ const confirmation = await api.execute(reserve, {
 }, { actor, idempotencyKey })
 ```
 
-The employee needs `rentals:reserve`, `documents:read`, `model.rentalunit:read`, `field.rentalunit.calendar:read`, `model.rentalorder:read` and `field.rentalorder.state:read`. Calendar readers can see all booked dates and order IDs on a visible unit. Scope record access accordingly. The internal fleet operation has no Management route. Keep its API inside trusted business code. The public route is `POST /api/admin/management/v1/operations/rentals.reserve`.
+The employee needs `rentals:reserve`, `fleet:hold`, `documents:read`, `model.rentalunit:read`, `field.rentalunit.calendar:read`, `model.rentalorder:read` and `field.rentalorder.state:read`. Calendar readers can see all booked dates and order IDs on a visible unit. Scope record access accordingly. The internal fleet operation has no Management route. Keep its API inside trusted business code. The public route is `POST /api/admin/management/v1/operations/rentals.reserve`.
 
 The order update, nested fleet operation, history, durable event and job share a transaction. The end date is exclusive. Concurrent reservations version the same unit row. On contention, reread and reconcile before another decision. The calendar is a small illustrative aggregate. Limit its size in a real application and design cancellation, deletion, retention and resource access rules for that domain.
 

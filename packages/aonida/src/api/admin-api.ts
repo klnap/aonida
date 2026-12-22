@@ -546,7 +546,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       dashboardModules: runtime.modules.ordered.filter(module => module.name === 'content-transfer'
         ? runtime.importExport && authorizeHumanPermissions(actor, ['transfer:import', 'transfer:export'], true).allowed
         : module.models?.some(model => roleModels?.some(visible => visible.id === model.id)) ||
-          module.permissions?.some(permission => actor.permissions.includes(permission.id))).map(module => module.name),
+          actor.permissions.some(permission => runtime.permissions.ownerOf(permission) === module.name)).map(module => module.name),
     } : {}),
       ...(runtime.importExportBackground ? { backgroundContentTransfer: true } : {}),
       ...(runtime.config.contentAPI?.cursorSecret ? { cursorAvailable: true } : {}),
