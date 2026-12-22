@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useDeferredValue, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button, Text } from 'aonida/ui'
+import { Button } from '../../components/ui/button.js'
+import { Text } from '../../components/ui/typography.js'
 import { useBootstrap, useDashboardClient } from '../../api/dashboard-queries.js'
 import { glossaryAdvice } from './glossary.js'
 
