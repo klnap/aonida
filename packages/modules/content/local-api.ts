@@ -315,14 +315,19 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   const canReadRevisions = async (connection: DatabaseOperations, model: CompiledModel, id: string,
     context: OperationContext | undefined, requestedLocale?: string): Promise<boolean> => {
-    const rule = model.access?.revision
-    if (rule === undefined) return true
+    if (model.access?.revision === undefined && model.access?.read === undefined) return true
     const locale = await resolveLocale(model, requestedLocale, connection)
-    const record = resolveRecordAccessRule(rule, recordAccessContext({ operation: 'revision', model: model.id, context, locale }))
-    if (record === false) return false
-    const byId = compileWhere(model, { id: { eq: id } })
-    const condition = typeof record === 'boolean' ? undefined : compileWhere(model, record)
-    const where = combinePredicates(byId, condition)
+    // Historical points have no current-side read. Apply both policies to the same working row.
+    let where = compileWhere(model, { id: { eq: id } }, 'draft')
+    for (const operation of ['read', 'revision'] as const) {
+      const rule = model.access?.[operation]
+      if (rule === undefined) continue
+      const record = resolveRecordAccessRule(rule, recordAccessContext({
+        operation, model: model.id, context, locale, ...(operation === 'read' ? { stage: 'draft' as const } : {}),
+      }))
+      if (record === false) return false
+      if (typeof record !== 'boolean') where = combinePredicates(where, compileWhere(model, record, 'draft'))
+    }
     const visible = await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), where: where!, sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })
     return visible.records.length > 0
   }
@@ -2475,7 +2480,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const { limit, offset } = plan
     // Restrict both the page and its total before loading activity or checkpoint metadata.
     let allowedLocales: string[] | undefined
-    if (model.access?.revision !== undefined && model.localization !== 'none' && !input.locale) {
+    if ((model.access?.revision !== undefined || model.access?.read !== undefined) && model.localization !== 'none' && !input.locale) {
       allowedLocales = []
       for (const code of await modelLocales(model, connection)) {
         if (await canReadRevisions(connection, model, input.id, input.context, code)) allowedLocales.push(code)

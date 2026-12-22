@@ -119,6 +119,8 @@ On a model with drafts and revisions, use the restore action under the chosen hi
 
 Only saved versions are compared. Stable row identities support reorder detection. Without stable identities review the values and positions directly. Long text may use a whole-value comparison. Current access rules apply and sensitive, encrypted and untracked values are excluded from the comparison. A comparison cannot recover removed schema fields.
 
+Current document read and revision rules apply together even when comparing two historical snapshots. If a referenced target is missing or inaccessible, the comparison omits the enclosing top-level fields referencing that target model on both sides before counting changes. Target IDs are checked in batches of 100 against current working content. References to more than 1,000 distinct records of one target model are omitted. These safeguards can hide other changes in the same group. They leave the stored revision intact.
+
 ## Content Calendar
 
 ### Use Cases

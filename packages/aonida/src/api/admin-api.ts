@@ -19,6 +19,7 @@ import type { FilterExpression } from 'aonida/contracts/dashboard'
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { inspectReferences } from '@aonida/modules/content'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/modules/auth'
 import type { AdminAuthentication } from '@aonida/modules/auth'
@@ -3893,6 +3894,51 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
+  // Check IDs from both snapshots in batches. Suppress the enclosing field on both sides
+  // before calculating changes so removed references cannot leak through the summary.
+  async function restrictComparisonReferences(model: CompiledModel, locale: string | undefined, snapshots: (Record<string, JsonValue> | null)[]) {
+    const uploads = new Set(runtime.schema.models.filter(candidate => candidate.upload).map(candidate => candidate.id))
+    const groups = new Map<string, { ids: Set<string>; fields: Set<string> }>()
+    const actor = currentActor()
+    const hidden = new Set<string>()
+    const root = (path: string) => path.split(/[.[{]/, 1)[0]!
+    for (const snapshot of snapshots) {
+      if (!snapshot) continue
+      const { references, invalid } = inspectReferences(model, snapshot, uploads, new Set())
+      for (const path of invalid) hidden.add(root(path))
+      for (const ref of references) {
+        const group = groups.get(ref.model) ?? { ids: new Set<string>(), fields: new Set<string>() }
+        group.fields.add(root(ref.path))
+        group.ids.add(ref.id)
+        groups.set(ref.model, group)
+      }
+    }
+    for (const [id, group] of groups) {
+      const target = runtime.schema.models.find(candidate => candidate.id === id)
+      const allowed = target && actor?.type === 'user' && (actor.superAdmin ||
+        actor.permissions.includes('model.' + permissionSegment(id) + ':read') &&
+        actor.permissions.includes(target?.upload ? 'media:read' : 'documents:read') && !partialReader(id))
+      const ids = [...group.ids]
+      let visible = Boolean(allowed && target && !target.singleton && ids.length <= 1000 && ids.every(value => isDocumentId(value)))
+      if (target && visible) {
+        try {
+          const language = target.localization === 'none' ? undefined : await resolveLocale(target, locale, runtime)
+          for (let offset = 0; offset < ids.length; offset += 100) {
+            const batch = ids.slice(offset, offset + 100)
+            const total = await runtime.api.count({ model: id, where: { id: { in: batch } },
+              ...(language ? { locale: language } : {}), stage: 'draft', context: dashboardContext })
+            if (total !== batch.length) { visible = false; break }
+          }
+        } catch (error) {
+          if (!(error instanceof OperationError) || !['INVALID_LOCALIZATION', 'RECORD_ACCESS_DENIED'].includes(error.code)) throw error
+          visible = false
+        }
+      }
+      if (!visible) for (const path of group.fields) hidden.add(path)
+    }
+    for (const snapshot of snapshots) if (snapshot) for (const field of hidden) delete snapshot[field]
+  }
+
   app.get('/api/admin/models/:model/documents/:id/comparison', async context => {
     try {
       const model = requireModel(models, context.req.param('model'))
@@ -3921,6 +3967,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         return { label: stage === 'draft' ? 'Current draft' : 'Current published', snapshot: document ? safeHistorySnapshot(compiled.fields, document as Readonly<Record<string, JsonValue>>) : null, revision: undefined, stage }
       }
       const [leftSide, rightSide] = await Promise.all([resolvePoint(left), resolvePoint(right)])
+      await restrictComparisonReferences(compiled, locale, [leftSide.snapshot, rightSide.snapshot])
       const comparisonScope = 'all'
       const stage = rightSide.stage ?? leftSide.stage ?? 'draft'
       const before = leftSide.snapshot ?? {}
