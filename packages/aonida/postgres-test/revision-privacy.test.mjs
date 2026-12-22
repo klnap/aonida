@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { Model, text, array, group } from '../src/models/declarations.js'
+import { Model, text, array, group, reference } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 const context = {
   actor: { type: 'user', id: 'reviewer' },
@@ -134,3 +134,49 @@ test('history omits removed and untracked nested values while reporting obsolete
     expect((await api.findById({ model, id })).rows[0].privateNote).toBe('Secret')
   })
 }, 60000)
+
+test('historical comparison requires current record access after permission changes', () => {
+  let readable = true
+  const model = 'brief'
+  const brief = Model.collection({ name: model, fields: { title: text() },
+    lifecycle: { drafts: true, revisions: true }, access: { read: () => readable } })
+  return customScenario([brief], async ({ services: { api }, login, request, anonymous, deliveries, password }) => {
+    const email = 'historian@example.test'
+    const { role } = await request('access/roles', 'POST', { name: 'Historian',
+      permissions: ['documents:read', 'model.brief:read', 'field.brief.title:read', 'revisions:read'] }, 201)
+    await request('access/invitations', 'POST', { email, roleIds: [role.id], expiresInDays: 1 }, 201)
+    await anonymous('/api/invitations/accept', 'POST', { token: deliveries[0].token, password, firstName: 'Editorial', lastName: 'Staff' }, 201)
+    const client = await login(email, true)
+    const { id, version } = await api.create({ model, data: { title: 'Initial' } })
+    await api.update({ model, id, expectedVersion: version, data: { title: 'Updated' } })
+    const points = (await api.findRevisions({ model, id })).results.map(revision => 'revision:' + revision.id)
+    const compare = () => client.getRevisionComparison(model, id, points[0], points[1])
+    expect((await compare()).left.snapshot.title).toBe('Updated')
+    readable = false
+    await expect(compare()).rejects.toMatchObject({ status: 403 })
+    await expect(api.findRevisions({ model, id })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(api.restoreRevision({ model, id, revisionId: points[1].slice(9), expectedVersion: version + 1, includeShared: true })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  })
+}, 30000)
+
+test('a removed reference is omitted from both comparison snapshots and their change set', () => {
+  const author = Model.collection({ name: 'writer', localization: 'none', fields: { title: text() } })
+  const post = Model.collection({ name: 'bulletin', localization: 'none', lifecycle: { drafts: true, revisions: true },
+    fields: { title: text(), writer: reference('writer') } })
+  return customScenario([author, post], async ({ services: { api }, dashboard }) => {
+    const client = await dashboard()
+    const writer = await api.create({ model: 'writer', data: { title: 'Former author' } })
+    const model = 'bulletin'
+    const { id, version } = await api.create({ model, data: { title: 'First', writer: writer.id } })
+    const point = 'revision:' + (await api.findRevisions({ model, id })).results[0].id
+    await api.update({ model, id, expectedVersion: version, data: { title: 'Second', writer: null } })
+    const compare = () => client.getRevisionComparison(model, id, point, 'draft')
+    expect((await compare()).left.snapshot.writer).toBe(writer.id)
+    await api.delete({ model: 'writer', id: writer.id, expectedVersion: writer.version })
+    const result = await compare()
+    expect(JSON.stringify(result)).not.toContain(writer.id)
+    expect(result.left.snapshot).not.toHaveProperty('writer')
+    expect(result.right.snapshot).not.toHaveProperty('writer')
+    expect(result.diff.changedFields).toEqual(['title'])
+  })
+}, 30000)

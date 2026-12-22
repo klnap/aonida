@@ -32,6 +32,8 @@
 
 **VERIFIED** [history workflow](aonida/dashboard.md#revision-comparison) against the existing schema-aware diff and restoration path. Two comparison reads covered initial display and swap in packed Chromium. Change navigation, all fields, a narrow viewport and returning to the editor worked. Focused source and PostgreSQL cases cover stable rows, locale boundaries, unavailable history, hidden values, stale restoration and encrypted comparison counts.
 
+**Access follow-up** A PostgreSQL regression with a non-administrator reproduced historical comparison after current read access was revoked. The correction denies the comparison, history list and restoration. A deleted related document disappears from both sides and the change set. Checks are batched by target model.
+
 ## CLI model inspection
 
 [Example Usage](aonida/cli-and-diagnostics.md#example-usage--audit-a-customer-before-import) · [Offline regression](../packages/aonida/src/model-inspection.test.ts). Model reports expose effective field provenance, encryption, search participation, lifecycle and planned indexes. Inspection omits default values and installation-bound lookup names. Use explicit database inspection for schema drift.
