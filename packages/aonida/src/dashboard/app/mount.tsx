@@ -1,3 +1,4 @@
+import { collaboration } from './team-activity.js'
 import { isNotFound } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -17,7 +18,7 @@ type OverlayWindow = Window & { __visulima_overlay__?: { sendError(error: Error)
 
 export function mountDashboard(root: HTMLElement, config: DashboardConfig = {}, defaults: readonly DashboardExtension[] = [], registry: Readonly<Record<string, readonly string[]>> = {}): void {
   const { extensions, slots, modules = [], ...props } = config
-  const registered = [...defaults, ...bindDashboardModules(modules, registry), ...(slots ? [{ id: 'app', slots }] : []), ...(Array.isArray(extensions) ? extensions : [])]
+  const registered = [...defaults, collaboration, ...bindDashboardModules(modules, registry), ...(slots ? [{ id: 'app', slots }] : []), ...(Array.isArray(extensions) ? extensions : [])]
   const overrides = extensions && !Array.isArray(extensions) ? extensions as SlotOverrides : {}
   createRoot(root, {
     onCaughtError(error) {
