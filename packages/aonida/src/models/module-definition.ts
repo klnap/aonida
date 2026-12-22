@@ -9,6 +9,13 @@ type PublicMethods<A> = { readonly [K in keyof A]: A[K] extends Operation<infer 
   ? (input: unknown extends R ? I : R, options?: { readonly idempotencyKey?: string; readonly locale?: string }) => Promise<O>
   : A[K] }
 
+// Keep static keys on the generated factory, including across module copies.
+// User-supplied factories remain opaque until their own application starts.
+const publicKeys = Symbol.for('aonida.module.api.keys.v1')
+export function declaredMethods(factory: NonNullable<ModuleContract['api']>): readonly string[] | undefined {
+  return Object.getOwnPropertyDescriptor(factory, publicKeys)?.value
+}
+
 const brand = Symbol.for('aonida.module.v1')
 type Schema = ZodObject | undefined
 type Options<S extends Schema> = S extends ZodObject ? output<S> : object
@@ -193,6 +200,8 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
     throw new ConfigurationError(
       `Module "${source.name}" needs a Zod object without the reserved enabled property.`,
     )
+  if (methods && rest.api)
+    Object.defineProperty(rest.api, publicKeys, { value: Object.freeze(Object.keys(methods)) })
   const descriptor = Object.freeze({
     ...rest,
     ...moduleMetadata(rest),
