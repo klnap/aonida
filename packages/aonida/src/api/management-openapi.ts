@@ -281,7 +281,8 @@ export function managementOpenApi(business?: import('../models/registry.js').Mod
         schema: { type: 'string', pattern: '^[A-Za-z0-9._:-]{16,128}$' } }] : [],
       requestBody: { required: true, content: { 'application/json': { schema: envelope({ input }) } } },
       responses: {
-        200: { description: operation.kind === 'mutation' ? 'Committed result.' : 'Query result.', headers: { 'X-Request-Id': { schema: str } }, content: { 'application/json': { schema: envelope({ result: output }) } } },
+        200: { description: operation.kind === 'mutation' ? 'Committed result.' : 'Query result.', headers: { 'X-Request-Id': { schema: str } }, content: { 'application/json': { schema: operation.kind === 'query' ? envelope({ result: output }) :
+          envelope({ result: output, changes: obj({ models: { ...list(str), maxItems: 64, uniqueItems: true }, overflow: bool }) }, ['contractVersion', 'result']) } } },
         ...Object.fromEntries(Object.keys(errorStatuses).map(code => [code, ['409', '429'].includes(code)
           ? { description: errorStatuses[code], headers: { 'Retry-After': { description: 'Minimum wait in seconds when supplied.', schema: int } },
             content: { 'application/json': { schema: ref('Error') } } }
