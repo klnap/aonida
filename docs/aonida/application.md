@@ -104,6 +104,33 @@ try {
 } finally { await first.close() }
 ```
 
+### Application-specific imports
+
+The server binding target is `#aonida/facades`. A package's ESM export names are fixed at link time. Two applications sharing the same installed `aonida` package can have different modules. Each application therefore owns its generated file and its package.json `imports` mapping. Keep that mapping with the file when deploying unbundled output. Bundled server functions can resolve the mapping during build.
+
+The binding emitter is internal. Automatic registry generation and installation of the mapping are pending. Existing runtime facades remain available from the package root.
+
+#### Use Cases
+
+A warehouse app can expose inventory checks alongside loans while a separate lending app omits inventory. A request handler can capture an approval method before the server starts. Calling it still checks the current application's registry and the calling module's declared dependencies.
+
+#### Example Usage
+
+In a host with generated bindings and the loans module enabled:
+
+```ts
+import { auth, loans } from '#aonida/facades'
+
+const approve = loans.approve
+
+export async function approveLoan(id: string, expectedVersion: number) {
+  if (!auth.user) throw new Error('Sign in first')
+  return approve({ id, expectedVersion })
+}
+```
+
+The operation enforces permission independently of the identity check. A missing or disabled module fails on invocation. Browser code must use its own browser-safe entrypoint.
+
 ## Read and create documents
 
 Use [app.withRequest](external-modules.md#authenticated-integrations-and-native-tags) for custom HTTP handlers making several Local API calls. Authentication and correlation span the callback. Each ordinary call retains its own transaction.
