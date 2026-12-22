@@ -1,7 +1,9 @@
 import { QueryObserver } from '@tanstack/react-query'
 import { expect, test, vi } from 'vite-plus/test'
+import { DashboardClient } from './client.js'
 import {
   bootstrapKey,
+  collectionOptions,
   createDashboardQueryClient,
   dashboardAccessScope,
   retireDashboardQueries,
@@ -203,4 +205,55 @@ test('cold navigation waits, exposes a denial once and still permits explicit re
   expect(client.getDocument).toHaveBeenCalledTimes(2)
   unsubscribe()
   context.queryClient.clear()
+})
+
+test('collection observer replay dispatches once and still cancels when the last reader leaves', async () => {
+  const request = Promise.withResolvers()
+  const fetcher = vi.fn(() => request.promise)
+  const client = new DashboardClient('/api/admin', fetcher)
+  const queries = createDashboardQueryClient()
+  const options = collectionOptions(client, 'loan', {}, undefined, false, undefined)
+  const observer = new QueryObserver(queries, options)
+  // StrictMode subscribes, disconnects and reconnects within one effect flush.
+  observer.subscribe(() => {})()
+  const leave = observer.subscribe(() => {})
+  const leaveSecond = new QueryObserver(queries, options).subscribe(() => {})
+  await Promise.resolve()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  const { signal } = fetcher.mock.calls[0][1]
+  leave()
+  expect(signal.aborted).toBe(false)
+  leaveSecond()
+  expect(signal.aborted).toBe(true)
+  request.reject(signal.reason)
+  queries.clear()
+})
+
+test('rapid search and page changes skip retired reads and preserve a fresh return to the list', async () => {
+  const request = Promise.withResolvers()
+  const fetcher = vi.fn(() => request.promise)
+  const client = new DashboardClient('/api/admin', fetcher)
+  const queries = createDashboardQueryClient()
+  const options = (q, page) => collectionOptions(client, 'loan', { q, page }, undefined, false, undefined)
+  const first = options('', 1)
+  queries.setQueryData(first.queryKey, { results: [] })
+  const observer = new QueryObserver(queries, first)
+  const leave = observer.subscribe(() => {})
+  observer.setOptions(options('a', 1))
+  observer.setOptions(options('ab', 1))
+  observer.setOptions(options('ab', 2))
+  await Promise.resolve()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  const [url, { signal }] = fetcher.mock.calls[0]
+  const params = new URL(url, 'https://example.test').searchParams
+  expect(params.get('q')).toBe('ab')
+  expect(JSON.parse(params.get('pagination')).page).toBe(2)
+  observer.setOptions(first)
+  expect(signal.aborted).toBe(true)
+  request.reject(signal.reason)
+  await Promise.resolve()
+  expect(observer.getCurrentResult().data).toEqual({ results: [] })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  leave()
+  queries.clear()
 })
