@@ -17,6 +17,41 @@ The entry exports a `DashboardConfig` from `aonida/dashboard`. Register pages an
 
 Import `aonida/dashboard.css` in the application stylesheet before application overrides. Keep custom CSS and browser environment values in the Dashboard application boundary.
 
+## Slots
+
+### Use Cases
+
+A conservation module can add a history panel to the Inventory module's own audit slot. A host can replace one panel, disable a contribution or change its placement without forking either module. UI permission checks only limit presentation. Authorize every data request on the server.
+
+### Example Usage
+
+In the Inventory browser declaration, set `ownsSlots: ['module.inventory.audit']` and render `<Slot name="module.inventory.audit" context={{ model: 'exhibit' }} />` in the view. Declare Inventory as a direct module dependency of Conservation on the server.
+
+```tsx
+import { Dashboard } from 'aonida/dashboard'
+import { Inventory } from './inventory'
+import { History } from './history'
+
+const conservation = Dashboard({
+  id: 'conservation',
+  slots: {
+    'module.inventory.audit': {
+      id: 'history', model: 'exhibit', component: History,
+      permission: 'conservation:read', order: 20,
+    },
+  },
+})
+
+export default Dashboard({
+  modules: [Inventory, conservation],
+  extensions: { 'conservation.history': { order: 10 } },
+})
+```
+
+The generated host binds module IDs and direct dependencies. Use `slots` directly on the host for application contributions under the `app` namespace. A component alone takes the slot name as its contribution ID. Give each array entry a distinct local ID. Override a qualified ID with `false` or replace its `component`. A replacement retains the original model and permission filters.
+
+Order defaults to 100. Lower numbers come first, with qualified IDs breaking ties. Use increments of ten to leave room. Within one slot, `before` and `after` take priority. Prefix an optional reference with `?`, as in `after: '?conservation.history'`. Missing mandatory targets and cycles fail during registration. Use React.lazy for expensive components. Set `optional: true` only for nonessential widgets that can disappear after a rendering failure. Dashboard request and authentication failures propagate.
+
 ## Contributions and replacements
 
 Use `routes` to add pages, `actions` to add commands and `widgets` to render components in existing zones. Route and action IDs are local to the extension. For example, an extension named `orders` can register the action `inspect` with label key `modules.orders.inspect`. The ID must match `^[a-z][a-zA-Z0-9-]{0,62}$`. A dotted action ID can pass TypeScript and still fail Dashboard registration.
