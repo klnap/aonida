@@ -91,15 +91,33 @@ export interface DashboardRedirectInput {
 export interface AdministratorInput { readonly name: string; readonly email: string; readonly password: string }
 export interface AccountSession { readonly token: string; readonly current: boolean; readonly expiresAt: string; readonly userAgent: string | null; readonly ipAddress: string | null; readonly createdAt: string | null }
 
+interface OperationChanges {
+  readonly models: readonly string[]
+  readonly overflow: boolean
+}
+
+function validChanges(value: unknown): value is OperationChanges {
+  return isRecord(value) && typeof value.overflow === 'boolean' &&
+    Array.isArray(value.models) && value.models.length <= 64 &&
+    value.models.every(model => typeof model === 'string' && model.length > 0 && model.length <= 256) &&
+    new Set(value.models).size === value.models.length
+}
+
 export class DashboardClient {
   /** Supply a type-only operation declaration. No server runtime is imported by the Dashboard. */
   async execute<O extends { name: string; input: { readonly _input: unknown }; output?: { readonly _output: unknown } | undefined }>(
-    name: O['name'], input: O['input']['_input'], options: { idempotencyKey?: string; signal?: AbortSignal } = {},
+    name: O['name'], input: O['input']['_input'], options: { idempotencyKey?: string; signal?: AbortSignal; onChanges?: (changes: OperationChanges) => void } = {},
   ): Promise<NonNullable<O['output']>['_output']> {
     if (!/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(name)) throw new TypeError('Invalid operation name.')
     const response = await this.#mutation('/management/v1/operations/' + name, 'POST', { contractVersion: 1, input },
-      (value): value is { result: NonNullable<O['output']>['_output'] } => isRecord(value) && value.contractVersion === 1 && Object.hasOwn(value, 'result'),
+      (value): value is { result: NonNullable<O['output']>['_output']; changes?: OperationChanges } =>
+        isRecord(value) && value.contractVersion === 1 && Object.hasOwn(value, 'result') &&
+        (value.changes === undefined || validChanges(value.changes)),
       options.idempotencyKey === undefined ? {} : { 'Idempotency-Key': options.idempotencyKey }, options.signal)
+    if (response.changes) {
+      const { models, overflow } = response.changes
+      options.onChanges?.({ models, overflow })
+    }
     return response.result
   }
 
