@@ -34,12 +34,20 @@ function operand(field: DashboardField, value: string): string | number | undefi
   return isCollectionFilterValue(field, value) ? value : undefined
 }
 
+export const coverageStates = ['missing', 'partial', 'complete', 'outdated', 'pending', 'reviewed'] as const
+export function coverageCondition(value: unknown) {
+  if (typeof value !== 'string' || !value.startsWith('coverage:')) return
+  const parts = value.split(':')
+  const state = coverageStates.find(item => item === parts[1])
+  if (parts.length === 3 && state && parts[2] && /^[a-zA-Z0-9_-]{1,64}$/.test(parts[2])) return { state, locale: parts[2] }
+}
+
 export function statusFilterWhere(condition: FilterCondition): Where | undefined {
   const { field, operator, value } = condition
   if (operator !== 'eq' || typeof value !== 'string') return
   const allowed = field === '$publication' ? ['draft', 'published', 'modified']
     : field === '$translation' ? ['missing', 'exists', 'published', 'unpublished'] : []
-  if (allowed.includes(value)) return { [field]: { eq: value } }
+  if (allowed.includes(value) || field === '$translation' && coverageCondition(value)) return { [field]: { eq: value } }
 }
 
 export function collectionFilterWhere(field: DashboardField, condition: FilterCondition): Where | undefined {

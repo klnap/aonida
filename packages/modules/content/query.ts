@@ -1,3 +1,4 @@
+import { coverageCondition } from 'aonida/contracts/dashboard'
 import { measurementKey } from 'aonida/models/measurement'
 import { convertWithFactors } from 'aonida/models/unit-conversion'
 import { isDocumentId } from 'aonida/models/identity'
@@ -34,7 +35,7 @@ export function compileWhere(model: CompiledModel, where?: Where, stage?: FindIn
       const available = key === '$publication'
         ? model.publishing && stage !== 'published' && ['draft', 'published', 'modified'].includes(String(expected))
         : model.localization !== 'none' && (['missing', 'exists'].includes(String(expected)) ||
-          model.publishing && ['published', 'unpublished'].includes(String(expected)))
+          model.publishing && (['published', 'unpublished'].includes(String(expected)) || stage !== 'published' && coverageCondition(expected)))
       if (Object.keys(value).length !== 1 || typeof expected !== 'string' || !available) throw queryError(`Invalid filter for "${key}".`)
       predicates.push({ kind: 'condition', path: [key], localized: false, operator: 'eq', value: expected })
       continue
@@ -76,7 +77,7 @@ export function compileWhere(model: CompiledModel, where?: Where, stage?: FindIn
 export function includesMissingLocale(condition: DatabasePredicate | undefined): boolean {
   if (!condition) return false
   if ('predicates' in condition) return condition.predicates.some(includesMissingLocale)
-  return condition.path[0] === '$translation' && (condition.value === 'missing' || condition.value === 'unpublished')
+  return condition.path[0] === '$translation' && (condition.value === 'missing' || condition.value === 'unpublished' || Boolean(coverageCondition(condition.value)))
 }
 
 export function compileSort(model: CompiledModel, sort?: string | readonly string[]): readonly DatabaseSort[] {
