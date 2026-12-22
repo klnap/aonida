@@ -1325,6 +1325,8 @@ export class DashboardClient {
 
   async #request<T>(path: string, signal: AbortSignal | undefined, isResponse: (value: unknown) => value is T, init: RequestInit = {}): Promise<T> {
     const write = init.method !== undefined && init.method !== 'GET' && init.method !== 'HEAD'
+    // Let synchronous observer cleanup (including StrictMode replay) cancel reads before dispatch.
+    if (!write && signal) await Promise.resolve()
     signal?.throwIfAborted()
     let response: Response
     try {
