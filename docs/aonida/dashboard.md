@@ -72,3 +72,19 @@ Cached routes can appear immediately. Keep pagination, filters, validation and m
 to the view. Prefetch, presence, session checks and background updates do not start route feedback.
 Use the shared Dashboard router and lazy page components as in the Orders example. No extra
 request, loader delay or extension configuration is needed.
+
+## Bulk translation languages
+
+### Example Usage
+
+For an English catalog with twenty languages, open a product, choose **Translations** and open
+**Languages**. Search by label or code. Keep English and Polish checked to compare the original
+with the Polish translation. Use Space to toggle a focused checkbox. The last visible language
+stays selected. **All languages** resets the filter and includes future additions.
+
+The grid remembers this choice for the current browser, installation, account and model.
+A saved subset only shows languages still available to the editor. If none remain, the grid
+shows all available languages. Hiding a column preserves its draft, source-copy behavior
+and errors. Use **Show hidden edits or errors** to review them before saving. Save includes
+all changed languages, including hidden ones. Each language still uses the normal permission
+and version checks. A failed save can leave earlier languages saved and later edits pending.

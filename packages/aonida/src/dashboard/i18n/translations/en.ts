@@ -870,6 +870,8 @@ export const en = {
       enterKey: 'Enter',
       escapeKey: 'Esc',
       description: 'Compare localized fields and save changes to individual languages.',
+      searchLanguages: 'Search languages',
+      reveal: 'Show hidden edits or errors ({{count}})',
       source: 'Source', languages: 'Languages', reset: 'Default languages', navigate: 'Navigate',
       edit: 'Edit cell', saveClose: 'Save and close', pending: 'Unsaved: {{languages}}',
       items_one: '{{count}} item', items_other: '{{count}} items',
