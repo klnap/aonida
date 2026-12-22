@@ -74,10 +74,20 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
         return id
       },
     })
+    const reviewed = new Set<string>()
     const loans = Module({
       name: 'loans',
       modules: { required: ['inventory'], optional: ['absent'] },
       operations: [issue],
+      qualityRules: [{
+        id: 'availability',
+        evaluate({ documentId }) {
+          expect(modules.has('inventory')).toBe(true)
+          expect(() => modules.has('notifications')).toThrow(/must declare/)
+          reviewed.add(documentId)
+          return []
+        },
+      }],
     })
     const grant = 'notifications:send'
     const send = Operation.mutation({
@@ -155,6 +165,11 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       expect((await host.app.api.find({ pagination: { total: true }, model, locale: 'en' }, { actor })).pagination.total.items).toBe(0)
       expect(await pending()).toHaveLength(0)
       const id = await host.app.api.execute(issue, true, { actor, locale: 'en' })
+      await host.runRequest(actor, 'studio', async () => {
+        await host.services.api.inspectQuality({ model, id, locale: 'en', stage: 'draft' })
+        expect(modules.has('notifications')).toBe(true)
+      })
+      expect([...reviewed]).toEqual([id])
       expect(await pending()).toHaveLength(1)
       await host.app.close()
       host = await open(false)
