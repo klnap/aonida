@@ -269,7 +269,7 @@ export function evaluate({
   try {
     requireSafe(
       n.repository === 'klnap/tbd-cms' &&
-        ['feat/' + id, 'chore/' + id].includes(branch) &&
+        ['feat', 'fix', 'refactor', 'perf', 'test', 'docs', 'chore'].some((kind) => branch === kind + '/' + id) &&
         n.worktree === primary.worktree + '-worktrees/' + id &&
         !n.retain,
       'Unmanaged or retained',

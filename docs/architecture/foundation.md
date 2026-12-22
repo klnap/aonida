@@ -248,6 +248,8 @@ The example package lives in `tooling/maintainers/fixtures/loans`. Its identifie
 
 ### 16.9 — Native Modules Migration
 
+See the [ownership matrix and migration boundaries](native-module-boundaries.md) before reserving files.
+
 Move Auth with RBAC, Content, Localization, Media, Tags, Search, Revisions, Activity and Audit, Comments, Collaborative Editing, Scheduling, Releases, Workflows, Content Health and Content Dependencies onto public contracts. Generated Dashboard views use the same public facades and components. Add general extension points for missing capabilities. Never grant undocumented first-party privileges. Exclude Redirects.
 
 ### 16.10 — Core Cleanup and Simplification
