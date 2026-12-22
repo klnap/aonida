@@ -1,4 +1,7 @@
-export { Dashboard } from './app/dashboard.js'
+export { Dashboard, positionEntries } from './extensions/slots.js'
+export type { DashboardSlots, Position, SlotOverrides } from './extensions/slots.js'
+export { InjectionZone as Slot } from './extensions/injection-zone.js'
+export { DashboardApp } from './app/dashboard.js'
 export type { DashboardRouterInstance } from './app/dashboard.js'
 export { useDashboardClient, useBootstrap, useInvalidateDocument } from './api/dashboard-queries.js'
 export { dashboardRoutes, dashboardBasePath, dashboardReservedSegments, dashboardModelPath, dashboardCreatePath, dashboardDocumentPath, dashboardPagePath, dashboardExtensionPath } from './navigation/dashboard-routes.js'

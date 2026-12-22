@@ -1,0 +1,55 @@
+import { createElement as h } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, test } from 'vite-plus/test'
+import { DashboardExtensionsContext, registerDashboardExtensions } from './dashboard-actions.js'
+import { InjectionZone, SlotAccess } from './injection-zone.js'
+import { bindDashboardModules, visibleExtensions, Dashboard, positionEntries, slotRegistry } from './slots.js'
+
+const component = () => 'A'
+const slot = 'module.inventory.audit'
+const owner = Dashboard({ id: 'inventory', ownsSlots: [slot] })
+const loans = Dashboard({ id: 'loans', dependencies: ['inventory'], slots: {
+  [slot]: [
+    { id: 'first', component, permission: 'loans:read', model: 'item', after: 'loans.second', order: 1 },
+    { id: 'second', component: () => 'B', order: 2 },
+  ],
+  'sidebar.footer': component,
+} })
+
+test('slot compilation validates ownership, dependencies and stable identity', () => {
+  expect(() => registerDashboardExtensions([loans])).toThrow(/dependency/)
+  expect(() => registerDashboardExtensions([owner, { ...loans, dependencies: [] }])).toThrow(/dependency/)
+  expect(() => registerDashboardExtensions([{ ...owner, id: 'fake' }])).toThrow(/ownership/)
+  expect(() => registerDashboardExtensions([owner, { ...loans, widgets: [{ id: 'first', zone: slot, component }] }])).toThrow(/duplicate/)
+})
+
+test('relative constraints, optional targets, stable ties and diagnostics', () => {
+  expect(positionEntries([{ id: 'c' }, { id: 'b', before: '?missing' }, { id: 'a', order: 3 }]).map(x => x.id)).toEqual(['a', 'b', 'c'])
+  expect(() => positionEntries([{ id: 'a', after: 'missing' }])).toThrow(/missing/)
+  expect(() => positionEntries([{ id: 'a', after: 'b' }, { id: 'b', after: 'a' }])).toThrow(/cycle/)
+})
+
+test('empty slots, host overrides, permissions and model scoping reuse the compiled registry', () => {
+  const render = (overrides = {}, permissions = [], model = 'item', name = slot) => {
+    const registered = registerDashboardExtensions([owner, loans], overrides)
+    expect(slotRegistry(registered)).toBe(slotRegistry(registered))
+    return renderToStaticMarkup(h(DashboardExtensionsContext.Provider, { value: registered },
+      h(SlotAccess.Provider, { value: { permissions } }, h(InjectionZone, { name, context: { model } }))))
+      .replace(/<!--.*?-->/g, '')
+  }
+  expect(render()).toBe('B')
+  expect(render({}, ['loans:read'])).toBe('BA')
+  expect(render({}, ['loans:read'], 'other')).toBe('B')
+  expect(render({ 'loans.second': { component: () => 'C' } })).toBe('C')
+  expect(render({ 'loans.first': false })).toBe('B')
+  expect(render({}, [], '', 'sidebar.footer')).toBe('A')
+  expect(render({}, [], '', 'empty.slot')).toBe('')
+})
+
+test('host binds dependencies and runtime filtering preserves compiled order without disabled owners', () => {
+  expect(() => bindDashboardModules([loans], {})).toThrow(/Unknown/)
+  expect(() => registerDashboardExtensions(bindDashboardModules([loans, owner], { loans: [], inventory: [] }))).toThrow(/dependency/)
+  const all = registerDashboardExtensions(bindDashboardModules([loans, owner], { loans: ['inventory'], inventory: [] }), { 'loans.second': false })
+  expect(slotRegistry(visibleExtensions(all, ['loans'])).has(slot)).toBe(false)
+  expect(slotRegistry(visibleExtensions(all, ['loans', 'inventory'])).get(slot)).toHaveLength(1)
+})

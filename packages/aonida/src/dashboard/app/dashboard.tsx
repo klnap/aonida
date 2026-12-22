@@ -1,10 +1,11 @@
+import { visibleExtensions } from '../extensions/slots.js'
 import { TagNavigation } from '../components/native-tags.js'
 import { parseTagFilter } from '../api/media-state.js'
 import { CollectionView } from '../models/views/collection-view.js'
 import { DocumentView } from '../models/views/document-view.js'
 import { SingletonView } from '../models/views/singleton-view.js'
 import { CreateView } from '../models/views/create-view.js'
-import { InjectionZone } from '../extensions/injection-zone.js'
+import { InjectionZone, SlotAccess } from '../extensions/injection-zone.js'
 import { DashboardExtensionProviders, DashboardPresentation, DashboardView, useDashboardView } from '../extensions/dashboard-views.js'
 import type { DashboardQuerySession } from '../extensions/dashboard-views.js'
 import { getDocumentTitle, translationFilter } from 'aonida/contracts/dashboard'
@@ -262,12 +263,13 @@ const DashboardHomeContext = createContext<{
   destinations: ReadonlyMap<string, WorkspaceNavigationEntry>
 } | null>(null)
 
-export function Dashboard({ apiBaseUrl, richTextFeatures = [], richTextFeatureLoader, uiPlayground = false, documentLanguage = false, extensions = noExtensions, modelIcons, pages = noPages, home, navigation, branding }: {
+export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatureLoader, uiPlayground = false, documentLanguage = false, extensions = noExtensions, overrides, modelIcons, pages = noPages, home, navigation, branding }: {
   readonly apiBaseUrl?: string | undefined
   readonly richTextFeatures?: readonly RichTextFeatureDefinition[]
   readonly richTextFeatureLoader?: (() => Promise<readonly RichTextFeatureDefinition[]>) | undefined
   readonly uiPlayground?: boolean
   readonly documentLanguage?: boolean
+  readonly overrides?: import('../extensions/slots.js').SlotOverrides
   readonly extensions?: readonly DashboardExtension[]
   readonly modelIcons?: Readonly<Record<string, DashboardActionIcon>>
   readonly pages?: readonly DashboardPage[]
@@ -293,7 +295,7 @@ export function Dashboard({ apiBaseUrl, richTextFeatures = [], richTextFeatureLo
   return <DashboardBrandingProvider branding={branding}><I18nextProvider i18n={instance}>
     <DashboardErrorBoundary>
       <QueryClientProvider key={JSON.stringify([apiBaseUrl, generation])} client={queryClient}>
-        <DashboardProvider apiBaseUrl={apiBaseUrl} richTextFeatures={richTextFeatures} richTextFeatureLoader={richTextFeatureLoader} uiPlayground={uiPlayground} extensions={extensions}>
+        <DashboardProvider apiBaseUrl={apiBaseUrl} richTextFeatures={richTextFeatures} richTextFeatureLoader={richTextFeatureLoader} uiPlayground={uiPlayground} extensions={extensions} overrides={overrides}>
           <DashboardModelIconsContext.Provider value={modelIcons ?? noModelIcons}>
             <DashboardConfigurationContext.Provider value={configuration}>
               <DashboardBootstrapView instance={instance} documentLanguage={documentLanguage} />
@@ -368,8 +370,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
   const moduleIds = bootstrap.data?.dashboardModules
-  const allowed = useMemo(() => extensions.filter(extension =>
-    !extension.module || moduleIds?.includes(extension.module)), [extensions, moduleIds])
+  const allowed = useMemo(() => visibleExtensions(extensions, moduleIds), [extensions, moduleIds])
   const pages = useMemo(() => [...configuration.pages, ...allowed.flatMap(extension =>
     (extension.pages ?? []).filter(page => !page.administratorOnly || bootstrap.data?.administrator !== false))],
   [configuration.pages, allowed, bootstrap.data?.administrator])
@@ -389,6 +390,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     : <BootstrapState error={bootstrap.error} />
   if (!bootstrap.data || unavailable) return <BootstrapState error={bootstrap.error} retrying={bootstrap.isFetching} />
   return <DashboardExtensionsContext.Provider value={allowed}>
+    <SlotAccess.Provider value={bootstrap.data}>
     <DashboardExtensionProviders>
     <InspectorExtensionsContext.Provider value={inspectors}>
       <DashboardNavigationContext.Provider value={registry}>
@@ -396,6 +398,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
       </DashboardNavigationContext.Provider>
     </InspectorExtensionsContext.Provider>
     </DashboardExtensionProviders>
+    </SlotAccess.Provider>
   </DashboardExtensionsContext.Provider>
 }
 
@@ -507,16 +510,17 @@ function DashboardNotFound(): UI {
   return <NotFound title={t('errors.pageNotFound')} detail={t('errors.unknownPage')} />
 }
 
-function DashboardProvider({ apiBaseUrl, richTextFeatures, richTextFeatureLoader, uiPlayground, extensions, children }: {
+function DashboardProvider({ apiBaseUrl, richTextFeatures, richTextFeatureLoader, uiPlayground, extensions, overrides, children }: {
   apiBaseUrl?: string | undefined
   richTextFeatures: readonly RichTextFeatureDefinition[]
   richTextFeatureLoader?: (() => Promise<readonly RichTextFeatureDefinition[]>) | undefined
   uiPlayground: boolean
+  overrides: import('../extensions/slots.js').SlotOverrides | undefined
   extensions: readonly DashboardExtension[]
   children: UI
 }): UI {
   const [instance] = useState(() => new DashboardClient(apiBaseUrl))
-  const registered = useMemo(() => registerDashboardExtensions(extensions), [extensions])
+  const registered = useMemo(() => registerDashboardExtensions(extensions, overrides), [extensions, overrides])
   return <DashboardClientContext.Provider value={instance}>
     <UIPlaygroundContext.Provider value={uiPlayground}>
       <DashboardExtensionsContext.Provider value={registered}>
