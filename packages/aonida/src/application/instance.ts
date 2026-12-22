@@ -1,4 +1,4 @@
-import { activate, deactivate, withinApp } from './runtime.js'
+import { executionView, activate, deactivate, withinApp } from './runtime.js'
 import { tagFacade, type Tags } from './tags.js'
 import { bindControlledWrite, businessActivity } from '../../../modules/content/controlled.js'
 import { rateLimiter, BudgetExceeded, type Budget } from './rate-limit.js'
@@ -215,7 +215,7 @@ interface AppHost extends Omit<AppResources, 'startDelivery' | 'stopDelivery'> {
   readonly app: App
   readonly origin: string
   dispatch<T>(work: () => T | Promise<T>): Promise<T>
-  runRequest<T>(actor: unknown, source: 'studio' | 'local-api', work: (actor: TrustedActor | undefined) => T | Promise<T>, correlationId?: string): Promise<T>
+  runRequest<T>(actor: unknown, source: 'studio' | 'local-api', work: (actor: TrustedActor | undefined) => T | Promise<T>, correlationId?: string, request?: Request): Promise<T>
 }
 
 type StoreNames<C> = C extends { providers: { storage: infer S } } ? Extract<keyof S, string> | 'default' | 'media' : 'default' | 'media'
@@ -294,19 +294,22 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       actor.type === 'user' ? undefined : allSecretFieldPermissions(services.schema.models, actor))
     return Object.freeze({ ...identity, correlationId: correlationId ?? services.execution.current()?.context.correlationId ?? crypto.randomUUID() })
   }
-  const inActorScope = async <T>(actorInput: unknown, source: 'local-api' | 'studio', work: (actor: TrustedActor, context: OperationContext) => T | Promise<T>, correlationId?: string): Promise<T> => {
+  const inActorScope = async <T>(actorInput: unknown, source: 'local-api' | 'studio', work: (actor: TrustedActor, context: OperationContext) => T | Promise<T>, correlationId?: string, request?: Request): Promise<T> => {
     const actor = await authentication.currentActor(actorInput)
     if (!actor) throw new OperationError('RECORD_ACCESS_DENIED', 'A current trusted actor is required for application execution.')
     const context = actorContext(actor, source, correlationId)
-    return services.execution.run({ actor, context }, () => work(actor, context))
+    const parent = services.execution.current()
+    const transport = request ?? parent?.request
+    const signal = transport?.signal ?? parent?.signal
+    return services.execution.run({ actor, context, ...(transport && { request: transport }), ...(signal && { signal }) }, () => work(actor, context))
   }
 
-  const runRequest: AppHost['runRequest'] = (actor, source, work, correlationId) => {
+  const runRequest: AppHost['runRequest'] = (actor, source, work, correlationId, request) => {
     if (actor === undefined) {
       if (source !== 'local-api') return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required for this request.'))
-      return services.execution.run({ context: { source: 'local-api', correlationId: correlationId ?? crypto.randomUUID() } }, () => work(undefined))
+      return services.execution.run({ ...(request && { request, signal: request.signal }), context: { source: 'local-api', correlationId: correlationId ?? crypto.randomUUID() } }, () => work(undefined))
     }
-    return inActorScope(actor, source, current => work(current), correlationId)
+    return inActorScope(actor, source, current => work(current), correlationId, request)
   }
 
   function execute<Input, Output>(operation: Operation<Input, Output>, rawInput: unknown, execution?: ExecutionOptions): Promise<Output>
@@ -347,9 +350,9 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     return runAuthorized(execution, async base => {
       authorize(base.actor)
       const parent = services.execution.current()!
-      const scope = { ...parent, view: app, ...(base.locale && { locale: base.locale }) }
+      const scope = { ...parent, operation: operation.name, view: app, ...(base.locale && { locale: base.locale }) }
       return services.execution.run(scope, async () => {
-        const live = () => services.execution.current() === scope && !!parent.isActive?.()
+        const live = () => services.execution.current() === scope && executionView(application) === app && !!parent.isActive?.()
         const ctx = Object.freeze({ ...makeContext(parent.transaction!, parent.context, base.actor, base.locale, live, owner, operation.name), app })
         return executeBusinessOperation(operation, ctx, owner, input, execution.idempotencyKey, services.protection,
           parent.receipts, operation.idempotent ? authentication.sessionId(base.actor) : undefined, () => invokeOperation(operation, { input, app, ctx }))
@@ -376,7 +379,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         const run = readOnly ? services.readDocuments : services.api.transaction
         return await run(async (transaction, database) => {
           const ctx = makeContext(transaction, context, actor, execution.locale, () => contextActive)
-          return services.execution.run({ actor, context, ...(execution.locale && { locale: execution.locale }), transaction,
+          return services.execution.run({ ...services.execution.current(), actor, context, ...(execution.locale && { locale: execution.locale }), transaction,
             ...(!readOnly && { tagTransaction: callback => transaction.participate(() => callback(transaction, database)) }),
             ...(database.receipts && { receipts: database.receipts }), ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
             transaction.participate(() => work(ctx)))
@@ -575,7 +578,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         'This request requires current authentication.')
       const actor = result.actor
       const context = actorContext(actor, 'local-api')
-      return services.execution.run({ request, actor, context }, work)
+      return services.execution.run({ request, signal: request.signal, actor, context }, work)
     }),
     tags: tagFacade((command, options = {}) => {
       const active = services.execution.current()

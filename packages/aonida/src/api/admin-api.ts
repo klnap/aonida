@@ -430,7 +430,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const decision = await managementPolicy.authorizeRestricted(context.req.raw, context.req.method, resolved.actor)
       if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
     }
-    await options.runRequest(resolved.actor, 'studio', () => next(), requests.getStore()?.id)
+    await options.runRequest(resolved.actor, 'studio', () => next(), requests.getStore()?.id, context.req.raw)
     for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
   })
 

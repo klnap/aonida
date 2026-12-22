@@ -107,3 +107,18 @@ The [ledger](../feature-completion.md) records Stages 01–03. Earlier packed co
 Additional disposable process probe on PostgreSQL 18.7 used a Node child running a registered blocking Job. After the handler signalled its execution ID over IPC, the parent sent SIGKILL. A peer immediately claimed zero, then claimed one after the five-second lease expired. The same execution key produced `lease_lost` followed by `succeeded`. This was a local experiment outside the test suite. `transactions.test.ts` covers shared connections and savepoints. `outbox.test.ts` covers rollback, claim competition, ambiguous delivery, exhaustion and recovery. No live external webhook provider was qualified.
 
 **VERIFIED locally** with Node 26.13.1 and Bun 1.4.5. Frozen install and high-severity dependency audit passed. `bun run check:ci` completed all 14 build tasks, type and consumer checks, both dependency graphs, localization, package exports and 392 tests across 70 files with configured coverage gates. The isolated `aonida test:postgres` run passed 101 tests across 26 files. The optional BullMQ suite passed both PostgreSQL and Redis tests. The remaining integration commands passed 69 module tests, five cross-package tests and four upload adapter tests. The aggregate integration script was run as its component commands against the rebuilt workspace. Migration-specific and standalone mutation campaigns were not run. No Docker or persistent development database was used. Hosted checks and the integrated revision are recorded by the pull request and merge history.
+
+## Stage 16 trusted execution
+
+### Example Usage
+
+A reservation calls a warehouse method in the same transaction. The caller declares the warehouse dependency. The warehouse API executes its own registered operation. Both operations check their own access rule, share the verified actor and correlation ID, and use their own transaction-bound document capabilities.
+
+```ts
+import { modules } from 'aonida'
+
+// Inside the reservation operation with a registered warehouse contract
+await modules.get('warehouse').allocate(itemId)
+```
+
+The HTTP host carries the original cancellation signal through transaction admission. Check `ctx.signal` before expensive work. Cancellation is cooperative. Never forward a caller's document capability to another module. Capturing a public method does not transfer a dependency declaration. After the call settles the previous owner resumes. Detached continuations cannot reuse expired bindings.

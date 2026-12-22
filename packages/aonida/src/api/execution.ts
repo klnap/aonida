@@ -6,4 +6,5 @@ export type RunAppRequest = <T>(
   source: 'studio' | 'local-api',
   work: (actor: TrustedActor | undefined) => T | Promise<T>,
   correlationId?: string,
+  request?: Request,
 ) => Promise<T>

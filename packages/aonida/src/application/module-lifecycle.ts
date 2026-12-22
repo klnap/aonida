@@ -1,4 +1,4 @@
-import { withinApp } from './runtime.js'
+import { executionView, withinApp } from './runtime.js'
 import { validMethods } from '../models/module-definition.js'
 import { asFunction } from 'awilix'
 import { OperationError } from '../errors.js'
@@ -19,6 +19,7 @@ export function createModuleLifecycle(
   const disposers: Dispose[][] = []
   const facades = new Map<string, object>()
   const views = new Map<string, App>()
+  const callers = new WeakMap<App, Module>()
   const operations = new Map<string, string>()
   const inactive = new Set(disabled)
   let phase: 'starting' | 'ready' | 'failed' | 'closed' = 'starting'
@@ -128,6 +129,7 @@ export function createModuleLifecycle(
       for (const owner of modules) {
         for (const operation of owner.operations ?? []) operations.set(operation.name, owner.name)
         views.set(owner.name, scopedApp(owner, host))
+        callers.set(view(owner.name), owner)
       }
       for (const owner of modules) {
         const app = view(owner.name)
@@ -189,6 +191,9 @@ export function createModuleLifecycle(
             )
           facade[name] = (...args: unknown[]) => {
             if (phase !== 'ready' || signal.aborted) unavailable(owner.name)
+            const caller = callers.get(executionView(host) ?? host)
+            if (caller && caller !== owner && !caller.modules?.required?.includes(owner.name) && !caller.modules?.optional?.includes(owner.name))
+              throw new OperationError("MODULE_DEPENDENCY_NOT_DECLARED", `Module "${caller.name}" must declare "${owner.name}".`)
             const result: unknown = ownedCall(() => Reflect.apply(method, api, args))
             if (result instanceof Promise) track(result)
             return result
