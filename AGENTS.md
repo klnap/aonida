@@ -1,6 +1,6 @@
 # Aonida maintainers
 
-TypeScript headless CMS and modular application framework. Use English and the Bun workspace. Leave apps/medusa-reference frozen. Register explicitly, keep domain logic in modules, App instances local, PostgreSQL authoritative and browser code server-free. Consumers use public exports only. Preserve persisted IDs, migration history and public contracts.
+TypeScript headless CMS and modular application framework. Use English and Bun workspaces. Leave apps/medusa-reference frozen. Register explicitly, keep domain logic in modules, App instances local, PostgreSQL authoritative and browser code server-free. Consumers use public exports only. Preserve persisted IDs, migration history and public contracts.
 Use Module.api, Operation.query/mutation, direct dependencies and permissions. Roles belong to RBAC. See [Stage 16](docs/architecture/foundation.md).
 
 Use `Config`, `Model.collection`, `Model.singleton` and `Module` from `aonida`. Import factories from `aonida/fields`, key fields by name and register models explicitly. Prefer singular names for new models. Preserve existing identifiers.
@@ -22,7 +22,7 @@ Discovery depends on launch directory. Read applicable scoped AGENTS.md and matc
 | Every change, including recovery and review | [Verification policy](docs/quality-gates.md) · [Focused checks](.agents/skills/aonida-verify/SKILL.md) |
 | Memory, resume, private PR, release boundaries | [Maintenance](docs/maintenance.md) |
 
-Read the verification policy before work. Default to Level 1, escalate by risk and reserve Level 3 for explicit authorization. Test each feature thoroughly. Run focused local checks, reuse valid evidence and keep hosted gates intact. For instructions use `bun run check:agents`. Regenerate the consumer block below via the local CLI.
+Read policy and recover relevant [limitations](docs/architecture/outstanding-qualification.md#engineering-limitations). Record dispositions. Start at Level 1, escalate by risk. Level 3 needs approval. Test each feature thoroughly. Reuse valid evidence and preserve gates. Check instructions via `bun run check:agents`. Use the CLI to refresh the block.
 
 <!-- BEGIN:aonida-agent-rules -->
 ## aonida. — Version-matched documentation
