@@ -572,7 +572,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
 
   app.post('/api/admin/management/v1/operations/:name', async context => {
     const name = context.req.param('name')
-    if (!options.execute || !runtime.modules.getOperation(name)?.management ||
+    const contract = runtime.modules.management.get(name)
+    if (!options.execute || !contract || !runtime.modules.getOperation(name)?.management ||
         new URL(context.req.url).pathname !== '/api/admin/management/v1/operations/' + name)
       return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Operation unavailable.')
     const body = await readBoundedJson(context.req.raw, 1048576)
@@ -595,6 +596,19 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         if (code === 'OPERATION_NOT_FOUND') return errorResponse(context, 404, code, 'Operation or resource unavailable.')
         if (code === 'LIMIT_UNAVAILABLE' || code === 'DATABASE_CONNECTION_ERROR' || code === 'DATABASE_ADAPTER_ERROR') return errorResponse(context, 503, code, 'Service unavailable.')
         if (code === 'RECORD_ACCESS_DENIED' || code === 'LIFECYCLE_ACTION_DISABLED') return errorResponse(context, 403, code, 'Operation denied.')
+        // A nested document error can describe fields outside the public operation.
+        // Echo only declared input names, never refinement messages or arbitrary issue paths.
+        if (code === 'VALIDATION_FAILED' && error.operation === name && error.outcome === 'not_started') {
+          const properties = isRecord(contract.input) ? contract.input.properties : undefined
+          if (isRecord(properties)) {
+            const paths = new Set(error.validationIssues?.map(issue => issue.path).filter(path =>
+              /^[a-zA-Z][a-zA-Z0-9_]{0,127}$/.test(path) && Object.hasOwn(properties, path)))
+            if (paths.size) return context.json({ error: {
+              code, message: 'Invalid operation request.',
+              validationIssues: Array.from(paths, path => ({ path, code: 'invalid', message: 'Invalid field.' })),
+            } }, 400)
+          }
+        }
         if (code === 'VALIDATION_FAILED' || code === 'INVALID_OPERATION') return errorResponse(context, 400, code, 'Invalid operation request.')
         if (code === 'OPERATION_IN_PROGRESS') context.header('Retry-After', '1')
         if (['BUSINESS_CONFLICT','CONCURRENCY_CONFLICT','REFERENCE_BUSY','UNIQUE_CONFLICT','IDEMPOTENCY_CONFLICT','OPERATION_IN_PROGRESS'].includes(code))
