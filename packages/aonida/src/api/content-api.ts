@@ -12,7 +12,7 @@ export function createContentHTTPAPI(runtime: AppServices, authentication: Pick<
     const requestId = crypto.randomUUID()
     const key = request.headers.get('x-api-key')
     if (key === null && !anonymous) return authError(401, 'API_KEY_REQUIRED', 'This Content API requires an API key.')
-    if (key === null) return runRequest(undefined, 'local-api', () => createContentRequestHandler(runtime.content)(request, requestId), requestId)
+    if (key === null) return runRequest(undefined, 'local-api', () => createContentRequestHandler(runtime.content)(request, requestId), requestId, request)
     const resolved = await authentication.actor(request)
     if (resolved.status !== 'ok' || resolved.actor.type !== 'machine') return authError(401, 'UNAUTHENTICATED', 'Send a valid API key.')
     try {
@@ -22,7 +22,7 @@ export function createContentHTTPAPI(runtime: AppServices, authentication: Pick<
         const content = bindContentCredential(runtime.content, runtime.schema, actor, redirect,
           redirect && runtime.permissions.has('redirects:resolve'))
         return createContentRequestHandler(content)(request, requestId)
-      }, requestId)
+      }, requestId, request)
     } catch (error) {
       // The bundled framework and workspace module can resolve ContentError
       // through distinct package entry points. Preserve the public 403 contract

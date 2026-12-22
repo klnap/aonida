@@ -61,3 +61,20 @@ test('references never mint permissions and optional or transitive grants are in
   expect(() => compileAppSchema({ models: [], modules: [{name:'loans',operations:[operation]}] })).toThrow(/unregistered/)
   expect(() => compileAppSchema({ models: [], modules: [catalog, {name:'loans', modules:{required:['catalog']}, operations:[operation]}] })).not.toThrow()
 })
+
+test('capturing a dependency method cannot grant a transitive caller access', async () => {
+  const runtime = createModuleLifecycle()
+  const provider = Module({ name: 'supplier', api: { list: () => ['item'] } })
+  let captured!: () => string[]
+  const relay = Module({ name: 'relay', modules: { required: ['supplier'] },
+    api: { list: () => captured() } })
+  const consumer = Module({ name: 'consumer', modules: { required: ['relay'] },
+    api: { leak: () => captured() } })
+  await runtime.initialize(resolveModules([provider, relay, consumer]), {} as App, new AbortController().signal)
+  try {
+    captured = (runtime.resolver.get('supplier') as { list(): string[] }).list
+    expect((runtime.resolver.get('relay') as { list(): string[] }).list()).toEqual(['item'])
+    expect(() => (runtime.resolver.get('consumer') as { leak(): string[] }).leak()).toThrow(/must declare/)
+    expect(captured()).toEqual(['item'])
+  } finally { await runtime.close() }
+})

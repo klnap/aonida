@@ -76,3 +76,12 @@ export function resolveApp(service: string): App {
     )
   return initialized.values().next().value!
 }
+
+/** Internal caller check for captured module methods and transaction capabilities. */
+export function executionView(root: App): App | undefined {
+  const frame = current.getStore()
+  if (!frame) return undefined
+  if (!frame.binding || !active(frame) || frame.binding.root !== root)
+    throw new OperationError('INVALID_OPERATION', 'The execution has expired or belongs to another application.')
+  return frame.binding.view
+}

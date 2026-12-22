@@ -1,4 +1,5 @@
-import { api, importExportModule, Model, Module } from '../src/index.js'
+import { z } from 'zod'
+import { Operation, api, importExportModule, Model, Module } from '../src/index.js'
 import { text } from '../src/fields.js'
 import { fixture } from './testing/workflows.js'
 import { expect, test } from 'vite-plus/test'
@@ -141,5 +142,22 @@ test('model validators and hooks restore their owning module during root writes'
     expect(calls).toContain('validate')
     expect(calls).toContain('hook')
     expect(modules.has('catalog')).toBe(true)
+  })
+})
+
+test('transaction entry preserves transport cancellation and verified correlation', async () => {
+  const request = new Request('https://example.test/')
+  const probe = Operation({
+    name: 'probe.inspect', access: { permission: 'documents:read' }, input: z.string(),
+    async run({ ctx }) {
+      expect(ctx.signal).toBe(request.signal)
+      expect(ctx.correlationId).toBe('trusted-id')
+      return ctx.actor.id
+    },
+  })
+  await fixture(Module({ name: 'probe', operations: [probe] }), async ({ host, actor }) => {
+    await host.runRequest(actor, 'studio', async () => {
+      expect(await api.execute(probe, 'ignored')).toBe(actor.id)
+    }, 'trusted-id', request)
   })
 })
