@@ -240,3 +240,14 @@ test('editorial discovery is independent of public search and never infers sensi
   for (const exclude of [['unknown'], ['title', 'title'], 'title', false])
     fails(() => compile({}, { ...story, admin: { search: { exclude } } }), 'INVALID_MODEL')
 })
+
+test('Dashboard view metadata is declarative and can reference only safe detail fields', () => {
+  const model = (title, view = 'detail', fields = story.fields) =>
+    compile({}, { ...story, fields, admin: { views: { [view]: { metadata: { title } } } } })
+  expect(model({ en: '{data.title}' }).models[0].admin.views.detail.metadata.title).toEqual({ en: '{data.title}' })
+  for (const title of [() => 'secret', '{data.hidden}', '{data.title.name}']) {
+    fails(() => model(title), 'INVALID_MODEL')
+  }
+  fails(() => model('{data.title}', 'list'), 'INVALID_MODEL')
+  expect(() => model('{data.title}', 'detail', [{ ...text('title'), sensitive: true }])).toThrow()
+})

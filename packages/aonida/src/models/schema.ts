@@ -762,10 +762,32 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
   const raw = model.admin as unknown
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('INVALID_MODEL', `Model "${model.id}" admin configuration must be an object.`)
   const admin = raw as import('./types.js').ModelAdminConfig
-  for (const key of Object.keys(admin)) if (key !== 'search' && key !== 'tabs' && key !== 'columns' && key !== 'layout') {
+  for (const key of Object.keys(admin)) if (key !== 'views' && key !== 'search' && key !== 'tabs' && key !== 'columns' && key !== 'layout') {
     fail('INVALID_MODEL', `Model "${model.id}" admin configuration does not support "${key}".`)
   }
   const known = new Map(fields.map(field => [field.name, field]))
+  const views: Partial<Record<'list' | 'detail' | 'create', { metadata: { title: LocalizedDashboardText } }>> = {}
+  if (admin.views !== undefined) {
+    if (!admin.views || typeof admin.views !== 'object' || Array.isArray(admin.views)) fail('INVALID_MODEL', 'Expected dashboard.views to be an object.')
+    for (const [view, configuration] of Object.entries(admin.views)) {
+      const path = model.id + '.dashboard.views.' + view + '.metadata.title'
+      if (view !== 'list' && view !== 'create' && view !== 'detail') fail('INVALID_MODEL', 'Unsupported view: ' + view)
+      const rawTitle = configuration?.metadata?.title
+      if (!rawTitle || typeof rawTitle !== 'string' && typeof rawTitle !== 'object') fail('INVALID_MODEL', path + ' requires text.')
+      const title = normalizeDashboardText(rawTitle, path)
+      for (const text of typeof title === 'string' ? [title] : Object.values(title)) {
+        if (!text.trim() || text.length > 512) fail('INVALID_MODEL', path + ' requires 1 to 512 characters.')
+        for (const token of text.matchAll(/\{data\.([^{}]*)\}/g)) {
+          const field = known.get(token[1] ?? '')
+          if (view !== 'detail' || !field || field.sensitive || field.encrypted ||
+            !['string', 'number', 'decimal', 'bigInteger'].includes(field.dataType)) {
+            fail('INVALID_MODEL', path + ' requires a non-sensitive scalar detail field.')
+          }
+        }
+      }
+      views[view] = { metadata: { title } }
+    }
+  }
   if (admin.layout !== undefined) {
     if (admin.tabs?.length) fail('INVALID_MODEL', `Model "${model.id}" cannot combine admin.layout with admin.tabs.`)
     if (!Array.isArray(admin.layout) || admin.layout.length > 200) fail('INVALID_MODEL', `Model "${model.id}" admin.layout must contain at most 200 elements.`)
@@ -861,6 +883,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
     }
   }
   return {
+    ...(admin.views && { views }),
     ...(admin.search !== undefined ? { search: structuredClone(admin.search) } : {}),
     ...(admin.tabs ? { tabs: admin.tabs.map((tab, index) => ({
       id: tab.id,
