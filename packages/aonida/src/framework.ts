@@ -90,6 +90,14 @@ export type { IdentifierField } from "./models/types.js"
 export { canReadLocalComputation } from "../../modules/content/computation.js"
 
 export { Module } from './models/types.js'
+
+type Registration<D> = D extends (...args: never[]) => infer Registered ? Registered : D
+
+/** Type-only contracts for direct module dependencies, including configurable providers. */
+export type ModulePeers<D extends { readonly name: string }> = {
+  [Peer in Registration<D> as Peer extends { readonly name: infer Name extends string } ? Name : never]:
+    import('./models/module-definition.js').ModuleAPIOf<Peer>
+}
 export type { UploadTransport } from "../../modules/media/upload-transport.js"
 
 export type { Tag, TagCommand, TagFilter, TagResult } from './contracts/dashboard/tags.js'
