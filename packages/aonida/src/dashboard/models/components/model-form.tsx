@@ -1372,7 +1372,7 @@ export function DocumentEditor(props: {
       </>}
       tools={<>
         <InjectionZone name="document.actions" context={zoneContext} />
-        {props.workspace && <TranslationsModal workspace={props.workspace} metadata={props.localeMetadata} preferenceScope={preferenceScope}
+        {props.workspace && <TranslationsModal onReview={props.onLocalizationSaved} workspace={props.workspace} metadata={props.localeMetadata} preferenceScope={preferenceScope}
           model={props.model} client={props.client} readOnly={editingDisabled} preview={props.renderLocalizationValue}
           prepare={async () => {
             if (!editingDisabled) await flush()
@@ -1712,6 +1712,7 @@ function ToolbarPublicationStatus({ status, locales, readOnly }: {
 
 type TranslationSnapshot = { values: EditorData; version: number }
 type TranslationModalProps = {
+  onReview?: (() => void) | undefined
   workspace: LocalizationWorkspace
   model: DashboardModel
   client: DashboardClient
@@ -1757,7 +1758,7 @@ export function TranslationsModal(props: TranslationModalProps) {
   </>
 }
 
-function TranslationSheet({ initial, dismiss, restore, workspace, model, client, readOnly, metadata, preferenceScope, persist, preview }: TranslationModalProps & {
+function TranslationSheet({ initial, onReview, dismiss, restore, workspace, model, client, readOnly, metadata, preferenceScope, persist, preview }: TranslationModalProps & {
   initial: TranslationSnapshot; dismiss(): void; restore(): void
 }) {
   const { t, i18n } = useTranslation('dashboard')
@@ -1816,6 +1817,23 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
     } finally { locked.current = false; setBusy(false) }
   }
   const variants = new Map(workspace.locales.map(item => [item.locale, item]))
+  const reviewSaved = async (locale: string, entries: { field: string; baseline: string }[]) => {
+    const [first, ...additional] = entries
+    const expectedVersion = workspace.version
+    if (!first || locked.current || dirty || readOnly || !expectedVersion || expectedVersion !== baseline.current.version) return
+    locked.current = true
+    setBusy(true)
+    try {
+      if (!await prompt(t => ({ title: t('editor.document.reviewTranslation'),
+        description: t('editor.document.reviewConfirm', { source, locale, fields: entries.map(entry => rows.find(row => row.id === entry.field)?.label ?? entry.field).join(', ') }),
+        confirmText: t('editor.document.reviewBatch', { amount: entries.length }), confirmIcon: icons.action.save, cancelText: t('common.actions.cancel'),
+      }))) return
+      await client.reviewTranslation(model.id, workspace.id, { locale, expectedVersion, ...first, additional })
+      setFailure('')
+      onReview?.()
+    } catch (error) { setFailure(dashboardErrorMessage(t, error)) }
+    finally { locked.current = false; setBusy(false) }
+  }
   const detailRow = rows.find(row => row.id === detail?.row)
   const label = t('localization.grid.title', { model: model.labels?.singular ?? model.label })
   return <FormProvider {...form}><FocusModal open onOpenChange={open => { if (!open) void close() }}>
@@ -1857,6 +1875,21 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
           {t('localization.grid.reveal', { count: attention.length })}
         </Button>}
       </div>}
+      {workspace.sourceLocale && <details className="max-h-44 shrink-0 overflow-auto px-4 py-2 txt-small">
+        <summary className="cursor-pointer">{t('editor.document.originalOnly')}</summary>
+        {visible.map(code => {
+          const variant = variants.get(code)
+          const entries = Object.entries(variant?.reviews ?? {}).flatMap(([field, review]) =>
+            review.baseline && review.status !== 'up-to-date' ? [{ field, baseline: review.baseline }] : []).slice(0, 100)
+          return variant?.coverage && <div key={code} className="flex flex-wrap items-center gap-2 py-1">
+            {localeName(code, metadata, i18n.language)} · {t('editor.document.coverage', { ...variant.coverage })}
+            {!readOnly && entries.length > 0 && <Button type="button" size="sm" variant="secondary"
+              disabled={dirty || busy || workspace.version !== baseline.current.version} onClick={() => void reviewSaved(code, entries)}>
+              {t('editor.document.reviewBatch', { amount: entries.length })}
+            </Button>}
+          </div>
+        })}
+      </details>}
       <EditorialGrid label={label} rows={rows} layout={layout} onLayoutChange={saveLayout} columns={visible.map(code => {
         const language = localeName(code, metadata, i18n.language)
         return { id: code, label: language, header: <LocaleLabel locale={code} metadata={metadata} label={language} size={20} /> }

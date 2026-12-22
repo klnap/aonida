@@ -95,7 +95,16 @@ export interface LocalizationWorkspace {
   readonly sourceLocale?: string
 }
 
+export interface TranslationCoverage {
+  readonly applicable: number
+  readonly translated: number
+  readonly reviewed: number
+  readonly outdated: number
+  readonly unreviewed: number
+}
+
 export interface LocalizationVariant {
+  readonly coverage?: TranslationCoverage
   readonly locale: string
   readonly hasHierarchyChanges?: boolean
   readonly values: Readonly<Record<string, JsonValue>> | null
@@ -116,6 +125,7 @@ export interface TranslationReviewState {
 }
 
 export interface TranslationReviewInput {
+  readonly additional?: readonly { readonly field: string; readonly baseline: string }[]
   readonly model: string
   readonly id: string
   readonly locale: string
@@ -144,6 +154,7 @@ export interface FindInput {
 export type FindResult = import('@aonida/sdk/contracts').Paginated<LocalDocument, import('@aonida/sdk/contracts').PaginationInput>
 
 export interface TranslationCounts {
+  readonly coverage?: TranslationCoverage
   readonly id: string
   readonly available: number
 }
@@ -384,7 +395,7 @@ export interface LocalTransactionAPI {
   count(input: Omit<FindInput, 'sort' | 'pagination'>): Promise<number>
   get(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<LocalDocument | null>
   getSingletonIdentity(input: { readonly model: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<{ readonly id: string; readonly version?: number } | null>
-  getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<readonly TranslationCounts[]>
+  getTranslationCounts(input: { readonly reviewLocale?: string; readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<readonly TranslationCounts[]>
   getLocalization(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly includeReviews?: boolean; readonly context?: OperationContext }): Promise<LocalizationWorkspace | null>
   reviewTranslation(input: TranslationReviewInput): Promise<void>
   getTranslations(input: { readonly model: string; readonly id: string; readonly includeLifecycle?: boolean; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<TranslationDetails | null>

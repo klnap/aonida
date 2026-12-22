@@ -3596,11 +3596,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (reader) return context.json({ ...result, results: result.results.map(reader.project), translations: {} })
       const ids = result.results.map(document => document.id)
       const [counts, lifecycle] = await Promise.all([
-        model.localization === 'none' ? [] : runtime.api.getTranslationCounts({ model: model.id, ids, stage, context: dashboardContext }),
+        model.localization === 'none' ? [] : runtime.api.getTranslationCounts({ model: model.id, ids, stage, ...(locale && !query.allLocales ? { reviewLocale: locale } : {}), context: dashboardContext }),
         stage === 'draft' && model.publishing ? runtime.api.getLifecycleMetadata({ model: model.id, ids, ...(locale ? { locale } : {}), context: dashboardContext }) : [],
       ])
       return context.json({
         ...result,
+        ...(counts.some(item => item.coverage) ? { coverage: Object.fromEntries(counts.map(item => [item.id, item.coverage])) } : {}),
         translations: Object.fromEntries(counts.map(summary => [summary.id, summary.available])),
         ...(lifecycle.length ? { lifecycle: Object.fromEntries(lifecycle.map(item => [item.id, item])) } : {}),
       })
@@ -3813,10 +3814,19 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['locale', 'field', 'baseline', 'expectedVersion'])
+      if (partialReader(model.id)) return errorResponse(context, 403, 'FORBIDDEN', 'Review requires complete field access.')
+      assertKeys(body, ['locale', 'field', 'baseline', 'expectedVersion', 'additional'])
+      if (body.additional !== undefined && (!Array.isArray(body.additional) || body.additional.length > 99)) {
+        throw new OperationError('INVALID_OPERATION', 'Choose up to 99 additional fields.')
+      }
+      const additional = Array.isArray(body.additional) ? body.additional.map(item => {
+        if (!isRecord(item)) throw new OperationError('INVALID_OPERATION', 'Invalid review field.')
+        assertKeys(item, ['field', 'baseline'])
+        return { field: requiredString(item.field, 'field'), baseline: requiredString(item.baseline, 'baseline') }
+      }) : []
       await runtime.api.reviewTranslation({
         model: model.id, id: context.req.param('id'), locale: requiredString(body.locale, 'locale'),
-        field: requiredString(body.field, 'field'), baseline: requiredString(body.baseline, 'baseline'),
+        field: requiredString(body.field, 'field'), baseline: requiredString(body.baseline, 'baseline'), additional,
         expectedVersion: requiredVersion(body.expectedVersion, true)!, context: dashboardContext,
       })
       return context.json({ reviewed: true })
