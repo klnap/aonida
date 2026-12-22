@@ -1,7 +1,13 @@
+import type { Operation } from '../application/instance.js'
 import type { ZodObject, input, output } from 'zod'
 import type { Module as ModuleContract, ModuleServiceContext } from './types.js'
 import { normalizeFields, type BlockInput, type FieldMap, type NamedFields } from './declarations.js'
 import { ConfigurationError } from '../errors.js'
+
+type DescriptorOperation = NonNullable<ModuleContract['operations']>[number]
+type PublicMethods<A> = { readonly [K in keyof A]: A[K] extends Operation<infer I, infer O, infer R>
+  ? (input: unknown extends R ? I : R, options?: { readonly idempotencyKey?: string; readonly locale?: string }) => Promise<O>
+  : A[K] }
 
 const brand = Symbol.for('aonida.module.v1')
 type Schema = ZodObject | undefined
@@ -63,10 +69,10 @@ type Author<P extends object> = <
       modules?: M
       options?: S
       services?: { [K in keyof F]: (context: Context<S, P, M>) => F[K] }
-      api?: ((context: Tools<Context<S, P, M>, F>) => A) | (A & { [K in keyof A]: (...args: never[]) => unknown })
+      api?: ((context: Tools<Context<S, P, M>, F>) => A) | (A & { [K in keyof A]: ((...args: never[]) => unknown) | DescriptorOperation })
       setup?: (context: Tools<Context<S, P, M>, F>) => ReturnType<NonNullable<ModuleContract['setup']>>
     },
-) => Callable<Descriptor<D> & { readonly name: N }, S, A>
+) => Callable<Descriptor<D> & { readonly name: N }, S, PublicMethods<A>>
 
 export function validModuleName(name: unknown): name is string {
   return (
@@ -110,11 +116,13 @@ export function moduleMetadata(module: Pick<ModuleContract, 'name' | 'title' | '
   return values
 }
 
-export function validMethods(api: object) {
+export function validMethods(api: object, operations = false) {
   return [null, Object.prototype].includes(Object.getPrototypeOf(api)) &&
     Reflect.ownKeys(api).every(key => {
       const field = Object.getOwnPropertyDescriptor(api, key)!
-      return validModuleName(key) && field.enumerable && typeof field.value === 'function'
+      return validModuleName(key) && field.enumerable && (typeof field.value === 'function' ||
+        operations && field.value && typeof field.value === 'object' &&
+        ['query', 'mutation'].includes(Object.getOwnPropertyDescriptor(field.value, 'kind')?.value))
     })
 }
 
@@ -137,12 +145,34 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
       'Use a non-reserved camelCase module name and modules.required or modules.optional.',
     )
   const { options: schema, blocks, extensions, api, ...definition } = source
-  if (api !== undefined && typeof api !== 'function' && (!api || typeof api !== 'object' || !validMethods(api)))
+  if (api !== undefined && typeof api !== 'function' && (!api || typeof api !== 'object' || !validMethods(api, true)))
     throw new ConfigurationError('Use distinct, non-reserved method names in Module.api.')
   const methods = typeof api === 'object' ? Object.freeze({ ...api }) : undefined
+  const operations = [...definition.operations ?? []]
+  const occupied = new Set(operations.map(operation => operation.name))
+  const seen = new Set<DescriptorOperation>()
+  const bindings = new Map<string, string>()
+  if (methods) for (const [key, value] of Object.entries(methods as Record<string, DescriptorOperation | ((...args: never[]) => unknown)>)) {
+    const name = source.name + '.' + key
+    if (occupied.has(name)) throw new ConfigurationError('Duplicate module method ' + name)
+    if (typeof value === 'function') continue
+    if (seen.has(value)) throw new ConfigurationError('Register each operation under a single API key.')
+    seen.add(value)
+    if (value.name && value.name !== name)
+      throw new ConfigurationError('Operation identity must match ' + name)
+    operations.push(value.name ? value : Object.freeze({ ...value, name }))
+    bindings.set(key, name)
+  }
   const rest = {
     ...definition,
-    ...(api && { api: methods ? () => methods : api }),
+    ...(operations.length && { operations }),
+    ...(api && { api: methods ? ({ app }: ModuleServiceContext) => {
+      const bound = { ...methods } as Record<string, unknown>
+      for (const [key, name] of bindings)
+        bound[key] = (input: unknown, options?: { idempotencyKey?: string; locale?: string }) =>
+          app.api.execute(name, input, options)
+      return Object.freeze(bound)
+    } : api }),
     ...(definition.permissions && { permissions: immutable(definition.permissions) }),
     ...(blocks && { blocks: blocks.map(block => ({ ...block, fields: normalizeFields(block.fields, block.id) })) }),
     ...(extensions && { extensions: extensions.map(extension => ({

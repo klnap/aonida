@@ -14,7 +14,7 @@ test('workflow publication rolls back a complete sibling and can be resubmitted 
   })
   const input = z.object({ id: z.string(), expectedVersion: z.number() })
   const access = { permission: 'publication:publish' }
-  const publish = Operation({
+  const publish = Operation.mutation({
     name: 'bulletins.publish',
     workflow: 'transactional',
     access,

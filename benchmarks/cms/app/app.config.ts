@@ -21,7 +21,7 @@ const methods = [
   'getLifecycleMetadata',
 ]
 const operations = methods.map((method) =>
-  Operation({
+  Operation.mutation({
     name: 'probe.' + method,
     access: { permission: 'documents:read' },
     input: z.record(z.string(), z.unknown()),
@@ -29,7 +29,7 @@ const operations = methods.map((method) =>
   }),
 )
 operations.push(
-  Operation({
+  Operation.mutation({
     name: 'probe.echo',
     access: { permission: 'documents:read' },
     input: z.number(),

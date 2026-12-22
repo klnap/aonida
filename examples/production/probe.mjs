@@ -89,7 +89,7 @@ try {
   const identity = await app.auth.authenticate(new Request(origin, { headers: { cookie: data.cookie } }))
   assert.equal(identity.status, 'ok')
   const access = { actor: identity.actor }
-  const op = run => app.api.execute(Operation({
+  const op = run => app.api.execute(Operation.mutation({
     name: 'trial.edit', access: { permission: 'documents:write' }, input: z.object({}),
     run: ({ ctx }) => run(ctx.documents),
   }), {}, access)

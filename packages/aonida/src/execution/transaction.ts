@@ -5,12 +5,52 @@ import { OperationError } from "../errors.js"
 
 export type AfterCommit = () => Promise<void>
 
+/** Internal, model-level evidence. Never include document IDs or mutation payloads. */
+type Changes = { models: Set<string>; overflow: boolean }
+const capture = new AsyncLocalStorage<Changes>()
+const pendingChanges = new WeakMap<AfterCommit[], Changes>()
+const emptyChanges = (): Changes => ({ models: new Set(), overflow: false })
+function mergeChanges(target: Changes, source: Changes) {
+  target.overflow ||= source.overflow
+  for (const model of source.models) {
+    if (target.models.size < 64) target.models.add(model)
+    else if (!target.models.has(model)) target.overflow = true
+  }
+}
+
+/** Scope to one trusted operation. Publication is deferred until the adapter commits. */
+export async function collectCommittedModels<T>(work: () => Promise<T>) {
+  const changes = emptyChanges()
+  const result = await capture.run(changes, work)
+  return { result, models: [...changes.models], overflow: changes.overflow }
+}
+
+export function recordModelChange(queue: AfterCommit[], model: string) {
+  if (!capture.getStore()) return
+  let changes = pendingChanges.get(queue)
+  if (!changes) pendingChanges.set(queue, changes = emptyChanges())
+  if (changes.models.size < 64) changes.models.add(model)
+  else if (!changes.models.has(model)) changes.overflow = true
+}
+
+export function acceptSavepoint(parent: AfterCommit[], child: AfterCommit[]) {
+  parent.push(...child)
+  const changes = pendingChanges.get(child)
+  if (!changes) return
+  const existing = pendingChanges.get(parent)
+  if (existing) mergeChanges(existing, changes)
+  else pendingChanges.set(parent, changes)
+}
+
 export async function runTransaction<T>(
   adapter: Pick<DatabaseAdapter, 'transaction'>,
   work: (transaction: DatabaseTransaction, afterCommit: AfterCommit[]) => Promise<T>,
 ): Promise<T> {
   const afterCommit: AfterCommit[] = []
   const result = await adapter.transaction(transaction => inDatabaseTransaction(() => work(transaction, afterCommit)))
+  const target = capture.getStore()
+  const committed = pendingChanges.get(afterCommit)
+  if (target && committed) mergeChanges(target, committed)
   try {
     for (const effect of afterCommit) await effect()
   } catch (cause) {

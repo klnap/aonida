@@ -6,7 +6,7 @@ import { access, fixture, login, persisted, processReady } from './testing/workf
 
 test('idempotent admission, fenced Job continuations, validated replay and definition pinning', async () => {
   const calls: string[] = []
-  const draft = Operation({ name: 'articles.draft', input: z.string(), output: z.string(), workflow: 'transactional', access,
+  const draft = Operation.mutation({ name: 'articles.draft', input: z.string(), output: z.string(), workflow: 'transactional', access,
     run({ input,ctx }) { expect(() => modules.has('articles')).toThrow(/must declare/); calls.push(ctx.actor.id); return input.trim() } })
   const flow = Workflow({ name: 'articles.import', input: z.string(), version: 1, access,
     async run({ step,input }) {
@@ -78,9 +78,9 @@ test('ambiguous effects stop until audited resolution and idempotent retries reu
 test('nested provisioning joins parallel effects and resumes reverse compensation after a conflict', async () => {
   const calls: string[] = []
   let conflict = true
-  const reserve = Operation({ name: 'order.reserve', workflow: 'transactional', input: z.string(),access,
+  const reserve = Operation.mutation({ name: 'order.reserve', workflow: 'transactional', input: z.string(),access,
     run({ input }) { calls.push('reserve:' + input); return { id: input, version: 1 } } })
-  const release = Operation({ name: 'order.release', workflow: 'transactional',
+  const release = Operation.mutation({ name: 'order.release', workflow: 'transactional',
     input: z.object({ id: z.string(), version: z.number().transform(n => n + 1) }),access,
     run({ input }) {
       if (input.version !== 2) throw Error('Release input was transformed twice')
@@ -177,9 +177,9 @@ test('explicit system profiles start from a durable subscription and a recurring
 test('current IAM intersects the start ceiling across nested calls, control requests and revocation', async () => {
   const calls: string[] = []
   const readAccess = { permission: 'teams:read' } as const
-  const restricted = Operation({ name: 'team.extra', workflow: 'transactional', input: z.string(),access,
+  const restricted = Operation.mutation({ name: 'team.extra', workflow: 'transactional', input: z.string(),access,
     run() { calls.push('escaped'); return 'unexpected' } })
-  const read = Operation({ name: 'team.read', workflow: 'transactional', input: z.string(),access: readAccess,
+  const read = Operation.mutation({ name: 'team.read', workflow: 'transactional', input: z.string(),access: readAccess,
     async run({ input,app,ctx }) {
       if (input === 'nested') return app.api.execute(restricted,input)
       calls.push(ctx.actor.id)
@@ -219,13 +219,13 @@ test('CMS draft import and conditional product publication use real managed docu
   const models = ['article','product'].map(name => Model.collection({ name, localization: 'none',lifecycle: { drafts: true, revisions: true },fields: { title: text() } }))
   const data = z.object({ title: z.string() })
   const saved = z.object({ id: z.string(),version: z.number() })
-  const draft = (model: string) => Operation({ name: model + '.draft',workflow: 'transactional',access,input: data,output: saved,
+  const draft = (model: string) => Operation.mutation({ name: model + '.draft',workflow: 'transactional',access,input: data,output: saved,
     async run({ ctx,input }) {
       const row = await ctx.documents.create({ model,data: input })
       return { id: row.id,version: row.version! }
     } })
   const article = draft('article'), product = draft('product')
-  const publish = Operation({ name: 'product.publish',workflow: 'transactional',access,input: saved,
+  const publish = Operation.mutation({ name: 'product.publish',workflow: 'transactional',access,input: saved,
     async run({ ctx,input }) {
       return (await ctx.documents.publish({ model: 'product',id: input.id,expectedVersion: input.version })).id
     } })
@@ -287,7 +287,7 @@ test('timeouts require reconciliation, validation precedes entry, and terminal d
 test('worker shutdown reaches the transactional Operation and leaves its occurrence recoverable', async () => {
   const controller = new AbortController()
   let calls = 0
-  const write = Operation({ name: 'sync.write', input: z.string(), access, workflow: 'transactional',
+  const write = Operation.mutation({ name: 'sync.write', input: z.string(), access, workflow: 'transactional',
     async run({ ctx,input }) {
       if (++calls === 1) {
         expect(ctx.signal).toBeInstanceOf(AbortSignal)
@@ -336,7 +336,7 @@ test('cancellation during an idempotent retry delay preserves the uncertain prov
 test('interrupted deliveries cannot invoke a transactional occurrence a fourth time', async () => {
   let controller = new AbortController()
   let calls = 0
-  const write = Operation({ name: 'sync.write',input: z.string(),access,workflow: 'transactional',
+  const write = Operation.mutation({ name: 'sync.write',input: z.string(),access,workflow: 'transactional',
     async run({ ctx,input }) {
       calls++
       controller.abort()
@@ -401,7 +401,7 @@ test('reconciliation binds both decisions to the inspected provider invocation',
 test('checkpoint locks serialize IAM revocation with local effects', async () => {
   const event = Event({ name: 'audit.saved',durable: true,schema: z.string() })
   let beforeCheckpoint: (() => Promise<void>) | undefined
-  const write = Operation({ name: 'audit.write',workflow: 'transactional',access,input: z.string(),
+  const write = Operation.mutation({ name: 'audit.write',workflow: 'transactional',access,input: z.string(),
     async run({ input,app }) {
       await app.events.emit(event,input)
       await beforeCheckpoint?.()
@@ -536,7 +536,7 @@ test('checkpoint locks serialize IAM revocation with local effects', async () =>
 
 test('completed waits and prior receipts stay separate from the failed action outcome', async () => {
   const ready = Event({ name: 'audit.ready',durable: true,schema: z.object({ token: z.string() }) })
-  const write = Operation({ name: 'audit.write',workflow: 'transactional',access,input: z.string(),
+  const write = Operation.mutation({ name: 'audit.write',workflow: 'transactional',access,input: z.string(),
     run({ input }) { if (input === 'fail') throw Error('rollback'); return input } })
   const flow = Workflow({ name: 'audit.check',version: 1,input: z.string(),access,
     signals: [{ event: ready,field: 'token' }],
@@ -574,9 +574,9 @@ test('completed waits and prior receipts stay separate from the failed action ou
 
 test('parallel failure selection survives restart, reconciliation and reversed local settlement', async () => {
   let release!: () => void, barrier!: Promise<void>, first = ''
-  const restricted = Operation({ name: 'review.restricted',access: { permission: 'documents:write' },
+  const restricted = Operation.mutation({ name: 'review.restricted',access: { permission: 'documents:write' },
     workflow: 'transactional',input: z.string(),run() { return 'unexpected' } })
-  const local = Operation({ name: 'review.local',access,workflow: 'transactional',input: z.string(),
+  const local = Operation.mutation({ name: 'review.local',access,workflow: 'transactional',input: z.string(),
     async run({ input,app }) {
       if (first !== input) await barrier
       if (input === 'deny') return app.api.execute(restricted,input)
@@ -658,7 +658,7 @@ test('parallel failure selection survives restart, reconciliation and reversed l
 
 test('partial reconciliation preserves the forward failure through cancellation and cleanup retry', async () => {
   let conflict = true, calls = 0
-  const effect = Operation({ name: 'stock.change',access,workflow: 'transactional',input: z.string(),
+  const effect = Operation.mutation({ name: 'stock.change',access,workflow: 'transactional',input: z.string(),
     run({ input }) {
       if (input === 'reject' || input === 'release' && conflict) throw Error('version conflict')
       return input

@@ -91,7 +91,7 @@ const product = Model.collection({
   },
 })
 const productCreated = Event({ name: 'catalog.productCreated', schema: input })
-const createProduct = Operation({
+const createProduct = Operation.mutation({
   name: 'catalog.createProduct', input: z.object({ title: z.string() }),
   access: { permission: 'catalog:createProduct' },
   run: ({ input, app }) => app.api.create({ model: 'product', data: input }),
@@ -229,13 +229,13 @@ async function consumerResultContracts(app: Awaited<ReturnType<typeof createApp<
 
 function extensionContracts() {
   const operationOutput = z.object({ id: z.string() })
-  const operation = Operation({
+  const operation = Operation.mutation({
     name: 'catalog.lookup', input, output: operationOutput, access: { permission: 'human' },
     async run({ input }) { return { id: input.id } },
   })
   const name: 'catalog.lookup' = operation.name
   void name
-  Operation({
+  Operation.mutation({
     name: 'catalog.invalidLookup', input, output: operationOutput, access: { permission: 'human' },
     // @ts-expect-error a declared string result cannot be replaced by a number
     async run() { return { id: 1 } },

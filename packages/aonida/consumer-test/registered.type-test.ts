@@ -27,7 +27,7 @@ const config = Config({
       name: 'catalog',
       api: () => ({ count: () => 1 }),
       operations: [
-        Operation({ name: 'catalog.read', input, access, run: ({ input }) => input.id }),
+        Operation.mutation({ name: 'catalog.read', input, access, run: ({ input }) => input.id }),
       ],
       jobs: [Job({ name: 'catalog.sync', input, async run() {} })],
       workflows: [
@@ -85,3 +85,12 @@ await workflows.start('catalog.copy', { id: false }, { actor })
 // @ts-expect-error unknown provider
 storage.use('other')
 void [name, count, bad]
+
+await api.update({ model: 'article', id: 'a', data: { title: 'Updated' }, expectedVersion: 1 })
+await api.delete({ model: 'article', id: 'a', expectedVersion: 2 })
+// @ts-expect-error collection update requires a document ID
+await api.update({ model: 'article', data: { title: 'Missing ID' } })
+// @ts-expect-error undeclared field
+await api.update({ model: 'article', id: 'a', data: { secret: true } })
+// @ts-expect-error unknown model
+await api.delete({ model: 'unknown', id: 'a' })

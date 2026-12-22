@@ -92,14 +92,139 @@ The host coordinates cancellation, draining and reverse owner cleanup, including
 
 Wave 1 covers module composition and extraction (16.1), trusted execution (16.2), authentication (16.3) and RBAC enforcement (16.4). Core owns compilation, lifecycle and transaction coordination. Infrastructure supplies persistence and transports. Domain features use the [public module contract](../aonida/external-modules.md). Only the host can select trusted identity and enforcement implementations. Missing mandatory security capabilities must prevent startup.
 
-Subsequent stages are planned in this order.
+### 16.5 — Operations, automatic CRUD and unified module API
 
-- 16.5 — Services, Operations & Automatic CRUD
-- 16.6 — Facades & Developer API
-- 16.7 — HTTP API & Transport
-- 16.8 — Dashboard Extensibility
-- 16.9 — Native Modules Migration
-- 16.10 — Core Cleanup & Simplification
-- 16.11 — External Module Qualification
+The [operation contract](../aonida/business-operations.md) distinguishes queries and mutations. Module.api is the sole public server method surface. Private helpers remain ordinary code. A public descriptor compiles into the existing registry under module name plus method key. Explicitly named operations can also participate privately in workflows. No duplicate method, facade, controller, export or service registration is required. DI remains internal. Standard model actions go through the shared application API irrespective of declaration location.
 
-Redirects stays disabled in the playground. Preserve its tables and implementation. Moving remaining domain features to modules belongs to 16.9.
+Preserve model IDs, migration ownership and table identity during extraction. Use the existing relationship tables and integrity checks across owners. Avoid direct cross-owner foreign-key columns and separate Link declarations. Removing a relationship must not require rewriting unrelated records. Redirects stays disabled and excluded. Preserve its implementation and data.
+
+The following decisions describe **approved future work**. They supersede earlier conflicting proposals and do not establish current package entrypoints.
+
+### 16.6 — Automatic Facades
+
+Preferred server usage, subject to runtime qualification:
+
+```ts
+import { api, auth, cache, jobs, media, inventory, loans } from 'aonida/facades'
+
+const actor = auth.actor
+const user = auth.user
+const articles = await api.find({ model: 'article' })
+await loans.approve({ id: loanId, expectedVersion: 4 })
+```
+
+Derive the facade from Module.name and Module.api for every owner. Omit empty facades. No flags, classes, duplicate registrations, service locator, manual resolve call or ordinary app prefix. Resolve at invocation under the current application, request, direct dependencies and transaction. Never introduce a mutable global application or user. External modules compile independently with portable typed dependencies.
+
+Qualify real named JavaScript exports on Node, Bun, TypeScript, Vite, serverless builds, monorepos, independent npm packages, multiple configurations, tests and reloads. Declaration merging alone cannot supply ESM exports. Never edit node_modules. If necessary evaluate a generated application-local standards-based import before considering loaders.
+
+### 16.7 — HTTP API and transport
+
+Derive safe transport descriptions, OpenAPI and ordinary clients from explicitly exposed operations. Separate server methods, protected Management, public Content, custom endpoints and MCP capabilities. Public module membership never confers network access. Preserve authentication, RBAC, record and field authorization, origin and CSRF checks, rate and body limits, input and output validation, cancellation, correlation, stable errors and transaction integrity. Avoid handwritten controllers for ordinary operations. Never serialize server implementation details.
+
+### 16.8 — Composable Dashboard
+
+Generated and external views share public components, hooks, contracts and a rendering engine. No privileged internal renderer.
+
+#### A. Dashboard facades
+
+```tsx
+import { api, auth, media, loans, inventory } from 'aonida/dashboard/facades'
+
+const user = auth.useUser()
+const actor = auth.useActor()
+const canApprove = auth.useCan('loans:approve')
+const articles = api.useFind({ model: 'article' })
+const article = api.useFindById({ model: 'article', id })
+const statistics = loans.useStatistics({ year: 2027 })
+const approve = loans.useApprove()
+await approve.mutateAsync({ id: loanId, expectedVersion: 4 })
+```
+
+Expose only browser-authorized operations. Generate typed reactive hooks by explicit kind. Preserve native TanStack Query results and advanced queryOptions() and mutationOptions() access. No redundant public useQuery, useMutation or useInfiniteQuery wrappers. Keep credentials, private services, database and server code out of browser bundles.
+
+Auth owns the public RBAC domain and contributes its browser features through the same mechanisms as external modules. Keep trusted enforcement internal. No separate RBAC facade, Core useAuth hook, domain authentication in Dashboard Core, generic Action component or parallel action execution. Administrators manage roles and grants. Modules declare permissions only.
+
+#### B. Headless view state
+
+Use useDocument() for document, dirty state and save, useCollection() for results, pagination, filters, selection and refresh, and useField('title') for value, setValue, error, required, readOnly and locked. Consume parent context without independent requests or duplicate form stores.
+
+#### C. Data presentation
+
+DataTable, DataList and DataGrid accept mutually exclusive model and compatible custom query sources. Use TanStack Query, Table where applicable and Virtual for large lists and grids. Default to server-side numbered pagination in administrative tables. Use cursor loading, bounded page retention and native infinite queries for large pickers, media grids, relationships, hierarchies, activity timelines and selection interfaces. Export independently reusable VirtualList and VirtualGrid through aonida/ui. Preserve scroll, accessibility, keyboard navigation and selection.
+
+```tsx
+<DataTable model="loan" columns={['reference', 'borrower', 'returnDate']} />
+<DataList model="loan">{loan => <LoanCard loan={loan} />}</DataList>
+<DataGrid model="exhibit">{item => <ExhibitCard exhibit={item} />}</DataGrid>
+<DataTable query={loans.overdue} input={{ days: 30 }} columns={['reference', 'borrower', 'daysOverdue']} />
+```
+
+#### D. Compound components and Composer
+
+Progress from automatic Collection and Document views through declarative options (title, where, columns), composed children and fully custom headless views. Share underlying components across namespaces. Approved members follow.
+
+| Family | Members |
+| --- | --- |
+| Page | Header, Title, Description, Content, Tabs, Tab |
+| Collection | Header, Title, Toolbar, Create, Search, Filters, Sort, Columns, Perspectives, Selection, Bulk, Table, Grid, List, Pagination, Empty |
+| Document | Header, Title, Toolbar, Status, Form, Save, Publish, Preview, Locale, Metadata |
+| Document domain extensions | Presence, History, Comments, Dependencies |
+| Composer | Main, Aside, Section, Group, Tabs, Tab, Row, Column, Collapsible, Divider |
+| Form | Field, Group, Array, Error, Errors, Submit, Reset |
+
+History includes authorized revision inspection, comparison and restoration. Owning modules supply domain extensions. Aside is contextual. Sidebar denotes primary navigation. Composer.Group is visual and migration-free. Form.Group establishes a data path. Avoid standalone DocumentForm and Field duplicates.
+
+```tsx
+<Document model="article" id={id}>
+  <Document.Header />
+  <Document.Form>
+    <Composer>
+      <Composer.Main><Form.Field name="title" /></Composer.Main>
+      <Composer.Aside><Form.Field name="author" /></Composer.Aside>
+    </Composer>
+  </Document.Form>
+</Document>
+
+<Form operation={loans.extend} defaultValues={{ id: loan.id, expectedVersion: loan.version }}>
+  <Form.Field name="returnDate" />
+  <Form.Field name="reason" />
+  <Form.Submit>Extend loan</Form.Submit>
+</Form>
+```
+
+Use the same renderer and field state for JSX and declarative configuration.
+
+```ts
+const dashboard = {
+  composer: {
+    main: [{ tabs: [
+      { label: 'Content', fields: ['title', 'slug', 'content'] },
+      { label: 'SEO', fields: ['seoTitle', 'seoDescription'] },
+    ] }],
+    aside: ['cover', 'author'],
+  },
+}
+```
+
+Support typed paths, permissions, conditional visibility, read-only fields, validation, unsaved changes, autosave, locks, collaboration, localization, responsive layout, keyboard access, accessible tabs, focus restoration, errors in inactive tabs, empty groups, lazy editors and value retention across unmounts. Operation forms reuse form infrastructure and safe client validation metadata. Server validation remains authoritative.
+
+#### E. Extensions and invalidation
+
+```tsx
+import { Dashboard } from 'aonida/dashboard'
+export default Dashboard({ pages: [{ path: '/loans', label: 'Loans', component: LoansPage }] })
+```
+
+Isolate browser entrypoints. Support navigation, pages, widgets, tabs, settings, collection and document extensions, custom fields, keyboard shortcuts, Command Palette and browser facade contributions. Selectively invalidate using committed change evidence. Share QueryClient, isolate identity, propagate cancellation and bound memory. Avoid global refetch, repeated unchanged reads, per-navigation discovery, per-button permission requests and blanket polling.
+
+### 16.9 — Native Modules Migration
+
+Move Auth with RBAC, Content, Localization, Media, Tags, Search, Revisions, Activity and Audit, Comments, Collaborative Editing, Scheduling, Releases, Workflows, Content Health and Content Dependencies onto public contracts. Generated Dashboard views use the same public facades and components. Add general extension points for missing capabilities. Never grant undocumented first-party privileges. Exclude Redirects.
+
+### 16.10 — Core Cleanup and Simplification
+
+Eliminate obsolete contracts, redundant wrappers and registration mechanisms, parallel execution paths, unnecessary compatibility layers and domain dependencies in Core, and competing component implementations. Consolidate documentation, exports and architecture enforcement.
+
+### 16.11 — External Module Qualification
+
+Install an independent npm business module using public mechanisms only. Verify models, automatic CRUD, dependencies, permissions, authentication, operations, generated server and Dashboard facades, Management API, compound components, custom pages, transactions, migration ownership, extraction, activation and deactivation on Node and Bun. Qualify Vite and installed browser artifacts. Use a minimal reference application. Atlas remains out of scope.

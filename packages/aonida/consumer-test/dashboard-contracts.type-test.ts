@@ -31,7 +31,7 @@ void tagConsumer
 import { Operation } from 'aonida'
 import { z } from 'zod'
 
-const quote = Operation({
+const quote = Operation.mutation({
   name: 'stock.quote', access: { permission: 'documents:read' }, management: true,
   input: z.strictObject({ quantity: z.string().transform(Number) }),
   output: z.object({ units: z.number() }),

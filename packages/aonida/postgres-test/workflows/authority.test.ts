@@ -9,15 +9,15 @@ import { fixture } from './fixture.js'
 
 test('admission, inspection and deferred Operations require distinct current authority', async () => {
   const calls: string[] = []
-  const read = Operation({
+  const read = Operation.mutation({
     name: 'team.read', input: z.string(), access: { permission: 'teams:read' },
     run({ input, ctx }) { calls.push(input); return ctx.actor.type },
   })
-  const extra = Operation({
+  const extra = Operation.mutation({
     name: 'team.extra', input: z.string(), access: { permission: 'documents:read' },
     run() { throw new Error('must never enter') },
   })
-  const nested = Operation({
+  const nested = Operation.mutation({
     name: 'team.nested', input: z.string(), access: read.access,
     run: ({ app, input }) => app.api.execute(extra, input),
   })

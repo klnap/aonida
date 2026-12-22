@@ -16,7 +16,7 @@ const query = JSON.stringify({ model: 'article', locale: 'en', select: { title: 
 const target = { model: 'article', id: state.article, locale: 'en' }
 const label = Date.now()
 const sample = (event, details) => console.log(JSON.stringify({ event, at: Date.now(), ...details }))
-const edit = Operation({
+const edit = Operation.mutation({
   name: 'trial.write', access: { permission: 'documents:write' }, input: z.string(),
   async run({ input, ctx }) {
     const row = await ctx.documents.findById(target)

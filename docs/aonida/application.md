@@ -139,7 +139,7 @@ import { api, createApp, Operation } from 'aonida'
 import { z } from 'zod'
 import config from './app.config.js'
 
-const findArticle = Operation({
+const findArticle = Operation.query({
   name: 'articles.find',
   input: z.object({ id: z.string().min(1) }),
   access: { permission: 'documents:read' },
@@ -284,3 +284,25 @@ export default Config({
 ```
 
 Call `await auth.authenticate(request, 'partner')` with a dedicated proof request. The verifier returns a stable subject or undefined. The host maps that subject to a Request carrying an existing signed local session or undefined. Bind this mapping to the verified subject and issuer. Credentials must remain server-side. The adapter rejects mixed cookie or API-key input and administrator sessions. A valid result can supply an actor to an explicit local operation. It does not sign in the browser or install an automatic fallback for other endpoints. Full external login, enrollment and enterprise SSO are outside this contract.
+
+## Automatic model actions
+
+### Example Usage
+
+An editor corrects a title and later removes an obsolete document. Use the same API when the model moves from application configuration into a package.
+
+```ts
+import { api } from 'aonida'
+
+// Inside an authorized request for a non-localized collection
+const draft = await api.create({ model: 'article', data: { title: 'First draft' } })
+const edited = await api.update({
+  model: 'article', id: draft.id, expectedVersion: draft.version,
+  data: { title: 'New title' },
+})
+await api.delete({ model: 'article', id: edited.id, expectedVersion: edited.version })
+```
+
+Use find, findOne, findById, count, search and paginate for reads. Singleton models use get and update without a document ID. Supply the correct locale and shared or localized scope for translated writes. Use the applicable createLocale, deleteLocale, getTranslations, getTranslationCounts, getLocalization, getSingletonIdentity and getLifecycleMetadata methods.
+
+Publication models support publish, publishAll where applicable, unpublish and discardDraft. Use findRevisions, findRevision and restoreRevision for revision-enabled models, and restoreTrash for supported trashed documents. All calls use existing document authorization and lifecycle rules. A protected field requires its registered mutation. Bulk actions remain on their existing Management surfaces. The public Content API and browser SDK remain read-only.

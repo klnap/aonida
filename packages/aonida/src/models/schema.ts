@@ -290,7 +290,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     for (const field of model.fields) for (const name of field.writeOperations ?? []) {
       const declaration = (domain?.models ?? config.models).find(item => item.id === model.id)
       if (!declaration?.fields.some(item => item.name === field.name && item.access?.write.operations.includes(name)) ||
-          !(domain ? [domain] : config.modules)?.some(module => module.operations?.some(op => op.name === name)))
+          !(domain ? [domain] : config.modules)?.some(module => module.operations?.some(op => op.name === name && op.kind === 'mutation')))
         fail('INVALID_FIELD', `Register operation "${name}" with the owner of "${model.id}.${field.name}".`)
     }
     const owner = prefixes.get(model.idPrefix)

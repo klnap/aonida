@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { Event, Operation } from '../application/instance.js'
 import { ModuleRegistry, resolveModules } from './registry.js'
 
-const operation = Operation({
+const operation = Operation.mutation({
   name: 'catalog.lookup',
   input: z.object({ id: z.string() }),
   access: { permission: 'documents:read' },
@@ -18,7 +18,7 @@ describe('module composition', () => {
   })
 
   test('rejects duplicate operation names before application initialization', () => {
-    const duplicate = Operation({ ...operation, name: 'catalog.lookup' })
+    const duplicate = Operation.mutation({ ...operation, name: 'catalog.lookup' })
     expect(() => new ModuleRegistry(resolveModules([
       { name: 'catalog', operations: [operation] },
       { name: 'search', operations: [duplicate] },
@@ -28,6 +28,7 @@ describe('module composition', () => {
   test('snapshots authorization rules for contributed operations', () => {
     const additionalPermissions: `${string}:${string}`[] = ['media:read']
     const mutable = {
+      kind: 'mutation' as const,
       name: 'catalog.mutable', input: z.object({}), access: { permission: 'documents:read' as const, additionalPermissions },
       run: () => null,
     }
@@ -67,4 +68,28 @@ test('rejects duplicate event ownership and obsolete module options', () => {
   expect(() => resolveModules([{ name: 'catalog', subscriptions: {} } as never])).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG' }))
   expect(() => resolveModules([{ name: 'catalog', requires: [] } as never])).toThrow(/modules.required/)
   expect(() => resolveModules([{ name: 'catalog', modules: { required: ['content'], optional: ['content'] } }])).toThrow(/unique/)
+})
+
+import { Module } from './types.js'
+
+test('API keys compile once into the registry without leaking implementations', () => {
+  const availability = Operation.query({
+    input: z.string(), output: z.boolean(), access: { permission: 'documents:read' },
+    run: ({ input }) => input !== 'private-value',
+  })
+  const inventory = Module({ name: 'inventory', api: { availability, helper: () => 1 } })
+  const registry = new ModuleRegistry(resolveModules([inventory]))
+  expect(registry.describeOperations()).toEqual([{
+    name: 'inventory.availability', owner: 'inventory', kind: 'query',
+    permission: 'documents:read', additionalPermissions: [], humanOnly: false, management: false,
+    idempotent: false, rateLimited: false, outputValidated: true,
+  }])
+  expect(registry.management.size).toBe(0)
+  expect(registry.getOperation('inventory.helper')).toBeUndefined()
+  expect(registry.getOperation(availability)).toBeUndefined()
+  expect(new ModuleRegistry(resolveModules([inventory({ enabled: false })])).describeOperations()).toEqual([])
+  expect(() => Module({ name: 'inventory', api: { availability, duplicate: availability } })).toThrow()
+  expect(() => Module({ name: 'inventory', api: { lookup: operation } })).toThrow()
+  expect(() => Module({ name: 'catalog', operations: [operation], api: { lookup: () => 1 } })).toThrow()
+  expect(() => Operation.query({ ...availability, idempotent: true })).toThrow(/mutations/)
 })

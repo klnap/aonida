@@ -13,7 +13,7 @@ describe('createTestApp', () => {
   test('uses the real PostgreSQL lifecycle and isolates application fakes', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })
-      const protectedOperation = Operation({
+      const protectedOperation = Operation.mutation({
         name: 'testing.protected', input: z.object({}), access: { permission: 'documents:read' },
         run: () => 'must not run',
       })

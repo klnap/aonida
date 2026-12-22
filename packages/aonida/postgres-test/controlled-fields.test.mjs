@@ -16,7 +16,7 @@ test('effective mutation protection includes draft replacement, publication, sin
   } })
   const single = Model.singleton({ name: 'policy', localization: 'none', fields: { state, title: text() } })
   const translated = Model.collection({ name: 'localized', localization: 'document', fields: { state, title: text() } })
-  const approve = Operation({ name: 'review.approve', access: { permission: 'human' }, management: true,
+  const approve = Operation.mutation({ name: 'review.approve', access: { permission: 'human' }, management: true,
     input: z.object({ id: z.string(), version: z.number() }), output: z.object({ version: z.number() }),
     run: ({ ctx, input }) => ctx.documents.update({ model, id: input.id, expectedVersion: input.version, data: { state: 'approved' } }),
   })

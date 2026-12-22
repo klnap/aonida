@@ -304,7 +304,7 @@ test('registered Management schemas describe the wire envelope without server me
   const { ModuleRegistry } = await import('../models/registry.js')
   const { z } = await import('zod')
   const item = {
-    name: 'stock.reserve', management: true, idempotent: true, authorizeReplay: () => true,
+    kind: 'mutation', name: 'stock.reserve', management: true, idempotent: true, authorizeReplay: () => true,
     access: { permission: 'human' }, rateLimit: { limit: 5, window: 10 },
     input: z.strictObject({ quantity: z.string().transform(Number) }).meta({ internal: 'private-value' }),
     output: z.object({ id: z.string() }), run: () => ({ id: 'one' }),

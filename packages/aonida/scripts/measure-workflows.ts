@@ -11,7 +11,7 @@ const adminUrl = process.env.AONIDA_TEST_POSTGRES_ADMIN_URL
 assert(adminUrl && ['127.0.0.1','localhost','[::1]'].includes(new URL(adminUrl).hostname))
 const migrations = resolve('apps/playground/migrations')
 const access = { permission: 'documents:read' } as const
-const item = Operation({ name: 'measure.item',workflow: 'transactional',access,input: z.number(),
+const item = Operation.mutation({ name: 'measure.item',workflow: 'transactional',access,input: z.number(),
   run() { return randomBytes(3072).toString('base64') } })
 for (const size of [1,16,64,128]) {
   const flow = Workflow({ name: 'measure.serial',version: 1,input: z.number(),access,

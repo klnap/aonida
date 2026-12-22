@@ -22,12 +22,11 @@ test('operation grants, atomic history, retry, contention and independent budget
     const event = Event({ name: 'stock.reserved', schema: z.string(), durable: true })
     const input = z.object({ id: z.string(), version: z.number() })
     const allocated = Model.collection({ name: 'allocation', localization: 'none', fields: { item: text() } })
-    const allocate = Operation({
+    const allocate = Operation.mutation({
       name: 'warehouse.allocate', input: z.string(), access,
       async run({ ctx, input }) { await ctx.documents.create({ model: 'allocation', data: { item: input } }) },
     })
-    const warehouse = Module({ name: 'warehouse', models: [allocated], operations: [allocate],
-      api: ({ app }) => ({ allocate: (id: string) => app.api.execute(allocate, id) }) })
+    const warehouse = Module({ name: 'warehouse', models: [allocated], api: { allocate } })
     let stop = ''
     let pause: (() => Promise<void>) | undefined
     function checkpoint(step: string) {
@@ -35,7 +34,7 @@ test('operation grants, atomic history, retry, contention and independent budget
     }
     let detached!: () => Promise<unknown>
     let allowed = true
-    const reserve = Operation({
+    const reserve = Operation.mutation({
       name: 'stock.reserve', input, output: z.object({ id: z.string() }), access, management: true,
       rateLimit: { limit: 30, window: 60 }, idempotent: true,
       async authorizeReplay({ documents, result }) {
@@ -62,7 +61,7 @@ test('operation grants, atomic history, retry, contention and independent budget
         return { id }
       },
     })
-    const other = Operation({ name: 'stock.other', input, access, run: ({ ctx,input }) =>
+    const other = Operation.mutation({ name: 'stock.other', input, access, run: ({ ctx,input }) =>
       ctx.documents.update({ model, id: input.id, data: { state: 'reserved' }, expectedVersion: input.version }) })
     const feature = Module({ name: 'stock', modules: { required: ['warehouse'] }, models: [stock], operations: [reserve,other], jobs: [job], events: [event],
       subscriptions: [app => app.events.on(event, () => {}, { id: 'stock.notify' })] })
@@ -137,7 +136,7 @@ test('operation grants, atomic history, retry, contention and independent budget
       expect(await deliveries()).toHaveLength(2)
       expect(await jobs()).toHaveLength(2)
       expect(await allocations()).toHaveLength(2)
-      const nestedBudget = Operation({ name: 'stock.nestedBudget', access, input: z.string(),
+      const nestedBudget = Operation.mutation({ name: 'stock.nestedBudget', access, input: z.string(),
         run: ({ app }) => app.rateLimit.consume({ key: 'nested', limit: 1, window: 60 }) })
       await expect(app.api.execute(nestedBudget, id, { actor })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       const consume = () => app.rateLimit.consume({ key: 'test', limit: 3, window: 1 })

@@ -147,7 +147,7 @@ test('model validators and hooks restore their owning module during root writes'
 
 test('transaction entry preserves transport cancellation and verified correlation', async () => {
   const request = new Request('https://example.test/')
-  const probe = Operation({
+  const probe = Operation.mutation({
     name: 'probe.inspect', access: { permission: 'documents:read' }, input: z.string(),
     async run({ ctx }) {
       expect(ctx.signal).toBe(request.signal)

@@ -5,7 +5,7 @@ import { normalizePatch } from './normalize-patch.js'
 import { administrativeFields } from './search.js'
 import { validateTagFilter } from './tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
-import { runTransaction, settleTransactionWork } from 'aonida/execution/transaction'
+import { runTransaction, settleTransactionWork, recordModelChange, acceptSavepoint } from 'aonida/execution/transaction'
 import type { AfterCommit } from 'aonida/execution/transaction'
 import { enqueuePublicChanges, snapshotPublicContent } from './public/outbox.js'
 import { createHash } from 'node:crypto'
@@ -503,7 +503,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       if (!connection.savepoint) return work(connection, queue!)
       const localAfter: AfterCommit[] = []
       const result = await connection.savepoint(tx => work(tx, localAfter))
-      queue!.push(...localAfter)
+      acceptSavepoint(queue!, localAfter)
       return result
     }
     return runTransaction(requireDatabase(), work)
@@ -651,6 +651,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const lifecycleChanged = beforeVersion !== afterVersion && ['content.publish', 'content.unpublish', 'content.discardDraft', 'content.restoreRevision'].includes(action)
     const didMutate = changes.length > 0 || lifecycleChanged || action.endsWith('.create') || action.endsWith('.createLocale') || deleting
     if (didMutate) {
+      recordModelChange(after, model.id)
       const actor = context.actor ?? { type: 'unknown' as const, id: null }
       let recordedAction = action === 'content.update' && model.singleton && !before ? 'content.create' : context.action ?? action
       if (action === 'content.delete' && (model.upload || !context.action)) recordedAction = model.upload ? 'media.delete' : 'content.trash'

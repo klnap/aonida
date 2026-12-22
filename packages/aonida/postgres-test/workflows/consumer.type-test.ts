@@ -12,11 +12,11 @@ const fetchArticle = Step({
     return { title: input.url + key }
   },
 })
-const createDraft = Operation({
+const createDraft = Operation.mutation({
   name: 'articles.createDraft', input: article, access,
   run: ({ input }) => ({ id: input.title, revision: 1 }),
 })
-const undo = Operation({
+const undo = Operation.mutation({
   name: 'articles.undo', input: z.object({ id: z.string(), revision: z.number() }), access,
   run: ({ input }) => input.id,
 })

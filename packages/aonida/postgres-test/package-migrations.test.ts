@@ -20,16 +20,16 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
       import { z } from 'zod'
       export const product = Model.collection({ name: 'product', localization: 'none', fields: { title: text() } })
       export const catalog = Module({ name: 'catalog', models: [product] })
-      const add = Operation({
-        name: 'inventory.add', input: z.string(), access: { permission: 'inventory:add', humanOnly: true },
+      const add = Operation.mutation({
+        input: z.string(), access: { permission: 'inventory:add', humanOnly: true },
         async run({ ctx, input }) {
           if (!auth.user || auth.actor?.id !== ctx.actor.id) throw Error('missing identity')
           const item = await ctx.documents.create({ model: 'product', data: { title: input } })
           return item.id
         },
       })
-      export const receive = Operation({
-        name: 'receiving.receive', input: z.string(), access: { permission: 'receiving:receive', humanOnly: true },
+      const receive = Operation.mutation({
+        input: z.string(), access: { permission: 'receiving:receive', humanOnly: true },
         async run({ ctx, input }) {
           const id = await modules.get('inventory').add(input)
           const item = await ctx.documents.findById({ model: 'product', id })
@@ -40,9 +40,14 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
         },
       })
       export const receiving = Module({ name: 'receiving', modules: { required: ['inventory', 'catalog'], optional: ['notifications'] },
-        permissions: { receive: 'Receive goods' }, operations: [receive] })
+        permissions: { receive: 'Receive goods' }, api: { receive,
+          count: Operation.query({ input: z.object({}), output: z.number(), access: { permission: 'documents:read' },
+            run: () => api.count({ model: 'product' }) }),
+          invalid: Operation.query({ input: z.string(), access: { permission: 'documents:read' },
+            run: ({ input }) => modules.get('inventory').add(input) }),
+        } })
       export const inventory = Module({ name: 'inventory', modules: { required: ['catalog'] },
-        permissions: { add: 'Add product' }, operations: [add], api: { add: title => api.execute(add, title) }, migrations: new URL('./migrations/', import.meta.url) })`
+        permissions: { add: 'Add product' }, api: { add }, migrations: new URL('./migrations/', import.meta.url) })`
     await writeFile(join(author, 'index.ts'), source)
     await writeFile(join(author, 'migrations/orm/Migration20261221000000_initial.ts'), `
       import { Migration } from 'aonida/migrations'
@@ -97,7 +102,7 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
         await writeFile(join(cwd, 'qualify.mjs'), `
           import assert from 'node:assert/strict'
           import { createAppHost } from '${join(aonidaRepositoryRoot, 'packages/aonida/dist/packages/aonida/src/application/instance.js')}'
-          import { catalog, inventory, receiving, receive } from '@sample/catalog'
+          import { catalog, inventory, receiving } from '@sample/catalog'
           const baseURL = 'http://127.0.0.1:4178'
           const host = await createAppHost({ models: [], modules: [catalog, inventory, receiving],
             database: { url: process.env.DATABASE_URL, migrations: 'migrations' },
@@ -110,10 +115,13 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
               body: JSON.stringify(credentials),
             }), '127.0.0.1')
             const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
-            await assert.rejects(host.app.api.execute(receive, 'anonymous'), { code: 'RECORD_ACCESS_DENIED' })
+            const service = host.app.modules.get('receiving')
+            await assert.rejects(service.receive('anonymous'), { code: 'RECORD_ACCESS_DENIED' })
             await host.app.withRequest(new Request(baseURL, { headers: { cookie } }), async () => {
-              assert.equal(await host.app.api.execute(receive, 'accepted'), 'accepted')
-              await assert.rejects(host.app.api.execute(receive, 'reject'))
+              assert.equal(await service.receive('accepted'), 'accepted')
+              await assert.rejects(service.receive('reject'))
+              await assert.rejects(service.invalid('query-write'), { code: 'INVALID_OPERATION' })
+              assert.equal(await service.count({}), 2)
             })
           } finally { await host.close() }
         `)

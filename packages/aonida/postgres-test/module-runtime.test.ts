@@ -35,12 +35,13 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
     const access = { permission: 'documents:read' } as const
     const job = Job({ name: 'inventory.process', input: z.string(), async run() {} })
     const pending = () => sql`select id from public.cms_job_execution where job_name='inventory.process'`
-    const reserve = Operation({
+    const reserve = Operation.mutation({
       name: 'inventory.reserve',
       access,
       input: z.string(),
       async run({ app, ctx, input }) {
         expect(ctx.locale).toBe('en')
+        expect(() => modules.has('inventory')).toThrow(/must declare/)
         expect(() => app.modules.has('loans')).toThrow(/must declare/)
         expect(() => modules.has('loans')).toThrow(/must declare/)
         await expect(local.execute('loans.issue', true)).rejects.toMatchObject({ code: 'MODULE_DEPENDENCY_NOT_DECLARED' })
@@ -55,13 +56,9 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
     const inventory = Module({
       name: 'inventory',
       events: [event],
-      operations: [reserve], jobs: [job],
-      api: () => ({ reserve: (title: string) => {
-        expect(() => modules.has('inventory')).toThrow(/must declare/)
-        return local.execute(reserve, title)
-      } }),
+      api: { reserve }, jobs: [job],
     })
-    const issue = Operation({
+    const issue = Operation.mutation({
       name: 'loans.issue',
       access,
       input: z.boolean(),
@@ -83,7 +80,7 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       operations: [issue],
     })
     const grant = 'notifications:send'
-    const send = Operation({
+    const send = Operation.mutation({
       name: 'notices.send',
       access: { permission: grant },
       input: z.string(),
