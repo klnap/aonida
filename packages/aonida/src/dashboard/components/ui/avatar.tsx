@@ -8,11 +8,15 @@ function Avatar({
   className,
   size = "default",
   fallback,
+  src,
+  alt = "",
   children,
   ...props
 }: AvatarPrimitive.Root.Props & {
   size?: AvatarSize
   fallback?: string
+  src?: string
+  alt?: string
 }) {
   const resolvedSize = size === "small" ? "default" : size === "xsmall" || size === "2xsmall" ? "sm" : size
   return (
@@ -26,8 +30,9 @@ function Avatar({
       )}
       {...props}
     >
+      {src && <AvatarImage key={src} src={src} alt={alt} />}
       {children}
-      {fallback !== undefined && <AvatarPrimitive.Fallback data-slot="avatar-fallback" className="flex size-full items-center justify-center rounded-full bg-ui-bg-subtle text-sm text-ui-fg-subtle group-data-[size=sm]/avatar:text-xs">{fallback}</AvatarPrimitive.Fallback>}
+      {fallback !== undefined && <AvatarFallback>{fallback}</AvatarFallback>}
     </AvatarPrimitive.Root>
   )
 }
