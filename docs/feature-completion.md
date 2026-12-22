@@ -2228,3 +2228,7 @@ Verification for this consolidation: `bun run --filter aonida typecheck`, `bun r
 ## Content dependency graph
 
 **VERIFIED** [Bounded graph and list](aonida/dashboard.md#content-dependency-graph). A cyclic PostgreSQL fixture with 30 related records, a self-reference and restricted access used 5 outgoing and 8 incoming statements per page on both pages. Chromium used one initial request, one to expand and one to reverse direction. Zoom, fit and keyboard selection required none. The graph chunk loads on demand (1.50 kB gzip in the packed host). Media inspection shares the view over existing usage pages.
+
+## Content health inspection
+
+**VERIFIED** [Content health](aonida/dashboard.md#content-health) on PostgreSQL and Chromium. A multilingual page with references used 20 SQL statements for one document, ten documents and the remaining document on the next page. Checks cover failed schedules, stale translations, required fields, inaccessible data, a dangling legacy reference, corrections and rollback. Chromium requested one page initially, one on category change and one on explicit recheck. Opening the findings used the loaded page.

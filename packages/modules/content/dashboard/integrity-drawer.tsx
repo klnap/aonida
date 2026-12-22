@@ -36,7 +36,11 @@ export function IntegrityIssues({ issues, goToField, renderAction }: {
         <StatusBadge color={issue.severity === 'blocking' ? 'red' : issue.severity === 'info' ? 'grey' : 'orange'}>{t(issue.severity === 'blocking' ? 'integrity.blocking' : issue.severity === 'info' ? 'integrity.info' : 'integrity.warning')}</StatusBadge>
         <Text size="xsmall" className="wrap-anywhere text-ui-fg-subtle">{[issue.field, issue.locale ?? t(issue.scope === 'shared' ? 'common.status.shared' : 'integrity.translation')].filter(Boolean).join(' · ')}</Text>
       </div>
-      <Text size="small">{fieldIssueMessage(t, issue)}</Text>
+      <Text size="small">{
+        issue.ruleId === 'health.oldDraft' ? t('integrity.health.oldDraft') :
+        issue.ruleId === 'health.failed' ? t('integrity.health.failed') :
+        issue.ruleId === 'health.conflict' ? t('integrity.health.conflict') :
+        issue.ruleId === 'health.outdated' ? t('integrity.health.outdated') : fieldIssueMessage(t, issue)}</Text>
       {renderAction?.(issue)}
       {goToField && integrityFieldKey(issue) && <Button type="button" className="justify-self-start" size="sm" variant="ghost" onClick={() => goToField(issue)}><Icon icon={icons.action.move} />{t('editor.document.outline.jump')}</Button>}
     </li>)}

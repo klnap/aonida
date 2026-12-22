@@ -394,6 +394,20 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         return { document: await storedDocument(executor, input.model, model, model.document, asRow(row.parent_row)) }
       })
     },
+    async scheduleFindings(model, ids) {
+      const table = sql.identifier(getModel(models, model).document.name)
+      const rows = rowsOf(await executor.execute(sql`
+        SELECT DISTINCT s.document_id, s.status, s.locales
+        FROM public.cms_publication_schedule s JOIN ${table} p ON p.id = s.document_id
+        WHERE s.model = ${model} AND s.document_id = ANY(${textArray(ids)})
+          AND (s.status IN ('failed', 'conflict') OR (s.status = 'scheduled' AND p.version <> s.expected_version))
+          AND NOT EXISTS (SELECT 1 FROM public.cms_publication_schedule newer WHERE newer.document_id = s.document_id
+            AND newer.model = s.model AND newer.action = s.action AND newer.locales = s.locales AND newer.created_at > s.created_at)
+        LIMIT 201`))
+      if (rows.length > 200) throw new OperationError('QUERY_VALIDATION_ERROR', 'Narrow the schedule inspection.')
+      return rows.map(row => ({ id: String(row.document_id), status: String(row.status),
+        locales: Array.isArray(row.locales) ? row.locales.map(String) : [] }))
+    },
     async findDocuments(input) {
       return safeOperation('find documents', async () => {
         const model = getModel(models, input.model)
