@@ -3,7 +3,8 @@ import { databaseWindow } from 'aonida/database/postgres/pagination'
 import { postgresAdministrativeMatches } from './search.js'
 import { tagPredicate } from './tags.js'
 import { fieldLeases } from './leases.js'
-import { documentSource, localizedSource } from 'aonida/database/postgres/document-source'
+import { postgresContentReleases } from '../publication/postgres/content-releases.js'
+import { documentSource, localizedSource, releaseSource } from 'aonida/database/postgres/document-source'
 import { includesMissingLocale } from '../query.js'
 import { effectiveModelLocales } from '../../localization/localization.js'
 import { ModelNotFoundError, OperationError } from "aonida/errors"
@@ -393,6 +394,26 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         if (!row) return null
         return { document: await storedDocument(executor, input.model, model, model.document, asRow(row.parent_row)) }
       })
+    },
+    async validatePreview(id, rows) {
+      const model = getModel(models, id)
+      if (!model.revisionTable) return false
+      const translation = model.localized ? sql`JOIN ${sql.identifier(model.localized.name)} l ON l.parent_id = p.id AND l.locale = m.locale` : sql``
+      const published = model.localized ? sql`l.published_at` : sql`p.published_at`
+      const result = firstRow(await executor.execute(sql`
+        SELECT count(*)::int AS valid FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+          AS m(id text, locale text, revision text, publish boolean, shared boolean, version integer)
+        JOIN ${sql.identifier(model.document.name)} p ON p.id = m.id AND p.version = m.version
+        ${translation}
+        WHERE ${activeContent(id, sql`p.id`)}
+          AND (m.publish OR ${published} IS NOT NULL)
+          AND (m.revision IS NULL OR EXISTS (SELECT 1 FROM ${sql.identifier(model.revisionTable)} v
+            WHERE v.document_id = p.id AND v.id = m.revision AND v.version <= m.version AND v.locale IS NOT DISTINCT FROM m.locale
+            AND v.operation <> 'unpublish' AND v.snapshot IS NOT NULL))`))
+      return result?.valid === rows.length
+    },
+    async previewManifest(id) {
+      return postgresContentReleases(query => executor.execute(query)).get(id)
     },
     async scheduleFindings(model, ids) {
       const table = sql.identifier(getModel(models, model).document.name)
@@ -1089,9 +1110,15 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
 
   const includeMissing = localized && (input.allLocales || input.translation === 'missing' || input.translation === 'unpublished' || includesMissingLocale(input.where))
   const join = includeMissing ? sql`LEFT JOIN` : sql`INNER JOIN`
-  const from = localized
-    ? sql` FROM ${documentSource(model, locale, input.stage ?? 'draft')} AS p ${join} ${localizedSource(model, input.stage)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale}`
-    : sql` FROM ${documentSource(model, undefined, input.stage)} AS p`
+  const parents = input.preview?.length ? releaseSource(model, false, input.preview) : documentSource(model, locale, input.stage)
+  const translations = localized && (input.preview?.length ? releaseSource(model, true, input.preview) : localizedSource(model, input.stage))
+  const chain = input.previewChain
+  const from = !translations ? sql` FROM ${parents} AS p` : chain && chain.length > 1
+    ? sql` FROM ${parents} AS p INNER JOIN LATERAL (
+        SELECT candidate.* FROM ${translations} candidate WHERE candidate.parent_id = p.id AND candidate.locale = ANY(${textArray(chain)})
+        ORDER BY array_position(${textArray(chain)}, candidate.locale) LIMIT 1
+      ) AS l ON TRUE`
+    : sql` FROM ${parents} AS p ${join} ${translations} AS l ON l.parent_id = p.id AND l.locale = ${locale}`
   const predicates: SQL[] = [activeContent(input.model, sql`p.id`)]
   const statuses = (field: '$translation' | '$publication', value: unknown) => statusPredicate(source, input, field, value)
   if (input.tags) predicates.push(tagPredicate(input.tags, input.model, sql`p.id`))

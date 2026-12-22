@@ -1235,6 +1235,14 @@ export class DashboardClient {
     return `/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revision)}/checkpoint`
   }
 
+  releasePreview(model: string, id: string, release: string, version: number, locale?: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ release, version: String(version) })
+    if (locale) query.set('locale', locale)
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/release-preview?${query}`, signal,
+      (value): value is { before: Record<string, unknown> | null; after: Record<string, unknown> | null } =>
+        isRecord(value) && (value.before === null || isRecord(value.before)) && (value.after === null || isRecord(value.after)))
+  }
+
   getRevisionComparison(model: string, id: string, left: string, right: string, locale?: string, signal?: AbortSignal): Promise<DashboardComparisonResult> {
     const query = new URLSearchParams({ left, right })
     if (locale) query.set('locale', locale)

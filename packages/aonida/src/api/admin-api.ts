@@ -374,6 +374,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
             .replace(/\/documents\/([^/]+)\/translations$/, '/documents/$1/localization')
             .replace(/\/documents\/([^/]+)\/(?:activity|comparison)$/, '/documents/$1/revisions/role-check')
             .replace(/\/documents\/([^/]+)\/restore-trash$/, '/documents/$1/trash/restore')
+          if (context.req.method === 'GET') rolePath = rolePath.replace(/(\/documents\/[^/]+)\/release-preview$/, '$1')
           if (context.req.method === 'GET') rolePath = rolePath.replace(/(\/documents\/[^/]+)\/glossary$/, '$1')
           let roleMethod = context.req.method
           if (/^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/translate$/.test(requestUrl.pathname) && roleMethod === 'POST') {
@@ -3999,6 +4000,27 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     }
     for (const snapshot of snapshots) if (snapshot) for (const path of hidden) omit(snapshot, path.split('.'))
   }
+
+  app.get('/api/admin/models/:model/documents/:id/release-preview', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const params = requireSearch(context.req.url, ['release', 'version', 'locale'])
+      const model = requireModel(models, context.req.param('model'))
+      const compiled = runtime.schema.models.find(item => item.id === model.id)!
+      const locale = await resolveLocale(model, params.get('locale') ?? undefined, runtime)
+      const perspective = { release: requireJobId(params.get('release') ?? ''), version: parseInteger(params.get('version'), 0, 'version') }
+      const target = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), context: dashboardContext }
+      const result = await runtime.readDocuments(async api => {
+        const projected = await api.findById({ ...target, perspective })
+        const current = await api.findById({ ...target, stage: 'published' })
+        const before = current && safeHistorySnapshot(compiled.fields, current)
+        const after = projected && safeHistorySnapshot(compiled.fields, projected)
+        await restrictComparisonReferences(compiled, locale, [before, after])
+        return { before, after }
+      })
+      return context.json(result)
+    } catch (error) { return handleError(context, error) }
+  })
 
   app.get('/api/admin/models/:model/documents/:id/comparison', async context => {
     try {

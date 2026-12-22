@@ -14,12 +14,26 @@ export function localizedSource(model: PostgresModelSchema, stage?: Stage, field
   return source(model, model.localized!, undefined, stage, fields)
 }
 
+export interface ReleaseRow {
+  id: string
+  locale: string | null
+  revision: string | null
+  publish: boolean
+  shared: boolean
+}
+
+// Join the bounded release manifest to native rows. Unaffected records read
+// exclusively from published storage. An explicit revision wins over any draft.
+export function releaseSource(model: PostgresModelSchema, localized: boolean, rows: readonly ReleaseRow[]): SQL {
+  return source(model, localized ? model.localized! : model.document, undefined, 'published', undefined, rows)
+}
+
 // Filtering and ordering operate on typed SQL expressions before pagination.
 // A shared edit competes only with changes since its own publication base.
-function source(model: PostgresModelSchema, table: PhysicalTable, locale: string | undefined, stage: Stage, fields?: ReadonlySet<string>): SQL {
+function source(model: PostgresModelSchema, table: PhysicalTable, locale: string | undefined, stage: Stage, fields?: ReadonlySet<string>, preview?: readonly ReleaseRow[]): SQL {
   const name = sql.identifier(table.name)
   if (!model.model.publishing || !model.revisionTable) return name
-  if (stage === 'published') return sql`(SELECT * FROM ${name} WHERE published_at IS NOT NULL)`
+  if (stage === 'published' && !preview) return sql`(SELECT * FROM ${name} WHERE published_at IS NOT NULL)`
   const localized = table.kind === 'localized'
   const revisions = sql.identifier(model.revisionTable)
   const columns = table.columns.filter(c => !fields || !c.fieldPath || fields.has(c.name)).map(column => {
@@ -33,10 +47,10 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
         sql`WHEN ${unit} THEN (((${value} ->> 'value')::numeric * ${factor.multiplier}::numeric + ${factor.offset}::numeric) * 1e32::numeric)`),
       sql` `)} END` : column.dataType === 'jsonb' ? sql`NULLIF(${value}, 'null'::jsonb)`
       : sql`(d.snapshot #>> ${path})::${sql.raw(types[column.dataType])}`
-    const changed = localized ? sql`TRUE` : column.encrypted || column.lookup
+    const changed = (localized || preview && !model.localized) ? sql`TRUE` : column.encrypted || column.lookup
       ? sql`(r.published_at IS NULL OR b.id IS NULL OR ${prefix('d')} IS DISTINCT FROM ${prefix('b')})`
       : sql`(r.published_at IS NULL OR b.id IS NULL OR ${value} IS DISTINCT FROM (b.snapshot #> ${path}))`
-    return sql`CASE WHEN d.id IS NOT NULL AND ${changed} THEN ${proposed} ELSE r.${key} END AS ${key}`
+    return sql`CASE WHEN d.id IS NOT NULL AND ${preview ? sql`(m.revision IS NOT NULL OR ${changed})` : changed} THEN ${proposed} ELSE r.${key} END AS ${key}`
   })
   const select = localized
     ? sql`${revisions} d ON d.document_id = r.parent_id AND d.locale = r.locale AND d.status = 'draft'`
@@ -55,12 +69,30 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
   const relations = model.relations.filter(rel => rel.sourceTable === table.name)
   const overrides = relations.map(relation => {
     const path = sql`ARRAY[${sql.join(relation.path.map(part => sql`${part}`), sql`, `)}]::text[]`
-    const changed = localized ? sql`TRUE` : sql`r.published_at IS NULL OR b.id IS NULL OR
+    const changed = (localized || preview && !model.localized) ? sql`TRUE` : sql`r.published_at IS NULL OR b.id IS NULL OR
       (d.snapshot #> ${path}) IS DISTINCT FROM (b.snapshot #> ${path})`
-    return sql`CASE WHEN ${changed} THEN jsonb_build_object(${relation.field.path}::text,
+    return sql`CASE WHEN ${preview ? sql`(m.revision IS NOT NULL OR ${changed})` : changed} THEN jsonb_build_object(${relation.field.path}::text,
       COALESCE(NULLIF(d.snapshot #> ${path}, 'null'::jsonb), '[]'::jsonb)) ELSE '{}'::jsonb END`
   })
   const links = relations.length ? sql`, CASE WHEN d.id IS NOT NULL THEN ${sql.join(overrides, sql` || `)} END AS __draft_links` : sql``
+  if (preview) {
+    // Shared values come from the first selected language only. A locale-only
+    // withdrawal must never remove other published translations.
+    const manifest = localized || !model.localized ? preview : preview.filter((row, index) => row.publish &&
+      (row.shared || !preview.some(other => other.id === row.id && other.shared) && preview.findIndex(other => other.id === row.id && other.publish) === index))
+      // Release restoration of a localized revision restores only its locale.
+      // Shared publication uses the reviewed working document.
+      .map(row => ({ ...row, revision: null }))
+    const match = localized ? sql`m.id = r.parent_id AND m.locale = r.locale` : sql`m.id = r.id`
+    const revision = localized ? sql`d.document_id = r.parent_id AND d.locale = r.locale` : sql`d.document_id = r.id AND d.locale IS NOT DISTINCT FROM m.locale`
+    return sql`(SELECT ${sql.join(columns, sql`, `)}${links} FROM ${name} r
+      LEFT JOIN jsonb_to_recordset(${JSON.stringify(manifest)}::jsonb) AS m(id text, locale text, revision text, publish boolean, shared boolean) ON ${match}
+        ${localized || !model.localized ? sql` ` : sql`AND (m.shared OR r.published_at IS NULL)`}
+      LEFT JOIN ${revisions} d ON m.publish AND ${revision}
+        AND (CASE WHEN m.revision IS NULL THEN d.status = 'draft' ELSE d.id = m.revision END)
+      ${base}
+      WHERE COALESCE(m.publish, r.published_at IS NOT NULL))`
+  }
   return sql`(SELECT ${sql.join(columns, sql`, `)}${links} FROM ${name} r LEFT JOIN ${select} ${base})`
 }
 

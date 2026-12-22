@@ -1,0 +1,133 @@
+import { appendFileSync } from 'node:fs'
+import { Client } from 'pg'
+import { expect, test, vi } from 'vite-plus/test'
+import { Model, text, reference } from '../src/models/declarations.js'
+import { customScenario } from './testing/management.mjs'
+
+const model = 'product'
+const lifecycle = { drafts: true, revisions: true }
+const products = Model.collection({ name: model, lifecycle, localization: 'none',
+  fields: { title: text(), category: reference('category') } })
+const categories = Model.collection({ name: 'category', lifecycle, localization: 'none', fields: { title: text() } })
+const member = (row, operation = 'publish', name = model) => ({
+  model: name, operation, documentId: row.id, expectedVersion: row.version, locales: [], includeShared: true,
+})
+const measured = async (label, read) => {
+  const spy = vi.spyOn(Client.prototype, 'query')
+  try {
+    const result = await read()
+    if (process.env.AONIDA_QUERY_REPORT) appendFileSync(process.env.AONIDA_QUERY_REPORT,
+      JSON.stringify({ label, statements: spy.mock.calls.length }) + '\n')
+    return result
+  } finally { spy.mockRestore() }
+}
+
+test('authorized projection matches actual publication, selection, ordering and withdrawal', () =>
+  customScenario([products, categories], async ({ services: { api, contentReleases }, owner }) => {
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const create = title => api.create({ model, data: { title } })
+    const publish = row => api.publish({ model, id: row.id, expectedVersion: row.version, includeShared: true })
+    const before = await publish(await create('Original'))
+    const withdrawn = await publish(await create('Withdrawn'))
+    await publish(await create('Unchanged'))
+    await create('Unrelated draft')
+    const base = await api.create({ model: 'category', data: { title: 'Old' } })
+    const live = await api.publish({ model: 'category', id: base.id, expectedVersion: base.version, includeShared: true })
+    const category = await api.update({ model: 'category', id: base.id, expectedVersion: live.version, data: { title: 'Seasonal' } })
+    const changed = await api.update({ model, id: before.id, expectedVersion: before.version, data: { title: 'Christmas', category: category.id } })
+    const item = await create('Advent')
+    const selected = (await api.findRevisions({ model, id: item.id })).results[0]
+    const latest = await api.update({ model, id: item.id, expectedVersion: item.version, data: { title: 'Unselected' } })
+    const release = await contentReleases.create({ name: 'Campaign', entries: [
+      member(category, 'publish', 'category'), member(changed), member(withdrawn, 'unpublish'), { ...member(latest), revisionIds: [selected.id] },
+    ] }, owner.id)
+    const perspective = { release: release.id, version: release.version }
+    const query = { model, sort: 'title', pagination: { mode: 'page', limit: 2, total: true } }
+    await expect(api.find({ ...query, perspective })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(api.find({ ...query, context, perspective, search: 'Advent' })).rejects.toMatchObject({ code: 'QUERY_VALIDATION_ERROR' })
+    const preview = await measured('page', () => api.find({ ...query, context, perspective }))
+    expect(preview.results.map(row => row.title)).toEqual(['Advent', 'Christmas'])
+    expect(preview.pagination.total.items).toBe(3)
+    expect(await measured('count', () => api.count({ model, context, perspective, where: { title: { eq: 'Christmas' } } }))).toBe(1)
+    expect(await measured('withdrawn', () => api.findById({ model, id: withdrawn.id, context, perspective }))).toBeNull()
+    const detail = await measured('nested', () => api.findById({ model, id: changed.id, context, perspective: { ...perspective, depth: 2 } }))
+    expect(detail.category.title).toBe('Seasonal')
+    const ordinary = await measured('ordinary', () => api.find({ ...query, stage: 'published' }))
+    expect(ordinary.results.map(row => row.title)).toEqual(['Original', 'Unchanged'])
+    await contentReleases.publish(release.id, release.version, owner.id)
+    const after = await api.find({ ...query, stage: 'published' })
+    expect(after.results.map(({ id, title, category }) => ({ id, title, category }))).toEqual(preview.results.map(({ id, title, category }) => ({ id, title, category })))
+    expect(after.pagination.total.items).toBe(preview.pagination.total.items)
+    await expect(api.find({ ...query, context, perspective })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  }), 60000)
+
+test('localized preview keeps shared data, rejects stale, cancelled, revoked and missing revisions', () => {
+  const story = Model.collection({ name: 'article', localization: 'field', lifecycle, fields: { title: text({ localized: true }), sku: text() } })
+  return customScenario([story], async ({ services: { api, contentReleases }, owner, dashboard, sql }) => {
+    const model = 'article'
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const original = await api.create({ model, locale: 'en', data: { title: 'Original', sku: 'A' } })
+    const id = original.id
+    const base = await api.publish({ model, id, locale: 'en', expectedVersion: original.version, includeShared: true })
+    const edited = await api.update({ model, id, locale: 'en', expectedVersion: base.version, data: { title: 'Future', sku: 'B' } })
+    const release = await contentReleases.create({ name: 'Winter', entries: [{ ...member(edited, 'publish', model), locales: ['en'] }] }, owner.id)
+    const perspective = { release: release.id, version: release.version }
+    const query = { model, id, locale: 'en', context, perspective }
+    const client = await dashboard()
+    const projection = await client.releasePreview(model, id, release.id, release.version, 'en')
+    expect(projection.before).toMatchObject({ title: 'Original', sku: 'A' })
+    expect(projection.after).toMatchObject({ title: 'Future', sku: 'B' })
+    expect(await api.findById(query)).toMatchObject({ title: 'Future', sku: 'B' })
+    expect(await api.findById({ model, id, locale: 'en', stage: 'published' })).toMatchObject({ title: 'Original', sku: 'A' })
+    await expect(api.findById({ ...query, context: { ...context, authorization: { ...context.authorization, superAdmin: false } } })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(api.findById({ ...query, perspective: { ...perspective, version: 99 } })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await sql`UPDATE public.cms_content_release SET status='cancelled' WHERE id=${release.id}`
+    await expect(api.findById(query)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(client.releasePreview(model, id, release.id, release.version, 'en')).rejects.toMatchObject({ status: 403 })
+    await sql`UPDATE public.cms_content_release SET status='draft', entries=jsonb_set(entries,'{0,revisionIds}','["rev_00000000000000000000000000"]') WHERE id=${release.id}`
+    await expect(api.findById(query)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await sql`UPDATE public.cms_content_release SET entries=entries #- '{0,revisionIds}' WHERE id=${release.id}`
+    await api.update({ model, id, locale: 'en', expectedVersion: edited.version, data: { title: 'Unreviewed' } })
+    await expect(api.findById(query)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  })
+}, 60000)
+
+test('historical locale uses the reviewed shared fields and optional fallback participates in SQL selection', () => {
+  const model = 'story'
+  const story = Model.collection({ name: model, localization: 'field', lifecycle, fields: { title: text({ localized: true }), sku: text() } })
+  return customScenario([story], async ({ services: { project, api, contentReleases }, owner }) => {
+    await project.registerLocale({ code: 'en-GB', fallback: 'en' })
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const original = await api.create({ model, locale: 'en', data: { title: 'Selected', sku: 'A' } })
+    const id = original.id
+    const selected = (await api.findRevisions({ model, id, locale: 'en' })).results[0]
+    const edited = await api.update({ model, id, locale: 'en', expectedVersion: original.version, data: { title: 'Unselected', sku: 'B' } })
+    const release = await contentReleases.create({ name: 'New collection', entries: [
+      { ...member(edited, 'publish', model), includeShared: false, locales: ['en'], revisionIds: [selected.id] },
+    ] }, owner.id)
+    const perspective = { release: release.id }
+    expect(await api.findById({ model, id, locale: 'en-GB', perspective, context })).toBeNull()
+    const preview = await api.find({ model, locale: 'en-GB', context, perspective: { ...perspective, fallback: true },
+      where: { title: { eq: 'Selected' } }, pagination: { mode: 'page', total: true, limit: 1 } })
+    expect(preview.pagination.total.items).toBe(1)
+    expect(preview.results[0]).toMatchObject({ title: 'Selected', sku: 'B', locale: 'en' })
+    await contentReleases.publish(release.id, release.version, owner.id)
+    expect(await api.findById({ model, id, stage: 'published', locale: 'en' })).toMatchObject({ title: 'Selected', sku: 'B' })
+  })
+}, 30000)
+
+test('concurrent release cancellation cannot mix snapshots or carry into a new request', () =>
+  customScenario([products, categories], async ({ services: { api, contentReleases, readDocuments }, owner, sql }) => {
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const first = await api.create({ model, data: { title: 'Alpha' } })
+    const second = await api.create({ model, data: { title: 'Beta' } })
+    const release = await contentReleases.create({ name: 'Future', entries: [member(first), member(second)] }, owner.id)
+    const query = { model, context, perspective: { release: release.id }, sort: 'title' }
+    await readDocuments(async reader => {
+      expect((await reader.find({ ...query, pagination: { page: 1, limit: 1 } })).results[0].id).toBe(first.id)
+      await sql`UPDATE public.cms_content_release SET status='cancelled', version=version+1 WHERE id=${release.id}`
+      expect((await reader.find({ ...query, pagination: { page: 2, limit: 1 } })).results[0].id).toBe(second.id)
+    })
+    await expect(api.find(query)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect(await api.count({ model, stage: 'published' })).toBe(0)
+  }), 30000)

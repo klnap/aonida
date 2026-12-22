@@ -136,6 +136,7 @@ export interface TranslationReviewInput {
 }
 
 export interface FindInput {
+  readonly perspective?: { readonly release: string; readonly version?: number; readonly depth?: number; readonly fallback?: boolean }
   readonly units?: Readonly<Record<string, import('aonida/models/unit-conversion').MeasurementUnit>>
   readonly search?: string
   readonly tags?: import('aonida/contracts/dashboard').TagFilter
@@ -388,12 +389,12 @@ export interface LocalTransactionAPI {
   createLocale(input: CreateLocaleInput): Promise<LocalDocument>
   find(input: FindInput): Promise<FindResult>
   findOne(input: Omit<FindInput, 'pagination'>): Promise<LocalDocument | null>
-  findById(input: FindByIdInput): Promise<LocalDocument | null>
+  findById(input: FindByIdInput & Pick<FindInput, 'perspective'>): Promise<LocalDocument | null>
   update(input: UpdateInput | SingletonUpdateInput): Promise<LocalDocument>
   delete(input: FindByIdInput): Promise<boolean>
   deleteLocale(input: DeleteLocaleInput): Promise<boolean>
   count(input: Omit<FindInput, 'sort' | 'pagination'>): Promise<number>
-  get(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<LocalDocument | null>
+  get(input: Pick<FindInput, 'perspective'> & { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<LocalDocument | null>
   getSingletonIdentity(input: { readonly model: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<{ readonly id: string; readonly version?: number } | null>
   getTranslationCounts(input: { readonly reviewLocale?: string; readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<readonly TranslationCounts[]>
   getLocalization(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly includeReviews?: boolean; readonly context?: OperationContext }): Promise<LocalizationWorkspace | null>

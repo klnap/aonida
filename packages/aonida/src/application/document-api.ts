@@ -40,6 +40,18 @@ type Data<C, M> = { readonly [F in Fields<M> as F extends { name: infer K extend
 type ModelOf<C, N> = Extract<Registered<C>, { id: N }> | Extract<Contributions<C, 'extensions'>, { model: N }>
 type Metadata = Pick<LocalDocument, 'id' | 'createdAt' | 'updatedAt' | 'locale' | 'localeId' | 'status' | 'version' | 'publishedAt' | 'hasLocalizedChanges' | 'hasSharedChanges'>
 type DocumentOf<C, N> = Metadata & Data<C, ModelOf<C, N>>
+type ExpandedField<C, F, D extends number> =
+  F extends { type: 'relationship'; relationTo: infer N extends string }
+    ? F extends { hasMany: true } ? readonly (ExpandedDocument<C, N, D> | null)[] : ExpandedDocument<C, N, D>
+    : F extends { type: 'group' } ? ExpandedData<C, F, D>
+    : F extends { type: 'array' } ? readonly (ExpandedData<C, F, D> & { readonly id?: string })[]
+    : Value<C, F>
+type ExpandedData<C, M, D extends number> = {
+  readonly [F in Fields<M> as F extends { name: infer K extends string } ? K : never]?: ExpandedField<C, F, D> | null
+}
+type ExpandedDocument<C, N, D extends number> = D extends 0 ? DocumentOf<C, N>
+  : Metadata & ExpandedData<C, ModelOf<C, N>, D extends 3 ? 2 : D extends 2 ? 1 : 0>
+type QueryDocument<C, N, D extends number> = number extends D ? LocalDocument : ExpandedDocument<C, N, D>
 type Selection<T> = { readonly [K in keyof T]?: true }
 type Selected<T, S> = keyof S extends never ? T : Pick<T, keyof S & keyof T>
 type Condition<T> = Pick<FieldCondition, 'isNull'> & {
@@ -81,6 +93,16 @@ export type ConfiguredDocuments<C> = {
   search<const N extends Names<C> = Names<C>, const P extends PaginationInput | undefined = undefined>(
     input: Omit<import('../../../modules/content/search.js').ApplicationSearchInput<N>, 'pagination'> & { readonly pagination?: P },
     options?: Options): Promise<import('../../../modules/content/search.js').ApplicationSearchResult<N, P>>
+  find<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}, const P extends PaginationInput | undefined = undefined, const D extends number = 0>(
+    input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination' | 'perspective'> & {
+      readonly perspective: FindInput['perspective'] & { readonly depth: D }
+      readonly pagination?: P
+      readonly model: N
+      readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+      readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
+      readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
+    }, options?: Options,
+  ): Promise<Paginated<Selected<QueryDocument<C, N, D>, S>, P>>
   find<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}, const P extends PaginationInput | undefined = undefined>(
     input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination'> & {
       readonly pagination?: P
@@ -90,6 +112,16 @@ export type ConfiguredDocuments<C> = {
       readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
     }, options?: Options,
   ): Promise<Paginated<Selected<DocumentOf<C, N>, S>, P>>
+  paginate<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}, const P extends PaginationInput | undefined = undefined, const D extends number = 0>(
+    input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination' | 'perspective'> & {
+      readonly perspective: FindInput['perspective'] & { readonly depth: D }
+      readonly pagination?: P
+      readonly model: N
+      readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+      readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
+      readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
+    }, options?: Options & import('@aonida/sdk').PaginationIterationOptions,
+  ): import('@aonida/sdk').PaginationIterator<Selected<QueryDocument<C, N, D>, S>, import('@aonida/sdk').IterationMode<P>>
   paginate<const N extends Names<C>, const S extends Selection<DocumentOf<C, N>> = {}, const P extends PaginationInput | undefined = undefined>(
     input: Omit<FindInput, 'context' | 'model' | 'where' | 'sort' | 'pagination'> & {
       readonly pagination?: P
