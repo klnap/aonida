@@ -1,3 +1,5 @@
+import { Module, Operation } from '../src/index.js'
+import { z } from 'zod'
 import { expect, test } from 'vite-plus/test'
 import { scenario } from './testing/management.mjs'
 
@@ -230,3 +232,37 @@ test(
     }),
   60000,
 )
+
+test('a module grant takes effect and is revoked on the same Dashboard session', async () => {
+  let calls = 0
+  const loans = Module({
+    name: 'loans',
+    permissions: { approve: 'Approve a loan' },
+    api: {
+      approve: Operation.mutation({
+        access: { permission: 'loans:approve', humanOnly: true },
+        management: true,
+        input: z.strictObject({}),
+        output: z.boolean(),
+        async run() {
+          calls++
+          return true
+        },
+      }),
+    },
+  })
+  await scenario(async (f) => {
+    const reader = await create(f.request, 'Reader')
+    const approver = await create(f.request, 'Approver', ['loans:approve'])
+    const user = await member(f, reader)
+    const session = await f.login(user.email)
+    const attempt = status => session('operations/loans.approve', 'POST', { contractVersion: 1, input: {} }, status)
+    const assign = roleIds => f.request(user.path + '/roles', 'PUT', { roleIds })
+    await attempt(403)
+    await assign([reader.id, approver.id])
+    expect((await attempt(200)).result).toBe(true)
+    await assign([reader.id])
+    await attempt(403)
+    expect(calls).toBe(1)
+  }, [loans])
+}, 45000)
