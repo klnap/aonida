@@ -1,6 +1,6 @@
 import { test, expect } from 'vite-plus/test'
 import { z } from 'zod'
-import { Operation, OperationError } from '../src/index.js'
+import { Module, Operation, OperationError } from '../src/index.js'
 import { scenario } from './testing/management.mjs'
 
 test('Management and Dashboard share authenticated operation admission and bounded serialization', async () => {
@@ -70,4 +70,45 @@ test('Management and Dashboard share authenticated operation admission and bound
     await call('quote', 401)
   }, [{ name: 'shipping', operations }, { name: 'offline', enabled: false,
     operations: [Operation.mutation({ ...definition, name: 'shipping.disabled' })] }])
+}, 45000)
+
+test('production Dashboard sessions execute only opted-in Module.api methods by canonical name', async () => {
+  const definition = {
+    access: { permission: 'documents:read', humanOnly: true },
+    management: true,
+    input: z.strictObject({ quantity: z.number().int().positive('private-value') }),
+    output: z.strictObject({ quantity: z.number(), correlation: z.string() }),
+    run: ({ input, ctx }) => {
+      ctx.signal.throwIfAborted()
+      return { quantity: input.quantity, correlation: ctx.correlationId }
+    },
+  }
+  const shipping = Module({ name: 'shipping', api: {
+    quote: Operation.query(definition),
+    reserve: Operation.mutation(definition),
+    internal: Operation.query({ ...definition, management: false }),
+  } })
+  await scenario(async ({ request, dashboard, sql }) => {
+    const client = await dashboard()
+    const input = { quantity: 3 }
+    const route = 'operations/shipping.'
+    const call = (name, status, value = input) =>
+      request(route + name, 'POST', { contractVersion: 1, input: value }, status)
+    const result = await call('quote', 'raw')
+    expect(result.status).toBe(200)
+    expect(await result.json()).toEqual({ contractVersion: 1, result: { quantity: 3, correlation: result.headers.get('x-request-id') } })
+    expect(await client.execute('shipping.reserve', input)).toMatchObject(input)
+    expect(await call('internal', 404)).toEqual(await call('missing', 404))
+    const invalid = await call('reserve', 400, { quantity: -1 })
+    expect(invalid.error.validationIssues).toEqual([{ path: 'quantity', code: 'invalid', message: 'Invalid field.' }])
+    expect(JSON.stringify(invalid)).not.toContain('private-value')
+    await expect(client.execute('shipping.reserve', { quantity: -1 })).rejects.toMatchObject({
+      status: 400, code: 'VALIDATION_FAILED', validationIssues: invalid.error.validationIssues,
+    })
+    const extra = await call('reserve', 400, { ...input, privateField: 'private-value' })
+    expect(extra.error.validationIssues).toBeUndefined()
+    expect(JSON.stringify(extra)).not.toContain('privateField')
+    await sql`UPDATE public.session SET "expiresAt"=now()-interval '1 minute'`
+    await call('reserve', 401)
+  }, [shipping], undefined, undefined, undefined, { productionAPI: true })
 }, 45000)
