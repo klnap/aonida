@@ -15,7 +15,7 @@ function Avatar({
 }: AvatarPrimitive.Root.Props & {
   size?: AvatarSize
   fallback?: string
-  src?: string
+  src?: string | undefined
   alt?: string
 }) {
   const resolvedSize = size === "small" ? "default" : size === "xsmall" || size === "2xsmall" ? "sm" : size
