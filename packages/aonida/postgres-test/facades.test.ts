@@ -1,4 +1,4 @@
-import { api, Model, Module } from '../src/index.js'
+import { api, importExportModule, Model, Module } from '../src/index.js'
 import { text } from '../src/fields.js'
 import { fixture } from './testing/workflows.js'
 import { expect, test } from 'vite-plus/test'
@@ -39,6 +39,7 @@ test('only successful hosts become defaults and draining scopes cannot cross hos
       ...config,
       providers: { cache: memoryCache() },
       modules: [
+        importExportModule,
         {
           name: 'second',
           async setup() {
@@ -57,6 +58,13 @@ test('only successful hosts become defaults and draining scopes cannot cross hos
       const second = await pending
       try {
         expect(() => get('key')).toThrow(/Multiple/)
+        await second.dispatch(async () => {
+          expect(importExport.available).toBe(true)
+          const bytes = new TextEncoder().encode('title\nNews\n')
+          expect(await importExport.inspect({ filename: 'articles.csv', bytes })).toMatchObject({
+            format: 'csv', items: 1,
+          })
+        })
         await second.app.cache.set('key', 'second')
         const pair = await Promise.all(
           [first, second].map((host) =>
