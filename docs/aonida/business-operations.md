@@ -124,7 +124,11 @@ export function useShipOrder() {
 }
 ```
 
-Gate the button using `useBootstrap()` permissions. Guard duplicate clicks synchronously and show a pending state. Cancel on unmount. Aborting a request cannot undo a commit. Retain the original key on ambiguous failure. After confirmation refresh only the timeline and call the callback from `useInvalidateDocument()` with the affected model and ID. This marks the editor query stale without replacing an open form. Review unsaved changes against the new version before saving.
+Gate the button using `useBootstrap()` permissions. Guard duplicate clicks synchronously and show a pending state. Cancel on unmount. Aborting a request cannot undo a commit. Retain the original key on ambiguous failure. Review unsaved changes against the new version before saving.
+
+A successful mutation from a Dashboard session may include `changes` alongside `result`. For example, shipping two lines can change both orders and inventory. The client calls the optional `onChanges({ models, overflow })` observer once, while `execute()` still resolves to the operation result. The observer should mark matching queries stale in the initiating session without replacing an open form. Keep it synchronous and avoid throwing after a confirmed write.
+
+The server projects committed model names through Dashboard visibility. It omits record IDs, values and rolled-back writes. Up to 64 distinct model names are tracked across nested writes. With `overflow: true`, invalidate all model queries in the initiating session because the list is incomplete. This is a response hint for managed writes only. A replay without fresh writes does not reconstruct past changes. Reconcile uncertain outcomes separately.
 
 | HTTP | Stable error codes and response |
 | --- | --- |
