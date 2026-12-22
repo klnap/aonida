@@ -220,6 +220,9 @@ export interface DashboardField {
 }
 
 export interface DashboardModelAdmin {
+  readonly views?: Readonly<Partial<Record<'list' | 'detail' | 'create', {
+    readonly metadata: { readonly title: LocalizedDashboardText }
+  }>>>
   readonly tabs?: readonly { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText; readonly fields: readonly string[] }[]
   readonly columns?: readonly { readonly field: string; readonly label?: string; readonly dashboardText?: DashboardDisplayText; readonly visible?: boolean; readonly width?: 'compact' | 'standard' | 'wide'; readonly thumbnail?: string }[]
   readonly layout?: readonly (
