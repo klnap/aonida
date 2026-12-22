@@ -1,5 +1,6 @@
 // Disposable read-only registry. Only the candidate archives are served locally.
 // Ordinary third-party dependency metadata comes from the public npm registry.
+import { pathToFileURL } from 'node:url'
 import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
@@ -331,7 +332,10 @@ createClient({})
     const host = join(cwd, 'facade-host')
     await mkdir(host)
     await writeFile(join(host, 'package.json'), JSON.stringify({
-      type: 'module', imports: { '#aonida/facades': './.aonida/facades.js' },
+      type: 'module', imports: {
+        '#aonida/facades': './.aonida/facades.js',
+        '#aonida/dashboard/facades': './.aonida/dashboard-facades.js',
+      },
     }))
     await writeFile(join(host, 'app.config.ts'),
       await readFile(new URL('./fixtures/facades.ts.txt', import.meta.url)))
@@ -339,6 +343,8 @@ createClient({})
       '../../packages/aonida/dist/packages/aonida/src/application/generate-facades.js'
     )
     await generateFacades(host, ['loans', 'feature'].map(name => ({ name, api: () => ({}) })))
+    const configModule = await import(pathToFileURL(join(host, 'app.config.ts')).href)
+    await generateFacades(host, configModule.default.modules, [], true, configModule)
     for (const mode of ['NodeNext', 'Bundler']) {
       const declarations = join(cwd, 'declarations', mode)
       await run(

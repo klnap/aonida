@@ -39,9 +39,14 @@ export async function writeGenerated(root: string, filename: string, content: st
   return true
 }
 
-export function serverBindings(registry: readonly Module[]) {
+export function serverBindings(registry: readonly Module[], configExports?: object) {
+  const direct = new Set<string>()
   const entries = registry.flatMap(module => {
     if (module.enabled === false || !module.api) return []
+    // A named export of the registered instance can be typed independently of
+    // default.modules. Never trust a matching name alone or invoke a factory.
+    if (configExports && Object.getOwnPropertyDescriptor(configExports, module.name)?.value === module)
+      direct.add(module.name)
     const methods = declaredMethods(module.api)
     return methods?.length === 0 ? [] : [{ name: module.name, methods }]
   })
@@ -52,14 +57,16 @@ export function serverBindings(registry: readonly Module[]) {
     ...(names.length ? [
       "type Registered = typeof import('../app.config.js').default.modules[number]",
       "type API<N extends string> = ReturnType<NonNullable<Extract<Registered, { readonly name: N }>['api']>>",
-      ...names.map(name => 'export declare const ' + name + ': Readonly<API<"' + name + '">>'),
+      ...names.map(name => direct.has(name)
+        ? "export declare const " + name + ": Readonly<ReturnType<NonNullable<typeof import('../app.config.js')." + name + ".api>>>"
+        : 'export declare const ' + name + ': Readonly<API<"' + name + '">>'),
     ] : []),
   ].join('\n') + '\n'
   return { js, types, names }
 }
 
-export async function generateFacades(root: string, registry: readonly Module[], imports: readonly string[] = [], persist = true) {
-  const { js, types, names } = serverBindings(registry)
+export async function generateFacades(root: string, registry: readonly Module[], imports: readonly string[] = [], persist = true, configExports?: object) {
+  const { js, types, names } = serverBindings(registry, persist ? configExports : undefined)
   for (const name of imports) {
     if (!names.includes(name) && !services.includes(name))
       throw new ConfigurationError('No active module API for imported facade: ' + name)

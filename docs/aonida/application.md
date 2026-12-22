@@ -85,7 +85,7 @@ declare module 'aonida' {
 }
 ```
 
-This reuses the configured App's models, projections, pagination, named operations, jobs, workflows, modules and storage names. It has no runtime effect. Keep declarations in the consuming project. Avoid inferring a config from its own registered facade results by giving recursive business functions explicit return types. Independent configurations in one program should use their own inferred App instances.
+This reuses the configured App's models, projections, pagination, named operations, jobs, workflows, modules and storage names. It has no runtime effect. Keep declarations in the consuming project. For recursive inference see the generated binding example below. Independent configurations in one program should use their own inferred App instances.
 
 ### Example Usage — isolated integration tests
 
@@ -143,7 +143,20 @@ export async function approveLoan(id: string, expectedVersion: number) {
 }
 ```
 
-When a module registered in app.config.ts returns the result of a generated facade from an operation, annotate the handler result, for example `async run({ input }): Promise<string> { return loans.reference(input) }`. This breaks a TypeScript inference cycle between the consuming module and the application's own inferred configuration. Preserve the inferred type of `Config(...)` so the generated declarations can select each module by its literal name.
+A return type can depend on its own configuration when an operation calls a generated facade. For example, TypeScript may need the type of `Config(...).modules` to resolve `loans.reject` while still inferring a module that calls it. To break this cycle, export the configured provider instance from `app.config.ts` under its registered name. Keep the same instance in the modules array.
+
+```ts
+import { Config } from 'aonida'
+import { Loans } from './modules/loans.js'
+import { feature } from './modules/feature.js'
+
+export const loans = Loans()
+export default Config({ modules: [loans, feature] })
+```
+
+Regenerate with `bun run build` or `bun dev`. The generator can now type `loans` directly from that export. The consuming module still declares its dependency on loans. The same name on a different instance does not qualify. Other modules use the inferred default configuration as before.
+
+If a cycle remains, name the output schema once and annotate only the recursive handler. With `const output = z.string().transform(value => value.length)`, use `output` in the declaration and `async run({ input }): Promise<z.input<typeof output>> { return loans.reject(input) }`. The handler returns a string and server callers receive a number. For Management exposure, both public wire schemas must be representable as JSON Schema. Keep server-only transformations private when their output cannot be represented.
 
 The operation enforces permission independently of the identity check. A missing or disabled module fails on invocation. Browser code must use its own browser-safe entrypoint.
 
