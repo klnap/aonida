@@ -333,3 +333,48 @@ test('registered Management schemas describe the wire envelope without server me
   expect(result({ contractVersion: 1, result: { id: 'one', extra: true } })).toBe(false)
   if (!validate(document)) throw Error(JSON.stringify(validate.errors.slice(0, 3)))
 })
+
+test('Management generation shares wire names, pagination and exposure with OpenAPI', async () => {
+  const { managementContracts, managementClientSource } = await import('../application/management-source.js')
+  const { ModuleRegistry } = await import('../models/registry.js')
+  const { z } = await import('zod')
+  const list = {
+    kind: 'query', name: 'stock.list', management: true,
+    access: { permission: 'private-grant', additionalPermissions: ['private-grant-2'] },
+    input: z.strictObject({
+      quantity: z.string().transform(Number).describe('private-hint'), archived: z.boolean().optional(),
+      pagination: z.object({ page: z.number().int() }),
+    }),
+    output: z.object({
+      results: z.array(z.object({ units: z.number() })),
+      pagination: z.object({ mode: z.literal('page'), nav: z.object({ pages: z.object({ next: z.number().nullable() }) }) }),
+    }),
+    run: () => { throw Error('private-code') },
+  }
+  const save = { ...list, name: 'stock.save', kind: 'mutation', idempotent: true, authorizeReplay: () => true }
+  const hidden = { ...list, management: false, name: 'stock.hidden' }
+  const register = (...operations) => new ModuleRegistry([{ name: 'stock', operations }], [{ name: 'disabled', operations: [{ ...list, name: 'disabled.list' }] }])
+  const registry = register(save, list, hidden)
+  const contracts = managementContracts(registry)
+  expect(contracts.map(item => item.name)).toEqual(['stock.list', 'stock.save'])
+  expect(contracts[0]).toMatchObject({
+    owner: 'stock', kind: 'query', pagination: 'page',
+    fields: [{ name: 'quantity', type: 'string', required: true }, { name: 'archived', type: 'boolean', required: false }],
+  })
+  expect(contracts[0].inputType).toContain('"quantity": string')
+  expect(contracts[0].outputType).toContain('"results": Array<{ "units": number }>')
+  expect(contracts[1].pagination).toBeUndefined()
+  const source = managementClientSource(registry)
+  expect(source).toEqual(managementClientSource(register(list, hidden, save)))
+  const document = managementOpenApi(registry.management)
+  const query = document.paths[prefix + '/operations/stock.list'].post
+  expect(query).toMatchObject({ 'x-mutates': false, 'x-operation-kind': 'query', 'x-pagination': 'page' })
+  expect(JSON.stringify([source, query])).not.toMatch(/private-|stock.hidden|disabled.list/)
+  const { operations } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(source.javascript))
+  const execute = vi.fn().mockResolvedValue({ results: [] })
+  const input = { quantity: '3', pagination: { page: 1 } }
+  const options = { signal: new AbortController().signal }
+  expect(await operations['stock.list'].execute({ execute }, input, options)).toEqual({ results: [] })
+  expect(execute).toHaveBeenCalledWith('stock.list', input, options)
+  expect(source.declarations).toContain('options: { idempotencyKey: string')
+})

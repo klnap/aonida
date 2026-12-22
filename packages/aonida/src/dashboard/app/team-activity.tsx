@@ -89,3 +89,8 @@ export function TeamActivity() {
     </Drawer.Content>
   </Drawer>
 }
+
+export const collaboration = {
+  id: 'collaboration',
+  slots: { 'shell.header.end': { id: 'team', component: TeamActivity, order: 10 } },
+} as const
