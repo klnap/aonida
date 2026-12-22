@@ -1,3 +1,4 @@
+import { AccountMenu } from './account/account-menu.js'
 import { DashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
 import { icons as dashboardIcons } from 'aonida/dashboard/components/icons.js'
 import { AccountSettings } from './account/account-settings.js'
@@ -17,6 +18,7 @@ const pages = [
 
 const extension: DashboardExtension = DashboardExtension({
   id: 'auth',
+  slots: { 'sidebar.footer': { id: 'account', component: AccountMenu } },
   pages,
   views: { AuthenticationFlow, OAuthConsent },
 })
