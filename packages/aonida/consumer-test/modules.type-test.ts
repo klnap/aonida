@@ -13,7 +13,7 @@ const inventory = Module({
   services: { repository: ({ options }) => ({ count: options.stock, length: options.title }) },
   api: ({ services }) => ({
     available: () => services.repository.count,
-    length: () => services.repository.length,
+    titleLength: () => services.repository.length,
   }),
 })
 const payments = Module({ name: 'payments', options: z.strictObject({ apiKey: z.string() }) })
@@ -39,7 +39,7 @@ const config = Config({
 })
 const app = await createApp(config)
 const count: number = app.modules.get('inventory').available()
-const length: number | undefined = app.modules.get('inventory').length()
+const length: number | undefined = app.modules.get('inventory').titleLength()
 const result: boolean | undefined = await app.modules.optional('loans', (api) => api.check('a'))
 const maybe: number | undefined = app.modules.optional('inventory', (api) => api.available())
 void [count, length, result, maybe]
@@ -74,3 +74,16 @@ empty.modules.has('inventory')
 app.modules.get('payments').charge()
 const disabled: undefined = app.modules.optional('payments')
 void disabled
+
+const approvals = Module({
+  name: 'approvals',
+  permissions: { approve: 'Approve loans' },
+  api: { approve: (loanId: string) => ({ loanId }) },
+})
+const host = await createApp(Config({ database, modules: [approvals] }))
+const approved: string = host.modules.get('approvals').approve('a').loanId
+void approved
+// @ts-expect-error object APIs preserve parameter types
+host.modules.get('approvals').approve(123)
+// @ts-expect-error object APIs preserve result types
+host.modules.get('approvals').approve('a').unknown()

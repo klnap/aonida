@@ -87,3 +87,19 @@ Each App owns one strict Awilix PROXY root in `application/service-container.ts`
 Private factories use distinct symbol keys per owner and service. The owner sees a frozen set of named getters. No cradle or DI contract crosses the application boundary. Awilix provides singleton, scoped and transient lifetimes. Ordinary requests allocate no DI scope. The existing per-App execution scope carries identity, correlation and transaction participation. Never inject request state into application singletons. Dependency declarations control visibility, while operation access and the current actor control authorization.
 
 The host coordinates cancellation, draining and reverse owner cleanup, including partial setup. The container owns cache disposal. The host closes the existing database and configured providers under their respective ownership contracts. Never register the same cleanup in both places. See [module activation](../aonida/models-modules-providers.md#disable-remove-and-reactivate) before changing ownership.
+
+## Stage 16 modular framework roadmap
+
+Wave 1 covers module composition and extraction (16.1), trusted execution (16.2), authentication (16.3) and RBAC enforcement (16.4). Core owns compilation, lifecycle and transaction coordination. Infrastructure supplies persistence and transports. Domain features use the [public module contract](../aonida/external-modules.md). Only the host can select trusted identity and enforcement implementations. Missing mandatory security capabilities must prevent startup.
+
+Subsequent stages are planned in this order.
+
+- 16.5 — Services, Operations & Automatic CRUD
+- 16.6 — Facades & Developer API
+- 16.7 — HTTP API & Transport
+- 16.8 — Dashboard Extensibility
+- 16.9 — Native Modules Migration
+- 16.10 — Core Cleanup & Simplification
+- 16.11 — External Module Qualification
+
+Redirects stays disabled in the playground. Preserve its tables and implementation. Moving remaining domain features to modules belongs to 16.9.

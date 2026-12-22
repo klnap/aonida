@@ -12,6 +12,7 @@ import type { OperationContext } from "../../../modules/content/types.js"
 import { createHierarchyAPI } from "../../../modules/taxonomy/operations.js"
 import { createOrderingAPI } from "../../../modules/ordering/operations.js"
 import { resolveDashboardI18n } from '../models/i18n.js'
+import { validateOwnership } from "../models/module-ownership.js"
 import { validateConfig, validateModuleContributions, resolveModules, registerBuiltinFields, BlockRegistry, FieldRegistry, ModelRegistry, ModuleRegistry } from "../models/registry.js"
 import { compileAccessUserFields, compileLogicalSchema } from "../models/schema.js"
 import type { ArrayField, BlocksField, AppDefinition, Field, GroupField, Model, Module, SelectField } from "../models/types.js"
@@ -273,6 +274,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
         `operations.${operation.name}.access.${key}`, permission, permissions.all().map(entry => entry.id))
     }
   }
+  validateOwnership(orderedModules, id => permissions.ownerOf(id))
   validateModuleContributions(orderedModules, models)
   const schema = compileLogicalSchema({ ...config, modules: orderedModules, inactiveModules: config.modules?.filter(module => module.enabled === false) ?? [] }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
   const protectedModels = [...schema.models, ...schema.retainedModels ?? []].filter(model => model.encryptedPaths)
@@ -612,7 +614,7 @@ function copyModule(module: Module): Module {
     ...(module.richTextFeatures ? { richTextFeatures: [...module.richTextFeatures] } : {}),
     ...(module.searchableFields ? { searchableFields: module.searchableFields.map(item => ({ model: item.model, fields: [...item.fields] })) } : {}),
     ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
-    ...(module.permissions ? { permissions: module.permissions.map(permission => ({ ...permission, label: typeof permission.label === 'string' ? permission.label : { ...permission.label } })) } : {}),
+    ...(module.permissions ? { permissions: structuredClone(module.permissions) } : {}),
     ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),
     ...(module.workflows ? { workflows: [...module.workflows] } : {}),
     ...(module.jobs ? { jobs: [...module.jobs] } : {}),

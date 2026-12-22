@@ -22,8 +22,5 @@ export const importExportModule: Module = {
     }, new Set(schema.models.filter(model => model.encryptedPaths).map(model => model.id)))
     return { api: transfer, background: { api: jobs.api, jobs: jobs.jobs as readonly JobDefinition[] } }
   },
-  permissions: [
-    { id: 'transfer:import', resource: 'transfer', action: 'import', label: 'Import content', group: 'content' },
-    { id: 'transfer:export', resource: 'transfer', action: 'export', label: 'Export content', group: 'content' },
-  ],
+  permissions: { 'import': 'Import content', 'export': 'Export content' },
 }

@@ -82,7 +82,7 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       modules: { required: ['inventory'], optional: ['absent'] },
       operations: [issue],
     })
-    const grant = 'notices:send'
+    const grant = 'notifications:send'
     const send = Operation({
       name: 'notices.send',
       access: { permission: grant },
@@ -92,9 +92,7 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
     const notifications = Module({
       name: 'notifications',
       operations: [send],
-      permissions: [
-        { id: grant, resource: 'notices', action: 'send', label: 'Send', group: 'notices' },
-      ],
+      permissions: { 'send': 'Send' },
       subscriptions: [
         (app) =>
           app.events.on(

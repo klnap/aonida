@@ -64,7 +64,14 @@ export class PermissionRegistry {
       }
       for (const field of model.fields) addFieldPermissions(entries, model.id, field, field.name)
     }
-    for (const module of modules) for (const definition of module.permissions ?? []) {
+    for (const module of modules) for (const [action, label] of Object.entries(module.permissions ?? {})) {
+      // The persisted transfer namespace predates the package identifier.
+      const resource = module.name === 'content-transfer' ? 'transfer' : module.name
+      const definition = { resource, action, id: resource + ':' + action, label,
+        group: module.name === 'content-transfer' ? 'content' : module.name }
+      if (!module.name || action in Object.prototype || action === 'then' || action === 'prototype' ||
+          resource === 'transfer' && module.name !== 'content-transfer' || resource === 'core')
+        fail('INVALID_CONFIG', 'Reserved permission identity.')
       validatePermission(definition, module.name)
       if (entries.has(definition.id)) fail('INVALID_CONFIG', `Permission "${definition.id}" from module "${module.name}" is already registered.`)
       entries.set(definition.id, copyPermission(definition))

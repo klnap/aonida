@@ -9,7 +9,7 @@ export const orders = Module({
   dashboardTranslations: { en: { dispatch: 'Dispatch queue' }, pl: { dispatch: 'Kolejka wysyłek' } },
   migrations: 'owners/orders',
   models: [order, orderActivity],
-  permissions: [{ id: 'orders:ship', resource: 'orders', action: 'ship', label: 'Ship orders', group: 'orders' }],
+  permissions: { 'ship': 'Ship orders' },
   operations: [shipOrder],
   jobs: [prepareDispatch],
   events: [orderShipped],

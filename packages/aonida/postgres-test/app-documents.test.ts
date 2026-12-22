@@ -49,7 +49,7 @@ test('App document calls share a verified session and roll back with their opera
     })
     const host = await createAppHost({
       modules: [{ name: 'catalog', operations: [checkCatalog], jobs: [audit],
-        permissions: [{ id: 'catalog:checkAccess', resource: 'catalog', action: 'checkAccess', label: 'Check catalog', group: 'catalog' }],
+        permissions: { 'checkAccess': 'Check catalog' },
         events: [updated], subscriptions: [app => app.events.on(updated, async ({ payload, eventId, actor }) => {
         expect(actor).toBeUndefined()
         await expect(app.api.execute(checkCatalog, {})).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })

@@ -53,8 +53,7 @@ export const reserve = Operation({
 
 export const inventory = Module({
   name: 'inventory', models: [unit], operations: [reserve],
-  permissions: [{ id: 'inventory:reserve', resource: 'inventory', action: 'reserve',
-    label: 'Reserve stock', group: 'inventory' }],
+  permissions: { 'reserve': 'Reserve stock' },
 })
 ```
 

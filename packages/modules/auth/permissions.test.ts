@@ -4,9 +4,7 @@ import { authorizeAccess } from './authorization.js'
 
 describe('PermissionRegistry', () => {
   test('combines core and module metadata without granting capabilities', () => {
-    const registry = new PermissionRegistry([{ id: 'assets', permissions: [
-      { id: 'assets:process', resource: 'assets', action: 'process', label: { en: 'Process assets', pl: 'Przetwarzaj zasoby' }, group: 'assets' },
-    ] }])
+    const registry = new PermissionRegistry([{ name: 'assets', permissions: { process: { en: 'Process assets', pl: 'Przetwarzaj zasoby' } } }])
 
     expect(registry.has('documents:read')).toBe(true)
     expect(registry.get('assets:process')).toEqual({
@@ -18,13 +16,8 @@ describe('PermissionRegistry', () => {
   })
 
   test('rejects duplicate or malformed contributed identities', () => {
-    expect(() => new PermissionRegistry([{ id: 'assets', permissions: [
-      { id: 'documents:read', resource: 'documents', action: 'read', label: 'Read', group: 'assets' },
-    ] }])).toThrow('already registered')
-
-    expect(() => new PermissionRegistry([{ id: 'assets', permissions: [
-      { id: 'assets:delete', resource: 'assets', action: 'write', label: 'Delete', group: 'assets' },
-    ] }])).toThrow('invalid permission')
+    expect(() => new PermissionRegistry([{ name: 'documents', permissions: { read: 'Read' } }])).toThrow('already registered')
+    expect(() => new PermissionRegistry([{ name: 'assets', permissions: { 'delete:write': 'Delete' } }])).toThrow('invalid permission')
   })
 
   test('generates model and nested field capabilities only from registered schema', () => {
@@ -41,9 +34,7 @@ describe('PermissionRegistry', () => {
   })
 
   test('returns copies so callers cannot mutate canonical metadata', () => {
-    const registry = new PermissionRegistry([{ id: 'assets', permissions: [
-      { id: 'assets:read', resource: 'assets', action: 'read', label: 'Read assets', group: 'assets' },
-    ] }])
+    const registry = new PermissionRegistry([{ name: 'assets', permissions: { read: 'Read assets' } }])
     const definition = registry.get('assets:read')!
     ;(definition as { label: string }).label = 'Changed'
     expect(registry.get('assets:read')?.label).toBe('Read assets')

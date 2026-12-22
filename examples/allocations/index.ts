@@ -23,7 +23,7 @@ const unit = Model.collection({
 
 // Half-open dates. Competing writers must both check and version the same unit row.
 const hold = Operation({
-  name: 'fleet.hold', access, input: request,
+  name: 'fleet.hold', access: { permission: 'fleet:hold', humanOnly: true }, input: request,
   async run({ ctx, input }) {
     const current = await ctx.documents.findById({ model: 'rentalUnit', id: input.unitId })
     if (!current || current.version === undefined || typeof current.calendar !== 'string')
@@ -40,7 +40,7 @@ const hold = Operation({
 })
 type Fleet = { hold(input: Request): Promise<void> }
 export const fleet = Module({
-  name: 'fleet', models: [unit], operations: [hold],
+  name: 'fleet', permissions: { hold: 'Hold a rental unit' }, models: [unit], operations: [hold],
   api: (): Fleet => ({ hold: input => api.execute(hold, input) }),
 })
 
@@ -82,8 +82,7 @@ export const reserve = Operation({
 export const rentals = Module({
   name: 'rentals', modules: { required: ['fleet'] }, models: [order],
   extensions: [{ model: 'rentalUnit', fields: { pickupPoint: text() } }],
-  permissions: [{ id: 'rentals:reserve', resource: 'rentals', action: 'reserve',
-    label: 'Reserve a unit', group: 'rentals' }],
+  permissions: { 'reserve': 'Reserve a unit' },
   operations: [reserve], jobs: [prepare], events: [reserved],
   subscriptions: [() => events.on(reserved, ({ eventId }) => {
     logger({ level: 'info', event: 'rentals.reserved', component: 'rentals', eventId })

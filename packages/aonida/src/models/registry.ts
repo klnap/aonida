@@ -289,6 +289,8 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
     if (module.api !== undefined && typeof module.api !== 'function' ||
         module.services !== undefined && (!isObject(module.services) || Object.entries(module.services).some(([key, factory]) =>
           !validModuleName(key) || typeof factory !== 'function'))) fail('INVALID_CONFIG', 'Declare module services and public API as factories.')
+    if (module.permissions !== undefined && (!isObject(module.permissions) || Object.getPrototypeOf(module.permissions) !== Object.prototype))
+      fail('INVALID_CONFIG', 'Use a permission action-to-label map.')
     moduleMetadata(module)
     checkKeys<Omit<Module, '__requiresConfiguration'>>(module, 'module.' + module.name, { enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
     for (const [label, dependencies] of [['modules.required', module.modules?.required], ['modules.optional', module.modules?.optional]] as const) {
@@ -301,7 +303,7 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
     if (new Set([...(module.modules?.required ?? []), ...(module.modules?.optional ?? [])]).size !== (module.modules?.required?.length ?? 0) + (module.modules?.optional?.length ?? 0)) {
       fail('INVALID_CONFIG', `Module "${module.name}" requirements must be unique and cannot be both required and optional.`)
     }
-    for (const key of ['events', 'subscriptions', 'operations', 'jobs', 'workflows', 'models', 'permissions'] as const) {
+    for (const key of ['events', 'subscriptions', 'operations', 'jobs', 'workflows', 'models'] as const) {
       if (module[key] !== undefined && !Array.isArray(module[key])) fail('INVALID_CONFIG', `Module "${module.name}" ${key} must be an array.`)
     }
     if (modules.has(module.name)) fail('DUPLICATE_MODULE', `Module name "${module.name}" is registered more than once.`)
@@ -895,7 +897,7 @@ function cloneModule(module: Module): Module {
     ...(module.blocks ? { blocks: module.blocks.map(cloneBlock) } : {}),
     ...(module.searchableFields ? { searchableFields: module.searchableFields.map(item => ({ model: item.model, fields: [...item.fields] })) } : {}),
     ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
-    ...(module.permissions ? { permissions: module.permissions.map(permission => ({ ...permission, label: typeof permission.label === 'string' ? permission.label : { ...permission.label } })) } : {}),
+    ...(module.permissions ? { permissions: structuredClone(module.permissions) } : {}),
     ...(module.notifications ? { notifications: module.notifications.map(definition => ({ ...definition, channels: [...definition.channels] })) } : {}),
     ...(module.operations ? { operations: [...module.operations] } : {}),
     ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),

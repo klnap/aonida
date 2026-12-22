@@ -289,3 +289,28 @@ const result = await app.api.execute(reserve, {
 ```
 
 The maintainer repository includes the complete package source and a two-session regression under `examples/allocations`. Calendar read access includes other reservations on that unit. Keep calendar access scoped. Database contention may surface before the business overlap check. Refresh availability and reconcile the original request before retrying. Jobs and durable deliveries need a worker or scheduled batch, even when ordinary requests run without one.
+
+## Public methods and permissions
+
+### Example Usage
+
+A lending team can publish a due-date calculation and declare a separate approval permission for administrators to assign through RBAC.
+
+```ts
+import { Config, Module } from 'aonida'
+
+const inventory = Module({ name: 'inventory' })
+const loans = Module({
+  name: 'loans',
+  modules: { required: ['inventory'], optional: ['notifications'] },
+  permissions: { approve: { en: 'Approve loans', pl: 'Zatwierdzaj wypożyczenia' } },
+  api: { overdue: (due: number, now: number) => due < now },
+})
+export default Config({ modules: [inventory, loans] })
+```
+
+Only functions on the API are public. Use the API factory when a method needs private application services. Keep helper functions local. Avoid callable properties and promise methods such as `then`. An approval operation must check `loans:approve` explicitly. Declaring a permission grants nothing. Preserve the action key when translating its label and never recycle a retired key for a different privilege.
+
+Declare direct required dependencies for static references, including nested relationship targets and permissions. Optional integrations can use `modules.optional('notifications', peer => peer.send(message))` with a typed peer. An absent provider skips the callback. A failing provider propagates its error. Never make a mandatory access check optional.
+
+To suspend lending, register `loans({ enabled: false })` and disable its mandatory dependents. Keep the declaration available to migration planning. When moving a model, remove its old registration in the same change, preserve model and field IDs, encryption settings and physical storage, and leave historical migrations with their original owner. Review the schema diff before applying anything. Moving a declaration alone should generate no DDL.

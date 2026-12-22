@@ -689,7 +689,7 @@ export interface Module {
    * Capabilities owned by this module. The runtime validates these alongside Core permissions and exposes
    * the resulting canonical registry to trusted server integrations. Registration never grants a capability.
    */
-  readonly permissions?: readonly PermissionDefinition[]
+  readonly permissions?: Readonly<Record<string, LocalizedDashboardText>>
   /** Notification types contributed by this native module. */
   readonly notifications?: readonly NotificationDefinition[]
   readonly hooks?: readonly OperationHookRegistration[]
@@ -729,22 +729,6 @@ export interface ModuleSetupContext extends ModuleServiceContext {
   readonly app: import('../application/instance.js').App
   /** Aborted as shutdown begins so module-owned background work can stop before its disposer runs. */
   readonly signal: AbortSignal
-}
-
-/** A stable, server-enforced capability contributed by Core or a registered module. */
-export interface PermissionDefinition {
-  /** Stable machine identity in `resource:action` form. */
-  readonly id: string
-  /** Stable resource identity used for grouping and future resource-level checks. */
-  readonly resource: string
-  /** Operation or capability within the resource. */
-  readonly action: string
-  /** Human-readable label shown by access-management interfaces. */
-  readonly label: LocalizedDashboardText
-  /** Stable presentation group, for example `content`, `system`, or a module identifier. */
-  readonly group: string
-  /** Marks capabilities whose assignment is protected by the owning system. */
-  readonly protected?: boolean
 }
 
 /** A stable, server-enforced capability contributed by Core or a registered module. */

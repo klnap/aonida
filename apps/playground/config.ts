@@ -30,7 +30,7 @@ const dataDirectory = verificationStorage ? `./.aonida/verification/${verificati
 
 export const config: Omit<AppConfig, 'database'> = {
   models: [articles, Categories, Products, Pages, Settings, Assets, Downloads],
-  modules: [Example, importExportModule, redirectsModule()],
+  modules: [Example, importExportModule, { ...redirectsModule(), enabled: false }],
   providers: {
     translation: deterministicTranslationProvider(),
     storage: {
