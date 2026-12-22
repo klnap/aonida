@@ -1,19 +1,22 @@
 import { test, expect } from 'vite-plus/test'
 import { z } from 'zod'
-import { Model, Event, Module, Operation, Workflow, Step, WorkflowRetry } from '../src/index.js'
+import { modules, workflows, Model, Event, Module, Operation, Workflow, Step, WorkflowRetry } from '../src/index.js'
 import { text } from '../src/fields.js'
 import { access, fixture, login, persisted, processReady } from './testing/workflows.js'
 
 test('idempotent admission, fenced Job continuations, validated replay and definition pinning', async () => {
   const calls: string[] = []
   const draft = Operation({ name: 'articles.draft', input: z.string(), output: z.string(), workflow: 'transactional', access,
-    run({ input,ctx }) { calls.push(ctx.actor.id); return input.trim() } })
+    run({ input,ctx }) { expect(() => modules.has('articles')).toThrow(/must declare/); calls.push(ctx.actor.id); return input.trim() } })
   const flow = Workflow({ name: 'articles.import', input: z.string(), version: 1, access,
-    async run({ step,input }) { return step.run('draft',draft,input) } })
+    async run({ step,input }) {
+      expect(() => modules.has('articles')).toThrow(/must declare/)
+      return step.run('draft',draft,input)
+    } })
   const feature = Module({ name: 'articles',operations: [draft],workflows: [flow] })
   await fixture(feature,async ({ app,actor,sql,reopen }) => {
     const options = { actor,idempotencyKey: 'news' }
-    const [id,duplicate] = await Promise.all([app.workflows.start(flow,' news ',options),app.workflows.start(flow.name,' news ',options)])
+    const [id,duplicate] = await Promise.all([workflows.start(flow,' news ',options),app.workflows.start(flow.name,' news ',options)])
     expect(id).toBe(duplicate)
     await expect(app.workflows.start(flow,'other',options)).rejects.toThrow()
     await expect(app.workflows.start(flow,'forged',{ actor: { ...actor } })).rejects.toThrow()
@@ -41,6 +44,7 @@ test('ambiguous effects stop until audited resolution and idempotent retries reu
     async run({ step,input }) {
       return step.run('pay',Step({ name: 'payments.charge',mode,input: z.string(),output: z.number(),
         async run({ key }) {
+          expect(() => modules.has('payments')).toThrow(/must declare/)
           calls.push(key)
           if (mode === 'external' || calls.length === 2) throw new WorkflowRetry()
           return 2

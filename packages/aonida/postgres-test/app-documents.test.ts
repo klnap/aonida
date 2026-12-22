@@ -1,3 +1,4 @@
+import { api, modules, media, jobs } from '../src/application/facades.js'
 import { applicationPool } from '../src/database/postgres/owned-pool.js'
 import { expect, test } from 'vite-plus/test'
 import { Job } from '../../modules/jobs/jobs.js'
@@ -41,7 +42,10 @@ test('App document calls share a verified session and roll back with their opera
       async authorize({ actor }): Promise<boolean> {
         return host.services.accessManagement.canUser(actor.id, 'catalog:checkAccess')
       },
-      async run({ input }) { ran.push(input.id) },
+      async run({ input }) {
+        expect(() => modules.has('catalog')).toThrow(/must declare/)
+        ran.push(input.id)
+      },
     })
     const host = await createAppHost({
       modules: [{ name: 'catalog', operations: [checkCatalog], jobs: [audit],
@@ -49,7 +53,7 @@ test('App document calls share a verified session and roll back with their opera
         events: [updated], subscriptions: [app => app.events.on(updated, async ({ payload, eventId, actor }) => {
         expect(actor).toBeUndefined()
         await expect(app.api.execute(checkCatalog, {})).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
-        const reaction = await app.jobs.enqueue(audit.name, payload, { idempotencyKey: 'catalog.audit:' + eventId })
+        const reaction = await jobs.enqueue(audit.name, payload, { idempotencyKey: 'catalog.audit:' + eventId })
         reactions.push(reaction.id)
         expect(eventId).toBeTruthy()
         attempts.push(eventId!)
@@ -151,16 +155,21 @@ test('App document calls share a verified session and roll back with their opera
       expect((await host.app.api.find({ pagination: { total: true }, model, where: {}, sort: [], select: { title: true } }, options)).results).toEqual([data])
       await expect(host.app.api.find({ pagination: { total: true }, model, select: { missing: true } }, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       expect(created.id).toMatch(/^product_variant_/)
+      const release = Promise.withResolvers<void>()
+      let detachedWrite!: Promise<unknown>
       const rollback = Operation({
         name: 'catalog.rollback', access: { permission: 'documents:read' }, input: z.object({}),
         async run({ app }) {
           const nested = await app.api.create({ model, data })
           await app.events.emit(updated, { id: nested.id })
           expect((await app.api.find({ pagination: { total: true }, model })).pagination.total.items).toBe(2)
+          detachedWrite = release.promise.then(() => api.create({ model, data }, options))
           throw new Error('rollback probe')
         },
       })
       await expect(host.app.api.execute(rollback, {}, options)).rejects.toMatchObject({ code: 'OPERATION_FAILED', operation: 'catalog.rollback', cause: expect.objectContaining({ message: 'rollback probe' }) })
+      release.resolve()
+      await expect(detachedWrite).rejects.toThrow(/expired/)
       const invalid = Operation({
         name: 'catalog.invalid', access: { permission: 'documents:read' }, input: z.object({}), output: z.string().min(1),
         async run({ app }) {
@@ -224,12 +233,13 @@ test('App document calls share a verified session and roll back with their opera
       await Promise.all([
         withRequest(request, async () => expect((await tags.assigned(scope)).assignments[created.id]).toEqual([tag.id])),
         withRequest(readerRequest, async () => {
-          expect((await host.app.api.find({ model })).results[0]?.id).toBe(created.id)
+          await expect(api.find({ model }, options)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+          expect((await api.find({ model })).results[0]?.id).toBe(created.id)
           await expect(tags.remove(change)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
           await expect(tags.remove(change, options)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
         }),
       ])
-      const sequence = host.app.api.paginate({ model, pagination: { mode: 'cursor', limit: 1 } }, access)
+      const sequence = api.paginate({ model, pagination: { mode: 'cursor', limit: 1 } }, access)
       const seen = []
       for await (const row of sequence) seen.push(row.id)
       expect(seen).toEqual([created.id])
@@ -370,13 +380,13 @@ test('App document calls share a verified session and roll back with their opera
       expect(await host.app.processJobs()).toMatchObject({ failed: 1 })
       expect(await host.app.jobs.get(deferred.id)).toMatchObject({ status: 'failed', error: { code: 'INVALID_OPERATION' } })
       expect(ran).toEqual([created.id, 'authorized'])
-      await expect(host.app.media.stat(asset, access)).resolves.toMatchObject({ contentType: 'application/pdf' })
+      await expect(media.stat(asset, access)).resolves.toMatchObject({ contentType: 'application/pdf' })
       await expect(host.app.media.delete(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await host.services.accessManagement.assignRoles({ userId, roleIds: [], actorId: owner!.id })
-      await expect(host.app.media.stat(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(media.stat(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.execute(checkCatalog, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await sql`UPDATE public.session SET "expiresAt"=now()-interval '1 minute' WHERE "userId"=${userId}`
-      await expect(withRequest(readerRequest, () => true)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(withRequest(readerRequest, () => api.find({ model }))).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(sequence[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.search({ query: 'Blue' }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.find({ pagination: { total: true }, model }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })

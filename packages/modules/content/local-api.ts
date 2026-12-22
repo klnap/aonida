@@ -47,7 +47,7 @@ type RedirectPathTransition = { readonly locale?: string; readonly before?: Reco
 
 export type RunLocalTransaction = <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => Promise<T>
 
-export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import("./public/types.js").ContentAPIOptions, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App, execution?: () => ValidationRuntime | undefined): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
+export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import("./public/types.js").ContentAPIOptions, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App, execution?: () => ValidationRuntime | undefined, runOwned: <T>(owner: string, work: () => T) => T = (_, work) => work()): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
   if (!email) throw new OperationError('INVALID_CONFIG', 'The runtime Email Service is unavailable to module hooks.')
   const publicSnapshot = (db: DatabaseTransaction, model: CompiledModel, id?: string) =>
     snapshotPublicContent(db, schema, model, id, contentOptions, richText?.definitions ?? [])
@@ -58,6 +58,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   function validationRuntime(context?: OperationContext): ValidationRuntime {
     const current = execution?.()
     return { actor: context?.actor ?? current?.actor, signal: current?.signal,
+      ...(current?.runFor && { runFor: current.runFor }),
       ...(current?.modulesFor && (!context?.actor || context.actor.type === current.actor?.type && context.actor.id === current.actor?.id)
         && { modulesFor: current.modulesFor }) }
   }
@@ -474,7 +475,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const hook = registration[`${phase}${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
       if (!hook) continue
       const transactionalJobs = transaction.jobs ? createJobTransactionAPI(jobDefinitions, transaction.jobs) : undefined
-      const replacement = await hook({ ...context, data, transaction, email, ...(getApp ? { app: getApp(registration.owner) } : {}), ...(transactionalJobs ? { jobs: transactionalJobs } : {}) })
+      const replacement = await runOwned(registration.owner, () => hook({ ...context, data, transaction, email, ...(getApp ? { app: getApp(registration.owner) } : {}), ...(transactionalJobs ? { jobs: transactionalJobs } : {}) }))
       if (phase === 'before' && replacement !== undefined) data = validateHookData(replacement, model, phase)
     }
     return data
@@ -486,14 +487,14 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const hook = registration[`after${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
       if (hook) {
         const transactionalJobs = transaction.jobs ? createJobTransactionAPI(jobDefinitions, transaction.jobs) : undefined
-        await hook({ ...context, email, transaction, ...(getApp ? { app: getApp(registration.owner) } : {}), ...(transactionalJobs ? { jobs: transactionalJobs } : {}) })
+        await runOwned(registration.owner, () => hook({ ...context, email, transaction, ...(getApp ? { app: getApp(registration.owner) } : {}), ...(transactionalJobs ? { jobs: transactionalJobs } : {}) }))
       }
     }
   }
 
   const queuePublicChange = (queue: AfterCommit[], event: PublicContentChange): void => {
     for (const registration of hooks) if (registration.model === event.model && registration.onPublicContentChange) {
-      queue.push(async () => { await registration.onPublicContentChange!(event, { email, ...(getApp ? { app: getApp(registration.owner) } : {}) }) })
+      queue.push(async () => { await runOwned(registration.owner, () => registration.onPublicContentChange!(event, { email, ...(getApp ? { app: getApp(registration.owner) } : {}) })) })
     }
   }
 

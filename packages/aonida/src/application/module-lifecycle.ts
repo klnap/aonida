@@ -1,3 +1,4 @@
+import { withinApp } from './runtime.js'
 import { asFunction } from 'awilix'
 import { OperationError } from '../errors.js'
 import type { Module, ModuleResolver } from '../models/types.js'
@@ -93,7 +94,7 @@ export function createModuleLifecycle(
     const events: App['events'] = {
       emit: host.events?.emit,
       on: (event, handler, options) =>
-        host.events.on(event, (context) => handler({ ...context, app: view(owner.name) }), options),
+        host.events.on(event, (context) => withinApp(host, () => handler({ ...context, app: view(owner.name) }), view(owner.name)), options),
     }
     const workerOnly = async (): Promise<never> => {
       throw new OperationError(
@@ -129,6 +130,7 @@ export function createModuleLifecycle(
       }
       for (const owner of modules) {
         const app = view(owner.name)
+        const ownedCall = <T>(work: () => T) => withinApp(host, work, app)
         // Group lazy acquisitions by owner, independent of the order of first use.
         const owned: Dispose[] = []
         disposers.push(owned)
@@ -136,7 +138,7 @@ export function createModuleLifecycle(
           if (typeof dispose !== 'function')
             throw new TypeError('Expected a module disposer function.')
           if (phase === 'closed' || phase === 'failed') unavailable(owner.name)
-          owned.push(dispose)
+          owned.push(() => ownedCall(dispose))
         }
         const context = {
           app,
@@ -148,7 +150,7 @@ export function createModuleLifecycle(
         const services: Record<string, unknown> = Object.create(null)
         for (const [name, factory] of Object.entries(owner.services ?? {})) {
           const key = Symbol(`${owner.name}.${name}`)
-          root.register(key, asFunction(() => factory(context)).singleton())
+          root.register(key, asFunction(() => ownedCall(() => factory(context))).singleton())
           Object.defineProperty(services, name, {
             enumerable: true,
             get: () => {
@@ -158,14 +160,14 @@ export function createModuleLifecycle(
           })
         }
         const tools = { ...context, services: Object.freeze(services) }
-        const dispose = await owner.setup?.(tools)
+        const dispose = await ownedCall(() => owner.setup?.(tools))
         if (dispose !== undefined && typeof dispose !== 'function') {
           throw new TypeError(
             `Module "${owner.name}" setup must return a disposer function or undefined.`,
           )
         }
         if (dispose) onDispose(dispose)
-        const api = owner.api ? owner.api(tools) : {}
+        const api = owner.api ? ownedCall(() => owner.api!(tools)) : {}
         if (
           !api ||
           typeof api !== 'object' ||
@@ -187,14 +189,14 @@ export function createModuleLifecycle(
             )
           facade[name] = (...args: unknown[]) => {
             if (phase !== 'ready' || signal.aborted) unavailable(owner.name)
-            const result: unknown = Reflect.apply(method, api, args)
+            const result: unknown = ownedCall(() => Reflect.apply(method, api, args))
             if (result instanceof Promise) track(result)
             return result
           }
         }
         facades.set(owner.name, Object.freeze(facade))
         for (const subscribe of owner.subscriptions ?? []) {
-          const unsubscribe = subscribe(app)
+          const unsubscribe = ownedCall(() => subscribe(app))
           if (unsubscribe) onDispose(unsubscribe)
         }
       }

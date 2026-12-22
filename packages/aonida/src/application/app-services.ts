@@ -1,3 +1,4 @@
+import { withinApp } from './runtime.js'
 import { protection } from '../encryption.js'
 import { asFunction, asValue } from 'awilix'
 import { rateLimiter } from './rate-limit.js'
@@ -141,6 +142,7 @@ export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from "../../.
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from "../../../modules/media/framing.js"
 
 interface AppExecution {
+  readonly view?: import('./instance.js').App
   readonly request?: Request
   readonly tagTransaction?: LocalAPI['transaction']
   readonly locale?: string
@@ -304,7 +306,9 @@ export async function createAppServices(config: AppDefinition, getApp?: () => im
   let database: DatabaseAdapter | undefined
   try {
     const compiled = compileAppDefinition(config)
-    const execution = createExecutionScope<AppExecution>()
+    const execution = createExecutionScope<AppExecution>(getApp
+      ? (scope, work) => withinApp(getApp(), work, scope.view, scope.isActive)
+      : undefined)
     email = createEmailService(config.providers?.email, entry => {
       const correlationId = execution.current()?.context.correlationId
       config.logger?.(correlationId ? { ...entry, correlationId } : entry)
@@ -369,6 +373,8 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const restricted = () => execution.entered() || transactionActive()
   const moduleLifecycle = createModuleLifecycle(root, config.modules?.filter(module => module.enabled === false).map(module => module.name),
     owner => scopes.scope('module:' + owner, restricted), owner => rateLimiter(database, config.encryption?.namespace, 'module:' + owner))
+  const runOwned = <T>(owner: string, work: () => T, signal?: AbortSignal) =>
+    getApp ? withinApp(getApp(), work, moduleLifecycle.view(owner), signal && (() => !signal.aborted)) : work()
   const contentOptions = { ...config.contentAPI, pagination: paginationLimits(config.pagination) }
   const content = createContentAPI(schema, database?.content, contentOptions, richText.definitions, database?.localization, database?.redirects, redirectsEnabled, cache)
   const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects, contentOptions) : undefined
@@ -376,19 +382,28 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const fieldRuntime: AppServices['fieldRuntime'] = () => {
     const current = execution.current()
     if (!current) return
-    return { actor: current.context.actor, signal: current.signal, modulesFor(model, field) {
-      if (!getApp || current.isActive && !current.isActive()) return
+    const ownerFor = (model: string, field?: string) => {
       const rootName = field?.split(/[.[]/)[0]
-      const owner = orderedModules.find(module => module.extensions?.some(extension =>
+      return orderedModules.find(module => module.extensions?.some(extension =>
         extension.model === model && extension.fields.some(item => item.name === rootName))) ??
         orderedModules.find(module => module.models?.some(item => item.id === model))
-      if (field?.includes('{')) return
-      return owner ? moduleLifecycle.view(owner.name).modules : getApp().modules
-    } }
+    }
+    return {
+      actor: current.context.actor, signal: current.signal,
+      modulesFor(model, field) {
+        if (!getApp || current.isActive?.() === false || field?.includes('{')) return
+        const owner = ownerFor(model, field)
+        return owner ? moduleLifecycle.view(owner.name).modules : getApp().modules
+      },
+      runFor(model, field, work) {
+        const owner = ownerFor(model, field)
+        return owner ? runOwned(owner.name, work) : work()
+      },
+    }
   }
   const { api, withTransaction, readDocuments } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
-  }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined, fieldRuntime)
+  }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined, fieldRuntime, runOwned)
   const search = createContentSearch(schema, database?.search, database?.localization, contentOptions)
   const authorizedSearch: AppServices['authorizedSearch'] = async (input, options) => {
     const current = execution.current()
@@ -474,12 +489,14 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const publicationScheduling = createPublicationScheduling({ contentOptions, api, database, accessManagement, models: schema.models, getJobs })
   const registeredJobs = orderedModules.flatMap(module => (module.jobs ?? []).map(job => ({
     ...job,
-    run: (args: Parameters<typeof job.run>[0]) => job.run({
+    ...(job.authorize && { authorize: (args: Parameters<typeof job.authorize>[0]) =>
+      runOwned(module.name, () => job.authorize!(args)) }),
+    run: (args: Parameters<typeof job.run>[0]) => runOwned(module.name, () => job.run({
       input: args.input, ctx: args.ctx, get app() { return moduleLifecycle.view(module.name) },
-    }),
+    }), args.ctx.signal),
   })))
   const contentReleases = createContentReleases({ contentOptions, api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs })
-  const workflowRuntime = createWorkflows({ api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
+  const workflowRuntime = createWorkflows({ runOwned, api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
     getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
   },logger)
   if (database) await workflowRuntime.checkActivation()

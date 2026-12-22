@@ -5,6 +5,7 @@ import { commandKey, digest, encode, schemaIdentity, Incompatible, type Command,
 
 type Action = Operation<any,any>
 export interface Catalog {
+  bind?<T>(definition: AnyWorkflow, work: () => T): T
   operation(value: Action | string): Action
   child(value: AnyWorkflow): void
   signal(event: AppEvent<any>, field: string): void
@@ -40,7 +41,8 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
   const additions: Command[] = []
   let invalid = false
 
-  async function frame<T>(path: string[], body: (steps: Steps) => Promise<T>): Promise<T> {
+  async function frame<T>(owner: AnyWorkflow, path: string[], body: (steps: Steps) => Promise<T>): Promise<T> {
+    const bind = <R>(work: () => R) => catalog.bind ? catalog.bind(owner, work) : work()
     let position = 0, closed = false, busy = false
     function record(label: string, mode: Command['mode'], details: unknown, end = false) {
       signal.throwIfAborted()
@@ -82,12 +84,12 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
             if (options) throw new Incompatible()
             const remote = Step(action)
             const command = record(label, remote.mode, [remote.name, remote.revision ?? '', String(remote.run), schemaIdentity(remote.input,'input'), schemaIdentity(remote.output,'output'), input])
-            return dispatch({ command, remote, input: command.done ? undefined : copy(remote.input.parse(input)) })
+            return dispatch({ command, remote: { ...remote, run: args => bind(() => remote.run(args)) }, input: command.done ? undefined : copy(remote.input.parse(input)) })
           }
           const local = catalog.operation(action)
           const compensate = options && catalog.operation(options.compensate)
           const command = record(label, 'local', [local.name, input, compensate?.name ?? null, String(options?.prepare)])
-          return dispatch({ command, local, input, ...(options && compensate && { undo: { compensate, prepare: options.prepare } }) })
+          return dispatch({ command, local, input, ...(options && compensate && { undo: { compensate, prepare: (result: unknown, input: unknown) => bind(() => options.prepare(result, input)) } }) })
         })
       },
       workflow(label, definition, input) {
@@ -95,7 +97,7 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
           catalog.child(definition)
           const childInput = copy(definition.input.parse(copy(input)))
           record(label, 'frame', ['child', definition.name, definition.version, childInput])
-          return frame([...path,label], async step => {
+          return frame(definition, [...path,label], async step => {
             const result = await definition.run({ input: childInput, step })
             return definition.output ? definition.output.parse(result) : result
           })
@@ -105,7 +107,7 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
         return guarded(async () => {
           if (!branches.length || branches.length > 8) throw new RangeError('Expected one to eight branches.')
           record(label,'frame',['fork', branches.length])
-          const settled = await Promise.allSettled(branches.map((branch, i) => frame([...path,label,String(i)], branch)))
+          const settled = await Promise.allSettled(branches.map((branch, i) => frame(owner, [...path,label,String(i)], branch)))
           const failure = settled.find(item => item.status === 'rejected' && item.reason !== suspend)
           if (failure?.status === 'rejected') throw failure.reason
           if (settled.some(item => item.status === 'rejected')) throw suspend
@@ -128,7 +130,7 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
       },
     }
     try {
-      const result = await body(steps)
+      const result = await bind(() => body(steps))
       if (closed || busy) throw new Incompatible()
       record('$return', 'frame', ['end', result],true)
       return result
@@ -136,7 +138,7 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
   }
   let output: unknown
   try {
-    output = await frame([], async step => {
+    output = await frame(workflow, [], async step => {
       const result = await workflow.run({ input: copy(run.input), step })
       return workflow.output ? workflow.output.parse(result) : result
     })

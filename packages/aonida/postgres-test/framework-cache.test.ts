@@ -1,3 +1,4 @@
+import { cache } from '../src/application/facades.js'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -98,8 +99,8 @@ test.each([memoryCache, sqlite])('%s module-owned views and transaction boundari
     await migrate({ url, folder: playgroundMigrations })
     const feature = <const N extends string>(name: N) => Module({
       name,
-      async setup({ app }) { await app.cache.set('summary', name, { tags: ['shared'] }) },
-      api: ({ app }) => ({ read: () => app.cache.get('summary'), clear: () => app.cache.clear() }),
+      async setup() { await cache.set('summary', name, { tags: ['shared'] }) },
+      api: () => ({ read: () => cache.get('summary'), clear: () => cache.clear() }),
     })
     const app = await createApp({ models: [], modules: [feature('inventory'), feature('billing')], database: { url, migrations: playgroundMigrations }, providers: { cache: factory() } })
     try {
