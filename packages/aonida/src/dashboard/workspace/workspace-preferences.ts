@@ -76,7 +76,14 @@ export function workspacePreferenceScope(endpoint: string, identity: string | un
   return identity ? `dashboard:workspace:${JSON.stringify([endpoint, identity])}` : undefined
 }
 
+export function visibleLanguages(available: readonly string[], selected?: readonly string[]) {
+  const preferred = new Set(selected)
+  const visible = available.filter(code => preferred.has(code))
+  return visible.length ? visible : available
+}
+
 export interface TranslationGridPreference {
+  readonly visible?: readonly string[] | undefined
   readonly order: readonly string[]
   readonly widths: Readonly<Record<string, number>>
   readonly heights: Readonly<Record<string, number>>
@@ -88,7 +95,7 @@ const localeColumn = /^[A-Za-z0-9-]{1,128}$/
 function readTranslationGrid(key: string | undefined): TranslationGridPreference {
   if (!key) return emptyTranslationGrid
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as { order?: unknown; widths?: unknown; heights?: unknown } | null
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as { visible?: unknown; order?: unknown; widths?: unknown; heights?: unknown } | null
     const order = Array.isArray(saved?.order)
       ? [...new Set(saved.order.filter((id): id is string => typeof id === 'string' && localeColumn.test(id)))] : []
     const widths = saved?.widths && typeof saved.widths === 'object' && !Array.isArray(saved.widths)
@@ -97,7 +104,9 @@ function readTranslationGrid(key: string | undefined): TranslationGridPreference
     const heights = saved?.heights && typeof saved.heights === 'object' && !Array.isArray(saved.heights)
       ? Object.fromEntries(Object.entries(saved.heights).filter(([id, height]) => id.length > 0 && id.length <= 512 && Number.isSafeInteger(height) && height > 0))
       : {}
-    return { order, widths, heights }
+    const visible = Array.isArray(saved?.visible)
+      ? [...new Set(saved.visible.filter((id): id is string => typeof id === 'string' && localeColumn.test(id)))] : []
+    return { order, widths, heights, ...(visible.length ? { visible } : {}) }
   } catch {
     return emptyTranslationGrid
   }

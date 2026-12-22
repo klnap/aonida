@@ -1638,7 +1638,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       : new Map<string, Set<string>>()
     return {
       id: input.id,
-      ...(stage === 'draft' && model.publishing && snapshot.working?.version !== undefined ? { version: snapshot.working.version } : {}),
+      ...(stage === 'draft' && snapshot.working?.version !== undefined ? { version: snapshot.working.version } : {}),
       shared: sharedValues,
       hasSharedChanges: stage === 'draft' && hasSharedChanges,
       ...(sourceLocale ? { sourceLocale } : {}),

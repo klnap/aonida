@@ -73,7 +73,7 @@ import { EditorialClipboardError, copyEditorialValue, duplicateDocumentValues, d
 import { useRichTextFeatureLoader, useRichTextFeatures } from '../../extensions/dashboard-views.js'
 import { FieldError, FieldOptionalText } from '../../components/ui/field.js'
 import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, getDocumentTitle, RequiredFieldText } from './editorial-components.js'
-import { useTranslationGridPreference, useWorkspacePreferences, workspacePreferenceScope } from '../../workspace/workspace-preferences.js'
+import { visibleLanguages, useTranslationGridPreference, useWorkspacePreferences, workspacePreferenceScope } from '../../workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../layouts/use-dashboard-layout.js'
 import type { JsonEditorSession } from '../fields/json-field-editor.js'
 import type { LayoutDefinition } from '../../layouts/types.js'
@@ -1767,8 +1767,12 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
   const baseline = useRef(structuredClone(initial))
   const [order] = useState(() => workspace.locales.map(item => item.locale))
   const [layout, saveLayout] = useTranslationGridPreference(preferenceScope, model.id)
-  const source = workspace.sourceLocale && order.includes(workspace.sourceLocale)
-    ? workspace.sourceLocale : workspace.locales.find(item => item.started)?.locale ?? order[0]
+  const available = order.filter(code => workspace.locales.some(item => item.locale === code))
+  const visible = visibleLanguages(available, layout.visible)
+  const [search, setSearch] = useState('')
+  const source = workspace.sourceLocale && available.includes(workspace.sourceLocale)
+    ? workspace.sourceLocale : workspace.locales.find(item => item.started && available.includes(item.locale))?.locale ?? available[0]
+  const showAll = () => { setSearch(''); saveLayout({ ...layout, visible: undefined }) }
   const [detail, setDetail] = useState<{ row: string; code: string }>()
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
@@ -1779,6 +1783,9 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
   const rows = useMemo(() => translationRows(model.fields), [model.fields])
   const pathFor = (code: string) => 'translations.l' + order.indexOf(code)
   const changed = order.filter(code => Object.keys(scopePatch(model.fields, dataAt(baseline.current.values, pathFor(code)), dataAt(values, pathFor(code)), true)).length)
+  const hidden = available.filter(code => !visible.includes(code))
+  const hiddenErrors = hidden.filter(code => valueAt(form.formState.errors, pathFor(code)))
+  const attention = hidden.filter(code => changed.includes(code) || hiddenErrors.includes(code))
   const dirty = Boolean(changed.length || hasUnparsedField(form.formState.errors))
   const mayLeave = async () => !locked.current && (!dirty || await prompt(t => ({
     title: t('editor.document.leaveUnsavedTitle'), description: t('editor.document.leaveUnsavedDescription'),
@@ -1793,7 +1800,7 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
     setFailure('')
     let saving = ''
     try {
-      if (hasUnparsedField(form.formState.errors) || !await form.trigger()) throw new DashboardMessageError('editor.document.fixFieldsBeforeSave')
+      if (hiddenErrors.length || hasUnparsedField(form.formState.errors) || !await form.trigger()) throw new DashboardMessageError('editor.document.fixFieldsBeforeSave')
       for (const code of changed) {
         saving = code
         const path = pathFor(code)
@@ -1819,7 +1826,38 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
       <FocusModal.Header><FocusModal.Title>{label}</FocusModal.Title></FocusModal.Header>
       <FocusModal.Description className="sr-only">{t('localization.grid.description')}</FocusModal.Description>
       {failure && <Text role="alert" size="small" className="shrink-0 border-b border-ui-border-base bg-ui-tag-red-bg px-4 py-2 text-ui-tag-red-text">{failure}</Text>}
-      <EditorialGrid label={label} rows={rows} layout={layout} onLayoutChange={saveLayout} columns={order.map(code => {
+      {available.length > 1 && <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ui-border-base px-4 py-2">
+        <Popover onOpenChange={() => setSearch('')}>
+          <Popover.Trigger asChild><Button type="button" variant="secondary" size="sm" disabled={busy}>
+            {t('localization.grid.languages')} ({visible.length}/{available.length})
+          </Button></Popover.Trigger>
+          <Popover.Content>
+            <SearchInput autoFocus aria-label={t('localization.grid.searchLanguages')}
+              value={search} onChange={event => setSearch(event.target.value)} />
+            <Button type="button" size="sm" variant="secondary" onClick={showAll}>{t('localization.allLocales')}</Button>
+            <div className="max-h-60 overflow-y-auto">
+              {available.map(code => {
+                const language = localeName(code, metadata, i18n.language)
+                if (!(language + ' ' + code).toLowerCase().includes(search.trim().toLowerCase())) return null
+                const checked = visible.includes(code)
+                return <label key={code} className="flex cursor-pointer items-center gap-2 px-2 py-1.5 txt-small">
+                  <Checkbox checked={checked} disabled={checked && visible.length === 1} aria-label={language + ' (' + code + ')'}
+                    onCheckedChange={include => {
+                      const next = available.filter(id => id === code ? include : visible.includes(id))
+                      if (next.length) saveLayout({ ...layout, visible: next.length === available.length ? undefined : next })
+                    }} />
+                  <LocaleLabel locale={code} metadata={metadata} label={language} />{code}
+                  {source === code && <span className="text-ui-fg-subtle">{t('localization.grid.source')}</span>}
+                </label>
+              })}
+            </div>
+          </Popover.Content>
+        </Popover>
+        {attention.length > 0 && <Button type="button" size="sm" variant="secondary" onClick={showAll}>
+          {t('localization.grid.reveal', { count: attention.length })}
+        </Button>}
+      </div>}
+      <EditorialGrid label={label} rows={rows} layout={layout} onLayoutChange={saveLayout} columns={visible.map(code => {
         const language = localeName(code, metadata, i18n.language)
         return { id: code, label: language, header: <LocaleLabel locale={code} metadata={metadata} label={language} size={20} /> }
       })}

@@ -4,6 +4,7 @@ import { beforeEach, afterEach, expect, test, vi } from 'vite-plus/test'
 import {
   useWorkspacePreferences,
   useTranslationGridPreference,
+  visibleLanguages,
   workspacePreferenceScope,
 } from './workspace-preferences.js'
 import { collectionFieldRenames } from './collection-field-renames.js'
@@ -161,4 +162,20 @@ test('changing one collection does not restore stale columns for another model',
   articles.setCollectionColumnPreference('articles', title)
   books.setCollectionColumnPreference('books', author)
   expect(reopen(alice).preferences.collectionColumns).toEqual({ articles: title, books: author })
+})
+
+test('language choices stay scoped and follow permitted columns in catalog order', () => {
+  const { grid, save } = reopen(alice)
+  save({ ...grid, visible: ['pl', 'en', 'en', 17, '#invalid', 'obsolete'] })
+  const { visible } = reopen(alice).grid
+  expect(visible).toEqual(['pl', 'en', 'obsolete'])
+  for (const scope of other) expect(reopen(scope).grid.visible).toBeUndefined()
+  expect(reopen(alice, 'products').grid.visible).toBeUndefined()
+  expect(visibleLanguages(['en', 'fr', 'pl'], visible)).toEqual(['en', 'pl'])
+  expect(visibleLanguages(['pl', 'fr'], visible)).toEqual(['pl'])
+  expect(visibleLanguages(['fr'], visible)).toEqual(['fr'])
+  expect(visibleLanguages([], visible)).toEqual([])
+  expect(visibleLanguages(['en', 'de'], [])).toEqual(['en', 'de'])
+  save(grid)
+  expect(visibleLanguages(['en', 'fr', 'de'], reopen(alice).grid.visible)).toEqual(['en', 'fr', 'de'])
 })
