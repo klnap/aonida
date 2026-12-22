@@ -1,4 +1,4 @@
-import { api, modules, media, jobs } from '../src/application/facades.js'
+import { auth, api, modules, media, jobs } from '../src/application/facades.js'
 import { applicationPool } from '../src/database/postgres/owned-pool.js'
 import { expect, test } from 'vite-plus/test'
 import { Job } from '../../modules/jobs/jobs.js'
@@ -44,9 +44,12 @@ test('App document calls share a verified session and roll back with their opera
       },
       async run({ input }) {
         expect(() => modules.has('catalog')).toThrow(/must declare/)
+        expect(auth.actor?.type).toBe('worker')
+        expect(auth.user).toBeUndefined()
         ran.push(input.id)
       },
     })
+    let mapped: Request | undefined
     const host = await createAppHost({
       modules: [{ name: 'catalog', operations: [checkCatalog], jobs: [audit],
         permissions: { 'checkAccess': 'Check catalog' },
@@ -68,7 +71,12 @@ test('App document calls share a verified session and roll back with their opera
       } } },
       providers: { storage: { default: fakeStorage().adapter } },
       contentAPI: { cursorSecret: crypto.randomUUID() }, models, database: { url, migrations: playgroundMigrations },
-      authentication: { baseURL, secret: 'foundation-document-test-secret-32-characters' },
+      authentication: { baseURL, secret: 'foundation-document-test-secret-32-characters',
+        identityProviders: { example: {
+          async verify(request) { return request.headers.get('authorization') === 'test-proof' ? 'member' : undefined },
+          async session(subject) { return subject === 'member' ? mapped : undefined },
+        } },
+      },
     }, { root: aonidaRepositoryRoot, production: false })
     try {
       const pool = await applicationPool(host.services.database)
@@ -230,11 +238,27 @@ test('App document calls share a verified session and roll back with their opera
       if (reader.status !== 'ok') throw new Error(reader.status)
       const access = { actor: reader.actor }
       const readerRequest = new Request(baseURL, { headers: { cookie: session } })
+      const proof = new Request(baseURL, { headers: { authorization: 'test-proof' } })
+      expect(auth.actor).toBeUndefined()
+      expect(auth.user).toBeUndefined()
+      mapped = request
+      expect((await auth.authenticate(proof, 'example')).status).toBe('forbidden')
+      mapped = readerRequest
+      expect((await auth.authenticate(proof, 'other')).status).toBe('forbidden')
+      expect((await auth.authenticate(new Request(baseURL), 'example')).status).toBe('unauthenticated')
+      expect(await auth.authenticate(proof, 'example')).toMatchObject({ status: 'ok', actor: { id: reader.actor.id, superAdmin: false }, setCookies: [] })
       await Promise.all([
-        withRequest(request, async () => expect((await tags.assigned(scope)).assignments[created.id]).toEqual([tag.id])),
+        withRequest(request, async () => {
+          expect((await tags.assigned(scope)).assignments[created.id]).toEqual([tag.id])
+          expect(auth.actor?.id).toBe(identity.actor.id)
+        }),
         withRequest(readerRequest, async () => {
           await expect(api.find({ model }, options)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
           expect((await api.find({ model })).results[0]?.id).toBe(created.id)
+          expect(auth.actor?.id).toBe(reader.actor.id)
+          expect(auth.user?.email).toBe(email)
+          expect(auth.user).toBe(auth.user)
+          expect(Object.keys(auth.user!).sort()).toEqual(['email', 'id', 'name'])
           await expect(tags.remove(change)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
           await expect(tags.remove(change, options)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
         }),
@@ -386,6 +410,7 @@ test('App document calls share a verified session and roll back with their opera
       await expect(media.stat(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.execute(checkCatalog, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await sql`UPDATE public.session SET "expiresAt"=now()-interval '1 minute' WHERE "userId"=${userId}`
+      expect((await auth.authenticate(proof, 'example')).status).not.toBe('ok')
       await expect(withRequest(readerRequest, () => api.find({ model }))).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(sequence[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.search({ query: 'Blue' }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })

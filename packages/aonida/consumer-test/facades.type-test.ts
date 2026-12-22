@@ -61,3 +61,17 @@ if (importExport.available)
 // @ts-expect-error workers remain host-only
 await jobs.processBatch()
 void [amount, count, flag, doubled, invalid]
+
+const identity = auth.actor
+if (identity?.type === 'worker') {
+  const initiator: string | undefined = identity.initiatedBy
+  void initiator
+  // @ts-expect-error a worker does not own administrator grants
+  identity.superAdmin
+}
+const profileEmail: string | undefined = auth.user?.email
+void profileEmail
+// @ts-expect-error profile contains no authentication evidence
+auth.user?.session
+// @ts-expect-error immutable runtime identity
+auth.actor = undefined

@@ -102,3 +102,8 @@ test('rejects malformed screening, legacy deadlines and proxy names before start
     blockedPasswordSha256: ['0'.repeat(64)], legacyPasswordUntil: '2024-02-29T12:00:00.001Z', trustedProxyHeader: 'X-Client-IP',
   } })).not.toThrow()
 })
+
+test.each(['auth', 'rbac'])('host security module %s cannot be replaced or disabled', name => {
+  for (const enabled of [true, false])
+    expect(() => compileAppSchema({ models: [], modules: [{ name, enabled }] })).toThrow()
+})

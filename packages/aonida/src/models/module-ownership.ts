@@ -4,11 +4,15 @@ import type { Field, Module } from './types.js'
 /** Only outgoing declarations impose startup dependencies. Never infer reverse edges. */
 export function validateOwnership(modules: readonly Module[], permissionOwner: (id: string) => string | undefined) {
   const models = new Map<string, string>()
+  const resources = new Map<string, string>()
   const blocks = new Map<string, string>()
   const events = new Map<object, string>()
   const operations = new Map<string, string>()
   for (const owner of modules) {
-    for (const model of owner.models ?? []) models.set(model.id, owner.name)
+    for (const model of owner.models ?? []) {
+      models.set(model.id, owner.name)
+      resources.set(model.id.toLowerCase(), owner.name)
+    }
     for (const block of owner.blocks ?? []) blocks.set(block.id, owner.name)
     for (const event of owner.events ?? []) events.set(event, owner.name)
     for (const operation of owner.operations ?? []) operations.set(operation.name, owner.name)
@@ -45,6 +49,10 @@ export function validateOwnership(modules: readonly Module[], permissionOwner: (
       for (const id of grants) {
         const owner = permissionOwner(id)
         if (owner !== 'core') check(owner, id)
+        else {
+          const resource = /^(?:field|model)\.([^.:]+)/.exec(id)?.[1]
+          if (resource) check(resources.get(resource), id)
+        }
       }
     }
     for (const flow of module.workflows ?? []) {
