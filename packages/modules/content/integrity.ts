@@ -59,7 +59,7 @@ export function requireIntegrity(db: DatabaseOperations) {
 }
 
 export function documentTitle(model: CompiledModel, data: Readonly<Record<string, JsonValue>>, id: string): string {
-  const title = model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string' && !field.encrypted && field.trackChanges)
+  const title = model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string' && !field.sensitive && !field.encrypted && field.trackChanges)
   const value = title && data[title.name]
   return typeof value === 'string' && value.trim() ? value : id
 }
@@ -80,7 +80,7 @@ export function referenceProjections(model: CompiledModel, snapshot: LifecycleDo
 export async function inspectIncoming(db: DatabaseOperations, schema: CompiledSchema, target: DocumentReference, uploads: ReadonlySet<string>, referenceFreeFeatures: ReadonlySet<string>,
   options: { stage?: 'draft' | 'published'; locale?: string; includeSelf?: boolean; offset?: number; limit: number; includeTrash?: boolean;
     checkShape?: (model: CompiledModel, data: unknown) => boolean;
-    authorizeSource?: (source: { model: string; id: string; path: string; stage: 'draft' | 'published'; locale?: string }) => Promise<boolean> }) {
+    authorizeSource?: (source: { model: string; id: string; path: string; stage: 'draft' | 'published'; locale?: string }, candidates: readonly string[]) => Promise<boolean> }) {
   const entries: Dependency[] = []
   const seen = new Set<string>()
   let remaining = integrityScanLimit
@@ -112,6 +112,7 @@ export async function inspectIncoming(db: DatabaseOperations, schema: CompiledSc
         const ids = [...new Set(batch.map(row => row.id))]
         for (const snapshot of await db.getLifecycleSnapshots({ model: model.id, ids, ...(options.includeTrash ? { includeTrash: true } : {}) })) snapshots.set(snapshot.id, snapshot)
       }
+      const candidates = [...snapshots.keys()]
       for (const row of indexRows) {
         const snapshot = snapshots.get(row.id)
         if (!snapshot) continue
@@ -129,7 +130,7 @@ export async function inspectIncoming(db: DatabaseOperations, schema: CompiledSc
           item.path === row.path && item.kind === row.kind)
         if (!reference) continue
         if (options.authorizeSource && !await options.authorizeSource({ model: model.id, id: snapshot.id, path: reference.path, stage: row.stage,
-          ...(row.scope === 'localized' && row.locale ? { locale: row.locale } : {}) })) continue
+          ...(row.scope === 'localized' && row.locale ? { locale: row.locale } : {}) }, candidates)) continue
         if (self && !options.includeSelf && row.locale === options.locale) continue
         const key = JSON.stringify([model.id, snapshot.id, row.stage, row.scope, row.locale || undefined, referenceKey(reference)])
         if (seen.has(key)) continue
@@ -172,7 +173,7 @@ export async function inspectIncoming(db: DatabaseOperations, schema: CompiledSc
               for (const ref of analysis.references) {
                 if (ref.model !== target.model || ref.id !== target.id) continue
                 if (options.authorizeSource && !await options.authorizeSource({ model: model.id, id: snapshot.id, path: ref.path, stage,
-                  ...(scope === 'localized' && version.locale ? { locale: version.locale } : {}) })) continue
+                  ...(scope === 'localized' && version.locale ? { locale: version.locale } : {}) }, ids)) continue
                 const key = JSON.stringify([model.id, snapshot.id, stage, scope, scope === 'localized' ? version.locale : undefined, referenceKey(ref)])
                 if (seen.has(key)) continue
                 seen.add(key)
