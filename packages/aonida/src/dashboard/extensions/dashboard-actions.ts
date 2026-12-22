@@ -1,3 +1,5 @@
+import { normalizeSlots, slotRegistry } from './slots.js'
+import type { DashboardSlots, Position, SlotOverrides } from './slots.js'
 import type { DashboardModelContributions } from './model-contributions.js'
 import type { DashboardViews } from './dashboard-views.js'
 import type { DashboardPage } from '../navigation/dashboard-navigation.js'
@@ -114,19 +116,23 @@ export type DashboardInjectionContextFor<Zone extends string> = Zone extends key
   ? DashboardInjectionZoneContexts[Zone]
   : DashboardInjectionContext
 
-export interface DashboardWidget<Context = DashboardInjectionContext> {
+export interface DashboardWidget<Context = DashboardInjectionContext> extends Position {
+  readonly permission?: string
+  readonly optional?: boolean
   readonly id: string
   readonly zone: DashboardInjectionZoneName
   readonly component: ComponentType<{ readonly context: Context }>
   readonly models?: readonly string[]
   readonly views?: readonly string[]
   readonly fields?: readonly string[]
-  readonly order?: number
   readonly available?: (context: Context) => boolean
 }
 
 /** Contributions are supplied by trusted Dashboard application code. */
 export interface DashboardExtension {
+  readonly slots?: DashboardSlots
+  readonly ownsSlots?: readonly string[]
+  readonly dependencies?: readonly string[]
   readonly id: string
   /** Gate a browser contribution on the matching server module ID. */
   readonly module?: string
@@ -165,7 +171,8 @@ const segment = /^[a-z][a-zA-Z0-9-]{0,62}$/
 const zoneName = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/
 const selectionKeys: ReadonlySet<string> = new Set<CommandBarShortcut>(['B', 'D', 'R', 'Escape'])
 
-export function registerDashboardExtensions(extensions: readonly DashboardExtension[]): readonly DashboardExtension[] {
+export function registerDashboardExtensions(input: readonly DashboardExtension[], overrides: SlotOverrides = {}): readonly DashboardExtension[] {
+  const extensions = input.map(extension => normalizeSlots(extension, overrides))
   const ids = new Set<string>()
   const shortcuts = new Set<string>()
   const fields = new Set<string>()
@@ -178,6 +185,10 @@ export function registerDashboardExtensions(extensions: readonly DashboardExtens
   for (const extension of extensions) {
     if (!segment.test(extension.id) || ids.has(extension.id)) throw new Error(`Invalid or duplicate Dashboard extension: ${extension.id}`)
     ids.add(extension.id)
+    if (extension.slots && extension.module && extension.module !== extension.id) throw new Error(`Invalid slot owner: ${extension.id}`)
+    for (const zone of extension.ownsSlots ?? []) {
+      if (!zone.startsWith(`module.${extension.id}.`) || !zoneName.test(zone)) throw new Error(`Invalid slot ownership: ${zone}`)
+    }
     for (const owner of Object.keys(extension.modelContributions ?? {})) {
       if (modelContributions.has(owner)) throw new Error(`Duplicate Dashboard model contribution: ${owner}`)
       modelContributions.add(owner)
@@ -217,6 +228,11 @@ export function registerDashboardExtensions(extensions: readonly DashboardExtens
         widget.available !== undefined && typeof widget.available !== 'function') {
         throw new Error(`Invalid or duplicate Dashboard widget: ${id}`)
       }
+      if (widget.zone.startsWith('module.')) {
+        const owner = widget.zone.split('.')[1]
+        if (!owner || !extensions.find(item => item.id === owner)?.ownsSlots?.includes(widget.zone) ||
+          owner !== extension.id && !extension.dependencies?.includes(owner)) throw new Error(`Undeclared slot dependency: ${id} -> ${widget.zone}`)
+      }
       widgets.add(id)
     }
     for (const route of extension.routes ?? []) {
@@ -250,6 +266,7 @@ export function registerDashboardExtensions(extensions: readonly DashboardExtens
     }
     if (extension.inspector && (extension.inspector.id !== extension.id || typeof extension.inspector.inspect !== 'function')) throw new Error(`Invalid inspector namespace: ${extension.id}`)
   }
+  slotRegistry(extensions, overrides)
   return extensions
 }
 
