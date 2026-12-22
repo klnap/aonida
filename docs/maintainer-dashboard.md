@@ -1,5 +1,7 @@
 # Maintainer guidance for dashboard
 
+Use #aonida/facades on the server and #aonida/dashboard/facades in application browser entries. Pass generated hooks into independent Dashboard packages. Reuse view state and the active form store.
+
 - Preserve the frozen Medusa reference as historical comparison material. Use the checked-out upstream source for new Dashboard interaction patterns.
 
 - Use owned shadcn-style components and native HTML where sufficient. Use Base UI for foundational Dashboard interactions. Keep React Aria Components for justified advanced collection behavior, such as the virtualized taxonomy tree. Keep TanStack Table for existing data workflows.
