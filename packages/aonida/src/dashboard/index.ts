@@ -27,6 +27,7 @@ export type { DashboardInspectorExtension, InspectorContext, InspectorItem } fro
 export type { CustomFieldEditor, CustomFieldEditorProps } from './extensions/custom-fields.js'
 export { mountDashboard } from './app/mount.js'
 export type { DashboardConfig } from './app/mount.js'
+export type { DashboardMetadata, PageMetadata } from './layouts/metadata.js'
 export type { DashboardBranding } from './layouts/branding.js'
 export { Page, Section } from './layouts/page.js'
 export { Icon } from './components/ui/icon.js'

@@ -75,6 +75,9 @@ export interface CollectionColumnConfig {
 
 /** Optional Dashboard-only organization for a model form and its collection table. */
 export interface ModelAdminConfig {
+  readonly views?: Readonly<Partial<Record<'list' | 'detail' | 'create', {
+    readonly metadata: { readonly title: LocalizedDashboardText }
+  }>>>
   readonly search?: false | { readonly exclude?: readonly string[] }
   /** Place configured root fields in tabs. Unassigned fields remain together in a General tab. */
   readonly tabs?: readonly AdminTabConfig[]
