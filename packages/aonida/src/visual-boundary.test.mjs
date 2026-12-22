@@ -1,8 +1,8 @@
 import { createElement as element } from 'react'
 import { renderToStaticMarkup as render } from 'react-dom/server'
 import { expect, test } from 'vite-plus/test'
-import { Avatar, AvatarGroup, AvatarGroupCount, Badge, Button, ColorPicker, Container, Dialog, Drawer, FocusModal } from '../../ui.js'
-import { PencilSquare, Plus, Trash } from '../../icons.js'
+import { Avatar, AvatarGroup, AvatarGroupCount, Badge, Button, ColorPicker, Container, Dialog, Drawer, FocusModal } from './ui.js'
+import { PencilSquare, Plus, Trash } from './icons.js'
 
 test('profile images retain initials until loaded without leaking image props onto the root', () => {
   const html = render(element(AvatarGroup, null,
