@@ -12,6 +12,8 @@ cp .env.example .env
 
 Set `DATABASE_URL`, `BETTER_AUTH_SECRET` and `AONIDA_SETUP_TOKEN` in the private `.env` file. Generate each secret independently with `openssl rand -hex 32`. Keep the setup token private and remove it after provisioning the initial administrator. The starter needs a PostgreSQL URL even for offline validation and builds. Those commands load the configuration without connecting to the database.
 
+Run source commands with Bun from the project root, including `bun run aonida config:validate --json`, `bun run aonida types:generate`, migration commands and `bun dev`. Keep the starter's relative `.js` specifiers for TypeScript files. Bun resolves these imports and scans the configuration graph for generated facade bindings. Direct Node execution of `app.config.ts` does not provide either facility. Avoid keeping compiled JavaScript beside matching TypeScript sources as it can shadow them. Use `bun run build` and run the compiled application as described below.
+
 For an existing Bun project, run `bun add aonida`. Install Zod 4 if importing it in your models. The minimal configuration below assumes an existing article model. Save the configuration in `app.config.ts`.
 
 ```ts
