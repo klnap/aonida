@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useBootstrap, useDashboardClient } from '../api/dashboard-queries.js'
-import { Avatar, AvatarGroup, AvatarGroupCount, AvatarImage } from '../components/ui/avatar.js'
+import { Avatar, AvatarGroup, AvatarGroupCount } from '../components/ui/avatar.js'
 import { Drawer } from '../components/ui/drawer.js'
 import { Input } from '../components/ui/input.js'
 import { activityAge } from './team-activity-time.js'
@@ -49,9 +49,14 @@ export function TeamActivity() {
   const relative = new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto' })
   const recent = (person: typeof people[number]) => (activityAge(person.lastActive, now) ?? Infinity) < 5
   const active = people.filter(recent)
-  const avatar = (person: typeof people[number]) => <Avatar key={person.id} size="sm" fallback={person.name.slice(0, 2)}>
-    {person.avatar && <AvatarImage alt="" src={client.avatarURL(person.avatar)} />}
-  </Avatar>
+  const avatar = (person: typeof people[number]) => (
+    <Avatar
+      key={person.id}
+      size="sm"
+      src={person.avatar ? client.avatarURL(person.avatar) : undefined}
+      fallback={person.name.slice(0, 2)}
+    />
+  )
   return <Drawer open={open} onOpenChange={value => { setOpen(value); setNow(Date.now()); if (!value) setQuery('') }}>
     <Drawer.Trigger aria-label={t('account.teamActivity')} className="rounded-full">
       <AvatarGroup>{active.slice(0, 3).map(avatar)}{active.length > 3 && <AvatarGroupCount>+{active.length - 3}</AvatarGroupCount>}
