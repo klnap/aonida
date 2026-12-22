@@ -103,3 +103,31 @@ Open **Team activity** in the header to find a colleague by name. A recent sign-
 The header uses the most recent workspace or drawer snapshot. Opening the drawer requests a fresh, private list of up to 100 active accounts including the viewer. The viewer is excluded from the display. Administrators can see the installation team. Other users see shared team members. Times age locally while visible. Revocation, logout and membership changes take effect on the next authenticated read. Another live device can still provide evidence. A disconnected device can leave stale evidence until expiry.
 
 The Dashboard reuses throttled, trusted interactions in visible tabs and session timestamps. Passive checks do not renew activity. No activity history, session identifiers, device details or document locations are sent in the team list. The view needs only the configured PostgreSQL pool and works with request-scoped servers. It adds no worker, persistent connection, polling interval or activity writes.
+
+## Revision comparison
+
+### Use Cases
+
+- A copy editor checks the text and formatting of a long article without reopening each saved draft.
+- A multilingual team checks one translation and the shared fields before deciding whether to recover an earlier revision.
+
+### Example Usage
+
+Another team member has revised a campaign landing page. Open **History**, choose the language and select **Compare** on an earlier revision. Choose the saved draft, published content or another revision independently on either side. Use **Load older revisions** when needed. Swap the versions to reverse the comparison. Toggle **Only changed fields**, expand a group or jump to the next change. Text additions are underlined and removals are struck through. For formatting and structural edits inspect the Rich Text structure.
+
+On a model with drafts and revisions, use the restore action under the chosen historical side. Check the locale and whether shared fields should be included before confirming. The editor saves a draft through its existing version and validation checks. It does not publish. If another editor saved first, reload and compare again. **Return to editor** exits the comparison.
+
+Only saved versions are compared. Stable row identities support reorder detection. Without stable identities review the values and positions directly. Long text may use a whole-value comparison. Current access rules apply and sensitive, encrypted and untracked values are excluded from the comparison. A comparison cannot recover removed schema fields.
+
+## Content Calendar
+
+### Use Cases
+
+- A merchandising lead uses the month view to coordinate planned publications, withdrawal windows and scheduled releases.
+- An editor opens the week or agenda, filters by language, status and **Scheduled by me**, then opens the document or inspects a failed schedule.
+
+### Example Usage
+
+For Christmas 2027, assign the campaign tag to articles, landing pages and products. In **Content Calendar**, select December 2027 and the campaign time zone. Use **Create schedule** to choose an article, its language and publication time. Check the target document and confirm. Use a publication window for a limited offer. Prepare the landing page and products together in Content Releases, review and schedule the release, then filter the calendar by the release or tag. Open an event to inspect its status or reschedule. If the version has changed, refresh and review before trying again.
+
+Times are displayed in the selected zone. A schedule retains its own zone. Ambiguous local times use the earlier instant and nonexistent times are rejected. Only stored boundaries appear. Each range covers up to 1,000 schedules and 1,000 releases. Use a narrower view in dense periods. Keyboard users can select dates and activate the same controls with Enter. View, primary filters and display zone are saved for this account in this browser. Tag and release selections are temporary.

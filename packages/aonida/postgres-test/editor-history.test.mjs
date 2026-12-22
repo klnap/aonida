@@ -103,3 +103,28 @@ test(
     }),
   30000,
 )
+
+test('both comparison sides omit encrypted and sensitive values, including their change counts', async () => {
+  const { Model, text } = await import('../src/models/declarations.js')
+  const { randomBytes } = await import('node:crypto')
+  const model = 'reviewable'
+  const schema = Model.collection({ name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
+    fields: { title: text(), privateCode: text({ encrypted: true }), restricted: text({ sensitive: true }) } })
+  await scenario(async ({ dashboard, services: { api } }) => {
+    const client = await dashboard()
+    const { id, version } = await api.create({ model, data: { title: 'Same', privateCode: 'Protected one', restricted: 'Hidden one' } })
+    const original = (await api.findRevisions({ model, id })).results[0]
+    const edit = await api.update({ model, id, expectedVersion: version,
+      data: { privateCode: 'Protected two', restricted: 'Hidden two' } })
+    const point = 'revision:' + original.id
+    for (const [a, b] of [[point, 'draft'], ['draft', point]]) {
+      const result = await client.getRevisionComparison(model, id, a, b)
+      expect(result.left.snapshot).toEqual({ title: 'Same' })
+      expect(result.right.snapshot).toEqual({ title: 'Same' })
+      expect(result.diff.changedFields).toEqual([])
+      expect(JSON.stringify(result)).not.toMatch(/Protected|Hidden|privateCode|restricted/)
+    }
+    await expect(api.restoreRevision({ model, id, revisionId: original.id, expectedVersion: version })).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+    expect((await api.findById({ model, id })).version).toBe(edit.version)
+  }, [], undefined, undefined, undefined, { models: [schema], encryption: { key: randomBytes(32).toString('base64') } })
+}, 30000)

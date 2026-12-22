@@ -10,8 +10,9 @@ import { zonedLocalTimeToIso } from 'aonida/dashboard/workspace/time/zoned-time.
 import { useBootstrap, useDashboardClient } from 'aonida/dashboard/api/dashboard-queries.js'
 import { localeName } from 'aonida/dashboard/components/locale-label.js'
 
-export function PublicationScheduleModal({ model, documentId, version, action, window, existing, availableLocales, publishedLocales, currentLocale, includeSharedDefault, onClose }: {
+export function PublicationScheduleModal({ model, documentId, version, action, window, existing, initialDate, initialZone, availableLocales, publishedLocales, currentLocale, includeSharedDefault, onClose }: {
   model: string; documentId: string; version: number; action: 'publish' | 'unpublish'; window: boolean
+  initialDate?: string; initialZone?: string
   existing?: DashboardPublicationSchedule | undefined
   availableLocales: readonly string[]; publishedLocales: readonly string[]; currentLocale?: string | undefined; includeSharedDefault: boolean; onClose(): void
 }) {
@@ -23,11 +24,11 @@ export function PublicationScheduleModal({ model, documentId, version, action, w
   const target = bootstrap?.models.find(item => item.id === model)
   const actions = target && dashboardActions(target)
   const choices = existing?.locales ?? (action === 'publish' ? availableLocales : publishedLocales)
-  const [timeZone, setTimeZone] = useState(existing?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC')
-  useEffect(() => { if (!existing && projectTimeZone) setTimeZone(projectTimeZone) }, [existing, projectTimeZone])
+  const [timeZone, setTimeZone] = useState(existing?.timeZone ?? initialZone ?? projectTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC')
+  useEffect(() => { if (!existing && !initialZone && projectTimeZone) setTimeZone(projectTimeZone) }, [existing, initialZone, projectTimeZone])
   const [windowEnabled, setWindowEnabled] = useState(window)
   const [selected, setSelected] = useState<readonly string[]>(existing?.locales ?? (currentLocale && choices.includes(currentLocale) ? [currentLocale] : choices.slice(0, 1)))
-  const [when, setWhen] = useState(() => existing ? zonedDateTimeValue(new Date(existing.startsAt), existing.timeZone) : zonedDateTimeValue(new Date(Date.now() + 5 * 60_000), timeZone))
+  const [when, setWhen] = useState(() => existing ? zonedDateTimeValue(new Date(existing.startsAt), existing.timeZone) : initialDate && initialDate > zonedDateTimeValue(new Date(), timeZone).slice(0, 10) ? initialDate + 'T09:00' : zonedDateTimeValue(new Date(Date.now() + 5 * 60_000), timeZone))
   const [ends, setEnds] = useState(() => existing?.endsAt ? zonedDateTimeValue(new Date(existing.endsAt), existing.timeZone) : '')
   const [includeShared, setIncludeShared] = useState(existing?.includeShared ?? includeSharedDefault)
   const [busy, setBusy] = useState(false)
