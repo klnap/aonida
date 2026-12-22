@@ -2,7 +2,7 @@
 
 Use a workflow when a business process branches on earlier results, waits for an event, or requires explicit recovery. Use an Operation for one business action, a Job for independent background work, a Batch for independent Jobs and a Chain for a fixed sequence. Apps without declared workflows do not register a workflow worker or subscribe to events.
 
-## Import an article
+## Example Usage — import an article
 
 The model in this example is an existing unlocalized, publishable `article` with a text title. Register the module in the same App as that model.
 
@@ -34,10 +34,12 @@ export const articles = Module({
 Run the standard reviewed `aonida migrate` before deploying workers. Use a current signed-in user Actor returned by `app.auth.authenticate`. The user must have the necessary model, field and action permissions.
 
 ```ts
-const id = await app.workflows.start('articles.import', { title: 'News' }, {
+import { workflows } from 'aonida'
+
+const id = await workflows.start('articles.import', { title: 'News' }, {
   actor, idempotencyKey: sourceId,
 })
-const state = await app.workflows.wait(id, { actor, timeoutMs: 500 })
+const state = await workflows.wait(id, { actor, timeoutMs: 500 })
 if (state.status === 'succeeded') console.log(state.output.id)
 ```
 
@@ -62,11 +64,11 @@ For a reusable provider action use `Step({ name, mode, input, output, async run(
 A safe transient failure can throw `new WorkflowRetry()`. Local rollback and explicit idempotency permit up to three business attempts with delayed backoff. Job delivery and lease recovery have separate budgets. An interrupted invocation counts toward the three business attempts. Cancelling during an idempotent retry delay requires reconciliation because the provider may already have accepted the request. External ambiguity enters `reconcile`. Verify provider records against the specific entry in `pendingInvocations`. The `pending` list contains labels for inspection only. Only a current Super Admin can record the evidence reference, and the original execution grant must still be valid.
 
 ```ts
-const state = await app.workflows.get(id, { actor })
+const state = await workflows.get(id, { actor })
 if (state?.status === 'reconcile') {
   const occurrence = state.pendingInvocations.find(item => item.key === verifiedKey)
   if (occurrence && occurrence.invocation === verifiedInvocation) {
-    await app.workflows.reconcile(id, {
+    await workflows.reconcile(id, {
       actor, ...occurrence, evidence: receiptReference,
       outcome: 'committed', output: verifiedResult,
     })

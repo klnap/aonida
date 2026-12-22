@@ -24,9 +24,10 @@ export default Config({
 With a verified actor and existing unit and order IDs, execute the registered operation. Keep the same key and payload across retries of that intent.
 
 ```ts
+import { api } from 'aonida'
 import { reserve } from 'example-rentals'
 
-const confirmation = await app.api.execute(reserve, {
+const confirmation = await api.execute(reserve, {
   unitId, orderId, expectedVersion: 1, start: '2027-06-10', end: '2027-06-13',
 }, { actor, idempotencyKey })
 ```

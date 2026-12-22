@@ -1,3 +1,4 @@
+import { activate, deactivate, withinApp } from './runtime.js'
 import { tagFacade, type Tags } from './tags.js'
 import { bindControlledWrite, businessActivity } from '../../../modules/content/controlled.js'
 import { rateLimiter, BudgetExceeded, type Budget } from './rate-limit.js'
@@ -250,7 +251,7 @@ type ModuleAPIs<C> = C extends { readonly modules: readonly (infer M)[] }
   ? { [D in M as D extends { readonly name: infer N extends string } ? N : never]:
       import('../models/module-definition.js').ModuleAPIOf<D> }
   : 'modules' extends keyof C ? Record<string, unknown> : Record<never, never>
-type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' | 'workflows'> & {
+export type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' | 'workflows'> & {
   readonly modules: ModuleResolver<ModuleAPIs<C>>
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
@@ -271,7 +272,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     async deliverEvent(id, event, signal) {
       const listener = durable.get(id)
       if (!listener || listener.name !== event.name) throw new OperationError('INVALID_CONFIG', 'The durable event handler is unavailable.')
-      await listener.run(event, signal)
+      await withinApp(application, () => listener.run(event, signal), application)
     },
   })
   const { services, authentication } = resources
@@ -283,7 +284,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   const modules = services.moduleLifecycle
   const track = <T>(work: () => T | Promise<T>): Promise<T> => {
     if (lifecycle !== 'active') return Promise.reject(new OperationError('INVALID_OPERATION', 'The application is closing or closed.'))
-    const pending = Promise.resolve().then(work)
+    const pending = Promise.resolve().then(() => withinApp(application, work))
     executions.add(pending)
     void pending.finally(() => executions.delete(pending)).catch(() => undefined)
     return pending
@@ -318,8 +319,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     if (active?.workflow && (!operation || operation.workflow !== 'transactional' || operation.access.humanOnly || operation.access.permission === 'human' || services.modules.getOperation(operation.name) !== operation))
       return Promise.reject(new OperationError('INVALID_OPERATION', 'Workflow Operations must be registered and transactional.'))
     if (!operation) return Promise.reject(new OperationError('OPERATION_NOT_FOUND', `Application operation "${typeof operationOrName === 'string' ? operationOrName : operationOrName.name}" is not registered.`))
+    const owner = services.modules.getOperation(operation.name) === operation ? modules.operationOwner(operation.name) : undefined
+    const app = owner ? modules.view(owner) : application
     let input: unknown
-    try { input = operation.input.parse(rawInput) }
+    try { input = withinApp(application, () => operation.input.parse(rawInput), app) }
     catch (error) {
       const issues = validationIssuesFrom(error)
       const first = issues[0]
@@ -328,7 +331,6 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         ...(first ? { validation: { path: first.path, reason: 'invalid', literalMessage: first.message } } : {}),
       }))
     }
-    const owner = services.modules.getOperation(operation.name) === operation ? modules.operationOwner(operation.name) : undefined
     if ((operation.rateLimit || operation.idempotent || operation.management) && !owner)
       return Promise.reject(new OperationError('INVALID_OPERATION', 'Register this business operation in a module.'))
     const authorize = (actor: TrustedActor) => {
@@ -345,8 +347,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     return runAuthorized(execution, async base => {
       authorize(base.actor)
       const parent = services.execution.current()!
-      const scope = { ...parent, ...(base.locale && { locale: base.locale }) }
-      const app = owner ? modules.view(owner) : application
+      const scope = { ...parent, view: app, ...(base.locale && { locale: base.locale }) }
       return services.execution.run(scope, async () => {
         const live = () => services.execution.current() === scope && !!parent.isActive?.()
         const ctx = Object.freeze({ ...makeContext(parent.transaction!, parent.context, base.actor, base.locale, live, owner, operation.name), app })
@@ -428,6 +429,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
 
   const close = (): Promise<void> => closing ??= (async () => {
     lifecycle = 'closing'
+    deactivate(application)
     jobShutdown.abort(new Error('The application is shutting down.'))
     moduleShutdown.abort(new Error('The application is shutting down.'))
     const failures: unknown[] = []
@@ -747,6 +749,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Application startup failed and resource cleanup also reported an error.') }
     throw error
   }
+  activate(publicApp)
   return { app: publicApp, services, authentication, origin: resources.origin, ready, close, dispatch: track, runRequest }
 }
 

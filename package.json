@@ -17,7 +17,7 @@
     "i18n:check": "bun scripts/check-dashboard-i18n.ts",
     "build": "vp run build:workspace",
     "build:packages": "vp run build:distributions",
-    "typecheck": "bun run build && bun run --filter @aonida/sdk typecheck && bun run --filter @aonida/playground typecheck && bun run --filter @aonida/modules typecheck && tsc -p packages/aonida/tsconfig.consumer.json && bun run --filter @aonida/web typecheck",
+    "typecheck": "bun run build && bun run --filter @aonida/sdk typecheck && bun run --filter @aonida/playground typecheck && bun run --filter @aonida/modules typecheck && tsc -p packages/aonida/tsconfig.consumer.json && tsc -p packages/aonida/tsconfig.registered.json && bun run --filter @aonida/web typecheck",
     "playground": "bun run --filter @aonida/playground example:registry",
     "dashboard": "bun run --filter @aonida/playground dashboard",
     "dashboard:serve": "bun run --filter @aonida/playground dashboard:serve",

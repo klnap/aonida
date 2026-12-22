@@ -44,13 +44,15 @@ The same configuration works with `Model.singleton()` for global discovery. Sing
 Use a verified actor from [application execution](application.md). Never pass through client-provided permissions.
 
 ```ts
+import { api } from 'aonida'
+
 const options = { actor }
-const page = await app.api.find({
+const page = await api.find({
   model: 'article', search: 'architecture', locale: 'en', pagination: { page: 1, limit: 20 },
 }, options)
-const all = await app.api.search({ query: 'architecture' }, options)
-const articlesOnly = await app.api.search({ model: 'article', query: 'architecture' }, options)
-const hits = await app.api.search({
+const all = await api.search({ query: 'architecture' }, options)
+const articlesOnly = await api.search({ model: 'article', query: 'architecture' }, options)
+const hits = await api.search({
   model: ['article', 'author'], query: 'architecture', locale: 'en', pagination: { limit: 10 },
 }, options)
 ```
@@ -130,7 +132,7 @@ if (after) {
 }
 ```
 
-Use per-model sorting in grouped search or a single-model query. The group budget is 200 results across up to ten models. The Local API accepts an actor as the second argument, for example `app.api.search({ query: 'christmas', model: ['article', 'product'] }, { actor })`. Local global results contain authorized editorial summaries. Use a grouped model map for local document projections and filters.
+Use per-model sorting in grouped search or a single-model query. The group budget is 200 results across up to ten models. The Local API accepts an actor as the second argument, for example `api.search({ query: 'christmas', model: ['article', 'product'] }, { actor })`. Local global results contain authorized editorial summaries. Use a grouped model map for local document projections and filters.
 
 ### Structured highlights
 

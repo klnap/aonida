@@ -1,3 +1,4 @@
+import { api as local, cache, modules, jobs, events } from '../src/application/facades.js'
 import { expect, test } from 'vite-plus/test'
 import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
@@ -41,9 +42,12 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       async run({ app, ctx, input }) {
         expect(ctx.locale).toBe('en')
         expect(() => app.modules.has('loans')).toThrow(/must declare/)
-        const doc = await app.api.create({ model, data: { title: input } })
-        await ctx.app.events.emit(event, doc.id)
-        await app.jobs.enqueue(job.name, doc.id)
+        expect(() => modules.has('loans')).toThrow(/must declare/)
+        await expect(local.execute('loans.issue', true)).rejects.toMatchObject({ code: 'MODULE_DEPENDENCY_NOT_DECLARED' })
+        expect(await cache.set('transaction', input)).toBe(false)
+        const doc = await local.create({ model, data: { title: input } })
+        await events.emit(event, doc.id)
+        await jobs.enqueue(job.name, doc.id)
         expect(await pending()).toHaveLength(0)
         return doc.id
       },
@@ -52,7 +56,10 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       name: 'inventory',
       events: [event],
       operations: [reserve], jobs: [job],
-      api: ({ app }) => ({ reserve: (title: string) => app.api.execute(reserve, title) }),
+      api: () => ({ reserve: (title: string) => {
+        expect(() => modules.has('inventory')).toThrow(/must declare/)
+        return local.execute(reserve, title)
+      } }),
     })
     const issue = Operation({
       name: 'loans.issue',
@@ -61,8 +68,10 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       async run({ app, ctx, input }) {
         expect(ctx.app).toBe(app)
         expect(() => ctx.app.modules.has('notifications')).toThrow(/must declare/)
-        const api = app.modules.get('inventory') as { reserve(title: string): Promise<string> }
+        const api = modules.get('inventory') as { reserve(title: string): Promise<string> }
         const id = await api.reserve('Book')
+        expect(modules.has('inventory')).toBe(true)
+        expect(modules.optional('absent')).toBeUndefined()
         expect((await app.api.find({ pagination: { total: true }, model })).results.map((doc) => doc.id)).toEqual([id])
         if (!input) throw Error('rollback probe')
         return id
@@ -70,7 +79,7 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
     })
     const loans = Module({
       name: 'loans',
-      modules: { required: ['inventory'] },
+      modules: { required: ['inventory'], optional: ['absent'] },
       operations: [issue],
     })
     const grant = 'notices:send'
@@ -92,6 +101,7 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
             event,
             ({ payload, app }) => {
               expect(() => app.modules.has('inventory')).toThrow(/must declare/)
+              expect(() => modules.has('inventory')).toThrow(/must declare/)
               delivered.push(payload)
             },
             { id: 'notifications.reserved' },

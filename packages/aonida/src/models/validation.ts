@@ -30,6 +30,7 @@ export interface ValidationRuntime {
   readonly actor?: Actor | undefined
   readonly signal?: AbortSignal | undefined
   readonly report?: (advice: Advisory) => void
+  runFor?<T>(model: string, field: string | undefined, work: () => T): T
   readonly modulesFor?: (model: string, field?: string) => import('./types.js').ModuleResolver<Record<string, unknown>> | undefined
 }
 type ValidationApp = { readonly modules: import('./types.js').ModuleResolver<Record<string, unknown>> }
@@ -141,6 +142,8 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
     }
     return { warning: report('warning'), info: report('info') }
   }
+  const runFor = <T>(field: string | undefined, work: () => T) =>
+    runtime.runFor ? runtime.runFor(model.id, field, work) : work()
   const appFor = (path?: string): ValidationApp | undefined => {
     const modules = runtime.modulesFor?.(model.id, path)
     return modules && Object.freeze({ modules })
@@ -173,7 +176,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
         let required: boolean
         try {
           required = typeof requirement === 'function'
-            ? requirement({ document: dependencies(), parent: parent === data ? dependencies() : immutableSnapshot(parent), path, locale })
+            ? runFor(field.path, () => requirement({ document: dependencies(), parent: parent === data ? dependencies() : immutableSnapshot(parent), path, locale }))
             : evaluateCondition(requirement, leaf => conditionValue(leaf, parent, data))
           if (typeof required !== 'boolean') throw new TypeError()
         } catch { throw new ValidationError('The required predicate must return a boolean.') }
@@ -191,8 +194,8 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
         if (ready) {
           const { actor, signal } = snapshot()
           const document = dependencies()
-          const choices = await loadFieldOptions(field.resolveOptions, { document, actor, signal, path, locale, model: model.id,
-            parent: parent === data ? document : immutableSnapshot(parent), app: appFor(field.path) })
+          const choices = await runFor(field.path, () => loadFieldOptions(field.resolveOptions!, { document, actor, signal, path, locale, model: model.id,
+            parent: parent === data ? document : immutableSnapshot(parent), app: appFor(field.path) }))
           const available = new Set(choices.map(choice => choice.value))
           accepted = field.type === 'multiSelect' || field.type === 'checkboxGroup'
             ? Array.isArray(value) && value.every(item => available.has(item))
@@ -203,11 +206,13 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
       }
       const validate = field.validate
       if (validate && (value !== undefined || typeof validate === 'function' && (!draft || !model.publishing))) {
-        const schema = typeof validate === 'function'
-          ? resolveSchema(() => validate({ ...snapshot(), app: appFor(field.path), ...feedback(path), schema: nativeSchema(field), path,
-            parent: parent === data ? snapshot().document : immutableSnapshot(parent), value: immutableSnapshot(value) }))
-          : validate
-        await parseCandidate(schema, value, path, false, redact)
+        await runFor(field.path, async () => {
+          const schema = typeof validate === 'function'
+            ? resolveSchema(() => validate({ ...snapshot(), app: appFor(field.path), ...feedback(path), schema: nativeSchema(field), path,
+              parent: parent === data ? snapshot().document : immutableSnapshot(parent), value: immutableSnapshot(value) }))
+            : validate
+          await parseCandidate(schema, value, path, false, redact)
+        })
       }
       if (field.type === 'group' && field.fields && record(value)) {
         await visit(validators(field.fields), value, path)
@@ -228,8 +233,10 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
   runtime.signal?.throwIfAborted()
   const validate = model.validate
   if (validate) {
-    const schema = typeof validate === 'function' ? resolveSchema(() => validate({ ...snapshot(), app: appFor(), schema: documentSchema })) : validate
-    await parseCandidate(schema, data, 'document', draft, redact)
+    await runFor(undefined, async () => {
+      const schema = typeof validate === 'function' ? resolveSchema(() => validate({ ...snapshot(), app: appFor(), schema: documentSchema })) : validate
+      await parseCandidate(schema, data, 'document', draft, redact)
+    })
     runtime.signal?.throwIfAborted()
   }
 }

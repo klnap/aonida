@@ -53,7 +53,7 @@ A transfer to a different migration owner requires [reviewed adoption and replay
 Put these exports in `src/index.ts` of an ESM package. A warehouse limit belongs to inventory. Only the integration needs to know whether an order exists and fits the limit. This check is advisory. For a reservation, recheck the stock and document version inside an [authorized Operation](business-operations.md).
 
 ```ts
-import { Config, Model, Module } from 'aonida'
+import { api, Config, Model, Module } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
@@ -68,8 +68,8 @@ export const inventory = Module({
 export const orders = Module({
   name: 'orders',
   models: [Model.collection({ name: 'order', fields: { number: text() } })],
-  api: ({ app }) => ({
-    exists: async (id: string) => !!await app.api.findById({ model: 'order', id }),
+  api: () => ({
+    exists: async (id: string) => !!await api.findById({ model: 'order', id }),
   }),
 })
 
@@ -187,12 +187,12 @@ Existing physical lookup columns stay bound to the installation. Historical lite
 A custom endpoint needs two independent authorized reads. Pass the original Fetch request to `withRequest`. The host still owns its HTTP method, origin, CSRF, size limits and safe response handling.
 
 ```ts
-import type { App } from 'aonida'
+import { api, type App } from 'aonida'
 
 export function editorialPage(app: App, request: Request) {
   return app.withRequest(request, async () => ({
-    articles: await app.api.find({ model: 'article', locale: 'en' }),
-    authors: await app.api.find({ model: 'author', locale: 'en' }),
+    articles: await api.find({ model: 'article', locale: 'en' }),
+    authors: await api.find({ model: 'author', locale: 'en' }),
   }))
 }
 ```

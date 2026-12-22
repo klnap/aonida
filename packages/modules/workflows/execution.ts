@@ -8,7 +8,7 @@ import { Blocked, digest, encode, schemaIdentity, Incompatible, type Run } from 
 import type { AnyWorkflow } from './contracts.js'
 import type { Catalog, Task } from './plan.js'
 
-export type Services = Pick<AppServices,'api'|'modules'|'execution'|'accessManagement'|'permissions'> & { getApp: () => App }
+export type Services = Pick<AppServices,'api'|'modules'|'execution'|'accessManagement'|'permissions'> & { getApp: () => App; runOwned<T>(owner: string, work: () => T): T }
 export type Transaction = DatabaseTransaction & Required<Pick<DatabaseTransaction,'workflows'|'jobs'>>
 export function store(db: DatabaseTransaction): asserts db is Transaction {
   if (!db.workflows || !db.jobs?.fence)
@@ -30,6 +30,11 @@ export async function queue(db: Transaction, run: Run, at = Date.now()) {
 }
 export function catalog(services: Services, root: AnyWorkflow, actor: TrustedActor): Catalog {
   return {
+    bind(definition, work) {
+      const owner = services.modules.ordered.find(module => module.workflows?.some(item => item === definition))
+      if (!owner) throw new Incompatible()
+      return services.runOwned(owner.name, work)
+    },
     operation(value) {
       const action = services.modules.getOperation(value)
       if (!action || action.workflow !== 'transactional' || services.modules.getOperation(action.name) !== action)

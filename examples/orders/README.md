@@ -26,15 +26,13 @@ Create an order with a unique number. The default state is pending. Open its wor
 The same operation can run on the server.
 
 ```ts
-import { createApp } from 'aonida'
+import { api, createApp } from 'aonida'
 import config from './app.config.js'
 import { shipOrder } from './operations/ship-order.operation.js'
 
 const app = await createApp(config)
 export async function ship(request: Request, id: string, expectedVersion: number, idempotencyKey: string) {
-  const identity = await app.auth.authenticate(request)
-  if (identity.status !== 'ok') throw new Error('Sign in to ship an order.')
-  return app.api.execute(shipOrder, { id, expectedVersion }, { actor: identity.actor, idempotencyKey })
+  return app.withRequest(request, () => api.execute(shipOrder, { id, expectedVersion }, { idempotencyKey }))
 }
 ```
 

@@ -2,7 +2,7 @@
 
 See [encryption and data protection](encryption.md) for protected field, index, cache and migration rules.
 
-Omit `providers.cache` to disable storage. Use `app.cache` for JSON data that may be briefly stale and is safe for **every** caller in its scope. Eligible published Content queries separately enforce exact PostgreSQL versions. Both paths use the same App coordinator, provider and disposal lifecycle. Neither requires a worker or notifications.
+Omit `providers.cache` to disable storage. Use `cache` for JSON data that may be briefly stale and is safe for **every** caller in its scope. Eligible published Content queries separately enforce exact PostgreSQL versions. Both paths use the same App coordinator, provider and disposal lifecycle. Neither requires a worker or notifications.
 
 ## Example Usage — Serverless application
 
@@ -78,27 +78,31 @@ Protected diagnostics include shared codec totals under `content-cache`. Check `
 For a store-wide, non-sensitive summary, calculate totals once and invalidate after a successful order commit. Handle unsuccessful invalidation according to the acceptable stale window. Keep user-specific reports outside this cache.
 
 ```ts
+import { cache } from 'aonida'
+
 declare function totals(): Promise<{ orders: number, revenue: number, recentCustomers: number }>
-const summary = () => app.cache.remember('dashboard:v1', { ttl: 60, tags: ['orders'] }, totals)
+const summary = () => cache.remember('dashboard:v1', { ttl: 60, tags: ['orders'] }, totals)
 const revenue: number = (await summary()).revenue
-const afterOrderCommit = () => app.cache.invalidate({ tags: ['orders'] })
-const live = await app.cache.remember('dashboard:v1', { bypass: true }, totals)
+const afterOrderCommit = () => cache.invalidate({ tags: ['orders'] })
+const live = await cache.remember('dashboard:v1', { bypass: true }, totals)
 ```
 
 ## Example Usage — Product catalog
 
-Tag both the featured list and count, including empty results. A merchandising change can affect either one.
+Use only public, published English data shared by every caller. Tag both the featured list and count, including empty results. A merchandising change can affect either one.
 
 ```ts
+import { cache } from 'aonida'
+
 type Product = { id: string, title: string }
 declare function featured(): Promise<Product[]>
 declare function countProducts(): Promise<number>
-await app.cache.set('featured:en', await featured(), { ttl: 600, tags: ['products', 'featured'] })
-await app.cache.set('count', await countProducts(), { ttl: 600, tags: ['products'] })
-const products = await app.cache.get<Product[]>('featured:en')
-const known = await app.cache.has('count')
-const afterCatalogCommit = () => app.cache.invalidate({ tags: ['products'] })
-await app.cache.delete('count')
+await cache.set('featured:en', await featured(), { ttl: 600, tags: ['products', 'featured'] })
+await cache.set('count', await countProducts(), { ttl: 600, tags: ['products'] })
+const products = await cache.get<Product[]>('featured:en')
+const known = await cache.has('count')
+const afterCatalogCommit = () => cache.invalidate({ tags: ['products'] })
+await cache.delete('count')
 ```
 
 ## SQLite on one host
@@ -156,12 +160,14 @@ For a disposable reset, stop **every** process using the file, verify ownership,
 Core supplies an owner-bound App view in module setup, services and API factories. Another module using the same key has a different journal. Keep reservations inside an authoritative database transaction.
 
 ```ts
+import { cache } from 'aonida'
+
 declare function availableUnits(): Promise<number>
 const inventory = Module({
   name: 'inventory',
-  api: ({ app }) => ({
-    summary: () => app.cache.remember('summary', { ttl: 30, tags: ['stock'] }, availableUnits),
-    changed: () => app.cache.invalidate({ tags: ['stock'] }),
+  api: () => ({
+    summary: () => cache.remember('summary', { ttl: 30, tags: ['stock'] }, availableUnits),
+    changed: () => cache.invalidate({ tags: ['stock'] }),
   }),
 })
 const shop = await createApp(Config({ database, modules: [inventory], providers: { cache: memoryCache() } }))
@@ -174,8 +180,10 @@ await shop.close()
 Cache a validated public response across callers. Exclude credentials, headers, session data and personal information from keys, values and tags.
 
 ```ts
+import { cache } from 'aonida'
+
 declare function fetchPublicRates(): Promise<Record<string, number>>
-const rates = await app.cache.remember('public-rates:EUR:v1', fetchPublicRates)
+const rates = await cache.remember('public-rates:EUR:v1', fetchPublicRates)
 ```
 
 ## Example Usage — Cache disabled

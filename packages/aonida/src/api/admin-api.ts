@@ -2825,11 +2825,13 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
               !isRoleQueryablePath(model.id, compiled.fields, key.replace(/^\$root\./, ''), grants))) throw denied()
       }
       const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
-      const modules = runtime.fieldRuntime()?.modulesFor?.(model.id, field.path)
-      const choices = await requestedOptions(field, body.values, {
+      const scope = runtime.fieldRuntime()
+      const modules = scope?.modulesFor?.(model.id, field.path)
+      const load = () => requestedOptions(field, body.values, {
         model: model.id, actor: Object.freeze({ type: actor.type, id: actor.id }), locale,
         signal: context.req.raw.signal, app: modules ? Object.freeze({ modules }) : undefined,
       })
+      const choices = await (scope?.runFor ? scope.runFor(model.id, field.path, load) : load())
       return context.json({ options: choices.map(choice => ({ value: choice.value,
         label: resolveDashboardText(choice.label, locale ?? 'en') ?? choice.value })) })
     } catch (error) { return handleError(context, error) }

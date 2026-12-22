@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": { "noEmit": true },
-  "include": ["src/models/declarations.type-test.ts", "consumer-test/dashboard-contracts.type-test.ts", "consumer-test/workflows.type-test.ts", "consumer-test/modules.type-test.ts"]
+  "include": ["src/models/declarations.type-test.ts", "consumer-test/dashboard-contracts.type-test.ts", "consumer-test/workflows.type-test.ts", "consumer-test/modules.type-test.ts", "consumer-test/facades.type-test.ts"]
 }
