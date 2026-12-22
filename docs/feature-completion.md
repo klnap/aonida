@@ -12,6 +12,10 @@
 
 **VERIFIED** with the [packed Dashboard](aonida/dashboard.md#navigation-feedback) in Chromium. Slow reads keep the shell, block stale interactions and show delayed progress. Cached history did not flash or repeat the list request. Interruption, reduced motion, lazy Orders and recovery after one denied read passed.
 
+## Team activity freshness
+
+**VERIFIED** [team visibility and evidence](aonida/dashboard.md#team-activity) on PostgreSQL and Chromium. Each drawer open added one HTTP request (four SQL statements including authentication, one roster query). Closing, short idle and frozen-tab windows, navigation and a second editor added no team requests or writes. Existing session and coordination traffic is separate. Expired and removed sessions, multiple logins, scoped membership, avatar fallback and local age boundaries are covered.
+
 ## CLI model inspection
 
 [Example Usage](aonida/cli-and-diagnostics.md#example-usage--audit-a-customer-before-import) · [Offline regression](../packages/aonida/src/model-inspection.test.ts). Model reports expose effective field provenance, encryption, search participation, lifecycle and planned indexes. Inspection omits default values and installation-bound lookup names. Use explicit database inspection for schema drift.

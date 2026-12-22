@@ -341,6 +341,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const requestUrl = new URL(context.req.raw.url)
     // This exact POST is authorized by the registered Operation inside the authenticated request scope.
     const business = context.req.method === 'POST' && /^\/api\/admin\/management\/v1\/operations\/[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(requestUrl.pathname)
+    const teamRequest = context.req.method === 'GET' && requestUrl.pathname === '/api/admin/account/team-activity'
     const avatarRequest = requestUrl.pathname === '/api/admin/account/avatar' || /^\/api\/admin\/account\/avatar\/[^/]+$/.test(requestUrl.pathname)
     const ownNotifications = context.req.method === 'GET' && (/^\/api\/admin\/notifications(?:\/[a-z0-9-]+)?$/.test(requestUrl.pathname) || requestUrl.pathname === '/api/admin/notification-preferences') ||
       context.req.method === 'POST' && requestUrl.pathname === '/api/admin/notifications/read-state' ||
@@ -351,7 +352,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const fieldOptionsRequest = context.req.method === 'POST' && /^\/api\/admin\/models\/[^/]+\/field-options$/.test(requestUrl.pathname)
     const presenceRequest = /^(GET|POST|DELETE)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/(?:presence|coordination)$/.test(requestUrl.pathname)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
-      (personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || paletteRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
+      (personalTablePreference || teamRequest || avatarRequest || ownNotifications || commentRequest || presenceRequest || paletteRequest || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
         requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
       const roleResolution = authentication.roleActor
         ? authentication.roleActor(context.req.raw)
@@ -408,7 +409,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
-          const decision = business || personalTablePreference || avatarRequest || ownNotifications || commentRequest || presenceRequest || fieldOptionsRequest || paletteRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
+          const decision = business || personalTablePreference || teamRequest || avatarRequest || ownNotifications || commentRequest || presenceRequest || fieldOptionsRequest || paletteRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, roleActor)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', actor: roleActor, setCookies: sessionActor.setCookies }
       }
@@ -2691,6 +2692,14 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
 
   const editorUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  app.get('/api/admin/account/team-activity', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const viewer = humanIssuer()
+      const people = await runtime.database?.accessControl?.teamActivity?.(viewer) ?? []
+      return context.json({ viewer: 'user:' + viewer, people })
+    } catch (error) { return handleError(context, error) }
+  })
   app.get('/api/admin/account/avatar/:id', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {

@@ -208,7 +208,10 @@ export const en = {
   account: {
     title: 'Account',
     teamActivity: 'Team activity',
-    activityHint: 'Approximate activity from recent sessions. Times update when the workspace refreshes.',
+    activityHint: 'Recent sign-ins and interactions. Times are approximate and do not indicate who is online or editing.',
+    activeWithinMinute: 'Within the last minute',
+    noRecentActivity: 'No recent activity',
+    teamUnavailable: 'Could not refresh team activity.',
     recentlyActive: 'Recently active',
     lastActive: 'Last active',
     searchTeam: 'Search team members',

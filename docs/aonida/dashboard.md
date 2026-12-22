@@ -88,3 +88,18 @@ shows all available languages. Hiding a column preserves its draft, source-copy 
 and errors. Use **Show hidden edits or errors** to review them before saving. Save includes
 all changed languages, including hidden ones. Each language still uses the normal permission
 and version checks. A failed save can leave earlier languages saved and later edits pending.
+
+## Team activity
+
+### Use Cases
+
+- A newsroom checks which teammates have interacted recently before coordinating a handover.
+- An editor returning to a shared document checks the document's collaboration controls for field ownership.
+
+### Example Usage
+
+Open **Team activity** in the header to find a colleague by name. A recent sign-in or interaction during the past five minutes appears under **Recently active**. The first minute is labelled separately. Older timestamps appear under **Last active** for up to an hour, subject to session expiration. A colleague without a qualifying session has no recent timestamp. Check the document presence and field controls before editing. A recent interaction proves neither current connectivity nor a lease.
+
+The header uses the most recent workspace or drawer snapshot. Opening the drawer requests a fresh, private list of up to 100 active accounts including the viewer. The viewer is excluded from the display. Administrators can see the installation team. Other users see shared team members. Times age locally while visible. Revocation, logout and membership changes take effect on the next authenticated read. Another live device can still provide evidence. A disconnected device can leave stale evidence until expiry.
+
+The Dashboard reuses throttled, trusted interactions in visible tabs and session timestamps. Passive checks do not renew activity. No activity history, session identifiers, device details or document locations are sent in the team list. The view needs only the configured PostgreSQL pool and works with request-scoped servers. It adds no worker, persistent connection, polling interval or activity writes.

@@ -129,7 +129,8 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     async teamActivity(viewer) {
       const rows = await db.execute(sql`SELECT u.id, u.name, c.avatar ->> 'id' AS avatar,
         (SELECT max(s."updatedAt") FROM public.session s WHERE s."userId" = u.id
-          AND s."updatedAt" <= clock_timestamp()) AS activity
+          AND s."updatedAt" BETWEEN s."createdAt" AND statement_timestamp()
+          AND s."expiresAt" > statement_timestamp() AND s."updatedAt" > statement_timestamp() - interval '1 hour') AS activity
         FROM public.cms_users c JOIN public."user" u ON u.id = c.user_id
         WHERE c.status = 'active' AND ${visibleUser(viewer)}
         ORDER BY (u.id = ${viewer}) DESC, activity DESC NULLS LAST, u.id LIMIT 100`)
