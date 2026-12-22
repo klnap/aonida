@@ -1,4 +1,5 @@
-export { Dashboard, positionEntries } from './extensions/slots.js'
+export { Dashboard } from './app/dashboard-config.js'
+export { positionEntries } from './extensions/slots.js'
 export type { DashboardSlots, Position, SlotOverrides } from './extensions/slots.js'
 export { InjectionZone as Slot } from './extensions/injection-zone.js'
 export { DashboardApp } from './app/dashboard.js'

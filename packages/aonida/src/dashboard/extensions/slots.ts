@@ -1,6 +1,5 @@
 import type { ComponentType } from 'react'
 import type { DashboardExtension, DashboardInjectionContext, DashboardInjectionZoneContexts, DashboardWidget } from './dashboard-actions.js'
-import type { DashboardConfig } from '../app/mount.js'
 
 export interface Position {
   readonly order?: number
@@ -55,11 +54,6 @@ export type DashboardSlots = {
   readonly [K in keyof DashboardInjectionZoneContexts]?: SlotValue<DashboardInjectionZoneContexts[K]>
 } & Readonly<Record<string, SlotValue<any>>>
 export type SlotOverrides = Readonly<Record<string, false | (Position & { readonly component?: Component<DashboardInjectionContext> })>>
-
-type Declaration = Omit<DashboardExtension, 'id'> & { readonly id?: string }
-export function Dashboard<const T extends Declaration | DashboardConfig>(config: T): T {
-  return config
-}
 
 export function normalizeSlots(extension: DashboardExtension, overrides: SlotOverrides): DashboardExtension {
   const widgets = [...(extension.widgets ?? [])]

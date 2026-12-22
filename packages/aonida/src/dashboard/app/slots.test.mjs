@@ -1,9 +1,10 @@
+import { Dashboard } from './dashboard-config.js'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vite-plus/test'
-import { DashboardExtensionsContext, registerDashboardExtensions } from './dashboard-actions.js'
-import { InjectionZone, SlotAccess } from './injection-zone.js'
-import { bindDashboardModules, visibleExtensions, Dashboard, positionEntries, slotRegistry } from './slots.js'
+import { DashboardExtensionsContext, registerDashboardExtensions } from '../extensions/dashboard-actions.js'
+import { InjectionZone, SlotAccess } from '../extensions/injection-zone.js'
+import { bindDashboardModules, visibleExtensions, positionEntries, slotRegistry } from '../extensions/slots.js'
 
 const component = () => 'A'
 const slot = 'module.inventory.audit'
