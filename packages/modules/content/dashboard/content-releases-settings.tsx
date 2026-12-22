@@ -266,7 +266,7 @@ function ReleasePreview({ release, exit }: { release: DashboardContentRelease; e
     </div>
     {release.scheduledAt && <time dateTime={release.scheduledAt}>{new Date(release.scheduledAt).toLocaleString()}</time>}
     <Select value={String(index)} onValueChange={value => setIndex(Number(value))}>
-      <Select.Trigger aria-label={t('settings.contentReleases.document')}><Select.Value /></Select.Trigger>
+      <Select.Trigger aria-label={t('settings.contentReleases.document')}><Select.Value>{[entry.model, entry.documentId, locale].filter(Boolean).join(' · ')}</Select.Value></Select.Trigger>
       <Select.Content>{members.map(({ entry: member, locale: code }, position) =>
         <Select.Item key={position} value={String(position)}>{[member.model, member.documentId, code].filter(Boolean).join(' · ')}</Select.Item>)}</Select.Content>
     </Select>

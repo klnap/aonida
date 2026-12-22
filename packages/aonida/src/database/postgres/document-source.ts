@@ -78,11 +78,16 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
   if (preview) {
     // Shared values come from the first selected language only. A locale-only
     // withdrawal must never remove other published translations.
-    const manifest = localized || !model.localized ? preview : preview.filter(row => row.publish && row.shared)
+    const manifest = localized || !model.localized ? preview : preview.filter((row, index) => row.publish &&
+      (row.shared || !preview.some(other => other.id === row.id && other.shared) && preview.findIndex(other => other.id === row.id && other.publish) === index))
+      // Release restoration of a localized revision restores only its locale.
+      // Shared publication uses the reviewed working document.
+      .map(row => ({ ...row, revision: null }))
     const match = localized ? sql`m.id = r.parent_id AND m.locale = r.locale` : sql`m.id = r.id`
     const revision = localized ? sql`d.document_id = r.parent_id AND d.locale = r.locale` : sql`d.document_id = r.id AND d.locale IS NOT DISTINCT FROM m.locale`
     return sql`(SELECT ${sql.join(columns, sql`, `)}${links} FROM ${name} r
       LEFT JOIN jsonb_to_recordset(${JSON.stringify(manifest)}::jsonb) AS m(id text, locale text, revision text, publish boolean, shared boolean) ON ${match}
+        ${localized || !model.localized ? sql` ` : sql`AND (m.shared OR r.published_at IS NULL)`}
       LEFT JOIN ${revisions} d ON m.publish AND ${revision}
         AND (CASE WHEN m.revision IS NULL THEN d.status = 'draft' ELSE d.id = m.revision END)
       ${base}

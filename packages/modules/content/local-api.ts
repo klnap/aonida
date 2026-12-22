@@ -1466,10 +1466,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const stage = resolveStage(model, input.stage)
     const search = searchOptions(model, input)
     const output = measurementOutput(model, input.units)
-    const binding = { operation: 'find', ...(manifest && { perspective: input.perspective, releaseVersion: manifest.version }), ...(input.units && { units: input.units }), model: model.id, schema: model.fields, locale, stage, sort, where, search,
+    const binding = { operation: 'find', ...(manifest && { perspective: input.perspective, releaseVersion: manifest.version, chain: manifest.chain(model, locale) }), ...(input.units && { units: input.units }), model: model.id, schema: model.fields, locale, stage, sort, where, search,
       tags: input.tags, allLocales: input.allLocales, translation: input.translation, publication: input.publication,
       actor: input.context?.actor, authorization: input.context?.authorization }
-    const result = await connection.findDocuments({ model: model.id, ...(manifest && { preview: manifest.byModel.get(model.id) ?? [] }), ...search, ...await coveragePlan(model, where, connection),
+    const result = await connection.findDocuments({ model: model.id, ...(manifest && { preview: manifest.byModel.get(model.id) ?? [], previewChain: manifest.chain(model, locale) }), ...search, ...await coveragePlan(model, where, connection),
       window: { plan, secret: contentOptions?.cursorSecret, binding }, ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
     let docs = await Promise.all(result.records.map(record => {
       if (model.localization !== 'none' && !record.localeDocument && !input.allLocales && input.translation !== 'missing' && input.translation !== 'unpublished' && !includesMissingLocale(where)) throw new OperationError('DATABASE_OPERATION_ERROR', `Adapter returned a document without locale "${locale}".`)

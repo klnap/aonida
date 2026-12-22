@@ -4,7 +4,7 @@ import type { CompiledField, CompiledModel } from 'aonida/models/schema'
 import type { DatabaseOperations } from 'aonida/database'
 import type { ReleaseRow } from 'aonida/database/postgres/document-source'
 import { canManagePublication, permissionSegment } from '../../auth/field-access.js'
-import { effectiveModelLocales } from '../../localization/localization.js'
+import { effectiveModelLocales, localeChains } from '../../localization/localization.js'
 import type { FindInput, OperationContext, Where } from '../types.js'
 
 function unavailable(): never {
@@ -12,7 +12,7 @@ function unavailable(): never {
 }
 
 function unsafe(fields: readonly CompiledField[]): boolean {
-  return fields.some(field => field.encrypted || field.sensitive || field.type === 'computed' ||
+  return fields.some(field => field.encrypted || field.sensitive || field.type === 'computed' || field.type === 'generated' ||
     unsafe(field.fields ?? []) || field.blocks?.some(block => unsafe(block.fields)))
 }
 
@@ -21,6 +21,18 @@ export function previewAccess(model: CompiledModel, models: readonly CompiledMod
   if (auth && (auth.locales && auth.locales !== '*' || auth.models && auth.models !== '*')) unavailable()
   if (context?.actor?.type !== 'user' || !context.actor.id || !auth || model.access || unsafe(model.fields) ||
     !auth.superAdmin && (!auth.permissions.includes('documents:write') || !canManagePublication(model, models, auth.permissions))) unavailable()
+  const inspectTargets = (fields: readonly CompiledField[]) => {
+    for (const field of fields) {
+      for (const id of field.relationTo ? [field.relationTo] : field.targets ?? []) {
+        const target = models.find(candidate => candidate.id === id)
+        if (!target || target.access?.read !== undefined || !auth.superAdmin &&
+            !auth.permissions.includes('model.' + permissionSegment(id) + ':read')) unavailable()
+      }
+      if (field.fields) inspectTargets(field.fields)
+      for (const block of field.blocks ?? []) inspectTargets(block.fields)
+    }
+  }
+  inspectTargets(model.fields)
   return auth
 }
 
@@ -33,7 +45,8 @@ function hasStatus(where?: Where): boolean {
 export async function previewPlan(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput, model: CompiledModel) {
   const perspective = input.perspective!
   if (!perspective || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(perspective.release) ||
-    Object.keys(perspective).some(key => !['release','version','depth'].includes(key)) ||
+    Object.keys(perspective).some(key => !['release','version','depth','fallback'].includes(key)) ||
+    perspective.fallback !== undefined && typeof perspective.fallback !== 'boolean' ||
     !Number.isInteger(perspective.depth ?? 0) || (perspective.depth ?? 0) < 0 || (perspective.depth ?? 0) > 3 ||
     input.search !== undefined || input.stage === 'draft' || input.publication || input.translation || input.allLocales ||
     hasStatus(input.where) || !model.publishing)
@@ -47,7 +60,7 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
   const byModel = new Map<string, ReleaseRow[]>()
   const visited = new Set<string>()
   const parents = new Set<string>()
-  const state = release.entries.some(entry => entry.locales.length) ? await db.localization?.read() : undefined
+  const state = perspective.fallback || release.entries.some(entry => entry.locales.length) ? await db.localization?.read() : undefined
   for (const entry of release.entries) {
     const target = models.find(item => item.id === entry.model)
     if (!target?.publishing || !['publish','unpublish'].includes(entry.operation)) unavailable()
@@ -78,7 +91,12 @@ export async function previewPlan(db: DatabaseOperations, models: readonly Compi
     const versions = new Map(release.entries.filter(entry => entry.model === id).map(entry => [entry.documentId, entry.expectedVersion]))
     if (!await db.validatePreview(id, rows.map(row => ({ ...row, version: versions.get(row.id)! })))) unavailable()
   }
-  return { byModel, version: release.version }
+  const chains = perspective.fallback && state ? localeChains(state.locales) : undefined
+  return { byModel, version: release.version, chain(target: CompiledModel, code: string | undefined) {
+    if (!chains || !state || !code) return []
+    const allowed = effectiveModelLocales(target, state)
+    return (chains.get(code) ?? []).filter(item => allowed.includes(item))
+  } }
 }
 
 type Document = import('../types.js').LocalDocument

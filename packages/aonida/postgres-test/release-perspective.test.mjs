@@ -91,3 +91,43 @@ test('localized preview keeps shared data, rejects stale, cancelled, revoked and
     await expect(api.findById(query)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
   })
 }, 60000)
+
+test('historical locale uses the reviewed shared fields and optional fallback participates in SQL selection', () => {
+  const model = 'story'
+  const story = Model.collection({ name: model, localization: 'field', lifecycle, fields: { title: text({ localized: true }), sku: text() } })
+  return customScenario([story], async ({ services: { project, api, contentReleases }, owner }) => {
+    await project.registerLocale({ code: 'en-GB', fallback: 'en' })
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const original = await api.create({ model, locale: 'en', data: { title: 'Selected', sku: 'A' } })
+    const id = original.id
+    const selected = (await api.findRevisions({ model, id, locale: 'en' })).results[0]
+    const edited = await api.update({ model, id, locale: 'en', expectedVersion: original.version, data: { title: 'Unselected', sku: 'B' } })
+    const release = await contentReleases.create({ name: 'New collection', entries: [
+      { ...member(edited, 'publish', model), includeShared: false, locales: ['en'], revisionIds: [selected.id] },
+    ] }, owner.id)
+    const perspective = { release: release.id }
+    expect(await api.findById({ model, id, locale: 'en-GB', perspective, context })).toBeNull()
+    const preview = await api.find({ model, locale: 'en-GB', context, perspective: { ...perspective, fallback: true },
+      where: { title: { eq: 'Selected' } }, pagination: { mode: 'page', total: true, limit: 1 } })
+    expect(preview.pagination.total.items).toBe(1)
+    expect(preview.results[0]).toMatchObject({ title: 'Selected', sku: 'B', locale: 'en' })
+    await contentReleases.publish(release.id, release.version, owner.id)
+    expect(await api.findById({ model, id, stage: 'published', locale: 'en' })).toMatchObject({ title: 'Selected', sku: 'B' })
+  })
+}, 30000)
+
+test('concurrent release cancellation cannot mix snapshots or carry into a new request', () =>
+  customScenario([products, categories], async ({ services: { api, contentReleases, readDocuments }, owner, sql }) => {
+    const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
+    const first = await api.create({ model, data: { title: 'Alpha' } })
+    const second = await api.create({ model, data: { title: 'Beta' } })
+    const release = await contentReleases.create({ name: 'Future', entries: [member(first), member(second)] }, owner.id)
+    const query = { model, context, perspective: { release: release.id }, sort: 'title' }
+    await readDocuments(async reader => {
+      expect((await reader.find({ ...query, pagination: { page: 1, limit: 1 } })).results[0].id).toBe(first.id)
+      await sql`UPDATE public.cms_content_release SET status='cancelled', version=version+1 WHERE id=${release.id}`
+      expect((await reader.find({ ...query, pagination: { page: 2, limit: 1 } })).results[0].id).toBe(second.id)
+    })
+    await expect(api.find(query)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect(await api.count({ model, stage: 'published' })).toBe(0)
+  }), 30000)

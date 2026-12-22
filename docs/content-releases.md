@@ -17,3 +17,51 @@ Scheduled execution uses Native Jobs. Its execution ID and attempt history are a
 The current publication validator evaluates references against the persisted published state. Therefore a release whose selected documents reference each other while the referenced targets are not already published is rejected by ordinary validation; coordinated final-state reference preview and cyclic reference publication are not implemented. Unsupported combinations fail as a whole rather than bypassing reference checks.
 
 The Dashboard supports selecting multiple documents across collections and several locales per release. The locale list is explicit and frozen at release creation. For each publish locale, editors can select a retained revision or keep the reviewed working version; revision choices are displayed in the review diff and preserved while editing a draft release. Release membership is editable while the release is a draft or requires review. Activity is recorded through the existing per-document lifecycle operations rather than a separate event bus.
+
+## Release perspectives
+
+### Use Cases
+
+- Inspect a reviewed revision alongside new and withdrawn documents in one campaign.
+- Check effective product ordering, category relationships and translation availability without publishing.
+
+### Example Usage
+
+For Christmas 2027, create a release for the new homepage, two promotional landing pages, revised product descriptions and the campaign categories. Add an unpublish operation for the outgoing promotion. Select the reviewed revisions or bind the current working versions. Choose the languages and decide whether to publish shared changes. Schedule the start in the team's time zone. Prepare a separate withdrawal release against the resulting published versions for the end of the campaign.
+
+Open **Content Releases**, choose the campaign and select **Preview release**. Switch between members and locales in the read-only drawer. Compare the published and projected columns, including additions and removals. **Exit preview** returns to release management. Open the editor to change a record, then update the release and review it again. Run **Review changes** for dependency and execution checks. The preview does not guarantee that lifecycle validation will succeed. In particular, a new related target can still require prior publication.
+
+A trusted server can query the same future state with an authenticated user. Pass the selected version to reject a changed release.
+
+```ts
+const identity = await app.auth.authenticate(request)
+if (identity.status !== 'ok') throw new Error('Authentication required')
+const { actor } = identity
+const perspective = { release: releaseId, version: reviewedVersion }
+const products = await app.api.find({
+  model: 'product',
+  locale: 'en',
+  perspective,
+  where: { title: { startsWith: 'Christmas' } },
+  sort: 'title',
+  select: { id: true, title: true },
+  pagination: { mode: 'page', limit: 20, total: true },
+}, { actor })
+
+const landing = await app.api.findById({
+  model: 'landingPage',
+  id: pageId,
+  locale: 'en-GB',
+  perspective: { ...perspective, depth: 2, fallback: true },
+}, { actor })
+```
+
+### Scope and consistency
+
+Each read validates a single draft or scheduled release and its members in the content read snapshot. Unaffected content uses published rows. Publishing uses the selected revision or the working version guarded by the release. A localized historical selection restores localized values. Shared publication follows the reviewed working version and the first publication includes shared values. A withdrawal removes the selected document or locale. Missing members, inaccessible models, changed versions, missing revisions, duplicate intents and inactive releases invalidate the preview. Schedule time is informational. Separate calls take independent snapshots.
+
+SQL evaluates effective values before filtering, sorting, counts and pagination. Use ordinary field predicates, selection and `app.api.count`. Local API locale reads are exact by default. Opt into the configured whole-translation chain with `fallback: true`. The returned locale identifies the actual translation. Dashboard comparisons use exact member locales. Standard single-target relationship fields can expand through groups and arrays up to three levels, including cycles, with a combined budget of 300 target IDs. Removed targets become null when expanded. Unexpanded relationships, rich text and polymorphic links keep their native representation.
+
+Preview is limited to 100 operations and 500 selected document-language pairs. Use a single shared publication intent per document. Search, translation and publication status filters, all-language queries and draft-stage combinations are rejected. Models with custom access rules, sensitive, encrypted, generated or computed fields are outside this preview. No hooks or publication validators run in preview. Execution-generated identifiers, timestamps, workflow effects and audit metadata are not predicted.
+
+Use authenticated human release managers with full content access and relevant publication permissions. Historical selections require revision access. Restricted credentials and anonymous clients cannot open a perspective. The Dashboard response is private and non-cacheable. Its query key includes the preview instance, release, version, member and language. This feature does not extend anonymous Content API access or change published-content validators. Keep any application endpoint serving previews private and send `Cache-Control: private, no-store`.

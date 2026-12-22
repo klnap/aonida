@@ -1097,9 +1097,14 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   const includeMissing = localized && (input.allLocales || input.translation === 'missing' || input.translation === 'unpublished' || includesMissingLocale(input.where))
   const join = includeMissing ? sql`LEFT JOIN` : sql`INNER JOIN`
   const parents = input.preview?.length ? releaseSource(model, false, input.preview) : documentSource(model, locale, input.stage)
-  const from = localized
-    ? sql` FROM ${parents} AS p ${join} ${input.preview?.length ? releaseSource(model, true, input.preview) : localizedSource(model, input.stage)} AS l ON l.parent_id = p.id AND l.locale = ${locale}`
-    : sql` FROM ${parents} AS p`
+  const translations = localized && (input.preview?.length ? releaseSource(model, true, input.preview) : localizedSource(model, input.stage))
+  const chain = input.previewChain
+  const from = !translations ? sql` FROM ${parents} AS p` : chain && chain.length > 1
+    ? sql` FROM ${parents} AS p INNER JOIN LATERAL (
+        SELECT candidate.* FROM ${translations} candidate WHERE candidate.parent_id = p.id AND candidate.locale = ANY(${textArray(chain)})
+        ORDER BY array_position(${textArray(chain)}, candidate.locale) LIMIT 1
+      ) AS l ON TRUE`
+    : sql` FROM ${parents} AS p ${join} ${translations} AS l ON l.parent_id = p.id AND l.locale = ${locale}`
   const predicates: SQL[] = [activeContent(input.model, sql`p.id`)]
   const statuses = (field: '$translation' | '$publication', value: unknown) => statusPredicate(source, input, field, value)
   if (input.tags) predicates.push(tagPredicate(input.tags, input.model, sql`p.id`))

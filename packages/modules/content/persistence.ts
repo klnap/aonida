@@ -160,6 +160,7 @@ export interface DocumentDatabaseOperations {
   validatePreview?(model: string, rows: readonly (import('aonida/database/postgres/document-source').ReleaseRow & { version: number })[]): Promise<boolean>
   previewManifest?(id: string): Promise<import('./publication/persistence.js').StoredContentRelease | null>
   findDocuments(input: {
+    readonly previewChain?: readonly string[]
     readonly preview?: readonly import('aonida/database/postgres/document-source').ReleaseRow[]
     readonly coverageMatches?: ReadonlyMap<string, readonly string[]>
     readonly window?: import('aonida/database/postgres/pagination').WindowRequest
