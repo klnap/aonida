@@ -75,7 +75,7 @@ import type { WorkspaceDestination, WorkspaceNavigationEntry } from '../workspac
 import { workspacePreferenceScope } from '../workspace/workspace-preferences.js'
 
 import { dashboardBasePath, dashboardMediaId, dashboardRoutes, parseDashboardMediaId } from '../navigation/dashboard-routes.js'
-import { compileDashboardNavigation, dashboardDestinationKey, filterDashboardNavigationModels } from '../navigation/dashboard-navigation.js'
+import { compileDashboardNavigation, dashboardDestinationKey, filterModuleNavigation } from '../navigation/dashboard-navigation.js'
 import type { DashboardDestinationRef, DashboardNavigation, DashboardPage } from '../navigation/dashboard-navigation.js'
 import { NavigationRail, NavigationTree, navigateOnPlainClick } from '../layouts/navigation-tree.js'
 import { Sidebar as DashboardSidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator } from '../components/ui/sidebar.js'
@@ -378,9 +378,9 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   const pages = useMemo(() => [...configuration.pages, ...allowed.flatMap(extension =>
     (extension.pages ?? []).filter(page => !page.administratorOnly || bootstrap.data?.administrator !== false))],
   [configuration.pages, allowed, bootstrap.data?.administrator])
-  const navigation = useMemo(() => bootstrap.data?.administrator === false
-    ? filterDashboardNavigationModels(configuration.navigation, models ?? [])
-    : configuration.navigation, [bootstrap.data?.administrator, configuration.navigation, models])
+  const navigation = useMemo(() => filterModuleNavigation(configuration.navigation,
+    models ?? [], bootstrap.data?.administrator !== false, extensions, pages),
+  [bootstrap.data?.administrator, configuration.navigation, models, extensions, pages])
   const registry = useMemo(() => models ? compileDashboardNavigation({
     models, extensions, pages, home: configuration.home, navigation,
   }) : null, [models, extensions, pages, configuration.home, navigation])

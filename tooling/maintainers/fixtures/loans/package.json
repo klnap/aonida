@@ -1,0 +1,12 @@
+{
+  "name": "@fixture/loans",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./dashboard": { "types": "./dist/dashboard.d.ts", "import": "./dist/dashboard.js" }
+  },
+  "files": ["dist"],
+  "peerDependencies": { "aonida": "0.1.0", "react": "^19", "zod": "^4" }
+}

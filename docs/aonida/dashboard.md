@@ -338,3 +338,66 @@ export function PreviousPage() {
 ```
 
 Inside the document workspace, `useDetailView()` returns the displayed document and its refresh callback. Inside the create or edit form, `useForm()` reads values, errors, dirty state and the existing submission path. Use `useField('title')` to subscribe to a model field. Check `readOnly` before editing. A locked field ignores writes. Conditional controls need the evaluated field scope. These hooks require their corresponding parent and never start another query.
+
+## Independent Dashboard packages
+
+### Example Usage
+
+A lending desk can publish separate server and browser entries from one package. The application registers the server modules in its config. The browser entry accepts the application's generated bindings, so the package needs no access to the host's source tree.
+
+```ts
+import { Config } from 'aonida'
+import { inventory, loans } from '@fixture/loans'
+
+export default Config({
+  modules: [inventory, loans],
+  dashboard: { entry: './src/dashboard.tsx' },
+})
+```
+
+In the application's browser entry, import only the browser export. The generated aliases belong to the application package.
+
+```tsx
+import { Dashboard } from 'aonida/dashboard'
+import { auth, loans } from '#aonida/dashboard/facades'
+import { loansDashboard } from '@fixture/loans/dashboard'
+
+export default Dashboard({ modules: [loansDashboard({ auth, loans })] })
+```
+
+Inside the package's browser entry, use a stable module ID and a unique page ID. The following excerpt shows the summary contribution. The host supplies the generated query hook.
+
+```tsx
+import { Dashboard, Slot } from 'aonida/dashboard'
+
+export function loansDashboard({ auth, loans }: {
+  auth: { useCan(permission: string): boolean }
+  loans: { useStatistics(input: Record<string, never>): { data?: number } }
+}) {
+  function Count() {
+    const result = loans.useStatistics({})
+    return <span>Loan count: {result.data ?? '…'}</span>
+  }
+  function Summary() {
+    return auth.useCan('loans:statistics') ? <Count /> : null
+  }
+  return Dashboard({
+    id: 'loans',
+    pages: [{
+      id: 'lending', path: '/lending', label: 'Loan desk',
+      available: ({ administrator, permissions }) =>
+        administrator === true || permissions?.includes('loans:statistics') === true,
+      component: () => <Slot name="module.loans.summary" />,
+    }],
+    ownsSlots: ['module.loans.summary'],
+    slots: {
+      'module.loans.summary': { id: 'summary', component: Summary, permission: 'loans:statistics' },
+      'collection.toolbar': { id: 'counter', model: 'loan', component: Summary, permission: 'loans:statistics' },
+    },
+  })
+}
+```
+
+The page appears in automatic navigation. In configured navigation reference it with `{ destination: { page: 'lending' } }`. Links to registered pages hidden from the current actor disappear without hiding authorized children. Unknown page IDs still fail configuration checks. Omit the browser entry and corresponding generated imports when disabling a module.
+
+Use [composable views](views.md) and [forms](forms.md) inside these pages. A button can call a generated mutation hook after checking `auth.useCan`. The server validates the session, permission, inputs and document state again. Protect business fields with [named operations](business-operations.md). UI visibility never grants a permission.
