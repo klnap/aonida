@@ -8,10 +8,11 @@ const reject = Operation.mutation({
   run: async ({ input }) => input.id,
 })
 const captured = loans.reject
+const reviewOutput = z.string().transform(value => value.length)
 const review = Operation.mutation({
-  input: z.object({ id: z.string() }), output: z.string(),
+  input: z.object({ id: z.string() }), output: reviewOutput,
   access: { permission: 'feature:review' },
-  run: async ({ input }): Promise<string> => captured(input),
+  run: async ({ input }): Promise<z.input<typeof reviewOutput>> => captured(input),
 })
 export default Config({
   database: { url: 'postgresql://127.0.0.1:1/offline' },
@@ -25,7 +26,9 @@ export default Config({
 })
 
 function check() {
-  const result: Promise<string> = feature.review({ id: '1' })
+  const result: Promise<number> = feature.review({ id: '1' })
+  // @ts-expect-error the public facade returns parsed results
+  const unparsed: Promise<string> = feature.review({ id: '1' })
   // @ts-expect-error input remains typed across the cycle
   captured({ id: 2 })
   // @ts-expect-error another module's method is unavailable
