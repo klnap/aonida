@@ -133,6 +133,8 @@ async function run(): Promise<number> {
       command === 'search:reindex' ? false :
         (extra.length || argument && !acceptsArgument)) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
   if (command === 'dev' && process.env.NODE_ENV === 'production') throw commandFailure('aonida dev requires a development environment.')
+  const sourceRuntime = 'Run bun run aonida <command> from the project root for app.config.ts and its source imports. Use node node_modules/.bin/aonida start after bun run build.'
+  if (typeof Bun === 'undefined' && (command === 'build' || (command === 'dev' && !localPreview))) throw commandFailure(sourceRuntime)
   if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
   if (watchWorker) await recordDevelopment({ phase })
   const { Config, migrationOptions, requireProductionLogin } = await import('./application/config.js')
@@ -150,6 +152,7 @@ async function run(): Promise<number> {
   const manifest = join(root, 'package.json')
   const mapped = !useBuild && await isFile(manifest) &&
     JSON.parse(await readFile(manifest, 'utf8')).imports?.['#aonida/facades'] === './.aonida/facades.js'
+  if (mapped && typeof Bun === 'undefined') throw commandFailure(sourceRuntime)
   const bindings = generating || mapped ? await import('./application/generate-facades.js') : undefined
   const imports = mapped ? await (await import('./application/facade-imports.js')).facadeImports(root, filename) : []
   const restore = bindings && imports.length ? await bindings.linkFacades(root, imports) : undefined
@@ -549,6 +552,8 @@ function present(value: unknown, title: string): void {
 
 function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
   const check = diagnosticFromError(error, root)
+  if (phase === 'configuration' && typeof Bun === 'undefined' && check.code === 'IMPORT_FAILED' && command !== 'start' && !(command === 'dev' && argument === '--built'))
+    return { ...check, remediation: 'Check app.config.ts imports and package exports. Run bun run aonida <command> to resolve .js imports of TypeScript sources.' }
   if ((command === 'search:status' || command === 'search:reindex') && !(error instanceof Error && commandFailures.has(error))) {
     return { ...check, remediation: 'Verify PostgreSQL 18+, UTF8, pg_trgm and unaccent with the provisioning role. Apply content migrations and check schema ownership. Resume an interrupted reindex with the same scope or run a full reindex after configuration changes.' }
   }
