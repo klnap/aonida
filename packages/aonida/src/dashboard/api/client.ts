@@ -344,6 +344,10 @@ export class DashboardClient {
   revokeSession(token: string, currentPassword: string): Promise<unknown> { return this.#auth('/revoke-session', 'POST', { token, currentPassword }) }
   revokeOtherSessions(currentPassword: string): Promise<unknown> { return this.#auth('/revoke-other-sessions', 'POST', { currentPassword }) }
 
+  getTeamActivity(viewer: string, signal?: AbortSignal) {
+    return this.#request('/account/team-activity', signal, (value): value is { viewer: string; people: Team } =>
+      isRecord(value) && value.viewer === viewer && isTeamActivity(value.people))
+  }
   avatarURL(id: string) { return this.#baseUrl + '/account/avatar/' + encodeURIComponent(id) }
   async changeAvatar(expected: string | undefined, image?: Blob, x = 0.5, y = 0.5): Promise<string | null> {
     const params = new URLSearchParams({ expected: expected ?? 'none', x: String(x), y: String(y) })
@@ -1649,14 +1653,19 @@ function isAuthenticationEnvelope(value: unknown): value is { authentication: Au
     typeof value.projectInitialized === 'boolean' && typeof value.setupAvailable === 'boolean'
 }
 
+type Team = NonNullable<DashboardBootstrap['teamActivity']>
+function isTeamActivity(people: unknown): people is Team {
+  return Array.isArray(people) && people.every(person =>
+      isRecord(person) && isString(person.name) && isString(person.id) &&
+      (person.avatar === undefined || isString(person.avatar)) &&
+      (person.lastActive === undefined || isString(person.lastActive) && Number.isFinite(Date.parse(person.lastActive))))
+}
+
 function isBootstrap(value: unknown): value is DashboardBootstrap {
   if (!isRecord(value) || !isProjectLocalizationState(value.project)) return false
   const project = value.project
   return (value.avatars === undefined || typeof value.avatars === 'boolean') &&
-    (value.teamActivity === undefined || Array.isArray(value.teamActivity) && value.teamActivity.every(person =>
-      isRecord(person) && isString(person.name) && isString(person.id) &&
-      (person.avatar === undefined || isString(person.avatar)) &&
-      (person.lastActive === undefined || isString(person.lastActive) && Number.isFinite(Date.parse(person.lastActive))))) &&
+    (value.teamActivity === undefined || isTeamActivity(value.teamActivity)) &&
     (value.comments === undefined || typeof value.comments === 'boolean') &&
     (value.dashboardModules === undefined || Array.isArray(value.dashboardModules) && value.dashboardModules.every(isString)) &&
     (value.jobs === undefined || Array.isArray(value.jobs) && value.jobs.every(job => isRecord(job) && isString(job.name) && typeof job.adminInput === 'boolean')) &&
