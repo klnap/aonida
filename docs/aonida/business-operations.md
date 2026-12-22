@@ -96,6 +96,8 @@ Use JSON values that round-trip without loss. Validated input for receipts is li
 
 ## Management and Dashboard
 
+For both queries and mutations, use the registered module name and method name as the route identity. For example, the `inventory` module above exposes `reserve` at `POST /api/admin/management/v1/operations/inventory.reserve`. Capturing the server method or adding a service does not create another endpoint.
+
 Set `management: true` and provide an explicit, closed, JSON-representable output schema. Keep descriptions and literals public. The authenticated Management OpenAPI document includes the active exposed operations. Disabled and private operations have no transport contract. The read-only Content API and automatic MCP discovery do not gain commands.
 
 ```http
@@ -126,7 +128,7 @@ Gate the button using `useBootstrap()` permissions. Guard duplicate clicks synch
 
 | HTTP | Stable error codes and response |
 | --- | --- |
-| 400 | `VALIDATION_FAILED`, `INVALID_OPERATION`. Correct the input, envelope or key. |
+| 400 | `VALIDATION_FAILED`, `INVALID_OPERATION`. Correct the input, envelope or key. A rejected operation input may include `error.validationIssues` for declared top-level fields. The Dashboard client exposes these on the request error. Display a form-level fallback for nested or unknown paths. The transport omits schema messages and submitted values. |
 | 401 / 403 | `UNAUTHENTICATED`, `AMBIGUOUS_CREDENTIALS`, `RECORD_ACCESS_DENIED`, `FORBIDDEN` or a transport policy denial. Recheck current access. |
 | 404 | `OPERATION_NOT_FOUND`. Check the installed module and resource. |
 | 409 | `REFERENCE_BUSY` means lock contention. `CONCURRENCY_CONFLICT` means a stale precondition. Reload before deciding. `BUSINESS_CONFLICT` and `UNIQUE_CONFLICT` require a new decision. |
