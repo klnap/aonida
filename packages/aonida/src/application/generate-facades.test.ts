@@ -30,8 +30,12 @@ test('links initial imports, updates changed files and protects unmanaged files'
     await generateFacades(directory, registry, ['loans'])
     const before = await stat(file)
     await linkFacades(directory, ['loans'])
-    await generateFacades(directory, registry)
+    expect(await generateFacades(directory, registry)).toBe(false)
     expect((await stat(file)).ino).toBe(before.ino)
+    const extended = [Module({ name: 'loans', api: { approve: () => true, reject: () => false } })()]
+    expect(await generateFacades(directory, extended)).toBe(true)
+    expect(await generateFacades(directory, extended)).toBe(false)
+    expect(await readFile(file, 'utf8')).toContain('["reject"]')
     await expect(generateFacades(directory, [], ['loans'])).rejects.toThrow(/No active module API/)
     await generateFacades(directory, [])
     expect(await readFile(file, 'utf8')).not.toContain('loans')

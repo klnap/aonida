@@ -62,9 +62,10 @@ export async function generateFacades(root: string, registry: readonly Module[],
     if (!names.includes(name) && !services.includes(name))
       throw new ConfigurationError('No active module API for imported facade: ' + name)
   }
-  if (!persist) return
-  await writeGenerated(root, 'facades.js', js)
+  if (!persist) return false
+  const changed = await writeGenerated(root, 'facades.js', js)
   await writeGenerated(root, 'facades.d.ts', types)
+  return changed
 }
 
 // Configuration can itself import a facade before the registry exists.

@@ -62,6 +62,7 @@ const resultFile = process.env.AONIDA_CLI_RESULT
 delete process.env.AONIDA_CLI_RESULT
 let phase: 'configuration' | 'startup' | 'dashboard' = 'configuration'
 const watchWorker = argv[0] === '__dev-worker'
+const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
 const jsonCommands = new Set(['encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
@@ -152,19 +153,23 @@ async function run(): Promise<number> {
   const bindings = generating || mapped ? await import('./application/generate-facades.js') : undefined
   const imports = mapped ? await (await import('./application/facade-imports.js')).facadeImports(root, filename) : []
   const restore = bindings && imports.length ? await bindings.linkFacades(root, imports) : undefined
+  let changed = false
   const config = await (async () => {
     let persisted = false
     try {
       const exported = await import(pathToFileURL(filename).href) as { default: import('./application/config.js').AppConfig }
       if (!exported.default || typeof exported.default !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
       const result = Config(exported.default)
-      if (bindings) await bindings.generateFacades(root, result.modules ?? [], imports, generating)
+      if (bindings) changed = await bindings.generateFacades(root, result.modules ?? [], imports, generating)
       persisted = generating
       return result
     } finally {
       if (!persisted) await restore?.()
     }
   })()
+  // The old generated module could have been imported before a newly added
+  // method was known. Re-link captured references before starting any services.
+  if (watchWorker && changed && imports.length && !restore) return reloadFacades
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
   if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
     requireProductionLogin(config)
@@ -579,6 +584,7 @@ async function watchDevelopment(): Promise<number> {
       const exit = await worker.exited
       worker = undefined
       if (stop.signal.aborted) return 0
+      if (exit === reloadFacades) continue
       if (exit !== 75) return exit
       // An unsuccessful import may never enter Bun's module graph. Wait for a project edit
       // before relaunching, rather than continuously retrying invalid code or startup.
