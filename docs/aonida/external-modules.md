@@ -53,7 +53,7 @@ A transfer to a different migration owner requires [reviewed adoption and replay
 Put these exports in `src/index.ts` of an ESM package. A warehouse limit belongs to inventory. Only the integration needs to know whether an order exists and fits the limit. This check is advisory. For a reservation, recheck the stock and document version inside an [authorized Operation](business-operations.md).
 
 ```ts
-import { api, Config, Model, Module } from 'aonida'
+import { api, Config, Model, Module, type ModulePeers } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
@@ -73,9 +73,7 @@ export const orders = Module({
   }),
 })
 
-type Peers = {
-  inventory: { fits(units: number): boolean }
-  orders: { exists(id: string): Promise<boolean> }
+type Peers = ModulePeers<typeof inventory | typeof orders> & {
   notifications: { send(id: string): Promise<void> }
 }
 
@@ -97,6 +95,29 @@ export const stockOnly = Config({ modules: [inventory, orders({ enabled: false }
 Compose the host with named imports from your package. Calling `app.modules.get('inventoryOrders').eligible(id, 3)` within an authenticated scope uses the ordinary order read policy. Keep the `services` object private. Declare the APIs of direct peers in the type parameter and their names in `modules`. Startup rejects missing or disabled required peers, duplicates and dependency cycles. Optional calls skip an absent or disabled peer. Errors from an available callback propagate. Use an outbox subscriber or a job for external delivery after commit.
 
 Only register the modules the host needs. Top-level imports execute JavaScript, so keep registration, service creation, subscriptions and scheduled work in framework declarations. A disabled declaration contributes no active handlers, permissions or UI. Close the App once during shutdown. Installed server code runs with process privileges. Review its source and migrations.
+
+### Example Usage — portable contracts
+
+A shipping package needs a stock check even when its host has no delivery calendar. Import provider declarations as types so the package can compile independently of any host, including one that omits the optional integration. Use the actual peer packages as development dependencies.
+
+```ts
+import { Module, type ModulePeers } from 'aonida'
+import type { inventory } from '@warehouse/inventory'
+import type { calendar } from '@warehouse/calendar'
+
+type Peers = ModulePeers<typeof inventory | typeof calendar>
+
+export const shipping = Module<Peers>()({
+  name: 'shipping',
+  modules: { required: ['inventory'], optional: ['calendar'] },
+  api: ({ modules }) => ({
+    available: (sku: string) => modules.get('inventory').availability({ sku }),
+    nextDelivery: () => modules.optional('calendar', peer => peer.nextDelivery()),
+  }),
+})
+```
+
+`ModulePeers` derives keys from registered names and keeps the public input and output types of methods and operations. It also accepts configured modules. The type does not load a provider, expose its options, grant access or verify package versions. The host chooses compatible provider versions and registers them explicitly. A renamed provider cannot satisfy a required identity. Missing optional providers return `undefined`. Keep application-local `#aonida/facades` imports out of independently built packages. Use separate browser exports with type-only references to server contracts.
 
 ### Example Usage — package layout
 
