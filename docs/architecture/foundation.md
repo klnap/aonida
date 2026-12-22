@@ -140,13 +140,13 @@ const approve = loans.useApprove()
 await approve.mutateAsync({ id: loanId, expectedVersion: 4 })
 ```
 
-Expose only browser-authorized operations. Generate typed reactive hooks by explicit kind. Preserve native TanStack Query results and advanced queryOptions() and mutationOptions() access. No redundant public useQuery, useMutation or useInfiniteQuery wrappers. Keep credentials, private services, database and server code out of browser bundles.
+Expose only browser-authorized operations. Generate typed reactive hooks by explicit kind. Preserve native TanStack Query results and advanced queryOptions() and mutationOptions() access, plus infiniteQueryOptions() for compatible paginated operations. No redundant public useQuery, useMutation or useInfiniteQuery wrappers. Keep credentials, private services, database and server code out of browser bundles.
 
 Auth owns the public RBAC domain and contributes its browser features through the same mechanisms as external modules. Keep trusted enforcement internal. No separate RBAC facade, Core useAuth hook, domain authentication in Dashboard Core, generic Action component or parallel action execution. Administrators manage roles and grants. Modules declare permissions only.
 
 #### B. Headless view state
 
-Use useDocument() for document, dirty state and save, useCollection() for results, pagination, filters, selection and refresh, and useField('title') for value, setValue, error, required, readOnly and locked. Consume parent context without independent requests or duplicate form stores.
+Use useDetailView() for the document and refresh, useForm() for values, dirty state and submission, useListView() for results, pagination, filters, selection and refresh, and useField('title') for value, setValue, error, required, readOnly and locked. Consume parent context without independent requests or duplicate form stores.
 
 #### C. Data presentation
 
@@ -161,29 +161,36 @@ DataTable, DataList and DataGrid accept mutually exclusive model and compatible 
 
 #### D. Compound components and Composer
 
-Progress from automatic Collection and Document views through declarative options (title, where, columns), composed children and fully custom headless views. Share underlying components across namespaces. Approved members follow.
+Automatic ListView and DetailView use the same public contracts as external modules. Progress through configuration, local render overrides and fully composed children. Root providers own resource state without imposing layout. Registered extensions compose into the default region first. A local override receives renderDefault() to include that result or may replace the region entirely. Host registration overrides apply before ordering. Visibility never grants authority.
 
 | Family | Members |
 | --- | --- |
-| Page | Header, Title, Description, Content, Tabs, Tab |
-| Collection | Header, Title, Toolbar, Create, Search, Filters, Sort, Columns, Perspectives, Selection, Bulk, Table, Grid, List, Pagination, Empty |
-| Document | Header, Title, Toolbar, Status, Form, Save, Publish, Preview, Locale, Metadata |
-| Document domain extensions | Presence, History, Comments, Dependencies |
-| Composer | Main, Aside, Section, Group, Tabs, Tab, Row, Column, Collapsible, Divider |
-| Form | Field, Group, Array, Error, Errors, Submit, Reset |
+| Page | Header (Title, Description, Actions, Breadcrumbs), Content, Footer |
+| ListView and DetailView | Root |
+| Toolbar | Start, End |
+| Tabs | Item |
+| Pagination | Previous, Next, Pages, PageSize, Summary |
+| Form | Main, Aside, Header, Footer, Section, Group, Row, Collapsible, Field, Fields, Array, Submit, Reset, Errors |
 
-History includes authorized revision inspection, comparison and restoration. Owning modules supply domain extensions. Aside is contextual. Sidebar denotes primary navigation. Composer.Group is visual and migration-free. Form.Group establishes a data path. Avoid standalone DocumentForm and Field duplicates.
+Page.Header.Title reads the current resource title. Page.Header.Actions only arranges controls. Domain modules supply publication, history, presence and comments. Composer stays internal. Form.Section changes layout without changing data. Form.Group establishes a data path. Typed render callbacks bind field names to a model. Independent JSX children cannot inherit generic arguments from a parent.
+
+##### Example Usage
+
+A registrar can place the author beside the article editor and retain the existing save flow. A lending team can use a separate mutation form for extensions without granting unrestricted document editing.
 
 ```tsx
-<Document model="article" id={id}>
-  <Document.Header />
-  <Document.Form>
-    <Composer>
-      <Composer.Main><Form.Field name="title" /></Composer.Main>
-      <Composer.Aside><Form.Field name="author" /></Composer.Aside>
-    </Composer>
-  </Document.Form>
-</Document>
+<DetailView.Root model="article" id={id}>
+  <Page>
+    <Page.Header><Page.Header.Title /></Page.Header>
+    <Page.Content>
+      <Form>
+        <Form.Main><Form.Field name="title" /></Form.Main>
+        <Form.Aside><Form.Field name="author" /></Form.Aside>
+        <Form.Footer><Form.Submit /></Form.Footer>
+      </Form>
+    </Page.Content>
+  </Page>
+</DetailView.Root>
 
 <Form operation={loans.extend} defaultValues={{ id: loan.id, expectedVersion: loan.version }}>
   <Form.Field name="returnDate" />
@@ -216,6 +223,14 @@ export default Dashboard({ pages: [{ path: '/loans', label: 'Loans', component: 
 ```
 
 Isolate browser entrypoints. Support navigation, pages, widgets, tabs, settings, collection and document extensions, custom fields, keyboard shortcuts, Command Palette and browser facade contributions. Selectively invalidate using committed change evidence. Share QueryClient, isolate identity, propagate cancellation and bound memory. Avoid global refetch, repeated unchanged reads, per-navigation discovery, per-button permission requests and blanket polling.
+
+#### F. Shell, slots and branding
+
+Use Medusa UI as the visual foundation behind replaceable aonida/ui and aonida/icons exports. Retain the existing ColorPicker. Shell and Sidebar offer defaults and compound parts. Routing, session isolation, shared queries and unsaved navigation protection survive layout replacement. Delay global progress until navigation blocks and respect reduced motion.
+
+Auth contributes its account menu to sidebar.footer. Collaboration independently contributes team activity. Core owns locations. Modules own stable qualified identities and typed custom slots. Validate direct dependencies, duplicate IDs, mandatory references and cycles at registration. Apply host replacements, disables and position changes before compiling relative before/after constraints. Break ties among available nodes by ascending order (default 100, examples in tens) then stable ID. Ignore missing optional targets. Empty slots render nothing. Isolate optional widget failures without masking authorization or critical errors.
+
+Branding name and logo are optional. Default localized titles use `{title} | {name}`. Resolve explicit page overrides before templates. Use only authorized display data for model view metadata and clear it on identity changes. Set language, direction, favicon, theme colors and private noindex/nofollow without extra requests. Public SEO remains deferred.
 
 ### 16.9 — Native Modules Migration
 
