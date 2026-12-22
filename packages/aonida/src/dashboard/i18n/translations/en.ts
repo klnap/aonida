@@ -560,6 +560,8 @@ export const en = {
       saveFailed: 'The scheduling setting could not be saved.',
     },
     locales: {
+      group: 'Language group', fallback: 'Content fallback', noFallback: 'No fallback',
+      routingHelp: 'Groups organize labels. Public content uses the fallback only when a translation is missing. Editors always work on the selected language.',
       title: 'Localization',
       description: 'Manage content languages and localization policies for {{project}}.',
       thisProject: 'this project',

@@ -208,7 +208,17 @@ nativeMigrations.push({
   },
 })
 
+const routingMigration = 'Native0002_locale_routing'
+const routingColumns = 'ADD COLUMN language_group text NULL, ADD COLUMN fallback_locale text NULL'
+nativeMigrations.push({
+  name: routingMigration,
+  class: class extends Migration {
+    override up() { this.addSql('ALTER TABLE aonida_localization.cms_content_locales ' + routingColumns) }
+  },
+})
+
 function historyFor(id: string) {
+  if (id === 'localization') return ['Native0001_localization', routingMigration]
   if (id === 'auth') return ['Native0001_auth', avatarMigration]
   return ['Native0001_' + id, ...(id === 'content' ? [editMigration, leaseMigration, tagMigration] : [])]
 }
@@ -293,7 +303,9 @@ export async function nativeStatuses(db: Database, hierarchy: boolean, upgrading
       invalidTable('field_leases', 3, ['model', 'document_id', 'path', 'user_id', 'session_id', 'client_id', 'fence', 'expires_at']))
     const invalidAvatar = id === 'auth' && installed.some(r => r.relname === 'cms_users' &&
       r.columns.includes('avatar') !== ((status.applied ?? 0) >= 2))
-    const conflict = (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || (id === 'workflows' || id === 'operations') && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
+    const invalidRouting = id === 'localization' && installed.some(r => r.relname === 'cms_content_locales' &&
+      ['language_group', 'fallback_locale'].some(column => r.columns.includes(column) !== ((status.applied ?? 0) >= 2)))
+    const conflict = invalidRouting || (shared && !status.applied && !canCreate) || invalidAvatar || invalidEvidence || (id === 'workflows' || id === 'operations') && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
         r.relkind === 'r' && (!status.applied || !r.foreign_edge)))
@@ -310,14 +322,24 @@ export async function migrateNative(em: EntityManager, migrator: Migrator, hiera
   const conflict = before.find(entry => entry.state === 'incompatible')
   if (conflict) throw new OwnerMigrationError('Conflicting storage or history for ' + conflict.owner)
   const owners = []
+  const newSchemas: string[] = []
   for (const { owner, schema, state, applied: count } of before) {
     if (state !== 'pending') continue
     const migrations = historyFor(owner.slice('native:'.length)).slice(count)
+    // After consolidation the original namespace no longer exists. Apply this exact
+    // successor and append its receipt to the relocated owner ledger in the same transaction.
+    if (shared && owner === 'native:localization' && count === 1 && migrations.length === 1 && migrations[0] === routingMigration) {
+      await db.execute(sql.raw('ALTER TABLE public.cms_content_locales ' + routingColumns))
+      await db.execute(sql`INSERT INTO public.${sql.identifier(nativeHistory('localization'))} (name) VALUES (${routingMigration})`)
+      owners.push({ owner, schema, applied: [routingMigration] })
+      continue
+    }
     if (shared && count) throw new OwnerMigrationError('Incomplete shared history for ' + owner)
+    newSchemas.push(owner.slice(7))
     const applied = await migrator.up({ schema, migrations, transaction: em.getTransactionContext() })
     owners.push({ owner, schema, applied: applied.map(entry => entry.name) })
   }
-  if (shared && owners.length) await consolidate(db, owners.map(item => item.owner.slice(7)), false)
+  if (shared && newSchemas.length) await consolidate(db, newSchemas, false)
   const problem = (await nativeStatuses(db, hierarchy, true)).find(entry => entry.state !== 'up-to-date')
   if (problem) throw new OwnerMigrationError('Invalid native migration result for ' + problem.owner)
   return owners

@@ -167,8 +167,17 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
       else await waitForSlot(deadline, context.signal)
       try {
         check()
-        const load = () => database.read({ ...internal, deadline }, async session => {
-          const plan = resolveContentPlanLocales(requestPlan, session.localization())
+        const load = () => database.read({ ...internal, deadline,
+          allowsLocale: (model, code) => {
+            if (keyScope?.locales && keyScope.locales !== '*' && !keyScope.locales.includes(code)) return false
+            if (!publishableGrants) return true
+            const grant = publishableGrants.find(entry => entry.model === model)
+            return grant?.locales === '*' || grant?.locales.includes(code) === true
+          },
+        }, async session => {
+          const registry = session.localization()
+          const plan = resolveContentPlanLocales(requestPlan, registry)
+          const routing = registry.locales.some(locale => locale.fallback) ? registry.locales.map(locale => [locale.code, locale.fallback]) : undefined
           if (publishableGrants) for (const query of plan.queries) {
             const grant = publishableGrants.find(entry => entry.model === query.model.id)
             const localeAllowed = keyScope?.locales === undefined || keyScope.locales === '*' || Boolean(query.locale && keyScope.locales.includes(query.locale))
@@ -193,7 +202,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
             if (plan.search && !plan.search.groupByModel && plan.queries.length > 1) return { query }
             if (query.pagination?.mode !== 'cursor') return { query }
             if (!secret) throw errorAt(query, new ContentError(503, 'INVALID_CURSOR', 'Cursor pagination is unavailable.'))
-            const binding = cursorContext({ model: query.model.id, locale: query.locale, where: query.where, search: query.search,
+            const binding = cursorContext({ ...(routing && { routing }), model: query.model.id, locale: query.locale, where: query.where, search: query.search,
               identity: context.publishableIdentity, sort: query.sort.map(sort => [sort.path, sort.direction, sort.nulls]), order: query.order, draft: query.draft, grant: query.draft ? draftGrant : undefined,
               key: publishableGrants ? [publishableGrants, keyScope] : undefined, visibility })
             const token = query.pagination.after ?? query.pagination.before
@@ -209,7 +218,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
           const projection = createPublicProjection(schema, session, options, features)
           if (plan.search && !plan.search.groupByModel && prepared.length > 1) {
             if (!session.rankedSearch || !session.queryByIds) throw new ContentError(503, 'SEARCH_UNAVAILABLE', 'Global search is unavailable.')
-            const binding = { operation: 'public-search', visibility, publishableGrants, keyScope, identity: context.publishableIdentity,
+            const binding = { ...(routing && { routing }), operation: 'public-search', visibility, publishableGrants, keyScope, identity: context.publishableIdentity,
               models: prepared.map(({ query }) => [query.model.id, query.locale, query.where, query.search, query.searchFields?.map(field => field.path)]) }
             const window = await session.rankedSearch(plan.queries, { binding, secret, plan: plan.search.pagination })
             const values = new Map<string, Map<string, JsonValue>>()

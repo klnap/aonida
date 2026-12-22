@@ -46,7 +46,7 @@ import { DashboardErrorBoundary, DashboardRouteError } from '../components/dashb
 import type { DashboardBootstrap, DashboardDocumentResult, DashboardModel } from 'aonida/contracts/dashboard'
 import { DashboardAuthRequiredError } from 'aonida/contracts/dashboard'
 import type { RichTextFeatureDefinition } from 'aonida/models/types'
-import { localeName } from '../components/locale-label.js'
+import { groupedLocales, localeName } from '../components/locale-label.js'
 import { PendingPage } from '../layouts/navigation-progress.js'
 import { Shell, Topbar } from '../layouts/shell.js'
 import { DashboardBrandingProvider, useDashboardBranding } from '../layouts/branding.js'
@@ -1365,7 +1365,7 @@ function LocaleSwitcher({ bootstrap, selection, document, onPick }: { bootstrap:
         {label(allLanguages, undefined, true)}
       </Select.Item>
       <Select.Separator className={`mx-1 ${dottedDivider}`} />
-      {locales.map(code => {
+      {groupedLocales(locales, metadata).map(code => {
         const name = localeName(code, metadata, i18n.language)
         const status = document?.workspace?.locales.find(item => item.locale === code)?.status
         return <Select.Item key={code} value={localeOption(code)} textValue={name} className={itemClass}>
