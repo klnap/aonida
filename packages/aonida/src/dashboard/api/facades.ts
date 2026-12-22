@@ -9,7 +9,14 @@ export { media } from '../../../../modules/media/dashboard/facade.js'
 type Find = { model: string } & Parameters<DashboardClient['listDocuments']>[1]
 type ById = { model: string; id: string; locale?: string; stage?: 'draft' | 'published'; allLocales?: boolean }
 
-function find(client: DashboardClient, { model, ...params }: Find) {
+// Keep the tagged key behind its public type so declaration emit does not
+// expand TanStack's unique symbols into unbound computed property names.
+type FindResult = Awaited<ReturnType<DashboardClient['listDocuments']>>
+type FindKey = ReturnType<typeof collectionOptions>['queryKey']
+  | readonly ['dashboard', 'collection', string, 'facade', Omit<Find, 'model'>]
+type FindOptions = ReturnType<typeof queryOptions<FindResult, Error, FindResult, FindKey>>
+
+function find(client: DashboardClient, { model, ...params }: Find): FindOptions {
   const { pagination, sort, search: q, locale, stage, filters, translation, allLocales, filterExpression, tags, publication, view } = params
   const page = typeof pagination === 'object' && pagination.mode !== 'cursor' ? pagination : undefined
   const standard = !view && !publication && (pagination === undefined ||

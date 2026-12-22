@@ -77,36 +77,53 @@ interface OperationPolicy<Input, Output> {
   authorizeReplay?(args: { input: Input; result: Output; actor: TrustedActor; documents: Pick<AppContext['documents'], 'findById'> }): Promise<boolean> | boolean
 }
 
-export interface Operation<Input, Output, Raw = unknown> extends OperationPolicy<Input, Output> {
+interface OperationBase<Input, Output, Raw> extends OperationPolicy<Input, Output> {
   readonly kind: 'query' | 'mutation'
   /** All effects, including hooks and nested Operations, participate in the local transaction. */
   readonly workflow?: 'transactional'
   readonly revision?: string
   readonly name: string
   readonly input: import('zod').ZodType<Input, Raw>
-  /** Optional runtime contract for the value returned by the handler. Invalid output fails the operation transaction. */
-  readonly output?: InputParser<Output>
   readonly access: OperationAccess
-  run(args: { readonly input: Input; readonly app: App; readonly ctx: AppContext }): Promise<Output> | Output
 }
 
-function operationKind<K extends Operation<unknown, unknown>['kind']>(kind: K) {
-  return function declare<Parser extends InputParser<unknown>, Output, const Name extends string = ''>(operation: OperationPolicy<ReturnType<Parser['parse']>, NoInfer<Output>> & {
+type Handler<Input, Result> = {
+  run(args: { readonly input: Input; readonly app: App; readonly ctx: AppContext }): Promise<Result> | Result
+}
+
+/** A handler may return a different type only when a schema parses it before commit. */
+export type Operation<Input, Output, Raw = unknown, Result = Output> = OperationBase<Input, Output, Raw> & (
+  | (Handler<Input, Output> & { readonly output?: never })
+  | (Handler<Input, Result> & { readonly output: InputParser<Output> })
+)
+
+type Declaration<P extends InputParser, Name extends string, Output, Result> =
+  OperationPolicy<P['_output'], NoInfer<Output>> & {
     readonly name?: Name
     readonly workflow?: 'transactional'
     readonly revision?: string
-    readonly input: Parser
-    readonly output?: InputParser<Output>
+    readonly input: P
     readonly access: OperationAccess
-    readonly run: (args: { readonly input: ReturnType<Parser['parse']>; readonly app: App; readonly ctx: AppContext }) => Promise<Output> | Output
-  }): Operation<ReturnType<Parser['parse']>, Output, Parser['_input']> & { readonly kind: K; readonly name: Name; readonly input: Parser } {
+    readonly run: (args: { readonly input: P['_output']; readonly app: App; readonly ctx: AppContext }) => Promise<Result> | Result
+  }
+
+function operationKind<K extends Operation<unknown, unknown>['kind']>(kind: K) {
+  // The handler supplies schema input. Callers and replay authorization see parsed output.
+  function declare<P extends InputParser, S extends InputParser, const N extends string = ''>(
+    operation: Declaration<P, N, S['_output'], NoInfer<S['_input']>> & { readonly output: S },
+  ): Operation<P['_output'], S['_output'], P['_input'], S['_input']> & { readonly kind: K; readonly name: N; readonly input: P; readonly output: S }
+  function declare<P extends InputParser, Output, const N extends string = ''>(
+    operation: Declaration<P, N, Output, Output> & { readonly output?: never },
+  ): Operation<P['_output'], Output, P['_input']> & { readonly kind: K; readonly name: N; readonly input: P }
+  function declare(operation: Declaration<InputParser, string, unknown, unknown> & { readonly output?: InputParser }) {
     if (kind === 'query' && (operation.idempotent || operation.authorizeReplay)) throw new TypeError('Only mutations support idempotency.')
     if (operation.name !== undefined && !/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(operation.name)) throw new TypeError('Operation names must be stable dotted identifiers.')
     const access = Object.freeze({ ...operation.access,
       ...(operation.access.additionalPermissions ? { additionalPermissions: Object.freeze([...operation.access.additionalPermissions]) } : {}),
     })
-    return Object.freeze({ ...operation, kind, name: operation.name ?? '', access }) as Operation<ReturnType<Parser['parse']>, Output, Parser['_input']> & { readonly kind: K; readonly name: Name; readonly input: Parser }
+    return Object.freeze({ ...operation, kind, name: operation.name ?? '', access })
   }
+  return declare
 }
 export const Operation = Object.freeze({ query: operationKind('query'), mutation: operationKind('mutation') })
 
@@ -163,7 +180,7 @@ export interface AppAPI extends ModelActions {
   search(input: ApplicationSearchInput, options?: DocumentOptions): Promise<ApplicationSearchResult>
   find(input: DocumentInput<'find'> & { readonly select?: Readonly<Record<string, true>> }, options?: DocumentOptions): ReturnType<LocalTransactionAPI['find']>
   create(input: DocumentInput<'create'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['create']>
-  execute<Input, Output, Raw = unknown>(operation: Operation<Input, Output, Raw>, input: NoInfer<RequestInput<Input, Raw>>, options?: ExecutionOptions): Promise<Output>
+  execute<Input, Output, Raw = unknown>(operation: Operation<Input, Output, Raw, unknown>, input: NoInfer<RequestInput<Input, Raw>>, options?: ExecutionOptions): Promise<Output>
   /** Named operations are resolved from validated module contributions; dynamic results are intentionally unknown. */
   execute(operationName: string, input: unknown, options?: ExecutionOptions): Promise<unknown>
 }
@@ -265,11 +282,13 @@ type ConfiguredJobs<J extends { name: string; input: unknown }> = [J] extends [n
   }
 type ModuleOperation<M> = M extends { readonly operations: readonly (infer O)[] } ? O : never
 type RegisteredOperation<C> = C extends { readonly modules: readonly (infer M)[] } ? ModuleOperation<M> : never
-type NamedExecution<O> = O extends Operation<infer Input, infer Output, infer Raw>
-  ? { name: O['name']; input: RequestInput<Input, Raw>; output: Output } : never
+// Structural inference over both handler variants can union the raw and parsed results.
+export type OperationResult<O, Inferred> = O extends { readonly output: InputParser<infer Parsed> } ? Parsed : Inferred
+type NamedExecution<O> = O extends Operation<infer Input, infer Output, infer Raw, unknown>
+  ? { name: O['name']; input: RequestInput<Input, Raw>; output: OperationResult<O, Output> } : never
 type ConfiguredExecution<C, Call extends { name: string; input: unknown; output: unknown } = NamedExecution<RegisteredOperation<C>>> =
   [Call] extends [never] ? Pick<AppAPI, 'execute'> : string extends Call['name'] ? Pick<AppAPI, 'execute'> : {
-    execute<Input, Output, Raw = unknown>(operation: Operation<Input, Output, Raw>, input: NoInfer<RequestInput<Input, Raw>>, options?: ExecutionOptions): Promise<Output>
+    execute<Input, Output, Raw = unknown>(operation: Operation<Input, Output, Raw, unknown>, input: NoInfer<RequestInput<Input, Raw>>, options?: ExecutionOptions): Promise<Output>
     execute<const N extends string>(name: N & (string extends N ? unknown : Call['name']),
       input: string extends N ? unknown : Extract<Call, { name: NoInfer<N> }>['input'],
       options?: ExecutionOptions): Promise<string extends N ? unknown : Extract<Call, { name: N }>['output']>

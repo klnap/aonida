@@ -1,22 +1,26 @@
 import { Config, Module, Operation } from 'aonida'
 import { z } from 'zod'
+import type { loans as hooks } from '#aonida/dashboard/facades'
 import { loans, feature } from '#aonida/facades'
 
 const reject = Operation.mutation({
   input: z.object({ id: z.string() }), output: z.string(),
-  access: { permission: 'loans:reject' },
+  access: { permission: 'loans:reject' }, management: true,
   run: async ({ input }) => input.id,
 })
+const provider = Module({ name: 'loans', permissions: { reject: 'Reject' }, api: { reject } })()
+export { provider as loans }
 const captured = loans.reject
+const reviewOutput = z.string().transform(value => value.length)
 const review = Operation.mutation({
-  input: z.object({ id: z.string() }), output: z.string(),
+  input: z.object({ id: z.string() }), output: reviewOutput,
   access: { permission: 'feature:review' },
-  run: async ({ input }): Promise<string> => captured(input),
+  run: async ({ input }) => captured(input),
 })
 export default Config({
   database: { url: 'postgresql://127.0.0.1:1/offline' },
   modules: [
-    Module({ name: 'loans', permissions: { reject: 'Reject' }, api: { reject } }),
+    provider,
     Module({
       name: 'feature', modules: { required: ['loans'] },
       permissions: { review: 'Review' }, api: { review },
@@ -25,7 +29,9 @@ export default Config({
 })
 
 function check() {
-  const result: Promise<string> = feature.review({ id: '1' })
+  const result: Promise<number> = feature.review({ id: '1' })
+  // @ts-expect-error the public facade returns parsed results
+  const unparsed: Promise<string> = feature.review({ id: '1' })
   // @ts-expect-error input remains typed across the cycle
   captured({ id: 2 })
   // @ts-expect-error another module's method is unavailable
@@ -33,4 +39,13 @@ function check() {
   // @ts-expect-error output must not widen to any
   const wrong: Promise<number> = captured({ id: '1' })
   return result
+}
+
+function checkDashboard(mutation: ReturnType<typeof hooks.useReject>) {
+  mutation.mutate({ id: '1' })
+  // @ts-expect-error a Dashboard mutation must use the wire input
+  mutation.mutate({ id: 2 })
+  // @ts-expect-error feature.review is private
+  type Private = typeof import('#aonida/dashboard/facades').feature
+  return mutation.data satisfies string | undefined
 }

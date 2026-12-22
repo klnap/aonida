@@ -94,3 +94,16 @@ test('Dashboard bindings expose only active Management methods and preserve wire
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('types only identical active named exports directly without changing runtime bindings', () => {
+  const define = Module({ name: 'inventory', api: { available: () => true } })
+  const inventory = define()
+  const original = serverBindings([inventory])
+  const direct = serverBindings([inventory], { inventory })
+  expect(direct.js).toBe(original.js)
+  expect(direct.types).toContain("typeof import('../app.config.js').inventory.api")
+  expect(serverBindings([inventory], { inventory: define() })).toEqual(original)
+  expect(serverBindings([inventory], { get inventory() { throw new Error('getter') } })).toEqual(original)
+  const disabled = define({ enabled: false })
+  expect(serverBindings([disabled], { inventory: disabled }).names).toEqual([])
+})

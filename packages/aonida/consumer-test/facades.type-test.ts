@@ -86,3 +86,52 @@ void partner
 // @ts-expect-error a provider cannot mint a trusted actor
 const mint: import('aonida').IdentityProvider['verify'] = async () => ({ superAdmin: true })
 void mint
+
+const lookup = Operation.query({
+  input: z.object({ limit: z.string().default('2').transform(Number) }),
+  output: z.object({ ids: z.array(z.string()), next: z.string().nullable() })
+    .transform(({ ids, next }) => ({ ids: ids.map(Number), next })),
+  access: { permission: 'documents:read' },
+  async run({ input }) {
+    const limit: number = input.limit
+    return { ids: [String(limit)], next: null }
+  },
+})
+const page = await api.execute(lookup, {})
+const ids: number[] = page.ids
+const next: string | null = page.next
+// @ts-expect-error the parsed limit is not a wire value
+await api.execute(lookup, { limit: 1 })
+// @ts-expect-error callers receive transformed IDs
+const rawIds: string[] = page.ids
+void [ids, next, rawIds]
+
+const decision = z.discriminatedUnion('approved', [
+  z.object({ approved: z.literal(true), id: z.string() }),
+  z.object({ approved: z.literal(false), reason: z.string() }),
+])
+const contract = {
+  input: z.object({ note: z.string().optional() }),
+  output: decision,
+  access: { permission: 'documents:read' },
+} as const
+// @ts-expect-error successful decisions must identify the approved record
+Operation.mutation({ ...contract, run: async () => ({ approved: true }) })
+// @ts-expect-error rejection reasons must be text
+Operation.mutation({ ...contract, run: () => ({ approved: false, reason: 1 }) })
+
+const decide = Operation.mutation({
+  ...contract,
+  async run({ input }) {
+    return input.note
+      ? { approved: true as const, id: input.note }
+      : { approved: false as const, reason: 'Missing note' }
+  },
+})
+const resolved = await api.execute(decide, {})
+if (resolved.approved) {
+  const id: string = resolved.id
+  // @ts-expect-error only rejected decisions include a reason
+  resolved.reason
+  void id
+}

@@ -163,7 +163,7 @@ async function run(): Promise<number> {
       const exported = await import(pathToFileURL(filename).href) as { default: import('./application/config.js').AppConfig }
       if (!exported.default || typeof exported.default !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
       const result = Config(exported.default)
-      if (bindings) changed = await bindings.generateFacades(root, result.modules ?? [], imports, generating)
+      if (bindings) changed = await bindings.generateFacades(root, result.modules ?? [], imports, generating, exported)
       persisted = generating
       return result
     } finally {

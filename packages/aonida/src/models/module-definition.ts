@@ -1,12 +1,12 @@
-import type { Operation } from '../application/instance.js'
+import type { Operation, OperationResult } from '../application/instance.js'
 import type { ZodObject, input, output } from 'zod'
 import type { Module as ModuleContract, ModuleServiceContext } from './types.js'
 import { normalizeFields, type BlockInput, type FieldMap, type NamedFields } from './declarations.js'
 import { ConfigurationError } from '../errors.js'
 
 type DescriptorOperation = NonNullable<ModuleContract['operations']>[number]
-type PublicMethods<A> = { readonly [K in keyof A]: A[K] extends Operation<infer I, infer O, infer R>
-  ? (input: unknown extends R ? I : R, options?: { readonly idempotencyKey?: string; readonly locale?: string }) => Promise<O>
+type PublicMethods<A> = { readonly [K in keyof A]: A[K] extends Operation<infer I, infer O, infer R, unknown>
+  ? (input: unknown extends R ? I : R, options?: { readonly idempotencyKey?: string; readonly locale?: string }) => Promise<OperationResult<A[K], O>>
   : A[K] }
 
 // Keep static keys on the generated factory, including across module copies.

@@ -235,9 +235,9 @@ function extensionContracts() {
   })
   const name: 'catalog.lookup' = operation.name
   void name
+  // @ts-expect-error a declared string result cannot be replaced by a number
   Operation.mutation({
     name: 'catalog.invalidLookup', input, output: operationOutput, access: { permission: 'human' },
-    // @ts-expect-error a declared string result cannot be replaced by a number
     async run() { return { id: 1 } },
   })
 }
