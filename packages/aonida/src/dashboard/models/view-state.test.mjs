@@ -38,3 +38,21 @@ test('custom fields inherit values and preserve read-only and lease restrictions
     render(h(Host))
   }
 })
+
+test('custom fields resolve the active locale and respect compiled read-only fields', async () => {
+  const { FieldState } = await import('./view-state.js')
+  const field = { name: 'translations.l1.title', readOnly: true }
+  function Consumer() {
+    const title = useField('title')
+    expect(title.value).toBe('Localized')
+    expect(title.readOnly).toBe(true)
+    return null
+  }
+  function Host() {
+    const store = useStore({ defaultValues: { translations: { l1: { title: 'Localized' } } } })
+    return h(FormProvider, store,
+      h(EditorState.Provider, { value: { model: { fields: [] } } },
+        h(FieldState.Provider, { value: { field, disabled: false } }, h(Consumer))))
+  }
+  render(h(Host))
+})

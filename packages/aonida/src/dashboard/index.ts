@@ -1,3 +1,5 @@
+export { Form } from "./models/form.js"
+export { Tabs, type ComposerConfig } from "./models/composer.js"
 export { useListView, useDetailView, useForm, useField, type ListViewState, type DetailViewState, type FormState } from "./models/view-state.js"
 export { composeDashboardFacade } from './api/facade-hooks.js'
 export { Dashboard } from './app/dashboard.js'
@@ -38,7 +40,7 @@ export { DataGrid } from './components/data-grid.js'
 export { ErrorPanel as ErrorState, NotFound as EmptyState } from './components/dashboard-states.js'
 export { Skeleton as LoadingState } from './components/ui/skeleton.js'
 export { NavigationTree as Tree } from './layouts/navigation-tree.js'
-export { FormProvider as Form, Controller as FormController } from 'react-hook-form'
+export { Controller as FormController } from 'react-hook-form'
 export { Field, FieldLabel, FieldDescription } from './components/ui/field.js'
 export type { DashboardColumnRenderer } from './extensions/dashboard-actions.js'
 export { CollectionView, ModelTable } from './models/views/collection-view.js'
