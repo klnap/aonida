@@ -102,7 +102,7 @@ Stages 16.6–16.8 implement application bindings, Management transport and comp
 
 ### 16.6 — Automatic Facades
 
-Implemented server imports use the application-local [package mapping](../aonida/application.md#runtime-facades). Development and build generate bindings from the enabled module registry. Keep an explicit handler return type when an imported facade participates in the configuration inference cycle.
+Implemented server imports use the application-local [package mapping](../aonida/application.md#runtime-facades). Development and build generate bindings from the enabled module registry. A named export of the exact registered provider lets generation infer its API independently of the default configuration. See the [schema-derived fallback](../aonida/application.md#runtime-facades) for remaining recursive handlers.
 
 ```ts
 import { api, auth, cache, jobs, media, inventory, loans } from '#aonida/facades'

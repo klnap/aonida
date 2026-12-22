@@ -1,5 +1,24 @@
 # Feature Completion Ledger
 
+## Stage 16.8.L Engineering Hardening
+
+**Private Level 2 evidence.** See the [engineering limitations](architecture/outstanding-qualification.md#engineering-limitations) for current decisions. These findings support native migration using the existing module graph. Redirects stays disabled.
+
+**L1 · Facades.** The inferred default configuration referenced its own operation through the generated module lookup. TypeScript 5.9.3 reported TS2456 and TS7022/7023 even with inference suppressed on the handler. An identical named provider export lets generation reference the provider independently. The [installed fixture](../tooling/maintainers/fixtures/facades.ts.txt) calls it without a result annotation. Handler output now follows schema input and public results follow parsed output. A string-to-number transform exposed incorrect union inference. Strict packed declarations also exposed unbound TanStack tag symbols and a directory import in Media. Explicit option and catalog types fixed both. Bundler and NodeNext emitted declarations with library checking enabled for the fixture and independent lending package. Negative checks covered private hooks, mutation payloads and invalid results. Both runtimes rejected absent and disabled dependencies.
+
+**L2 · Configuration.** Node 26.15.1 failed to find the starter's env.server.js when importing raw TypeScript. With mapped facades, invoking the CLI through Node instead reached Bun.Transpiler first. The CLI now explains the supported command. Bun 1.4.5 validated the source graph, generated types and reported 40 applied migrations with none pending. Both runtimes served the built preview and rejected production startup without the required login policy. No successful production login was inferred. A nested relative import and package alias both selected adjacent stale JavaScript. No new resolver or compilation step was added.
+
+**L3 · Cold lending list.** Chromium opened the development lending page. ListView.Root shared one collection observer across table, grid and list. Its collectionOptions query called DashboardClient.listDocuments with GET `/api/admin/models/loan/documents`, draft page 1, limit 20, total enabled and sort `-updatedAt`. StrictMode disconnected the last observer before a result was cached. TanStack aborted its consumed signal after 8.1 ms. Reconnection used the same key and started another request. Both reached the server and produced HTTP 200. This differs from the earlier [perspectives effect](architecture/cache-audit/dashboard-attribution.md).
+
+| Collection sample | HTTP starts | Browser aborts | Completed | Server received | SQL | Server response times (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Development before | 2 | 1 | 1 | 2 | 14 | 23.37, 15.31 |
+| Development with in-memory change | 1 | 0 | 1 | 1 | 7 | 25.58 |
+| Development with packed d0d8f1ac | 1 | 0 | 1 | 1 | 7 | 34.10 |
+| Original built control | 1 | 0 | 1 | 1 | 7 | 20.45 |
+
+After the in-memory check, a fresh framework package reproduced the result without browser substitution. The [observer tests](../packages/aonida/src/dashboard/api/dashboard-queries.test.mjs) exercise source. Signal-bearing reads yield one microtask before dispatch. Cleanup can suppress the retired request while active reads still cancel. The driver trace counted three public reads, transaction start, two loan reads and commit per response, with no writes. The packed and built traces identified administrator, session and administrator lookups. Authorization and identity checks remain in place. These single samples measure redundant work only. The original eight-call article path below is a different journey.
+
 ## Stage 16 Wave 2
 
 **Implemented** [Automatic facades, Management transport and Dashboard composition](architecture/foundation.md#stage-16-modular-framework-roadmap) share the compiled registry. Only explicitly exposed operations generate browser methods. Dashboard mutations report authorized committed models. The client refreshes matching resources, with a bounded fallback for overflow.

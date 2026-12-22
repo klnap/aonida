@@ -4,6 +4,8 @@
 
 This is the default policy for every change. Choose the highest applicable development level by tracing behavior, callers, generated contracts and transitive consumers. Combine relevant rows below. The gate matrix specifies how to verify each guarantee. Existing security, architecture, compatibility, migration, coverage and integration requirements always apply.
 
+At every level check the impact on [relevant limitations](architecture/outstanding-qualification.md#engineering-limitations). Fix confirmed defects in scope and verify the original failure. Before closure give every material finding an explicit disposition in that register, including missing evidence. Preserve prior failures and report remaining impact and next conditions.
+
 ### Level 1 — Standard Development
 
 Start here for ordinary features, helpers, fields, configuration, business modules, Dashboard components, public API conveniences, fixes, documentation and developer tooling. Inspect relevant code and contracts, implement a cohesive batch with tests, run [focused checks](../.agents/skills/aonida-verify/SKILL.md) plus relevant type and static checks, fix demonstrated problems and update affected documentation. Review the final diff and submit through [private integration](maintenance.md#private-integration). Required hosted CI runs comprehensive offline regression.

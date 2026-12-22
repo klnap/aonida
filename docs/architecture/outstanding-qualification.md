@@ -1,6 +1,28 @@
-# Stage 15.1 · Qualification closure
+# Engineering and qualification register
+
+## Stage 15.1 · Qualification closure
 
 16 December 2026 · Private, frozen scope. [Stage 15](production-qualification.md) at `549a854` remains the historical record. This register supersedes its open-item tracking. The owner reduced the sustained minimum to 30 minutes. No registry publication, release, site rollout or Stage 16 work.
+
+## Engineering limitations
+
+This is the authoritative register across stages. Search by subsystem or ID at task start and revisit matching decisions before closure. Keep historical qualification evidence at its original revision. The [Stage 15.2 review](#stage-152--review-of-the-twelve-outstanding-decisions) retains its original IDs, owners and release, site and claim gates.
+
+Give each confirmed defect, unresolved limitation or material evidence gap a disposition. **RESOLVED** requires evidence that the cause was corrected. **ACCEPTED** describes a deliberate boundary or external constraint with its consequence. **DEFERRED** requires a target stage or trigger. **BLOCKED** names the missing prerequisite and affected decision. A workaround alone cannot resolve a defect.
+
+Use one short row per decision. Keep its stable ID, kind, affected behavior, impact, disposition, reason, evidence and next condition. Update that row when the evidence changes. Link detailed tests or historical results. Distinguish an untested guarantee from a failed check and optional enhancements from defects. Exclude speculation.
+
+| ID and kind | Impact and disposition | Evidence, reason and next condition |
+| --- | --- | --- |
+| FAC-1 · Operation and declaration defects | **RESOLVED** · Incorrect transformed results and invalid packed Dashboard declarations could break strict consumers. | [L1 evidence](../feature-completion.md#stage-168l-engineering-hardening) covers both module resolution modes, schema validation and generated hooks. |
+| FAC-2 · TypeScript inference | **ACCEPTED** · Local compile-time constraint when an inferred module consumes its own configuration type. | A verified provider export avoids the cycle. Otherwise annotate only the recursive handler from its schema. [Binding example](../aonida/application.md#runtime-facades). Recheck on compiler or generator changes. Runtime dependency cycles remain invalid. |
+| CFG-1 · CLI diagnostic defect | **RESOLVED** · The starter could fail before configuration import with an opaque application error under Node. | [L2 evidence](../feature-completion.md#stage-168l-engineering-hardening) confirms actionable runtime and import diagnostics. |
+| CFG-2 · Runtime boundary | **ACCEPTED** · Raw Node source execution can fail on relative JS specifiers. Adjacent JS can shadow TS on either runtime. | [Installation](../aonida/installation.md) uses Bun for source and a separate build directory. Revisit if source runtime support changes. |
+| DASH-1 · Duplicate collection read | **RESOLVED** · Development replay repeated authenticated database work. | [L3 trace](../feature-completion.md#stage-168l-engineering-hardening) and observer regression show a single dispatch with live cancellation preserved. |
+| EXT-1 · Verification gap | **DEFERRED** · Sampled lending flows cannot qualify arbitrary independent modules. | Complete the [16.11 matrix](foundation.md#1611--external-module-qualification) before claiming full external support. |
+| F8 · Historical performance failure | **BLOCKED** · Performance qualification remains failed. | [F8 report](cache-audit/f8.md) records missed targets and unstable controls. Requires authorized controlled requalification. Focused Dashboard counts cannot close it. |
+| PROD-1 · Security and deployment evidence | **BLOCKED** · No production deployment or public release. | Follow the [outstanding decisions](#stage-152--review-of-the-twelve-outstanding-decisions), including site rehearsals, independent security review, rights, provenance and owner approval. Private CI does not supply these. |
+| MCP-1 · Product boundary | **BLOCKED** · Production Remote MCP remains unavailable. | S10 and S11 in the [obligation register](#obligation-register) document the combined-login gap. Requires separately approved design and qualification. |
 
 ## Obligation register
 
