@@ -2233,7 +2233,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const scopedData = scope === 'shared' ? version.shared : version.localized
       const context = freezeJson(structuredClone(scopedData))
       for (const module of modules) for (const rule of module.qualityRules ?? []) {
-        const findings = rule.evaluate({ model: model.id, documentId: id, stage, scope, ...(locale ? { locale } : {}), data: context })
+        const findings = runOwned(module.name, () => rule.evaluate({
+          model: model.id, documentId: id, stage, scope, ...(locale ? { locale } : {}), data: context,
+        }))
         if (!Array.isArray(findings) || findings.length > 100) throw new OperationError('INVALID_CONFIG', `Quality rule "${module.name}.${rule.id}" returned an invalid or oversized result.`)
         for (const finding of findings) {
           if (!finding || typeof finding.field !== 'string' || (finding.field !== '' && !hasCompiledFieldPath(model.fields, finding.field)) ||

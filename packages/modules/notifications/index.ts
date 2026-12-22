@@ -1,3 +1,4 @@
+import type { NotificationDefinition } from './types.js'
 export { NotificationRegistry, createNotificationAPI } from './registry.js'
 export type { NotificationAPI } from './registry.js'
 export { createNotificationEmailDelivery, createNotificationEmailJob } from './email-delivery.js'
@@ -7,7 +8,12 @@ export type {
   StoredNotificationInput, NotificationEmailDelivery, NotificationEmailEnqueueInput, NotificationEmailJobInput, NotificationEmailRecipient, NotificationEmailTemplate,
 } from './types.js'
 
+// In-app definitions have no email callback that can narrow the accepted data.
+type InAppNotice<T> = NotificationDefinition<T> & { readonly channels: readonly 'inApp'[]; readonly email?: never }
+
 /** Module helper for a serializable notification contract. The app validates every field at registration and send. */
-export function Notification<T>(definition: import('./types.js').NotificationDefinition<T>): import('./types.js').NotificationDefinition<T> {
+export function Notification<T>(definition: InAppNotice<T>): NotificationDefinition<T> & { readonly email?: never }
+export function Notification<T>(definition: NotificationDefinition<T>): NotificationDefinition<T>
+export function Notification<T>(definition: NotificationDefinition<T>): NotificationDefinition<T> {
   return definition
 }

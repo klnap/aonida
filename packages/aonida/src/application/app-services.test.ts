@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { Operation } from './instance.js'
-import { createAppServices } from './app-services.js'
+import { Module } from '../models/types.js'
+import { createAppServices, Notification } from './app-services.js'
 import type { StorageAdapter } from '../providers/storage/types.js'
 
 function storage(close: () => void): StorageAdapter {
@@ -77,5 +78,40 @@ describe('AppServices provider ownership', () => {
     })
     await runtime.close()
     expect(closed).toBe(2)
+  })
+})
+
+describe('module-owned notification definitions', () => {
+  const renewal = Notification({
+    name: 'loans.renewed', category: 'loans', channels: ['inApp'],
+    messageKey: 'loans.messages.renewed',
+    validate: (value): value is Record<string, never> =>
+      value !== null && typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length,
+  })
+  const loans = Module({ name: 'loans', notifications: [renewal] })
+
+  test('native and package notices use the same registry without leaking disabled contributions', async () => {
+    for (const enabled of [true, false]) {
+      const runtime = await createAppServices({ models: [], modules: [enabled ? loans : loans({ enabled: false })] })
+      try {
+        const native = runtime.modules.get('inboxNotifications')?.notifications
+        expect(native?.map(item => item.name)).toEqual(['comment.mentioned', 'comment.reply', 'job.succeeded', 'job.failed'])
+        const types = runtime.notifications.types
+        expect(types.map(item => item.name)).toEqual([
+          'comment.mentioned', 'comment.reply', 'job.succeeded', 'job.failed', ...(enabled ? ['loans.renewed'] : []),
+        ])
+        expect(types.every(item => !('email' in item) && !('validate' in item))).toBe(true)
+      } finally { await runtime.close() }
+    }
+  })
+
+  test('a module cannot replace a native message before storage opens', async () => {
+    let opened = false
+    const conflict = Module({ name: 'other', notifications: [{ ...renewal, name: 'job.failed' }] })
+    await expect(createAppServices({
+      models: [], modules: [conflict],
+      database: { id: 'offline', async initialize() { opened = true; throw new Error('unexpected database') } },
+    })).rejects.toThrow(/duplicate notification definition "job.failed"/)
+    expect(opened).toBe(false)
   })
 })

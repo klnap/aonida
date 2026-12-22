@@ -20,3 +20,8 @@ function isNotificationObject(value: unknown): value is Record<string, unknown> 
 function isEmptyNotification(value: unknown): value is Readonly<Record<string, never>> {
   return isNotificationObject(value) && Object.keys(value).length === 0
 }
+
+/** Preserve persisted inbox type names without claiming the app's notifications module name. */
+export function inboxNotifications(declare: typeof import('aonida/models/types').Module) {
+  return declare({ name: 'inboxNotifications', notifications: nativeNotificationTypes })
+}
