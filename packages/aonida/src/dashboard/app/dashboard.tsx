@@ -1,3 +1,5 @@
+import { MetadataProvider, modelViewTitle, useDashboardTitle } from '../layouts/metadata.js'
+import type { DashboardMetadata } from '../layouts/metadata.js'
 import { visibleExtensions } from '../extensions/slots.js'
 import { TagNavigation } from '../components/native-tags.js'
 import { parseTagFilter } from '../api/media-state.js'
@@ -261,7 +263,7 @@ const DashboardHomeContext = createContext<{
   destinations: ReadonlyMap<string, WorkspaceNavigationEntry>
 } | null>(null)
 
-export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatureLoader, uiPlayground = false, documentLanguage = false, extensions = noExtensions, overrides, modelIcons, pages = noPages, home, navigation, branding, shell }: {
+export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatureLoader, uiPlayground = false, documentLanguage = false, extensions = noExtensions, overrides, modelIcons, pages = noPages, home, navigation, branding, shell, metadata }: {
   readonly apiBaseUrl?: string | undefined
   readonly richTextFeatures?: readonly RichTextFeatureDefinition[]
   readonly richTextFeatureLoader?: (() => Promise<readonly RichTextFeatureDefinition[]>) | undefined
@@ -274,6 +276,7 @@ export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatur
   readonly shell?: ComponentType
   readonly home?: ComponentType
   readonly navigation?: DashboardNavigation
+  readonly metadata?: DashboardMetadata
   readonly branding?: DashboardBranding
 }): UI {
   const [generation, setGeneration] = useState(0)
@@ -292,6 +295,7 @@ export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatur
   const [instance] = useState(createDashboardI18n)
   const configuration = useMemo(() => ({ home, navigation, pages, shell }), [home, navigation, pages, shell])
   return <DashboardBrandingProvider branding={branding}><I18nextProvider i18n={instance}>
+    <MetadataProvider enabled={documentLanguage} metadata={metadata}>
     <DashboardErrorBoundary>
       <QueryClientProvider key={JSON.stringify([apiBaseUrl, generation])} client={queryClient}>
         <DashboardProvider apiBaseUrl={apiBaseUrl} richTextFeatures={richTextFeatures} richTextFeatureLoader={richTextFeatureLoader} uiPlayground={uiPlayground} extensions={extensions} overrides={overrides}>
@@ -303,6 +307,7 @@ export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatur
         </DashboardProvider>
       </QueryClientProvider>
     </DashboardErrorBoundary>
+    </MetadataProvider>
   </I18nextProvider></DashboardBrandingProvider>
 }
 
@@ -447,18 +452,6 @@ function DashboardLanguageRegion({ documentLanguage }: { documentLanguage: boole
   </div>
 }
 
-function useDashboardTitle(view: string | undefined, enabled: boolean) {
-  const { t } = useTranslation('dashboard')
-  const branding = useDashboardBranding()
-  const title = `${view ?? t('navigation.dashboard')} | ${branding.name}`
-  useEffect(() => {
-    if (!enabled) return
-    const previous = document.title
-    document.title = title
-    return () => { document.title = previous }
-  }, [enabled, title])
-}
-
 function CreateModelRoute() {
   const { model } = collectionCreateRoute.useParams()
   const Override = useDashboardView('CreateRoute', model)
@@ -564,7 +557,7 @@ function playgroundOriginHref(href: string): string {
 }
 
 function RootRoute(): UI {
-  const { t } = useTranslation('dashboard')
+  const { t, i18n } = useTranslation('dashboard')
   const documentLanguage = useContext(DashboardDocumentContext)
   const router = useRouter<DashboardRouterInstance>()
   const navigate = useNavigate()
@@ -807,16 +800,22 @@ function RootRoute(): UI {
   const breadcrumbCollection = routeId === documentRoute.id || creating ? model : trashCollection
   const locationName = routeId === mediaRoute.id || routeId === mediaDetailRoute.id ? t('media.title')
     : routeId === homeRoute.id ? undefined : current?.label
+  let values: Readonly<Record<string, unknown>> | undefined
   let detail: string | undefined = trashCollection ? t('navigation.trash') : creating && model ? t('common.actions.create') : undefined
   if ((routeId === documentRoute.id || routeId === mediaDetailRoute.id) && scope.documentId && model) {
     const selectedValues = currentDocument?.workspace?.locales.find(item => item.locale === scope.activeLocale)?.values
-    const documentTitle = currentDocument && getDocumentTitle(model, {
+    values = currentDocument && {
       ...currentDocument.workspace?.shared, ...selectedValues, ...currentDocument.document,
-    })
+    }
+    const documentTitle = values && getDocumentTitle(model, values)
     detail = documentTitle ?? t('editor.document.entity')
   }
   if (routeId === extensionRecordRoute.id && current) detail = t('editor.document.entity')
-  useDashboardTitle(creating && model ? creationTitle(model, t) : detail ?? locationName, documentLanguage)
+  const view = creating ? 'create' : routeId === collectionIndexRoute.id ? 'list'
+    : routeId === documentRoute.id || routeId === mediaDetailRoute.id || scope.singleton ? 'detail' : undefined
+  const configuredTitle = model && view && (view !== 'detail' || currentDocument && !observedDocument.error)
+    ? modelViewTitle(model, view, i18n.language, values ?? currentDocument?.document ?? undefined) : undefined
+  useDashboardTitle(configuredTitle ?? (creating && model ? creationTitle(model, t) : detail ?? locationName), documentLanguage)
   if (!data) return <BootstrapState error={bootstrap.error} retrying={bootstrap.isFetching} />
   const origin = historyState.collectionNavigation
   const listContext = origin && breadcrumbCollection && origin.model === breadcrumbCollection.id

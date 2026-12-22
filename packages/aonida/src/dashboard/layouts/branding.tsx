@@ -1,12 +1,12 @@
 import { createContext, useContext } from 'react'
-import type { ReactNode } from 'react'
+import { createElement, type ComponentType, type ReactNode } from 'react'
 import { Wordmark } from './aonida-wordmark.js'
 
 export type DashboardBranding = {
   /** Application identity shown in the Dashboard. Defaults to aonida. */
   name?: string | undefined
   /** Application-provided logo. Defaults to the aonida. wordmark. */
-  logo?: ReactNode | undefined
+  logo?: ReactNode | ComponentType | undefined
 }
 
 type ResolvedBranding = { name: string; logo: ReactNode }
@@ -20,7 +20,7 @@ export function DashboardBrandingProvider({ branding, children }: { branding?: D
   const name = branding?.name?.trim()
   const value: ResolvedBranding = {
     name: name || defaultBranding.name,
-    logo: branding?.logo ?? (name ? <span className="truncate text-base">{name}</span> : defaultBranding.logo),
+    logo: typeof branding?.logo === 'function' ? createElement(branding.logo) : branding?.logo ?? (name ? <span className="truncate text-base">{name}</span> : defaultBranding.logo),
   }
   return <BrandingContext.Provider value={value}>{children}</BrandingContext.Provider>
 }
