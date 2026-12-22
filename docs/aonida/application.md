@@ -259,7 +259,7 @@ export function submittedBy() {
 }
 ```
 
-The host verifies credentials before entering the request. An explicit host can use `app.withRequest(request, submittedBy)`. Outside verified execution both properties can be undefined. A human profile contains only ID, name and email. No separate first and last names are inferred. Reading the profile performs no database lookup. A subsequent protected call still validates current access.
+The host verifies credentials before entering the request. An explicit host can use `app.withRequest(request, submittedBy)`. Outside verified execution both properties can be undefined. A human profile contains ID, name, email and optional `firstName` and `lastName` from the account record. Reading the profile performs no database lookup. A subsequent protected call still validates current access.
 
 Machine credentials act as themselves. Delegated credentials keep their restricted authority. MCP is a transport. A worker can report its job ID and initiating user ID without acquiring that user's session. System execution has no human profile. Never use a display name, an initiating ID or a client claim as proof of authorization.
 

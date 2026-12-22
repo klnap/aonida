@@ -238,6 +238,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     return [name, { verify: provider.verify.bind(provider), session: provider.session.bind(provider) }] as const
   }))
   const trustedActors = new WeakSet<object>()
+  const names = new WeakMap<object, Readonly<{ firstName?: string; lastName?: string }>>()
   const actorSessions = new WeakMap<HumanActor, string>()
   const registerActor = <T extends TrustedActor>(actor: T): T => {
     const freeze = (value: unknown): void => {
@@ -395,6 +396,10 @@ export function createAuthentication(options: AuthenticationOptions, application
       if (!session) return denied('unauthenticated')
       if (session.status !== 'active') return denied('forbidden')
       const user = Object.freeze({ id: session.userId, name: session.name, email: session.email })
+      names.set(user, Object.freeze({
+        ...(session.firstName && { firstName: session.firstName }),
+        ...(session.lastName && { lastName: session.lastName }),
+      }))
       const identity = Object.freeze({ status: 'ok' as const, sessionId: session.id, user, setCookies: Object.freeze([]) })
       return { identity, administrator: session.granted === true }
     } catch (error) {
@@ -421,6 +426,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     const actor = registerActor<HumanActor>({
       type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email, superAdmin: true, permissions: [],
     })
+    names.set(actor, names.get(identity.user) ?? {})
     actorSessions.set(actor, identity.sessionId!)
     return { status: 'ok', setCookies: identity.setCookies, actor }
   }
@@ -437,6 +443,7 @@ export function createAuthentication(options: AuthenticationOptions, application
         type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email,
         superAdmin: access.superAdmin, permissions: [...access.permissions], roles: access.roles.map(role => role.id),
       })
+      names.set(actor, names.get(session.user) ?? {})
       actorSessions.set(actor, session.sessionId!)
       return { status: 'ok', actor, setCookies: session.setCookies }
     } catch (error) {
@@ -614,6 +621,7 @@ export function createAuthentication(options: AuthenticationOptions, application
         const access = await options.resolveUserAccess(userId)
         if (!access || access.status !== 'active' || access.superAdmin !== trusted.superAdmin) return undefined
         const refreshed = registerActor<HumanActor>({ ...trusted, permissions: [...access.permissions], roles: access.roles.map(role => role.id) })
+        names.set(refreshed, names.get(trusted) ?? {})
         actorSessions.set(refreshed, sessionId)
         return refreshed
       }
@@ -655,6 +663,7 @@ export function createAuthentication(options: AuthenticationOptions, application
         access: { permissions, models: intersectScope(trusted.access.models, parseScope(row.models)), locales: intersectScope(trusted.access.locales, parseScope(row.locales)) } })
     },
     /** Browser session only. The Dashboard and account endpoints never accept an API key. */
+    profileNames: (actor: HumanActor) => names.get(actor),
     humanActor: resolveHuman,
     async sessionIdentity(request: Request): Promise<SessionIdentityResult> {
       return (await evidence(request)).identity

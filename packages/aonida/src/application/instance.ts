@@ -49,7 +49,7 @@ export interface AppContext {
   readonly correlationId?: string
   /** The application instance for this execution. Its identity is framework-owned, never caller supplied. */
   readonly app: App
-  readonly user?: Readonly<{ id: string; name: string; email: string }>
+  readonly user?: Readonly<{ id: string; name: string; email: string; firstName?: string; lastName?: string }>
   readonly actor: TrustedActor
   readonly locale?: string
   readonly history: {
@@ -297,7 +297,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     if (actor?.type !== 'user') return undefined
     let value = profiles.get(actor)
     if (!value) {
-      value = Object.freeze({ id: actor.id, name: actor.name, email: actor.email })
+      value = Object.freeze({ id: actor.id, name: actor.name, email: actor.email, ...authentication.profileNames(actor) })
       profiles.set(actor, value)
     }
     return value

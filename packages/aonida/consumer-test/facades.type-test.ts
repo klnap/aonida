@@ -75,3 +75,5 @@ void profileEmail
 auth.user?.session
 // @ts-expect-error immutable runtime identity
 auth.actor = undefined
+const given: string | undefined = auth.user?.firstName
+void given
