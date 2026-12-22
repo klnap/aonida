@@ -322,3 +322,19 @@ Each explicit read uses one database snapshot. The table pages through authorize
 - Publication findings cover the latest failed, conflicting or version-stale schedule for the same action and locale selection. A draft with no published parent and no shared row update for 30 days gets an informational reminder.
 
 The overview uses existing Dashboard access restrictions. Partial grants and dynamic source read policies are unsupported. Private fields and targets with custom read policies are excluded. Review coverage is conservative for protected schemas. Select one locale above 32 languages or narrow the document search if a page exceeds 2,000 references or 200 schedule findings. No findings are persisted and no background scan runs.
+
+### Example Usage of inherited view state
+
+An extension inside the collection table can reuse the current results and numbered pagination.
+
+```tsx
+import { useListView } from 'aonida/dashboard'
+
+export function PreviousPage() {
+  const { page, setPage, refreshing } = useListView()
+  return <button type="button" disabled={refreshing || page <= 1}
+    onClick={() => setPage(page - 1)}>Previous</button>
+}
+```
+
+Inside the document workspace, `useDetailView()` returns the displayed document and its refresh callback. Inside the create or edit form, `useForm()` reads values, errors, dirty state and the existing submission path. Use `useField('title')` to subscribe to a model field. Check `readOnly` before editing. A locked field ignores writes. Conditional controls need the evaluated field scope. These hooks require their corresponding parent and never start another query.

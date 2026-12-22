@@ -1,3 +1,4 @@
+import { ListState } from "../view-state.js"
 import { ResourceTags, TagFilterButton, useTagColumn } from '../../components/native-tags.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { isDocumentId } from 'aonida/models/identity'
@@ -237,7 +238,7 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
         query={search.q ?? ''} filters={listSearch.filters ?? {}} refreshing={query.isPlaceholderData} updating={query.isFetching} listError={listError} staleRows={!query.data}
         searchState={{ ...listSearch, translation }} navigation={collectionNavigation} locales={model.effectiveLocales ?? bootstrap.data?.locales ?? []}
         localeMetadata={bootstrap.data?.localeMetadata} resolveMatching={resolveMatching}
-        refresh={refresh} openDocument={openDocument} storageScope={storageScope} savedViewKey={savedViewKey}
+        refetchList={async () => { await query.refetch() }} refresh={refresh} openDocument={openDocument} storageScope={storageScope} savedViewKey={savedViewKey}
         workspaceIdentity={bootstrap.data?.workspaceIdentity} actorIdentity={bootstrap.data?.recoveryIdentity}
         selectedView={search.savedView ?? ''} createAction={createAction} creating={creating}
         onOrganize={() => {
@@ -318,8 +319,9 @@ function RowActionsCell({ document, title }: { document: DashboardDocument; titl
   </DropdownMenu></div>
 }
 
-function CollectionTable({ showHeading, allLocales, model, locale, stage, writable, mutationsAllowed, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating, onOrganize, onViewChange, transferEnabled, transferImport, transferExport, transferWhere, transferPublication, transferTranslation,
+function CollectionTable({ refetchList, showHeading, allLocales, model, locale, stage, writable, mutationsAllowed, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating, onOrganize, onViewChange, transferEnabled, transferImport, transferExport, transferWhere, transferPublication, transferTranslation,
   selectionKey, persistSelection, searchState, navigation, locales, localeMetadata, resolveMatching, refresh, openDocument, onQueryChange }: {
+  refetchList(): Promise<void>
   showHeading: boolean; model: DashboardModel; locale?: string | undefined; allLocales: boolean; stage: 'draft' | 'published'; writable: boolean; mutationsAllowed: boolean
   result: DashboardFindResult; page: number; sort: string; query: string; filters: Readonly<Record<string, string>>
   refreshing: boolean; updating: boolean; listError: UI; staleRows: boolean; storageScope?: string | undefined; savedViewKey?: string | undefined; selectedView: string; workspaceIdentity?: string | undefined; actorIdentity?: string | undefined; createAction: UI; creating: boolean
@@ -829,7 +831,9 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     </Text>}
     {notice !== undefined && <Text size="small" role="status" className="text-ui-fg-subtle">{messageText(t, notice)}</Text>}
   </>
-  return <>
+  return <ListState.Provider value={{ model, result, page, setPage: onPage, filters, refreshing: updating,
+    setFilters: fields => onQueryChange({ filters: fields, page: 1 }), selection: selectedIds,
+    setSelection: ids => setSelection(Object.fromEntries(ids.map(id => [id, true]))), refresh: refetchList }}>
     {tagRow && <ResourceTags model={model.id} documentIds={[tagRow]} locale={locale} initialOpen onClose={() => setTagRow(undefined)} />}
     {!actionBlocked && !!selectedIds.length && <ResourceTags model={model.id} documentIds={selectedIds} locale={locale} />}
     <InjectionZone name="collection.actions" context={{ model: model.id, stage, locale, canWrite: writable, view: 'collection', query, selection: selectedIds }} />
@@ -923,7 +927,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
       activeLocale={allLocales ? undefined : locale} localeMetadata={localeMetadata}
       onClose={() => setOperation(undefined)} onResults={finish} openDocument={openDocument} restoreFocus={restoreFocus} />}
     {transferEnabled && ContentTransferDrawer && <ContentTransferDrawer client={client} model={model} stage={stage} allLocales={allLocales} ids={selectedIds} locales={locales} {...(!allLocales && locale ? { locale } : {})} where={transferWhere} publication={transferPublication} translation={transferTranslation} open={transfer.open} mode={transfer.mode} onOpenChange={open => setTransfer(current => ({ ...current, open }))} onImported={() => { void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] }) }} />}
-  </>
+  </ListState.Provider>
 }
 
 function TranslationCount({ model, id, count, locale, stage }: { model: DashboardModel; id: string; count: number; locale?: string | undefined; stage: 'draft' | 'published' }): UI {

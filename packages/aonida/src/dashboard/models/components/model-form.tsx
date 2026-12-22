@@ -1,3 +1,4 @@
+import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
@@ -1353,7 +1354,7 @@ export function DocumentEditor(props: {
         onPublish={scope => void submit('publish', scope)} />
 
   const zoneContext = { model: props.model.id, documentId: props.document.id, locale: props.locale, stage: commentStage, revision: props.document.version ?? 1, canWrite: !editingDisabled, view: 'document' }
-  return <FormProvider {...form}><GalleryFields.Provider value={galleries}><ReferenceGalleries.Provider value={referenceGalleries}><FieldFailures.Provider value={fieldFailures}>
+  return <FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: pendingEdits || unparsed || state === "failed" || state === "conflict", readOnly: !!editingDisabled || props.model.lifecycle?.actions?.update === false, locked: publishing || conflictDetected.current, submit: async () => { if (!editingDisabled && !publishing && !conflictDetected.current) await flush() } }}><GalleryFields.Provider value={galleries}><ReferenceGalleries.Provider value={referenceGalleries}><FieldFailures.Provider value={fieldFailures}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1">
       <Heading level="h1" className="min-w-0 max-w-full wrap-anywhere">{title}</Heading>
       {props.titleNavigation}
@@ -1636,7 +1637,7 @@ export function DocumentEditor(props: {
         else if (props.locale) url.searchParams.set('locale', props.locale)
         return url
       }} />}
-  </FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormProvider>
+  </FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormScope.Provider></FormProvider>
 }
 
 function historyExcluded(field: DashboardField): boolean {
@@ -2547,7 +2548,7 @@ export function CreateDocumentForm(props: {
       if (await prompt(t => ({ title: t('editor.document.discardValuesTitle'), description: modal.discardDescription ?? t('editor.document.noRelatedCreate'), confirmText: t('editor.document.discardValues'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger' }))) modal.dismiss()
     } finally { confirmingLeave.current = false }
   }
-  return <FormProvider {...form}><FieldFailures.Provider value={fieldFailures}>
+  return <FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: hasUnsavedValues(), readOnly: created !== undefined, locked: saving, submit: async () => { if (!saving && created === undefined && (!upload || file)) await submit() } }}><FieldFailures.Provider value={fieldFailures}>
     {modal ? <FocusModal open onOpenChange={open => { if (!open) void dismissModal() }}>
       <FocusModal.Content onCloseAutoFocus={modal.restoreFocus}>
         <FocusModal.Header>
@@ -2560,7 +2561,7 @@ export function CreateDocumentForm(props: {
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal> : formContent}
-  </FieldFailures.Provider></FormProvider>
+  </FieldFailures.Provider></FormScope.Provider></FormProvider>
 }
 
 // JSON fields retain invalid text locally until it can be parsed into form data.
@@ -2633,10 +2634,10 @@ function FieldAvailability(props: FieldRendererProps) {
 
 function FieldWithInjections(props: FieldRendererProps) {
   const context = { model: props.modelId, field: props.field.path, locale: props.locale, canWrite: !props.disabled, view: 'document' }
-  return <><InjectionZone name="field.before" context={context} />
+  return <FieldState.Provider value={{ field: props.field, disabled: !!props.disabled }}><InjectionZone name="field.before" context={context} />
     <FieldControl {...props} />
     <InjectionZone name="field.actions" context={context} />
-    <InjectionZone name="field.after" context={context} /></>
+    <InjectionZone name="field.after" context={context} /></FieldState.Provider>
 }
 
 function editorialPath(name: string, workspace: boolean, getValues: (path: string) => unknown) {

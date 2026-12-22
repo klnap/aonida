@@ -1,3 +1,4 @@
+import { DetailState } from "../view-state.js"
 import { ResourceTags } from '../../components/native-tags.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { useModelContributions } from '../../extensions/model-contributions.js'
@@ -426,7 +427,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })
     void queryClient.invalidateQueries({ queryKey: ['dashboard', 'hierarchy-related', model.id] })
   }
-  return <>
+  return <DetailState.Provider value={{ model, document: displayedDocument, refresh: onRefresh }}>
     <InjectionZone name="document.before" context={{ model: model.id, documentId: displayedDocument?.id, view: 'document' }} />
     {actionError !== undefined && <Text size="small" className="text-ui-fg-error" role="alert">{messageText(t, actionError)}</Text>}
     {visiblePublicationSchedules.length > 0 && <section aria-labelledby="publication-schedules-heading" className="grid gap-3 border-b border-ui-border-base py-4">
@@ -500,7 +501,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       action={scheduleRequest.action} window={scheduleRequest.window} existing={scheduleRequest.existing} availableLocales={workspace?.locales.filter(item => item.values).map(item => item.locale) ?? []}
       publishedLocales={workspace?.locales.filter(item => item.published).map(item => item.locale) ?? []}
       currentLocale={locale} includeSharedDefault={Boolean(workspace?.hasSharedChanges)} onClose={() => setScheduleRequest(undefined)} />}
-  </>
+  </DetailState.Provider>
 }
 
 function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
