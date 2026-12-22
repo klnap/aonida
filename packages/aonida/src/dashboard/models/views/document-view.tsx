@@ -1,3 +1,4 @@
+import { ViewRegion } from '../view-regions.js'
 import { DetailState } from "../view-state.js"
 import { ResourceTags } from '../../components/native-tags.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
@@ -427,7 +428,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })
     void queryClient.invalidateQueries({ queryKey: ['dashboard', 'hierarchy-related', model.id] })
   }
-  return <DetailState.Provider value={{ model, document: displayedDocument, refresh: onRefresh }}>
+  return <DetailState.Provider value={{ model, title: displayedDocument ? getDocumentTitle(model, displayedDocument) ?? model.label : model.label, document: displayedDocument, refresh: onRefresh }}>
     <InjectionZone name="document.before" context={{ model: model.id, documentId: displayedDocument?.id, view: 'document' }} />
     {actionError !== undefined && <Text size="small" className="text-ui-fg-error" role="alert">{messageText(t, actionError)}</Text>}
     {visiblePublicationSchedules.length > 0 && <section aria-labelledby="publication-schedules-heading" className="grid gap-3 border-b border-ui-border-base py-4">
@@ -455,8 +456,8 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
         setRelated(request)
       },
     }}>
-      {error && !data ? <ErrorPanel title={t('editor.document.loadingFailed')} error={error} retrying={isRefreshing} retry={onRetry} />
-        : isLoading ? <DocumentSkeleton /> : <>
+      {error && !data ? <ViewRegion name="error"><ErrorPanel title={t('editor.document.loadingFailed')} error={error} retrying={isRefreshing} retry={onRetry} /></ViewRegion>
+        : isLoading ? <ViewRegion name="loading"><DocumentSkeleton /></ViewRegion> : <>
           {error ? <InlineError error={message('editor.document.refreshFailed')} detail={error} retrying={isRefreshing} retry={onRetry} />
             : isRefreshing && <Text size="xsmall" role="status" className="text-ui-fg-subtle">{t('editor.document.refreshing')}</Text>}
           {editor}

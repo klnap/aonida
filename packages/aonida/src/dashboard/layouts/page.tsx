@@ -1,5 +1,7 @@
 import { Toolbar } from '../components/toolbar.js'
 // Layout geometry adapted from Medusa v2.23.1. See MEDUSA-LICENSE.txt.
+import { useContext } from 'react'
+import { DetailState, ListState } from '../models/view-state.js'
 import type { ComponentProps, ReactNode } from 'react'
 import { cn as clx } from 'tailwind-variants/merge'
 import { Heading, Text } from '../components/ui/typography.js'
@@ -39,14 +41,22 @@ function Header({ title, subtitle, titleActions, actions, children, className, .
 function Actions({ className, ...props }: ComponentProps<'div'>) {
   return <Toolbar className={className} {...props} />
 }
-function PageTitle(props: Omit<ComponentProps<typeof Heading>, 'level'>) { return <Heading level="h1" {...props} /> }
+function PageTitle(props: Omit<ComponentProps<typeof Heading>, 'level'>) {
+  const list = useContext(ListState)
+  const detail = useContext(DetailState)
+  const title = detail ? detail.title ?? detail.model.label : list?.model.labels?.plural ?? list?.model.label
+  return <Heading level="h1" {...props}>{props.children ?? title}</Heading>
+}
+function Description(props: ComponentProps<'p'>) { return <p {...props} /> }
+function Breadcrumbs(props: ComponentProps<'nav'>) { return <nav {...props} /> }
+function Footer(props: ComponentProps<'footer'>) { return <footer {...props} /> }
 function SectionTitle(props: Omit<ComponentProps<typeof Heading>, 'level'>) { return <Heading level="h2" {...props} /> }
 function SectionRow({ className, ...props }: ComponentProps<'div'>) {
   return <div className={clx('flex min-w-0 items-center justify-between gap-3', className)} {...props} />
 }
 
 export const PageHeading = Header
-export const Page = Object.assign(Root, { Header, Title: PageTitle, Actions, Content: Main, Body: Main, Main, Aside: Sidebar, Sidebar })
+export const Page = Object.assign(Root, { Root, Footer, Header: Object.assign(Header, { Title: PageTitle, Actions, Description, Breadcrumbs }), Title: PageTitle, Actions, Content: Main, Body: Main, Main, Aside: Sidebar, Sidebar })
 
 function SectionRoot({ className, ...props }: ComponentProps<'section'>) {
   return <section data-slot="section" className={clx('min-w-0 rounded-lg border border-ui-border-base bg-ui-bg-base', className)} {...props} />

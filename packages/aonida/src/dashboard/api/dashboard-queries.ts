@@ -73,11 +73,11 @@ export function useBootstrap(enabled = true) {
   return useQuery({ ...bootstrapOptions(useDashboardClient()), select, enabled })
 }
 
-export function collectionOptions(client: DashboardClient, id: string, search: SearchState, locale: string | undefined, allLocales: boolean, translation: TranslationFilter | undefined) {
+export function collectionOptions(client: DashboardClient, id: string, search: SearchState, locale: string | undefined, allLocales: boolean, translation: TranslationFilter | undefined, limit = 20) {
   const stage = search.stage ?? 'draft'
   return queryOptions({
-    queryKey: ['dashboard', 'collection', id, locale, stage, search.page ?? 1, search.q ?? '', search.sort ?? '-updatedAt', search.filters ?? {}, allLocales, translation, modelPublication(search), search.filterExpression ?? [], ...(search.tags ? [search.tags] : [])] as const,
-      queryFn: ({ signal }) => client.listDocuments(id, { locale, stage, pagination: { mode: 'page', page: search.page ?? 1, limit: 20, total: true },
+    queryKey: ['dashboard', 'collection', id, locale, stage, search.page ?? 1, search.q ?? '', search.sort ?? '-updatedAt', search.filters ?? {}, allLocales, translation, modelPublication(search), search.filterExpression ?? [], ...(search.tags ? [search.tags] : []), ...(limit === 20 ? [] : [{ limit }])] as const,
+      queryFn: ({ signal }) => client.listDocuments(id, { locale, stage, pagination: { mode: 'page', page: search.page ?? 1, limit, total: true },
       ...(search.tags ? { tags:search.tags } : {}), search: search.q, publication: modelPublication(search), sort: search.sort ?? '-updatedAt', filters: search.filters, filterExpression: search.filterExpression, allLocales,
       ...(translation ? { translation } : {}) }, signal),
     staleTime: 20_000,
