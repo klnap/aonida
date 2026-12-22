@@ -171,3 +171,25 @@ A museum editor opens an artist and chooses **More actions → Dependencies → 
 An e-commerce editor opens an image in the Media Library. In its usage panel, select **Graph** and choose a product to isolate its references. Review working, published and historical uses in the list before removing the file.
 
 Graph and list share an authorized page of 25 directed references (10 in media usage). Use the list for keyboard navigation and field links. Drag the graph background to pan or scroll with the keyboard. Multiple paths share a node. A circular arrow marks self-references. Expansion moves the focus up to four levels and skips visited records. Filters narrow the loaded page by title, model, field, kind and locale. Change direction or page to inspect another set. Incomplete analysis means an index, scan limit or unsupported field prevented exhaustive analysis. Ordinary text, external URLs and release membership do not create relationship edges.
+
+## Content health
+
+### Use Cases
+
+- Check product drafts, translations and declared dependencies before scheduling a campaign.
+- Recheck publication conflicts after reviewing or replacing a failed schedule.
+
+### Example Usage
+
+Open **Content health** and select Products in the working perspective. Choose **Required fields and validation** to find incomplete product information. Open a row to inspect the finding and jump to a supported field. Choose English and **Translations** to find missing or outdated descriptions. In **References and media**, follow a broken image or an unpublished category back to the product editor. Save corrections normally, return and choose **Recheck page**.
+
+### Scope and freshness
+
+Each explicit read uses one database snapshot. The table pages through authorized documents ten at a time. Search narrows the documents before pagination. Severity, category and summary counts describe findings on that page. Continue through later pages or use the collection translation filters for a catalog-wide translation queue. Results are advisory and can change after any edit.
+
+- Native field checks cover required values and supported field formats. Save hooks and custom validation callbacks do not run in this overview. Use document quality and publication checks for additional model-specific diagnostics.
+- The working perspective checks missing translations and uses existing coverage and review evidence where configured. Published checks use exact stored translations. Fallback text does not satisfy a missing translation.
+- Supported references use lifecycle snapshots and media metadata. Checks cover missing targets and unpublished dependencies. Opaque references require manual review.
+- Publication findings cover the latest failed, conflicting or version-stale schedule for the same action and locale selection. A draft with no published parent and no shared row update for 30 days gets an informational reminder.
+
+The overview uses existing Dashboard access restrictions. Partial grants and dynamic source read policies are unsupported. Private fields and targets with custom read policies are excluded. Review coverage is conservative for protected schemas. Select one locale above 32 languages or narrow the document search if a page exceeds 2,000 references or 200 schedule findings. No findings are persisted and no background scan runs.

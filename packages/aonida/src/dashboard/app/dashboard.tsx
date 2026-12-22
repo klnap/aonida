@@ -182,6 +182,7 @@ const contentHealthRoute = createRoute({
     model: typeof search.model === 'string' ? search.model : undefined,
     page: positive(search.page),
     q: typeof search.q === 'string' ? search.q.slice(0, 200) : undefined,
+    category: typeof search.category === "string" && ["validation", "relationships", "localization", "publication"].includes(search.category) ? search.category : undefined,
     severity: search.severity === 'blocking' || search.severity === 'warning' || search.severity === 'info' ? search.severity : undefined,
   }),
   component: () => <DashboardView name="ContentHealthRoute" />,

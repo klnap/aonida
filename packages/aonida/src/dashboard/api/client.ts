@@ -264,7 +264,7 @@ export class DashboardClient {
       (value): value is { issues: IntegrityIssue[] } => isRecord(value) && Array.isArray(value.issues) && value.issues.every(isIntegrityIssue))
   }
 
-  contentHealth(input: { model: string; stage: string; locale?: string | undefined; workspace?: 'all' | undefined; pagination: Pagination; q?: string | undefined; severity?: string | undefined }, signal?: AbortSignal) {
+  contentHealth(input: { model: string; stage: string; locale?: string | undefined; workspace?: 'all' | undefined; pagination: Pagination; q?: string | undefined; category?: string | undefined; severity?: string | undefined }, signal?: AbortSignal) {
     return this.#request(`/content-health?${integrityQuery(input)}`, signal,
       (value): value is { results: { id: string; title: string; issues: IntegrityIssue[]; unavailable?: true }[]; pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>; evaluated: number } =>
         isRecord(value) && isNumber(value.evaluated) && isPaginationResult(value.pagination) && Array.isArray(value.results) &&

@@ -159,6 +159,7 @@ export interface DocumentDatabaseOperations {
   getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
   validatePreview?(model: string, rows: readonly (import('aonida/database/postgres/document-source').ReleaseRow & { version: number })[]): Promise<boolean>
   previewManifest?(id: string): Promise<import('./publication/persistence.js').StoredContentRelease | null>
+  scheduleFindings?(model: string, ids: readonly string[]): Promise<{ id: string; status: string; locales: string[] }[]>
   findDocuments(input: {
     readonly previewChain?: readonly string[]
     readonly preview?: readonly import('aonida/database/postgres/document-source').ReleaseRow[]

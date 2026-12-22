@@ -58,7 +58,7 @@ export function ContentHealthRoute() {
   const allLocales = scope.selection === allLocaleOption && model?.localization !== 'none'
   const input: Parameters<typeof client.contentHealth>[0] = {
     model: model?.id ?? '', stage, pagination: { mode: 'page', page, limit: 10, total: true }, locale: allLocales ? defaultModelLocale(bootstrap, model) : scope.activeLocale, workspace: allLocales ? allLocaleOption : undefined,
-    q: model?.titleField ? search.q?.trim() || undefined : undefined, severity: search.severity,
+    q: model?.titleField ? search.q?.trim() || undefined : undefined, severity: search.severity, category: search.category,
   }
   const context = JSON.stringify(input)
   const needsLocaleContext = model?.localization !== 'none' && !scope.activeLocale
@@ -101,7 +101,7 @@ export function ContentHealthRoute() {
     ],
   })
   const emptyHeading = data?.evaluated
-    ? t(search.severity ? 'integrity.health.emptyStates.noMatchingFindings' : 'integrity.health.emptyStates.noFindings')
+    ? t(search.severity || search.category ? 'integrity.health.emptyStates.noMatchingFindings' : 'integrity.health.emptyStates.noFindings')
     : t(input.q ? 'integrity.health.emptyStates.noMatches' : page > 1 ? 'integrity.health.emptyStates.noDocumentsOnPage' : 'integrity.health.emptyStates.noDocuments')
   const emptyState = { heading: emptyHeading }
   return <Page>
@@ -111,6 +111,17 @@ export function ContentHealthRoute() {
           searchLabel={model?.titleField ? t('integrity.health.search') : undefined}
           refreshing={health.isFetching && !health.isPending}
           views={<div className="flex min-w-0 flex-wrap justify-end gap-1.5"><DataTable.Perspectives />
+            <Button type="button" size="sm" variant="secondary" disabled={!data} loading={health.isFetching} onClick={() => void health.refetch()}>{t('integrity.health.recheck')}</Button>
+            <Select size="small" value={search.category ?? 'all'} onValueChange={value => void navigate({ search: { ...search, category: value === 'all' ? undefined : value, page: 1 } })}>
+              <Select.Trigger className="w-auto max-w-48" aria-label={t('integrity.health.category')}><Select.Value /></Select.Trigger>
+              <Select.Content>
+                <Select.Item value="all">{t('integrity.allIssues')}</Select.Item>
+                <Select.Item value="validation">{t('integrity.health.validation')}</Select.Item>
+                <Select.Item value="relationships">{t('integrity.health.relationships')}</Select.Item>
+                <Select.Item value="localization">{t('integrity.health.localization')}</Select.Item>
+                <Select.Item value="publication">{t('integrity.health.publication')}</Select.Item>
+              </Select.Content>
+            </Select>
             <Select size="small" value={model?.id ?? ''} onValueChange={value => void navigate({ search: { ...search, model: value, q: '', page: 1 } })}>
               <Select.Trigger ref={collectionPicker} className="w-auto max-w-48" aria-label={t('integrity.health.model')}><Select.Value placeholder={t('integrity.health.chooseModel')} /></Select.Trigger>
               <Select.Content>{candidates.map(item => <Select.Item key={item.id} value={item.id}>{item.label}</Select.Item>)}</Select.Content>

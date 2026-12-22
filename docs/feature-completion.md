@@ -2229,6 +2229,10 @@ Verification for this consolidation: `bun run --filter aonida typecheck`, `bun r
 
 **VERIFIED** [Bounded graph and list](aonida/dashboard.md#content-dependency-graph). A cyclic PostgreSQL fixture with 30 related records, a self-reference and restricted access used 5 outgoing and 8 incoming statements per page on both pages. Chromium used one initial request, one to expand and one to reverse direction. Zoom, fit and keyboard selection required none. The graph chunk loads on demand (1.50 kB gzip in the packed host). Media inspection shares the view over existing usage pages.
 
+## Content health inspection
+
+**VERIFIED** [Content health](aonida/dashboard.md#content-health) on PostgreSQL and Chromium. A multilingual page with references used 20 SQL statements for one document, ten documents and the remaining document on the next page. Checks cover failed schedules, stale translations, required fields, inaccessible data, a dangling legacy reference, corrections and rollback. Chromium requested one page initially, one on category change and one on explicit recheck. Opening the findings used the loaded page.
+
 ## Release perspectives
 
 **VERIFIED** [Private release projection](content-releases.md#release-perspectives). PostgreSQL compared the projected page and total with actual release execution, including a new document, edited product, selected historical revision and withdrawal. Checks also cover locale fallback, shared values, stale membership, revoked access, missing revisions, concurrent cancellation and isolated published reads. The fixture used 7 statements for the preview page, count and expanded lookup, 6 for a withdrawn lookup and 4 for the ordinary published page. A packed application passed strict TypeScript inference and authenticated API checks. Chromium opened the read-only member view with a single private, non-cacheable request and returned to the release.
