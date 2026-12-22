@@ -1,3 +1,5 @@
+import { Operation } from './application/instance.js'
+import { Module } from './models/types.js'
 import { z } from 'zod'
 import { expect, test } from 'vite-plus/test'
 import { suggestion } from './declaration-checks.js'
@@ -33,12 +35,12 @@ test('only local inspection receives registry hints', () => {
 
 test('only local diagnostics locate unregistered operation permissions', () => {
   for (const key of ['permission', 'additionalPermissions'] as const) {
-    const access = key === 'permission' ? { permission: 'documents:wrtie' }
-      : { permission: 'documents:read', additionalPermissions: ['documents:wrtie'] }
-    const operation = { name: 'catalog.reserve', input: z.object({}), access, run: () => undefined }
+    const access = key === 'permission' ? { permission: 'documents:wrtie' } as const
+      : { permission: 'documents:read', additionalPermissions: ['documents:wrtie'] } as const
+    const reserve = Operation.mutation({ input: z.object({}), access, run: () => undefined })
     let thrown: unknown
     try {
-      Config({ database: { url: 'postgres://localhost/example' }, models: [], modules: [{ name: 'catalog', operations: [operation] }] } as never)
+      Config({ database: { url: 'postgres://localhost/example' }, models: [], modules: [Module({ name: 'catalog', api: { reserve } })] })
     } catch (cause) { thrown = cause }
     expect(diagnosticFromError(thrown, '/project')).toMatchObject({
       code: 'INVALID_CONFIG', subject: `operations.catalog.reserve.access.${key}`, suggestion: 'documents:write',
