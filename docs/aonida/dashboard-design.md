@@ -15,6 +15,37 @@ The reference is [Medusa 2.23.2, npm source commit `fc1664f34a52bcce312423ea752c
 
 Medusa’s DataGrid, ConfigurableDataTable, and LayoutComposer were reviewed alongside routes that use them. The owned grids retain Schema and TanStack column behavior, and the composer keeps aonida’s persisted section and injection-zone contracts. Modal route state stays in TanStack Router, while Base UI handles the overlays and focus. Reuse these existing seams when extending the Dashboard.
 
+## Use Cases
+
+- A collaboration extension can group participant portraits with `AvatarGroup` and show a count of additional participants with `AvatarGroupCount`. Team Activity uses the same primitives.
+- A collection toolbar can pair a Medusa icon with a labeled Button and display the current state in a Badge. The shared preset supplies keyboard focus and theme colors.
+
+## Example Usage
+
+Use an authorized image URL from the Dashboard client. When a name is visible beside a portrait, the default empty image alternative avoids repeating it. Initials remain available while the image loads or if it fails. For custom image handling, compose `AvatarImage` inside Avatar instead of passing `src`.
+
+```tsx
+import { Avatar, Badge, Button, Container } from 'aonida/ui'
+import { PencilSquare } from 'aonida/icons'
+
+export function Reviewer({ name, photo, edit }: {
+  name: string
+  photo?: string
+  edit: () => void
+}) {
+  return (
+    <Container className="flex items-center gap-2">
+      <Avatar src={photo} fallback={name.slice(0, 2)} />
+      <span>{name}</span>
+      <Badge>Reviewer</Badge>
+      <Button type="button" onClick={edit}><PencilSquare aria-hidden />Edit</Button>
+    </Container>
+  )
+}
+```
+
+Keep vendor imports inside the framework design system. Extensions can use Drawer, Dialog, FocusModal and the existing ColorPicker from `aonida/ui` without installing a second overlay implementation. The framework uses the official Medusa preset and icons directly. It does not currently ship the full `@medusajs/ui` runtime.
+
 ## Component styles
 
 Use Tailwind Variants 4.1.0 for shared variant recipes. Static components can use literal classes and `cn` from `tailwind-variants/merge` when they need optional classes or caller overrides. Variant recipes apply `className` as the final override. Keep Base UI and React Aria state callbacks intact.
