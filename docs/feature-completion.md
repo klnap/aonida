@@ -4,6 +4,10 @@
 
 **Maintenance** · [Engineering verification policy](quality-gates.md) · [Graph regressions](../tooling/maintainers/verification.test.mjs). Focused local checks, a distribution build without Playground and strict framework and BullMQ checks during emission. Full offline gates remain on PRs and integrated main.
 
+## Translation glossary
+
+**VERIFIED** [opt-in glossary](aonida/translation-glossary.md) with native PostgreSQL model grants, locale validation, pagination, editing, trash and four focused matching cases. A packed Chromium host made zero glossary reads before opening suggestions and one on demand. Typing, advisory feedback and reopening within the cache window required no further requests. Matching is bounded to the selected glossary page.
+
 ## Editorial calendar scheduling
 
 **VERIFIED** [Content Calendar](content-calendar.md) on PostgreSQL and Chromium. Combined tag and owner filters, release boundaries, stale cancellation and rescheduling passed. Date and batch tests include DST and 205 documents. A keyboard period change and a week switch took one range request each. Creating a schedule made one schedule write and one range refresh. Fixed duplicated preference key suffix. No polling or new scheduling storage.
