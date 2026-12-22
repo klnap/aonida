@@ -54,3 +54,4 @@ export { RichText, StructuredTable, TableOfContents } from '@aonida/modules/cont
 export type { RichTextProps, RichTextRenderers, StructuredTableProps, StructuredTableValue, TableOfContentsItem, TableOfContentsProps } from '@aonida/modules/content/ui'
 export { Audio, Image, MediaPlayer, Video } from '@aonida/modules/media/ui'
 export type { AudioProps, ImageProps, MediaPlayerLabels, PublicMediaData, VideoProps } from '@aonida/modules/media/ui'
+export { VirtualList, VirtualGrid } from './dashboard/components/virtual-collection.js'
