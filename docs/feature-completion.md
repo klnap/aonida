@@ -1,5 +1,15 @@
 # Feature Completion Ledger
 
+## Stage 16 Wave 2
+
+**Implemented** [Automatic facades, Management transport and Dashboard composition](architecture/foundation.md#stage-16-modular-framework-roadmap) share the compiled registry. Only explicitly exposed operations generate browser methods. Dashboard mutations report authorized committed models. The client refreshes matching resources, with a bounded fallback for overflow.
+
+**Verified locally** An application installed packed framework and lending packages, generated declarations and built a production browser bundle. Node and Bun resolved the server bindings, rejected calls without context and rejected missing or disabled required providers. Chromium exercised sign-in, a module page and slot, inherited list and detail state, field composition and approval. A direct protected write returned 403. The rollback operation returned 409 and left the decision pending. Approval returned only the loan model in change metadata and refreshed the corresponding list and detail. A separate browser context required login. Sign-out cleared the page title and a subsequent operation returned 401.
+
+**Evidence limits** The article flow made eight API calls including one collection request in the local fixture. The count depends on the fixture. Light and dark themes, mobile width and keyboard focus were sampled. A scan of 66 JavaScript chunks found the public operation and no fixture server marker, runtime secret values or Node async hooks. This scan does not prove arbitrary third-party bundles safe.
+
+**Deferred** Comprehensive native migration, Core cleanup, full external qualification and production readiness remain outside this wave. Redirects stays disabled. Historical F8 remains open.
+
 ## Stage 16.5 operations and automatic CRUD
 
 [Explicit query and mutation descriptors](aonida/business-operations.md#queries-and-mutations-on-a-module) compile from Module.api. [Automatic actions](aonida/application.md#automatic-model-actions) share document authorization. [PostgreSQL qualification](../packages/aonida/postgres-test/operation-kinds.test.ts) covers read-only execution, rollback, scoped approval and revocation. [Next stages](architecture/foundation.md#stage-16-modular-framework-roadmap) remain planned. F8 and production restrictions are unchanged.

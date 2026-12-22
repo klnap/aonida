@@ -98,7 +98,7 @@ The [operation contract](../aonida/business-operations.md) distinguishes queries
 
 Preserve model IDs, migration ownership and table identity during extraction. Use the existing relationship tables and integrity checks across owners. Avoid direct cross-owner foreign-key columns and separate Link declarations. Removing a relationship must not require rewriting unrelated records. Redirects stays disabled and excluded. Preserve its implementation and data.
 
-The following decisions describe **approved future work**. They supersede earlier conflicting proposals and do not establish current package entrypoints.
+Stages 16.6–16.8 implement application bindings, Management transport and composable Dashboard entrypoints. See the [qualification ledger](../feature-completion.md#stage-16-wave-2) for the tested scope. Stages 16.9–16.11 remain planned.
 
 ### 16.6 — Automatic Facades
 
@@ -115,7 +115,7 @@ await loans.approve({ id: loanId, expectedVersion: 4 })
 
 Derive the facade from Module.name and Module.api for every owner. Omit empty facades. No flags, classes, duplicate registrations, service locator, manual resolve call or ordinary app prefix. Resolve at invocation under the current application, request, direct dependencies and transaction. Never introduce a mutable global application or user. External modules compile independently with portable typed dependencies.
 
-Qualify real named JavaScript exports on Node, Bun, TypeScript, Vite, serverless builds, monorepos, independent npm packages, multiple configurations, tests and reloads. Declaration merging alone cannot supply ESM exports. Never edit node_modules. If necessary evaluate a generated application-local standards-based import before considering loaders.
+Package-local imports map to generated JavaScript and adjacent declarations. An independent package cannot use the importing application's package map. Accept generated bindings at the application boundary and derive server peer types with ModulePeers. Treat serverless deployment and broader packaging matrices as unqualified.
 
 ### 16.7 — HTTP API and transport
 
@@ -128,14 +128,14 @@ Generated and external views share public components, hooks, contracts and a ren
 #### A. Dashboard facades
 
 ```tsx
-import { api, auth, media, loans, inventory } from 'aonida/dashboard/facades'
+import { api, auth, loans } from '#aonida/dashboard/facades'
 
 const user = auth.useUser()
 const actor = auth.useActor()
 const canApprove = auth.useCan('loans:approve')
 const articles = api.useFind({ model: 'article' })
 const article = api.useFindById({ model: 'article', id })
-const statistics = loans.useStatistics({ year: 2027 })
+const statistics = loans.useStatistics({})
 const approve = loans.useApprove()
 await approve.mutateAsync({ id: loanId, expectedVersion: 4 })
 ```
@@ -231,6 +231,20 @@ Use Medusa UI as the visual foundation behind replaceable aonida/ui and aonida/i
 Auth contributes its account menu to sidebar.footer. Collaboration independently contributes team activity. Core owns locations. Modules own stable qualified identities and typed custom slots. Validate direct dependencies, duplicate IDs, mandatory references and cycles at registration. Apply host replacements, disables and position changes before compiling relative before/after constraints. Break ties among available nodes by ascending order (default 100, examples in tens) then stable ID. Ignore missing optional targets. Empty slots render nothing. Isolate optional widget failures without masking authorization or critical errors.
 
 Branding name and logo are optional. Default localized titles use `{title} | {name}`. Resolve explicit page overrides before templates. Use only authorized display data for model view metadata and clear it on identity changes. Set language, direction, favicon, theme colors and private noindex/nofollow without extra requests. Public SEO remains deferred.
+
+#### Example Usage
+
+The installed lending fixture exports its module registrations separately from its Dashboard entry. The application registers inventory and loans in Config.modules and supplies the generated hooks in its browser entry.
+
+```tsx
+import { auth, loans } from '#aonida/dashboard/facades'
+import { Dashboard } from 'aonida/dashboard'
+import { loansDashboard } from '@fixture/loans/dashboard'
+
+export default Dashboard({ modules: [loansDashboard({ auth, loans })] })
+```
+
+The example package lives in `tooling/maintainers/fixtures/loans`. Its identifier is local to qualification. See [form composition](../aonida/forms.md) and [data presentation](../aonida/data-presentation.md) for standalone and inherited sources.
 
 ### 16.9 — Native Modules Migration
 
