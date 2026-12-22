@@ -197,3 +197,37 @@ export function sourceBaseline(field: CompiledField, value: JsonValue | undefine
   if (value === undefined || !meaningful(field, value)) return undefined
   return createHash('sha256').update(canonical(comparable(field, value))).digest('hex')
 }
+
+/** One unit per reviewable leaf, including a whole ordered array, block list or rich text value. */
+export function translationCoverage(
+  fields: readonly CompiledField[], data: Readonly<Record<string, JsonValue>>,
+  baselines: ReadonlyMap<string, string | undefined>,
+  reviews: Readonly<Record<string, import('./types.js').TranslationReviewState>>,
+) {
+  const eligible = new Set(localizedFields(fields, true))
+  const result = { applicable: 0, translated: 0, reviewed: 0, outdated: 0, unreviewed: 0 }
+  function visit(definitions: readonly CompiledField[], values: Readonly<Record<string, JsonValue>>) {
+    for (const field of definitions) {
+      const condition = field.admin?.condition
+      if (condition && !evaluateCondition(condition, leaf => conditionValue(leaf, values, data))) continue
+      const value = values[field.name]
+      if (field.type === 'group') {
+        visit(field.fields ?? [], fieldRecord(value))
+        continue
+      }
+      if (!eligible.has(field)) continue
+      const present = meaningful(field, value)
+      if (!present && !field.required && !baselines.get(field.path)) continue
+      result.applicable++
+      if (!present) continue
+      result.translated++
+      switch (reviews[field.path]?.status) {
+        case 'up-to-date': result.reviewed++; break
+        case 'review-needed': result.outdated++; break
+        case 'not-reviewed': result.unreviewed++; break
+      }
+    }
+  }
+  visit(fields, data)
+  return result
+}

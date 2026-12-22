@@ -6,6 +6,7 @@ import {
   localizationReadiness,
   overlayFields,
   sourceBaseline,
+  translationCoverage,
   stableFieldPath,
 } from './localization.js'
 
@@ -199,4 +200,15 @@ test('search rejects excessive scopes and invalid queries without running a part
   await expect(createContentSearch(schema, undefined, registry)(input)).rejects.toMatchObject({
     code: 'SEARCH_UNAVAILABLE',
   })
+})
+
+test('coverage counts exact, active units and separates review freshness from completeness', () => {
+  const hidden = field('hidden', { required: true, admin: { condition: { field: 'enabled', equals: true } } })
+  const fields = [meta, rows, blocks, hidden, field('empty'), field('optional'), field('private', { encrypted: true })]
+  const data = { meta: { code: 'shared', title: '' }, rows: [{ caption: 'Item' }], private: 'secret', optional: null }
+  const sources = new Map([['optional', 'source']])
+  expect(translationCoverage(fields, data, sources, { rows: { status: 'review-needed' } })).toEqual({
+    applicable: 3, translated: 1, outdated: 1, reviewed: 0, unreviewed: 0,
+  })
+  expect(translationCoverage(fields, { ...data, enabled: true, rows: [] }, sources, {}).applicable).toBe(3)
 })

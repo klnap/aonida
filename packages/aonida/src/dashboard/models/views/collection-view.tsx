@@ -512,7 +512,8 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
       if (spreadsheet || !title) return formatCell(title ? getDocumentTitle(model, document) ?? document.id : field ? document[field.name] : undefined, t, i18n.language, field, !spreadsheet && field?.type === 'number')
       return <TruncatedText text={getDocumentTitle(model, document) ?? document.id} className="block max-w-64" />
     },
-    translations: (document: DashboardDocument) => <TranslationCount model={model} id={document.id} count={result.translations[document.id] ?? 0} locale={locale} stage={stage} />,
+    translations: (document: DashboardDocument) => <><TranslationCount model={model} id={document.id} count={result.translations[document.id] ?? 0} locale={locale} stage={stage} />
+      {result.coverage?.[document.id] && <span className="ml-1 text-xs">{t('editor.document.coverageShort', { ...result.coverage[document.id] })}</span>}</>,
     status: (document: DashboardDocument) => {
       const status = stage === 'published' ? document.localeId || model.localization === 'none' ? 'published' : 'missing' : result.lifecycle?.[document.id]?.status
       return status ? <DocumentStatus status={status} compact /> : '—'
@@ -813,7 +814,23 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
       </DropdownMenu.SubMenu>}
     </DropdownMenu.Content>
   </DropdownMenu>
+  const [check, setCheck] = useState('coverageReview')
   const beforeTable = <>
+    {result.coverage && !staleRows && <details className="border-b border-ui-border-base px-6 py-2 txt-small">
+      <summary className="cursor-pointer">{t('editor.document.coverageQueue')}</summary>
+      <Select size="small" value={check} onValueChange={setCheck}>
+        <Select.Trigger aria-label={t('editor.document.coverageQueue')} className="my-2 w-auto"><Select.Value /></Select.Trigger>
+        <Select.Content>{(['coverageReview', 'coverageMissing', 'coverageOutdated', 'coverageComplete'] as const).map(key =>
+          <Select.Item key={key} value={key}>{t(`editor.document.${key}`)}</Select.Item>)}</Select.Content>
+      </Select>
+      {rowData.map(doc => {
+        const c = result.coverage?.[doc.id]
+        if (!c?.applicable || !(check === 'coverageMissing' ? c.translated < c.applicable : check === 'coverageComplete'
+          ? c.translated === c.applicable : check === 'coverageOutdated' ? c.outdated : c.outdated + c.unreviewed)) return null
+        return <button key={doc.id} type="button" className="block text-left text-ui-fg-interactive hover:underline"
+          onClick={() => openDocument(doc.id)}>{getDocumentTitle(model, doc) ?? doc.id} · {t('editor.document.coverage', { ...c })}</button>
+      })}
+    </details>}
     {collectionLayout.editing ? collectionLayout.editor : collectionLayout.available && collectionLayout.layouts.isError &&
       <InlineError error={collectionLayout.layouts.error} retry={() => void collectionLayout.layouts.refetch()} />}
     {!editing && !staleRows && listError}

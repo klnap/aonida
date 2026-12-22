@@ -219,6 +219,7 @@ export interface StoredOperationRecord {
 export interface OperationRecordQuery {
   readonly window?: import('aonida/database/postgres/pagination').WindowRequest;
   readonly operationIds?: readonly string[]
+  readonly latestTranslationReviews?: { ids: readonly string[]; source: string }
   readonly latestForResourceIds?: readonly string[]
   readonly operationId?: string
   readonly resourceType?: string

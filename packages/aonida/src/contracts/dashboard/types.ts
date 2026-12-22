@@ -343,6 +343,7 @@ export interface DashboardRecordCapabilities {
 export interface DashboardFindResult {
   readonly results: readonly DashboardDocument[]
   readonly pagination: import('@aonida/sdk/contracts').PaginationResult<import('@aonida/sdk/contracts').PaginationInput>
+  readonly coverage?: Readonly<Record<string, import("../../../../modules/content/types.js").TranslationCoverage>>
   readonly translations: Readonly<Record<string, number>>
   readonly lifecycle?: Readonly<Record<string, import("../../../../modules/content/types.js").LifecycleMetadata>>
 }

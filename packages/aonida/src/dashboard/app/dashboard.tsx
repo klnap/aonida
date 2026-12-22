@@ -1367,10 +1367,12 @@ function LocaleSwitcher({ bootstrap, selection, document, onPick }: { bootstrap:
       <Select.Separator className={`mx-1 ${dottedDivider}`} />
       {groupedLocales(locales, metadata).map(code => {
         const name = localeName(code, metadata, i18n.language)
-        const status = document?.workspace?.locales.find(item => item.locale === code)?.status
+        const variant = document?.workspace?.locales.find(item => item.locale === code)
+        const status = variant?.status
         return <Select.Item key={code} value={localeOption(code)} textValue={name} className={itemClass}>
           <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
             {label(name, metadata?.[code]?.flagUrl, true)}
+            {variant?.coverage && <span className="text-xs">{t('editor.document.coverageShort', { ...variant.coverage })}</span>}
             {status && <span className="shrink-0 text-xs text-ui-fg-subtle">{t(`common.status.${status}`)}</span>}
           </span>
         </Select.Item>

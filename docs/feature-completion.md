@@ -24,6 +24,10 @@
 
 **VERIFIED** with the [packed Dashboard](aonida/dashboard.md#navigation-feedback) in Chromium. Slow reads keep the shell, block stale interactions and show delayed progress. Cached history did not flash or repeat the list request. Interruption, reduced motion, lazy Orders and recovery after one denied read passed.
 
+## Translation coverage and review
+
+**VERIFIED** [coverage and atomic review](aonida/dashboard.md#translation-coverage-and-review) with six focused source cases and four PostgreSQL cases. One Chromium request acknowledged two fields and the draft collection exposed its page checks. Collection review reads batch source, target and latest evidence per page. Counts use exact values and do not enforce publication.
+
 ## Team activity freshness
 
 **VERIFIED** [team visibility and evidence](aonida/dashboard.md#team-activity) on PostgreSQL and Chromium. Each drawer open added one HTTP request (four SQL statements including authentication, one roster query). Closing, short idle and frozen-tab windows, navigation and a second editor added no team requests or writes. Existing session and coordination traffic is separate. Expired and removed sessions, multiple logins, scoped membership, avatar fallback and local age boundaries are covered.
