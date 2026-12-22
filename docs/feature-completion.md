@@ -24,9 +24,13 @@
 
 **VERIFIED** with the [packed Dashboard](aonida/dashboard.md#navigation-feedback) in Chromium. Slow reads keep the shell, block stale interactions and show delayed progress. Cached history did not flash or repeat the list request. Interruption, reduced motion, lazy Orders and recovery after one denied read passed.
 
+## Server-side translation filtering
+
+**VERIFIED** [collection filters](aonida/dashboard.md#translation-coverage-and-review) on 1,000 documents. The last article was the first outdated result. A normal page used six SQL statements, filtered first and deep pages 23 each, two targets 27 and a filtered two-target count 25. Bounded scans reuse exact coverage and review evidence. Chromium applied one read and restored the filter URL. PostgreSQL covered denied readers, missing regional content and bulk selection.
+
 ## Translation coverage and review
 
-**VERIFIED** [coverage and atomic review](aonida/dashboard.md#translation-coverage-and-review) with six focused source cases and four PostgreSQL cases. One Chromium request acknowledged two fields and the draft collection exposed its page checks. Collection review reads batch source, target and latest evidence per page. Counts use exact values and do not enforce publication.
+**VERIFIED** [coverage and atomic review](aonida/dashboard.md#translation-coverage-and-review) with six focused source cases and four PostgreSQL cases. One Chromium request acknowledged two fields and the draft collection exposed its initial page checks. Collection review reads batch source, target and latest evidence per page. Counts use exact values and do not enforce publication.
 
 ## Team activity freshness
 
