@@ -157,6 +157,7 @@ export interface DocumentDatabaseOperations {
   updateLocalizedDocument(input: LocalizedDocumentReference & { readonly data: DocumentData; readonly current?: StoredLocalizedDocument }): Promise<StoredLocalizedDocument>
   getDocumentWithLocale(input: LocalizedDocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
   getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
+  scheduleFindings?(model: string, ids: readonly string[]): Promise<{ id: string; status: string; locales: string[] }[]>
   findDocuments(input: {
     readonly coverageMatches?: ReadonlyMap<string, readonly string[]>
     readonly window?: import('aonida/database/postgres/pagination').WindowRequest

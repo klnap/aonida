@@ -39,3 +39,4 @@ export { changePresetLibrary, PresetError } from "../../../modules/content/publi
 export { listEditorialCalendar } from "../../../modules/content/publication/editorial-calendar.js"
 export { swapAdjacentDraftRanks } from "../../../modules/ordering/operations.js"
 export { trashWithReceipt } from "../../../modules/content/integrity.js"
+export { inspectHealthPage, healthCategory } from '../../../modules/content/health.js'

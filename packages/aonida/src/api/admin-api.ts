@@ -20,6 +20,7 @@ import type { FilterExpression } from 'aonida/contracts/dashboard'
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { inspectHealthPage, healthCategory } from 'aonida/internal'
 import { inspectReferences } from '@aonida/modules/content'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/modules/auth'
@@ -39,7 +40,7 @@ import { createImageThumbnail } from '@aonida/modules/media/image-processing'
 import { Hono } from 'hono'
 import { isOperationError } from 'aonida/errors'
 import { OperationError, canonicalLocaleCode, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText, diagnosticCheck } from 'aonida/internal'
-import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, AppServices, TranslationFilter, Where } from 'aonida/internal'
+import type { ContentLocaleInput, ImpactInput, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, AppServices, TranslationFilter, Where } from 'aonida/internal'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from 'aonida/contracts/dashboard'
 import { isNumericCollectionField, isTableIdentity, layoutScopePattern, parseLayoutPreference, parseTablePerspectives, readNumericCollectionFilter } from 'aonida/contracts/dashboard'
 import type { LayoutPreference } from 'aonida/contracts/dashboard'
@@ -3091,7 +3092,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.get('/api/admin/content-health', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const params = requireSearch(context.req.url, ['model', 'locale', 'workspace', 'stage', 'pagination', 'q', 'severity'])
+      const params = requireSearch(context.req.url, ['model', 'locale', 'workspace', 'stage', 'pagination', 'q', 'severity', 'category'])
       const model = requireModel(models, params.get('model') ?? '')
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const allLocales = workspaceRequested(params.get('workspace') ?? undefined)
@@ -3103,21 +3104,30 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (search.length > 200 || search && !model.titleField) throw new OperationError('QUERY_VALIDATION_ERROR', 'Search requires a configured title field and at most 200 characters.')
       const severity = params.get('severity')
       if (severity !== null && severity !== 'blocking' && severity !== 'warning' && severity !== 'info') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown issue severity.')
-      const result = await runtime.api.find({ model: model.id, stage, pagination: { mode: 'page', page: plan.page, limit: plan.limit, total: true }, ...(locale ? { locale } : {}), ...(allLocales ? { allLocales } : {}),
-        ...(search && model.titleField ? { where: { [model.titleField]: { contains: search } } } : {}), context: dashboardContext })
-      const rows: { id: string; title: string; issues: readonly IntegrityIssue[]; unavailable?: true }[] = []
-      for (const document of result.results) {
-        const title = model.titleField && typeof document[model.titleField] === 'string' ? String(document[model.titleField]) : document.id
-        const base = { id: document.id, title }
-        try {
-          const issues = await runtime.api.inspectQuality({ model: model.id, id: document.id, stage, allLocales, ...(locale ? { locale } : {}), context: dashboardContext })
-          const matching = severity ? issues.filter(issue => issue.severity === severity) : issues
-          if (matching.length) rows.push({ ...base, issues: matching })
-        } catch {
-          rows.push({ ...base, issues: [], unavailable: true })
-        }
-      }
-      return context.json({ results: rows, pagination: result.pagination, evaluated: result.results.length })
+      const category = params.get('category')
+      if (category && !['validation','relationships','localization','publication'].includes(category)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown health category.')
+      const actor = currentActor()
+      const definition = runtime.schema.models.find(item => item.id === model.id)
+      const canInspect = (target: CompiledModel) => actor?.type === 'user' && (actor.superAdmin ||
+        actor.permissions.includes('model.' + permissionSegment(target.id) + ':read') &&
+        actor.permissions.includes(target.upload ? 'media:read' : 'documents:read') && !partialReader(target.id))
+      if (!definition || !canInspect(definition) || definition.access?.read !== undefined)
+        return errorResponse(context, 403, 'FORBIDDEN', 'This access scope does not support content health inspection.')
+      const titleField = definition.fields.find(field => field.name === model.titleField && !field.encrypted && !field.sensitive)
+      if (search && !titleField) throw new OperationError('QUERY_VALIDATION_ERROR', 'Title search unavailable.')
+      return context.json(await runtime.readDocuments(async (api, db) => {
+        const result = await api.find({ model: model.id, stage, pagination: { mode: 'page', page: plan.page, limit: plan.limit, total: true },
+          ...(locale ? { locale, allLocales: stage === 'draft' || allLocales } : {}),
+          ...(search && titleField ? { where: { [titleField.name]: { contains: search } } } : {}), context: dashboardContext })
+        const findings = await inspectHealthPage(db, api, runtime.schema, runtime.richText, definition, result.results.map(row => row.id),
+          stage, allLocales ? undefined : locale, dashboardContext, canInspect)
+        const rows = result.results.flatMap(document => {
+          const title = titleField && typeof document[titleField.name] === 'string' ? String(document[titleField.name]) : document.id
+          const issues = findings.get(document.id)!.filter(issue => (!severity || issue.severity === severity) && (!category || healthCategory(issue) === category))
+          return issues.length ? [{ id: document.id, title, issues }] : []
+        })
+        return { results: rows, pagination: result.pagination, evaluated: result.results.length }
+      }))
     } catch (error) { return handleError(context, error) }
   })
 
