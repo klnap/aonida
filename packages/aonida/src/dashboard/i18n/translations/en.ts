@@ -2672,7 +2672,18 @@ export const en = {
 
   // Content health, dependencies, and integrity operations.
   integrity: {
-    dependenciesHelp: 'Direct references in the selected perspective.',
+    dependenciesHelp: 'Direct references in the selected perspective. Use publication and deletion checks to confirm blockers. Expand up to four levels.',
+    graph: 'Graph',
+    list: 'List',
+    zoomIn: 'Zoom in',
+    zoomOut: 'Zoom out',
+    fit: 'Fit view',
+    expand: 'Expand references',
+    collapse: 'Collapse level',
+    resetGraph: 'Reset view',
+    filterPage: 'Filter this page by title, model, field, kind or locale',
+    loaded_one: '{{count}} reference on this page',
+    loaded_other: '{{count}} references on this page',
     readiness: 'Publication readiness',
     dependencies: 'Dependencies',
     quality: 'Content quality',

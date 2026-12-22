@@ -1959,28 +1959,51 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const snapshot = (await db.getLifecycleSnapshots({ model: model.id, ids: [input.id] }))[0]
     const projections = snapshot ? referenceProjections(model, snapshot, input.stage, localeCodes) : []
     if (!projections.length) throw new OperationError('OPERATION_NOT_FOUND', 'The document is unavailable in this perspective.')
+    // Evaluate the same read predicate as assertRecordAccess over the source
+    // batch or the outgoing targets. Cache decisions only inside this inspection.
+    const decisions = new Map<string, Map<string, boolean>>()
+    async function readable(definition: CompiledModel, code: string | undefined, id: string, candidates: readonly string[]) {
+      if (!canReadComputedModel(definition, input.context) || !canReadComputedLocale(definition, code, input.context)) return false
+      if (definition.access?.read === undefined) return true
+      const key = JSON.stringify([definition.id, code])
+      const known = decisions.get(key) ?? new Map<string, boolean>()
+      decisions.set(key, known)
+      if (known.has(id)) return known.get(id) === true
+      const locale = await resolveLocale(definition, definition.localization === 'none' ? undefined : code, db)
+      const stage = resolveStage(definition, input.stage)
+      const rule = resolveRecordAccessRule(definition.access.read, recordAccessContext({ operation: 'read', model: definition.id, context: input.context, locale, stage }))
+      if (rule === false) return false
+      const condition = typeof rule === 'boolean' ? undefined : compileWhere(definition, rule, stage)
+      const ids = [...new Set(candidates)].filter(value => !known.has(value))
+      for (let index = 0; index < ids.length; index += 100) {
+        const batch = ids.slice(index, index + 100)
+        const where = combinePredicates(compileWhere(definition, { id: { in: batch } }, stage), condition)
+        const matches = await db.findDocuments({ model: definition.id, ...(locale ? { locale } : {}), stage,
+          ...(where ? { where } : {}), sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: batch.length, offset: 0 })
+        for (const value of batch) known.set(value, false)
+        for (const row of matches.records) known.set(row.document.id, true)
+      }
+      return known.get(id) === true
+    }
+    function visibleTitle(definition: CompiledModel) {
+      const field = definition.fields.find(item => ['title', 'name', 'label'].includes(item.name) && item.dataType === 'string' && !item.sensitive && !item.encrypted && item.trackChanges)
+      return field && canReadComputedDependency(definition, field, input.context)
+    }
     if (input.direction === 'incoming') {
       const result = await inspectIncoming(db, schema, input, uploadModels, referenceFree, { stage: input.stage, includeSelf: true,
         ...(input.locale ? { locale: input.locale } : {}), offset: (page - 1) * size, limit: size + 1,
-        authorizeSource: async source => {
+        authorizeSource: async (source, candidates) => {
           const definition = modelMap.get(source.model)
           if (!definition || !canReadComputedLocale(definition, source.locale, input.context)) return false
           const path = source.path.replace(/\[[^\]]+\]|\{[^}]+\}/g, '')
           const field = fieldAtPath(definition.fields, path)
           if (!field || !canReadComputedDependency(definition, field, input.context)) return false
-          try {
-            await assertRecordAccess({ operation: 'read', model: definition.id, id: source.id,
-              ...(source.locale ? { locale: source.locale } : {}), stage: source.stage, ...(input.context ? { context: input.context } : {}) }, db)
-            return true
-          } catch (error) {
-            if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return false
-            throw error
-          }
+          if (field.sensitive || field.encrypted) return false
+          return readable(definition, source.locale ?? input.locale, source.id, candidates)
         } })
       const entries = result.entries.slice(0, size).map(entry => {
         const definition = modelMap.get(entry.sourceModel)
-        const titleField = definition?.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string' && !field.encrypted && field.trackChanges)
-        return titleField && canReadComputedDependency(definition!, titleField, input.context) ? entry : { ...entry, sourceTitle: entry.sourceId }
+        return definition && visibleTitle(definition) ? entry : { ...entry, sourceTitle: entry.sourceId }
       })
       return { entries, complete: result.complete || result.entries.length > size, unsupported: result.unsupported, hasMore: result.entries.length > size }
     }
@@ -1988,7 +2011,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     let unsupported = false
     for (const version of projections) {
       if (input.locale && version.locale !== input.locale) continue
-      const title = documentTitle(model, overlayFields(version.shared, version.localized, model.fields), input.id)
+      const title = visibleTitle(model) ? documentTitle(model, overlayFields(version.shared, version.localized, model.fields), input.id) : input.id
       for (const scope of ['shared', 'localized'] as const) {
         const analysis = analyze(model, version[scope])
         unsupported ||= analysis.unsupported.length > 0
@@ -1999,21 +2022,21 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         }
       }
     }
+    const targets = new Map<string, string[]>()
+    for (const ref of entries.values()) {
+      const ids = targets.get(ref.model) ?? []
+      ids.push(ref.id)
+      targets.set(ref.model, ids)
+    }
     const result: Dependency[] = []
     for (const reference of entries.values()) {
       const sourcePath = reference.path.replace(/\[[^\]]+\]|\{[^}]+\}/g, '')
       const sourceField = fieldAtPath(model.fields, sourcePath)
-      if (!sourceField || !canReadComputedDependency(model, sourceField, input.context)) continue
+      if (!sourceField || sourceField.sensitive || sourceField.encrypted || !canReadComputedDependency(model, sourceField, input.context)) continue
       const target = modelMap.get(reference.model)
       const locale = reference.locale ?? input.locale
       if (!target || !canReadComputedModel(target, input.context) || !canReadComputedLocale(target, locale, input.context)) continue
-      try {
-        await assertRecordAccess({ operation: 'read', model: target.id, id: reference.id,
-          ...(locale ? { locale } : {}), stage: input.stage, ...(input.context ? { context: input.context } : {}) }, db)
-      } catch (error) {
-        if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') continue
-        throw error
-      }
+      if (!await readable(target, locale, reference.id, targets.get(reference.model)!)) continue
       result.push(reference)
     }
     const start = (page - 1) * size
@@ -2034,8 +2057,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
           const definition = modelMap.get(ref.model)
           const version = target && definition ? referenceProjections(definition, target, input.stage, localeCodes)
             .find(item => definition.localization === 'none' || item.locale === locale) : undefined
-        const titleField = definition?.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string' && !field.encrypted && field.trackChanges)
-        const title = version && definition && titleField && canReadComputedDependency(definition, titleField, input.context)
+        const title = version && definition && visibleTitle(definition)
           ? documentTitle(definition, overlayFields(version.shared, version.localized, definition.fields), ref.id) : undefined
         resolved.set(ref, { ...ref, available, ...(title ? { targetTitle: title } : {}) })
         },

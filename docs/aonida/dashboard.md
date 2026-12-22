@@ -150,3 +150,18 @@ A translated field may be unreviewed, reviewed against its present source finger
 ### Example Usage
 
 A product team changes only a Polish product description. Select English in the draft product list and open **Outdated** in the page checks. Open the product. A previously reviewed English title stays current. Inspect the description and its Polish source using the field review action. Save the corrected text before confirming. In **Translations**, expand the saved translation summary to confirm the listed pending fields together, up to 100 per action. Repeat for German. English reviews do not acknowledge the German description. If another editor changed the draft, refresh and check the new source before confirming.
+
+## Content dependency graph
+
+### Use Cases
+
+- Check declared relationships, supported Rich Text links and media references in either direction.
+- Inspect an image's current and historical usage before replacement.
+
+### Example Usage
+
+A museum editor opens an artist and chooses **More actions → Dependencies → Used by**. In **Graph**, select an exhibit, exhibition or article to inspect its fields and locales in the list. Choose **Expand references** to center the next neighborhood. Switch to **References** to inspect the media the artist record uses. **Collapse level** returns to the previous page. Use the publishing and deletion checks to confirm actual blockers.
+
+An e-commerce editor opens an image in the Media Library. In its usage panel, select **Graph** and choose a product to isolate its references. Review working, published and historical uses in the list before removing the file.
+
+Graph and list share an authorized page of 25 directed references (10 in media usage). Use the list for keyboard navigation and field links. Drag the graph background to pan or scroll with the keyboard. Multiple paths share a node. A circular arrow marks self-references. Expansion moves the focus up to four levels and skips visited records. Filters narrow the loaded page by title, model, field, kind and locale. Change direction or page to inspect another set. Incomplete analysis means an index, scan limit or unsupported field prevented exhaustive analysis. Ordinary text, external URLs and release membership do not create relationship edges.
