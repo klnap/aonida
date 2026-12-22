@@ -4234,6 +4234,7 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
     ...(model.upload ? { upload: { mimeTypes: model.upload.mimeTypes, maxSizeBytes: model.upload.maxSizeBytes } } : {}),
     fields: model.fields.map(projectField),
     ...(model.admin ? { admin: {
+      ...(model.admin.views && { views: model.admin.views }),
       ...(model.admin.tabs ? { tabs: model.admin.tabs.map(tab => ({
         id: tab.id,
         label: resolveDashboardText(tab.label, 'en') ?? tab.id,

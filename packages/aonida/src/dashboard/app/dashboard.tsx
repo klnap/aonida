@@ -1,10 +1,13 @@
+import { MetadataProvider, modelViewTitle, useDashboardTitle } from '../layouts/metadata.js'
+import type { DashboardMetadata } from '../layouts/metadata.js'
+import { visibleExtensions } from '../extensions/slots.js'
 import { TagNavigation } from '../components/native-tags.js'
 import { parseTagFilter } from '../api/media-state.js'
 import { CollectionView } from '../models/views/collection-view.js'
 import { DocumentView } from '../models/views/document-view.js'
 import { SingletonView } from '../models/views/singleton-view.js'
 import { CreateView } from '../models/views/create-view.js'
-import { InjectionZone } from '../extensions/injection-zone.js'
+import { InjectionZone, SlotAccess } from '../extensions/injection-zone.js'
 import { DashboardExtensionProviders, DashboardPresentation, DashboardView, useDashboardView } from '../extensions/dashboard-views.js'
 import type { DashboardQuerySession } from '../extensions/dashboard-views.js'
 import { getDocumentTitle, translationFilter } from 'aonida/contracts/dashboard'
@@ -16,7 +19,7 @@ import { Shortcut } from '../components/shortcut.js'
 import { DashboardPrompts } from '../components/dashboard-prompt.js'
 import { isUnavailableResource, modelInPerspective } from '../workspace/workspace-access.js'
 import { I18nextProvider, useTranslation } from 'react-i18next'
-import { createDashboardI18n, dashboardLanguageLabel, registerDashboardResources, saveDashboardLanguage } from '../i18n/runtime.js'
+import { createDashboardI18n, registerDashboardResources } from '../i18n/runtime.js'
 import type { i18n } from 'i18next'
 import type { DashboardI18nResources } from '../i18n/types.js'
 import { allLocaleOption, isContentLocale, readLocaleSearch, resolveLocaleScope, saveLocalePreference } from '../workspace/locale-scope.js'
@@ -31,11 +34,8 @@ import { useFormatForAria } from '@tanstack/react-hotkeys'
 import { Link, Outlet, RouterProvider, createRootRouteWithContext, createRoute, createRouter, redirect, retainSearchParams, useNavigate, useParams, useRouter, useRouterState } from '@tanstack/react-router'
 import { icons as dashboardIcons } from '../components/icons.js'
 import { Toaster } from '../components/ui/sonner.js'
-import { TeamActivity } from './team-activity.js'
-import { Avatar, AvatarImage } from '../components/ui/avatar.js'
 import { ScrollArea } from '../components/ui/scroll-area.js'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog.js'
-import { DropdownMenu } from '../components/ui/dropdown-menu.js'
 import { Select } from "../components/ui/select.js"
 import { Tooltip, TooltipProvider } from '../components/ui/tooltip.js'
 import { Heading } from '../components/ui/typography.js'
@@ -48,7 +48,9 @@ import { DashboardAuthRequiredError } from 'aonida/contracts/dashboard'
 import type { RichTextFeatureDefinition } from 'aonida/models/types'
 import { groupedLocales, localeName } from '../components/locale-label.js'
 import { PendingPage } from '../layouts/navigation-progress.js'
-import { Shell, Topbar } from '../layouts/shell.js'
+import { InterfaceLanguages, ShellControlsContext } from '../layouts/shell-controls.js'
+import type { ThemePreference } from '../layouts/shell-controls.js'
+import { ShellHost, Sidebar as PublicSidebar, Topbar } from '../layouts/shell.js'
 import { DashboardBrandingProvider, useDashboardBranding } from '../layouts/branding.js'
 import type { DashboardBranding } from '../layouts/branding.js'
 import { parseFilterExpression, supportsTrash } from 'aonida/contracts/dashboard'
@@ -90,9 +92,7 @@ import { useDashboardNavigationState } from '../navigation/dashboard-navigation-
 
 const UIPlaygroundContext = createContext(false)
 const DashboardDocumentContext = createContext(false)
-const InterfaceLanguages = createContext<DashboardI18nResources['languages']>({ en: {} })
 type UI = ReactNode
-type ThemePreference = 'light' | 'dark' | 'system'
 const rootRoute = createRootRouteWithContext<DashboardRouteContext>()({
   validateSearch: (search: Record<string, unknown>): Pick<SearchState, 'locale' | 'stage'> & { queryPlayground?: true } => ({
     locale: readLocaleSearch(search),
@@ -251,6 +251,7 @@ const noModelIcons: Readonly<Record<string, DashboardActionIcon>> = {}
 const settingsPath = '/settings'
 const noPages: readonly DashboardPage[] = []
 const DashboardConfigurationContext = createContext<{
+  shell?: ComponentType | undefined
   home?: ComponentType | undefined
   navigation?: DashboardNavigation | undefined
   pages: readonly DashboardPage[]
@@ -262,17 +263,20 @@ const DashboardHomeContext = createContext<{
   destinations: ReadonlyMap<string, WorkspaceNavigationEntry>
 } | null>(null)
 
-export function Dashboard({ apiBaseUrl, richTextFeatures = [], richTextFeatureLoader, uiPlayground = false, documentLanguage = false, extensions = noExtensions, modelIcons, pages = noPages, home, navigation, branding }: {
+export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatureLoader, uiPlayground = false, documentLanguage = false, extensions = noExtensions, overrides, modelIcons, pages = noPages, home, navigation, branding, shell, metadata }: {
   readonly apiBaseUrl?: string | undefined
   readonly richTextFeatures?: readonly RichTextFeatureDefinition[]
   readonly richTextFeatureLoader?: (() => Promise<readonly RichTextFeatureDefinition[]>) | undefined
   readonly uiPlayground?: boolean
   readonly documentLanguage?: boolean
+  readonly overrides?: import('../extensions/slots.js').SlotOverrides
   readonly extensions?: readonly DashboardExtension[]
   readonly modelIcons?: Readonly<Record<string, DashboardActionIcon>>
   readonly pages?: readonly DashboardPage[]
+  readonly shell?: ComponentType
   readonly home?: ComponentType
   readonly navigation?: DashboardNavigation
+  readonly metadata?: DashboardMetadata
   readonly branding?: DashboardBranding
 }): UI {
   const [generation, setGeneration] = useState(0)
@@ -289,11 +293,12 @@ export function Dashboard({ apiBaseUrl, richTextFeatures = [], richTextFeatureLo
     }
   }, [queryClient])
   const [instance] = useState(createDashboardI18n)
-  const configuration = useMemo(() => ({ home, navigation, pages }), [home, navigation, pages])
+  const configuration = useMemo(() => ({ home, navigation, pages, shell }), [home, navigation, pages, shell])
   return <DashboardBrandingProvider branding={branding}><I18nextProvider i18n={instance}>
+    <MetadataProvider enabled={documentLanguage} metadata={metadata}>
     <DashboardErrorBoundary>
       <QueryClientProvider key={JSON.stringify([apiBaseUrl, generation])} client={queryClient}>
-        <DashboardProvider apiBaseUrl={apiBaseUrl} richTextFeatures={richTextFeatures} richTextFeatureLoader={richTextFeatureLoader} uiPlayground={uiPlayground} extensions={extensions}>
+        <DashboardProvider apiBaseUrl={apiBaseUrl} richTextFeatures={richTextFeatures} richTextFeatureLoader={richTextFeatureLoader} uiPlayground={uiPlayground} extensions={extensions} overrides={overrides}>
           <DashboardModelIconsContext.Provider value={modelIcons ?? noModelIcons}>
             <DashboardConfigurationContext.Provider value={configuration}>
               <DashboardBootstrapView instance={instance} documentLanguage={documentLanguage} />
@@ -302,6 +307,7 @@ export function Dashboard({ apiBaseUrl, richTextFeatures = [], richTextFeatureLo
         </DashboardProvider>
       </QueryClientProvider>
     </DashboardErrorBoundary>
+    </MetadataProvider>
   </I18nextProvider></DashboardBrandingProvider>
 }
 
@@ -368,8 +374,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
   const moduleIds = bootstrap.data?.dashboardModules
-  const allowed = useMemo(() => extensions.filter(extension =>
-    !extension.module || moduleIds?.includes(extension.module)), [extensions, moduleIds])
+  const allowed = useMemo(() => visibleExtensions(extensions, moduleIds), [extensions, moduleIds])
   const pages = useMemo(() => [...configuration.pages, ...allowed.flatMap(extension =>
     (extension.pages ?? []).filter(page => !page.administratorOnly || bootstrap.data?.administrator !== false))],
   [configuration.pages, allowed, bootstrap.data?.administrator])
@@ -389,6 +394,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     : <BootstrapState error={bootstrap.error} />
   if (!bootstrap.data || unavailable) return <BootstrapState error={bootstrap.error} retrying={bootstrap.isFetching} />
   return <DashboardExtensionsContext.Provider value={allowed}>
+    <SlotAccess.Provider value={bootstrap.data}>
     <DashboardExtensionProviders>
     <InspectorExtensionsContext.Provider value={inspectors}>
       <DashboardNavigationContext.Provider value={registry}>
@@ -396,6 +402,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
       </DashboardNavigationContext.Provider>
     </InspectorExtensionsContext.Provider>
     </DashboardExtensionProviders>
+    </SlotAccess.Provider>
   </DashboardExtensionsContext.Provider>
 }
 
@@ -443,18 +450,6 @@ function DashboardLanguageRegion({ documentLanguage }: { documentLanguage: boole
       <DirectionProvider direction={direction}><DashboardPrompts><DashboardRouter /></DashboardPrompts></DirectionProvider>
     </DashboardDocumentContext.Provider>
   </div>
-}
-
-function useDashboardTitle(view: string | undefined, enabled: boolean) {
-  const { t } = useTranslation('dashboard')
-  const branding = useDashboardBranding()
-  const title = `${view ?? t('navigation.dashboard')} | ${branding.name}`
-  useEffect(() => {
-    if (!enabled) return
-    const previous = document.title
-    document.title = title
-    return () => { document.title = previous }
-  }, [enabled, title])
 }
 
 function CreateModelRoute() {
@@ -507,16 +502,17 @@ function DashboardNotFound(): UI {
   return <NotFound title={t('errors.pageNotFound')} detail={t('errors.unknownPage')} />
 }
 
-function DashboardProvider({ apiBaseUrl, richTextFeatures, richTextFeatureLoader, uiPlayground, extensions, children }: {
+function DashboardProvider({ apiBaseUrl, richTextFeatures, richTextFeatureLoader, uiPlayground, extensions, overrides, children }: {
   apiBaseUrl?: string | undefined
   richTextFeatures: readonly RichTextFeatureDefinition[]
   richTextFeatureLoader?: (() => Promise<readonly RichTextFeatureDefinition[]>) | undefined
   uiPlayground: boolean
+  overrides: import('../extensions/slots.js').SlotOverrides | undefined
   extensions: readonly DashboardExtension[]
   children: UI
 }): UI {
   const [instance] = useState(() => new DashboardClient(apiBaseUrl))
-  const registered = useMemo(() => registerDashboardExtensions(extensions), [extensions])
+  const registered = useMemo(() => registerDashboardExtensions(extensions, overrides), [extensions, overrides])
   return <DashboardClientContext.Provider value={instance}>
     <UIPlaygroundContext.Provider value={uiPlayground}>
       <DashboardExtensionsContext.Provider value={registered}>
@@ -561,7 +557,7 @@ function playgroundOriginHref(href: string): string {
 }
 
 function RootRoute(): UI {
-  const { t } = useTranslation('dashboard')
+  const { t, i18n } = useTranslation('dashboard')
   const documentLanguage = useContext(DashboardDocumentContext)
   const router = useRouter<DashboardRouterInstance>()
   const navigate = useNavigate()
@@ -655,6 +651,7 @@ function RootRoute(): UI {
   }
   const openedId = currentDocument?.document?.id ?? (selection === allLocaleOption ? currentDocument?.workspace?.id : undefined)
   const sourceSearch = currentMatch?.search as SearchState | undefined
+  const { shell } = useContext(DashboardConfigurationContext)
   const registry = useContext(DashboardNavigationContext)!
   const icons = useContext(DashboardModelIconsContext)
   const data = isUnavailableResource(bootstrap.error) ? undefined : bootstrap.data
@@ -803,16 +800,22 @@ function RootRoute(): UI {
   const breadcrumbCollection = routeId === documentRoute.id || creating ? model : trashCollection
   const locationName = routeId === mediaRoute.id || routeId === mediaDetailRoute.id ? t('media.title')
     : routeId === homeRoute.id ? undefined : current?.label
+  let values: Readonly<Record<string, unknown>> | undefined
   let detail: string | undefined = trashCollection ? t('navigation.trash') : creating && model ? t('common.actions.create') : undefined
   if ((routeId === documentRoute.id || routeId === mediaDetailRoute.id) && scope.documentId && model) {
     const selectedValues = currentDocument?.workspace?.locales.find(item => item.locale === scope.activeLocale)?.values
-    const documentTitle = currentDocument && getDocumentTitle(model, {
+    values = currentDocument && {
       ...currentDocument.workspace?.shared, ...selectedValues, ...currentDocument.document,
-    })
+    }
+    const documentTitle = values && getDocumentTitle(model, values)
     detail = documentTitle ?? t('editor.document.entity')
   }
   if (routeId === extensionRecordRoute.id && current) detail = t('editor.document.entity')
-  useDashboardTitle(creating && model ? creationTitle(model, t) : detail ?? locationName, documentLanguage)
+  const view = creating ? 'create' : routeId === collectionIndexRoute.id ? 'list'
+    : routeId === documentRoute.id || routeId === mediaDetailRoute.id || scope.singleton ? 'detail' : undefined
+  const configuredTitle = model && view && (view !== 'detail' || currentDocument && !observedDocument.error)
+    ? modelViewTitle(model, view, i18n.language, values ?? currentDocument?.document ?? undefined) : undefined
+  useDashboardTitle(configuredTitle ?? (creating && model ? creationTitle(model, t) : detail ?? locationName), documentLanguage)
   if (!data) return <BootstrapState error={bootstrap.error} retrying={bootstrap.isFetching} />
   const origin = historyState.collectionNavigation
   const listContext = origin && breadcrumbCollection && origin.model === breadcrumbCollection.id
@@ -829,7 +832,17 @@ function RootRoute(): UI {
     <div className="contents" ref={productivity.targetRef}>
     <WorkspaceMenuActions.Provider value={productivity.workspace}>
     <DashboardHomeContext.Provider value={{ bootstrap: data, preferences: productivity, destinations: workspace.entries }}>
-    <Shell rail={Boolean(rail)} sidebarOpen={nav.sidebarOpen} onSidebarOpenChange={nav.setSidebarOpen} sidebar={(launch, onMobileOpenChangeComplete, mobileTriggerRef) => <Sidebar
+    <ShellControlsContext.Provider value={{ developerUI, openQueries: playgroundScope ? () => changePlayground(true) : undefined,
+      shortcuts: productivity.shortcuts, theme, onThemeChange: setTheme }}>
+    <ShellHost component={shell} rows={navigationRows(currentItems)} expanded={nav.expanded} onToggle={nav.setExpanded}
+      modelRow={model => {
+        const entry = workspace.entries.get('model:' + model)
+        if (!entry) return undefined
+        return { id: entry.id, label: entry.label, icon: entry.icon, children: [],
+          current: current?.id === entry.id, href: router.buildLocation(targetFor(entry.value)).publicHref,
+          onNavigate: () => visit(entry, activeSection?.id) }
+      }}
+      rail={Boolean(rail)} sidebarOpen={nav.sidebarOpen} onSidebarOpenChange={nav.setSidebarOpen} sidebar={(launch, onMobileOpenChangeComplete, mobileTriggerRef) => <Sidebar
       rail={rail} onMobileOpenChangeComplete={onMobileOpenChangeComplete} mobileTriggerRef={mobileTriggerRef}
       developerUI={developerUI} openQueries={playgroundScope ? () => changePlayground(true) : undefined}
       workspaceIdentity={data.workspaceIdentity}
@@ -877,7 +890,7 @@ function RootRoute(): UI {
         {detail && <><BreadcrumbSeparator className="max-[479px]:hidden" /><BreadcrumbItem className="min-w-0 truncate"><BreadcrumbPage className="min-w-0 truncate">{detail}</BreadcrumbPage></BreadcrumbItem></>}
       </BreadcrumbList></Breadcrumb>}>
       <InjectionZone name="application.header" context={{ stage: scope.stage, model: scope.model?.id, locale: selection }} />
-      <TeamActivity />
+      <InjectionZone name="shell.header.end" />
       <DashboardView name="NotificationBell" />
       <InjectionZone name="application.utilities" context={{ stage: scope.stage, model: scope.model?.id, locale: selection }} />
       {!inSettings && <div hidden data-dashboard-perspective><PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
@@ -885,7 +898,8 @@ function RootRoute(): UI {
           else void navigate({ to: dashboardRoutes.home, search: { stage, locale: selection } })
         } : undefined} /></div>}
       <LocaleSwitcher bootstrap={data} selection={selection} document={currentDocument} onPick={pickLocale} />
-    </Shell>
+    </ShellHost>
+    </ShellControlsContext.Provider>
     </DashboardHomeContext.Provider>
     </WorkspaceMenuActions.Provider>
     </div>
@@ -1014,6 +1028,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
         <SidebarSeparator className={dividerClass} />
       </SidebarHeader>
       <SidebarContent>
+        <InjectionZone name="sidebar.content" />
         <ScrollArea className="flex-1" viewportProps={{ render: <nav aria-label={t('settings.navigation')} /> }}
           contentClassName="flex min-w-0 flex-col gap-3 p-3">
           <InjectionZone name="navigation.before" context={{ view: 'settings' }} />
@@ -1024,11 +1039,8 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
       </SidebarContent>
     </> : <>
       <SidebarHeader role="region" aria-label={branding.name} className="shrink-0 gap-3 p-3 pb-0 group-data-[collapsible=icon]:gap-2 group-data-[collapsible=icon]:px-2">
-        <Link to={dashboardRoutes.home} aria-label={branding.name}
-          className="flex min-h-12 w-full min-w-0 items-center rounded-md text-ui-fg-base outline-hidden focus-visible:ring-3 focus-visible:ring-ui-border-interactive group-data-[collapsible=icon]:min-h-8 group-data-[collapsible=icon]:justify-center">
-          <span className="flex w-full min-w-0 items-center overflow-hidden group-data-[collapsible=icon]:hidden [&>[data-slot=dashboard-wordmark]]:block [&>[data-slot=dashboard-wordmark]]:h-auto [&>[data-slot=dashboard-wordmark]]:w-full [&>[data-slot=dashboard-wordmark]]:max-w-40 [&_svg:not([data-slot=dashboard-wordmark])]:h-6 [&_svg:not([data-slot=dashboard-wordmark])]:w-auto [&_img]:h-6 [&_img]:w-auto">{branding.logo}</span>
-          <span className="hidden group-data-[collapsible=icon]:inline-flex" aria-hidden="true"><Icon icon={dashboardIcons.navigation.dashboard} /></span>
-        </Link>
+        <PublicSidebar.Brand />
+        <InjectionZone name="sidebar.header" />
         <div className="flex flex-col gap-1.5">
           <SidebarSeparator className={dividerClass} />
           <SidebarSearch search={search} launch={launch} />
@@ -1037,6 +1049,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
         {mobileRail && <div className="md:hidden">{mobileRail}</div>}
       </SidebarHeader>
       <SidebarContent>
+        <InjectionZone name="sidebar.content" />
         <div className="flex min-h-0 min-w-0 flex-1">
           {rail && <div className="hidden h-full shrink-0 md:flex group-data-[collapsible=icon]:hidden">{rail}</div>}
           <ScrollArea className="flex-1" viewportProps={{ render: <nav aria-label={t('navigation.primary')} /> }}
@@ -1060,7 +1073,9 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
         </div>)}
       </nav>}
       <SidebarSeparator className={dividerClass} />
-      <UserMenu developerUI={developerUI} openQueries={openQueries} openLayout={openLayout} theme={theme} onThemeChange={onThemeChange} shortcuts={shortcuts} launch={launch} />
+      <ShellControlsContext.Provider value={{ developerUI, openQueries, openLayout, theme, onThemeChange, shortcuts, launch }}>
+        <InjectionZone name="sidebar.footer" />
+      </ShellControlsContext.Provider>
       <InjectionZone name="navigation.footer" />
     </SidebarFooter>
   </DashboardSidebar>
@@ -1104,104 +1119,6 @@ function SidebarSearch({ search, launch }: {
       </SidebarMenuButton>
     </SidebarMenuItem>
   </SidebarMenu>
-}
-
-// Adapted from Medusa v2.23.1 UserBadge, UserItem and ThemeToggle.
-// Copyright (c) 2021 Medusajs. MIT License, see MEDUSA-LICENSE.txt.
-function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQueries, openLayout }: {
-  developerUI: boolean
-  openQueries?: (() => void) | undefined
-  openLayout?: ((opener: HTMLButtonElement | null) => void) | undefined
-  shortcuts: CommandEntry
-  launch?: ((open: () => void) => void) | undefined
-  theme: ThemePreference
-  onThemeChange(theme: ThemePreference): void
-}) {
-  const { t, i18n } = useTranslation('dashboard')
-  const languages = useContext(InterfaceLanguages)
-  const client = useDashboardClient()
-  const accountData = useBootstrap().data
-  const avatar = accountData?.teamActivity?.find(person => person.id === accountData.workspaceIdentity)?.avatar
-  const accountName = accountData?.authentication?.account?.name ?? t('preferences.localEditor')
-  const trigger = useRef<HTMLButtonElement>(null)
-  const pending = useRef<'shortcuts' | 'query' | 'layout' | undefined>(undefined)
-  const accountMenuClass = 'p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 [&_[role^=menuitem]]:text-[13px]'
-  return <DropdownMenu>
-    <SidebarMenu>
-      <SidebarMenuItem>
-        <SidebarMenuButton className="h-11 gap-2.5 py-0 ps-1 rtl:has-[>svg:last-child]:pr-1"
-          tooltip={accountName} render={<DropdownMenu.Trigger ref={trigger} />}>
-          <Avatar className="size-7" fallback={accountName.slice(0, 2)}>{avatar && <AvatarImage alt="" src={client.avatarURL(avatar)} />}</Avatar>
-          <Text as="span" size="xsmall" leading="compact" className="min-w-0 flex-1 truncate text-start">{accountName}</Text>
-          <Icon icon={dashboardIcons.control.selector} className="pointer-events-none ms-auto text-ui-fg-subtle group-data-[collapsible=icon]:hidden" />
-        </SidebarMenuButton>
-      </SidebarMenuItem>
-    </SidebarMenu>
-    <DropdownMenu.Content side="top" align="end" className={accountMenuClass + " w-(--anchor-width) min-w-32"}
-      onCloseAutoFocus={event => {
-        const action = pending.current
-        pending.current = undefined
-        const opener = trigger.current
-        const open = action === 'layout' && openLayout ? () => openLayout(opener)
-          : action === 'query' ? openQueries : action === 'shortcuts' ? () => shortcuts.run() : undefined
-        if (!open) return
-        event.preventDefault()
-        opener?.focus({ preventScroll: true })
-        if (launch) launch(open)
-        else open()
-      }}>
-      <div className="flex items-center gap-x-3 overflow-hidden px-2 py-1">
-        <Avatar size="small" fallback={accountName.slice(0, 2)} aria-hidden={true}>{avatar && <AvatarImage alt="" src={client.avatarURL(avatar)} />}</Avatar>
-        <div className="min-w-0">
-          <Text size="small" leading="compact" className="truncate text-[13px]">{accountName}</Text>
-        </div>
-      </div>
-      <DropdownMenu.Separator />
-      <DropdownMenu.Item asChild><Link to={dashboardRoutes.model} params={{ model: 'account' }}><Icon icon={dashboardIcons.navigation.account} />{t('account.title')}</Link></DropdownMenu.Item>
-      <DropdownMenu.Item onSelect={() => { void client.signOut().catch(() => undefined).then(() => window.dispatchEvent(new Event('aonida-auth-required'))) }}><Icon icon={dashboardIcons.action.logout} />{t('auth.signOut')}</DropdownMenu.Item>
-      <DropdownMenu.Separator />
-      {openLayout && <DropdownMenu.Item onSelect={() => { pending.current = 'layout' }}>
-        <Icon icon={dashboardIcons.control.sidebar} />
-        {t('navigation.layout.customizeSidebar')}
-      </DropdownMenu.Item>}
-      <DropdownMenu.Item onSelect={() => { pending.current = 'shortcuts' }}>
-        {shortcuts.icon && <Icon icon={shortcuts.icon} />}{shortcuts.label}
-      </DropdownMenu.Item>
-      {(developerUI || openQueries) && <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger><Icon icon={dashboardIcons.navigation.developer} />{t('developer.menu')}</DropdownMenu.SubMenuTrigger>
-        <DropdownMenu.SubMenuContent className={accountMenuClass}>
-          {developerUI && <DropdownMenu.Item asChild><Link to={dashboardRoutes.playground}><Icon icon={dashboardIcons.navigation.playground} />{t('navigation.playground')}</Link></DropdownMenu.Item>}
-          {openQueries && <DropdownMenu.Item onSelect={() => { pending.current = 'query' }}><Icon icon={dashboardIcons.navigation.query} />{t('developer.queryPlayground.title')}</DropdownMenu.Item>}
-        </DropdownMenu.SubMenuContent>
-      </DropdownMenu.SubMenu>}
-      <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger>
-          <Icon icon={dashboardIcons.navigation.theme} />{t('preferences.theme')}</DropdownMenu.SubMenuTrigger>
-        <DropdownMenu.SubMenuContent className={accountMenuClass}>
-          <DropdownMenu.RadioGroup value={theme}>
-            {([['system', t('preferences.system')], ['light', t('preferences.light')], ['dark', t('preferences.dark')]] as const).map(([value, label]) => {
-              const ThemeIcon = dashboardIcons.navigation[value]
-              return <DropdownMenu.RadioItem key={value} value={value} onSelect={event => {
-                event.preventDefault()
-                onThemeChange(value)
-              }}><Icon icon={ThemeIcon} />{label}</DropdownMenu.RadioItem>
-            })}
-          </DropdownMenu.RadioGroup>
-        </DropdownMenu.SubMenuContent>
-      </DropdownMenu.SubMenu>
-      {Object.keys(languages).length > 1 && <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger><Icon icon={dashboardIcons.localization.language} />{t('preferences.language')}</DropdownMenu.SubMenuTrigger>
-        <DropdownMenu.SubMenuContent className={accountMenuClass}>
-          <DropdownMenu.RadioGroup value={i18n.language} onValueChange={language => {
-            if (Object.hasOwn(languages, language)) saveDashboardLanguage(i18n, client.recoveryEndpoint, language)
-          }}>
-            {Object.entries(languages).map(([language, metadata]) =>
-              <DropdownMenu.RadioItem key={language} value={language} lang={language}><Icon icon={dashboardIcons.localization.language} />{dashboardLanguageLabel(language, metadata)}</DropdownMenu.RadioItem>)}
-          </DropdownMenu.RadioGroup>
-        </DropdownMenu.SubMenuContent>
-      </DropdownMenu.SubMenu>}
-    </DropdownMenu.Content>
-  </DropdownMenu>
 }
 
 function HeaderPattern() {
