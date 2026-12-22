@@ -131,3 +131,20 @@ Only saved versions are compared. Stable row identities support reorder detectio
 For Christmas 2027, assign the campaign tag to articles, landing pages and products. In **Content Calendar**, select December 2027 and the campaign time zone. Use **Create schedule** to choose an article, its language and publication time. Check the target document and confirm. Use a publication window for a limited offer. Prepare the landing page and products together in Content Releases, review and schedule the release, then filter the calendar by the release or tag. Open an event to inspect its status or reschedule. If the version has changed, refresh and review before trying again.
 
 Times are displayed in the selected zone. A schedule retains its own zone. Ambiguous local times use the earlier instant and nonexistent times are rejected. Only stored boundaries appear. Each range covers up to 1,000 schedules and 1,000 releases. Use a narrower view in dense periods. Keyboard users can select dates and activate the same controls with Enter. View, primary filters and display zone are saved for this account in this browser. Tag and release selections are temporary.
+
+## Translation coverage and review
+
+### Use Cases
+
+- A translator checks whether each applicable field has its own saved value in a regional variant.
+- A reviewer checks the current source alongside its last reviewed revision when that snapshot is available.
+
+Configure `translationDrift: { sourceLocale: 'pl' }` and enable drafts and revisions for a localized model. Select the target language in the draft collection. **Translation checks on this page** lists missing, complete, outdated or pending work within the loaded page. Page through the collection to check all results. Use the existing missing-language filter to find absent translations. Page checks leave saved perspectives, selection, totals and pagination unchanged. Aggregate review information is withheld for partial field readers and page summaries are omitted for custom record read policies.
+
+An active, tracked, localized leaf counts once when required or when either the source or the target has meaningful content. Groups use active children. Ordered lists, blocks, localized relationships and Rich Text count as single fields. Shared, computed, generated, confidential and inactive fields do not count. An empty optional pair is excluded. Zero and false count. Blank text, null and empty lists do not, even when deliberate. An intentional clear remains stored and the advisory count never fills it from a fallback. Only exact saved values count. Without source evidence a translated field cannot be reviewed.
+
+A translated field may be unreviewed, reviewed against its present source fingerprint, or outdated after a source change. Completeness is independent of freshness and imposes no new publication requirement. Reverting the source to the reviewed content restores freshness. Removing a translation and creating it again starts a new review history. A review acknowledges the source only. The existing document version and every submitted fingerprint are checked together. No draft is rewritten.
+
+### Example Usage
+
+A product team changes only a Polish product description. Select English in the draft product list and open **Outdated** in the page checks. Open the product. A previously reviewed English title stays current. Inspect the description and its Polish source using the field review action. Save the corrected text before confirming. In **Translations**, expand the saved translation summary to confirm the listed pending fields together, up to 100 per action. Repeat for German. English reviews do not acknowledge the German description. If another editor changed the draft, refresh and check the new source before confirming.
