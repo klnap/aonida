@@ -100,6 +100,10 @@ For both queries and mutations, use the registered module name and method name a
 
 Set `management: true` and provide an explicit, closed, JSON-representable output schema. Keep descriptions and literals public. The authenticated Management OpenAPI document includes the active exposed operations. Disabled and private operations have no transport contract. The read-only Content API and automatic MCP discovery do not gain commands.
 
+Both kinds use POST. For example, an inventory availability check sets `x-operation-kind: query` and `x-mutates: false` in OpenAPI. A reservation sets `x-operation-kind: mutation` and `x-mutates: true`. The operation schema describes wire input before transforms and the validated result after transforms. A quantity sent as a string can return as a number. The operation's permission checks remain on the server.
+
+For a paginated query, use the standard `pagination` input and return `results` and `pagination`. Generation recognizes a fixed response mode with the matching page or cursor navigation structure and marks the operation with `x-pagination`. Mixed modes and opaque shapes do not receive a pagination hint. Client field hints cover simple top-level strings, numbers and booleans. Use explicit presentation for ambiguous inputs. The server validates every request, including refinements that cannot be represented in a client contract.
+
 ```http
 POST /api/admin/management/v1/operations/orders.shipOrder
 Origin: https://cms.example.org
