@@ -38,7 +38,7 @@ import type { DataTableFilteringState } from '../../components/data-table.js'
 import type { TranslationFilter } from '@aonida/modules/browser'
 import type { CollectionNavigation, SearchState } from '../../api/dashboard-queries.js'
 import { CollectionOperations, collectionEditable } from '../components/collection-editing.js'
-import { isNumericCollectionField, canFilterCollectionField, canSortCollectionField, collectionBatchLimit, collectionFilterWhere, collectionSortFields, filterGroups, filterOperators, statusFilterWhere, legacyFilterCondition, prependFilterConditions, replaceableText, supportsTrash } from 'aonida/contracts/dashboard'
+import { isNumericCollectionField, canFilterCollectionField, canSortCollectionField, collectionBatchLimit, coverageStates, collectionFilterWhere, collectionSortFields, filterGroups, filterOperators, statusFilterWhere, legacyFilterCondition, prependFilterConditions, replaceableText, supportsTrash } from 'aonida/contracts/dashboard'
 import type { CollectionChange, CollectionChangeRecord } from 'aonida/contracts/dashboard'
 import { useDashboardLayout } from '../../layouts/use-dashboard-layout.js'
 import { DocumentStatus, getDocumentTitle, PageHeading } from '../components/editorial-components.js'
@@ -585,6 +585,11 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     { value: 'draft', label: t('collections.filters.draftOnly') }, { value: 'published', label: t('collections.filters.publishedUnchanged') }, { value: 'modified', label: t('collections.filters.modifiedSincePublication') },
   ]))
   if (model.localization !== 'none') filterable.push(radio(translationId, allLocales ? t('collections.filters.translationForLocale', { locale: localeName(locale ?? '', localeMetadata) }) : t('collections.filters.translation'), [
+    ...(stage === 'draft' && model.coverageSource ? groupedLocales(locales, localeMetadata)
+      .filter(code => code !== model.coverageSource).flatMap(code => coverageStates.map(state => ({
+        value: 'coverage:' + state + ':' + code,
+        label: t('collections.filters.coverageLabel', { language: localeName(code, localeMetadata), state: t(`collections.filters.coverage.${state}`) }),
+      }))) : []),
     { value: 'missing', label: t('collections.filters.missing') }, { value: 'exists', label: t('collections.filters.exists') },
     ...(model.publishing ? [{ value: 'published', label: t('collections.filters.published') }, { value: 'unpublished', label: t('collections.filters.unpublished') }] : []),
   ]))
@@ -814,23 +819,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
       </DropdownMenu.SubMenu>}
     </DropdownMenu.Content>
   </DropdownMenu>
-  const [check, setCheck] = useState('coverageReview')
   const beforeTable = <>
-    {result.coverage && !staleRows && <details className="border-b border-ui-border-base px-6 py-2 txt-small">
-      <summary className="cursor-pointer">{t('editor.document.coverageQueue')}</summary>
-      <Select size="small" value={check} onValueChange={setCheck}>
-        <Select.Trigger aria-label={t('editor.document.coverageQueue')} className="my-2 w-auto"><Select.Value /></Select.Trigger>
-        <Select.Content>{(['coverageReview', 'coverageMissing', 'coverageOutdated', 'coverageComplete'] as const).map(key =>
-          <Select.Item key={key} value={key}>{t(`editor.document.${key}`)}</Select.Item>)}</Select.Content>
-      </Select>
-      {rowData.map(doc => {
-        const c = result.coverage?.[doc.id]
-        if (!c?.applicable || !(check === 'coverageMissing' ? c.translated < c.applicable : check === 'coverageComplete'
-          ? c.translated === c.applicable : check === 'coverageOutdated' ? c.outdated : c.outdated + c.unreviewed)) return null
-        return <button key={doc.id} type="button" className="block text-left text-ui-fg-interactive hover:underline"
-          onClick={() => openDocument(doc.id)}>{getDocumentTitle(model, doc) ?? doc.id} · {t('editor.document.coverage', { ...c })}</button>
-      })}
-    </details>}
     {collectionLayout.editing ? collectionLayout.editor : collectionLayout.available && collectionLayout.layouts.isError &&
       <InlineError error={collectionLayout.layouts.error} retry={() => void collectionLayout.layouts.refetch()} />}
     {!editing && !staleRows && listError}

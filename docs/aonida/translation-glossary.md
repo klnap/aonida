@@ -20,11 +20,13 @@ Grant glossary model and field access like any other collection. Separate read, 
 
 ## Using suggestions
 
-Open **Translation glossary** below a target text field or choose **Focus field** on its cell in **Translations**. The panel checks the saved source and the current target locally. Insert a suggestion explicitly into an empty editable text field. For existing text or Rich Text copy the term and place it manually. Review the result before saving. A suggestion or warning never changes a field automatically or blocks publication.
+Open **Translation glossary** below a target text field or choose **Focus field** on its cell in **Translations**. The server checks the saved source. The panel checks the current target locally. Insert a suggestion explicitly into an empty editable text field. For existing text or Rich Text copy the term and place it manually. Review the result before saving. A suggestion or warning never changes a field automatically or blocks publication.
 
-Reads start on demand and request up to 50 concepts per source-language page. Check the next page for more terms. A page is shared for 30 seconds in the same access context and language pair. Normal collection edits invalidate it. Other sessions see changes on a subsequent fresh read. Typing does not transmit field text. Public delivery performs no glossary lookups.
+Open the panel to match all eligible concepts independently of management pagination. A saved document, full read grants on both models and access to both locales are required. Glossaries with custom read policies are unavailable for matching. One request covers localized text fields in a document. Results stay fresh for five seconds for that actor, version and language pair. Normal collection edits invalidate matches. Refresh to see changes from another session. Typing does not transmit field text. Public delivery performs no glossary lookups.
 
-Matching checks the first literal occurrence using NFC, normalized whitespace, locale-aware case handling and word boundaries. At the same position longer phrases win, then stable IDs. Equal spans retain their contexts and suppress ambiguous warnings. Matching is per page. It considers the first 12,000 text characters, 2,000 Rich Text nodes, 24 levels and 20 alternatives or discouraged terms per list. It does not interpret regular expressions, infer grammatical forms or disambiguate meanings. Word boundaries can vary by language and runtime. Private locale identifiers use English segmentation when Intl cannot accept the identifier.
+The server reads 500 candidates at a time in one snapshot. It reports incomplete results when limited by 20,000 candidates, four seconds of cooperative processing, 100 matches, 32 fields or 48,000 characters in total. Narrow the source or catalog before relying on an incomplete result.
+
+Matching checks the first literal occurrence using NFC, normalized whitespace, locale-aware case handling and word boundaries. At the same position longer phrases win, then stable IDs. Equal spans retain their contexts and suppress ambiguous warnings. It considers the first 12,000 text characters, 2,000 Rich Text nodes, 24 levels and 20 alternatives or discouraged terms per list. It does not interpret regular expressions, infer grammatical forms or disambiguate meanings. Word boundaries can vary by language and runtime. Private locale identifiers use English segmentation when Intl cannot accept the identifier.
 
 ## Use Cases
 
@@ -34,7 +36,7 @@ Matching checks the first literal occurrence using NFC, normalized whitespace, l
 
 ## Example Usage
 
-An e-commerce editor creates **Collection** in English with context “curated product group”, preferred Polish **Kolekcja** and German **Kollektion**. The editor scopes the concept to the product model. In the Polish translation of a product title, open the glossary and insert **Kolekcja** into the empty field.
+An e-commerce editor creates **Collection** in English with context “curated product group”, preferred Polish **Kolekcja** and German **Kollektion**. The editor scopes the concept to the product model. In the Polish translation of a product title, open the glossary and insert **Kolekcja** into the empty field. A matching concept on management page 80 appears without paging through the glossary.
 
 A museum adds another meaning of **Collection** for the object catalog with Polish **Zbiór** and a note explaining when to use **Kolekcja**. A curator reads the context and copies the correct term into Rich Text.
 

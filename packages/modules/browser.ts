@@ -51,3 +51,4 @@ export type { JsonValue } from 'aonida/models'
 export { mediaFilterComparison, mediaFilterOperators, parseMediaFilterExpression } from "./media/catalog.js"
 
 export type { ManagementApplication, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from './auth/management-contracts.js'
+export { editorialText, glossaryAdvice } from './localization/glossary.js'

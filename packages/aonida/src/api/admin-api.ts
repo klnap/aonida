@@ -1,3 +1,4 @@
+import { matchGlossary } from '@aonida/modules/localization'
 import { optionField, requestedOptions } from './field-options.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { documentValidator, matchesRevision } from './document-validator.js'
@@ -372,6 +373,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
             .replace(/\/documents\/([^/]+)\/translations$/, '/documents/$1/localization')
             .replace(/\/documents\/([^/]+)\/(?:activity|comparison)$/, '/documents/$1/revisions/role-check')
             .replace(/\/documents\/([^/]+)\/restore-trash$/, '/documents/$1/trash/restore')
+          if (context.req.method === 'GET') rolePath = rolePath.replace(/(\/documents\/[^/]+)\/glossary$/, '$1')
           let roleMethod = context.req.method
           if (/^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/translate$/.test(requestUrl.pathname) && roleMethod === 'POST') {
             const body = await readBoundedJson(context.req.raw.clone(), 1_048_576)
@@ -3620,6 +3622,34 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     }
   })
 
+  app.get('/api/admin/models/:model/documents/:id/glossary', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const actor = currentActor()
+      const glossary = runtime.schema.models.find(model => model.id === 'translationGlossary')
+      const model = runtime.schema.models.find(item => item.id === context.req.param('model'))
+      if (!model || !glossary || model === glossary || actor?.type !== 'user' ||
+        !actor.superAdmin && !actor.permissions.includes('model.' + permissionSegment(glossary.id) + ':read') ||
+        partialReader(glossary.id) || partialReader(model.id) || glossary.access?.read !== undefined ||
+        glossary.fields.some(field => field.sensitive || field.encrypted)) {
+        return errorResponse(context, 403, 'FORBIDDEN', 'Glossary suggestions are unavailable.')
+      }
+      const source = await resolveLocale(model, requiredString(context.req.query('sourceLocale'), 'sourceLocale'), runtime)
+      const locale = await resolveLocale(model, requiredString(context.req.query('locale'), 'locale'), runtime)
+      if (!source || !locale || source === locale) throw new OperationError('INVALID_LOCALIZATION', 'Choose distinct source and target languages.')
+      await resolveLocale(glossary, source, runtime)
+      await resolveLocale(glossary, locale, runtime)
+      const id = context.req.param('id')
+      const result = await runtime.readDocuments(async (api, db) => {
+        const document = await api.findById({ model: model.id, id, locale: source, stage: 'draft', context: dashboardContext })
+        if (!document) throw new OperationError('RECORD_ACCESS_DENIED', 'Source unavailable.')
+        await api.assertRecordAccess({ operation: 'read', model: model.id, id, locale, stage: 'draft', allowMissingLocale: true, context: dashboardContext })
+        return matchGlossary(db, model, document, source, locale, context.req.raw.signal)
+      })
+      return context.json(result)
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.get('/api/admin/models/:model/documents/:id/translations', async context => {
     try {
       const model = requireModel(models, context.req.param('model'))
@@ -4101,7 +4131,12 @@ function projectSchema(schema: CompiledSchema, project: Awaited<ReturnType<AppSe
     project,
     projectInitialized: project.initialized,
     setupAvailable: false,
-    models: schema.models.map(model => projectModel(model, schema.models, project)),
+    models: schema.models.map(model => {
+      const result = projectModel(model, schema.models, project)
+      const source = schema.translationDrift?.sourceLocale
+      return source && model.publishing && model.access?.read === undefined && result.effectiveLocales?.includes(source)
+        ? { ...result, coverageSource: source } : result
+    }),
   }
 }
 
@@ -4203,7 +4238,7 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
     const canMediaWrite = Boolean(model.upload && grants.includes('media:write'))
     const canPublish = Boolean(complete && completeWrite && model.publishing && grants.includes('publication:publish') && grants.includes(`model.${modelSegment}:publish`))
     if (!canRead) return []
-    const { admin, titleField, inverseRelations, manualOrderField, orderable, ...summary } = current
+    const { admin, titleField, inverseRelations, manualOrderField, orderable, coverageSource, ...summary } = current
     return [{ ...(complete ? current : { ...summary, searchable: Boolean(model.adminSearch),
       ...(titleField && fields.some(field => field.name === titleField) ? { titleField } : {}) }), fields, access: {
       read: true,

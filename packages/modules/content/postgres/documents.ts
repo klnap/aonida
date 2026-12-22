@@ -1285,6 +1285,8 @@ function statusPredicate(source: PostgresModelSchema, input: Parameters<Database
   const localized = source.localized !== undefined
   const locale = input.locale
   if (field === '$translation') {
+    const matches = typeof value === 'string' ? input.coverageMatches?.get(value) : undefined
+    if (matches) return matches.length ? sql`p.id IN (SELECT jsonb_array_elements_text(${JSON.stringify(matches)}::jsonb))` : sql`FALSE`
     if (value === 'missing') return sql`l.id IS NULL`
     if (value === 'exists') return sql`l.id IS NOT NULL`
     const table = source.localized

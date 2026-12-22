@@ -37,3 +37,9 @@ test('longest phrase wins, distinct meanings suppress ambiguous advice and input
 test('legacy content locale codes do not crash the editor', () => {
   expect(glossaryAdvice([entry], { ...input, locale: 'pl_PL' })[0]?.preferred).toBe('Kolekcja')
 })
+
+test('field scope wins over a general concept for the same span', () => {
+  const scoped = { ...entry, id: 'two', fieldScope: 'title', preferred: 'Zestaw' }
+  const matches = glossaryAdvice([entry, scoped], input)
+  expect(matches.map(item => item.id)).toEqual(['two'])
+})
