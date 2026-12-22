@@ -20,6 +20,16 @@ Use this workflow for every [privately integrated change](#private-integration).
 
 Users can explicitly adjust implementation and verification capacity. Never overlap integrations. Keep the primary checkout available on main when practical. One checkout suffices for serial work. Use separate Git worktrees, branches, indexes, evidence and runtime state for concurrent tasks. Never edit inputs under active verification.
 
+### Git naming
+
+Choose a descriptive lowercase kebab-case slug for each new task. Use it as the queue key, branch suffix and sibling worktree directory under `~/code/tbd-cms-worktrees/`. Choose the branch prefix by purpose from `feat/`, `fix/`, `refactor/`, `perf/`, `test/`, `docs/` and `chore/`. Keep stage and planning IDs in the task title and scope, checkpoint, PR description and engineering evidence. Avoid opaque numbers and vague names. Preserve historical records and branches.
+
+Before creating a task, check existing records, local and remote branches and worktree paths. Resume the matching task or qualify a colliding slug by responsibility. Never reuse an unrelated checkout. Use concise imperative commits with a type and scope and describe the outcome in the PR title.
+
+#### Example Usage
+
+For an Auth migration use `refactor/auth-module` in `~/code/tbd-cms-worktrees/auth-module/`. A commit could read `refactor(auth): migrate account management to module contracts`. Title the PR “Refactor Auth into a native framework module”. For a session revocation defect use `fix/session-revocation` and the matching directory.
+
 ### Choosing work
 
 Only queue explicit user approvals or a still-authorized plan or repository backlog. Record the approval source in scope. Roadmaps, examples, recovered notes and suggestions alone grant no authorization. Keep shared scope and dependencies in the approved project plan when applicable. Keep transient state private.
@@ -90,7 +100,7 @@ For dirty inputs also capture a private fingerprint including generated and untr
 
 ### Managed worktree cleanup
 
-Completed, safely integrated managed worktrees are temporary. Remove them after successful integrated CI and preservation of recovery evidence. Keep the primary checkout. Use `feat/ID` or `chore/ID` under `<primary>-worktrees/ID`. Reserve an in-use checkout with `git worktree lock` before another session starts. Set `retain: true` in the active task or `git config --local branch.feat/loading.aonidaKeep true` for explicit retention. Never override another owner's lock.
+Completed, safely integrated managed worktrees are temporary. Remove them after successful integrated CI and preservation of recovery evidence. Keep the primary checkout. Follow [Git naming](#git-naming). Reserve an in-use checkout with `git worktree lock` before another session starts. Set `retain: true` in the active task or `git config --local branch.feat/loading.aonidaKeep true` for explicit retention. Never override another owner's lock.
 
 1. Archive the reviewed head, merge and successful Quality gates runs in a private absolute directory under `$HOME/aonida-*` outside all worktrees. Save `merged.json`, `pr-ci.json` and `main-ci.json` from GitHub with the exact IDs and SHAs. Stop owned processes, release only your reservations and close shells in the checkout. Dispose of other proven task-only resources individually. Preserve evidence, shared caches, databases, user configuration and anything uncertain.
 2. From primary, inspect `node tooling/maintainers/resume.mjs --all` and review ignored files including nested contents. For exclusively disposable workspace installs and builds, obtain the inventory digest with `node tooling/maintainers/resume.mjs --outputs loading`. Include it as `outputs` in the finish patch only after confirming ownership. Any other ignored data requires reconciliation.

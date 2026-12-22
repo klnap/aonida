@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 import { cleanup, overview, save } from './resume.mjs'
 
-function fixture(ctx, mode = 'merge') {
+function fixture(ctx, mode = 'merge', branch = 'feat/test') {
   const tmp = mkdtempDisposableSync(join(tmpdir(), 'cleanup Łódź '))
   ctx.onTestFinished(() => tmp.remove())
   const home = tmp.path
@@ -41,7 +41,6 @@ function fixture(ctx, mode = 'merge') {
   git(main, 'add', '.')
   git(main, 'commit', '-qm', 'base')
   git(main, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-  const branch = 'feat/test'
   git(main, 'worktree', 'add', '-qb', branch, tree)
   const evidence = join(home, 'aonida-test')
   mkdirSync(evidence)
@@ -302,3 +301,22 @@ esac
     worktrees: [{ state: 'primary' }],
   })
 })
+
+test.for(['fix', 'refactor', 'perf', 'test', 'docs', 'chore'])(
+  'verified %s checkout is managed under the matching task directory',
+  (kind, ctx) => {
+    const { complete, check } = fixture(ctx, 'merge', kind + '/test')
+    complete()
+    expect(check({ apply: false })).toMatchObject([{ status: 'eligible' }])
+  },
+)
+
+test.for(['other/test', 'refactor/another-task', 'fix/nested/test'])(
+  'cleanup preserves unrelated branch %s',
+  (branch, ctx) => {
+    const { complete, check, tree } = fixture(ctx, 'merge', branch)
+    complete()
+    expect(check()).toMatchObject([{ status: 'pending', reason: 'Unmanaged or retained' }])
+    expect(existsSync(tree)).toBe(true)
+  },
+)
