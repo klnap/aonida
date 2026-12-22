@@ -89,6 +89,21 @@ and errors. Use **Show hidden edits or errors** to review them before saving. Sa
 all changed languages, including hidden ones. Each language still uses the normal permission
 and version checks. A failed save can leave earlier languages saved and later edits pending.
 
+## Revision comparison
+
+### Use Cases
+
+- A copy editor checks the text and formatting of a long article without reopening each saved draft.
+- A multilingual team checks one translation and the shared fields before deciding whether to recover an earlier revision.
+
+### Example Usage
+
+Another team member has revised a campaign landing page. Open **History**, choose the language and select **Compare** on an earlier revision. Choose the saved draft, published content or another revision independently on either side. Use **Load older revisions** when needed. Swap the versions to reverse the comparison. Toggle **Only changed fields**, expand a group or jump to the next change. Text additions are underlined and removals are struck through. For formatting and structural edits inspect the Rich Text structure.
+
+On a model with drafts and revisions, use the restore action under the chosen historical side. Check the locale and whether shared fields should be included before confirming. The editor saves a draft through its existing version and validation checks. It does not publish. If another editor saved first, reload and compare again. **Return to editor** exits the comparison.
+
+Only saved versions are compared. Stable row identities support reorder detection. Without stable identities review the values and positions directly. Long text may use a whole-value comparison. Current access rules apply and sensitive, encrypted and untracked values are excluded from the comparison. A comparison cannot recover removed schema fields.
+
 ## Content Calendar
 
 ### Use Cases

@@ -4291,7 +4291,7 @@ async function readLocalization(runtime: AppServices, model: DashboardModel, id:
 function safeHistorySnapshot(fields: readonly CompiledField[], input: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
   const output: Record<string, JsonValue> = {}
   for (const field of fields) {
-    if (!field.trackChanges || !Object.hasOwn(input, field.name)) continue
+    if (field.encrypted || field.sensitive || !field.trackChanges || !Object.hasOwn(input, field.name)) continue
     const value = input[field.name]!
     if (field.type === 'group' && isJsonRecord(value)) output[field.name] = safeHistorySnapshot(field.fields ?? [], value)
     else if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) {

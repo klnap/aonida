@@ -115,7 +115,7 @@ export function RevisionChangeList({ changes, metadata, actions, before, after, 
     const words = !change.redacted && kind === 'modified' && ['text', 'textarea', 'richText'].includes(change.field.type)
       && typeof textPair[0] === 'string' && typeof textPair[1] === 'string' && textPair[0] && textPair[1] && textPair[0] !== textPair[1]
       ? changedWords(textPair[0], textPair[1]) : undefined
-    return <article key={change.key} className="grid gap-3 py-4">
+    return <article key={change.key} data-revision-change={kind !== 'unchanged'} tabIndex={-1} className="grid gap-3 py-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Text size="small">{change.field.label ?? change.path.join(' / ')}</Text>
         <div className="flex items-center gap-2">{change.scope.locale
@@ -130,7 +130,7 @@ export function RevisionChangeList({ changes, metadata, actions, before, after, 
           <Text size="xsmall" className="text-ui-fg-subtle">{String(label ?? (index === 0 ? t('history.values.before') : t('history.values.after')))}</Text>
           {change.redacted ? <Text size="small" className="text-ui-fg-subtle">{t('history.values.hiddenByPolicy')}</Text>
             : words ? <div className="grid gap-2"><Text size="small" className="whitespace-pre-wrap wrap-anywhere">{words.filter(word => word.kind === 'same' || word.kind === (index === 0 ? 'removed' : 'added')).map((word, i) =>
-            <span key={i} data-kind={word.kind} className="data-[kind=added]:bg-ui-tag-green-text/10 data-[kind=added]:text-ui-tag-green-text data-[kind=removed]:bg-ui-fg-error/10 data-[kind=removed]:text-ui-fg-error data-[kind=removed]:line-through">{word.value}</span>)}</Text>
+            <span key={i} data-kind={word.kind} className="data-[kind=added]:bg-ui-tag-green-text/10 data-[kind=added]:underline data-[kind=added]:text-ui-tag-green-text data-[kind=removed]:bg-ui-fg-error/10 data-[kind=removed]:text-ui-fg-error data-[kind=removed]:line-through">{word.value}</span>)}</Text>
             {change.field.type === 'richText' && <Collapsible><CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
               className="group w-fit justify-start gap-1 px-1 text-xs text-ui-fg-subtle"><icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />{t('history.values.richTextStructure')}</CollapsibleTrigger>
               <CollapsibleContent keepMounted><pre className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></CollapsibleContent>
