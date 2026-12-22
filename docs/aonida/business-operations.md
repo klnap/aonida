@@ -128,7 +128,11 @@ export function useShipOrder() {
 }
 ```
 
-Gate the button using `useBootstrap()` permissions. Guard duplicate clicks synchronously and show a pending state. Cancel on unmount. Aborting a request cannot undo a commit. Retain the original key on ambiguous failure. After confirmation refresh only the timeline and call the callback from `useInvalidateDocument()` with the affected model and ID. This marks the editor query stale without replacing an open form. Review unsaved changes against the new version before saving.
+Gate the button using `useBootstrap()` permissions. Guard duplicate clicks synchronously and show a pending state. Cancel on unmount. Aborting a request cannot undo a commit. Retain the original key on ambiguous failure. Review unsaved changes against the new version before saving.
+
+A successful mutation from a Dashboard session may include `changes` alongside `result`. For example, shipping two lines can change both orders and inventory. The client calls the optional `onChanges({ models, overflow })` observer once, while `execute()` still resolves to the operation result. The observer should mark matching queries stale in the initiating session without replacing an open form. Keep it synchronous and avoid throwing after a confirmed write.
+
+The server projects committed model names through Dashboard visibility. It omits record IDs, values and rolled-back writes. Up to 64 distinct model names are tracked across nested writes. With `overflow: true`, invalidate all model queries in the initiating session because the list is incomplete. This is a response hint for managed writes only. A replay without fresh writes does not reconstruct past changes. Reconcile uncertain outcomes separately.
 
 | HTTP | Stable error codes and response |
 | --- | --- |
@@ -167,6 +171,7 @@ import { z } from 'zod'
 import { loan } from './models/loan.js'
 
 const statistics = Operation.query({
+  management: true,
   input: z.object({}),
   output: z.number(),
   access: { permission: 'loans:statistics' },
@@ -185,8 +190,55 @@ Register `loans` in Config. Inside a verified request use `await app.modules.get
 
 Use `Operation.mutation` for writes, as in the reservation example. A descriptor without a name receives its identity from the API key. Use the bound method or compiled name to execute it. A supplied name must agree with the module and key. Keep explicit names for standalone operations and separately registered private workflow steps. Never register the same method twice. A plain function in the API remains an ordinary server helper with no privileged operation authority. Accessors are rejected without evaluation. The old callable Operation constructor has been removed.
 
-A top-level query uses the existing read snapshot. Nested queries share the current transaction and see its pending writes. Managed document writes, mutation calls, history appends, event emission, job submission and other managed business writes are rejected from queries. No automatic caching or deduplication occurs. The framework cannot sandbox arbitrary JavaScript, direct network calls or independently opened connections. Keep query code side-effect free. Infrastructure work such as verifying sessions or charging a configured rate limit may still update technical state.
+A top-level query uses the existing read snapshot. Nested queries share the current transaction and see its pending writes. Managed document writes, mutation calls, history appends, event emission, job submission and other managed business writes are rejected from queries. The server does not automatically cache or deduplicate operation calls. The framework cannot sandbox arbitrary JavaScript, direct network calls or independently opened connections. Keep query code side-effect free. Infrastructure work such as verifying sessions or charging a configured rate limit may still update technical state.
 
 Mutations share the existing transaction, cancellation signal and correlation identity. Access is checked for each operation. Nested calls cannot change the actor or borrow another operation's write authority. Use `ctx.documents` for a controlled transition. A rate-limited operation must enter outside a transaction. Idempotent mutations require their existing replay authorization and receipts. Other mutations are never retried automatically.
 
-The internal transaction collector can capture up to 64 distinct changed model names and an overflow flag. It follows existing tracked document changes, successful savepoints and transaction commit. It carries no document identifiers, payloads or credentials. This evidence is internal, with no HTTP metadata, browser invalidation or broadcast.
+The internal transaction collector can capture up to 64 distinct changed model names and an overflow flag. It follows existing tracked document changes, successful savepoints and transaction commit. It carries no document identifiers, payloads or credentials. The Dashboard receives a filtered hint on successful Management mutations. There is no broadcast.
+
+## Generated Dashboard facades
+
+Development and production builds generate browser bindings from the active Management operations. The starter includes the application import map. Existing applications should add `"#aonida/dashboard/facades": "./.aonida/dashboard-facades.js"` alongside the server facade import mapping in `package.json`. Use the Dashboard import inside the application's browser code. An independently installed package has its own import scope and can receive a typed facade through its browser entry.
+
+### Use Cases
+
+- A lending desk shows the same statistics on two panels. Both use the current session's query cache and share an in-flight request.
+- A stock manager reserves inventory. After commit, matching document, list and media queries become stale. A failed operation does not trigger a retry or invalidate model data.
+- A module adds a permission-aware control. Auth observes the Dashboard session snapshot without requesting permissions for each button. The server checks privileges again on execution.
+
+### Example Usage
+
+With the loans module above, mount the count only for authorized sessions.
+
+```tsx
+import { auth, loans } from '#aonida/dashboard/facades'
+
+function Count() {
+  const count = loans.useStatistics({})
+  if (count.isError) return <span>Count unavailable</span>
+  return <span>{count.isPending ? 'Loading…' : count.data}</span>
+}
+
+export function LoanSummary() {
+  return auth.useCan('loans:statistics') ? <Count /> : null
+}
+```
+
+`auth.useUser()` returns the current bootstrap account with name and email. `auth.useActor()` exposes the workspace identity and permission snapshot. `api.useFind({ model: 'loan' })` and `api.useFindById({ model: 'loan', id })` share the existing Dashboard client. `media.useCatalog({ page: 1 })` uses the session's visible upload models.
+
+For the idempotent inventory example, retain one key per intent across uncertain responses. Ordinary mutations need no key.
+
+```tsx
+import { inventory } from '#aonida/dashboard/facades'
+
+export function Reserve({ id, expectedVersion, intent }: { id: string; expectedVersion: number; intent: string }) {
+  const reserve = inventory.useReserve(intent)
+  return <button disabled={reserve.isPending} onClick={() => reserve.mutate({ id, expectedVersion })}>
+    Reserve
+  </button>
+}
+```
+
+Generated hooks return native TanStack Query results. For prefetching, pass the current Dashboard client to `loans.statistics.queryOptions(client, {})`. Compatible paginated queries also expose `infiniteQueryOptions(client, input)`, retaining up to five pages. Use `inventory.reserve.mutationOptions(client, queryClient, intent)` for a native mutation. Obtain the current clients inside the Dashboard providers. Avoid sharing them across sessions. Generated queries pass cancellation signals to the transport. Mutation cancellation cannot reverse a committed write.
+
+To add application-specific hooks, use `composeDashboardFacade` from `aonida/dashboard`. For example, `composeDashboardFacade(loans, { useCanReview: () => auth.useCan('loans:statistics') })` returns a new facade without changing the registered bindings. Hooks must have unique `useName` keys. Auth and Media use the same contribution helper.

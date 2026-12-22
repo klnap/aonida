@@ -102,10 +102,10 @@ The following decisions describe **approved future work**. They supersede earlie
 
 ### 16.6 — Automatic Facades
 
-Preferred server usage, subject to runtime qualification:
+Implemented server imports use the application-local [package mapping](../aonida/application.md#runtime-facades). Development and build generate bindings from the enabled module registry. Keep an explicit handler return type when an imported facade participates in the configuration inference cycle.
 
 ```ts
-import { api, auth, cache, jobs, media, inventory, loans } from 'aonida/facades'
+import { api, auth, cache, jobs, media, inventory, loans } from '#aonida/facades'
 
 const actor = auth.actor
 const user = auth.user

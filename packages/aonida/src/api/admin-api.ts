@@ -1,3 +1,4 @@
+import { collectCommittedModels } from 'aonida/execution/transaction'
 import { matchGlossary } from '@aonida/modules/localization'
 import { optionField, requestedOptions } from './field-options.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
@@ -583,8 +584,25 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const key = context.req.header('Idempotency-Key')
     try {
       context.req.raw.signal.throwIfAborted()
-      const result = await options.execute(name, body.input, key === undefined ? {} : { idempotencyKey: key })
-      return context.body(JSON.stringify({ contractVersion: 1, result }), 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      const execute = options.execute
+      const invoke = () => execute(name, body.input, key === undefined ? {} : { idempotencyKey: key })
+      const actor = currentActor()
+      // Only Dashboard sessions receive invalidation hints. No project lookup:
+      // use the same schema and grants the bootstrap projects for this actor.
+      const capture = actor?.type === 'user' && contract.operation.kind === 'mutation'
+        ? await collectCommittedModels(invoke) : undefined
+      const result = capture ? capture.result : await invoke()
+      let changes
+      if (capture && actor?.type === 'user' && (capture.models.length || capture.overflow)) {
+        const changed = capture.models.flatMap(id => {
+          const model = models.get(id)
+          return model ? [model] : []
+        })
+        const visible = actor.superAdmin ? changed : roleDashboardModels({ models: changed }, runtime.schema, actor.permissions)
+        if (visible.length || capture.overflow)
+          changes = { models: visible.map(model => model.id), overflow: capture.overflow }
+      }
+      return context.body(JSON.stringify({ contractVersion: 1, result, changes }), 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
     } catch (error) {
       // Never send operation messages, parser diagnostics or provider details across this boundary.
       if (isOperationError(error)) {
@@ -4246,16 +4264,15 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
   }
 }
 
-function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSchema, permissions: readonly string[]): readonly DashboardModel[] {
+function roleDashboardModels(bootstrap: Pick<DashboardBootstrap, 'models'>, schema: CompiledSchema, permissions: readonly string[]): readonly DashboardModel[] {
   const summaries = new Map(bootstrap.models.map(model => [model.id, model]))
   return schema.models.flatMap(model => {
-    if (model.upload && model.access?.read !== undefined) return []
+    const current = summaries.get(model.id)
+    if (!current || model.upload && model.access?.read !== undefined) return []
     const scopedHierarchy = Boolean(model.hierarchy && model.access !== undefined)
     const grants = roleFieldScope(model, schema.models, permissions)
     const modelSegment = permissionSegment(model.id)
     const complete = roleHasEveryFieldGrant(model.id, model.fields, grants, 'read')
-    const current = summaries.get(model.id)
-    if (!current) return []
     function projectFields(fields: readonly DashboardField[], compiled: readonly CompiledField[], parent = ''): DashboardField[] {
       const result: DashboardField[] = []
       for (const field of fields) {

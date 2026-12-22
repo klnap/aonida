@@ -112,3 +112,34 @@ test('production Dashboard sessions execute only opted-in Module.api methods by 
     await call('reserve', 401)
   }, [shipping], undefined, undefined, undefined, { productionAPI: true })
 }, 45000)
+
+test('Dashboard invalidation observes only the successful request transaction, once per model', async () => {
+  const access = { permission: 'human' }
+  const input = z.strictObject({ action: z.enum(['commit', 'rollback']) })
+  const output = z.object({ count: z.number() })
+  const count = async ctx => ({ count: await ctx.documents.count({ model: 'categories', locale: 'en' }) })
+  const inventory = Module({ name: 'inventory', api: {
+    count: Operation.query({ access, management: true, input, output, run: ({ ctx }) => count(ctx) }),
+    add: Operation.mutation({ access, input: z.string(), async run({ ctx, input }) {
+      await ctx.documents.create({ model: 'categories', locale: 'en', data: { name: input, identifier: input, slug: input } })
+    } }),
+    batch: Operation.mutation({ access, management: true, input, output, async run({ ctx, input }) {
+      await ctx.app.api.execute('inventory.add', 'confidential')
+      await ctx.app.api.execute('inventory.add', 'private')
+      if (input.action === 'rollback') throw new OperationError('BUSINESS_CONFLICT', 'Rollback')
+      return count(ctx)
+    } }),
+  } })
+  await scenario(async ({ dashboard }) => {
+    const client = await dashboard()
+    const observed = []
+    const options = { onChanges: changes => observed.push(changes) }
+    const commit = { action: 'commit' }
+    await expect(client.execute('inventory.batch', { action: 'rollback' }, options)).rejects.toMatchObject({ status: 409 })
+    expect(await client.execute('inventory.count', commit, options)).toEqual({ count: 0 })
+    expect(observed).toEqual([])
+    expect(await client.execute('inventory.batch', commit, options)).toEqual({ count: 2 })
+    expect(await client.execute('inventory.count', commit, options)).toEqual({ count: 2 })
+    expect(observed).toEqual([{ models: ['categories'], overflow: false }])
+  }, [inventory])
+}, 45000)
