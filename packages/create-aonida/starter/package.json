@@ -2,6 +2,9 @@
   "name": "my-cms",
   "private": true,
   "type": "module",
+  "imports": {
+    "#aonida/facades": "./.aonida/facades.js"
+  },
   "scripts": {
     "dev": "aonida dev",
     "build": "aonida build",

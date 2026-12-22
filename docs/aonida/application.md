@@ -104,6 +104,49 @@ try {
 } finally { await first.close() }
 ```
 
+### Application-specific imports
+
+The server binding target is `#aonida/facades`. A package's ESM export names are fixed at link time. Two applications sharing the same installed `aonida` package can have different modules. Each application therefore owns its generated file and its package.json `imports` mapping. Keep that mapping with the file when deploying unbundled output. Bundled server functions can resolve the mapping during build.
+
+The starter includes this package.json mapping. Existing ESM projects can add it alongside their other imports:
+
+```json
+{
+  "imports": {
+    "#aonida/facades": "./.aonida/facades.js"
+  }
+}
+```
+
+`aonida dev` and `aonida build` emit JavaScript and matching declarations in `.aonida` from the validated application registry. The watcher recompiles after edits. Unchanged files retain their timestamps. The production server build resolves the generated module at build time. Start development or build before running a standalone type checker in a clean checkout.
+
+Use named imports in local application code. For a cold start the CLI follows local relative and package-internal imports from app.config.ts and temporarily links the requested facade names before configuration loads. Discovery is limited to 4,096 files and 32 MiB. Keep configuration imports static. Standalone packages must use their portable module dependencies. Never call a facade at module evaluation time.
+
+Object APIs export their declared methods. Factory APIs resolve methods lazily because running factories requires a live host. Empty declarative APIs and disabled modules contribute no exports. Built-in service names such as `auth` and `api`, `rbac`, `modules`, and reserved JavaScript identifiers are unavailable for custom facade names. Authentication includes actor and user getters. Roles and grants remain server-managed.
+
+#### Use Cases
+
+A warehouse app can expose inventory checks alongside loans while a separate lending app omits inventory. A request handler can capture an approval method before the server starts. Calling it still checks the current application's registry and the calling module's declared dependencies.
+
+#### Example Usage
+
+In a host with generated bindings and the loans module enabled:
+
+```ts
+import { auth, loans } from '#aonida/facades'
+
+const approve = loans.approve
+
+export async function approveLoan(id: string, expectedVersion: number) {
+  if (!auth.user) throw new Error('Sign in first')
+  return approve({ id, expectedVersion })
+}
+```
+
+When a module registered in app.config.ts returns the result of a generated facade from an operation, annotate the handler result, for example `async run({ input }): Promise<string> { return loans.reference(input) }`. This breaks a TypeScript inference cycle between the consuming module and the application's own inferred configuration. Preserve the inferred type of `Config(...)` so the generated declarations can select each module by its literal name.
+
+The operation enforces permission independently of the identity check. A missing or disabled module fails on invocation. Browser code must use its own browser-safe entrypoint.
+
 ## Read and create documents
 
 Use [app.withRequest](external-modules.md#authenticated-integrations-and-native-tags) for custom HTTP handlers making several Local API calls. Authentication and correlation span the callback. Each ordinary call retains its own transaction.

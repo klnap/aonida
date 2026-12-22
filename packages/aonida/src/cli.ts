@@ -7,7 +7,7 @@ import { watch, writeFileSync, readFileSync } from 'node:fs'
 import { developmentStatus, recordDevelopment } from './application/development-status.js'
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
 import { ConfigurationError } from './errors.js'
-import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ReferenceProjectionError } from './database/postgres/reference-pairs.js'
@@ -62,6 +62,7 @@ const resultFile = process.env.AONIDA_CLI_RESULT
 delete process.env.AONIDA_CLI_RESULT
 let phase: 'configuration' | 'startup' | 'dashboard' = 'configuration'
 const watchWorker = argv[0] === '__dev-worker'
+const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
 const jsonCommands = new Set(['encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
@@ -145,9 +146,30 @@ async function run(): Promise<number> {
   if (!await isFile(filename)) {
     throw new ConfigurationError(useBuild ? 'Run aonida build before starting the application.' : 'Run this command from the project directory containing app.config.ts.')
   }
-  const exported = await import(pathToFileURL(filename).href) as { default: import('./application/config.js').AppConfig }
-  if (!exported.default || typeof exported.default !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
-  const config = Config(exported.default)
+  const generating = command === 'build' || watchWorker
+  const manifest = join(root, 'package.json')
+  const mapped = !useBuild && await isFile(manifest) &&
+    JSON.parse(await readFile(manifest, 'utf8')).imports?.['#aonida/facades'] === './.aonida/facades.js'
+  const bindings = generating || mapped ? await import('./application/generate-facades.js') : undefined
+  const imports = mapped ? await (await import('./application/facade-imports.js')).facadeImports(root, filename) : []
+  const restore = bindings && imports.length ? await bindings.linkFacades(root, imports) : undefined
+  let changed = false
+  const config = await (async () => {
+    let persisted = false
+    try {
+      const exported = await import(pathToFileURL(filename).href) as { default: import('./application/config.js').AppConfig }
+      if (!exported.default || typeof exported.default !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
+      const result = Config(exported.default)
+      if (bindings) changed = await bindings.generateFacades(root, result.modules ?? [], imports, generating)
+      persisted = generating
+      return result
+    } finally {
+      if (!persisted) await restore?.()
+    }
+  })()
+  // The old generated module could have been imported before a newly added
+  // method was known. Re-link captured references before starting any services.
+  if (watchWorker && changed && imports.length && !restore) return reloadFacades
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
   if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
     requireProductionLogin(config)
@@ -468,7 +490,15 @@ async function run(): Promise<number> {
     await mkdir(state, { recursive: true })
     const staging = await mkdtemp(join(state, 'build-'))
     try {
-      const result = await Bun.build({ entrypoints: [source], outdir: staging, target: 'node', packages: 'external' })
+      const result = await Bun.build({
+        entrypoints: [source], outdir: staging, target: 'node', packages: 'external',
+        plugins: [{
+          name: 'application-facades',
+          setup(builder) {
+            builder.onResolve({ filter: /^#aonida\/facades$/ }, () => ({ path: join(state, 'facades.js') }))
+          },
+        }],
+      })
       if (!result.success) throw commandFailure('Could not compile app.config.ts and its server modules.')
       await buildDashboard(config, root, join(staging, 'dashboard'))
       const previous = `${staging}-previous`
@@ -554,6 +584,7 @@ async function watchDevelopment(): Promise<number> {
       const exit = await worker.exited
       worker = undefined
       if (stop.signal.aborted) return 0
+      if (exit === reloadFacades) continue
       if (exit !== 75) return exit
       // An unsuccessful import may never enter Bun's module graph. Wait for a project edit
       // before relaunching, rather than continuously retrying invalid code or startup.
