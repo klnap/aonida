@@ -74,13 +74,13 @@ Declare `access: { write: { operations: ['requests.approve', 'requests.reject'] 
 
 ## Example Usage — shipping an order and recording history
 
-The Orders reference uses `orders.shipOrder` for the state change, a read-scoped timeline document, a business activity entry, a durable event and a job. Register the Event, stable subscription ID, Outbox delivery configuration and Job with the host. Within the handler, after updating the order and creating its activity, use the same App.
+The Orders reference uses `orders.shipOrder` for the state change, a read-scoped timeline document, a business activity entry, a durable event and a job. Register the Event, stable subscription ID, Outbox delivery configuration and Job with the host. Within the handler, use `events` and `jobs` imported from `aonida` after updating the order and creating its activity.
 
 ```ts
 await ctx.history.append({ resource: { model: 'order', id: current.id }, action: 'shipped' })
 const payload = { orderId: current.id, activityId: activity.id }
-await app.events.emit(orderShipped, payload)
-await app.jobs.enqueue(prepareDispatch.name, payload)
+await events.emit(orderShipped, payload)
+await jobs.enqueue(prepareDispatch.name, payload)
 ```
 
 The action is the only caller-supplied metadata. Use a fixed lowercase identifier beginning with a letter, followed by letters, digits or underscores, at most 32 characters. The full stored label is limited to 160 characters. For this example it is `business.orders.orders.ship_order.shipped`. The host records the registered owner and operation, trusted actor, visible document, observed version, timestamp and correlation ID through transactional activity storage. Use the existing restricted activity reader or a separate authorized projection for employees. Editorial revisions capture document states. Security audits and operational logs have separate purposes and retention. Keep secrets out of action labels, results, jobs and events. Ordinary document revisions and activity redaction still follow the model's encryption and sensitive-field rules.

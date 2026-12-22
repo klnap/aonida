@@ -123,7 +123,7 @@ Record completion separately when the next token is null. Persist a checkpoint o
 
 ### Local API and migration
 
-Pass trusted actor options separately, for example `app.api.find({ model: 'article', pagination: { limit: 20 } }, { actor })`. Use `app.api.findById`, `app.api.findOne`, `app.api.count`, `app.api.search` and `app.api.paginate` in the same execution context. Local global discovery returns authorized editorial summaries. Public queries use Content grants and the published representation when available.
+Import `api` from `aonida`. Pass trusted actor options separately, for example `api.find({ model: 'article', pagination: { limit: 20 } }, { actor })`. Use `api.findById`, `api.findOne`, `api.count`, `api.search` and `api.paginate` in the same execution context. Local global discovery returns authorized editorial summaries. Public queries use Content grants and the published representation when available.
 
 Move top-level page and limit into `pagination`. Replace list-level `docs` or `items` with `results` and `pageInfo` with `pagination`. Request `total: true` explicitly before reading `total.items` or numbered `total.pages`. Use `nav.has.prev` and `nav.has.next` instead of inferring availability from batch length. Restart old cursors after upgrading. Single-resource reads, named composite responses and domain-specific reports such as media usage retain their own shapes.
 

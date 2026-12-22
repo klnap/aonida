@@ -1,5 +1,5 @@
 import { dispatch } from './dispatch.js'
-import { Job, Operation, OperationError } from 'aonida'
+import { events, jobs, Job, Operation, OperationError } from 'aonida'
 import { z } from 'zod'
 import { orderShipped } from '../events/order-shipped.event.js'
 
@@ -25,7 +25,7 @@ export const shipOrder = Operation({
     const entry = await documents.findById({ model: 'orderActivity', id: result.activityId })
     return order?.state === 'shipped' && entry?.order === result.orderId
   },
-  async run({ input, app, ctx }) {
+  async run({ input, ctx }) {
     const current = await ctx.documents.findById({ model: 'order', id: input.id })
     if (!current || current.state !== 'pending')
       throw new OperationError('BUSINESS_CONFLICT', 'Choose a pending order.')
@@ -41,8 +41,8 @@ export const shipOrder = Operation({
     })
     await ctx.history.append({ resource: { model: 'order', id: current.id }, action: 'shipped' })
     const payload = { orderId: current.id, activityId: activity.id }
-    await app.events.emit(orderShipped, payload)
-    await app.jobs.enqueue(prepareDispatch.name, payload)
+    await events.emit(orderShipped, payload)
+    await jobs.enqueue(prepareDispatch.name, payload)
     return payload
   },
 })

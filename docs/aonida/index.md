@@ -11,6 +11,7 @@ For a new field or relationship begin with the model guide, then check authoriza
 - [Install and configure an application](installation.md)
 - [Models, modules, and providers](models-modules-providers.md)
 - [Independent packages, request scopes and Native Tags](external-modules.md)
+- [Server runtime facades](application.md#runtime-facades)
 - [Application execution and Context](application.md)
 - [Business operations and Management](business-operations.md)
 - [Native Workflows](workflows.md)

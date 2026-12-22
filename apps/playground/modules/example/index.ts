@@ -1,4 +1,4 @@
-import { Model, Module } from 'aonida'
+import { api, Model, Module } from 'aonida'
 import { table, text, textarea } from 'aonida/fields'
 import type { LocalAPI } from 'aonida'
 import { CalloutFeature } from './rich-text.js'
@@ -22,6 +22,7 @@ export const Example = Module({
   name: 'example',
   dashboardTranslations: { en: { callout: { title: 'Callout', group: 'Custom' }, navigation: { reference: 'Module reference' } } },
   models: [ExampleRecord],
+  api: () => ({ findRecord: (id: string) => api.findById({ model: ExampleRecord.id, id }) }),
   searchableFields: [{ model: 'articles', fields: ['layout.hero.description'] }],
   blocks: [Hero],
   richTextFeatures: [CalloutFeature],

@@ -263,13 +263,27 @@ Existing media and renditions retain their stored provider IDs and object keys. 
 
 ## Managed Media
 
-Register an upload model, for example `Model.collection({ name: 'asset', upload: true, localization: 'none', fields: { title: text() } })`. Declare `cover: media()` or `images: media({ many: true })`. With multiple upload models specify `to: 'asset'`. The single value is a managed usage and the ordered form uses rows with an `asset` usage. Inside an authorized execution use `await app.media.upload({ file })`. At the request boundary supply the authenticated Actor as the second argument `{ actor }`. Pass `model` when the destination is ambiguous. Use the same Actor options for reads and deletes. Role-authorized list calls must specify the upload models in `models`. The Local API reserves reconciliation, direct transfer lifecycle and server-side rendition processing for authenticated Super Admins. These native maintenance operations do not carry a record-scoped context.
+Register an upload model, for example `Model.collection({ name: 'asset', upload: true, localization: 'none', fields: { title: text() } })`. Declare `cover: media()` or `images: media({ many: true })`. With multiple upload models specify `to: 'asset'`. The single value is a managed usage and the ordered form uses rows with an `asset` usage. Inside an authorized execution use `await media.upload({ file })`. At the request boundary supply the authenticated Actor as the second argument `{ actor }`. Pass `model` when the destination is ambiguous. Use the same Actor options for reads and deletes. Role-authorized list calls must specify the upload models in `models`. The Local API reserves reconciliation, direct transfer lifecycle and server-side rendition processing for authenticated Super Admins. These native maintenance operations do not carry a record-scoped context.
+
+### Example Usage — upload an editorial attachment
+
+An authenticated editor can attach a file to the configured upload collection. Keep the field declaration distinct from the server upload.
+
+```ts
+import { media } from 'aonida'
+import { media as mediaField } from 'aonida/fields'
+
+const cover = mediaField()
+const uploadCover = (file: File) => media.upload({ file, model: 'asset' })
+```
 
 ## Raw storage
 
 Use `providers: { storage: localStorage() }` for one store. For separate destinations, assign stable provider IDs and distinct directories.
 
 ```ts
+import { Config, createApp, localStorage, storage } from 'aonida'
+
 const config = Config({
   database: { url: env.DATABASE_URL! },
   providers: {
@@ -281,8 +295,8 @@ const config = Config({
 })
 const app = await createApp(config)
 try {
-  await app.storage.put('exports/report.pdf', bytes)
-  const backup = app.storage.use('backups')
+  await storage.put('exports/report.pdf', bytes)
+  const backup = storage.use('backups')
   await backup.put('report.pdf', bytes)
 } finally {
   await app.close()

@@ -1,5 +1,9 @@
 # Feature Completion Ledger
 
+## Native runtime facades
+
+**VERIFIED** [Server imports](aonida/application.md#runtime-facades) use the initialized App or an active owner view. The host retains lifecycle and worker control. [Runtime tests](../packages/aonida/src/application/facades.test.ts), [PostgreSQL boundaries](../packages/aonida/postgres-test/facades.test.ts), document, module, workflow and cache scenarios cover isolation, stale work, revocation and rollback. Separate consumer projects verify dynamic and [registered](../packages/aonida/consumer-test/registered.type-test.ts) inference. Node 26 and Bun 1.4.5 smoke checks used built exports. Agent review found and corrected public method inventory and test binding errors. Nine alternating Node rounds showed about 4 ns median paired additional time for a presence check and 26 ns in two nested scopes. Memory-cache timing varied in both directions. No SQL or socket writes in the measured loops. No new performance budget or production qualification. Keep F8 and security decisions open.
+
 **Maintenance** · [Managed worktree cleanup](maintenance.md#managed-worktree-cleanup) · [Disposable Git tests](../tooling/maintainers/worktrees.test.mjs). Verified completion triggers guarded local cleanup. Uncertain ownership, integration, recovery state or generated files defer removal. No remote deletion.
 
 **Maintenance** · [Parallel development](maintenance.md#parallel-development) · [Worktree recovery tests](../tooling/maintainers/tasks.test.mjs). Versioned private task records, adaptive local selection and sequential private integration.

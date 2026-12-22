@@ -1,4 +1,4 @@
-import { Event, Job, Model, Module, Operation, OperationError } from 'aonida'
+import { api, events, jobs, logger, modules, Event, Job, Model, Module, Operation, OperationError } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
@@ -26,7 +26,7 @@ const hold = Operation({
   name: 'fleet.hold', access, input: request,
   async run({ ctx, input }) {
     const current = await ctx.documents.findById({ model: 'rentalUnit', id: input.unitId })
-    if (!current || typeof current.calendar !== 'string')
+    if (!current || current.version === undefined || typeof current.calendar !== 'string')
       throw new OperationError('BUSINESS_CONFLICT', 'Unit unavailable.')
     const calendar = z.array(period).parse(JSON.parse(current.calendar))
     if (calendar.some(p => p.start < input.end && input.start < p.end))
@@ -41,7 +41,7 @@ const hold = Operation({
 type Fleet = { hold(input: Request): Promise<void> }
 export const fleet = Module({
   name: 'fleet', models: [unit], operations: [hold],
-  api: ({ app }): Fleet => ({ hold: input => app.api.execute(hold, input) }),
+  api: (): Fleet => ({ hold: input => api.execute(hold, input) }),
 })
 
 const order = Model.collection({
@@ -65,17 +65,17 @@ export const reserve = Operation({
     return current?.state === 'reserved' &&
       !!await documents.findById({ model: 'rentalUnit', id: result.unitId })
   },
-  async run({ ctx, app, input }) {
+  async run({ ctx, input }) {
     const current = await ctx.documents.findById({ model: 'rentalOrder', id: input.orderId })
     if (current?.state !== 'pending')
       throw new OperationError('BUSINESS_CONFLICT', 'Choose a pending order.')
     await ctx.documents.update({ model: 'rentalOrder', id: current.id,
       expectedVersion: input.expectedVersion, data: { state: 'reserved' } })
-    await (app.modules.get('fleet') as Fleet).hold(input)
+    await (modules.get('fleet') as Fleet).hold(input)
     await ctx.history.append({ resource: { model: 'rentalOrder', id: current.id }, action: 'reserved' })
     const payload = { orderId: current.id, unitId: input.unitId }
-    await app.events.emit(reserved, payload)
-    await app.jobs.enqueue(prepare.name, payload)
+    await events.emit(reserved, payload)
+    await jobs.enqueue(prepare.name, payload)
     return payload
   },
 })
@@ -85,7 +85,7 @@ export const rentals = Module({
   permissions: [{ id: 'rentals:reserve', resource: 'rentals', action: 'reserve',
     label: 'Reserve a unit', group: 'rentals' }],
   operations: [reserve], jobs: [prepare], events: [reserved],
-  subscriptions: [app => app.events.on(reserved, ({ eventId }) => {
-    app.logger({ level: 'info', event: 'rentals.reserved', component: 'rentals', eventId })
+  subscriptions: [() => events.on(reserved, ({ eventId }) => {
+    logger({ level: 'info', event: 'rentals.reserved', component: 'rentals', eventId })
   }, { id: 'rentals.logReservation' })],
 })

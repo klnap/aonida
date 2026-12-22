@@ -4,6 +4,106 @@ Create one App for each process or worker lifecycle. The returned `App` owns its
 
 Use [application modules](models-modules-providers.md#application-modules) for optional business APIs. Keep the App at the composition boundary. Module callbacks receive an owner-specific view that restricts peer resolution and operation execution.
 
+## Runtime facades
+
+Import server services directly from `aonida`. Uppercase declarations such as `Config`, `Model`, `Module`, `Operation`, `Event`, `Job` and `Workflow` describe the application. Lowercase field helpers come from `aonida/fields`. Use `import { media as mediaField } from 'aonida/fields'` alongside the runtime `media`.
+
+### Use Cases
+
+- A custom route needs several permission-checked reads. Authenticate once at the request boundary and let business functions call `api` directly.
+- A module stores a public summary. Use `cache` inside its API to keep the module namespace, even when another module calls it.
+- A worker receives a durable event. Use `jobs` to schedule follow-up work with a stable idempotency key and the worker's existing authority.
+
+### Example Usage — serve an editorial request
+
+The built-in host bootstraps the application. For an embedded server, create it once and close it on shutdown. Importing services before startup is safe. Wait for startup to succeed before invoking them.
+
+```ts
+import { api, createApp, logger } from 'aonida'
+import config from './app.config.js'
+
+const app = await createApp(config)
+
+async function articleTitles() {
+  const page = await api.find({ model: 'article', select: { title: true } })
+  logger({ level: 'info', component: 'editorial', event: 'articles.listed' })
+  return page.results
+}
+
+export function listArticles(request: Request) {
+  return app.withRequest(request, articleTitles)
+}
+
+export function shutdown() {
+  return app.close()
+}
+```
+
+Framework requests and operations already establish execution scopes. Resolution uses the current application view, then the only initialized application when outside execution. Missing or ambiguous applications, expired continuations and closing scopes fail with `INVALID_OPERATION`. Resolution can throw synchronously. A captured method such as `const { get } = cache` resolves on each invocation. Await all work, including iteration, before leaving its scope.
+
+| Import | Existing server contract |
+| --- | --- |
+| `api`, `auth`, `tags`, `media` | Local documents, search, Operations, authentication, tag grants and managed uploads |
+| `cache`, `rateLimit`, `storage` | Scoped JSON cache, request budgets and named raw object stores |
+| `events`, `jobs`, `workflows` | Event delivery, queue and schedule calls, durable workflow control |
+| `notifications`, `email`, `logger`, `locale` | Notices, delivery, synchronous structured logging and project localization |
+| `modules`, `importExport` | Declared peer APIs and optional content transfer |
+
+Each call uses the corresponding App service. Existing Actor requirements, current grants, locale, correlation, cancellation and transaction rules still apply. The default supplies no identity. Pass a verified actor outside a request when required. An authenticated call cannot switch actors. Keep worker processing, draining, readiness and shutdown on the explicit host. Use the independent `@aonida/sdk` client in browsers. Keep one server package instance per Node.js or Bun runtime. Separate workers and serverless isolates bootstrap independently.
+
+### Example Usage — optional content transfer
+
+Show a CSV preview only when the host registered `importExportModule`. Calling an unavailable service throws `MODULE_NOT_FOUND`. Inspection does not authorize an import.
+
+```ts
+import { importExport } from 'aonida'
+
+export function preview(bytes: Uint8Array) {
+  if (!importExport.available) return undefined
+  return importExport.inspect({ filename: 'articles.csv', bytes })
+}
+```
+
+Use `modules.has`, `modules.get` and `modules.optional` for third-party capabilities. A module must declare each direct peer as required or optional. Undeclared access throws `MODULE_DEPENDENCY_NOT_DECLARED` even for presence checks. A peer method executes as its owner and restores the caller's view on return. Use the typed module context for package-specific dependency contracts.
+
+### Transactions and background work
+
+Use [an Operation](business-operations.md) for atomic changes. Nested Local API calls participate in the current transaction. Keep transaction-only capabilities such as `ctx.documents` and `ctx.history` on the context. Durable event emission and transactional job enqueue keep their existing commit rules. Ordinary in-process listeners cannot run inside a transaction. The [application cache](caching.md) bypasses shared storage during protected execution. Do not cache personalized reads under a shared key. Email, external requests and raw storage have their own effects. Jobs and durable listeners start fresh executions without the original request's privileges. Keep workflow replay deterministic and place effects in steps.
+
+### Example Usage — register one project's inferred types
+
+A package import has no type connection to a separate bootstrap call. Without registration, facades use the public App contracts, including generic cache methods and typed Operation objects. For a single schema, include this declaration in the application's TypeScript project, next to the config.
+
+```ts
+// runtime.d.ts
+import type config from './app.config.js'
+
+declare module 'aonida' {
+  interface RegisteredApplication {
+    config: typeof config
+  }
+}
+```
+
+This reuses the configured App's models, projections, pagination, named operations, jobs, workflows, modules and storage names. It has no runtime effect. Keep declarations in the consuming project. Avoid inferring a config from its own registered facade results by giving recursive business functions explicit return types. Independent configurations in one program should use their own inferred App instances.
+
+### Example Usage — isolated integration tests
+
+With two live applications, use explicit calls or enter the intended request. Unscoped facade calls remain ambiguous until one host closes. Close every test host in cleanup and close the previous host before a development reload.
+
+```ts
+import { api, createApp } from 'aonida'
+
+const first = await createApp(firstConfig)
+try {
+  const second = await createApp(secondConfig)
+  try {
+    await first.withRequest(firstRequest, () => api.find({ model: 'article' }))
+    await second.api.find({ model: 'product' }, { actor: secondActor })
+  } finally { await second.close() }
+} finally { await first.close() }
+```
+
 ## Read and create documents
 
 Use [app.withRequest](external-modules.md#authenticated-integrations-and-native-tags) for custom HTTP handlers making several Local API calls. Authentication and correlation span the callback. Each ordinary call retains its own transaction.
@@ -11,11 +111,13 @@ Use [app.withRequest](external-modules.md#authenticated-integrations-and-native-
 Use the Actor returned by authentication at the request boundary. Inside an operation, omit the second argument to share its Actor and transaction. The document service checks grants and field access. It assigns new IDs using the registered model prefix.
 
 ```ts
-const identity = await app.auth.authenticate(request)
+import { api, auth } from 'aonida'
+
+const identity = await auth.authenticate(request)
 if (identity.status !== 'ok') throw new Error('Authentication required')
 const options = { actor: identity.actor }
-const results = await app.api.find({ model: 'article', where: {}, select: { title: true }, sort: ['-updatedAt'], limit: 10 }, options)
-const draft = await app.api.create({ model: 'article', data: { title: 'First post' } }, options)
+const results = await api.find({ model: 'article', where: {}, select: { title: true }, sort: ['-updatedAt'], limit: 10 }, options)
+const draft = await api.create({ model: 'article', data: { title: 'First post' } }, options)
 ```
 
 A nonempty `select` returns the requested top-level fields after authorization. Omit it or use `{}` to keep the full authorized result. Retain the inferred config type when passing it to `createApp` for model-specific fields, filters and results.
@@ -33,7 +135,7 @@ Treat a lost response or connection as an uncertain outcome. Reconcile persisted
 ## Custom operations
 
 ```ts
-import { createApp, Operation } from 'aonida'
+import { api, createApp, Operation } from 'aonida'
 import { z } from 'zod'
 import config from './app.config.js'
 
@@ -48,20 +150,18 @@ const findArticle = Operation({
 const app = await createApp(config)
 
 export async function readArticle(request: Request, id: string) {
-  const identity = await app.auth.authenticate(request)
-  if (identity.status !== 'ok') throw new Error('Authentication required')
-  return app.api.execute(findArticle, { id }, { actor: identity.actor })
+  return app.withRequest(request, () => api.execute(findArticle, { id }))
 }
 ```
 
-Every Operation declares a Zod input schema and an access rule. For a registered name, pass the original declaration or its name. A different object with that name is rejected. Standalone declarations can use unregistered names. An optional output schema validates the result before commit. With a concrete module registry, a literal registered name infers its input and result just like the Operation object. A dynamic string returns `Promise<unknown>`. `app.api.execute()` requires an actor, parses input, resolves current authority, enters the transaction, checks access, and supplies `{ input, app, ctx }`. Nested calls use the active actor and transaction; they cannot switch identity. `ctx.documents` is transaction-bound and checks document permissions. Context services become invalid when execution ends. An output mismatch rejects the operation before commit and does not include the returned value in the error.
+Every Operation declares a Zod input schema and an access rule. For a registered name, pass the original declaration or its name. A different object with that name is rejected. Standalone declarations can use unregistered names. An optional output schema validates the result before commit. With a concrete module registry, a literal registered name infers its input and result just like the Operation object. A dynamic string returns `Promise<unknown>`. `api.execute()` requires an actor, parses input, resolves current authority, enters the transaction, checks access, and supplies `{ input, app, ctx }`. Nested calls use the active actor and transaction; they cannot switch identity. `ctx.documents` is transaction-bound and checks document permissions. Context services become invalid when execution ends. An output mismatch rejects the operation before commit and does not include the returned value in the error.
 
 The app exposes domain capabilities directly: `api`, `auth`, `rateLimit`, `notifications`, `email`, `media`, `storage`, `locale`, `events`, `jobs`, `workflows`, and `logger`. Optional providers remain optional; the local storage adapter is selected by default where storage is needed. The public `App` contains no raw service container, authentication administrator methods, or transport host internals.
 
 Events run in process by default. Define an event with `Event()`, register listeners from a module's per-App `subscriptions`, and dispose listeners when the app closes.
 
 ```ts
-import { Event, Module } from 'aonida'
+import { events, logger, Event, Module } from 'aonida'
 import { z } from 'zod'
 
 const articleOpened = Event({ name: 'articles.opened', schema: z.object({ id: z.string().min(1) }) })
@@ -69,8 +169,8 @@ const articleOpened = Event({ name: 'articles.opened', schema: z.object({ id: z.
 export const auditModule = Module({
   name: 'articleAudit',
   events: [articleOpened],
-  subscriptions: [app => app.events.on(articleOpened, ({ payload, actor }) => {
-    app.logger({ level: 'info', component: 'article-audit', event: 'article.opened', actor: actor?.id, article: payload.id })
+  subscriptions: [() => events.on(articleOpened, ({ payload, actor }) => {
+    logger({ level: 'info', component: 'article-audit', event: 'article.opened', actor: actor?.id, article: payload.id })
   })],
 })
 ```
@@ -87,17 +187,17 @@ const indexed = Event({
 export const catalog = Module({
   name: 'catalog',
   events: [indexed],
-  subscriptions: [app => app.events.on(indexed, async ({ payload, eventId, signal }) => {
+  subscriptions: [() => events.on(indexed, async ({ payload, eventId, signal }) => {
     await recordIndexUpdate(payload.id, { eventId, signal })
   }, { id: 'catalog.audit' })],
 })
 ```
 
-Await `app.events.emit(indexed, { id })` inside the operation. Rollback removes the pending delivery. Outside an operation, emission opens a transaction. Use stable JSON payloads up to 256 KiB. Delivery revalidates the stored payload and supplies an event ID for deduplication. No user authority travels with the event. Run `aonida outbox:worker` with the same registrations. Internal handler targets stay separate from external webhooks. Missing handlers follow the Outbox retry and exhaustion policy.
+Await `events.emit(indexed, { id })` inside the operation. Rollback removes the pending delivery. Outside an operation, emission opens a transaction. Use stable JSON payloads up to 256 KiB. Delivery revalidates the stored payload and supplies an event ID for deduplication. No user authority travels with the event. Run `aonida outbox:worker` with the same registrations. Internal handler targets stay separate from external webhooks. Missing handlers follow the Outbox retry and exhaustion policy.
 
 ## Workflows
 
-Use [native Workflows](workflows.md) for conditional business processes, transactional Operation checkpoints, explicit compensation and durable waiting. Register definitions in a module's `workflows` array. The server-side entry point is `app.workflows`.
+Use [native Workflows](workflows.md) for conditional business processes, transactional Operation checkpoints, explicit compensation and durable waiting. Register definitions in a module's `workflows` array. The server-side entry point is `workflows`.
 
 ## Jobs
 
@@ -105,7 +205,7 @@ Register `Job({ name: 'catalog.syncProducts', input: syncProductsSchema, run: as
 
 When `createApp` receives modules with literal job declarations, TypeScript checks job names and inputs for `enqueue`, `schedule`, `batch`, `chain` and `createSchedule`. Keep the inferred config type to retain those checks. A widened `App` or dynamic registry uses runtime validation. Execution results come from durable records and remain JSON values. A void handler completes with a null result. Check status before reading the result. A failed Job can carry partial output. The manual retry flag reflects the current registration, failed state and attempt budget. Check for external side effects even when retry is available.
 
-`app.jobs` is the canonical access to durable Jobs and scheduling. `app.jobs.batch()` and `app.jobs.chain()` atomically persist up to 100 executions and return a durable group identity; `getBatch()` and `getChain()` read aggregate state. Batch members may run concurrently. Chain steps are gated on predecessor success; a terminal failure cancels later steps, and retrying the failed step restores them. These APIs use the configured PostgreSQL-backed Jobs store and return `QUEUE_NOT_CONFIGURED` when it is absent. `app.processJobs()` is the bounded worker entrypoint. Its processing limit is distinct from business-job grouping. BullMQ currently provides scheduled wakeups; PostgreSQL remains the authoritative job and schedule store.
+Use `jobs` for durable Jobs and scheduling. `jobs.batch()` and `jobs.chain()` atomically persist up to 100 executions and return a durable group identity; `getBatch()` and `getChain()` read aggregate state. Batch members may run concurrently. Chain steps are gated on predecessor success; a terminal failure cancels later steps, and retrying the failed step restores them. These APIs use the configured PostgreSQL-backed Jobs store and return `QUEUE_NOT_CONFIGURED` when it is absent. `app.processJobs()` is the bounded worker entrypoint. Its processing limit is distinct from business-job grouping. BullMQ currently provides scheduled wakeups; PostgreSQL remains the authoritative job and schedule store.
 
 The HTTP Admin API and public Content API remain transport adapters with separate contracts. The Dashboard uses the Admin API, and consumer SDKs use the Content API. The Local API executes in process. See [business operations](business-operations.md) for opt-in Management routes, rate limits and replay.
 
