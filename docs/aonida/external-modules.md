@@ -264,3 +264,28 @@ export const content = createClient<ContentSchema>({ url: 'https://cms.example.c
 ```
 
 Keep SDK generation explicit and version the output with its consuming frontend. See [field capabilities](field-inventory.md#sensitive-fields) before publishing any projection.
+
+## Example Usage — reserve one unit across two modules
+
+A rental desk can keep fleet availability and order processing in separate modules of one versioned package. The fleet module owns each unit. The order module declares a required dependency on fleet and adds a pickup point with the owner's explicit consent. Its registered operation calls the fleet API inside the transaction. Store one versioned calendar per unit so overlapping requests contend on the same record.
+
+```ts
+import { fleet, rentals, reserve } from 'example-rentals'
+import { Config } from 'aonida'
+
+export const config = Config({
+  modules: [fleet, rentals],
+  encryption: { key: process.env.AONIDA_ENCRYPTION_KEY! },
+  delivery: { outbox: { source: 'https://rentals.example/', targets: [] } },
+})
+```
+
+Use the operation from the same package in an authenticated handler after applying the reviewed application migrations.
+
+```ts
+const result = await app.api.execute(reserve, {
+  unitId, orderId, expectedVersion, start: '2027-06-10', end: '2027-06-13',
+}, { actor, idempotencyKey })
+```
+
+The maintainer repository includes the complete package source and a two-session regression under `examples/allocations`. Calendar read access includes other reservations on that unit. Keep calendar access scoped. Database contention may surface before the business overlap check. Refresh availability and reconcile the original request before retrying. Jobs and durable deliveries need a worker or scheduled batch, even when ordinary requests run without one.
