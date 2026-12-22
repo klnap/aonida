@@ -4,8 +4,7 @@ import { bounded } from '../execution/health.js'
 import { OperationError } from '../errors.js'
 import { jsonLogger } from '../logging.js'
 import type { AppServices } from './app-services.js'
-import { createAuthentication } from '@aonida/modules/auth'
-import { createAuthenticationEmailService } from '@aonida/modules/auth/email'
+import { security } from './security.js'
 import type { Authentication } from '@aonida/modules/auth'
 import type { AppConfig } from './config.js'
 import { createAppServicesFromConfig } from './composition.js'
@@ -61,7 +60,7 @@ export async function createAppResources(
     if (production && mediaProviderId === 'local' && mediaProvider?.durable !== true) {
       throw new OperationError('INVALID_CONFIG', 'Production LocalStorage requires an explicitly configured durable filesystem provider.')
     }
-    authentication = createAuthentication({
+    authentication = security.auth.open({
       ...config.authentication,
       databaseUrl: config.database.url,
       baseURL: origin.origin,
@@ -71,7 +70,7 @@ export async function createAppResources(
       secret: config.authentication?.secret ?? process.env.BETTER_AUTH_SECRET,
       production,
       logger,
-      email: createAuthenticationEmailService(services.email, config.authentication?.email),
+      email: security.auth.email(services.email, config.authentication?.email),
       ...(config.remoteMcp ? { remote: config.remoteMcp } : {}),
     }, config.remoteMcp ? undefined : await applicationPool(services.database))
     const [ready, authStatus, migration] = await Promise.all([

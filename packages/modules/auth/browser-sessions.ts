@@ -23,6 +23,8 @@ interface Account {
   status: string
 }
 interface Session {
+  firstName: string | null
+  lastName: string | null
   id: string
   userId: string
   name: string
@@ -110,7 +112,7 @@ export function browserSessions({ options, pool, secret, lifetime, password, blo
       FROM public.cms_users c WHERE c.user_id = s."userId" AND c.status = 'active' AND ${live}
         AND s."expiresAt" <= clock_timestamp() + interval '3590 seconds'
         AND s."expiresAt" < s."createdAt" + $2 * interval '1 second'`, values)
-    const result = await client.query<Session>(`SELECT s.id, s."userId", s."createdAt", s."expiresAt", u.email, u.name, c.status,
+    const result = await client.query<Session>(`SELECT s.id, s."userId", s."createdAt", s."expiresAt", u.email, u.name, c.status, c.first_name AS "firstName", c.last_name AS "lastName",
       EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS granted
       FROM public.session s JOIN public."user" u ON u.id = s."userId"
       JOIN public.cms_users c ON c.user_id = u.id WHERE ${live} ${lock ? 'FOR UPDATE OF s' : ''}`, values)

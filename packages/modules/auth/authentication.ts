@@ -26,7 +26,15 @@ import type { MachineAccess, Permission, PublishableModelGrant, SecretFieldGrant
  * The application owns the shared pool. Standalone callers and the optional development OAuth
  * provider use a module-owned pool with an isolated search path.
  */
+export interface IdentityProvider {
+  /** Verify external evidence. Never return an actor or a permission grant. */
+  verify(request: Request): Promise<string | undefined>
+  /** Explicit host mapping to a pre-existing, signed local session. */
+  session(subject: string): Promise<Request | undefined>
+}
+
 export interface AuthenticationOptions {
+  readonly identityProviders?: Readonly<Record<string, IdentityProvider>>
   readonly databaseUrl: string
   /** Stable origin of this application, for example http://127.0.0.1:4173. Never derived from request headers. */
   readonly baseURL: string
@@ -224,7 +232,13 @@ function safeJson(text: string): unknown { try { return JSON.parse(text) } catch
 export function createAuthentication(options: AuthenticationOptions, applicationPool?: Pool) {
   // Actor identity belongs to this Authentication instance. A structural object supplied by a caller is never
   // promoted into the trusted set, and frozen actors cannot have their authority changed after verification.
+  const providers = new Map(Object.entries(options.identityProviders ?? {}).map(([name, provider]) => {
+    if (!/^[a-z][a-z0-9-]*$/.test(name) || typeof provider?.verify !== 'function' || typeof provider.session !== 'function')
+      throw new Error('Invalid host identity provider.')
+    return [name, { verify: provider.verify.bind(provider), session: provider.session.bind(provider) }] as const
+  }))
   const trustedActors = new WeakSet<object>()
+  const names = new WeakMap<object, Readonly<{ firstName?: string; lastName?: string }>>()
   const actorSessions = new WeakMap<HumanActor, string>()
   const registerActor = <T extends TrustedActor>(actor: T): T => {
     const freeze = (value: unknown): void => {
@@ -382,6 +396,10 @@ export function createAuthentication(options: AuthenticationOptions, application
       if (!session) return denied('unauthenticated')
       if (session.status !== 'active') return denied('forbidden')
       const user = Object.freeze({ id: session.userId, name: session.name, email: session.email })
+      names.set(user, Object.freeze({
+        ...(session.firstName && { firstName: session.firstName }),
+        ...(session.lastName && { lastName: session.lastName }),
+      }))
       const identity = Object.freeze({ status: 'ok' as const, sessionId: session.id, user, setCookies: Object.freeze([]) })
       return { identity, administrator: session.granted === true }
     } catch (error) {
@@ -408,6 +426,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     const actor = registerActor<HumanActor>({
       type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email, superAdmin: true, permissions: [],
     })
+    names.set(actor, names.get(identity.user) ?? {})
     actorSessions.set(actor, identity.sessionId!)
     return { status: 'ok', setCookies: identity.setCookies, actor }
   }
@@ -424,6 +443,7 @@ export function createAuthentication(options: AuthenticationOptions, application
         type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email,
         superAdmin: access.superAdmin, permissions: [...access.permissions], roles: access.roles.map(role => role.id),
       })
+      names.set(actor, names.get(session.user) ?? {})
       actorSessions.set(actor, session.sessionId!)
       return { status: 'ok', actor, setCookies: session.setCookies }
     } catch (error) {
@@ -551,6 +571,19 @@ export function createAuthentication(options: AuthenticationOptions, application
     /** Present only when Remote MCP is enabled. */
     remote: remoteMcp,
     /** Resolved once per request and cached; the browser never supplies identity or authority. */
+    async external(request: Request, name: string): Promise<HumanActorResult> {
+      const provider = providers.get(name)
+      if (!provider || request.headers.has(apiKeyHeader) || request.headers.has('cookie')) return { status: 'forbidden' }
+      const subject = await provider.verify(request)
+      if (typeof subject !== 'string' || !subject.trim()) return { status: 'unauthenticated' }
+      const session = await provider.session(subject)
+      if (!session) return { status: 'unauthenticated' }
+      const result = await resolveRoleActor(new Request(session.url, { headers: session.headers }))
+      if (result.status !== 'ok') return result
+      // External claims never mint an administrator or export local session material.
+      if (result.actor.superAdmin) return { status: 'forbidden' }
+      return { status: 'ok', actor: result.actor, setCookies: [] }
+    },
     actor(request: Request): Promise<ActorResult> {
       const entry = entryFor(request)
       if (entry.key === null) return resolveHuman(request)
@@ -588,6 +621,7 @@ export function createAuthentication(options: AuthenticationOptions, application
         const access = await options.resolveUserAccess(userId)
         if (!access || access.status !== 'active' || access.superAdmin !== trusted.superAdmin) return undefined
         const refreshed = registerActor<HumanActor>({ ...trusted, permissions: [...access.permissions], roles: access.roles.map(role => role.id) })
+        names.set(refreshed, names.get(trusted) ?? {})
         actorSessions.set(refreshed, sessionId)
         return refreshed
       }
@@ -629,6 +663,7 @@ export function createAuthentication(options: AuthenticationOptions, application
         access: { permissions, models: intersectScope(trusted.access.models, parseScope(row.models)), locales: intersectScope(trusted.access.locales, parseScope(row.locales)) } })
     },
     /** Browser session only. The Dashboard and account endpoints never accept an API key. */
+    profileNames: (actor: HumanActor) => names.get(actor),
     humanActor: resolveHuman,
     async sessionIdentity(request: Request): Promise<SessionIdentityResult> {
       return (await evidence(request)).identity

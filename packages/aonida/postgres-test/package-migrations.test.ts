@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { chmod, symlink, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 import { aonidaRepositoryRoot, migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -14,11 +14,35 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
     await mkdir(cwd)
     await mkdir(join(author, 'migrations/orm'), { recursive: true })
     await writeFile(join(author, 'package.json'), JSON.stringify({ name: '@sample/catalog', version: '1.0.0', type: 'module', exports: './index.js' }))
-    const source = `import { Module, Model } from 'aonida'
+    await symlink(join(aonidaRepositoryRoot, 'packages/aonida/node_modules/zod'), join(fixture.folder, 'node_modules/zod'), 'dir')
+    const source = `import { Module, Model, Operation, api, auth, modules } from 'aonida'
       import { text } from 'aonida/fields'
+      import { z } from 'zod'
       export const product = Model.collection({ name: 'product', localization: 'none', fields: { title: text() } })
       export const catalog = Module({ name: 'catalog', models: [product] })
-      export const inventory = Module({ name: 'inventory', migrations: new URL('./migrations/', import.meta.url) })`
+      const add = Operation({
+        name: 'inventory.add', input: z.string(), access: { permission: 'inventory:add', humanOnly: true },
+        async run({ ctx, input }) {
+          if (!auth.user || auth.actor?.id !== ctx.actor.id) throw Error('missing identity')
+          const item = await ctx.documents.create({ model: 'product', data: { title: input } })
+          return item.id
+        },
+      })
+      export const receive = Operation({
+        name: 'receiving.receive', input: z.string(), access: { permission: 'receiving:receive', humanOnly: true },
+        async run({ ctx, input }) {
+          const id = await modules.get('inventory').add(input)
+          const item = await ctx.documents.findById({ model: 'product', id })
+          if (item?.title !== input) throw Error('missing write')
+          await modules.optional('notifications', peer => peer.send(id))
+          if (input === 'reject') throw Error('rollback')
+          return item.title
+        },
+      })
+      export const receiving = Module({ name: 'receiving', modules: { required: ['inventory', 'catalog'], optional: ['notifications'] },
+        permissions: { receive: 'Receive goods' }, operations: [receive] })
+      export const inventory = Module({ name: 'inventory', modules: { required: ['catalog'] },
+        permissions: { add: 'Add product' }, operations: [add], api: { add: title => api.execute(add, title) }, migrations: new URL('./migrations/', import.meta.url) })`
     await writeFile(join(author, 'index.ts'), source)
     await writeFile(join(author, 'migrations/orm/Migration20261221000000_initial.ts'), `
       import { Migration } from 'aonida/migrations'
@@ -46,6 +70,13 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
         invoke('migrate')
         invoke('migration:create', 'products')
         invoke('migrate')
+        await writeFile(join(cwd, 'init.mjs'), `
+          import { createApp } from 'aonida'
+          import { product } from '@sample/catalog'
+          const app = await createApp({ models: [product], database: { url: process.env.DATABASE_URL, migrations: 'migrations' } }, { production: false })
+          try { await app.locale.initialize({ projectName: 'Inventory', locale: { code: 'en' } }) } finally { await app.close() }
+        `)
+        execFileSync('bun', ['init.mjs'], { cwd, env: { ...process.env, DATABASE_URL: url } })
         await sql`INSERT INTO product(id,title) VALUES ('keep','Blue')`
         const before = await sql`SELECT tableoid,id,title FROM product`
         await config("modules: [Module({ name: 'catalog', models: [product] })]")
@@ -62,6 +93,32 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
         expect(JSON.parse(invoke('models:audit', '--json')).database.checks[0].storage).toBe('compatible')
         expect(invoke('migration:create', 'unchanged')).toContain('Nothing to generate')
         expect(await sql`SELECT tableoid,id,title FROM product`).toEqual(before)
+        // The test host owns account bootstrap. The installed archive uses only public exports.
+        await writeFile(join(cwd, 'qualify.mjs'), `
+          import assert from 'node:assert/strict'
+          import { createAppHost } from '${join(aonidaRepositoryRoot, 'packages/aonida/dist/packages/aonida/src/application/instance.js')}'
+          import { catalog, inventory, receiving, receive } from '@sample/catalog'
+          const baseURL = 'http://127.0.0.1:4178'
+          const host = await createAppHost({ models: [], modules: [catalog, inventory, receiving],
+            database: { url: process.env.DATABASE_URL, migrations: 'migrations' },
+            authentication: { baseURL, secret: crypto.randomUUID() } }, { production: false })
+          try {
+            const credentials = { email: 'owner@example.test', password: crypto.randomUUID() }
+            await host.authentication.provisionSuperAdmin({ name: 'Owner', ...credentials })
+            const login = await host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
+              method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
+              body: JSON.stringify(credentials),
+            }), '127.0.0.1')
+            const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
+            await assert.rejects(host.app.api.execute(receive, 'anonymous'), { code: 'RECORD_ACCESS_DENIED' })
+            await host.app.withRequest(new Request(baseURL, { headers: { cookie } }), async () => {
+              assert.equal(await host.app.api.execute(receive, 'accepted'), 'accepted')
+              await assert.rejects(host.app.api.execute(receive, 'reject'))
+            })
+          } finally { await host.close() }
+        `)
+        execFileSync('bun', ['qualify.mjs'], { cwd, env: { ...process.env, DATABASE_URL: url } })
+        expect(await sql`SELECT title FROM product ORDER BY title`).toEqual([{ title: 'Blue' }, { title: 'accepted' }])
         expect(await sql`INSERT INTO inventory_stock DEFAULT VALUES RETURNING id`).toEqual([{ id: 1 }])
         expect(await readFile(join(dir, 'Migration20261221000000_initial.js'), 'utf8')).toContain('CREATE TABLE inventory_stock')
       })

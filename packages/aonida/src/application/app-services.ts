@@ -1,3 +1,4 @@
+import { security } from './security.js'
 import { withinApp } from './runtime.js'
 import { protection } from '../encryption.js'
 import { asFunction, asValue } from 'awilix'
@@ -24,7 +25,7 @@ import { createLocalAPI } from "../../../modules/content/local-api.js"
 import type { LocalAPI, LocalDocument, LocalTransactionAPI } from "../../../modules/content/types.js"
 import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
 import { PermissionRegistry } from "../../../modules/auth/permissions.js"
-import { activeUserOperationContext, createAccessManagementAPI } from "../../../modules/auth/access-management.js"
+import { activeUserOperationContext } from "../../../modules/auth/access-management.js"
 import { createPublicationScheduling } from "../../../modules/content/publication/publication-scheduling.js"
 import type { PublicationScheduleAPI } from "../../../modules/content/publication/publication-scheduling.js"
 import { createContentReleases } from "../../../modules/content/publication/content-releases.js"
@@ -143,6 +144,7 @@ export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from "../../.
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from "../../../modules/media/framing.js"
 
 interface AppExecution {
+  readonly worker?: Readonly<{ type: 'worker'; id: string; initiatedBy?: string }>
   readonly operation?: string
   readonly view?: import('./instance.js').App
   readonly request?: Request
@@ -234,7 +236,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const encryption = config.encryption === undefined ? undefined : protection(config.encryption)
   if (config.providers?.cache !== undefined) cacheSettings(config.providers.cache)
   validateTranslationConfig(config.providers?.translation, config.translation)
-  const orderedModules = resolveModules(config.modules)
+  const orderedModules = resolveModules([security.auth.declaration, security.rbac.declaration, ...config.modules ?? []])
   // Validate named operation contributions before opening database connections.
   if (!encryption?.stableIndex && orderedModules.some(module => module.operations?.some(op => op.idempotent)))
     throw new OperationError('INVALID_CONFIG', 'Idempotent operations require encryption with stable index material.')
@@ -258,7 +260,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const richText = new RichTextFeatureRegistry(orderedModules)
   const notifications = new NotificationRegistry([...nativeNotificationTypes, ...orderedModules.flatMap(module => module.notifications ?? [])])
   const models = new ModelRegistry(config.models, orderedModules, fields)
-  const permissions = new PermissionRegistry(orderedModules, models.getAll())
+  const permissions = new security.rbac.catalog(orderedModules, models.getAll())
   const events = new Set(orderedModules.flatMap(module => module.events ?? []))
   for (const workflow of orderedModules.flatMap(module => module.workflows ?? [])) {
     if (workflow.signals?.some(signal => !events.has(signal.event)) ||
@@ -455,7 +457,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const artifactStorage = storage.private
   const logger: Logger = config.logger ?? (() => undefined)
   const lifecycle = new AbortController()
-  const accessManagement = createAccessManagementAPI(database, permissions, { logger, userFields, fieldTypes: fields, richText })
+  const accessManagement = security.rbac.open(database, permissions, { logger, userFields, fieldTypes: fields, richText })
   const notificationEmailDelivery = email.deliveryAvailable && database?.jobs && database.documents.notifications
     ? createNotificationEmailDelivery() : undefined
   const notificationEmailJob = notificationEmailDelivery && database?.documents.notifications
@@ -510,7 +512,9 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     const context: OperationContext = actor.type === 'user' && actor.id
       ? await activeUserOperationContext(accessManagement, actor.id, record.id)
       : Object.freeze({ source: 'system', actor: Object.freeze({ type: 'system' }), correlationId: record.id })
-    return execution.run({ context }, run)
+    const worker = Object.freeze({ type: 'worker' as const, id: 'job:' + record.id,
+      ...(context.actor?.id && { initiatedBy: context.actor.id }) })
+    return execution.run({ context, worker }, run)
   }, async (job, status) => {
     if (!database?.documents.notifications || job.actorType !== 'user' || !job.actorId) return
     const recipient = job.actorId.startsWith('user:') ? job.actorId : `user:${job.actorId}`

@@ -264,3 +264,31 @@ test('inline draft bases, copies and indexed equality survive key retirement', (
     expect((await matches()).results).toHaveLength(2)
   } finally { await next.close() }
 }), 60000)
+
+test('moving an indexed encrypted model preserves ciphertext, revision identity and publication', () => withDatabase(async (url, sql) => {
+  const app = await fixture(url)
+  const model = 'memo'
+  let record, revisionId
+  try {
+    const draft = await app.api.create({ model, data: { title: secret, category: 'A' } })
+    record = { model, id: draft.id }
+    revisionId = (await app.api.findRevisions(record)).results[0].id
+    await app.api.publish({ ...record, expectedVersion: draft.version })
+  } finally { await app.close() }
+  const bytes = await sql`select tableoid, * from memo`
+  const indexes = await sql`select indexrelid from pg_index where indrelid='memo'::regclass order by indexrelid`
+  for (const enabled of [true, false, true]) {
+    const definition = { encryption: config.encryption, models: [customer], modules: [{ name: 'editorial', models: [memo], enabled }] }
+    const schema = compilePostgresSchema(compileAppSchema(definition))
+    expect(await diffSchema({ url, schema })).toEqual([])
+    const moved = await createAppServices({ ...definition, database: postgres({ url }) })
+    try {
+      if (enabled) {
+        expect(await moved.api.findById({ ...record, stage: 'published' })).toMatchObject({ title: secret })
+        expect(await moved.api.findRevision({ ...record, revisionId })).toMatchObject({ snapshot: { title: secret } })
+      } else await expect(moved.api.findById(record)).rejects.toThrow()
+    } finally { await moved.close() }
+    expect(await sql`select tableoid, * from memo`).toEqual(bytes)
+    expect(await sql`select indexrelid from pg_index where indrelid='memo'::regclass order by indexrelid`).toEqual(indexes)
+  }
+}), 60000)

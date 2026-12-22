@@ -29,9 +29,13 @@ export const api: Runtime['api'] = methods(() => resolveApp('api').api, {
   find: true,
   create: true,
 })
-export const auth: Runtime['auth'] = methods(() => resolveApp('auth').auth, {
-  authenticate: true,
-  status: true,
+export const auth: Runtime['auth'] = Object.freeze({
+  get actor() { return resolveApp('auth').auth.actor },
+  get user() { return resolveApp('auth').auth.user },
+  ...methods<Omit<App['auth'], 'actor' | 'user'>>(() => resolveApp('auth').auth, {
+    authenticate: true,
+    status: true,
+  }),
 })
 export const cache: Runtime['cache'] = methods(() => resolveApp('cache').cache, {
   get: true,

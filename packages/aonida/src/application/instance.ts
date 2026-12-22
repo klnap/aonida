@@ -49,7 +49,7 @@ export interface AppContext {
   readonly correlationId?: string
   /** The application instance for this execution. Its identity is framework-owned, never caller supplied. */
   readonly app: App
-  readonly user?: Readonly<{ id: string; name: string; email: string }>
+  readonly user?: Readonly<{ id: string; name: string; email: string; firstName?: string; lastName?: string }>
   readonly actor: TrustedActor
   readonly locale?: string
   readonly history: {
@@ -142,8 +142,11 @@ export interface AppAPI {
   execute(operationName: string, input: unknown, options?: ExecutionOptions): Promise<unknown>
 }
 
+const systemIdentity = Object.freeze({ type: 'system', id: 'system' } as const)
 export interface AppAuth {
-  authenticate(request: Request): Promise<ActorResult>
+  readonly actor: TrustedActor | Readonly<{ type: 'worker'; id: string; initiatedBy?: string }> | typeof systemIdentity | undefined
+  readonly user: AppContext['user']
+  authenticate(request: Request, provider?: string): Promise<ActorResult>
   status(): ReturnType<Authentication['status']>
 }
 export type AppLocale = ProjectAPI & TranslationAPI
@@ -252,7 +255,7 @@ type ModuleAPIs<C> = C extends { readonly modules: readonly (infer M)[] }
       import('../models/module-definition.js').ModuleAPIOf<D> }
   : 'modules' extends keyof C ? Record<string, unknown> : Record<never, never>
 export type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' | 'workflows'> & {
-  readonly modules: ModuleResolver<ModuleAPIs<C>>
+  readonly modules: ModuleResolver<ModuleAPIs<C> & { auth: { current(): AppAuth['actor'] }; rbac: { permissions(): readonly string[] | undefined } }>
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
@@ -289,6 +292,17 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     void pending.finally(() => executions.delete(pending)).catch(() => undefined)
     return pending
   }
+  const profiles = new WeakMap<TrustedActor, NonNullable<AppContext['user']>>()
+  function profile(actor?: TrustedActor) {
+    if (actor?.type !== 'user') return undefined
+    let value = profiles.get(actor)
+    if (!value) {
+      value = Object.freeze({ id: actor.id, name: actor.name, email: actor.email, ...authentication.profileNames(actor) })
+      profiles.set(actor, value)
+    }
+    return value
+  }
+
   function actorContext(actor: TrustedActor, source: 'local-api' | 'studio', correlationId?: string) {
     const identity = actorOperationContext(actor, source,
       actor.type === 'user' ? undefined : allSecretFieldPermissions(services.schema.models, actor))
@@ -405,7 +419,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       },
     ]))) as AppContext['documents']
     let ctx!: AppContext
-    const user = actor.type === 'user' ? Object.freeze({ id: actor.id, name: actor.name, email: actor.email }) : undefined
+    const user = profile(actor)
     const signal = services.execution.current()?.signal
     ctx = Object.freeze({
       app: application,
@@ -612,7 +626,14 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         return ctx.documents.create(input)
       }),
     }),
-    auth: Object.freeze({ authenticate: (request: Request) => track(async () => {
+    auth: Object.freeze({
+      get actor() {
+        const scope = services.execution.current()
+        return scope?.actor ?? scope?.worker ?? (scope?.context.actor?.type === 'system' ? systemIdentity : undefined)
+      },
+      get user() { return profile(services.execution.current()?.actor) },
+      authenticate: (request: Request, provider?: string) => track(async () => {
+      if (provider !== undefined) return authentication.external(request, provider)
       const result = await authentication.actor(request)
       return result.status === 'forbidden' && !request.headers.has('x-api-key') ? authentication.roleActor(request) : result
     }), status: () => track(() => authentication.status()) }),

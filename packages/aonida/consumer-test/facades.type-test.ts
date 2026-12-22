@@ -61,3 +61,28 @@ if (importExport.available)
 // @ts-expect-error workers remain host-only
 await jobs.processBatch()
 void [amount, count, flag, doubled, invalid]
+
+const identity = auth.actor
+if (identity?.type === 'worker') {
+  const initiator: string | undefined = identity.initiatedBy
+  void initiator
+  // @ts-expect-error a worker does not own administrator grants
+  identity.superAdmin
+}
+const profileEmail: string | undefined = auth.user?.email
+void profileEmail
+// @ts-expect-error profile contains no authentication evidence
+auth.user?.session
+// @ts-expect-error immutable runtime identity
+auth.actor = undefined
+const given: string | undefined = auth.user?.firstName
+void given
+
+const partner: import('aonida').IdentityProvider = {
+  async verify(request) { return request.headers.get('proof') ? 'test' : undefined },
+  async session() { return undefined },
+}
+void partner
+// @ts-expect-error a provider cannot mint a trusted actor
+const mint: import('aonida').IdentityProvider['verify'] = async () => ({ superAdmin: true })
+void mint

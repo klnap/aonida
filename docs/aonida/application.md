@@ -242,3 +242,45 @@ Set `delivery.outbox.source` to a stable absolute HTTP(S) URL without credential
 After interruption, inspect readiness and `bun run aonida doctor --json` before resuming traffic. Reconcile uncertain mutations against the stored document and version. A worker can lose its lease after an external side effect but before acknowledgement. Reuse the job idempotency key or durable event ID when reconciling delivery. Allow lease recovery before considering manual retries.
 
 Operators own backups and restore testing. Quiesce writes and workers or use coordinated snapshots of PostgreSQL and all referenced storage. Retain the matching application configuration, migration history and provider paths. Restore into an isolated environment with external dispatch disabled. Verify migration status, representative records, permissions, Media metadata and object bytes. Review pending jobs, sessions, grants and external delivery history before admitting traffic. A database restore can revive revoked authority or already delivered work.
+
+## Current actor and user
+
+### Example Usage
+
+Show the person who submitted a request without passing session objects into business code. Read the properties inside the handler so a later request cannot reuse the previous identity.
+
+```ts
+import { auth } from 'aonida'
+
+export function submittedBy() {
+  const actor = auth.actor
+  if (!actor) return 'Anonymous'
+  return auth.user?.name ?? actor.id
+}
+```
+
+The host verifies credentials before entering the request. An explicit host can use `app.withRequest(request, submittedBy)`. Outside verified execution both properties can be undefined. A human profile contains ID, name, email and optional `firstName` and `lastName` from the account record. Reading the profile performs no database lookup. A subsequent protected call still validates current access.
+
+Machine credentials act as themselves. Delegated credentials keep their restricted authority. MCP is a transport. A worker can report its job ID and initiating user ID without acquiring that user's session. System execution has no human profile. Never use a display name, an initiating ID or a client claim as proof of authorization.
+
+## Host identity providers
+
+### Example Usage
+
+An integration can verify an external proof for a user already linked to a local session. The host chooses the verifier and the account mapping explicitly.
+
+```ts
+import { Config } from 'aonida'
+import { verifyProof, linkedSession } from './identity.js'
+import type { IdentityProvider } from 'aonida'
+
+export default Config({
+  authentication: {
+    identityProviders: {
+      partner: { verify: verifyProof, session: linkedSession } satisfies IdentityProvider,
+    },
+  },
+})
+```
+
+Call `await auth.authenticate(request, 'partner')` with a dedicated proof request. The verifier returns a stable subject or undefined. The host maps that subject to a Request carrying an existing signed local session or undefined. Bind this mapping to the verified subject and issuer. Credentials must remain server-side. The adapter rejects mixed cookie or API-key input and administrator sessions. A valid result can supply an actor to an explicit local operation. It does not sign in the browser or install an automatic fallback for other endpoints. Full external login, enrollment and enterprise SSO are outside this contract.
