@@ -69,7 +69,8 @@ export function LocalesSettings() {
   const canEdit = state?.initialized === true && bootstrap.data?.mutationsAllowed === true
   const localeRows = useMemo(() => [
     ...locales.filter(locale => locale.code === defaultLocale),
-    ...locales.filter(locale => locale.code !== defaultLocale),
+    ...locales.filter(locale => locale.code !== defaultLocale)
+      .sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '')),
   ], [locales, defaultLocale])
   const models = useMemo(() => bootstrap.data?.models.filter(model => model.localization !== 'none') ?? noModels, [bootstrap.data?.models])
   const localeByCode = useMemo(() => state
@@ -190,7 +191,8 @@ export function LocalesSettings() {
         header: t('settings.locales.language'),
         cell: ({ row: { original: locale } }) => <div className="flex items-center gap-2.5">
           <LocaleFlag flag={locale.flag} size={20} />
-          <bdi>{locale.label}</bdi>
+          <bdi>{locale.group && locale.group + ' / '}{locale.label}</bdi>
+          {locale.fallback && <Badge color="grey">{t('settings.locales.fallback')} · {locale.fallback}</Badge>}
           {locale.code === defaultLocale && <Badge color="grey">{t('settings.locales.default')}</Badge>}
         </div>,
       }),
@@ -352,7 +354,7 @@ export function LocalesSettings() {
             void mutate(
               () => initial ? client.updateLocale(input) : client.registerLocale(input),
               message(initial ? 'settings.locales.updated' : 'settings.locales.registered'),
-              !initial || input.label !== undefined || input.direction !== undefined,
+              !initial || input.label !== undefined || input.direction !== undefined || input.group !== undefined || input.fallback !== undefined,
             )
           }} />}
       </Drawer.Content>
@@ -564,7 +566,7 @@ function ModelLocalePolicyForm({ model, locales, defaultLocale, busy, stale, err
             })
           }} />
           <LocaleFlag flag={locale.flag} size={18} />
-          <bdi className="min-w-0 flex-1 wrap-anywhere">{locale.label}</bdi>
+          <bdi className="min-w-0 flex-1 wrap-anywhere">{locale.group && locale.group + ' / '}{locale.label}</bdi>
           <code dir="ltr" className="shrink-0 text-xs font-normal text-ui-fg-subtle">{locale.code}</code>
         </FieldLabel>)}
         {invalid && <FieldDescription role="alert">{t('settings.modelLocales.selectAtLeastOne')}</FieldDescription>}
@@ -598,6 +600,8 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
   const [codeOverride, setCodeOverride] = useState<string>()
   const [labelOverride, setLabelOverride] = useState<string>()
   const [direction, setDirection] = useState(initial?.direction)
+  const [group, setGroup] = useState(initial?.group ?? '')
+  const [fallback, setFallback] = useState(initial?.fallback ?? '')
   const [flagOverride, setFlagOverride] = useState<string | null>()
   const code = initial?.code ?? codeOverride ?? preset ?? ''
   const canonical = initial ? code : validLocaleCode(code)
@@ -619,8 +623,10 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
       code: canonical,
       ...(savedLabel !== initial.label && { label: savedLabel }),
       ...(savedDirection !== initial.direction && { direction: savedDirection }),
+      ...(group.trim() !== (initial.group ?? '') && { group: group.trim() || null }),
+      ...(fallback !== (initial.fallback ?? '') && { fallback: fallback || null }),
       ...(flagOverride !== undefined && { flag }),
-    } : { code: canonical, label: savedLabel, direction: savedDirection, flag })
+    } : { code: canonical, label: savedLabel, direction: savedDirection, flag, group: group.trim() || null, fallback: fallback || null })
   }
 
   const metadataFields = <>
@@ -630,6 +636,22 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
         aria-invalid={Boolean(labelError)} aria-describedby={labelError ? `${id}-label-error` : undefined}
         onChange={event => setLabelOverride(event.target.value)} placeholder={t('settings.locales.defaultLabelExample')} />
       {labelError && <FieldError id={`${id}-label-error`}>{labelError}</FieldError>}
+    </Field>
+    <Field className="gap-2">
+      <FieldLabel htmlFor={id + '-group'}>{t('settings.locales.group')}</FieldLabel>
+      <Input id={id + '-group'} value={group} maxLength={120} disabled={busy} onChange={event => setGroup(event.target.value)} />
+    </Field>
+    <Field className="gap-2">
+      <FieldLabel htmlFor={id + '-fallback'}>{t('settings.locales.fallback')}</FieldLabel>
+      <Select value={fallback || '_'} onValueChange={value => setFallback(value === '_' ? '' : value ?? '')} disabled={busy}>
+        <Select.Trigger id={id + '-fallback'}><Select.Value>{fallback || t('settings.locales.noFallback')}</Select.Value></Select.Trigger>
+        <Select.Content>
+          <Select.Item value="_">{t('settings.locales.noFallback')}</Select.Item>
+          {existing.filter(item => item.code !== canonical).map(item =>
+            <Select.Item key={item.code} value={item.code}>{item.label} · {item.code}</Select.Item>)}
+        </Select.Content>
+      </Select>
+      <FieldDescription>{t('settings.locales.routingHelp')}</FieldDescription>
     </Field>
     <FlagPicker flag={flag} disabled={busy} onChange={setFlagOverride} />
   </>

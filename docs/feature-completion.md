@@ -4,6 +4,10 @@
 
 **Maintenance** · [Engineering verification policy](quality-gates.md) · [Graph regressions](../tooling/maintainers/verification.test.mjs). Focused local checks, a distribution build without Playground and strict framework and BullMQ checks during emission. Full offline gates remain on PRs and integrated main.
 
+## Language groups and fallback
+
+**VERIFIED** [configuration and resolution](aonida/project-configuration.md#language-groups-and-fallback) on the integrated filter base (#92, c2932a1f). PostgreSQL covered native history upgrade, stale plans, chain reversal, scoped grants, localized links, null and empty arrays, publication, search, two-instance invalidation and HTTP validators. One routed singleton used the same SQL call count as a direct read. Chromium covered settings, grouped search and an empty editing target. Public delivery only. The Management v1 JSON representation remains closed. The localization media type carries extended configuration.
+
 ## Bulk translation language filters
 
 **VERIFIED** with [five languages](aonida/dashboard.md#bulk-translation-languages) in Chromium. Keyboard selection, search, hidden edits, rejected submission, reveal and reopening a saved pair passed. Changing visibility made no requests. Preference and PostgreSQL regressions cover restricted lists and the all-language write version on models without publication.

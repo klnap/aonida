@@ -5637,6 +5637,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/ConfigurationResponse"
                 }
+              },
+              "application/vnd.aonida.localization+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalizedConfigurationResponse"
+                }
               }
             }
           },
@@ -5702,6 +5707,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConfigurationPlanResponse"
+                }
+              },
+              "application/vnd.aonida.localization+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalizedConfigurationPlanResponse"
                 }
               }
             }
@@ -5774,6 +5784,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConfigurationApplyResponse"
+                }
+              },
+              "application/vnd.aonida.localization+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalizedConfigurationApplyResponse"
                 }
               }
             }
@@ -16134,6 +16149,28 @@
         ],
         "additionalProperties": false
       },
+      "ConfigurationChange": {
+        "type": "object",
+        "description": "op is locale.register (locale), locale.update (from, locale), default.set (from, to) or model.policy (model, from, to). Locale targets precede dependents, followed by default and policies.",
+        "required": [
+          "op",
+          "description"
+        ],
+        "properties": {
+          "op": {
+            "enum": [
+              "locale.register",
+              "locale.update",
+              "default.set",
+              "model.policy"
+            ]
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
       "ConfigurationLocale": {
         "type": "object",
         "properties": {
@@ -16164,7 +16201,7 @@
       },
       "Configuration": {
         "type": "object",
-        "description": "Portable configuration, format version 1. Present values are managed; absent ones are preserved. Exports are deterministic and always complete. Policy mode all is never expanded to a locale list.",
+        "description": "Portable configuration, format version 1. Present values are managed; absent ones are preserved. Request the localization media type to include groups and fallback links. Policy mode all is never expanded to a locale list.",
         "properties": {
           "version": {
             "const": 1
@@ -16219,28 +16256,6 @@
           "configuration"
         ],
         "additionalProperties": false
-      },
-      "ConfigurationChange": {
-        "type": "object",
-        "description": "op is locale.register (locale), locale.update (from, locale), default.set (from, to) or model.policy (model, from, to). Changes are ordered: register, update, default, then policies.",
-        "required": [
-          "op",
-          "description"
-        ],
-        "properties": {
-          "op": {
-            "enum": [
-              "locale.register",
-              "locale.update",
-              "default.set",
-              "model.policy"
-            ]
-          },
-          "description": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": true
       },
       "ConfigurationPlan": {
         "type": "object",
@@ -16392,6 +16407,270 @@
               },
               "configuration": {
                 "$ref": "#/components/schemas/Configuration"
+              }
+            },
+            "required": [
+              "status",
+              "changes",
+              "configuration"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "contractVersion",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "LocalizedConfigurationLocale": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "ltr",
+              "rtl"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fallback": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "flag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit to preserve. null clears a registered flag."
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "LocalizedConfiguration": {
+        "type": "object",
+        "description": "Portable configuration, format version 1. Present values are managed; absent ones are preserved. Request the localization media type to include groups and fallback links. Policy mode all is never expanded to a locale list.",
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "localization": {
+            "type": "object",
+            "properties": {
+              "defaultLocale": {
+                "type": "string"
+              },
+              "locales": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LocalizedConfigurationLocale"
+                }
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "models": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "locales": {
+                  "$ref": "#/components/schemas/ModelLocalePolicy"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "LocalizedConfigurationResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/LocalizedConfiguration"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "configuration"
+        ],
+        "additionalProperties": false
+      },
+      "LocalizedConfigurationPlan": {
+        "type": "object",
+        "description": "Portable, project-specific, read-only comparison. digest is an integrity check against hand edits, not a signature or credential.",
+        "required": [
+          "planVersion",
+          "configurationVersion",
+          "target",
+          "desired",
+          "changes",
+          "unchanged",
+          "blockers",
+          "changesRequired",
+          "eligible",
+          "digest"
+        ],
+        "properties": {
+          "planVersion": {
+            "const": 1
+          },
+          "configurationVersion": {
+            "const": 1
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "projectName": {
+                "type": "string"
+              },
+              "initializedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "projectName",
+              "initializedAt"
+            ],
+            "additionalProperties": false
+          },
+          "desired": {
+            "$ref": "#/components/schemas/LocalizedConfiguration"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigurationChange"
+            }
+          },
+          "unchanged": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "locale",
+                    "default",
+                    "model"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "description"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "locale": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "changesRequired": {
+            "type": "boolean"
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalizedConfigurationPlanResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "plan": {
+            "$ref": "#/components/schemas/LocalizedConfigurationPlan"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "plan"
+        ],
+        "additionalProperties": false
+      },
+      "LocalizedConfigurationApplyResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "applied",
+                  "no-op"
+                ]
+              },
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ConfigurationChange"
+                }
+              },
+              "configuration": {
+                "$ref": "#/components/schemas/LocalizedConfiguration"
               }
             },
             "required": [
@@ -17514,6 +17793,30 @@
               "rtl"
             ]
           },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "flag": {
             "anyOf": [
               {
@@ -17543,6 +17846,30 @@
             "enum": [
               "ltr",
               "rtl"
+            ]
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "flag": {

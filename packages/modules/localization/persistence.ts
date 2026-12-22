@@ -2,6 +2,8 @@ export interface ContentLocale {
   readonly code: string
   readonly label: string
   readonly direction: 'ltr' | 'rtl'
+  readonly group?: string
+  readonly fallback?: string
   readonly flag?: string
 }
 
