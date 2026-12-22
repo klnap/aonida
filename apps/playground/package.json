@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "imports": {
-    "#aonida/facades": "./.aonida/facades.js"
+    "#aonida/facades": "./.aonida/facades.js",
+    "#aonida/dashboard/facades": "./.aonida/dashboard-facades.js"
   },
   "dependencies": {
     "@aonida/example-module": "workspace:*",

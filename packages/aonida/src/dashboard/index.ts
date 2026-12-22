@@ -1,3 +1,4 @@
+export { composeDashboardFacade } from './api/facade-hooks.js'
 export { Dashboard } from './app/dashboard-config.js'
 export { positionEntries } from './extensions/slots.js'
 export type { DashboardSlots, Position, SlotOverrides } from './extensions/slots.js'
