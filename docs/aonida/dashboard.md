@@ -88,3 +88,16 @@ shows all available languages. Hiding a column preserves its draft, source-copy 
 and errors. Use **Show hidden edits or errors** to review them before saving. Save includes
 all changed languages, including hidden ones. Each language still uses the normal permission
 and version checks. A failed save can leave earlier languages saved and later edits pending.
+
+## Content Calendar
+
+### Use Cases
+
+- A merchandising lead uses the month view to coordinate planned publications, withdrawal windows and scheduled releases.
+- An editor opens the week or agenda, filters by language, status and **Scheduled by me**, then opens the document or inspects a failed schedule.
+
+### Example Usage
+
+For Christmas 2027, assign the campaign tag to articles, landing pages and products. In **Content Calendar**, select December 2027 and the campaign time zone. Use **Create schedule** to choose an article, its language and publication time. Check the target document and confirm. Use a publication window for a limited offer. Prepare the landing page and products together in Content Releases, review and schedule the release, then filter the calendar by the release or tag. Open an event to inspect its status or reschedule. If the version has changed, refresh and review before trying again.
+
+Times are displayed in the selected zone. A schedule retains its own zone. Ambiguous local times use the earlier instant and nonexistent times are rejected. Only stored boundaries appear. Each range covers up to 1,000 schedules and 1,000 releases. Use a narrower view in dense periods. Keyboard users can select dates and activate the same controls with Enter. View, primary filters and display zone are saved for this account in this browser. Tag and release selections are temporary.

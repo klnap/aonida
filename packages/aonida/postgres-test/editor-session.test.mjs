@@ -233,6 +233,12 @@ test(
         { releaseId: release.id, type: 'release', title: 'Evening edition', at },
         { scheduleId: schedule.id, type: 'unpublish', boundary: 'end', at: end },
       ])
+      const tag = (await c.tags({ action: 'create', name: 'Christmas 2027', color: '#AABBCC' })).tags[0]
+      await c.tags({ action: 'assign', model, documentIds: [id], locale, ids: [tag.id] })
+      expect(await list({ mine: true, model, locale, tags: { ids: [tag.id] } })).toMatchObject([
+        { scheduleId: schedule.id }, { scheduleId: schedule.id },
+      ])
+      expect(await list({ tags: { untagged: true } })).toMatchObject([{ releaseId: release.id }])
       expect(await list({ to: at })).toMatchObject([{ type: 'publish' }])
       expect(await list({ type: 'unpublish', from: at })).toMatchObject([{ at: end }])
       for (const query of [{ locale: 'pl' }, { model: 'unrelated' }, { status: 'failed' }])
@@ -246,7 +252,10 @@ test(
         { locale: 'en/gb' },
       ])
         await expect(list(query)).rejects.toMatchObject({ code: 'QUERY_VALIDATION_ERROR' })
-      await c.cancelPublicationSchedule(schedule.id, schedule.version)
+      const updated = await c.updatePublicationSchedule(schedule.id, { startsAt: day(1.5), expectedVersion: schedule.version })
+      await expect(c.cancelPublicationSchedule(schedule.id, schedule.version)).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect(await list({ type: 'publish' })).toMatchObject([{ at: updated.startsAt }])
+      await c.cancelPublicationSchedule(schedule.id, updated.version)
       expect(await list({ status: 'scheduled' })).toMatchObject([{ releaseId: release.id }])
     }),
   60000,

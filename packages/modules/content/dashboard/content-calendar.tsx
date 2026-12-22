@@ -1,6 +1,10 @@
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { IconButton, Button, Select, Drawer } from 'aonida/ui'
-import type { DashboardCalendarEvent } from 'aonida/contracts/dashboard'
+import { TagFilterButton } from 'aonida/dashboard/components/native-tags.js'
+import { RelationshipPicker } from 'aonida/dashboard/models/fields/relationship-picker.js'
+import { useDashboardPrompt } from 'aonida/dashboard/components/dashboard-prompt.js'
+import { PublicationScheduleModal } from './publication-schedule-modal.js'
+import type { DashboardPublicationSchedule, TagFilter, DashboardCalendarEvent } from 'aonida/contracts/dashboard'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -13,20 +17,20 @@ import { calendarDays, calendarEventSlice, formatEventClock, formatEventTime, gr
 import type { CalendarView } from './calendar-model.js'
 
 type View = CalendarView
-type Filters = { model: string; locale: string; type: string; status: string }
+type Filters = { model: string; locale: string; type: string; status: string; mine: boolean }
 const queryBase = ['dashboard', 'editorial-calendar'] as const
 const noEvents: readonly DashboardCalendarEvent[] = []
 type CalendarPreferences = { view: View; filters: Filters; displayZone?: string | undefined }
-const emptyFilters: Filters = { model: '', locale: '', type: '', status: '' }
+const emptyFilters: Filters = { model: '', locale: '', type: '', status: '', mine: false }
 const views: readonly View[] = ['month', 'week', 'agenda']
 function readPreferences(key: string | undefined): CalendarPreferences {
   if (!key) return { view: 'month', filters: emptyFilters }
   try {
-    const value = JSON.parse(localStorage.getItem(`${key}:content-calendar:v1`) ?? 'null')
+    const value = JSON.parse(localStorage.getItem(key) ?? 'null')
     return { view: views.find(item => item === value?.view) ?? 'month', filters: {
       model: bounded(value?.filters?.model), locale: bounded(value?.filters?.locale),
       type: ['publish', 'unpublish', 'release'].includes(value?.filters?.type) ? value.filters.type : '',
-      status: bounded(value?.filters?.status),
+      status: bounded(value?.filters?.status), mine: value?.filters?.mine === true,
     }, ...(validTimeZone(value?.displayZone) ? { displayZone: value.displayZone } : {}) }
   } catch { return { view: 'month', filters: emptyFilters } }
 }
@@ -47,6 +51,16 @@ export function ContentCalendar() {
   const preferences = preferenceState.key === preferenceKey ? preferenceState.value : readPreferences(preferenceKey)
   const view = preferences.view
   const filters = preferences.filters
+  const ask = useDashboardPrompt()
+  const [tags, setTags] = useState<TagFilter>()
+  const [release, setRelease] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [target, setTarget] = useState({ model: '', id: '', locale: '' })
+  const modelsForScheduling = bootstrap.data?.models.filter(model => model.publishing && (dashboardActions(model).publish || dashboardActions(model).unpublish)) ?? []
+  const model = modelsForScheduling.find(item => item.id === target.model)
+  const choices = model?.localization === 'none' ? [] : model?.effectiveLocales ?? bootstrap.data?.locales ?? []
+  const [modal, setModal] = useState<Omit<Parameters<typeof PublicationScheduleModal>[0], 'onClose'>>()
   const [selectedDate, setSelectedDate] = useState<string>()
   const [dayRollover, setDayRollover] = useState(0)
   const [selectedEvent, setSelectedEvent] = useState<DashboardCalendarEvent>()
@@ -59,18 +73,9 @@ export function ContentCalendar() {
   const date = selectedDate ?? today
   const range = useMemo(() => rangeFor(date, view, timeZone), [date, view, timeZone])
   const query = useQuery<{ events: readonly DashboardCalendarEvent[] }>({
-    queryKey: [...queryBase, range.from, range.to, timeZone, filters],
+    queryKey: [...queryBase, range.from, range.to, timeZone, filters, tags, preferenceKey],
     enabled: Boolean(bootstrap.data) && preferenceState.key === preferenceKey,
-    refetchInterval: current => {
-      const currentEvents = current.state.data?.events ?? []
-      const now = Date.now()
-      const nearExecution = currentEvents.some(event => {
-        const remaining = Date.parse(event.at) - now
-        return remaining >= -60_000 && remaining <= 120_000 || ['publishing', 'unpublishing', 'executing', 'modifying'].includes(event.status)
-      })
-      return nearExecution ? 20_000 : false
-    },
-    queryFn: ({ signal }) => client.listEditorialCalendar({ from: range.from, to: range.to,
+    queryFn: ({ signal }) => client.listEditorialCalendar({ from: range.from, to: range.to, mine: filters.mine, ...(tags && { tags }),
       ...(filters.model ? { model: filters.model } : {}), ...(filters.locale ? { locale: filters.locale } : {}),
       ...(filters.type ? { type: filters.type as DashboardCalendarEvent['type'] } : {}),
       ...(filters.status ? { status: filters.status as DashboardCalendarEvent['status'] } : {}) }, signal),
@@ -86,7 +91,9 @@ export function ContentCalendar() {
     if (!preferenceKey || preferenceState.key !== preferenceKey) return
     try { localStorage.setItem(preferenceKey, JSON.stringify(preferences)) } catch { /* Keep the active preference in memory. */ }
   }, [preferenceKey, preferenceState.key, preferences])
-  const events = query.data?.events ?? noEvents
+  const rangeEvents = query.data?.events ?? noEvents
+  const releases = useMemo(() => new Map(rangeEvents.flatMap(event => event.releaseId ? [[event.releaseId, event.title] as const] : [])), [rangeEvents])
+  const events = useMemo(() => release ? rangeEvents.filter(event => event.releaseId === release) : rangeEvents, [rangeEvents, release])
   const eventById = useMemo(() => new Map(events.map(event => [event.id, event])), [events])
   const drawerEvent = selectedEvent ? eventById.get(selectedEvent.id) ?? selectedEvent : undefined
   useEffect(() => {
@@ -108,11 +115,41 @@ export function ContentCalendar() {
   function updatePreferences(next: Partial<CalendarPreferences>) {
     setPreferenceState({ key: preferenceKey, value: { ...preferences, ...next } })
   }
-  function setFilter(key: keyof Filters, value: string | null) { updatePreferences({ filters: { ...filters, [key]: value ?? '' } }) }
+  function setFilter(key: Exclude<keyof Filters, 'mine'>, value: string | null) { updatePreferences({ filters: { ...filters, [key]: value ?? '' } }) }
   const retryAllowed = (event: DashboardCalendarEvent) => bootstrap.data?.models.some(model =>
     model.id === event.model && event.type !== 'release' && dashboardActions(model)[event.type])
+  async function prepare(action: 'publish' | 'unpublish' | 'edit', event?: DashboardCalendarEvent) {
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      if (action === 'edit' && event?.scheduleId) {
+        const existing: DashboardPublicationSchedule = await client.getPublicationSchedule(event.scheduleId)
+        if (existing.version !== event.version || !['scheduled', 'active'].includes(existing.status)) throw new Error()
+        setModal({ existing, model: existing.model, documentId: existing.documentId, version: existing.expectedVersion,
+          action: existing.action, window: Boolean(existing.endsAt), availableLocales: existing.locales,
+          publishedLocales: existing.locales, includeSharedDefault: existing.includeShared })
+        setSelectedEvent(undefined)
+      } else if (model && action !== 'edit' && dashboardActions(model)[action]) {
+        const locale = target.locale || undefined
+        const result = await client.getDocument(model.id, target.id, locale)
+        if (!result.document?.version) throw new Error()
+        const locales = locale ? [locale] : []
+        setModal({ model: model.id, documentId: target.id, version: result.document.version, action,
+          initialDate: date, initialZone: timeZone, window: false, availableLocales: locales,
+          publishedLocales: locales, currentLocale: locale, includeSharedDefault: !locale })
+        setCreating(false)
+      }
+    } catch { setError(t('calendar.actionFailed')) }
+    finally { setBusy(false) }
+  }
   async function scheduleAction(event: DashboardCalendarEvent, action: 'cancel' | 'retry') {
     if (!event.scheduleId || event.version === undefined || action === 'retry' && !retryAllowed(event)) return
+    if (busy) return
+    const title = action === 'cancel' ? t('publishing.scheduleCancel') : t('publishing.scheduleRetry')
+    if (!await ask(() => ({ title, description: event.title + ' · ' + formatEventTime(event.at, language, timeZone, true),
+      confirmText: title, cancelText: t('common.actions.cancel') }))) return
+    setBusy(true)
     setError(undefined)
     try {
       if (action === 'cancel') await client.cancelPublicationSchedule(event.scheduleId, event.version)
@@ -120,6 +157,7 @@ export function ContentCalendar() {
       await queryClient.invalidateQueries({ queryKey: queryBase })
       setSelectedEvent(undefined)
     } catch { setError(t('calendar.actionFailed')) }
+    finally { setBusy(false) }
   }
 
   return <Page>
@@ -152,6 +190,28 @@ export function ContentCalendar() {
             <Filter label={t('calendar.status')} value={filters.status} options={statuses} all={t('calendar.allStatuses')} onChange={value => setFilter('status', value)} labelFor={value => statusLabel(value, t)} />
             <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('calendar.displayTimeZone')}<select value={timeZone} onChange={event => updatePreferences({ displayZone: event.target.value === projectTimeZone ? undefined : event.target.value })} className="h-9 rounded-md border border-ui-border-base bg-ui-bg-base px-2 text-sm text-ui-fg-base">{zones.map(zone => <option key={zone}>{zone}</option>)}</select></label>
           </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <Filter label={t('calendar.release')} value={release} options={[...releases.keys()]} all={t('calendar.allReleases')}
+              onChange={value => setRelease(value ?? '')} labelFor={value => releases.get(value) ?? t('calendar.release')} />
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={filters.mine}
+              onChange={event => updatePreferences({ filters: { ...filters, mine: event.target.checked } })} />{t('calendar.mine')}</label>
+            <TagFilterButton value={tags} onChange={setTags} />
+            {bootstrap.data?.mutationsAllowed && modelsForScheduling.length > 0 && <Button type="button" size="sm" variant="secondary"
+              onClick={() => setCreating(!creating)} aria-expanded={creating}>{t('calendar.newSchedule')}</Button>}
+          </div>
+          {creating && <div className="flex flex-wrap items-end gap-3">
+            <Filter label={t('calendar.model')} value={target.model} options={modelsForScheduling.map(item => item.id)}
+              all={t('calendar.chooseModel')} onChange={value => setTarget({ model: value ?? '', id: '', locale: '' })} />
+            {model && model.localization !== 'none' && <Filter label={t('calendar.locale')} value={target.locale} options={[...choices]}
+              all={t('calendar.chooseLocale')} onChange={value => setTarget({ ...target, id: '', locale: value ?? '' })} />}
+            {model && (model.localization === 'none' || target.locale) && <>
+              <RelationshipPicker key={target.model + target.locale} client={client} model={model.id} label={t('calendar.document')}
+                locale={target.locale || undefined} value={target.id || null} stage="draft"
+                onChange={value => setTarget({ ...target, id: typeof value === 'string' ? value : '' })} />
+              {(['publish', 'unpublish'] as const).map(action => dashboardActions(model)[action] &&
+                <Button key={action} type="button" disabled={!target.id || busy} onClick={() => void prepare(action)}>{eventTypeLabel(action, t)}</Button>)}
+            </>}
+          </div>}
           <p className="text-xs text-ui-fg-subtle">{t('calendar.timeZoneNote', { project: projectTimeZone, display: timeZone })}</p>
         </Section.Body>
       </Section>
@@ -168,6 +228,7 @@ export function ContentCalendar() {
           </Section.Body></Section>}
       </div>
     </Page.Body>
+    {modal && <PublicationScheduleModal {...modal} onClose={() => setModal(undefined)} />}
     <Drawer.Root open={Boolean(drawerEvent)} onOpenChange={open => { if (!open) setSelectedEvent(undefined) }}>
       <Drawer.Content><Drawer.Header><div className="min-w-0"><Drawer.Title className="break-words">{drawerEvent?.title}</Drawer.Title><Drawer.Description className="break-words">{drawerEvent && eventTypeLabel(drawerEvent.type, t)}</Drawer.Description></div></Drawer.Header>
         <Drawer.Body>{drawerEvent && <dl className="grid gap-4 text-sm">
@@ -183,11 +244,14 @@ export function ContentCalendar() {
           {drawerEvent.releaseId && <Detail label={t('calendar.releaseId')} value={drawerEvent.releaseId} />}
         </dl>}</Drawer.Body>
         <Drawer.Footer className="flex flex-wrap justify-end gap-2">
+          {error && <span role="alert">{error}</span>}
+          {bootstrap.data?.mutationsAllowed && drawerEvent?.scheduleId && ['scheduled', 'active'].includes(drawerEvent.status) &&
+            retryAllowed(drawerEvent) && <Button type="button" disabled={busy} onClick={() => void prepare('edit', drawerEvent)}>{t('publishing.scheduleReschedule')}</Button>}
           {drawerEvent?.model && drawerEvent.documentId && <a className="inline-flex h-9 items-center rounded-md border border-ui-border-base px-3 text-sm hover:bg-ui-bg-subtle" href={documentHref(drawerEvent.model, drawerEvent.documentId)}>{t('calendar.openDocument')}</a>}
           {drawerEvent?.scheduleId && <a className="inline-flex h-9 items-center rounded-md border border-ui-border-base px-3 text-sm hover:bg-ui-bg-subtle" href={`${dashboardPagePath('/settings/publication-schedules')}?scheduleId=${encodeURIComponent(drawerEvent.scheduleId)}`}>{t('calendar.openSchedule')}</a>}
           {drawerEvent?.releaseId && <a className="inline-flex h-9 items-center rounded-md border border-ui-border-base px-3 text-sm hover:bg-ui-bg-subtle" href={`${dashboardPagePath('/releases')}?releaseId=${encodeURIComponent(drawerEvent.releaseId)}`}>{t('calendar.openRelease')}</a>}
-          {drawerEvent?.scheduleId && drawerEvent.status === 'scheduled' && <Button type="button" variant="secondary" onClick={() => void scheduleAction(drawerEvent, 'cancel')}>{t('publishing.scheduleCancel')}</Button>}
-          {drawerEvent?.scheduleId && drawerEvent.status === 'failed' && retryAllowed(drawerEvent) && <Button type="button" variant="secondary" onClick={() => void scheduleAction(drawerEvent, 'retry')}>{t('publishing.scheduleRetry')}</Button>}
+          {bootstrap.data?.mutationsAllowed && drawerEvent?.scheduleId && drawerEvent.status === 'scheduled' && <Button type="button" variant="secondary" onClick={() => void scheduleAction(drawerEvent, 'cancel')}>{t('publishing.scheduleCancel')}</Button>}
+          {bootstrap.data?.mutationsAllowed && drawerEvent?.scheduleId && drawerEvent.status === 'failed' && retryAllowed(drawerEvent) && <Button type="button" variant="secondary" onClick={() => void scheduleAction(drawerEvent, 'retry')}>{t('publishing.scheduleRetry')}</Button>}
         </Drawer.Footer>
       </Drawer.Content>
     </Drawer.Root>
