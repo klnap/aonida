@@ -80,6 +80,8 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
   const nativeImports = nativeModules.map((id, index) =>
     `import native${index} from 'aonida/dashboard/modules/${id}'`).join('\n')
   const nativeExtensions = nativeModules.map((_, index) => `native${index}`).join(', ')
+  const dependencies = Object.fromEntries((project.modules ?? []).filter(item => item.enabled !== false).map(item =>
+    [item.name, [...(item.modules?.required ?? []), ...(item.modules?.optional ?? [])]]))
   const stylesheet = project.dashboard?.styles
   const extension = browserEntry
     ? `import config from ${JSON.stringify(await browserPath(root, host, browserEntry, 'dashboard.entry'))}\n`
@@ -103,7 +105,7 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
 import ${JSON.stringify(css)}
 ${nativeImports}
 ${extension}
-mountDashboard(document.getElementById('root'), { ...config, pages: [diagnosticsDashboardPage, ...(config.pages ?? [])], extensions: [${nativeExtensions}, ...(config.extensions ?? [])] })
+mountDashboard(document.getElementById('root'), { ...config, pages: [diagnosticsDashboardPage, ...(config.pages ?? [])] }, [${nativeExtensions}], ${JSON.stringify(dependencies)})
 `),
   ])
   return {
