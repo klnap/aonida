@@ -5,7 +5,7 @@ import type { CSSProperties, PropsWithChildren, ReactNode, Ref, RefObject } from
 import { Outlet, useRouterState } from '@tanstack/react-router'
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from '../components/ui/sidebar.js'
 import { ScrollArea } from '../components/ui/scroll-area.js'
-import { Progress } from '../components/ui/progress.js'
+import { NavigationFeedback } from './navigation-progress.js'
 
 export function Shell({ sidebar, rail, sidebarOpen, onSidebarOpenChange, breadcrumbs, published, children }: PropsWithChildren<{
   sidebar(launch: (open: () => void) => void, onMobileOpenChangeComplete: (open: boolean) => void, mobileTriggerRef: RefObject<HTMLButtonElement | null>): ReactNode
@@ -36,7 +36,7 @@ function ShellFrame({ sidebar, breadcrumbs, published, children }: PropsWithChil
   const afterMobileClose = useRef<(() => void) | null>(null)
   const pathname = useRouterState({ select: state => state.location.pathname })
   const previousPathname = useRef(pathname)
-  const loading = useRouterState({ select: state => state.isLoading })
+  const loading = useRouterState({ select: state => state.isLoading && !!state.resolvedLocation && state.location.pathname !== state.resolvedLocation.pathname })
   useEffect(() => {
     if (previousPathname.current !== pathname) {
       previousPathname.current = pathname
@@ -62,8 +62,7 @@ function ShellFrame({ sidebar, breadcrumbs, published, children }: PropsWithChil
   return <div data-dashboard-shell className="flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-ui-bg-subtle">
     <a href={`#${mainId}`} className="sr-only focus:not-sr-only focus:absolute focus:start-3 focus:top-2 focus:z-50 focus:rounded-md focus:bg-ui-bg-base focus:p-2 focus:text-ui-fg-base focus-visible:ring-2 focus-visible:ring-ui-border-interactive"
       onClick={event => { if (main.current) { event.preventDefault(); main.current.focus({ preventScroll: true }) } }}>{t('navigation.skipToContent')}</a>
-    {loading && <Progress value={null} aria-label={t('editor.fields.loadingContent')}
-      className="pointer-events-none absolute inset-x-0 top-0 z-50" trackClassName="h-1 rounded-none" />}
+    <NavigationFeedback navigating={loading}>
     {sidebar(launch, onMobileOpenChangeComplete, mobileTrigger)}
     <SidebarInset id={mainId} ref={main} tabIndex={-1}
       className="min-h-0 min-w-0 overflow-clip outline-none">
@@ -77,12 +76,14 @@ function ShellFrame({ sidebar, breadcrumbs, published, children }: PropsWithChil
             data-dashboard-mobile-navigation={isMobile ? '' : undefined} />
           {breadcrumbs}
         </>}>{children}</Topbar>
-        <div className="flex w-full min-w-0 max-w-[1600px] shrink-0 flex-col gap-y-3 px-3 pt-3 pb-6 sm:px-5 sm:pt-5 sm:pb-8" data-content-gutter>
+        <div className="flex w-full min-w-0 max-w-[1600px] shrink-0 flex-col gap-y-3 px-3 pt-3 pb-6 sm:px-5 sm:pt-5 sm:pb-8" data-content-gutter
+          inert={loading} aria-busy={loading} data-navigating={loading || undefined}>
           <Outlet />
           <InjectionZone name="application.footer" />
         </div>
       </ScrollArea>
     </SidebarInset>
+    </NavigationFeedback>
   </div>
 }
 

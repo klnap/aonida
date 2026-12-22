@@ -58,3 +58,17 @@ export function OrderLink({ id }: { id: string }) {
 The queue and detail share the availability check, including direct visits and browser history. The Dashboard validates the ID shape. Fetch the record through the authorized client and handle unavailable records without disclosing their existence. Gate the actual operation and all reads on the server. Include the required model and field grants in UI checks.
 
 Use `dashboardExtensionPath('orders', 'dispatch', id)` for a URL. See [the operational form](external-modules.md#dashboard-and-content-boundaries). Place optional views behind dynamic imports in the browser entry. Disabling server registration hides gated contributions. It cannot remove statically imported code from an existing build. Never import handlers or secrets into either browser chunk.
+
+## Navigation feedback
+
+### Example Usage
+
+Open **Orders** from a collection and choose a record. During a cold page read the previous
+content becomes inert while the sidebar stays available. A thin progress bar appears after
+200 ms. Selecting another destination supersedes the first transition. An uncached extension
+can display its own page skeleton while its code loads. Reduced motion disables animation.
+
+Cached routes can appear immediately. Keep pagination, filters, validation and mutations local
+to the view. Prefetch, presence, session checks and background updates do not start route feedback.
+Use the shared Dashboard router and lazy page components as in the Orders example. No extra
+request, loader delay or extension configuration is needed.

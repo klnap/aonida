@@ -28,7 +28,7 @@ export type SearchState = {
   filterExpression?: FilterExpression | undefined
 }
 export type CollectionNavigation = { model: string; search: SearchState; originIndex?: number; originPage: number; anchor?: string | undefined }
-export type DashboardRouteContext = { client: DashboardClient; queryClient: QueryClient; consumeHistoryLocale(key: string | undefined): string | undefined }
+export type DashboardRouteContext = { changingPage(path: string): boolean; client: DashboardClient; queryClient: QueryClient; consumeHistoryLocale(key: string | undefined): string | undefined }
 
 export const DashboardClientContext = createContext(new DashboardClient())
 export function useDashboardClient() { return useContext(DashboardClientContext) }
@@ -81,6 +81,7 @@ export function collectionOptions(client: DashboardClient, id: string, search: S
       ...(search.tags ? { tags:search.tags } : {}), search: search.q, publication: modelPublication(search), sort: search.sort ?? '-updatedAt', filters: search.filters, filterExpression: search.filterExpression, allLocales,
       ...(translation ? { translation } : {}) }, signal),
     staleTime: 20_000,
+    retryOnMount: false, // The route may already have awaited a failed cold read.
   })
 }
 
@@ -130,38 +131,41 @@ export function documentOptions(client: DashboardClient, model: string, id: stri
     queryFn: ({ signal }) => id === undefined ? client.getSingleton(model, locale, signal, stage, allLocales)
       : client.getDocument(model, id, locale, signal, stage, allLocales),
     staleTime: 20_000,
+    retryOnMount: false, // The route may already have awaited a failed cold read.
   })
 }
 
-function withBootstrap(context: DashboardRouteContext, load: (bootstrap: DashboardBootstrap) => void) {
+function withBootstrap(context: DashboardRouteContext, load: (bootstrap: DashboardBootstrap) => void | Promise<void>) {
   const { client, queryClient } = context
   const cached = queryClient.getQueryData<DashboardBootstrap>(bootstrapKey)
-  if (cached) load(cached)
+  if (cached) return load(cached)
   else void queryClient.ensureQueryData(bootstrapOptions(client)).then(load, () => {
     // Bootstrap failures are displayed by the shell's query observer.
   })
 }
 
-function prefetchModel(context: DashboardRouteContext, modelId: string, search: SearchState, prefetch: (model: DashboardModel, locale: string | undefined, allLocales: boolean, bootstrap: DashboardBootstrap) => void) {
-  withBootstrap(context, bootstrap => {
+function prefetchModel(context: DashboardRouteContext, modelId: string, search: SearchState, prefetch: (model: DashboardModel, locale: string | undefined, allLocales: boolean, bootstrap: DashboardBootstrap) => void | Promise<void>) {
+  return withBootstrap(context, bootstrap => {
     const model = bootstrap.models.find(item => item.id === modelId)
     if (!model || !modelInPerspective(model, search.stage ?? 'draft')) return
     const scope = resolveLocaleScope(bootstrap, model, search.locale)
     if (model.localization !== 'none' && !scope.activeLocale) return
-    prefetch(model, scope.activeLocale, model.localization !== 'none' && scope.selection === allLocaleOption, bootstrap)
+    return prefetch(model, scope.activeLocale, model.localization !== 'none' && scope.selection === allLocaleOption, bootstrap)
   })
 }
 
 export function prefetchMedia(context: DashboardRouteContext, state: MediaViewState) {
-  withBootstrap(context, bootstrap => {
+  return withBootstrap(context, bootstrap => {
     const models = bootstrap.models.filter(model => model.upload).map(model => model.id)
     const { options } = mediaCatalogOptions(context.client, state, models)
-    if (options.enabled) void context.queryClient.prefetchQuery(options)
+    if (!options.enabled) return
+    const pending = context.queryClient.prefetchQuery(options)
+    if (context.queryClient.getQueryData(options.queryKey) === undefined) return pending
   })
 }
 
 export function prefetchCollection(context: DashboardRouteContext, id: string, search: SearchState, staying: boolean) {
-  prefetchModel(context, id, search, (model, locale, allLocales, bootstrap) => {
+  return prefetchModel(context, id, search, (model, locale, allLocales, bootstrap) => {
     if (model.singleton) return
     const renames = collectionFieldRenames(model.fields)
     const options = collectionOptions(context.client, id, { ...search, sort: renameCollectionSort(search.sort, renames),
@@ -172,14 +176,17 @@ export function prefetchCollection(context: DashboardRouteContext, id: string, s
       allLocales ? defaultModelLocale(bootstrap, model) : locale, allLocales, collectionTranslation(model, search.translation))
     // Opening the child create route leaves the observed list in place.
     if (staying && context.queryClient.getQueryData(options.queryKey)) return
-    void context.queryClient.prefetchQuery(options)
+    const pending = context.queryClient.prefetchQuery(options)
+    if (context.queryClient.getQueryData(options.queryKey) === undefined) return pending
   })
 }
 
 export function prefetchDocument(context: DashboardRouteContext, modelId: string, id: string | undefined, search: SearchState) {
-  prefetchModel(context, modelId, search, (model, locale, allLocales) => {
+  return prefetchModel(context, modelId, search, (model, locale, allLocales) => {
     if (Boolean(model.singleton) !== (id === undefined)) return
-    void context.queryClient.prefetchQuery(documentOptions(context.client, modelId, id, locale, search.stage ?? 'draft', allLocales))
+    const options = documentOptions(context.client, modelId, id, locale, search.stage ?? 'draft', allLocales)
+    const pending = context.queryClient.prefetchQuery(options)
+    if (context.queryClient.getQueryData(options.queryKey) === undefined) return pending
   })
 }
 

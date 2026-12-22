@@ -1,3 +1,4 @@
+import { QueryObserver } from '@tanstack/react-query'
 import { expect, test, vi } from 'vite-plus/test'
 import {
   bootstrapKey,
@@ -183,4 +184,23 @@ test('identity and permission changes retire pending reads and isolate a new wor
   await pending
   expect(old.getQueryData(options.queryKey)).toBeUndefined()
   expect(fresh.getQueryData(options.queryKey)).toBeUndefined()
+})
+
+test('cold navigation waits, exposes a denial once and still permits explicit recovery', async () => {
+  const denied = Object.assign(new Error('Forbidden'), { status: 403 })
+  const client = { getDocument: vi.fn().mockRejectedValueOnce(denied).mockResolvedValue({ id: 'one' }) }
+  const context = workspace(client, [article])
+  const open = () => prefetchDocument(context, 'article', 'one', { locale: 'en' })
+  const pending = open()
+  expect(pending).toBeInstanceOf(Promise)
+  await pending
+  const observer = new QueryObserver(context.queryClient, documentOptions(client, 'article', 'one', 'en', 'draft', false))
+  const unsubscribe = observer.subscribe(() => {})
+  expect(observer.getCurrentResult().error).toBe(denied)
+  expect(client.getDocument).toHaveBeenCalledTimes(1)
+  expect((await observer.refetch()).data).toEqual({ id: 'one' })
+  expect(open()).toBeUndefined()
+  expect(client.getDocument).toHaveBeenCalledTimes(2)
+  unsubscribe()
+  context.queryClient.clear()
 })
