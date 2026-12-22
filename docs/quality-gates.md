@@ -54,7 +54,11 @@ Use Node 26 and the pinned Bun version at the repository root. Install with `bun
 
 Follow [parallel development](maintenance.md#parallel-development). Record per-task inputs, process and exit evidence before switching worktrees. Continue independent approved work during local and hosted checks. Reassess transitive inputs after a parent or base update. Keep PR and main checks independent. After main CI follow [managed worktree cleanup](maintenance.md#managed-worktree-cleanup). Verify lifecycle changes with disposable Git fixtures in `tooling/maintainers/worktrees.test.mjs`.
 
-Search relevant files once, bound command output and save verbose logs privately. Inspect summaries and failure excerpts. Avoid repeated inventories, large diffs, generated dumps, redundant research, parallel investigations and frequent polling. Give progress updates at meaningful changes. On [resume](maintenance.md#resume), check actual Git state, checkpoint, live processes and completed evidence before continuing. A new session or account does not invalidate evidence.
+Discover once per session. Read relevant sections and symbols, revisit changed inputs and research only unresolved decisions. Group related edits into coherent commits and PRs. Keep updates and closure brief.
+
+Default to roughly 1,000–2,000 characters per command in context. Select fields, paths and hunks instead of dumping JSON, generated files or complete diffs. Capture complete build, test and diagnostic logs [privately outside the checkout](maintenance.md#background-checks-and-isolation). Preserve producer exit codes before filtering. Show summaries, failures and relevant diagnostics. Expand as needed to account for every error and review affected behavior. Output budgets never reduce coverage or required gates.
+
+On [resume](maintenance.md#resume), check actual Git state, checkpoint, live processes and completed evidence before continuing. A new session or account does not invalidate evidence.
 
 ### Reproducing automated regression
 
