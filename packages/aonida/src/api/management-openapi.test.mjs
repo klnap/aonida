@@ -330,6 +330,10 @@ test('registered Management schemas describe the wire envelope without server me
   expect(accept({ contractVersion: 1, input: { quantity: '2' }, actor: 'admin' })).toBe(false)
   const result = ajv.compile(post.responses[200].content['application/json'].schema)
   expect(result({ contractVersion: 1, result: { id: 'one' } })).toBe(true)
+  const changed = models => result({ contractVersion: 1, result: { id: 'one' }, changes: { models, overflow: false } })
+  expect(changed(['stock'])).toBe(true)
+  expect(changed(['stock', 'stock'])).toBe(false)
+  expect(changed(Array.from({ length: 65 }, (_, i) => 'm' + i))).toBe(false)
   expect(result({ contractVersion: 1, result: { id: 'one', extra: true } })).toBe(false)
   if (!validate(document)) throw Error(JSON.stringify(validate.errors.slice(0, 3)))
 })
@@ -376,5 +380,8 @@ test('Management generation shares wire names, pagination and exposure with Open
   const options = { signal: new AbortController().signal }
   expect(await operations['stock.list'].execute({ execute }, input, options)).toEqual({ results: [] })
   expect(execute).toHaveBeenCalledWith('stock.list', input, options)
+  expect(source.declarations.split('\n').filter(line => line.includes('onChanges'))).toEqual([
+    expect.stringContaining('stock.save'),
+  ])
   expect(source.declarations).toContain('options: { idempotencyKey: string')
 })
