@@ -12,13 +12,19 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { checkoutId, evaluate, github, outputs } from './worktrees.mjs'
 import { pressure, select } from './task-selection.mjs'
 
-// Only inspect a trusted checkout. Never pass checkpoint values to Git or follow artifact paths.
+// Only inspect a trusted checkout. Use validated identities and registered paths. Never execute note contents.
 const gitAt =
   (cwd) =>
   (...args) =>
-    execFileSync('git', ['--no-optional-locks', ...args], { cwd, encoding: 'utf8' }).trimEnd()
+    execFileSync('git', ['--no-optional-locks', '--no-replace-objects', ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 8 << 20,
+    }).trimEnd()
 function repository(git) {
   // Do not display origin URLs. They may contain credentials.
   const origin = git('remote').split('\n').includes('origin')
@@ -179,6 +185,9 @@ export function save(cwd, id, version, patch) {
       outstanding: [],
       ...old,
       ...patch,
+      cleanup: status === 'completed' ? { status: 'pending' } : undefined,
+      checkout: unbound ? undefined : checkoutId(worktree),
+      completedAt: status === 'completed' ? Date.now() : undefined,
       id,
       created: old?.created ?? Date.now(),
       version: version + 1,
@@ -223,7 +232,7 @@ export function save(cwd, id, version, patch) {
   }
 }
 
-export function overview(cwd, capacity, constrained = pressure(cwd)) {
+function inventory(cwd) {
   const git = gitAt(cwd)
   const { common, dir } = storage(git)
   const identity = repository(git)
@@ -242,7 +251,15 @@ export function overview(cwd, capacity, constrained = pressure(cwd)) {
         )
           throw Error()
         const { branch, head, dirty, checkpoint, conflicts } = inspect(worktree)
-        return { worktree, branch, head, dirty, legacy: checkpoint, conflicts }
+        return {
+          worktree,
+          branch,
+          head,
+          dirty,
+          legacy: checkpoint,
+          conflicts,
+          locked: record.split('\0').some((field) => /^locked( |$)/.test(field)),
+        }
       } catch {
         return { worktree, unavailable: true }
       }
@@ -262,6 +279,42 @@ export function overview(cwd, capacity, constrained = pressure(cwd)) {
     } catch {
       tasks.push({ id, priority: 0, created: 0, action: 'Reconcile invalid task record' })
     }
+  }
+  return { worktrees, notes, locks, tasks, main, dir }
+}
+
+export function overview(cwd, capacity, constrained = pressure(cwd)) {
+  const { worktrees, notes, locks, tasks, main } = inventory(cwd)
+  const cleanup = []
+  for (const n of notes.values()) {
+    const row = worktrees.find((t) => t.worktree === n.worktree)
+    if (n.status === 'completed' && n.cleanup?.status !== 'removed') {
+      cleanup.push({
+        id: n.id,
+        version: n.version,
+        pr: n.pr,
+        reason:
+          row?.dirty ||
+          row?.locked ||
+          row?.unavailable ||
+          (row && (row.head !== n.head || row.branch !== n.branch))
+            ? 'Reconcile checkout'
+            : n.retain ||
+                locks.length ||
+                [...notes.values()].some(
+                  (t) =>
+                    !['completed', 'cancelled'].includes(t.status) && t.dependencies.includes(n.id),
+                )
+              ? 'Check retention, locks and dependencies'
+              : 'Check integration and cleanup',
+      })
+    }
+    if (row && n.cleanup?.status !== 'removed')
+      row.state = n.status === 'completed' ? 'pending cleanup' : n.status
+  }
+  for (const [index, row] of worktrees.entries()) {
+    if (!index) row.state = 'primary'
+    else if (row.locked || !row.state || row.unavailable) row.state = 'protected'
   }
   const integrating = [...notes.values()].some((n) => n.status === 'main_pending')
   for (const [id, n] of notes) {
@@ -309,8 +362,162 @@ export function overview(cwd, capacity, constrained = pressure(cwd)) {
     worktrees,
     locks,
     selection,
+    cleanup,
     tasks: tasks.map(({ areas: _areas, created: _created, ...row }) => row),
   }
+}
+
+// A short OS lock on the existing task directory serializes cleanup with CLI
+// saves. It disappears on interruption. Per-task versions still fence updates.
+function coordinated(dir, action, writer = false) {
+  if (process.platform !== 'linux') {
+    if (writer) return action()
+    throw Error('Cleanup requires a Linux checkout')
+  }
+  const fd = openSync(dir, 'r')
+  try {
+    execFileSync('flock', [writer ? '-s' : '-x', '-w', '3', '3'], {
+      stdio: ['ignore', 'ignore', 'pipe', fd],
+    })
+    return action()
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function archive(dir, n, result) {
+  const path = join(dir, n.id + '.json')
+  const lock = path + '.lock'
+  const fd = openSync(lock, 'wx', 0o600)
+  try {
+    const current = validate(n.id, readNote(path))
+    if (current.version !== n.version || current.status !== 'completed')
+      throw Error('Changed checkpoint')
+    const cleanup = { status: result.status, reason: result.reason }
+    if (JSON.stringify(current.cleanup) === JSON.stringify(cleanup) && current.completedAt) {
+      unlinkSync(lock)
+      return
+    }
+    const data =
+      JSON.stringify(
+        {
+          ...current,
+          completedAt: n.completedAt ?? result.completedAt ?? lstatSync(path).mtimeMs,
+          cleanup,
+          version: n.version + 1,
+        },
+        null,
+        2,
+      ) + '\n'
+    if (Buffer.byteLength(data) > 16384) throw Error('Oversized task')
+    writeFileSync(fd, data)
+    renameSync(lock, path)
+  } catch (error) {
+    unlinkSync(lock)
+    throw error
+  } finally {
+    closeSync(fd)
+  }
+}
+
+export function cleanup(cwd, { apply = false, only, outputs = {}, host = github, home } = {}) {
+  const { dir } = storage(gitAt(cwd))
+  if (!dir) return []
+  function check() {
+    const { worktrees, notes, locks, tasks } = inventory(cwd)
+    const completed = [...notes.values()].filter(
+      (n) =>
+        n.status === 'completed' && n.cleanup?.status !== 'removed' && (!only || n.id === only),
+    )
+    if (!completed.length) return []
+    if (
+      locks.length ||
+      tasks.length ||
+      worktrees[0].unavailable ||
+      completed.some((n) => n.repository !== 'klnap/tbd-cms')
+    )
+      return completed.map(({ id }) => ({
+        id,
+        status: 'pending',
+        reason: 'Reconcile repository, locks or invalid notes',
+      }))
+    let remote
+    try {
+      remote = host(cwd)
+    } catch {
+      /* Leave every integration intact if offline. */
+    }
+    return completed.map((n) => {
+      if (lstatSync(join(dir, n.id + '.json')).size > 16000)
+        return { id: n.id, status: 'pending', reason: 'Reserve checkpoint space' }
+      const result = remote
+        ? evaluate({
+            cwd,
+            gitAt,
+            n,
+            worktrees,
+            notes: [...notes.values()],
+            remote,
+            apply,
+            reviewed: outputs[n.id],
+            home,
+          })
+        : { id: n.id, status: 'pending', reason: 'GitHub evidence unavailable' }
+      if (apply) {
+        try {
+          archive(dir, n, result)
+        } catch {
+          return { ...result, status: 'pending', reason: 'Reconcile cleanup checkpoint' }
+        }
+      }
+      return result
+    })
+  }
+  return apply ? coordinated(dir, check) : check()
+}
+
+function checkpoint(cwd, id, version, patch, finish) {
+  const { dir } = storage(gitAt(cwd), true)
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch))
+    throw Error('Expected task patch')
+  const { outputs: reviewed, ...fields } = patch
+  const result = coordinated(
+    dir,
+    () => {
+      let target = cwd
+      if (finish) {
+        const { worktrees, notes } = inventory(cwd)
+        const n = notes.get(id)
+        const row = worktrees.slice(1).find((t) => t.worktree === n?.worktree)
+        if (
+          !row ||
+          row.unavailable ||
+          row.locked ||
+          n.status !== 'main_pending' ||
+          cwd !== worktrees[0].worktree
+        )
+          throw Error('Check task and primary checkout')
+        if (
+          fields.ci?.conclusion !== 'success' ||
+          ![fields.ci.pr, fields.ci.main].every((run) => Number.isSafeInteger(run) && run > 0)
+        )
+          throw Error('Confirm both CI runs')
+        target = row.worktree
+        fields.status = 'completed'
+      }
+      return save(target, id, version, fields)
+    },
+    true,
+  )
+  if (result.status === 'completed') {
+    try {
+      result.cleanup = cleanup(cwd, { apply: true, only: id, outputs: { [id]: reviewed } })[0]
+      result.version = readNote(result.path).version
+    } catch {
+      result.cleanup = { status: 'pending', reason: 'Retry cleanup from primary' }
+    }
+  }
+  return result
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -319,14 +526,33 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   let result
   if (!command) result = inspect(cwd)
   else if (command === '--all' && version === undefined) result = overview(cwd, Number(id ?? 2))
-  else if (command === '--save' && !extra.length) {
+  else if (command === '--outputs' && validId(id) && version === undefined) {
+    const { worktrees, notes } = inventory(cwd)
+    const n = notes.get(id)
+    const row = worktrees.slice(1).find((t) => t.worktree === n?.worktree)
+    if (!row || row.unavailable || row.locked || row.branch !== n.branch)
+      throw Error('Check task checkout')
+    result = { id, digest: outputs(row.worktree, gitAt(row.worktree)) }
+  } else if (
+    command === '--cleanup' &&
+    version === undefined &&
+    [undefined, '--dry-run', '--outputs'].includes(id)
+  ) {
+    result = cleanup(cwd, {
+      apply: id !== '--dry-run',
+      outputs: id === '--outputs' ? JSON.parse(readFileSync(0, 'utf8')) : {},
+    })
+  } else if (['--save', '--finish'].includes(command) && !extra.length) {
     let patch
     try {
       patch = JSON.parse(readFileSync(0, 'utf8'))
     } catch {
       throw Error('Expected JSON on stdin')
     }
-    result = save(cwd, id, Number(version ?? 0), patch)
-  } else throw Error('Usage: resume.mjs [--all [CAPACITY] | --save ID [VERSION] < patch.json]')
+    result = checkpoint(cwd, id, Number(version ?? 0), patch, command === '--finish')
+  } else
+    throw Error(
+      'Usage: resume.mjs [--all [CAPACITY] | --outputs ID | --cleanup [--dry-run|--outputs] | --save/--finish ID [VERSION] < patch.json]',
+    )
   console.log(JSON.stringify(result, null, 2))
 }

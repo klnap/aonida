@@ -41,7 +41,7 @@ JSON
 git worktree add -b feat/loading ../tbd-cms-worktrees/loading main
 cd ../tbd-cms-worktrees/loading
 node tooling/maintainers/resume.mjs --save loading 1 <<'JSON'
-{"status":"implementing","evidence":"~/aonida-work/loading"}
+{"status":"implementing","evidence":"/home/maintainer/aonida-work/loading"}
 JSON
 ```
 
@@ -86,7 +86,28 @@ For dirty inputs also capture a private fingerprint including generated and untr
 - **Return to a failed PR.** Use `gh pr view NUMBER --json headRefOid,baseRefName,baseRefOid,reviewDecision,mergeStateStatus,statusCheckRollup`. Read relevant excerpts from the failed job. Separate infrastructure issues from regressions, fix in the owning worktree, retest affected guarantees and push. Continue other work. Avoid blind retries and full successful logs. When idle use `gh run watch RUN_ID --interval 45 --exit-status` with output redirected privately.
 - **Integrate one PR.** Coordinate one integrator. Refresh refs and confirm green main, completed prerequisites, current target main and reviewed base, unchanged HEAD, required reviews, checks and eligibility. If main moved assess impact, update the branch safely, review the actual candidate and refresh affected evidence and hosted checks. Use `gh pr merge NUMBER --merge --match-head-commit SHA` only after approval. Verify the integrated commit and tree. Continue B while A's main CI runs. Hold all further merges until success and synchronization.
 - **Failed main.** Pause ordinary merges, preserve worktrees and investigate the exact revision. Prioritize security or data integrity, broken main, failed prerequisites, current verification, then independent work. Resolve infrastructure faults or integrate a confirmed repair through the protected review path. Require green main before reopening integration.
-- **Finish B.** After success, synchronize clean primary main with `git merge --ff-only origin/main`. Record completion in B, archive evidence outside B and stop its services. Check status including ignored local data and ensure no active users or processes. From the primary checkout run `git worktree remove ../tbd-cms-worktrees/loading` without force. Preserve branches and unresolved work.
+- **Finish B.** After success synchronize clean primary main with `git merge --ff-only origin/main`, then follow [managed worktree cleanup](#managed-worktree-cleanup).
+
+### Managed worktree cleanup
+
+Completed, safely integrated managed worktrees are temporary. Remove them after successful integrated CI and preservation of recovery evidence. Keep the primary checkout. Use `feat/ID` or `chore/ID` under `<primary>-worktrees/ID`. Reserve an in-use checkout with `git worktree lock` before another session starts. Set `retain: true` in the active task or `git config --local branch.feat/loading.aonidaKeep true` for explicit retention. Never override another owner's lock.
+
+1. Archive the reviewed head, merge and successful Quality gates runs in a private absolute directory under `$HOME/aonida-*` outside all worktrees. Save `merged.json`, `pr-ci.json` and `main-ci.json` from GitHub with the exact IDs and SHAs. Stop owned processes, release only your reservations and close shells in the checkout. Dispose of other proven task-only resources individually. Preserve evidence, shared caches, databases, user configuration and anything uncertain.
+2. From primary, inspect `node tooling/maintainers/resume.mjs --all` and review ignored files including nested contents. For exclusively disposable workspace installs and builds, obtain the inventory digest with `node tooling/maintainers/resume.mjs --outputs loading`. Include it as `outputs` in the finish patch only after confirming ownership. Any other ignored data requires reconciliation.
+3. Use the actual ID, checkpoint version and successful run IDs. This records completion against the registered checkout before automatically attempting cleanup. An ordinary completed save inside the checkout also checks cleanup but the live directory stays pending.
+
+```sh
+node tooling/maintainers/resume.mjs --finish loading 6 <<'JSON'
+{"outstanding":[],"ci":{"pr":123,"main":124,"conclusion":"success"},"next":"Completed. Evidence archived."}
+JSON
+node tooling/maintainers/resume.mjs --all
+node tooling/maintainers/resume.mjs --cleanup --dry-run
+node tooling/maintainers/resume.mjs --cleanup
+```
+
+On recovery review the offline `cleanup` list, preview and retry deferred items. To approve specific reviewed inventories on retry, pass a JSON map of task IDs to their exact digests on stdin to `--cleanup --outputs`. Never pipe preview results directly into approval. The Linux/WSL workflow uses Git, Node, `flock`, `lsof`, `ps`, GNU find and authenticated `gh`. Execution requires synchronized main, live merged PR and CI evidence, the reviewed branch tip and equivalent integrated tree. Squash and rebase retain the reviewed commit under `refs/aonida/reviewed/ID`. Changed integration trees need manual review.
+
+Protect active dependencies, open PR branches, unique commits, local edits, recovery data and busy checkouts. Use only non-forced Git removal and local `branch -d`. Leave remote branches to repository policy. Missing registrations can resume at branch cleanup when the directory is already gone. Never recreate finished worktrees. Uncertainty leaves cleanup pending without undoing completion. The shared versioned record retains the original task, branch, head, integrated commit, PR, verification, timestamps, evidence location and cleanup outcome.
 
 ## Resume
 
