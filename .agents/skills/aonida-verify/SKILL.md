@@ -5,7 +5,7 @@ description: Select verification levels and run focused checks for Aonida code, 
 
 # Verify a repository change
 
-Follow [parallel development](../../../docs/maintenance.md#parallel-development). Run `node tooling/maintainers/resume.mjs --all`, reconcile each task and check capacity, approval and conflicts. Save progress before long checks. Continue eligible work in isolated checkouts while CI runs. Serialize integration through green main.
+Follow [parallel development](../../../docs/maintenance.md#parallel-development). Run `node tooling/maintainers/resume.mjs --all`, reconcile each task and check capacity, approval and conflicts. Save progress before long checks. Continue eligible work in isolated checkouts while CI runs. Serialize integration through green main. Archive evidence and [finish cleanup](../../../docs/maintenance.md#managed-worktree-cleanup). Reconcile pending cleanup on recovery.
 
 Start at the repository root with the pinned Bun workspace and Node 26. Use the [engineering verification policy](../../../docs/quality-gates.md) to select the level and applicable gates. Inspect the diff, nearest tests, package scripts and valid evidence. Check [security](../../../SECURITY.md) for sensitive changes. If dependencies are missing or changed, use the frozen installation in the matrix.
 

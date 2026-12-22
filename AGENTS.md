@@ -6,7 +6,7 @@ Use `Config`, `Model.collection`, `Model.singleton` and `Module` from `aonida`. 
 
 Feature freeze. Public release blocked. No publishing packages, deploying, production Remote MCP, hosted graph, force pushes or bypassing gates. Preserve unrelated work. Deny by default, resolve identity on the server and never log secrets. Use disposable infrastructure only, never the working database. Never retry uncertain effects without reconciliation.
 
-Follow [parallel development](docs/maintenance.md#parallel-development). Start with `node tooling/maintainers/resume.mjs --all`. Queue approved work without a limit. Use isolated worktrees and multiple private PRs. Continue eligible work during CI within adaptive capacity. Serialize merges through verified integrated main.
+Follow [parallel development](docs/maintenance.md#parallel-development). Start with `node tooling/maintainers/resume.mjs --all`. Queue approved work without a limit. Use isolated worktrees and multiple private PRs. Continue eligible work during CI within adaptive capacity. Serialize merges through verified integrated main. Finish with [managed worktree cleanup](docs/maintenance.md#managed-worktree-cleanup).
 
 Discovery depends on launch directory. Read applicable scoped AGENTS.md and matching guides before edits, tests or review. Check installed docs and actual source. Keep Dashboard UI/UX last. Keep private guidance outside docs/aonida and the starter.
 
