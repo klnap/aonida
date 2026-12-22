@@ -1,3 +1,4 @@
+import { operationPagination } from '../application/management-source.js'
 import { lifecycleActions } from '../models/lifecycle.js'
 import { managementInputSchemas, routingMediaType } from './management.js'
 import { idParam, managementOperations, modelParam } from "aonida/contracts/management"
@@ -270,16 +271,17 @@ export function managementOpenApi(business?: import('../models/registry.js').Mod
   }
   for (const [name, { input, output, operation }] of business ?? []) {
     const access = operation.access
+    const pagination = operation.kind === 'query' && operationPagination(input, output)
     paths['/api/admin/management/v1/operations/' + name] = { post: {
-      operationId: name, summary: name, 'x-mutates': true, 'x-permission': access.permission,
-      'x-additional-permissions': access.additionalPermissions ?? [],
+      operationId: name, summary: name, 'x-mutates': operation.kind === 'mutation', 'x-operation-kind': operation.kind,
+      ...(pagination && { 'x-pagination': pagination }),
       security: access.humanOnly || access.permission === 'human' ? [{ sessionCookie: [] }] : [{ sessionCookie: [] }, { apiKey: [] }],
       ...(operation.rateLimit && { 'x-rate-limit': { limit: operation.rateLimit.limit, windowSeconds: operation.rateLimit.window } }),
       parameters: operation.idempotent ? [{ name: 'Idempotency-Key', in: 'header', required: true,
         schema: { type: 'string', pattern: '^[A-Za-z0-9._:-]{16,128}$' } }] : [],
       requestBody: { required: true, content: { 'application/json': { schema: envelope({ input }) } } },
       responses: {
-        200: { description: 'Committed result.', headers: { 'X-Request-Id': { schema: str } }, content: { 'application/json': { schema: envelope({ result: output }) } } },
+        200: { description: operation.kind === 'mutation' ? 'Committed result.' : 'Query result.', headers: { 'X-Request-Id': { schema: str } }, content: { 'application/json': { schema: envelope({ result: output }) } } },
         ...Object.fromEntries(Object.keys(errorStatuses).map(code => [code, ['409', '429'].includes(code)
           ? { description: errorStatuses[code], headers: { 'Retry-After': { description: 'Minimum wait in seconds when supplied.', schema: int } },
             content: { 'application/json': { schema: ref('Error') } } }

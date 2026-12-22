@@ -2,7 +2,7 @@ export { ColorPicker, type ColorPickerProps } from './dashboard/components/ui/co
 export { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './dashboard/components/ui/accordion.js'
 export { Alert, AlertAction, AlertDescription, AlertTitle } from './dashboard/components/ui/alert.js'
 export { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './dashboard/components/ui/alert-dialog.js'
-export { Avatar, AvatarFallback, AvatarImage } from './dashboard/components/ui/avatar.js'
+export { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount, AvatarImage } from './dashboard/components/ui/avatar.js'
 export { Badge } from './dashboard/components/ui/badge.js'
 export { StatusBadge } from './dashboard/components/status-badge.js'
 export { Button, IconButton } from './dashboard/components/ui/button.js'
