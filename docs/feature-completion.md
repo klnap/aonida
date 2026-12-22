@@ -6,7 +6,7 @@
 
 ## Translation glossary
 
-**VERIFIED** [opt-in glossary](aonida/translation-glossary.md) with native PostgreSQL model grants, locale validation, pagination, editing, trash and four focused matching cases. A packed Chromium host made zero glossary reads before opening suggestions and one on demand. Typing, advisory feedback and reopening within the cache window required no further requests. Matching is bounded to the selected glossary page.
+**VERIFIED** [opt-in glossary](aonida/translation-glossary.md) with native PostgreSQL model grants, locale validation, pagination, editing, trash and four focused matching cases. A packed Chromium host made zero glossary reads before opening suggestions and one on demand. Typing, advisory feedback and reopening within the cache window required no further requests. Server matching now covers the authorized catalog independently of management pagination. PostgreSQL found the term on page 80 of 5,000 concepts with 32 statements and a 136-byte response. Chromium used one on-demand request and none while typing. The panel reports incomplete results at the documented limits.
 
 ## Editorial calendar scheduling
 

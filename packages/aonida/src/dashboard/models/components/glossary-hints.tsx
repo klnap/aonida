@@ -7,6 +7,8 @@ import { useBootstrap, useDashboardClient } from '../../api/dashboard-queries.js
 import { glossaryAdvice } from './glossary.js'
 
 interface Props {
+  documentId: string
+  version: number | undefined
   model: string
   field: string
   sourceLocale: string
@@ -37,23 +39,19 @@ export function GlossaryHints(props: Props) {
 function Advice(props: Props & { scope: string | undefined }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
-  const [page, setPage] = useState(1)
   const [copied, setCopied] = useState('')
   const target = useDeferredValue(props.target)
   const result = useQuery({
-    queryKey: ['dashboard', 'collection', 'translationGlossary', 'advice', props.scope, props.sourceLocale, props.locale, page],
-    queryFn: ({ signal }) => client.listDocuments('translationGlossary', {
-      locale: props.locale, allLocales: true, pagination: { mode: 'page', page, limit: 50, total: false },
-      filterExpression: [{ field: 'sourceLocale', operator: 'eq', value: props.sourceLocale }],
-    }, signal),
-    refetchOnWindowFocus: false, retry: false, staleTime: 30_000, gcTime: 30_000,
+    queryKey: ['dashboard', 'collection', 'translationGlossary', 'advice', props.scope, props.model, props.documentId,
+      props.version, props.sourceLocale, props.locale],
+    queryFn: ({ signal }) => client.glossaryMatches(props.model, props.documentId, props.sourceLocale, props.locale, signal),
+    refetchOnWindowFocus: true, retry: false, staleTime: 5000, gcTime: 30000,
   })
   if (result.isError) return <Text role="alert">{t('localization.glossary.unavailable')}</Text>
   if (!result.data || result.isFetching) return <Text role="status">{t('localization.glossary.loading')}</Text>
   const advice = glossaryAdvice(result.data.results, { ...props, target })
-  const nav = result.data.pagination && result.data.pagination.nav.has
   return <div className="space-y-2 rounded-md border border-ui-border-base p-3">
-    <Text size="small">{t('localization.glossary.scope', { page, source: props.sourceLocale, target: props.locale })}</Text>
+    <Text size="small">{t('localization.glossary.scope', { source: props.sourceLocale, target: props.locale })}</Text>
     {!advice.length && <Text size="small">{t('localization.glossary.empty')}</Text>}
     {advice.map(entry => <div key={entry.id} className="space-y-1 wrap-anywhere">
       <strong>{entry.title} → {entry.preferred || '—'}</strong>
@@ -71,9 +69,7 @@ function Advice(props: Props & { scope: string | undefined }) {
         }}>{copied === entry.id ? t('localization.glossary.copied') : t('localization.glossary.copy')}</Button>)}
     </div>)}
     {copied === 'error' && <Text role="alert">{t('localization.glossary.copyError')}</Text>}
-    {nav && (nav.next || nav.prev) && <div className="flex gap-2">
-      <Button type="button" variant="secondary" size="sm" disabled={!nav.prev} onClick={() => setPage(page - 1)}>{t('common.actions.previous')}</Button>
-      <Button type="button" variant="secondary" size="sm" disabled={!nav.next} onClick={() => setPage(page + 1)}>{t('common.actions.next')}</Button>
-    </div>}
+    {result.data.truncated && <Text role="status">{t('localization.glossary.truncated')}</Text>}
+    <Button size="sm" type="button" variant="secondary" onClick={() => void result.refetch()}>{t('localization.glossary.refresh')}</Button>
   </div>
 }
