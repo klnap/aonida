@@ -1,3 +1,4 @@
+import { Notification } from 'aonida/notifications'
 import { createApp, Config, Module, type ModulePeers } from 'aonida'
 import { z } from 'zod'
 
@@ -133,3 +134,18 @@ const available: boolean = (await consumer.check('book')).available
 void [available, region]
 // @ts-expect-error the registration identity comes from the declaration
 type Renamed = Peers['warehouse']
+
+const renewed = Notification({
+  name: 'loans.renewed', category: 'loans', channels: ['inApp'],
+  messageKey: 'modules.loans.messages.renewed',
+  validate: (value): value is { id: string } =>
+    typeof value === 'object' && value !== null && 'id' in value && typeof value.id === 'string',
+})
+Module({ name: 'loans', notifications: [renewed] })
+function validateNotice(data: unknown) {
+  if (!renewed.validate(data)) return
+  // @ts-expect-error the validated identifier is a string
+  const invalid: number = data.id
+  return invalid
+}
+void validateNotice

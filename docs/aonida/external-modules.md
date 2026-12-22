@@ -335,3 +335,35 @@ Only functions on the API are public. Use the API factory when a method needs pr
 Declare direct required dependencies for static references, including nested relationship targets and permissions. Optional integrations can use `modules.optional('notifications', peer => peer.send(message))` with a typed peer. An absent provider skips the callback. A failing provider propagates its error. Never make a mandatory access check optional.
 
 To suspend lending, register `loans({ enabled: false })` and disable its mandatory dependents. Keep the declaration available to migration planning. When moving a model, remove its old registration in the same change, preserve model and field IDs, encryption settings and physical storage, and leave historical migrations with their original owner. Review the schema diff before applying anything. Moving a declaration alone should generate no DDL.
+
+## Contribute inbox notifications
+
+### Use Cases
+
+A lending module can declare a renewal notice without registering its own delivery service. A host that disables the module also removes that notice from the active catalog. Existing comment and job notices keep their stored type names.
+
+### Example Usage
+
+Export the module from a package and register it in the application's modules array.
+
+```ts
+import { Module } from 'aonida'
+import { Notification } from 'aonida/notifications'
+
+export const loans = Module({
+  name: 'loans',
+  notifications: [Notification({
+    name: 'loans.renewed',
+    category: 'loans',
+    channels: ['inApp'],
+    messageKey: 'modules.loans.messages.renewed',
+    validate: (value): value is Record<string, never> =>
+      value !== null && typeof value === 'object' &&
+      !Array.isArray(value) && Object.keys(value).length === 0,
+  })],
+})
+```
+
+Include the message key in the module's Dashboard translations. Keep payloads small and non-sensitive. A definition describes a notice and validates its data. It grants no permission to read the referenced document or send a notice on another user's behalf. Email requires a template and configured delivery.
+
+The framework registers its built-in notices through the same module contract under `inboxNotifications`. Choose a distinct module name. Duplicate notification types fail validation before storage opens.

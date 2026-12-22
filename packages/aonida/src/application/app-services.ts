@@ -64,7 +64,7 @@ import type { RedirectAPI } from "../../../modules/redirects/redirects.js"
 import { NotificationRegistry, createNotificationAPI } from "../../../modules/notifications/registry.js"
 import { createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
 import type { NotificationAPI } from "../../../modules/notifications/registry.js"
-import { nativeNotificationTypes } from "../../../modules/notifications/builtins.js"
+import { nativeModules } from './native-modules.js'
 import { referenceIndexFingerprint } from '../../../modules/content/integrity.js'
 import { mayReference } from '../../../modules/content/references.js'
 export type { AppConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from "../../../modules/localization/configuration.js"
@@ -236,7 +236,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const encryption = config.encryption === undefined ? undefined : protection(config.encryption)
   if (config.providers?.cache !== undefined) cacheSettings(config.providers.cache)
   validateTranslationConfig(config.providers?.translation, config.translation)
-  const orderedModules = resolveModules([security.auth.declaration, security.rbac.declaration, ...config.modules ?? []])
+  const orderedModules = resolveModules([...nativeModules, ...config.modules ?? []])
   // Validate named operation contributions before opening database connections.
   if (!encryption?.stableIndex && orderedModules.some(module => module.operations?.some(op => op.idempotent)))
     throw new OperationError('INVALID_CONFIG', 'Idempotent operations require encryption with stable index material.')
@@ -258,7 +258,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const blocks = new BlockRegistry()
   for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.name, fields)
   const richText = new RichTextFeatureRegistry(orderedModules)
-  const notifications = new NotificationRegistry([...nativeNotificationTypes, ...orderedModules.flatMap(module => module.notifications ?? [])])
+  const notifications = new NotificationRegistry(orderedModules.flatMap(module => module.notifications ?? []))
   const models = new ModelRegistry(config.models, orderedModules, fields)
   const permissions = new security.rbac.catalog(orderedModules, models.getAll())
   const events = new Set(orderedModules.flatMap(module => module.events ?? []))
