@@ -35,7 +35,7 @@ export function AccountMenu() {
         </SidebarMenuButton>
       </SidebarMenuItem>
     </SidebarMenu>
-    <DropdownMenu.Content side="top" align="end" className={accountMenuClass + " w-(--anchor-width) min-w-32"}
+    <DropdownMenu.Content finalFocus={trigger} side="top" align="end" className={accountMenuClass + " w-(--anchor-width) min-w-32"}
       onCloseAutoFocus={event => {
         const action = pending.current
         pending.current = undefined
