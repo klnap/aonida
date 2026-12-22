@@ -1,3 +1,4 @@
+import { coverageCondition } from 'aonida/contracts/dashboard'
 import { assertImmutable, initializeFields } from './field-policies.js'
 import { normalizePatch } from './normalize-patch.js'
 import { administrativeFields } from './search.js'
@@ -1462,7 +1463,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const binding = { operation: 'find', ...(input.units && { units: input.units }), model: model.id, schema: model.fields, locale, stage, sort, where, search,
       tags: input.tags, allLocales: input.allLocales, translation: input.translation, publication: input.publication,
       actor: input.context?.actor, authorization: input.context?.authorization }
-    const result = await connection.findDocuments({ model: model.id, ...search,
+    const result = await connection.findDocuments({ model: model.id, ...search, ...await coveragePlan(model, where, connection),
       window: { plan, secret: contentOptions?.cursorSecret, binding }, ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
     let docs = await Promise.all(result.records.map(record => {
       if (model.localization !== 'none' && !record.localeDocument && !input.allLocales && input.translation !== 'missing' && input.translation !== 'unpublished' && !includesMissingLocale(where)) throw new OperationError('DATABASE_OPERATION_ERROR', `Adapter returned a document without locale "${locale}".`)
@@ -1508,6 +1509,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   async function count(input: Omit<FindInput, 'sort' | 'pagination'>, transaction?: DatabaseTransaction): Promise<number> {
+    if (!transaction && input.where) {
+      const adapter = requireDatabase()
+      const requested = (where: import('./types.js').Where): boolean => Boolean(coverageCondition(fieldRecord(where.$translation).eq)) ||
+        [where.and, where.or].some(items => Array.isArray(items) && items.some(item => item && requested(item)))
+      if (adapter.readDocumentSnapshot && requested(input.where)) return adapter.readDocumentSnapshot(db => count(input, db))
+    }
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
     validateFindInput(model, input)
@@ -1519,7 +1526,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
     const where = combinePredicates(callerWhere, accessWhere)
     const stage = resolveStage(model, input.stage)
-    return (await connection.findDocuments({ model: model.id, ...searchOptions(model, input), ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })).totalDocs
+    return (await connection.findDocuments({ model: model.id, ...await coveragePlan(model, where, connection), ...searchOptions(model, input), ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })).totalDocs
   }
 
   async function getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {
@@ -1610,23 +1617,83 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!ids.length || !source || !target || source === target || !model.publishing || stage !== 'draft') return summaries
     const locales = await modelLocales(model, connection)
     if (!locales.includes(source) || !locales.includes(target)) return summaries
+    const page = await coveragePage(connection, model, ids, source, [target])
+    return summaries.map(summary => ({ ...summary, coverage: page.get(target)!.get(summary.id)! }))
+  }
+
+  async function coveragePage(connection: DatabaseOperations, model: CompiledModel, ids: readonly string[], source: string, targets: readonly string[]) {
     const fields = localizedFields(model.fields, true)
     const page = async (locale: string) => {
-      const result = await connection.findDocuments({ model: model.id, locale, stage, allLocales: true,
-        where: compileWhere(model, { id: { in: ids } }, stage)!, sort: [], limit: ids.length, offset: 0 })
+      const result = await connection.findDocuments({ model: model.id, locale, stage: 'draft', allLocales: true,
+        where: compileWhere(model, { id: { in: ids } }, 'draft')!, sort: [], limit: ids.length, offset: 0 })
       return new Map(result.records.map(record => [record.document.id, record]))
     }
-    const [sources, targets, reviews] = await Promise.all([page(source), page(target), reviewEvidence(connection, model.id, ids, source, target)])
-    return summaries.map(summary => {
-      const record = targets.get(summary.id)
-      if (!record) return summary
-      const original = sources.get(summary.id)?.localeDocument?.data
-      const baselines = new Map(fields.map(field => [field.path, sourceBaseline(field, fieldValue(original, field.path))]))
-      const stored = record.localeDocument
-      const states = stored ? fieldReviewStates(fields, stored.id, stored.data, baselines, reviews) : {}
-      const values = overlayFields(record.document.data, stored?.data ?? {}, model.fields)
-      return { ...summary, coverage: translationCoverage(model.fields, values, baselines, states) }
-    })
+    const originals = await page(source)
+    const baselines = new Map([...originals].map(([id, record]) => [id, new Map(fields.map(field =>
+      [field.path, sourceBaseline(field, fieldValue(record.localeDocument?.data, field.path))]))]))
+    const reviews = await reviewEvidence(connection, model.id, ids, source, targets.length === 1 ? targets[0] : undefined)
+    const result = new Map<string, Map<string, ReturnType<typeof translationCoverage>>>()
+    for (const target of targets) {
+      const rows = new Map<string, ReturnType<typeof translationCoverage>>()
+      for (const [id, record] of await page(target)) {
+        const original = baselines.get(id)
+        if (!original) continue
+        const stored = record.localeDocument
+        const states = stored ? fieldReviewStates(fields, stored.id, stored.data, original, reviews) : {}
+        const values = overlayFields(record.document.data, stored?.data ?? {}, model.fields)
+        rows.set(id, translationCoverage(model.fields, values, original, states))
+      }
+      result.set(target, rows)
+    }
+    return result
+  }
+
+  // Keep the existing field semantics and fingerprints in one place. Only matching IDs
+  // cross batch boundaries. The SQL planner combines them with the original boolean tree.
+  async function coveragePlan(model: CompiledModel, where: ReturnType<typeof compileWhere>, connection: DatabaseOperations) {
+    const requested = new Map<string, NonNullable<ReturnType<typeof coverageCondition>>>()
+    function inspect(node: typeof where) {
+      if (!node) return
+      if ('predicates' in node) return node.predicates.forEach(inspect)
+      if (node.path[0] !== '$translation' || typeof node.value !== 'string') return
+      const condition = coverageCondition(node.value)
+      if (condition) requested.set(node.value, condition)
+    }
+    inspect(where)
+    if (!requested.size) return {}
+    const source = schema.translationDrift?.sourceLocale
+    const targets = [...new Set([...requested.values()].map(item => item.locale))]
+    if (!source || model.access?.read !== undefined || !connection.integrity || targets.length > 12)
+      throw new OperationError('QUERY_VALIDATION_ERROR', 'Coverage requires an unrestricted localized draft model, a review source and up to 12 target locales.')
+    const locales = await modelLocales(model, connection)
+    if (!locales.includes(source) || targets.some(code => code === source || !locales.includes(code)))
+      throw new OperationError('INVALID_LOCALIZATION', 'Choose available translation targets distinct from the review source.')
+    const coverageMatches = new Map<string, string[]>([...requested.keys()].map(key => [key, []]))
+    let after: string | undefined
+    let retained = 0
+    const limit = 250
+    for (;;) {
+      const ids = await connection.integrity.pageIds({ model: model.id, limit, ...(after ? { after } : {}) })
+      if (!ids.length) break
+      const page = await coveragePage(connection, model, ids, source, targets)
+      for (const [key, { state, locale }] of requested) {
+        const matches = coverageMatches.get(key)!
+        for (const [id, c] of page.get(locale)!) {
+          const match = state === 'missing' ? !c.translated
+            : state === 'partial' ? c.translated > 0 && c.translated < c.applicable
+            : state === 'complete' ? c.applicable > 0 && c.applicable === c.translated
+            : state === 'outdated' ? c.outdated > 0
+            : state === 'pending' ? c.outdated + c.unreviewed > 0
+            : c.applicable > 0 && c.reviewed === c.applicable
+          if (!match) continue
+          if (++retained > 100000) throw new OperationError('QUERY_VALIDATION_ERROR', 'Too many translation matches for one query. Select fewer target states.')
+          matches.push(id)
+        }
+      }
+      if (ids.length < limit) break
+      after = ids.at(-1)
+    }
+    return { coverageMatches }
   }
 
   async function getLocalization(input: { model: string; id: string; stage?: 'draft' | 'published'; includeReviews?: boolean; context?: OperationContext }, transaction?: DatabaseTransaction): Promise<LocalizationWorkspace | null> {

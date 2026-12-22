@@ -916,6 +916,14 @@ export class DashboardClient {
         && collectionOutcomes.some(status => status === row.status) && (!reviewed || row.status !== 'ready')))
   }
 
+  glossaryMatches(model: string, id: string, sourceLocale: string, locale: string, signal?: AbortSignal) {
+    const params = new URLSearchParams({ sourceLocale, locale })
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/glossary?${params}`, signal,
+      (value): value is { results: Array<Record<string, unknown> & { id: string }>; truncated: boolean } =>
+        isRecord(value) && typeof value.truncated === 'boolean' && Array.isArray(value.results) &&
+        value.results.every(item => isRecord(item) && typeof item.id === 'string'))
+  }
+
   getDocument(model: string, id: string, locale?: string, signal?: AbortSignal, stage: 'draft' | 'published' = 'draft', allLocales = false): Promise<DashboardDocumentResult> {
     const params = new URLSearchParams()
     if (locale) params.set('locale', locale)
