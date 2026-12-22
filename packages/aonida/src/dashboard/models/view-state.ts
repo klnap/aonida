@@ -1,5 +1,5 @@
 import { createContext, useContext, type Context } from 'react'
-import { useFormContext, useFormState, useWatch, type FieldValues, type Path, type PathValue } from 'react-hook-form'
+import { useFormContext, useFormState, useWatch, type FieldError, type FieldValues, type Path, type PathValue } from 'react-hook-form'
 import type { DashboardDocument, DashboardField, DashboardFindResult, DashboardModel } from 'aonida/contracts/dashboard'
 
 export interface ListViewState {
@@ -51,7 +51,14 @@ export function useForm<T extends FieldValues = FieldValues>() {
   return { ...state, values, errors }
 }
 
-export function useField<T extends FieldValues = FieldValues, K extends Path<T> = Path<T>>(name: K) {
+export function useField<T extends FieldValues = FieldValues, K extends Path<T> = Path<T>>(name: K): {
+  value: PathValue<T, K>
+  error: FieldError | undefined
+  required: boolean
+  readOnly: boolean
+  locked: boolean
+  setValue(next: PathValue<T, K>): void
+} {
   const state = useRequired(EditorState, 'useField')
   const active = useContext(FieldState)
   const { control, getFieldState, setValue } = useFormContext<T>()
