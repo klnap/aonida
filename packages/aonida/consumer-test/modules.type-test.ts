@@ -1,4 +1,4 @@
-import { createApp, Config, Module } from 'aonida'
+import { createApp, Config, Module, type ModulePeers } from 'aonida'
 import { z } from 'zod'
 
 const inventory = Module({
@@ -17,8 +17,7 @@ const inventory = Module({
   }),
 })
 const payments = Module({ name: 'payments', options: z.strictObject({ apiKey: z.string() }) })
-const loans = Module<{
-  inventory: { available(): number }
+const loans = Module<ModulePeers<typeof inventory> & {
   calendar: { check(id: string): Promise<boolean> }
 }>()({
   name: 'loans',
@@ -104,3 +103,33 @@ stockApi.availability({ id: 1 })
 ;(await stockApi.availability({ id: 'book' })).missing
 // @ts-expect-error operation kind is mandatory
 Operation({})
+
+// External providers can require options that only the host knows.
+const calendar = Module({
+  name: 'calendar',
+  options: z.strictObject({ region: z.string() }),
+  api: ({ options }) => ({ region: () => options.region }),
+})
+type Peers = ModulePeers<typeof calendar | typeof stock | typeof inventory>
+const portable = Module<Peers>()({
+  name: 'portable',
+  modules: { required: ['stock'], optional: ['calendar'] },
+  api: ({ modules }) => ({
+    check: (id: string) => modules.get('stock').availability({ id }),
+    region: () => modules.optional('calendar', peer => peer.region()),
+    rejected() {
+      // @ts-expect-error a type import does not declare a dependency
+      modules.get('inventory')
+      // @ts-expect-error imported operations retain their input contract
+      modules.get('stock').availability({ id: 1 })
+      // @ts-expect-error a configured provider never exposes its options
+      modules.get('calendar').options
+    },
+  }),
+})
+declare const consumer: ModulePeers<typeof portable>['portable']
+const region: string | undefined = consumer.region()
+const available: boolean = (await consumer.check('book')).available
+void [available, region]
+// @ts-expect-error the registration identity comes from the declaration
+type Renamed = Peers['warehouse']

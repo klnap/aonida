@@ -236,3 +236,44 @@ test('lazy resources acquired after dependent setup are released in reverse depe
   await lifecycle.close()
   expect(releases).toEqual(['consumer', 'source'])
 })
+
+test('the same portable integration resolves only the direct providers in its current host', async () => {
+  const inventory = Module({
+    name: 'inventory',
+    api: { available: (sku: string) => sku === 'book' },
+  })
+  const calendar = Module({
+    name: 'calendar',
+    api: { next: () => 'Monday' },
+  })
+  const shipping = Module<{
+    inventory: { available(sku: string): boolean }
+    calendar: { next(): string }
+  }>()({
+    name: 'shipping',
+    modules: { required: ['inventory'], optional: ['calendar'] },
+    api: ({ modules }) => ({
+      estimate: (sku: string) => modules.get('inventory').available(sku)
+        ? modules.optional('calendar', peer => peer.next()) ?? 'unknown'
+        : 'out of stock',
+    }),
+  })
+  expect(() => resolveModules([shipping, { name: 'warehouse' }])).toThrow(/Missing module dependency/)
+  expect(() => resolveModules([shipping, inventory({ enabled: false })])).toThrow(/Disabled module dependency/)
+  const online = createModuleLifecycle()
+  const offline = createModuleLifecycle(undefined, ['calendar'])
+  const consumer = Module({ name: 'store', modules: { required: ['shipping'] } })
+  try {
+    await online.initialize(resolveModules([consumer, shipping, inventory, calendar]), host, signal)
+    await offline.initialize(resolveModules([consumer, shipping, inventory, calendar({ enabled: false })]), host, signal)
+    const estimate = (runtime: typeof online) =>
+      (runtime.view('store').modules.get('shipping') as { estimate(sku: string): string }).estimate
+    expect(estimate(online)('book')).toBe('Monday')
+    expect(estimate(offline)('book')).toBe('unknown')
+    expect(estimate(online)('other')).toBe('out of stock')
+    expect(() => online.view('store').modules.get('inventory')).toThrow(/must declare/)
+  } finally {
+    await online.close()
+    await offline.close()
+  }
+})
