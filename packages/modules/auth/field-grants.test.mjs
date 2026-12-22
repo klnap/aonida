@@ -112,9 +112,7 @@ function assets(label) {
   return new PermissionRegistry([
     {
       name: 'assets',
-      permissions: [
-        { id: 'assets:process', resource: 'assets', action: 'process', label, group: 'assets' },
-      ],
+      permissions: { process: label },
     },
   ])
 }
