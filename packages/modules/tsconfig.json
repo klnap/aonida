@@ -83,6 +83,9 @@
       "aonida/models/types": [
         "../aonida/src/models/types.ts"
       ],
+      "@aonida/modules/browser": [
+        "./browser.ts"
+      ],
       "@aonida/modules/auth": [
         "./auth/index.ts"
       ],
