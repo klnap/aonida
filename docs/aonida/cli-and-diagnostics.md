@@ -68,6 +68,7 @@ Content API errors use Problem Details with a stable `urn:aonida:problem:…` ty
 
 ```sh
 aonida models
+aonida models:list
 aonida models:inspect product
 aonida models:inspect product --storage
 aonida models:inspect product --indexes
@@ -80,3 +81,21 @@ aonida migration:create add_stock --module inventory
 ```
 
 The `configuration` section describes compiled declarations, including module and migration owner, without connecting to PostgreSQL. Indexes describe declared ORM metadata. Database inspection and audit add a `database` section with history state and storage plan results. An incompatible plan or unresolved history returns a failing exit status. A compatible plan means the generator found no pending statements. Review custom SQL separately. See [Progressive modularization](progressive-modularization.md) for generation, package adoption and recovery.
+
+### Example Usage — audit a customer before import
+
+A privacy reviewer can check that customer email inherits encryption, a public display label opts out and a billing module contributes the expected fields. A developer can review localized uniqueness and compound indexes before generating migrations. Run in a trusted project with the same configuration and keys used to compile its models.
+
+```sh
+aonida models:list
+aonida models:inspect customer --encryption
+aonida models:inspect customer --field email
+aonida models:inspect customer --field profile.note --json
+aonida models:inspect customer --indexes --json
+```
+
+`models:list` aliases `models`. Full inspection keeps the nested field catalog and adds flat `configuration.models[].audit` rows. Use the exact compiled path, quoting paths such as `'items[].sku'` and `'body{hero}.title'`. Select one inspection option per call. JSON errors have a diagnostic and nonzero exit status.
+
+- `origin` identifies a model default, explicit field setting, enclosing field path or framework default. Read it alongside `encrypted`. A group controls inheritance and may have mixed children. A JSON container protects its payload as one unit. `supported` excludes structural fields and children without their own encryption switch. Additional configuration constraints still apply. Invalid combinations fail compilation.
+- `lookup: "exact"` indicates a compiled lookup column. Logical paths replace installation-bound identifiers. A bound index name may be null. Use `declaredIndexes` for ordered model keys and predicates, and `indexes` for the planned storage metadata. Read `uniqueScope` for single-field uniqueness. Only explicit database inspection checks live storage.
+- Search flags describe actual compiled participation. Review sensitivity, change tracking, conditional requirements, Dashboard visibility rules and validators separately. Default categories describe how a value is obtained. Neither default contents nor callbacks are printed. Inspection loads trusted project code and does not invoke field initializers to sample values. The report grants no access to documents.

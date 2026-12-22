@@ -1,6 +1,12 @@
 import { fail } from '../errors.js'
-import type { CompiledField } from './schema.js'
+import type { CompiledField, CompiledModel } from './schema.js'
 import type { Model } from './types.js'
+
+export function excludesEncryption(model: Model | CompiledModel, field: CompiledField) {
+  return Boolean(['relationship','userReference','assetUsage','identifier','polymorphicRelationship','computed'].includes(field.type) ||
+        field.relationTo || field.imageMap || field.opaqueReferences || model.path && field.name === 'slug' ||
+        'manualOrderField' in model && model.manualOrderField === field.name || 'upload' in model && model.upload)
+}
 
 // Run before search, dependency validation and physical compilation. Fields here
 // are newly compiled objects, never the application's shared declarations.
@@ -13,9 +19,7 @@ export function resolveEncryption(model: Model, fields: readonly CompiledField[]
       if (field.encrypted !== undefined && typeof field.encrypted !== 'boolean') invalid('encrypted must be a boolean.')
       const requested = field.encrypted ?? inherited
       if (inside !== undefined && field.encrypted !== undefined) invalid('Set encrypted on the whole JSON container.')
-      if (requested && (['relationship','userReference','assetUsage','identifier','polymorphicRelationship','computed'].includes(field.type) ||
-        field.relationTo || field.imageMap || field.opaqueReferences || model.path && field.name === 'slug' ||
-        'manualOrderField' in model && model.manualOrderField === field.name || 'upload' in model && model.upload))
+      if (requested && excludesEncryption(model, field))
         invalid('Structural or opaque field. Explicitly exclude it with encrypted: false or move payload into another field.')
       const group = field.type === 'group'
       if (requested) {
