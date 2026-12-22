@@ -5,7 +5,7 @@ import { useDashboardPrompt } from 'aonida/dashboard/components/dashboard-prompt
 import { messageText } from 'aonida/dashboard/i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { useState, useRef, useEffect } from 'react'
+import { lazy, Suspense, useState, useRef, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { recoveryField } from 'aonida/dashboard/models/components/draft-recovery.js'
@@ -18,6 +18,8 @@ import { displayValue, formatDate, humanize, isRecord } from 'aonida/dashboard/c
 import { InlineError } from 'aonida/dashboard/components/dashboard-states.js'
 import { LocaleLabel, localeName } from 'aonida/dashboard/components/locale-label.js'
 import { RevisionChangeList, RevisionValue, revisionChanges, revisionValue } from './revision-review.js'
+const ComparisonFields = lazy(() => import('./comparison-fields.js'))
+
 interface FieldHistoryRequest {
   readonly path: string
   readonly localized: boolean
@@ -178,6 +180,16 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
     const selectedRevision = availableRevisions.find(item => `revision:${item.id}` === other)
     return selectedRevision ? availableRevisions.filter(item => item.locale === selectedRevision.locale) : availableRevisions
   }
+  const restoreActions = (revision: DashboardRevision) => revision.operation !== 'unpublish' && canMutate && canRestoreRevision && (revision.locale ? [false, true] : [false]).map(includeShared =>
+                        <Button key={String(includeShared)} type="button" size="sm" variant="ghost" loading={pendingAction === `restore-revision-${revision.id}`} disabled={busy} onClick={() => void run(`restore-revision-${revision.id}`, async () => {
+                        if (!await prompt(t => ({ title: t(model.publishing ? 'editor.document.restoreRevisionTitle' : 'editor.document.restoreCurrentTitle'), description: !model.publishing
+                          ? t(includeShared ? 'editor.document.replaceCurrentShared' : 'editor.document.replaceCurrent') : includeShared
+                          ? t('editor.document.restoreSharedRevision') : t('editor.document.restoreRecordedValues'),
+                        confirmText: t('editor.document.restoreRevisionAction'), confirmIcon: icons.action.restore, cancelText: t('common.actions.cancel') }))) return
+                        await restore(revision, revision.locale, includeShared)
+                        await queryClient.invalidateQueries({ queryKey: revisionsKey })
+                        setView(undefined)
+                      })}><Icon icon={icons.action.restore} />{!model.publishing ? t(includeShared ? 'editor.document.restoreCurrentShared' : 'editor.document.restoreRevisionAction') : includeShared ? t('editor.document.restoreDraftWithShared') : t('editor.document.restoreDraft')}</Button>)
   const comparisonScope = comparisonResult?.scope === 'shared' ? { key: '', shared: true }
     : comparisonResult?.scope === 'localized' && scopedLocale ? { key: '', locale: scopedLocale } : { key: '' }
   const compared = comparisonResult?.left.snapshot && comparisonResult.right.snapshot
@@ -187,7 +199,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
     const revision = availableRevisions.find(item => `revision:${item.id}` === point)
     if (revision) {
       const scope = revision.locale ? localeName(revision.locale, metadata) : t('settings.contentReleases.document')
-      return <span>{revision.actorId ?? t('editor.document.unknownAuthor')} · {formatDate(revision.createdAt, i18n.language)} · {t(`editor.document.revisionOperations.${revision.operation}`, { defaultValue: humanize(revision.operation) })} · {scope}</span>
+      return <span className="wrap-anywhere">{revision.id} · {revision.actorId ?? t('editor.document.unknownAuthor')} · {formatDate(revision.createdAt, i18n.language)} · {t(`editor.document.revisionOperations.${revision.operation}`, { defaultValue: humanize(revision.operation) })} · {scope}</span>
     }
     if (!model.publishing) return <span>{t('editor.document.currentSaved')}</span>
     const stage = point === 'draft' ? 'draft' : 'published'
@@ -244,16 +256,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
                     {revision.changedFields?.length ? <Text size="xsmall" className="wrap-anywhere text-ui-fg-subtle">{revision.changedFields.join(', ')}</Text> : null}
                     <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="secondary" onClick={() => { setSelected(revision); setCheckpointName(undefined) }}><Icon icon={icons.action.preview} />{t('editor.document.viewRevision')}</Button>
                       <Button type="button" size="sm" variant="ghost" onClick={() => compare(revision)}><Icon icon={icons.content.collection} />{t('editor.document.compare')}</Button>
-                      {canMutate && canRestoreRevision && (revision.locale ? [false, true] : [false]).map(includeShared =>
-                        <Button key={String(includeShared)} type="button" size="sm" variant="ghost" loading={pendingAction === `restore-revision-${revision.id}`} disabled={busy} onClick={() => void run(`restore-revision-${revision.id}`, async () => {
-                        if (!await prompt(t => ({ title: t(model.publishing ? 'editor.document.restoreRevisionTitle' : 'editor.document.restoreCurrentTitle'), description: !model.publishing
-                          ? t(includeShared ? 'editor.document.replaceCurrentShared' : 'editor.document.replaceCurrent') : includeShared
-                          ? t('editor.document.restoreSharedRevision') : t('editor.document.restoreRecordedValues'),
-                        confirmText: t('editor.document.restoreRevisionAction'), confirmIcon: icons.action.restore, cancelText: t('common.actions.cancel') }))) return
-                        await restore(revision, revision.locale, includeShared)
-                        await queryClient.invalidateQueries({ queryKey: revisionsKey })
-                        setView(undefined)
-                      })}><Icon icon={icons.action.restore} />{!model.publishing ? t(includeShared ? 'editor.document.restoreCurrentShared' : 'editor.document.restoreRevisionAction') : includeShared ? t('editor.document.restoreDraftWithShared') : t('editor.document.restoreDraft')}</Button>)}
+                      {restoreActions(revision)}
                     </div>
                     {selected?.id === revision.id && <div className="grid gap-2 rounded-md bg-ui-bg-subtle p-3">
                       <RevisionSnapshot client={client} model={model} document={document} revision={revision} />
@@ -306,7 +309,7 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
         <FocusModal.Body className="min-h-0"><div className="mx-auto grid max-w-[920px] gap-3 px-6 py-5">
           <div className="grid gap-1"><FocusModal.Description className="font-medium text-ui-fg-base">{getDocumentTitle(model, document) ?? model.label}</FocusModal.Description>
             <Text size="xsmall" className="text-ui-fg-subtle">{model.label}{scopedLocale ? ` · ${localeName(scopedLocale, metadata)}` : ''}</Text></div>
-          <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">{([
+          <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">{([
             { value: left, onChange: setLeft, key: 'compareBefore' },
             { value: right, onChange: setRight, key: 'compareAfter' },
           ] as const).map(({ value, onChange, key }, index) => <div key={key} className="grid min-w-0 gap-1.5">
@@ -314,26 +317,32 @@ export function DocumentHistory({ model, document, locale, workspace, metadata, 
               <Select.Trigger aria-label={t(`editor.document.${key}`)}><Select.Value /></Select.Trigger><Select.Content>
                 <Select.Item value="draft">{t(model.publishing ? 'editor.document.currentDraft' : 'editor.document.currentSaved')}</Select.Item>{model.publishing && <Select.Item value="published">{t('editor.document.currentPublished')}</Select.Item>}
                 {revisionOptions(index === 0 ? right : left).map(revision => <Select.Item key={revision.id} value={`revision:${revision.id}`}>{revisionLabel(revision)}</Select.Item>)}
-              </Select.Content></Select><Text size="xsmall" className="min-h-4 text-ui-fg-subtle">{comparisonSource(value, index === 0 ? 'left' : 'right')}</Text></div>)}
+              </Select.Content></Select><Text size="xsmall" className="min-h-4 text-ui-fg-subtle">{comparisonSource(value, index === 0 ? 'left' : 'right')}</Text>
+            {model.publishing && comparison.isSuccess && left !== right && availableRevisions.filter(rev => 'revision:' + rev.id === value)
+              .map(rev => <div key={rev.id} className="flex flex-wrap gap-1">{restoreActions(rev)}</div>)}
+          </div>)}
             <IconButton type="button" size="small" variant="ghost" aria-label={t('editor.document.swapVersions')} title={t('editor.document.swapVersions')}
               disabled={left === right} onClick={() => { setLeft(right); setRight(left) }}><icons.control.sort aria-hidden="true" /></IconButton>
           </div>
+          {error !== undefined && <Text role="alert" size="small" className="text-ui-fg-error">{messageText(t, error)}</Text>}
+          {revisions.data?.pagination && revisions.data.pagination.mode === 'page' && (revisions.data.pagination.total?.pages ?? 1) > page &&
+            <Button type="button" variant="secondary" disabled={revisions.isFetching} onClick={() => setPage(current => current + 1)}>{t('editor.document.moreVersions')}</Button>}
           {left === right ? <Text size="small">{t('editor.document.selectVersion')}</Text> : comparison.isError ? <InlineError error={comparison.error} retrying={comparison.isFetching} retry={() => void comparison.refetch()} />
             : comparison.isPending ? <Text size="small" role="status">{t('editor.document.loadingComparison')}</Text>
             : comparisonResult && (!comparisonResult.left.snapshot || !comparisonResult.right.snapshot) ? <Text size="small">{t('editor.document.noSavedComparison', { version: comparisonLabel(!comparisonResult.left.snapshot ? left : right) })}</Text>
             : <><div className="flex flex-wrap items-center justify-between gap-3 border-y border-ui-border-base py-3">
-              <Text size="small" className="font-medium">{t('editor.document.comparisonChanges', { count: comparisonResult?.diff.changedFields.length ?? 0 })}</Text>
+              <Text size="small" className="font-medium">{t('editor.document.comparisonChanges', { count: compared.filter(change => !equalContent(change.before, change.after)).length })}</Text>
               <label className="flex items-center gap-2 text-sm"><span>{t('editor.document.onlyChanges')}</span><Switch checked={onlyChanges} onCheckedChange={setOnlyChanges} aria-label={t('editor.document.onlyChanges')} /></label>
             </div>
               {[comparisonResult?.left, comparisonResult?.right].map((source, index) => source?.unavailablePaths?.length ? <Text size="xsmall" className="wrap-anywhere text-ui-fg-subtle" key={index}>
                 {t('editor.document.comparisonUnknownFields', { version: comparisonLabel(index === 0 ? left : right) })} {source.unavailablePaths.join(', ')}
-              </Text> : null)}{compared.length ? <RevisionChangeList changes={compared} metadata={metadata}
-                before={comparisonLabel(left)} after={comparisonLabel(right)} renderValue={(field, value, locale) => <FieldValue field={field} value={value} locale={locale} metadata={metadata} />} />
+              </Text> : null)}{compared.length ? <Suspense fallback={<Text size="small">{t('editor.document.loadingComparison')}</Text>}><ComparisonFields key={JSON.stringify([left, right, onlyChanges])} model={model} changes={compared} metadata={metadata}
+                before={comparisonLabel(left)} after={comparisonLabel(right)} renderValue={(field, value, locale) => <FieldValue field={field} value={value} locale={locale} metadata={metadata} />} /></Suspense>
                 : <div className="grid justify-items-center gap-2 rounded-lg border border-dashed border-ui-border-base px-6 py-12 text-center"><icons.status.success className="size-6 text-ui-tag-green-text" aria-hidden="true" />
                   <Text size="small" className="font-medium">{t(onlyChanges ? 'editor.document.noComparisonChanges' : 'editor.document.noComparableFields')}</Text>
                   <Text size="xsmall" className="max-w-md text-ui-fg-subtle">{t('editor.document.comparisonReadOnly')}</Text></div>}</>}
         </div></FocusModal.Body>
-        <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.close')}</Button></FocusModal.Close></FocusModal.Footer>
+        <FocusModal.Footer><Button type="button" variant="secondary" onClick={() => setView(undefined)}>{t('editor.document.returnToEditor')}</Button><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.close')}</Button></FocusModal.Close></FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>}
   </>

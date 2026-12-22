@@ -12,6 +12,10 @@
 
 **VERIFIED** with the [packed Dashboard](aonida/dashboard.md#navigation-feedback) in Chromium. Slow reads keep the shell, block stale interactions and show delayed progress. Cached history did not flash or repeat the list request. Interruption, reduced motion, lazy Orders and recovery after one denied read passed.
 
+## Side-by-side revision comparison
+
+**VERIFIED** [history workflow](aonida/dashboard.md#revision-comparison) against the existing schema-aware diff and restoration path. Two comparison reads covered initial display and swap in packed Chromium. Change navigation, all fields, a narrow viewport and returning to the editor worked. Focused source and PostgreSQL cases cover stable rows, locale boundaries, unavailable history, hidden values, stale restoration and encrypted comparison counts.
+
 ## CLI model inspection
 
 [Example Usage](aonida/cli-and-diagnostics.md#example-usage--audit-a-customer-before-import) · [Offline regression](../packages/aonida/src/model-inspection.test.ts). Model reports expose effective field provenance, encryption, search participation, lifecycle and planned indexes. Inspection omits default values and installation-bound lookup names. Use explicit database inspection for schema drift.
