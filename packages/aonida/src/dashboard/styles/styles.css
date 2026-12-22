@@ -113,3 +113,27 @@
     cursor: nesw-resize;
   }
 }
+
+@keyframes dashboard-navigation {
+  from { transform: scaleX(.04); }
+  to { transform: scaleX(.92); }
+}
+[data-navigation-progress="loading"] {
+  animation: dashboard-navigation 2s cubic-bezier(.15,.55,.3,1) forwards;
+  transition: transform 140ms ease-out;
+}
+[data-navigation-progress="complete"] {
+  transform: scaleX(1);
+  opacity: 0;
+  transition: transform 100ms ease-out, opacity 80ms 100ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-navigation-progress] { animation: none; transition: none; }
+}
+[data-content-gutter][data-navigating] {
+  opacity: .78;
+  transition: opacity 140ms 200ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-content-gutter][data-navigating] { opacity: 1; transition: none; }
+}

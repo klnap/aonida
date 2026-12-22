@@ -69,6 +69,7 @@ export function mediaCatalogOptions(client: DashboardClient, state: MediaViewSta
     queryKey: [...mediaQueryKey, input] as const,
     queryFn: ({ signal }) => client.mediaCatalog(input, signal),
     staleTime: 20_000,
+    retryOnMount: false, // The route may already have awaited a failed cold read.
     enabled: !invalidRange && models.length > 0 && (collection === undefined || models.includes(collection)),
   }) }
 }

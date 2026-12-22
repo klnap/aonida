@@ -47,6 +47,7 @@ import type { DashboardBootstrap, DashboardDocumentResult, DashboardModel } from
 import { DashboardAuthRequiredError } from 'aonida/contracts/dashboard'
 import type { RichTextFeatureDefinition } from 'aonida/models/types'
 import { localeName } from '../components/locale-label.js'
+import { PendingPage } from '../layouts/navigation-progress.js'
 import { Shell, Topbar } from '../layouts/shell.js'
 import { DashboardBrandingProvider, useDashboardBranding } from '../layouts/branding.js'
 import type { DashboardBranding } from '../layouts/branding.js'
@@ -136,10 +137,11 @@ const collectionIndexRoute = createRoute({
   getParentRoute: () => collectionRoute,
   path: '/',
   loaderDeps: ({ search: { queryPlayground: _overlay, view: _view, ...search } }) => search,
-  loader: ({ context, params, deps, cause }) => {
+  loader: ({ context, params, deps, cause, preload, location }) => {
     const model = context.queryClient.getQueryData<DashboardBootstrap>(bootstrapOptions(context.client).queryKey)?.models.find(item => item.id === params.model)
-    if (model?.singleton) return prefetchDocument(context, params.model, undefined, deps)
-    return prefetchCollection(context, params.model, deps, cause === 'stay')
+    const pending = model?.singleton ? prefetchDocument(context, params.model, undefined, deps)
+      : prefetchCollection(context, params.model, deps, cause === 'stay')
+    if (!preload && context.changingPage(location.pathname)) return pending
   },
 })
 const collectionCreateRoute = createRoute({ getParentRoute: () => collectionRoute, path: 'create', component: CreateModelRoute })
@@ -148,8 +150,10 @@ const documentRoute = createRoute({
   getParentRoute: () => collectionRoute,
   path: '$id',
   loaderDeps: ({ search: { queryPlayground: _overlay, ...search } }) => search,
-  loader: ({ context, params, deps }) => {
-    if (isDocumentId(params.id)) return prefetchDocument(context, params.model, params.id, deps)
+  loader: ({ context, params, deps, preload, location }) => {
+    if (!isDocumentId(params.id)) return
+    const pending = prefetchDocument(context, params.model, params.id, deps)
+    if (!preload && context.changingPage(location.pathname)) return pending
   },
   component: ExistingModelRoute,
 })
@@ -158,7 +162,11 @@ const mediaRoute = createRoute({
   path: dashboardRoutes.media,
   validateSearch: normalizeMediaView,
   loaderDeps: ({ search }) => ({ ...normalizeMediaView(search), stage: search.stage }),
-  loader: ({ context, deps }) => { if (deps.stage !== 'published') prefetchMedia(context, deps) },
+  loader: ({ context, deps, preload, location }) => {
+    if (deps.stage === 'published') return
+    const pending = prefetchMedia(context, deps)
+    if (!preload && context.changingPage(location.pathname)) return pending
+  },
   component: () => <DashboardView name="MediaLibraryRoute" />,
 })
 const mediaDetailRoute = createRoute({
@@ -483,7 +491,7 @@ function ModelRoute(): UI {
   if (routeId !== collectionIndexRoute.id) return <DashboardNotFound />
   const page = registry?.pages.find(candidate => candidate.path === '/' + segment)
   if (!page || page.available?.(pageContext(data, stage, locale)) === false) return <DashboardNotFound />
-  return <Suspense fallback={<Skeleton className="h-72 w-full" />}><page.component key={page.id} /></Suspense>
+  return <Suspense fallback={<PendingPage />}><page.component key={page.id} /></Suspense>
 }
 
 function pageContext(bootstrap: DashboardBootstrap | undefined, stage: 'draft' | 'published', locale?: string) {
@@ -539,7 +547,8 @@ function DashboardRouter() {
     historyDestination.current = undefined
     return destination?.key === key ? destination?.locale : undefined
   }
-  return <RouterProvider router={router} context={{ client, queryClient, consumeHistoryLocale }} />
+  const changingPage = (path: string) => !!router.state.resolvedLocation && router.state.resolvedLocation.pathname !== path
+  return <RouterProvider router={router} context={{ client, queryClient, consumeHistoryLocale, changingPage }} />
 }
 
 function playgroundOriginHref(href: string): string {
@@ -1225,7 +1234,7 @@ function UIPlaygroundRoute(): UI {
   const client = useDashboardClient()
   const bootstrap = useBootstrap()
   if (!enabled || !bootstrap.data?.workspaceIdentity || isUnavailableResource(bootstrap.error)) return <NotFound title={t('errors.pageNotFound')} detail={t('developer.uiPlayground.disabled')} />
-  return <Suspense fallback={<Skeleton className="h-72 w-full" />}><DashboardView name="UIPlayground" key={bootstrap.data.workspaceIdentity} client={client} workspaceIdentity={bootstrap.data.workspaceIdentity} headerPattern={<HeaderPattern />} /></Suspense>
+  return <Suspense fallback={<PendingPage />}><DashboardView name="UIPlayground" key={bootstrap.data.workspaceIdentity} client={client} workspaceIdentity={bootstrap.data.workspaceIdentity} headerPattern={<HeaderPattern />} /></Suspense>
 }
 
 function BootstrapState({ error, retrying = false }: { error: Error | null; retrying?: boolean }): UI {
@@ -1248,7 +1257,7 @@ function SettingsSubpage(): UI {
   const { data, error } = useBootstrap()
   const page = findSettingsSubpage(registry, _splat)
   if (!data || isUnavailableResource(error) || !page || page.available?.(pageContext(data, stage, locale)) === false) return <DashboardNotFound />
-  return <Suspense fallback={<Skeleton className="h-72 w-full" />}><page.component key={page.id} /></Suspense>
+  return <Suspense fallback={<PendingPage />}><page.component key={page.id} /></Suspense>
 }
 
 function ExtensionRoute(): UI {
@@ -1273,7 +1282,7 @@ function ExtensionView({ extension, contribution, recordId, stage, locale }: {
   if (!data || isUnavailableResource(error) || !route || route.available?.(pageContext(data, stage, locale)) === false) return <DashboardNotFound />
   const key = JSON.stringify([extension, contribution, recordId, data.sessionRow, data.accessScope])
   if (recordId && !route.record) return <DashboardNotFound />
-  return <Suspense fallback={<Skeleton className="h-72 w-full" />}>{recordId && route.record
+  return <Suspense fallback={<PendingPage />}>{recordId && route.record
     ? <route.record key={key} documentId={recordId} />
     : <route.component key={key} />}</Suspense>
 }
@@ -1284,7 +1293,7 @@ function HomeView(): UI {
   const { stage = 'draft', locale } = homeRoute.useSearch()
   const navigate = homeRoute.useNavigate()
   const router = useRouter<DashboardRouterInstance>()
-  if (Home) return <Suspense fallback={<Skeleton className="h-72 w-full" />}><Home /></Suspense>
+  if (Home) return <Suspense fallback={<PendingPage />}><Home /></Suspense>
   if (!workspace) return null
   const { selection } = resolveLocaleScope(workspace.bootstrap, undefined, locale)
   const context = { stage, locale: selection, view: 'home' }
