@@ -1,4 +1,5 @@
 import { dashboardActions } from 'aonida/contracts/dashboard'
+import { GlossaryHints } from './glossary-hints.js'
 import { FieldEditing, patchPaths } from './field-editing.js'
 import { autosaveInterval as intervalFor, scheduleAutosave } from './autosave.js'
 import { occurrencePath } from './occurrence-path.js'
@@ -2154,7 +2155,9 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
       toast.error(error instanceof EditorialClipboardError ? uiMessage(`editor.document.clipboard.${error.reason}`) : uiMessage('localization.copyFailed'))
     } finally { copyInFlight.current = false }
   }
-  const translationAvailable = useBootstrap().data?.translationAvailable === true
+  const configuration = useBootstrap().data
+  const translationAvailable = configuration?.translationAvailable === true
+  const glossarySource = workspace.sourceLocale ?? configuration?.defaultLocale ?? workspace.locales.find(item => item.started)?.locale
   const translateFromLocale = async (sourceLocale: string) => {
     if (copyDisabled.current || !translationAvailable || !onTranslateRequest) return
     const sourceIndex = workspace.locales.findIndex(item => item.locale === sourceLocale)
@@ -2208,6 +2211,13 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
         copyFromLocales,
         translateFromLocales,
       }} onFieldHistory={onFieldHistory ? (fieldPath, localized, _locale, identity) => onFieldHistory(fieldPath, localized, variant.locale, identity) : undefined} />}
+    {model.id !== 'translationGlossary' && glossarySource && glossarySource !== variant.locale &&
+      ['text', 'textarea', 'richText'].includes(field.type) && configuration?.models.some(item => item.id === 'translationGlossary') &&
+      <GlossaryHints model={model.id} field={path} sourceLocale={glossarySource} locale={variant.locale}
+        source={valueAt(workspace.locales.find(item => item.locale === glossarySource)?.values, path)} target={value}
+        apply={readOnly || disabled || field.type === 'richText' ? undefined : term => {
+          if (!copyDisabled.current && !form.getValues(name)) form.setValue(name, term, { shouldDirty: true, shouldValidate: true })
+        }} />}
     {review && reviewState && <TranslationReview field={field} path={path} variant={variant} workspace={workspace} state={reviewState} renderValue={renderValue}
       model={model} client={client} metadata={metadata} flush={flush} onClose={() => setReview(false)} onRestoreFocus={event => {
         if (reviewTrigger.current?.isConnected) { event.preventDefault(); reviewTrigger.current.focus() }
