@@ -777,6 +777,8 @@ export const en = {
     },
   },
   calendar: {
+    release: 'Release', allReleases: 'All events', mine: 'Scheduled by me', newSchedule: 'Create schedule',
+    chooseModel: 'Choose a model', chooseLocale: 'Choose a language',
     title: 'Content Calendar', subtitle: 'A schedule of editorial publication activity.',
     previous: 'Previous period', next: 'Next period', today: 'Today', periodNavigation: 'Calendar period navigation',
     selectDate: 'Select date', selectDay: 'Select {{date}}', view: 'Calendar view', month: 'Month', week: 'Week', agenda: 'Agenda',
