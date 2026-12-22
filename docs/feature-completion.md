@@ -4,6 +4,17 @@
 
 **Maintenance** · [Engineering verification policy](quality-gates.md) · [Graph regressions](../tooling/maintainers/verification.test.mjs). Focused local checks, a distribution build without Playground and strict framework and BullMQ checks during emission. Full offline gates remain on PRs and integrated main.
 
+## Stage 15.7 · External module qualification
+
+[Example Usage](../examples/allocations/README.md) · [Two-session check](../examples/allocations/verify.mjs) · [Module author guide](aonida/external-modules.md)
+
+**CONDITIONAL GO for Atlas development** within the supported module, transaction and deployment boundaries. Scope calendar readers to authorized resources, reconcile contention and schedule durable processing. The small calendar demonstrates an invariant. Domain-specific cancellation, retention, capacity and high-contention behavior need application tests. Production, public release and production Remote MCP remain NO-GO. F8 remains open.
+
+- **VERIFIED** with local archives on two disposable PostgreSQL 18.7 hosts using different keys. Strict NodeNext author and consumer checks enabled library checking. Node and Bun exercised installed modules, the independent Orders and Inventory histories, an optional peer, a consented extension and a Vite build. Host B retained record identifiers, encrypted data, links, English drafts, publication and revisions across local, installed, disabled and re-enabled catalog ownership and the 1.1 package upgrade. Application migration files and the catalog snapshot stayed unchanged. Only the Inventory owner needed its new migration.
+- **VERIFIED** with two actors and overlapping dates. One reservation committed. The other hit lock contention and a fresh attempt rejected the overlap. Adjacent dates succeeded. An injected job insertion failure rolled back both models, audit, outbox, jobs and receipt. Management denied PATCH, forged metadata and an anonymous call (403, 400, 401). The employee executed and replayed the same intent (200 twice). Standard worker batches and bounded App calls processed jobs and deliveries.
+- **VERIFIED** for the measured read. One authenticated page with one or five orders used six driver statements on one connection per call in both repetitions. Reused the Stage 15.6.9 and 15.6.10 enforcement, expiration, bulk, transfer, restore, Dashboard Chromium, startup and bundle evidence below. Framework and Orders inputs were unchanged through PR #88. The new rental example adds no browser entry.
+- **DEFERRED** deployment-specific sizing and independent security assessment. No framework blocker reproduced. No Atlas implementation or deployment was performed.
+
 ## Stage 15.6.10 · External module integration and public API consistency
 
 [Example Usage and upgrade guide](aonida/external-modules.md) · [Dashboard routes](aonida/dashboard.md#module-record-routes) · [Orders](../examples/orders/README.md) · [Owner replay](../packages/aonida/postgres-test/portable-indexes.test.ts) · [Request and tag regressions](../packages/aonida/postgres-test/app-documents.test.ts)
