@@ -171,6 +171,18 @@ try {
     const instructions = join(starter, 'AGENTS.md')
     const original = await readFile(instructions, 'utf8')
     const cli = join(cwd, 'node_modules/.bin/aonida')
+    const nodeCli = join(cwd, 'node_modules/aonida', packages.get('aonida').manifest.bin.aonida)
+    await assert.rejects(
+      run('node', [nodeCli, 'config:validate', '--json'], { ...options, cwd: starter }),
+      error => {
+        assert.equal(error.code, 1)
+        const { diagnostic, phase } = JSON.parse(error.stdout)
+        assert.equal(phase, 'configuration')
+        assert.equal(diagnostic.code, 'COMMAND_FAILED')
+        assert.match(diagnostic.message, /bun run aonida .*app\.config\.ts/)
+        return true
+      },
+    )
     const docs = join(cwd, 'node_modules/aonida/dist/docs')
     const check = () => run(cli, ['agents:update', '--check'], { ...options, cwd: starter })
     await check()
@@ -236,6 +248,17 @@ createClient({})
 `,
     )
     const config = join(cwd, 'app.config.ts')
+    await writeFile(config, "export { default } from './missing-source.js'")
+    await assert.rejects(
+      run('node', [nodeCli, 'config:validate', '--json'], options),
+      error => {
+        assert.equal(error.code, 1)
+        const { diagnostic } = JSON.parse(error.stdout)
+        assert.equal(diagnostic.code, 'IMPORT_FAILED')
+        assert.match(diagnostic.remediation, /app\.config\.ts .*bun run aonida/)
+        return true
+      },
+    )
     const source = await readFile(new URL('./fixtures/blog.ts.txt', import.meta.url), 'utf8')
     await writeFile(config, source.replace("reference('author')", "reference('unknown')"))
     await assert.rejects(
