@@ -864,6 +864,23 @@ export const en = {
 
   // Content locale selection, translation, and shared fields.
   localization: {
+    glossary: {
+      title: 'Translation glossary',
+      unavailable: 'Cannot load glossary suggestions.',
+      loading: 'Checking terminology…',
+      scope: 'Suggestions for {{source}} → {{target}} · glossary page {{page}}',
+      empty: 'No matching terms on this page.',
+      keep: 'Keep the original name.',
+      alternatives: 'Also accepted · {{terms}}',
+      avoid: 'Avoid · {{terms}}',
+      protected: 'Check the protected name in this translation.',
+      missing: 'Check whether a preferred term fits here.',
+      discouraged: 'This translation contains a discouraged term.',
+      apply: 'Insert into empty field',
+      copy: 'Copy term',
+      copied: 'Term copied',
+      copyError: 'Select the term and copy it manually.',
+    },
     grid: {
       title: 'Translations — {{model}}',
       copySource: 'Copy source value',

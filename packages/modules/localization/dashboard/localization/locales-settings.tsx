@@ -287,8 +287,12 @@ export function LocalesSettings() {
         project: state?.projectName || t('settings.locales.thisProject', { defaultValue: 'this project' }),
         defaultValue: 'Manage content languages and localization policies.',
       })}
-      actions={tab === 'locales' && <Button ref={addButton} type="button" disabled={!canEdit || busy}
-        onClick={() => showEditor({ kind: 'add' })}><Icon icon={dashboardIcons.action.create} />{t('settings.locales.add')}</Button>} />
+      actions={<>
+        {models.some(model => model.id === 'translationGlossary' && model.access?.read !== false) &&
+          <Button type="button" variant="secondary" onClick={() => void navigate({ to: dashboardRoutes.model,
+            params: { model: 'translationGlossary' }, search: {} })}>{t('localization.glossary.title')}</Button>}
+        {tab === 'locales' && <Button ref={addButton} type="button" disabled={!canEdit || busy}
+        onClick={() => showEditor({ kind: 'add' })}><Icon icon={dashboardIcons.action.create} />{t('settings.locales.add')}</Button>}</>} />
     <Page.Body>
       <Tabs value={tab} onValueChange={value => {
         if (value !== 'locales' && value !== 'model-policies') return
