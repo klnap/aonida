@@ -17,6 +17,87 @@ The entry exports a `DashboardConfig` from `aonida/dashboard`. Register pages an
 
 Import `aonida/dashboard.css` in the application stylesheet before application overrides. Keep custom CSS and browser environment values in the Dashboard application boundary.
 
+## Shell and Sidebar
+
+Use `Dashboard({ shell: MyShell })` in the browser entry. Without a replacement the workspace renders `<Shell />`. The workspace owns authentication, cache isolation, routing, keyboard shortcuts and unsaved change protection. Render a single `Shell.Outlet` for the active page. Keep `Shell.Root` and `Shell.Main` for skip navigation, mobile focus, scroll restoration and delayed route progress.
+
+### Use Cases
+
+- A museum can group its authorized Loan and Exhibit models in a custom sidebar. Unknown and unavailable models render nothing. Model links reuse the current workspace destination, icon, localized label and routing rules. A hidden link does not change server access.
+- A focused review screen can omit the Sidebar and retain the page outlet. Include `Shell.Header` without children to reuse automatic breadcrumbs and utilities. When supplying children, place `Shell.Header.Actions` and the desired slots explicitly.
+- Auth contributes `auth.account` to `sidebar.footer`. Collaboration contributes `collaboration.team` to `shell.header.end`. A host can replace or disable each independently. A custom menu can use `useShellControls()` for theme, languages and shortcut commands. Keep a way to sign out when replacing the account menu.
+
+### Example Usage
+
+```tsx
+import { Dashboard, Shell, Sidebar, Slot } from 'aonida/dashboard'
+
+function MuseumShell() {
+  return (
+    <Shell.Root>
+      <Sidebar>
+        <Sidebar.Header>
+          <Sidebar.Brand />
+          <Slot name="sidebar.header" />
+        </Sidebar.Header>
+        <Sidebar.Content>
+          <Sidebar.Group label="Operations">
+            <Sidebar.Item model="loan" />
+            <Sidebar.Item model="exhibit" />
+          </Sidebar.Group>
+          <Sidebar.Separator />
+          <Slot name="sidebar.content" />
+        </Sidebar.Content>
+        <Sidebar.Footer><Slot name="sidebar.footer" /></Sidebar.Footer>
+      </Sidebar>
+      <Shell.Main>
+        <Shell.Header />
+        <Shell.Content><Shell.Outlet /></Shell.Content>
+      </Shell.Main>
+    </Shell.Root>
+  )
+}
+
+export default Dashboard({ shell: MuseumShell })
+```
+
+Use `<Sidebar.Navigation />` for the current section's navigation tree. Use `<Sidebar />` without children for the complete default sidebar, including the section rail, search, layout preferences and settings navigation. The default shell waits 200 ms before displaying a thin progress indicator for page transitions. Background refreshes do not activate it.
+
+## Slots
+
+### Use Cases
+
+A conservation module can add a history panel to the Inventory module's own audit slot. A host can replace one panel, disable a contribution or change its placement without forking either module. UI permission checks only limit presentation. Authorize every data request on the server.
+
+### Example Usage
+
+In the Inventory browser declaration, set `ownsSlots: ['module.inventory.audit']` and render `<Slot name="module.inventory.audit" context={{ model: 'exhibit' }} />` in the view. Declare Inventory as a direct module dependency of Conservation on the server.
+
+```tsx
+import { Dashboard } from 'aonida/dashboard'
+import { Inventory } from './inventory'
+import { History } from './history'
+
+const conservation = Dashboard({
+  id: 'conservation',
+  slots: {
+    'module.inventory.audit': {
+      id: 'history', model: 'exhibit', component: History,
+      permission: 'conservation:read', order: 20,
+    },
+  },
+})
+
+export default Dashboard({
+  modules: [Inventory, conservation],
+  extensions: { 'conservation.history': { order: 10 } },
+})
+```
+
+The generated host binds module IDs and direct dependencies. Use `slots` directly on the host for application contributions under the `app` namespace. A component alone takes the slot name as its contribution ID. Give each array entry a distinct local ID. Override a qualified ID with `false` or replace its `component`. A replacement retains the original model and permission filters.
+
+Order defaults to 100. Lower numbers come first, with qualified IDs breaking ties. Use increments of ten to leave room. Within one slot, `before` and `after` take priority. Prefix an optional reference with `?`, as in `after: '?conservation.history'`. Missing mandatory targets and cycles fail during registration. Use React.lazy for expensive components. Set `optional: true` only for nonessential widgets that can disappear after a rendering failure. Dashboard request and authentication failures propagate.
+
 ## Contributions and replacements
 
 Use `routes` to add pages, `actions` to add commands and `widgets` to render components in existing zones. Route and action IDs are local to the extension. For example, an extension named `orders` can register the action `inspect` with label key `modules.orders.inspect`. The ID must match `^[a-z][a-zA-Z0-9-]{0,62}$`. A dotted action ID can pass TypeScript and still fail Dashboard registration.
