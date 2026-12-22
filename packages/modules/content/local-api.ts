@@ -1,3 +1,4 @@
+import { previewPlan, previewAccess, expandPreview } from './publication/perspective.js'
 import { coverageCondition } from 'aonida/contracts/dashboard'
 import { assertImmutable, initializeFields } from './field-policies.js'
 import { normalizePatch } from './normalize-patch.js'
@@ -1447,7 +1448,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return { search: { query: input.search, fields: administrativeFields(model, schema.models, input.context), relevance: !input.sort?.length } }
   }
 
-  async function findInSnapshot(model: CompiledModel, input: FindInput, connection: DatabaseOperations): Promise<FindResult> {
+  async function findInSnapshot(model: CompiledModel, input: FindInput, connection: DatabaseOperations,
+    manifest?: Awaited<ReturnType<typeof previewPlan>>, budget = { remaining: 300 }): Promise<FindResult> {
+    if (input.perspective !== undefined && !manifest) {
+      manifest = await previewPlan(connection, schema.models, input, model)
+      input = { ...input, stage: 'published' }
+    }
     const locale = await resolveLocale(model, input.locale, connection)
     const plan = normalizePagination(input.pagination, contentOptions?.pagination)
     const { limit, offset } = plan
@@ -1460,16 +1466,35 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const stage = resolveStage(model, input.stage)
     const search = searchOptions(model, input)
     const output = measurementOutput(model, input.units)
-    const binding = { operation: 'find', ...(input.units && { units: input.units }), model: model.id, schema: model.fields, locale, stage, sort, where, search,
+    const binding = { operation: 'find', ...(manifest && { perspective: input.perspective, releaseVersion: manifest.version }), ...(input.units && { units: input.units }), model: model.id, schema: model.fields, locale, stage, sort, where, search,
       tags: input.tags, allLocales: input.allLocales, translation: input.translation, publication: input.publication,
       actor: input.context?.actor, authorization: input.context?.authorization }
-    const result = await connection.findDocuments({ model: model.id, ...search, ...await coveragePlan(model, where, connection),
+    const result = await connection.findDocuments({ model: model.id, ...(manifest && { preview: manifest.byModel.get(model.id) ?? [] }), ...search, ...await coveragePlan(model, where, connection),
       window: { plan, secret: contentOptions?.cursorSecret, binding }, ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
     let docs = await Promise.all(result.records.map(record => {
       if (model.localization !== 'none' && !record.localeDocument && !input.allLocales && input.translation !== 'missing' && input.translation !== 'unpublished' && !includesMissingLocale(where)) throw new OperationError('DATABASE_OPERATION_ERROR', `Adapter returned a document without locale "${locale}".`)
       const document = composeDocument(model, record)
       return decorateComputed(model, document, connection, stage, input.context).then(computed => stage === 'published' ? publicDocument(model, computed) : computed)
     }))
+    if (manifest && input.perspective?.depth) {
+      const perspective = input.perspective
+      await expandPreview(model, docs, input.perspective.depth, async (id, ids, depth) => {
+        if ((budget.remaining -= ids.length) < 0) throw new OperationError('QUERY_VALIDATION_ERROR', 'Release expansion exceeds the relationship budget.')
+        const target = resolveModel(id)
+        previewAccess(target, schema.models, input.context)
+        const records: LocalDocument[] = []
+        const size = Math.min(100, contentOptions?.pagination?.maxLimit ?? 100)
+        for (let offset = 0; offset < ids.length; offset += size) {
+          const nested = await findInSnapshot(target, {
+            model: id, perspective: { ...perspective, depth }, stage: target.publishing ? 'published' : 'draft',
+            ...(input.context && { context: input.context }), ...(target.localization !== 'none' && locale ? { locale } : {}),
+            where: { id: { in: ids.slice(offset, offset + size) } }, pagination: { limit: size },
+          }, connection, manifest, budget)
+          records.push(...nested.results)
+        }
+        return records
+      })
+    }
     if (stage === 'draft' && model.publishing && docs.length) {
       const metadata = await getLifecycleMetadata({ model: model.id, ids: docs.map(document => document.id), ...(locale ? { locale } : {}) }, connection, result.records)
       const byId = new Map(metadata.map(item => [item.id, item]))
@@ -1481,7 +1506,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }) }
   }
 
-  async function findById(input: FindByIdInput, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {
+  async function findById(input: FindByIdInput & Pick<FindInput, 'perspective'>, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {
+    if (input.perspective !== undefined) {
+      assertTypeId(input.id, 'doc')
+      return (await find({ ...input, where: { id: { eq: input.id } }, pagination: { limit: 1 } }, transaction)).results[0] ?? null
+    }
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
     assertTypeId(input.id, 'doc')
@@ -1509,6 +1538,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   async function count(input: Omit<FindInput, 'sort' | 'pagination'>, transaction?: DatabaseTransaction): Promise<number> {
+    if (input.perspective !== undefined) {
+      const page = await find({ ...input, pagination: { mode: 'page', limit: 1, total: true } }, transaction)
+      if (!page.pagination || !('total' in page.pagination) || !page.pagination.total) throw new OperationError('INVALID_PAGINATION', 'Release counts require exact totals.')
+      return page.pagination.total.items
+    }
     if (!transaction && input.where) {
       const adapter = requireDatabase()
       const requested = (where: import('./types.js').Where): boolean => Boolean(coverageCondition(fieldRecord(where.$translation).eq)) ||
@@ -1529,10 +1563,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return (await connection.findDocuments({ model: model.id, ...await coveragePlan(model, where, connection), ...searchOptions(model, input), ...(input.tags ? { tags: input.tags } : {}), ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [], limit: 0, offset: 0 })).totalDocs
   }
 
-  async function getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {
+  async function getSingleton(input: Pick<FindInput, 'perspective'> & { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
     if (!model.singleton) throw new OperationError('INVALID_OPERATION', `Model "${model.id}" is not a singleton.`)
+    if (input.perspective !== undefined) return (await find({ ...input, pagination: { limit: 1 } }, transaction)).results[0] ?? null
     const locale = await resolveLocale(model, input.locale, connection)
     const stage = resolveStage(model, input.stage)
     const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage }))

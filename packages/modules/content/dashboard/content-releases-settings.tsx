@@ -1,5 +1,7 @@
+import { Link } from '@tanstack/react-router'
+import { dashboardRoutes } from 'aonida/dashboard/navigation/dashboard-routes.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
-import { useEffect, useMemo, useState } from 'react'
+import { useId, useEffect, useMemo, useState } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { DashboardContentRelease, DashboardContentReleaseEntry } from 'aonida/contracts/dashboard'
@@ -33,6 +35,7 @@ export function ContentReleasesSettings() {
   const initialOperation = (id?: string): Selection['operation'] => models.some(model => model.id === id && dashboardActions(model).publish) ? 'publish' : 'unpublish'
   const available = (release: DashboardContentRelease) => release.entries.every(entry => models.some(model =>
     model.id === entry.model && dashboardActions(model)[entry.operation] && (!entry.revisionIds?.length || dashboardActions(model).restore)))
+  const [preview, setPreview] = useState(false)
   const [selected, setSelected] = useState<DashboardContentRelease>()
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get('releaseId')
@@ -205,8 +208,12 @@ export function ContentReleasesSettings() {
         <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.next} onClick={() => setPage(page + 1)}>{t('common.actions.next')}</Button>
       </div>}
     </Section.Body></Section>
-    <Drawer.Root open={!!selected} onOpenChange={open => { if (!open) setSelected(undefined) }}><Drawer.Content><Drawer.Header><div><Drawer.Title>{selected?.name ?? t('settings.contentReleases.details')}</Drawer.Title><Drawer.Description>{selected?.id}</Drawer.Description></div></Drawer.Header><Drawer.Body>
-      {selected && <div className="grid gap-5"><dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.status')}</dt><dd>{t(`settings.contentReleases.statuses.${selected.status}`)}</dd></div><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.items')}</dt><dd>{selected.entries.length}</dd></div>{selected.scheduledAt && <div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.scheduledAt')}</dt><dd>{new Date(selected.scheduledAt).toLocaleString()} ({selected.timeZone})</dd></div>}</dl>
+    <Drawer.Root open={!!selected} onOpenChange={open => { if (!open) { setSelected(undefined); setPreview(false) } }}><Drawer.Content><Drawer.Header><div><Drawer.Title>{selected?.name ?? t('settings.contentReleases.details')}</Drawer.Title><Drawer.Description>{selected?.id}</Drawer.Description></div></Drawer.Header><Drawer.Body>
+      {selected && preview && <ReleasePreview release={selected} exit={() => setPreview(false)} />}
+      {selected && !preview && <div className="grid gap-5">
+        {available(selected) && ['draft', 'scheduled'].includes(selected.status) &&
+          <Button type="button" disabled={!!busy} variant="secondary" onClick={() => setPreview(true)}>{t('settings.contentReleases.preview')}</Button>}
+        <dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.status')}</dt><dd>{t(`settings.contentReleases.statuses.${selected.status}`)}</dd></div><div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.items')}</dt><dd>{selected.entries.length}</dd></div>{selected.scheduledAt && <div><dt className="text-ui-fg-subtle">{t('settings.contentReleases.scheduledAt')}</dt><dd>{new Date(selected.scheduledAt).toLocaleString()} ({selected.timeZone})</dd></div>}</dl>
         {['draft','failed','conflict'].includes(selected.status) && <Button type="button" variant="secondary" onClick={() => {
           const grouped = new Map<string, Selection>()
           for (const entry of selected.entries) { const key = `${entry.model}\0${entry.operation}\0${[...entry.locales].sort().join(',')}\0${entry.includeShared}`; const row = grouped.get(key) ?? { model: entry.model, operation: entry.operation, ids: [] }; grouped.set(key, { ...row, ids: [...row.ids, entry.documentId] }) }
@@ -233,4 +240,45 @@ export function ContentReleasesSettings() {
 function releaseTimeZones(current: string): string[] {
   const supportedValuesOf = (Intl as typeof Intl & { supportedValuesOf?: (key: 'timeZone') => string[] }).supportedValuesOf
   return [...new Set([current, ...(supportedValuesOf?.('timeZone') ?? ['UTC'])])].sort((a, b) => a === current ? -1 : b === current ? 1 : a.localeCompare(b))
+}
+
+function ReleasePreview({ release, exit }: { release: DashboardContentRelease; exit(): void }) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const bootstrap = useBootstrap().data
+  const instance = useId()
+  const members = release.entries.flatMap(entry => (entry.locales.length ? entry.locales : [undefined]).map(locale => ({ entry, locale })))
+  const [index, setIndex] = useState(0)
+  const { entry, locale } = members[index]!
+  const model = bootstrap?.models.find(candidate => candidate.id === entry.model)
+  const preview = useQuery({
+    queryKey: [...releaseKey, 'preview', instance, release.id, release.version, entry.model, entry.documentId, locale],
+    gcTime: 0, retry: false,
+    queryFn: ({ signal }) => client.releasePreview(entry.model, entry.documentId, release.id, release.version, locale, signal),
+  })
+  const data = preview.isSuccess && !preview.isFetching ? preview.data : undefined
+  const scopes: RevisionScope[] = locale ? [{ key: '', shared: true }, { key: '', locale }] : [{ key: '' }]
+  const changes = model && data ? revisionChanges(model, data.before ?? {}, data.after ?? {}, scopes) : []
+  return <section className="grid gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <StatusBadge color="orange">{t('settings.contentReleases.readOnly')}</StatusBadge>
+      <Button type="button" size="sm" variant="secondary" onClick={exit}>{t('settings.contentReleases.exit')}</Button>
+    </div>
+    {release.scheduledAt && <time dateTime={release.scheduledAt}>{new Date(release.scheduledAt).toLocaleString()}</time>}
+    <Select value={String(index)} onValueChange={value => setIndex(Number(value))}>
+      <Select.Trigger aria-label={t('settings.contentReleases.document')}><Select.Value /></Select.Trigger>
+      <Select.Content>{members.map(({ entry: member, locale: code }, position) =>
+        <Select.Item key={position} value={String(position)}>{[member.model, member.documentId, code].filter(Boolean).join(' · ')}</Select.Item>)}</Select.Content>
+    </Select>
+    {preview.isError ? <p role="alert">{t('settings.contentReleases.unavailable')}</p> : !data || !model
+      ? <p role="status">{t('integrity.evaluating')}</p> : <>
+        <strong>{t(!data.after ? 'settings.contentReleases.removed' : !data.before ? 'settings.contentReleases.added' :
+          changes.length ? 'settings.contentReleases.changed' : 'settings.contentReleases.unchanged')}</strong>
+        <RevisionChangeList changes={revisionChanges(model, data.before ?? {}, data.after ?? {}, scopes, false, true)}
+          metadata={bootstrap?.localeMetadata} before={t('editor.fields.publishedValue')} after={t('settings.contentReleases.projected')} />
+        {model.singleton
+          ? <Link to={dashboardRoutes.model} params={{ model: model.id }} search={{ locale, stage: 'draft' }} onClick={exit}>{t('common.actions.openDocument')}</Link>
+          : <Link to={dashboardRoutes.document} params={{ model: model.id, id: entry.documentId }} search={{ locale, stage: 'draft' }} onClick={exit}>{t('common.actions.openDocument')}</Link>}
+      </>}
+  </section>
 }

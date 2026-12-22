@@ -157,7 +157,10 @@ export interface DocumentDatabaseOperations {
   updateLocalizedDocument(input: LocalizedDocumentReference & { readonly data: DocumentData; readonly current?: StoredLocalizedDocument }): Promise<StoredLocalizedDocument>
   getDocumentWithLocale(input: LocalizedDocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
   getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
+  validatePreview?(model: string, rows: readonly (import('aonida/database/postgres/document-source').ReleaseRow & { version: number })[]): Promise<boolean>
+  previewManifest?(id: string): Promise<import('./publication/persistence.js').StoredContentRelease | null>
   findDocuments(input: {
+    readonly preview?: readonly import('aonida/database/postgres/document-source').ReleaseRow[]
     readonly coverageMatches?: ReadonlyMap<string, readonly string[]>
     readonly window?: import('aonida/database/postgres/pagination').WindowRequest
     readonly search?: { readonly query: string; readonly fields: readonly string[]; readonly relevance: boolean }

@@ -1,0 +1,120 @@
+import { OperationError } from 'aonida/errors'
+import { requireLifecycleAction } from 'aonida/models/lifecycle'
+import type { CompiledField, CompiledModel } from 'aonida/models/schema'
+import type { DatabaseOperations } from 'aonida/database'
+import type { ReleaseRow } from 'aonida/database/postgres/document-source'
+import { canManagePublication, permissionSegment } from '../../auth/field-access.js'
+import { effectiveModelLocales } from '../../localization/localization.js'
+import type { FindInput, OperationContext, Where } from '../types.js'
+
+function unavailable(): never {
+  throw new OperationError('RECORD_ACCESS_DENIED', 'This release perspective is unavailable. Check access and review the current release.')
+}
+
+function unsafe(fields: readonly CompiledField[]): boolean {
+  return fields.some(field => field.encrypted || field.sensitive || field.type === 'computed' ||
+    unsafe(field.fields ?? []) || field.blocks?.some(block => unsafe(block.fields)))
+}
+
+export function previewAccess(model: CompiledModel, models: readonly CompiledModel[], context?: OperationContext) {
+  const auth = context?.authorization
+  if (auth && (auth.locales && auth.locales !== '*' || auth.models && auth.models !== '*')) unavailable()
+  if (context?.actor?.type !== 'user' || !context.actor.id || !auth || model.access || unsafe(model.fields) ||
+    !auth.superAdmin && (!auth.permissions.includes('documents:write') || !canManagePublication(model, models, auth.permissions))) unavailable()
+  return auth
+}
+
+function hasStatus(where?: Where): boolean {
+  if (!where) return false
+  return Object.keys(where).some(key => key.startsWith('$')) ||
+    [where.and, where.or].some(items => Array.isArray(items) && items.some(item => hasStatus(item)))
+}
+
+export async function previewPlan(db: DatabaseOperations, models: readonly CompiledModel[], input: FindInput, model: CompiledModel) {
+  const perspective = input.perspective!
+  if (!perspective || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(perspective.release) ||
+    Object.keys(perspective).some(key => !['release','version','depth'].includes(key)) ||
+    !Number.isInteger(perspective.depth ?? 0) || (perspective.depth ?? 0) < 0 || (perspective.depth ?? 0) > 3 ||
+    input.search !== undefined || input.stage === 'draft' || input.publication || input.translation || input.allLocales ||
+    hasStatus(input.where) || !model.publishing)
+    throw new OperationError('QUERY_VALIDATION_ERROR', 'Unsupported release perspective query.')
+  const auth = previewAccess(model, models, input.context)
+  if (!auth.superAdmin && (!auth.permissions.includes('publication:publish') ||
+    !auth.permissions.includes('model.' + permissionSegment(model.id) + ':publish'))) unavailable()
+  const release = await db.previewManifest?.(perspective.release)
+  if (!release || !['draft','scheduled'].includes(release.status) || !release.entries.length || release.entries.length > 100 ||
+    perspective.version !== undefined && perspective.version !== release.version) unavailable()
+  const byModel = new Map<string, ReleaseRow[]>()
+  const visited = new Set<string>()
+  const parents = new Set<string>()
+  const state = release.entries.some(entry => entry.locales.length) ? await db.localization?.read() : undefined
+  for (const entry of release.entries) {
+    const target = models.find(item => item.id === entry.model)
+    if (!target?.publishing || !['publish','unpublish'].includes(entry.operation)) unavailable()
+    previewAccess(target, models, input.context)
+    if (!auth.superAdmin && (!auth.permissions.includes('publication:' + entry.operation) ||
+      !auth.permissions.includes('model.' + permissionSegment(target.id) + ':' + entry.operation) ||
+      entry.revisionIds && (!auth.permissions.includes('revisions:restore') || !auth.permissions.includes('revisions:read')))) unavailable()
+    requireLifecycleAction(target, entry.operation)
+    if (entry.revisionIds) requireLifecycleAction(target, 'restore')
+    const locales = entry.locales.length ? entry.locales : [null]
+    if (entry.revisionIds && (entry.operation !== 'publish' || entry.revisionIds.length !== locales.length || !target.lifecycle.revisions)) unavailable()
+    const rows = byModel.get(target.id) ?? []
+    const enabled = state && target.localization !== 'none' ? effectiveModelLocales(target, state) : []
+    for (const [index, locale] of locales.entries()) {
+      const key = target.id + '/' + entry.documentId
+      const shared = index === 0 && entry.includeShared && entry.operation === 'publish'
+      if (visited.has(key + '/' + locale) || shared && parents.has(key) || visited.size >= 500 ||
+        (locale === null ? target.localization !== 'none' : !enabled.includes(locale)) ||
+        entry.revisionIds && !entry.revisionIds[index]) unavailable()
+      visited.add(key + '/' + locale)
+      if (shared) parents.add(key)
+      rows.push({ id: entry.documentId, locale, publish: entry.operation === 'publish', shared, revision: entry.revisionIds?.[index] ?? null })
+    }
+    byModel.set(target.id, rows)
+  }
+  if (!db.validatePreview) unavailable()
+  for (const [id, rows] of byModel) {
+    const versions = new Map(release.entries.filter(entry => entry.model === id).map(entry => [entry.documentId, entry.expectedVersion]))
+    if (!await db.validatePreview(id, rows.map(row => ({ ...row, version: versions.get(row.id)! })))) unavailable()
+  }
+  return { byModel, version: release.version }
+}
+
+type Document = import('../types.js').LocalDocument
+type Json = import('aonida/models').JsonValue
+
+// Replace IDs only on a fresh projection. Each model is fetched in batches at
+// each level, under the caller's original snapshot and manifest.
+export async function expandPreview(model: CompiledModel, documents: readonly Document[], depth: number,
+  read: (model: string, ids: string[], depth: number) => Promise<readonly Document[]>) {
+  const links = new Map<string, Map<string, ((value: Json) => void)[]>>()
+  const visit = (fields: readonly CompiledField[], value: Json) => {
+    if (!value || Array.isArray(value) || typeof value !== 'object') return
+    const object = value as Record<string, Json>
+    for (const field of fields) {
+      const current = object[field.name]
+      if (!current) continue
+      if (field.type === 'group') visit(field.fields ?? [], current)
+      if (field.type === 'array' && Array.isArray(current)) for (const item of current) visit(field.fields ?? [], item)
+      if (field.type !== 'relationship' || !field.relationTo) continue
+      const group = links.get(field.relationTo) ?? new Map<string, ((value: Json) => void)[]>()
+      const many = Array.isArray(current)
+      const list = many ? [...current] : [current]
+      if (many) object[field.name] = list
+      for (const [index, id] of list.entries()) {
+        if (typeof id !== 'string') continue
+        const update = group.get(id) ?? []
+        update.push(row => { if (many) list[index] = row; else object[field.name] = row })
+        group.set(id, update)
+      }
+      links.set(field.relationTo, group)
+    }
+  }
+  for (const document of documents) visit(model.fields, document)
+  for (const [target, group] of links) {
+    const rows = await read(target, [...group.keys()], depth - 1)
+    const byId = new Map(rows.map(row => [row.id, row]))
+    for (const [id, updates] of group) for (const apply of updates) apply(byId.get(id) ?? null)
+  }
+}
