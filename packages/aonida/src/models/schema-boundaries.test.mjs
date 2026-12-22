@@ -251,3 +251,13 @@ test('Dashboard view metadata is declarative and can reference only safe detail 
   fails(() => model('{data.title}', 'list'), 'INVALID_MODEL')
   expect(() => model('{data.title}', 'detail', [{ ...text('title'), sensitive: true }])).toThrow()
 })
+
+test('invalid notification and quality contributions fail as configuration errors', () => {
+  for (const contribution of [
+    { notifications: {} },
+    { notifications: [null] },
+    { notifications: [{ name: 'news.created', channels: 'inApp' }] },
+    { qualityRules: {} },
+    { qualityRules: [null] },
+  ]) fails(() => compile(contribution), 'INVALID_CONFIG')
+})

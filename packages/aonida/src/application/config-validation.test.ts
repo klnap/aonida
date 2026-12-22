@@ -103,7 +103,7 @@ test('rejects malformed screening, legacy deadlines and proxy names before start
   } })).not.toThrow()
 })
 
-test.each(['auth', 'rbac'])('host security module %s cannot be replaced or disabled', name => {
+test.each(['auth', 'rbac', 'inboxNotifications'])('host module %s cannot be replaced or disabled', name => {
   for (const enabled of [true, false])
     expect(() => compileAppSchema({ models: [], modules: [{ name, enabled }] })).toThrow()
 })

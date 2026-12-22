@@ -314,7 +314,7 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
     if (new Set([...(module.modules?.required ?? []), ...(module.modules?.optional ?? [])]).size !== (module.modules?.required?.length ?? 0) + (module.modules?.optional?.length ?? 0)) {
       fail('INVALID_CONFIG', `Module "${module.name}" requirements must be unique and cannot be both required and optional.`)
     }
-    for (const key of ['events', 'subscriptions', 'operations', 'jobs', 'workflows', 'models'] as const) {
+    for (const key of ['events', 'subscriptions', 'operations', 'jobs', 'workflows', 'models', 'notifications', 'qualityRules'] as const) {
       if (module[key] !== undefined && !Array.isArray(module[key])) fail('INVALID_CONFIG', `Module "${module.name}" ${key} must be an array.`)
     }
     if (modules.has(module.name)) fail('DUPLICATE_MODULE', `Module name "${module.name}" is registered more than once.`)
@@ -347,7 +347,7 @@ export function validateModuleContributions(modules: readonly Module[], models: 
   for (const module of modules) {
     const ruleIds = new Set<string>()
     for (const rule of module.qualityRules ?? []) {
-      if (!/^[a-z][a-z0-9._-]*$/.test(rule.id) || ruleIds.has(rule.id) || typeof rule.evaluate !== 'function') {
+      if (!rule || typeof rule.id !== 'string' || !/^[a-z][a-z0-9._-]*$/.test(rule.id) || ruleIds.has(rule.id) || typeof rule.evaluate !== 'function') {
         fail('INVALID_CONFIG', `Module "${module.name}" has an invalid or duplicate content quality rule identifier.`)
       }
       ruleIds.add(rule.id)
@@ -909,7 +909,11 @@ function cloneModule(module: Module): Module {
     ...(module.searchableFields ? { searchableFields: module.searchableFields.map(item => ({ model: item.model, fields: [...item.fields] })) } : {}),
     ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
     ...(module.permissions ? { permissions: structuredClone(module.permissions) } : {}),
-    ...(module.notifications ? { notifications: module.notifications.map(definition => ({ ...definition, channels: [...definition.channels] })) } : {}),
+    ...(module.notifications ? { notifications: module.notifications.map(definition => {
+      if (!Array.isArray(definition?.channels))
+        fail('INVALID_CONFIG', `Module "${module.name}" notification channels must be an array.`)
+      return { ...definition, channels: [...definition.channels] }
+    }) } : {}),
     ...(module.operations ? { operations: [...module.operations] } : {}),
     ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),
     ...(module.workflows ? { workflows: [...module.workflows] } : {}),
