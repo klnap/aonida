@@ -1,5 +1,5 @@
 import { lifecycleActions } from '../models/lifecycle.js'
-import { managementInputSchemas } from './management.js'
+import { managementInputSchemas, routingMediaType } from './management.js'
 import { idParam, managementOperations, modelParam } from "aonida/contracts/management"
 import type { Schema } from "aonida/contracts/management"
 
@@ -17,6 +17,17 @@ const envelope = (properties: Record<string, unknown>, required?: readonly strin
 const directions = (value: Schema) => obj({ prev: value, next: value })
 const has = directions(bool)
 const paginated = (item: Schema) => ({ results: list(item), pagination: ref('Pagination') })
+
+function configurationSchemas(prefix: '' | 'Localized') {
+  return {
+    [prefix + 'ConfigurationLocale']: obj({ code: str, label: str, direction: { enum: ['ltr', 'rtl'] }, ...(prefix && { group: { type: ['string', 'null'] }, fallback: { type: ['string', 'null'] } }), flag: { type: ['string', 'null'], description: 'Omit to preserve. null clears a registered flag.' } }, ['code']),
+    [prefix + 'Configuration']: { type: 'object', description: 'Portable configuration, format version 1. Present values are managed; absent ones are preserved. Request the localization media type to include groups and fallback links. Policy mode all is never expanded to a locale list.', properties: { version: { const: 1 }, localization: obj({ defaultLocale: str, locales: list(ref(prefix + 'ConfigurationLocale')) }, []), models: { type: 'object', additionalProperties: obj({ locales: ref('ModelLocalePolicy') }, []) } }, required: ['version'], additionalProperties: false },
+    [prefix + 'ConfigurationResponse']: envelope({ configuration: ref(prefix + 'Configuration') }),
+    [prefix + 'ConfigurationPlan']: { type: 'object', description: 'Portable, project-specific, read-only comparison. digest is an integrity check against hand edits, not a signature or credential.', required: ['planVersion', 'configurationVersion', 'target', 'desired', 'changes', 'unchanged', 'blockers', 'changesRequired', 'eligible', 'digest'], properties: { planVersion: { const: 1 }, configurationVersion: { const: 1 }, target: obj({ projectName: str, initializedAt: str }), desired: ref(prefix + 'Configuration'), changes: list(ref('ConfigurationChange')), unchanged: list(obj({ kind: { enum: ['locale', 'default', 'model'] }, id: str, description: str }, ['kind', 'description'])), blockers: list(obj({ code: str, message: str, model: str, locale: str }, ['code', 'message'])), changesRequired: bool, eligible: bool, digest: { type: 'string', pattern: '^[a-f0-9]{64}$' } }, additionalProperties: false },
+    [prefix + 'ConfigurationPlanResponse']: envelope({ plan: ref(prefix + 'ConfigurationPlan') }),
+    [prefix + 'ConfigurationApplyResponse']: envelope({ result: obj({ status: { enum: ['applied', 'no-op'] }, changes: list(ref('ConfigurationChange')), configuration: ref(prefix + 'Configuration') }) }),
+  }
+}
 
 /** Component schemas for every response. Core-owned deep structures state their known members. */
 const schemas: Record<string, Schema> = {
@@ -163,13 +174,9 @@ const schemas: Record<string, Schema> = {
   Tag: obj({ id: str, name: str, color: str, parentId: { type: ['string','null'] },
     description: { type: ['string','null'] }, createdAt: str, updatedAt: str }),
   MediaDeleteResponse: envelope({ model: str, id: str, deleted: bool }),
-  ConfigurationLocale: obj({ code: str, label: str, direction: { enum: ['ltr', 'rtl'] }, flag: { type: ['string', 'null'], description: 'Omit to preserve. null clears a registered flag.' } }, ['code']),
-  Configuration: { type: 'object', description: 'Portable configuration, format version 1. Present values are managed; absent ones are preserved. Exports are deterministic and always complete. Policy mode all is never expanded to a locale list.', properties: { version: { const: 1 }, localization: obj({ defaultLocale: str, locales: list(ref('ConfigurationLocale')) }, []), models: { type: 'object', additionalProperties: obj({ locales: ref('ModelLocalePolicy') }, []) } }, required: ['version'], additionalProperties: false },
-  ConfigurationResponse: envelope({ configuration: ref('Configuration') }),
-  ConfigurationChange: { type: 'object', description: 'op is locale.register (locale), locale.update (from, locale), default.set (from, to) or model.policy (model, from, to). Changes are ordered: register, update, default, then policies.', required: ['op', 'description'], properties: { op: { enum: ['locale.register', 'locale.update', 'default.set', 'model.policy'] }, description: str }, additionalProperties: true },
-  ConfigurationPlan: { type: 'object', description: 'Portable, project-specific, read-only comparison. digest is an integrity check against hand edits, not a signature or credential.', required: ['planVersion', 'configurationVersion', 'target', 'desired', 'changes', 'unchanged', 'blockers', 'changesRequired', 'eligible', 'digest'], properties: { planVersion: { const: 1 }, configurationVersion: { const: 1 }, target: obj({ projectName: str, initializedAt: str }), desired: ref('Configuration'), changes: list(ref('ConfigurationChange')), unchanged: list(obj({ kind: { enum: ['locale', 'default', 'model'] }, id: str, description: str }, ['kind', 'description'])), blockers: list(obj({ code: str, message: str, model: str, locale: str }, ['code', 'message'])), changesRequired: bool, eligible: bool, digest: { type: 'string', pattern: '^[a-f0-9]{64}$' } }, additionalProperties: false },
-  ConfigurationPlanResponse: envelope({ plan: ref('ConfigurationPlan') }),
-  ConfigurationApplyResponse: envelope({ result: obj({ status: { enum: ['applied', 'no-op'] }, changes: list(ref('ConfigurationChange')), configuration: ref('Configuration') }) }),
+  ConfigurationChange: { type: 'object', description: 'op is locale.register (locale), locale.update (from, locale), default.set (from, to) or model.policy (model, from, to). Locale targets precede dependents, followed by default and policies.', required: ['op', 'description'], properties: { op: { enum: ['locale.register', 'locale.update', 'default.set', 'model.policy'] }, description: str }, additionalProperties: true },
+  ...configurationSchemas(''),
+  ...configurationSchemas('Localized'),
   TranslationStatusResponse: envelope({ available: bool, limits: obj({ maxUnitsPerRequest: int, maxCharactersPerRequest: int, maxCharactersPerOperation: int, timeoutMs: int, maxRequestsPerOperation: int, operationTimeoutMs: int }) }, ['contractVersion', 'available']),
   TranslationSuggestion: { type: 'object', description: 'Changes nothing. values holds complete localized values for the proposed fields only; save them with an ordinary guarded update.', required: ['model', 'id', 'sourceLocale', 'targetLocale', 'targetExists', 'fields', 'values', 'usage'], properties: { model: str, id: str, sourceLocale: str, targetLocale: str, version: int, targetExists: { type: 'boolean', description: 'false: create the target variant explicitly first.' }, fields: list({ type: 'object', required: ['field', 'status'], properties: { field: str, status: { enum: ['proposed', 'skipped'] }, reason: { enum: ['existing-target', 'empty-source', 'excluded', 'unsupported', 'no-translatable-text'] }, source: json, current: json, proposed: json }, additionalProperties: false }), values: ref('JsonObject'), usage: obj({ units: int, characters: int, requests: int }) }, additionalProperties: false },
   TranslationResponse: envelope({ suggestion: ref('TranslationSuggestion') }),
@@ -227,7 +234,8 @@ export function managementOpenApi(business?: import('../models/registry.js').Mod
       : upload ? { required: operation.id !== 'createMediaRendition', content: { '*/*': { schema: { type: 'string', contentEncoding: 'binary' } } } } : undefined
     const content = operation.response === 'binary'
       ? { '*/*': { schema: { type: 'string', contentEncoding: 'binary' } } }
-      : { 'application/json': { schema: ref(operation.response) } }
+      : { 'application/json': { schema: ref(operation.response) },
+          ...(operation.path.startsWith('/configuration') && { [routingMediaType]: { schema: ref('Localized' + operation.response) } }) }
     const mutates = operation.method !== 'get' && operation.method !== 'head'
     paths[`/api/admin/management/v1${operation.path}`] = {
       ...paths[`/api/admin/management/v1${operation.path}`],

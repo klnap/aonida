@@ -189,3 +189,31 @@ test(
     }),
   60000,
 )
+
+test('configuration negotiates routing, preserves closed v1 JSON and reverses chains atomically', () =>
+  scenario(async ({ request, services: { project } }) => {
+    const headers = { accept: 'application/vnd.aonida.localization+json' }
+    const plan = locales => request('configuration/plan', 'POST',
+      { configuration: { version: 1, localization: { locales } } }, 200, headers).then(r => r.plan)
+    const apply = async locales => request('configuration/apply', 'POST', { plan: await plan(locales) }, 200, headers)
+    const initial = [{ code: 'fr-CA', fallback: 'fr', group: 'French' }, { code: 'fr', fallback: 'en' }]
+    expect((await apply(initial)).result.status).toBe('applied')
+    expect((await apply(initial)).result.status).toBe('no-op')
+    expect((await request('locales/fr-CA')).locale).not.toHaveProperty('fallback')
+    expect((await request('configuration')).configuration.localization.locales.find(l => l.code === 'fr')).not.toHaveProperty('fallback')
+    const exported = await request('configuration', 'GET', undefined, 'raw', headers)
+    expect(exported.headers.get('content-type')).toContain(headers.accept)
+    expect((await exported.json()).configuration.localization.locales).toEqual(expect.arrayContaining(initial.map(l => expect.objectContaining(l))))
+    const stale = await plan([{ code: 'fr', group: 'French' }])
+    await request('locales/fr', 'PUT', { label: 'Updated' })
+    await request('configuration/apply', 'POST', { plan: stale }, 409, headers)
+    for (const fallback of ['fr', 'fr-CA', 'de']) {
+      await expect(project.updateLocale({ code: 'fr', fallback })).rejects.toMatchObject({ code: 'INVALID_LOCALIZATION' })
+    }
+    await request('locales/fr', 'DELETE', undefined, 409)
+    await apply([{ code: 'fr', fallback: 'fr-CA' }, { code: 'fr-CA', fallback: null, group: null }])
+    const registry = (await project.get()).locales
+    expect(registry.find(l => l.code === 'fr')).toMatchObject({ label: 'Updated', fallback: 'fr-CA' })
+    expect(registry.find(l => l.code === 'fr-CA')).not.toHaveProperty('group')
+    expect(registry.find(l => l.code === 'fr-CA')).not.toHaveProperty('fallback')
+  }), 30000)

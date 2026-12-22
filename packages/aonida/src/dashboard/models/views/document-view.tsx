@@ -46,7 +46,7 @@ import { allLocaleOption, readLocaleSearch, resolveLocaleScope } from '../../wor
 import { formatDate, formatFileSize } from '../../components/dashboard-format.js'
 import { ErrorPanel, InlineError, NotFound } from '../../components/dashboard-states.js'
 import { useBootstrap, useDashboardClient } from '../../api/dashboard-queries.js'
-import { LocaleLabel, localeName } from '../../components/locale-label.js'
+import { LocaleLabel, groupedLocales, localeName } from '../../components/locale-label.js'
 import { LocaleFlag } from '../../components/locale-flag.js'
 import { Page } from '../../layouts/page.js'
 import { RecordNavigator } from '../components/record-navigator.js'
@@ -649,7 +649,7 @@ function RelatedLocalePicker({ locales, metadata, onChange }: {
     <Text size="small" className="text-ui-fg-subtle">{t('localization.chooseModelLocale')}</Text>
     <Select value="" onValueChange={onChange}>
       <Select.Trigger aria-label={t('localization.chooseModelLocale')}><Select.Value placeholder={t('localization.language')} /></Select.Trigger>
-      <Select.Content>{locales.map(code => <Select.Item key={code} value={code}><LocaleLabel locale={code} metadata={metadata} /></Select.Item>)}</Select.Content>
+      <Select.Content>{groupedLocales(locales, metadata).map(code => <Select.Item key={code} value={code}><LocaleLabel locale={code} metadata={metadata} /></Select.Item>)}</Select.Content>
     </Select>
   </div>
 }

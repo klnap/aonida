@@ -489,3 +489,49 @@ test('fresh publishable grants isolate principals, field changes and revocation 
     } finally { await app.close() }
   })
 }, 30000)
+
+test('fallback respects grants, never materializes a translation, and invalidates warm reads across instances', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    let calls = 0
+    const reader = await createAppServices({ models, database: postgres({ url, onQuery: () => { calls++ } }), providers: { cache: memoryCache() } })
+    const writer = await createAppServices({ models, database: postgres({ url }) })
+    try {
+      const model = 'landing'
+      const locale = 'en-US'
+      const api = writer.api
+      const request = { operation: 'single', model, locale, select: { title: true, brand: true } }
+      const read = () => reader.content.query(request)
+      const page = await api.update({ model, locale: 'en', data: { title: 'Home', brand: 'Catalog' } })
+      await writer.project.registerLocale({ code: locale, group: 'English' })
+      expect(await read()).toBeNull()
+      await writer.project.updateLocale({ code: locale, fallback: 'en' })
+      for (let i = 0; i < 2; i++) expect(await read()).toEqual({ title: 'Home', brand: 'Catalog' })
+      const fields = ['title', 'brand'].map(path => ({ path, read: true, filter: false, sort: false, search: false }))
+      const scoped = (key: string[], allowed: string[]) => reader.content.query(request, {
+        publishableGrants: [{ model, locales: allowed, operations: ['singleton'], fields }], keyScope: { models: [model], locales: key },
+      })
+      const both = [locale, 'en']
+      expect(await scoped([locale], both)).toBeNull()
+      expect(await scoped(both, [locale])).toBeNull()
+      await expect(scoped(['en'], both)).rejects.toMatchObject({ code: 'CONTENT_KEY_FORBIDDEN' })
+      calls = 0
+      expect(await scoped(both, both)).toEqual({ title: 'Home', brand: 'Catalog' })
+      const routedCalls = calls
+      calls = 0
+      await reader.content.query({ ...request, locale: 'en' }, { keyScope: { models: [model], locales: both } })
+      expect(routedCalls).toBe(calls)
+      expect(await api.get({ model, locale })).toBeNull()
+      const edit = await api.update({ model, id: page.id, locale: 'en', scope: 'localized', expectedVersion: page.version!, data: { title: 'Updated' } })
+      expect(await read()).toEqual({ title: 'Updated', brand: 'Catalog' })
+      await writer.project.updateLocale({ code: locale, fallback: null })
+      expect(await read()).toBeNull()
+      await writer.project.updateLocale({ code: locale, fallback: 'en' })
+      await api.createLocale({ model, id: page.id, locale, expectedVersion: edit.version!, data: { title: '' } })
+      expect(await read()).toEqual({ title: '', brand: 'Catalog' })
+    } finally { await reader.close(); await writer.close() }
+  })
+}, 30000)

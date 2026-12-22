@@ -392,3 +392,26 @@ test('public global ranking precedes cursor pagination and groups continue indep
     expect(Object.keys(fuzzy.results[0].meta.highlights)).toEqual([])
   }, [], undefined, undefined, undefined, { models, contentAPI: { cursorSecret: crypto.randomUUID() } })
 })
+
+test('delivery search matches only the selected public translation while editorial reads stay exact', () =>
+  customScenario([guides], async ({ services: { project, api, content }, sql, url }) => {
+    const { indexSearch } = await import('./testing/management.mjs')
+    await project.registerLocale({ code: 'fr', group: 'French', fallback: 'en' })
+    await project.registerLocale({ code: 'fr-CA', group: 'French', fallback: 'fr' })
+    const locale = 'fr-CA'
+    const { id, version } = await api.create({ model, locale: 'en', data: { title: 'Coffee', internal: 'Secret' } })
+    await api.publish({ model, id, locale: 'en', expectedVersion: version, includeShared: true })
+    await indexSearch({ sql, url }, [guides])
+    const read = search => content.query({ model, locale, select: { title: true }, ...(search && { search }) }).then(r => r.results)
+    expect(await read('Coffee')).toEqual([{ title: 'Coffee' }])
+    expect(await read('Secret')).toEqual([])
+    expect(await api.findById({ model, id, locale })).toBeNull()
+    const source = await api.findById({ model, id, locale: 'en' })
+    const draft = await api.createLocale({ model, id, locale: 'fr', data: { title: 'Boisson' }, expectedVersion: source.version })
+    expect(await read('Boisson')).toEqual([])
+    expect(await read()).toEqual([{ title: 'Coffee' }])
+    await api.publish({ model, id, locale: 'fr', expectedVersion: draft.version, includeShared: true })
+    expect(await read('Coffee')).toEqual([])
+    expect(await read('Boisson')).toEqual([{ title: 'Boisson' }])
+    expect(await read(id)).toEqual([{ title: 'Boisson' }])
+  }), 30000)

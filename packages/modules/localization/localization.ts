@@ -29,6 +29,8 @@ export function prepareContentLocale(input: {
   readonly code: unknown
   readonly label?: unknown
   readonly direction?: unknown
+  readonly group?: unknown
+  readonly fallback?: unknown
   readonly flag?: unknown
 }): ContentLocale {
   const code = canonicalLocaleCode(input.code)
@@ -43,7 +45,34 @@ export function prepareContentLocale(input: {
     throw new OperationError('INVALID_LOCALIZATION', 'Locale flag, when provided, must be an uppercase ISO alpha-2 presentation code.')
   }
   const direction = input.direction ?? inferDirection(code)
-  return { code, label, direction, ...(typeof input.flag === 'string' ? { flag: input.flag } : {}) }
+  const group = input.group
+  if (group != null && (typeof group !== 'string' || !group || group.length > 120 || group !== group.trim())) {
+    throw new OperationError('INVALID_LOCALIZATION', 'Use a nonempty language group label of up to 120 characters.')
+  }
+  const fallback = input.fallback == null ? undefined : canonicalLocaleCode(input.fallback)
+  if (fallback === code) throw new OperationError('INVALID_LOCALIZATION', 'A locale cannot fall back to itself.')
+  return { code, label, direction, ...(group ? { group } : {}), ...(fallback ? { fallback } : {}), ...(typeof input.flag === 'string' ? { flag: input.flag } : {}) }
+}
+
+/** Validate the full registry before checking model and request visibility. */
+export function localeChains(locales: readonly ContentLocale[]) {
+  const links = new Map(locales.map(locale => [locale.code, locale.fallback]))
+  if (links.size !== locales.length) throw new OperationError('INVALID_LOCALIZATION', 'Locale codes must be unique.')
+  const chains = new Map<string, string[]>()
+  for (const { code, fallback } of locales) {
+    if (!fallback) continue
+    const path = [code]
+    let next: string | undefined = fallback
+    while (next) {
+      if (!links.has(next) || path.includes(next) || path.length >= 16) {
+        throw new OperationError('INVALID_LOCALIZATION', 'Fallback paths must use registered languages, contain no cycles and include at most 16 locales.')
+      }
+      path.push(next)
+      next = links.get(next)
+    }
+    chains.set(code, path)
+  }
+  return chains
 }
 
 export function prepareNewContentLocale(input: ContentLocaleInput): ContentLocale {
@@ -89,7 +118,9 @@ export interface ContentLocaleInput {
   readonly code: string
   readonly label?: string
   readonly direction?: 'ltr' | 'rtl'
-  /** Omit to keep existing metadata during updates; pass null to clear a registered flag. */
+  /** Omit to keep existing metadata during updates; pass null to clear a group, fallback or flag. */
+  readonly group?: string | null
+  readonly fallback?: string | null
   readonly flag?: string | null
 }
 
@@ -116,6 +147,7 @@ async function initializeProject(database: DatabaseAdapter | undefined, input: {
       if (byCode.has(prepared.code)) throw new OperationError('INVALID_LOCALIZATION', `Project initialization contains duplicate locale "${prepared.code}".`)
       byCode.set(prepared.code, prepared)
     }
+    localeChains([...byCode.values()])
     const defaultLocale = canonicalLocaleCode(input.defaultLocale)
     if (!byCode.has(defaultLocale)) throw new OperationError('INVALID_LOCALIZATION', 'The default locale must be included in the initial locale registry.')
     const stored = await repository.findUnregisteredStoredLocale([...byCode.keys()])
@@ -187,6 +219,7 @@ export function projectTransactions(models: ReadonlyMap<string, CompiledModel>) 
       await repository.lockConfiguration(true)
       const state = await initializedState(tx)
       if (state.locales.some(existing => existing.code === locale.code)) throw new OperationError('DUPLICATE_LOCALE', `Locale "${locale.code}" is already registered.`)
+      localeChains([...state.locales, locale])
       await repository.register(locale)
       await appendChange(tx, { operation: 'registered', locale: locale.code, defaultLocale: state.defaultLocale! })
       return locale
@@ -202,11 +235,14 @@ export function projectTransactions(models: ReadonlyMap<string, CompiledModel>) 
         code,
         label: input.label === undefined ? previous.label : input.label,
         direction: input.direction === undefined ? previous.direction : input.direction,
+        group: input.group === undefined ? previous.group : input.group,
+        fallback: input.fallback === undefined ? previous.fallback : input.fallback,
         flag: input.flag === null ? undefined : input.flag === undefined ? previous.flag : input.flag,
       })
       if (sameLocale(previous, locale)) return previous
+      localeChains(state.locales.map(item => item.code === code ? locale : item))
       await repository.update(locale)
-      if (previous.label !== locale.label || previous.direction !== locale.direction) {
+      if (previous.label !== locale.label || previous.direction !== locale.direction || previous.fallback !== locale.fallback || previous.group !== locale.group) {
         await appendChange(tx, { operation: 'updated', locale: locale.code, defaultLocale: state.defaultLocale! })
       }
       return locale
@@ -312,6 +348,7 @@ export function createProjectAPI(database: DatabaseAdapter | undefined, options:
         await repository.lockConfiguration(true)
         const state = await initializedState(tx)
         if (!state.locales.some(locale => locale.code === code)) throw new OperationError('OPERATION_NOT_FOUND', `Locale "${code}" is not registered.`)
+        if (state.locales.some(locale => locale.fallback === code)) throw new OperationError('LOCALE_IN_USE', 'Remove fallback references before deleting a language.')
         if (state.defaultLocale === code) throw new OperationError('DEFAULT_LOCALE_REQUIRED', 'The default locale cannot be deleted. Change the default locale first.', {
           errorReason: 'localeDefaultCannotDelete',
           params: { locale: code },
@@ -420,6 +457,6 @@ export async function backfillLegacyLocalization(database: DatabaseAdapter | und
 }
 
 export function sameLocale(left: ContentLocale, right: ContentLocale): boolean {
-  return left.code === right.code && left.label === right.label && left.direction === right.direction && left.flag === right.flag
+  return left.code === right.code && left.label === right.label && left.direction === right.direction && left.flag === right.flag && left.group === right.group && left.fallback === right.fallback
 }
 

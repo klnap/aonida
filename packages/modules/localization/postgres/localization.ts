@@ -48,7 +48,7 @@ export function postgresLocalization(executor: Executor, models: ReadonlyMap<str
       return localizationOperation('read project localization settings', async () => {
         const row = firstRow(await executor.execute(sql`
           SELECT settings.project_name, settings.default_locale, settings.initialized_at, settings.default_scheduling_time_zone,
-            COALESCE((SELECT jsonb_agg(jsonb_build_object('code', code, 'label', label, 'direction', direction, 'flag', flag) ORDER BY code)
+            COALESCE((SELECT jsonb_agg(jsonb_build_object('code', code, 'label', label, 'direction', direction, 'flag', flag, 'group', language_group, 'fallback', fallback_locale) ORDER BY code)
               FROM public.cms_content_locales), '[]'::jsonb) AS locales,
             COALESCE((SELECT jsonb_agg(jsonb_build_object('model', selected.model, 'locales', selected.locales) ORDER BY selected.model)
               FROM (SELECT model, jsonb_agg(locale ORDER BY locale) AS locales FROM public.cms_model_locale_policies GROUP BY model) selected), '[]'::jsonb) AS model_locale_selections
@@ -178,7 +178,7 @@ export function postgresLocalization(executor: Executor, models: ReadonlyMap<str
           throw new OperationError('INVALID_LOCALIZATION', 'Project initialization requires unique canonical locales and a registered default locale.')
         }
         for (const locale of locales) {
-          await executor.execute(sql`INSERT INTO public.cms_content_locales (code, label, direction, flag) VALUES (${locale.code}, ${locale.label}, ${locale.direction}, ${locale.flag ?? null})`)
+          await executor.execute(sql`INSERT INTO public.cms_content_locales (code, label, direction, flag, language_group, fallback_locale) VALUES (${locale.code}, ${locale.label}, ${locale.direction}, ${locale.flag ?? null}, ${locale.group ?? null}, ${locale.fallback ?? null})`)
         }
         await executor.execute(sql`INSERT INTO public.cms_project_settings (id, project_name, default_locale, initialized_at)
           VALUES (1, ${input.projectName}, ${input.defaultLocale}, clock_timestamp())`)
@@ -186,12 +186,12 @@ export function postgresLocalization(executor: Executor, models: ReadonlyMap<str
     },
     async register(locale) {
       locale = validatePersistedContentLocale(locale)
-      await localizationOperation('register locale', () => executor.execute(sql`INSERT INTO public.cms_content_locales (code, label, direction, flag)
-        VALUES (${locale.code}, ${locale.label}, ${locale.direction}, ${locale.flag ?? null})`))
+      await localizationOperation('register locale', () => executor.execute(sql`INSERT INTO public.cms_content_locales (code, label, direction, flag, language_group, fallback_locale)
+        VALUES (${locale.code}, ${locale.label}, ${locale.direction}, ${locale.flag ?? null}, ${locale.group ?? null}, ${locale.fallback ?? null})`))
     },
     async update(locale) {
       locale = validatePersistedContentLocale(locale)
-      await localizationOperation('update locale metadata', () => executor.execute(sql`UPDATE public.cms_content_locales SET label = ${locale.label}, direction = ${locale.direction}, flag = ${locale.flag ?? null}
+      await localizationOperation('update locale metadata', () => executor.execute(sql`UPDATE public.cms_content_locales SET label = ${locale.label}, direction = ${locale.direction}, flag = ${locale.flag ?? null}, language_group = ${locale.group ?? null}, fallback_locale = ${locale.fallback ?? null}
         WHERE code = ${locale.code}`))
     },
     async setDefault(code) {
@@ -231,7 +231,7 @@ function parseLocaleRows(value: unknown): import('aonida/database').ContentLocal
       throw new OperationError('DATABASE_MIGRATION_ERROR', `Persisted locale identity "${row.code}" is noncanonical or collides with another canonical locale identity; do not rewrite it automatically.`)
     }
     canonicalCodes.add(canonical)
-    return { code: row.code, label: row.label, direction: row.direction, ...(typeof row.flag === 'string' ? { flag: row.flag } : {}) }
+    return prepareContentLocale({ code: row.code, label: row.label, direction: row.direction, group: row.group, fallback: row.fallback, flag: row.flag })
   })
 }
 
