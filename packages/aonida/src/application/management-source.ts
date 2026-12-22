@@ -88,7 +88,9 @@ export function managementClientSource(registry: ModuleRegistry) {
   const types = ["import type { DashboardClient } from 'aonida/dashboard'", 'export declare const operations: {']
   for (const { inputType, outputType, ...contract } of managementContracts(registry)) {
     const key = JSON.stringify(contract.name)
-    const options = contract.idempotent ? 'options: { idempotencyKey: string; signal?: AbortSignal }' : 'options?: { signal?: AbortSignal }'
+    const options = (contract.idempotent ? 'options: { idempotencyKey: string; ' : 'options?: { ') +
+      'signal?: AbortSignal' + (contract.kind === 'mutation'
+        ? '; onChanges?: (changes: { readonly models: readonly string[]; readonly overflow: boolean }) => void' : '') + ' }'
     js.push('  ' + key + ': Object.freeze({ ...' + JSON.stringify(contract) +
       ', execute: (client, input, options) => client.execute(' + key + ', input, options) }),')
     types.push('  readonly ' + key + ': ' + JSON.stringify(contract) +

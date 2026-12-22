@@ -102,3 +102,21 @@ it('serializes one bounded model parameter for Dashboard and Media searches', as
     expect(requests).toHaveLength(4)
   }
 })
+
+it('accepts bounded overflow and rejects invalid operation change metadata without refetching', async () => {
+  const models = Array.from({ length: 64 }, (_, i) => 'type' + i)
+  const observed: unknown[] = []
+  const options = { onChanges: (changes: unknown) => observed.push(changes) }
+  let requests = 0
+  let changes: unknown = { models, overflow: true }
+  const client = new DashboardClient('/api/admin', async () => {
+    requests++
+    return Response.json({ contractVersion: 1, result: 3, changes })
+  })
+  expect(await client.execute('inventory.batch', {}, options)).toBe(3)
+  expect(requests).toBe(1)
+  for (changes of [{ models: [...models, 'extra'], overflow: true }, { models: ['one', 'one'], overflow: false }, { models, overflow: 1 }])
+    await expect(client.execute('inventory.batch', {}, options)).rejects.toThrow()
+  expect(observed).toEqual([{ models, overflow: true }])
+  expect(requests).toBe(4)
+})
