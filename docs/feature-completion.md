@@ -4,6 +4,10 @@
 
 **Maintenance** · [Engineering verification policy](quality-gates.md) · [Graph regressions](../tooling/maintainers/verification.test.mjs). Focused local checks, a distribution build without Playground and strict framework and BullMQ checks during emission. Full offline gates remain on PRs and integrated main.
 
+## CLI model inspection
+
+[Example Usage](aonida/cli-and-diagnostics.md#example-usage--audit-a-customer-before-import) · [Offline regression](../packages/aonida/src/model-inspection.test.ts). Model reports expose effective field provenance, encryption, search participation, lifecycle and planned indexes. Inspection omits default values and installation-bound lookup names. Use explicit database inspection for schema drift.
+
 ## Stage 15.7 · External module qualification
 
 [Example Usage](../examples/allocations/README.md) · [Two-session check](../examples/allocations/verify.mjs) · [Module author guide](aonida/external-modules.md)

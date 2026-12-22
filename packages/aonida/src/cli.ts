@@ -30,7 +30,8 @@ const commands = [
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
   'app:info            Inspect configured models, modules, and provider capabilities.',
   'models              List compiled models.',
-  'models:inspect <model> [--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
+  'models:list         Alias for models.',
+  'models:inspect <model> [--field path|--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
   'models:audit        Check all configured models against PostgreSQL.',
   'migration:adopt <module> [--dry-run|--baseline]  Transfer reviewed application storage.',
   'migration:create [name] [--module id]  Generate a migration against the configured database.',
@@ -55,6 +56,7 @@ const source = resolve(root, 'app.config.ts')
 const state = resolve(root, '.aonida')
 const built = resolve(state, 'build')
 const argv = process.argv.slice(2)
+if (argv[0] === 'models:list') argv[0] = 'models'
 if (argv[0] === 'search' && ['status', 'reindex'].includes(argv[1] ?? '')) argv.splice(0, 2, 'search:' + argv[1])
 const resultFile = process.env.AONIDA_CLI_RESULT
 delete process.env.AONIDA_CLI_RESULT
@@ -118,11 +120,12 @@ async function run(): Promise<number> {
   }
   const moduleName = command === 'migration:status' && argument === '--module' && extra.length === 1 ? extra[0]
     : command === 'migration:create' && extra.length === 2 && extra[0] === '--module' ? extra[1] : undefined
+  const fieldPath = command === 'models:inspect' && extra.length === 2 && extra[0] === '--field' && !extra[1]?.startsWith('-') ? extra[1] : undefined
   const maintenance = command === 'encryption:rotate' || command === 'encryption:convert' || command === 'encryption:verify'
   if (maintenance ? !argument || (command === 'encryption:convert' ?
       !extra[0] || !['protect','disclose'].includes(extra[1] ?? '') || extra.length > 3 || extra.length === 3 && extra[2] !== '--apply' :
       extra.length > 0 && (command !== 'encryption:rotate' || extra.length !== 1 || extra[0] !== '--apply')) :
-      command === 'models:inspect' ? !argument || extra.length > 1 || extra.length === 1 && !['--storage','--encryption','--indexes','--relationships','--database'].includes(extra[0]!) :
+      command === 'models:inspect' ? !argument || !fieldPath && (extra.length > 1 || extra.length === 1 && !['--storage','--encryption','--indexes','--relationships','--database'].includes(extra[0]!)) :
       command === 'migration:adopt' ? !argument || extra.length > 1 || extra.length === 1 && !['--dry-run','--baseline'].includes(extra[0]!) :
       moduleName ? false :
       command === 'migration:rollback' ? (!argument || extra.length !== 1) :
@@ -193,9 +196,15 @@ async function run(): Promise<number> {
     if (argument && !schema.models.some(item => item.id === argument)) throw commandFailure('Unknown model.')
     const { inspectModels } = await import('./database/postgres/inspect.js')
     const modules = new Map(activeModules.flatMap(module => module.models?.map(model => [model.id, module.name] as const) ?? []))
+    const extensions = new Map<string, string>()
+    for (const module of activeModules) for (const extension of module.extensions ?? []) {
+      for (const field of extension.fields) extensions.set(extension.model + '.' + field.name, module.name)
+    }
     const database = command === 'models:audit' || extra[0] === '--database'
     const report = await inspectModels(schema, modules, argument, database ? undefined : command === 'models' ? 'list' : extra[0],
-      database ? migrationOptions(config, root) : undefined)
+      database ? migrationOptions(config, root) : undefined, extensions, fieldPath)
+    const inspected = report.configuration.models[0]
+    if (fieldPath && !inspected?.audit?.length) throw commandFailure('Unknown field path.')
     present(report, 'Models')
     return report.database && (report.database.migrations !== 'up-to-date' ||
       report.database.checks.some(item => item.storage !== 'compatible')) ? 1 : 0
@@ -564,23 +573,42 @@ async function watchDevelopment(): Promise<number> {
   }
 }
 
+function showModels(report: Awaited<ReturnType<typeof import('./database/postgres/inspect.js').inspectModels>>) {
+  const inspected = report.configuration.models[0]
+  if (!inspected) return present(report, 'Models')
+  const { audit, fields: _fields, encryption, ...summary } = inspected
+  const rows = audit ?? encryption?.fields
+  if (!rows) return present(report, 'Models')
+  if (encryption) p.log.info('Model encryption default: ' + (encryption.default ? 'enabled' : 'disabled'))
+  else present(summary, 'Compiled model')
+  console.table(rows.map(({ path, type, localized, required, unique, encrypted, sensitive, origin, lookup, supported }) =>
+    ({ path, type, localized, required, unique, encrypted, sensitive, origin, lookup, supported })))
+  if (extra[0] === '--field') present(rows[0], 'Field')
+}
+
 // Keep consumer import side effects and runtime logs off machine stdout, including native writes.
 async function isolatedInspection() {
   const directory = await mkdtemp(join(tmpdir(), 'aonida-inspect-'))
   const file = join(directory, 'result.json')
   try {
-    const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...argv], {
+    const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...argv, ...(jsonOutput ? [] : ['--json'])], {
       env: { ...process.env, AONIDA_CLI_RESULT: file }, stdio: 'ignore', timeout: 45_000, killSignal: 'SIGKILL',
     })
     if (child.status !== 0 && child.status !== 1) throw commandFailure('Inspection failed.')
     const result = JSON.parse(readFileSync(file, 'utf8'))
-    console.log(JSON.stringify(result))
+    if (jsonOutput) console.log(JSON.stringify(result))
+    else if (result.diagnostic) present(result.diagnostic, 'Diagnostics')
+    else showModels(result)
     return child.status
   } finally { await rm(directory, { recursive: true, force: true }) }
 }
 
 try {
-  const exitCode = jsonOutput && !resultFile && ['config:validate', 'app:info', 'doctor', 'migration:status', 'models', 'models:inspect', 'models:audit', 'migration:adopt'].includes(command ?? '') ? await isolatedInspection() : await run()
+  const modelInspection = command === 'models:inspect' || command === 'models' || command === 'models:audit'
+  const help = argument === '--help' || argument === '-h'
+  const isolated = modelInspection && (jsonOutput || !help) ||
+    jsonOutput && ['config:validate', 'app:info', 'doctor', 'migration:status', 'migration:adopt'].includes(command ?? '')
+  const exitCode = isolated && !resultFile ? await isolatedInspection() : await run()
   // Bun's watch loop remains active after the application has closed its resources.
   if (watchWorker) process.exit(exitCode)
   process.exitCode = exitCode
