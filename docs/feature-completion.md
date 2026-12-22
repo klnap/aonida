@@ -6,6 +6,8 @@
 
 **Verified locally** An application installed packed framework and lending packages, generated declarations and built a production browser bundle. Node and Bun resolved the server bindings, rejected calls without context and rejected missing or disabled required providers. Chromium exercised sign-in, a module page and slot, inherited list and detail state, field composition and approval. A direct protected write returned 403. The rollback operation returned 409 and left the decision pending. Approval returned only the loan model in change metadata and refreshed the corresponding list and detail. A separate browser context required login. Sign-out cleared the page title and a subsequent operation returned 401.
 
+**Data presentation** In a built consumer at 1440 and 390 pixels, a table, grid and list sharing a view used one collection request. The development server also showed a cancelled request before the successful response. In the 500-item virtualization fixture, arrow keys and scrolling reached the last item. The desktop grid mounted 29 items and the list 13.
+
 **Evidence limits** The article flow made eight API calls including one collection request in the local fixture. The count depends on the fixture. Light and dark themes, mobile width and keyboard focus were sampled. A scan of 66 JavaScript chunks found the public operation and no fixture server marker, runtime secret values or Node async hooks. This scan does not prove arbitrary third-party bundles safe.
 
 **Deferred** Comprehensive native migration, Core cleanup, full external qualification and production readiness remain outside this wave. Redirects stays disabled. Historical F8 remains open.
