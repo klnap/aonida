@@ -4,6 +4,10 @@
 
 **Maintenance** · [Engineering verification policy](quality-gates.md) · [Graph regressions](../tooling/maintainers/verification.test.mjs). Focused local checks, a distribution build without Playground and strict framework and BullMQ checks during emission. Full offline gates remain on PRs and integrated main.
 
+## Editorial calendar scheduling
+
+**VERIFIED** [Content Calendar](content-calendar.md) on PostgreSQL and Chromium. Combined tag and owner filters, release boundaries, stale cancellation and rescheduling passed. Date and batch tests include DST and 205 documents. A keyboard period change and a week switch took one range request each. Creating a schedule made one schedule write and one range refresh. Fixed duplicated preference key suffix. No polling or new scheduling storage.
+
 ## Language groups and fallback
 
 **VERIFIED** [configuration and resolution](aonida/project-configuration.md#language-groups-and-fallback) on the integrated filter base (#92, c2932a1f). PostgreSQL covered native history upgrade, stale plans, chain reversal, scoped grants, localized links, null and empty arrays, publication, search, two-instance invalidation and HTTP validators. One routed singleton used the same SQL call count as a direct read. Chromium covered settings, grouped search and an empty editing target. Public delivery only. The Management v1 JSON representation remains closed. The localization media type carries extended configuration.

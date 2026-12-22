@@ -123,9 +123,11 @@ export class DashboardClient {
       isRecord(value) && value.contractVersion === 1 && isRecord(value.components) && Array.isArray(value.components.checks) && value.components.checks.every(isDiagnosticCheck))
       .then(value => ({ checks: value.components.checks }))
   }
-  listEditorialCalendar(input: { from: string; to: string; model?: string; locale?: string; type?: DashboardCalendarEvent['type']; status?: DashboardCalendarEvent['status'] }, signal?: AbortSignal): Promise<{ events: readonly DashboardCalendarEvent[] }> {
+  listEditorialCalendar(input: { mine?: boolean; tags?: import('aonida/contracts/dashboard').TagFilter; from: string; to: string; model?: string; locale?: string; type?: DashboardCalendarEvent['type']; status?: DashboardCalendarEvent['status'] }, signal?: AbortSignal): Promise<{ events: readonly DashboardCalendarEvent[] }> {
     const query = new URLSearchParams({ from: input.from, to: input.to })
     for (const key of ['model', 'locale', 'type', 'status'] as const) if (input[key]) query.set(key, String(input[key]))
+    if (input.mine) query.set('mine', 'true')
+    if (input.tags) query.set('tags', JSON.stringify(input.tags))
     return this.#request(`/management/v1/editorial-calendar?${query}`, signal,
       (value): value is { events: readonly DashboardCalendarEvent[] } => isRecord(value) && Array.isArray(value.events) && value.events.every(isCalendarEvent))
   }

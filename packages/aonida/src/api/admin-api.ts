@@ -1209,7 +1209,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'private, no-store')
     try {
       const actorId = humanIssuer()
-      const params = requireSearch(context.req.url, ['from', 'to', 'model', 'locale', 'type', 'status'])
+      const params = requireSearch(context.req.url, ['from', 'to', 'model', 'locale', 'type', 'status', 'mine', 'tags'])
       const events = await listEditorialCalendar(runtime, actorId, params, activeDashboardContext(runtime))
       return context.json({ contractVersion: 1, events })
     } catch (error) { return handleError(context, error) }

@@ -1,3 +1,4 @@
+import { validateTagFilter } from '../tags.js'
 import { OperationError } from "aonida/errors"
 import type { DashboardCalendarEvent } from "aonida/contracts/dashboard"
 import type { DatabaseAdapter } from "aonida/database"
@@ -47,6 +48,13 @@ export async function listEditorialCalendar(runtime: CalendarServices, actorId: 
   if (!from || !to || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 62 * 86400000 || new Date(start).toISOString() !== from || new Date(end).toISOString() !== to) {
     throw new OperationError('QUERY_VALIDATION_ERROR', 'Calendar range must be a canonical UTC interval of at most 62 days.')
   }
+  const mine = params.get('mine') === 'true'
+  let tags: import('aonida/contracts/dashboard').TagFilter | undefined
+  if (params.has('tags')) {
+    try { tags = JSON.parse(params.get('tags')!) }
+    catch { throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid tag filter.') }
+    validateTagFilter(tags, context)
+  }
   const type = params.get('type') ?? undefined
   if (type && !['publish', 'unpublish', 'release'].includes(type)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown calendar event type.')
   const requestedStatus = params.get('status') ?? undefined
@@ -82,7 +90,7 @@ export async function listEditorialCalendar(runtime: CalendarServices, actorId: 
     runtime.accessManagement.canUser(actorId, 'documents:write'),
   ])
   const scheduleCandidatesPromise = mapLimit(schedules, 24, async schedule => {
-    if (schedule.createdBy !== actorId && !canManageAny) return undefined
+    if (schedule.createdBy !== actorId && (mine || !canManageAny)) return undefined
     if (params.get('model') && schedule.model !== params.get('model')) return undefined
     if (requestedStatus && requestedStatus !== schedule.status) return undefined
     const hasMatchingBoundary = (schedule.startsAt >= from && schedule.startsAt < to && (!type || type === schedule.action)) ||
@@ -96,11 +104,11 @@ export async function listEditorialCalendar(runtime: CalendarServices, actorId: 
     return { schedule, locales, scopes }
   })
   const releaseCandidatesPromise = mapLimit(releases, 24, async release => {
-    if (release.createdBy !== actorId && !canManageReleases) return undefined
+    if (release.createdBy !== actorId && (mine || !canManageReleases)) return undefined
     if (!release.scheduledAt || !release.timeZone || release.status === 'draft' || !release.entries.length) return undefined
     if (requestedStatus && requestedStatus !== release.status || type && type !== 'release') return undefined
-    if (params.get('model') && !release.entries.some(entry => entry.model === params.get('model'))) return undefined
-    if (params.get('locale') && !release.entries.some(entry => entry.locales.includes(params.get('locale')!))) return undefined
+    if (!release.entries.some(entry => (!params.get('model') || entry.model === params.get('model')) &&
+      (!params.get('locale') || entry.locales.includes(params.get('locale')!)))) return undefined
     for (const entry of release.entries) {
       if (!await canReadDocument(entry.model, entry.locales)) return undefined
       const scopes = entry.locales.length ? entry.locales : [undefined]
@@ -110,11 +118,18 @@ export async function listEditorialCalendar(runtime: CalendarServices, actorId: 
   })
   const [scheduleCandidates, releaseCandidates] = await Promise.all([scheduleCandidatesPromise, releaseCandidatesPromise])
 
+  const tagged = new Set<string>()
   const projectionGroups = groupCalendarProjectionRequests(projectionRequests.values())
   await mapLimit(projectionGroups, 12, async group => {
     const model = runtime.schema.models.find(candidate => candidate.id === group.model)
     for (const chunk of group.batches) {
       const result = model ? await runtime.api.find({ model: group.model, ...(group.locale ? { locale: group.locale } : {}), stage: 'draft', where: { id: { in: chunk } }, pagination: { limit: chunk.length }, context }) : undefined
+      if (model && tags && result?.results.length) {
+        const matches = await runtime.api.find({ model: group.model, ...(group.locale ? { locale: group.locale } : {}),
+          stage: 'draft', where: { id: { in: result.results.map(document => document.id) } }, tags,
+          pagination: { limit: chunk.length }, context })
+        for (const document of matches.results) tagged.add(projectionKey({ ...group, id: document.id }))
+      }
       const documents = new Map((result?.results ?? []).map(document => [document.id, document]))
       await mapLimit(chunk, 24, async id => {
         const request = projectionRequests.get(projectionKey({ model: group.model, id, ...(group.locale ? { locale: group.locale } : {}) }))!
@@ -136,6 +151,7 @@ export async function listEditorialCalendar(runtime: CalendarServices, actorId: 
     const { schedule, locales, scopes } = candidate
     const projections = scopes.map(locale => documentProjections.get(projectionKey({ model: schedule.model, id: schedule.documentId, ...(locale ? { locale } : {}) })))
     if (projections.some(projection => !projection?.exists)) return []
+    if (tags && !scopes.some(locale => tagged.has(projectionKey({ model: schedule.model, id: schedule.documentId, ...(locale && { locale }) })))) return []
     const titleIndex = schedule.locales.length ? scopes.findIndex(locale => locale === (locales[0] ?? schedule.locales[0])) : 0
     const documentTitle = projections[titleIndex]?.title
     const title = documentTitle || `${schedule.model} · ${schedule.documentId}`
@@ -153,6 +169,9 @@ export async function listEditorialCalendar(runtime: CalendarServices, actorId: 
     })
     // Release metadata is visible only when every underlying operation is readable.
     if (visibleEntries.length !== release.entries.length) return []
+    if (tags && !visibleEntries.some(entry => (!params.get('model') || entry.model === params.get('model')) &&
+      (entry.locales.length ? entry.locales : [undefined]).some(locale => (!params.get('locale') || params.get('locale') === locale) &&
+        tagged.has(projectionKey({ model: entry.model, id: entry.documentId, ...(locale && { locale }) }))))) return []
     return [{ id: `release:${release.id}`, type: 'release' as const, title: release.name, at: release.scheduledAt!, timeZone: release.timeZone!,
       status: release.status, version: release.version, models: [...new Set(visibleEntries.map(entry => entry.model))], locales: [...new Set(visibleEntries.flatMap(entry => entry.locales))], releaseId: release.id }
     ]

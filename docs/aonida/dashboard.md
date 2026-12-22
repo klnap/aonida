@@ -103,3 +103,16 @@ Another team member has revised a campaign landing page. Open **History**, choos
 On a model with drafts and revisions, use the restore action under the chosen historical side. Check the locale and whether shared fields should be included before confirming. The editor saves a draft through its existing version and validation checks. It does not publish. If another editor saved first, reload and compare again. **Return to editor** exits the comparison.
 
 Only saved versions are compared. Stable row identities support reorder detection. Without stable identities review the values and positions directly. Long text may use a whole-value comparison. Current access rules apply and sensitive, encrypted and untracked values are excluded from the comparison. A comparison cannot recover removed schema fields.
+
+## Content Calendar
+
+### Use Cases
+
+- A merchandising lead uses the month view to coordinate planned publications, withdrawal windows and scheduled releases.
+- An editor opens the week or agenda, filters by language, status and **Scheduled by me**, then opens the document or inspects a failed schedule.
+
+### Example Usage
+
+For Christmas 2027, assign the campaign tag to articles, landing pages and products. In **Content Calendar**, select December 2027 and the campaign time zone. Use **Create schedule** to choose an article, its language and publication time. Check the target document and confirm. Use a publication window for a limited offer. Prepare the landing page and products together in Content Releases, review and schedule the release, then filter the calendar by the release or tag. Open an event to inspect its status or reschedule. If the version has changed, refresh and review before trying again.
+
+Times are displayed in the selected zone. A schedule retains its own zone. Ambiguous local times use the earlier instant and nonexistent times are rejected. Only stored boundaries appear. Each range covers up to 1,000 schedules and 1,000 releases. Use a narrower view in dense periods. Keyboard users can select dates and activate the same controls with Enter. View, primary filters and display zone are saved for this account in this browser. Tag and release selections are temporary.
