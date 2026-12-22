@@ -1,3 +1,4 @@
+import { Composer, FieldContent } from "../composer.js"
 import { EditorState as FormScope, FieldState } from "../view-state.js"
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { GlossaryHints } from './glossary-hints.js'
@@ -203,10 +204,11 @@ function SchemaFieldTabs({ model, active, onChange, errors, renderField }: {
 }) {
   const { t } = useTranslation('dashboard')
   const tabs = useMemo(() => editorTabs(model, t), [model, t])
-  if (!model.admin?.tabs?.length) return model.admin?.layout?.length
+  const defaults = !model.admin?.tabs?.length ? model.admin?.layout?.length
     ? <FormFieldLayout model={model} fields={model.fields} renderField={renderField} />
     : <>{renderAdminFields(tabs[0]?.fields ?? [], renderField)}</>
-  return <SchemaTabs model={model} tabs={tabs} active={active} onChange={onChange} errors={errors} renderField={renderField} />
+   : <SchemaTabs model={model} tabs={tabs} active={active} onChange={onChange} errors={errors} renderField={renderField} />
+  return <Composer fields={model.fields} renderField={renderField}>{defaults}</Composer>
 }
 
 function PresentationValue({ name, label, type }: { name: string; label: string; type: 'preview' | 'statistic' | 'badge' | 'progress' }) {
@@ -2635,7 +2637,7 @@ function FieldAvailability(props: FieldRendererProps) {
 function FieldWithInjections(props: FieldRendererProps) {
   const context = { model: props.modelId, field: props.field.path, locale: props.locale, canWrite: !props.disabled, view: 'document' }
   return <FieldState.Provider value={{ field: props.field, disabled: !!props.disabled }}><InjectionZone name="field.before" context={context} />
-    <FieldControl {...props} />
+    <FieldContent name={props.field.name}><FieldControl {...props} /></FieldContent>
     <InjectionZone name="field.actions" context={context} />
     <InjectionZone name="field.after" context={context} /></FieldState.Provider>
 }

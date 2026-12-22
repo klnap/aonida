@@ -62,19 +62,20 @@ export function useField<T extends FieldValues = FieldValues, K extends Path<T> 
   const state = useRequired(EditorState, 'useField')
   const active = useContext(FieldState)
   const { control, getFieldState, setValue } = useFormContext<T>()
-  const value = useWatch({ control, name })
-  const error = getFieldState(name, useFormState({ control, name })).error
-  const local = active?.field.name === name ? active : undefined
+  const local = active && (active.field.name === name || active.field.name.endsWith('.' + name)) ? active : undefined
+  const path = (local?.field.name ?? name) as K
+  const value = useWatch({ control, name: path })
+  const error = getFieldState(path, useFormState({ control, name: path })).error
   const field = local?.field ?? state.model.fields.find(item => item.name === name)
   if (!field) throw new Error('Unknown form field ' + name)
   // Conditional fields are writable only inside their evaluated renderer.
   const readOnly = state.readOnly || state.locked || !!local?.disabled ||
-    !!field.admin?.hidden || field.admin?.readOnly === true ||
+    !!field.readOnly || !!field.admin?.hidden || field.admin?.readOnly === true ||
     (!local && !!(field.admin?.condition || field.admin?.readOnly))
   return {
     value, error, required: !!field.required, readOnly, locked: state.locked,
     setValue(next: PathValue<T, K>) {
-      if (!readOnly) setValue(name, next, { shouldDirty: true, shouldTouch: true, shouldValidate: true })
+      if (!readOnly) setValue(path, next, { shouldDirty: true, shouldTouch: true, shouldValidate: true })
     },
   }
 }
