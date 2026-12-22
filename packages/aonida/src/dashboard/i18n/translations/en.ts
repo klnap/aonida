@@ -1026,6 +1026,11 @@ export const en = {
       deleteTitle: 'Delete {{name}}?', deleteDescription: 'This personal perspective will be removed for this table.',
     },
     filters: {
+      coverageLabel: '{{language}} · {{state}}',
+      coverage: {
+        missing: 'No translated fields', partial: 'Partially translated', complete: 'All applicable fields translated',
+        outdated: 'Outdated', pending: 'Needs review', reviewed: 'Fully reviewed',
+      },
       publication: 'Publication',
       publicationForLocale: 'Publication · {{locale}}',
       translation: 'Translation',

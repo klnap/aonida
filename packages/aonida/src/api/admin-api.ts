@@ -4080,7 +4080,12 @@ function projectSchema(schema: CompiledSchema, project: Awaited<ReturnType<AppSe
     project,
     projectInitialized: project.initialized,
     setupAvailable: false,
-    models: schema.models.map(model => projectModel(model, schema.models, project)),
+    models: schema.models.map(model => {
+      const result = projectModel(model, schema.models, project)
+      const source = schema.translationDrift?.sourceLocale
+      return source && model.publishing && model.access?.read === undefined && result.effectiveLocales?.includes(source)
+        ? { ...result, coverageSource: source } : result
+    }),
   }
 }
 
@@ -4182,7 +4187,7 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
     const canMediaWrite = Boolean(model.upload && grants.includes('media:write'))
     const canPublish = Boolean(complete && completeWrite && model.publishing && grants.includes('publication:publish') && grants.includes(`model.${modelSegment}:publish`))
     if (!canRead) return []
-    const { admin, titleField, inverseRelations, manualOrderField, orderable, ...summary } = current
+    const { admin, titleField, inverseRelations, manualOrderField, orderable, coverageSource, ...summary } = current
     return [{ ...(complete ? current : { ...summary, searchable: Boolean(model.adminSearch),
       ...(titleField && fields.some(field => field.name === titleField) ? { titleField } : {}) }), fields, access: {
       read: true,

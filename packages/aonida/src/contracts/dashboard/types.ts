@@ -233,6 +233,7 @@ export interface DashboardModelAdmin {
 }
 
 export interface DashboardModel {
+  readonly coverageSource?: string
   readonly dashboardText?: DashboardDisplayText
   readonly admin?: DashboardModelAdmin
   readonly manualOrderField?: string
