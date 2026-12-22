@@ -16,6 +16,7 @@ const unavailable = () => new OperationError('SEARCH_UNAVAILABLE',
   'Content search is unavailable. Provision pg_trgm and unaccent, prepare the projection, and finish backfill for the active schema.')
 
 export interface PublicSearchMatchesInput {
+  readonly delivery?: readonly string[]
   readonly model: string
   readonly fields: readonly string[]
   readonly locale?: string
@@ -95,10 +96,14 @@ async function collectionMatches(db: Executor, schema: PostgresSchema, input: Pu
   if (!fields.length && !admin?.matchIdentity) return sql`SELECT NULL::text AS document_id, NULL::double precision AS score WHERE false`
 
   const locale = input.locale ?? ''
-  const locales = admin?.allLocales ? admin.locales ?? [] : locale ? [locale] : []
+  const routed = input.delivery && input.delivery.length > 1
+  const locales = admin?.allLocales ? admin.locales ?? [] : routed ? input.delivery! : locale ? [locale] : []
+  const candidate = sql`EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id COLLATE "default"
+    ${routed ? sql`AND (e.locale = '' OR e.locale = candidate.delivery_locale)` : sql``})`
+  const selected = routed ? sql`(SELECT delivery_locale FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id COLLATE "default")` : sql`${locale}`
   const eligible = sql`FROM public.aonida_search_entries e
     WHERE e.model = ${input.model} AND e.stage = ${input.stage}
-      AND EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id COLLATE "default")
+      AND ${candidate}
       AND e.weight > 0 AND e.field = ANY(ARRAY[${sql.join(fields.map(field => sql`${field}`), sql`, `)}]::text[])
       AND (e.locale = '' OR e.locale = ANY(ARRAY[${sql.join(locales.map(code => sql`${code}`), sql`, `)}]::text[]))
       AND NOT EXISTS (SELECT 1 FROM public.content_trash trash WHERE trash.model = e.model AND trash.document_id = e.document_id)
@@ -109,7 +114,7 @@ async function collectionMatches(db: Executor, schema: PostgresSchema, input: Pu
           AND (NOT root.localized OR ${!!admin?.allLocales} OR EXISTS (
             SELECT 1 FROM public.aonida_search_entries translation
             WHERE (translation.model, translation.stage, translation.document_id, translation.locale, translation.field) =
-              (e.model, e.stage, e.document_id, ${locale}, '')
+              (e.model, e.stage, e.document_id, ${selected}, '')
           ))
       )
       AND (e.kind <> 'media' OR EXISTS (
@@ -122,13 +127,13 @@ async function collectionMatches(db: Executor, schema: PostgresSchema, input: Pu
     branches.push(sql`SELECT e.document_id, 1::integer AS tier, 1::real AS relevance
       FROM public.aonida_search_entries e WHERE e.model = ${input.model} AND e.stage = ${input.stage}
         AND e.field = '' AND e.document_id = ${input.query}
-        AND EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id COLLATE "default")
+        AND ${candidate}
         AND NOT EXISTS (SELECT 1 FROM public.content_trash trash
           WHERE trash.model = e.model AND trash.document_id = e.document_id)
         AND (NOT e.localized OR ${!!admin?.allLocales} OR EXISTS (
           SELECT 1 FROM public.aonida_search_entries translation
           WHERE (translation.model, translation.stage, translation.document_id, translation.locale, translation.field) =
-            (e.model, e.stage, e.document_id, ${locale}, '')
+            (e.model, e.stage, e.document_id, ${selected}, '')
         ))
         AND (e.kind <> 'media' OR EXISTS (
           SELECT 1 FROM public.aonida_search_entries asset

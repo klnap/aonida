@@ -30,7 +30,7 @@ import { effectiveModelLocales, modelLocalePolicy, publicQuerySchema } from 'aon
 import { matchManagementOperation } from 'aonida/contracts/management'
 import { managementOpenApi } from './management-openapi.js'
 import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
-import { managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, validateManagementInput } from './management.js'
+import { managementLocale, routingMediaType, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, validateManagementInput } from './management.js'
 import { mediaKinds, mediaSorts } from '@aonida/modules/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/modules/media'
 import { createImageThumbnail } from '@aonida/modules/media/image-processing'
@@ -1450,9 +1450,33 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
+  type Configuration = ManagementConfigurationResponse['configuration']
+  const configurationView = (configuration: Configuration): Configuration => {
+    const localization = configuration.localization
+    if (!localization?.locales) return configuration
+    return { ...configuration, localization: { ...localization, locales: localization.locales.map(managementLocale) } }
+  }
+  function configurationResponse(context: import('hono').Context, body: ManagementConfigurationResponse | ManagementConfigurationApplyResponse | ManagementConfigurationPlanResponse) {
+    context.header('Vary', 'Accept', { append: true })
+    context.header('Cache-Control', 'private, no-store')
+    if (context.req.header('Accept') === routingMediaType) {
+      return context.body(JSON.stringify(body), 200, { 'Content-Type': routingMediaType })
+    }
+    if ('plan' in body) {
+      if (body.plan.desired.localization?.locales?.some(locale => locale.group !== undefined || locale.fallback !== undefined)) {
+        throw new OperationError('INVALID_OPERATION', 'Request the localization representation with Accept: ' + routingMediaType)
+      }
+      return context.json(body)
+    }
+    const result = 'result' in body ? body.result : body
+    return context.json('result' in body
+      ? { ...body, result: { ...body.result, configuration: configurationView(result.configuration) } }
+      : { ...body, configuration: configurationView(result.configuration) })
+  }
+
   app.get('/api/admin/management/v1/configuration', async context => {
     try {
-      return context.json({ contractVersion: 1, configuration: await runtime.project.exportConfiguration() } satisfies ManagementConfigurationResponse)
+      return configurationResponse(context, { contractVersion: 1, configuration: await runtime.project.exportConfiguration() } satisfies ManagementConfigurationResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -1460,14 +1484,14 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.post('/api/admin/management/v1/configuration/plan', async context => {
     try {
       const { configuration } = await managementBody(context.req.raw, 'configurationPlan')
-      return context.json({ contractVersion: 1, plan: await runtime.project.planConfiguration(configuration) } satisfies ManagementConfigurationPlanResponse)
+      return configurationResponse(context, { contractVersion: 1, plan: await runtime.project.planConfiguration(configuration) } satisfies ManagementConfigurationPlanResponse)
     } catch (error) { return handleError(context, error) }
   })
 
   app.post('/api/admin/management/v1/configuration/apply', async context => {
     try {
       const { plan } = await managementBody(context.req.raw, 'configurationApply')
-      return context.json({ contractVersion: 1, result: await runtime.project.applyConfiguration(plan) } satisfies ManagementConfigurationApplyResponse)
+      return configurationResponse(context, { contractVersion: 1, result: await runtime.project.applyConfiguration(plan) } satisfies ManagementConfigurationApplyResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -1490,7 +1514,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const code = canonicalLocaleCode(context.req.param('code'))
       const locale = project.locales.find(item => item.code === code)
       if (!locale) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', `Locale "${code}" is not registered.`)
-      const response: ManagementLocaleResponse = { contractVersion: 1, locale }
+      const response: ManagementLocaleResponse = { contractVersion: 1, locale: managementLocale(locale) }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -1499,7 +1523,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'no-store')
     try {
       const locale = await runtime.project.registerLocale(await managementBody(context.req.raw, 'localeCreate'))
-      const response: ManagementLocaleResponse = { contractVersion: 1, locale }
+      const response: ManagementLocaleResponse = { contractVersion: 1, locale: managementLocale(locale) }
       return context.json(response, 201)
     } catch (error) { return handleError(context, error) }
   })
@@ -1508,7 +1532,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'no-store')
     try {
       const metadata = await managementBody(context.req.raw, 'localeUpdate')
-      const response: ManagementLocaleResponse = { contractVersion: 1, locale: await runtime.project.updateLocale({ code: context.req.param('code'), ...metadata }) }
+      const response: ManagementLocaleResponse = { contractVersion: 1, locale: managementLocale(await runtime.project.updateLocale({ code: context.req.param('code'), ...metadata })) }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -2462,7 +2486,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     context.header('Cache-Control', 'no-store')
     try {
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['label', 'direction', 'flag'])
+      assertKeys(body, ['label', 'direction', 'flag', 'group', 'fallback'])
       return context.json({ locale: await runtime.project.updateLocale({ code: context.req.param('code'), ...parseLocaleMetadata(body, false) }) })
     } catch (error) { return handleError(context, error) }
   })
@@ -3984,7 +4008,7 @@ function projectSchema(schema: CompiledSchema, project: Awaited<ReturnType<AppSe
     locales: project.locales.map(locale => locale.code),
     localeMetadata: Object.fromEntries(project.locales.map(locale => {
       const flagUrl = locale.flag ? localeFlagUrl(locale.flag) : undefined
-      return [locale.code, { label: locale.label, direction: locale.direction, ...(locale.flag ? { flag: locale.flag } : {}), ...(flagUrl ? { flagUrl } : {}) }]
+      return [locale.code, { ...(locale.group && { group: locale.group }), label: locale.label, direction: locale.direction, ...(locale.flag ? { flag: locale.flag } : {}), ...(flagUrl ? { flagUrl } : {}) }]
     })),
     ...(project.defaultLocale ? { defaultLocale: project.defaultLocale } : {}),
     project,
@@ -4374,11 +4398,13 @@ function parseLocaleMetadata(value: Record<string, unknown>): ContentLocaleInput
 function parseLocaleMetadata(value: Record<string, unknown>, includeCode: false): Omit<ContentLocaleInput, 'code'>
 function parseLocaleMetadata(value: Record<string, unknown>, includeCode?: true): ContentLocaleInput
 function parseLocaleMetadata(value: Record<string, unknown>, includeCode = true): ContentLocaleInput | Omit<ContentLocaleInput, 'code'> {
-  assertKeys(value, includeCode ? ['code', 'label', 'direction', 'flag'] : ['label', 'direction', 'flag'])
+  assertKeys(value, includeCode ? ['code', 'label', 'direction', 'flag', 'group', 'fallback'] : ['label', 'direction', 'flag', 'group', 'fallback'])
   return {
     ...(includeCode ? { code: requiredString(value.code, 'code') } : {}),
     ...(value.label === undefined ? {} : { label: requiredString(value.label, 'label') }),
     ...(value.direction === undefined ? {} : { direction: value.direction as 'ltr' | 'rtl' }),
+    ...(value.group === undefined ? {} : { group: value.group === null ? null : requiredString(value.group, 'group') }),
+    ...(value.fallback === undefined ? {} : { fallback: value.fallback === null ? null : requiredString(value.fallback, 'fallback') }),
     ...(value.flag === undefined ? {} : { flag: value.flag === null ? null : requiredString(value.flag, 'flag') }),
   } as ContentLocaleInput | Omit<ContentLocaleInput, 'code'>
 }

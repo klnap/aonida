@@ -2,9 +2,19 @@ import type { DashboardBootstrap } from 'aonida/contracts/dashboard'
 import { useTranslation } from 'react-i18next'
 import { LocaleFlag } from './locale-flag.js'
 
+/** Preserve registry order within a group and leave ordinary catalogs untouched. */
+export function groupedLocales(codes: readonly string[], metadata?: DashboardBootstrap['localeMetadata']) {
+  if (!codes.some(code => metadata?.[code]?.group)) return codes
+  return [...codes].sort((a, b) => {
+    const left = metadata?.[a]?.group, right = metadata?.[b]?.group
+    if (left === right) return 0
+    return !right || (left && left < right) ? -1 : 1
+  })
+}
+
 export function localeName(code: string, metadata?: DashboardBootstrap['localeMetadata'], language = code): string {
   const label = metadata?.[code]?.label
-  if (label) return label
+  if (label) return metadata?.[code]?.group ? metadata[code].group + ' / ' + label : label
   try {
     const name = new Intl.DisplayNames([language], { type: 'language', languageDisplay: 'standard' }).of(code) ?? code
     return name.charAt(0).toLocaleUpperCase(language) + name.slice(1)

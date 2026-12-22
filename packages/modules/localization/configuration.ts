@@ -1,7 +1,7 @@
 import { OperationError } from "aonida/errors"
 import type { ErrorCode } from "aonida/errors"
 import {
-  canonicalLocaleCode, effectiveModelLocales, modelLocaleUsageLabel, modelLocalePolicy, prepareContentLocale, prepareModelLocalePolicy, prepareNewContentLocale,
+  canonicalLocaleCode, localeChains, effectiveModelLocales, modelLocaleUsageLabel, modelLocalePolicy, prepareContentLocale, prepareModelLocalePolicy, prepareNewContentLocale,
   projectTransactions, sameLocale, sameModelLocalePolicy,
 } from './localization.js'
 import type { CompiledModel } from "aonida/models/schema"
@@ -24,6 +24,8 @@ export interface ConfigurationLocale {
   readonly code: string
   readonly label?: string
   readonly direction?: 'ltr' | 'rtl'
+  readonly group?: string | null
+  readonly fallback?: string | null
   readonly flag?: string | null
 }
 
@@ -115,15 +117,17 @@ export function parseConfiguration(input: unknown): AppConfiguration {
       const seen = new Set<string>()
       const locales = entries.map((entry): ConfigurationLocale => {
         if (!isRecord(entry)) return invalid('Each locale must be an object.')
-        onlyKeys(entry, ['code', 'label', 'direction', 'flag'], 'A locale')
+        onlyKeys(entry, ['code', 'label', 'direction', 'flag', 'group', 'fallback'], 'A locale')
         // prepareContentLocale is the one authority for code, label, direction and flag rules.
-        const prepared = prepareContentLocale({ code: entry.code, label: entry.label, direction: entry.direction, flag: entry.flag })
+        const prepared = prepareContentLocale({ code: entry.code, label: entry.label, direction: entry.direction, flag: entry.flag, group: entry.group, fallback: entry.fallback })
         if (seen.has(prepared.code)) return invalid(`Locale "${prepared.code}" is declared more than once.`)
         seen.add(prepared.code)
         return {
           code: prepared.code,
           ...(entry.label === undefined ? {} : { label: prepared.label }),
           ...(entry.direction === undefined ? {} : { direction: prepared.direction }),
+          ...(entry.group === undefined ? {} : { group: prepared.group ?? null }),
+          ...(entry.fallback === undefined ? {} : { fallback: prepared.fallback ?? null }),
           ...(entry.flag === undefined ? {} : { flag: entry.flag === null ? null : prepared.flag! }),
         }
       })
@@ -154,7 +158,7 @@ export function parseConfiguration(input: unknown): AppConfiguration {
 export function exportConfigurationFrom(state: ProjectLocalizationState, models: ReadonlyMap<string, CompiledModel>): AppConfiguration {
   if (!state.initialized || !state.defaultLocale) throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project before exporting its configuration.')
   const locales = [...state.locales].sort((left, right) => left.code < right.code ? -1 : 1)
-    .map(locale => ({ code: locale.code, label: locale.label, direction: locale.direction, flag: locale.flag ?? null }))
+    .map(locale => ({ code: locale.code, label: locale.label, direction: locale.direction, flag: locale.flag ?? null, ...(locale.group && { group: locale.group }), ...(locale.fallback && { fallback: locale.fallback }) }))
   const entries = [...models.values()].filter(model => model.localization !== 'none').sort((left, right) => left.id < right.id ? -1 : 1)
     // Dynamic All stays { mode: 'all' }; it is never expanded into the current locale list.
     .map(model => [model.id, { locales: modelLocalePolicy(model.id, state) }] as const)
@@ -189,12 +193,21 @@ export async function buildPlan(desired: AppConfiguration, state: ProjectLocaliz
       label: declared.label ?? existing.label,
       direction: declared.direction ?? existing.direction,
       // null clears, omission preserves.
+      group: declared.group === undefined ? existing.group : declared.group,
+      fallback: declared.fallback === undefined ? existing.fallback : declared.fallback,
       flag: declared.flag === null ? undefined : declared.flag ?? existing.flag,
     })
     if (sameLocale(existing, next)) unchanged.push({ kind: 'locale', id: existing.code, description: `Locale ${existing.code} is up to date` })
     else updates.push({ op: 'locale.update', from: existing, locale: next, description: `Update metadata of locale ${existing.code}` })
   }
-  changes.push(...registrations, ...updates)
+  // Apply targets first, including chain reversals. Each intermediate state must also be valid.
+  const finalLocales = new Map(current)
+  for (const change of [...registrations, ...updates]) {
+    if (change.op === 'locale.register' || change.op === 'locale.update') finalLocales.set(change.locale.code, change.locale)
+  }
+  const chains = localeChains([...finalLocales.values()])
+  const depth = (change: ConfigurationChange) => 'locale' in change ? chains.get(change.locale.code)?.length ?? 1 : 0
+  changes.push(...[...registrations, ...updates].sort((a, b) => depth(a) - depth(b)))
 
   const wantedDefault = desired.localization?.defaultLocale
   if (wantedDefault !== undefined) {
@@ -290,7 +303,7 @@ export function createConfigurationAPI(database: DatabaseAdapter | undefined, sc
 async function executeChange(tx: DatabaseTransaction, transactions: ReturnType<typeof projectTransactions>, change: ConfigurationChange): Promise<void> {
   switch (change.op) {
     case 'locale.register': await transactions.registerLocale(tx, change.locale); break
-    case 'locale.update': await transactions.updateLocale(tx, { code: change.locale.code, label: change.locale.label, direction: change.locale.direction, flag: change.locale.flag ?? null }); break
+    case 'locale.update': await transactions.updateLocale(tx, { code: change.locale.code, label: change.locale.label, direction: change.locale.direction, flag: change.locale.flag ?? null, group: change.locale.group ?? null, fallback: change.locale.fallback ?? null }); break
     case 'default.set': await transactions.setDefaultLocale(tx, change.to); break
     case 'model.policy': await transactions.setModelLocalePolicy(tx, change.model, change.to, change.from); break
   }

@@ -96,3 +96,30 @@ test('adopts populated native tables in place and rolls back a failed transition
     })
   } finally { await fixture.dispose() }
 }, 30000)
+
+test('consolidated locale history upgrades in place and rejects an unrecorded partial extension', async () => {
+  const fixture = await migrationFolder(undefined, true, nativeBaseline)
+  try {
+    await withDatabase(async (url, sql) => {
+      const folder = fixture.folder
+      await migrate({ url, folder })
+      // Reconstruct the prior native baseline on this otherwise empty disposable installation.
+      await sql`ALTER TABLE cms_content_locales DROP COLUMN language_group, DROP COLUMN fallback_locale`
+      await sql`DELETE FROM mikro_orm_migrations_native_localization WHERE name = 'Native0002_locale_routing'`
+      await sql`INSERT INTO cms_content_locales (code, label, direction) VALUES ('en-GB', 'English', 'ltr')`
+      const original = await sql`SELECT * FROM mikro_orm_migrations_native_localization`
+      const locales = await sql`SELECT * FROM cms_content_locales ORDER BY code`
+      await sql`ALTER TABLE cms_content_locales ADD COLUMN language_group text`
+      await expect(migrate({ url, folder })).rejects.toThrow('native:localization')
+      expect(await sql`SELECT * FROM mikro_orm_migrations_native_localization`).toEqual(original)
+      await sql`ALTER TABLE cms_content_locales DROP COLUMN language_group`
+      await migrate({ url, folder })
+      await migrate({ url, folder })
+      expect(await sql`SELECT * FROM mikro_orm_migrations_native_localization ORDER BY id`).toEqual([
+        ...original, expect.objectContaining({ name: 'Native0002_locale_routing' }),
+      ])
+      expect(await sql`SELECT * FROM cms_content_locales ORDER BY code`)
+        .toEqual(locales.map(locale => ({ ...locale, language_group: null, fallback_locale: null })))
+    })
+  } finally { await fixture.dispose() }
+}, 30000)

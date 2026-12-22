@@ -6,7 +6,7 @@ import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Executor } from 'aonida/database/postgres/types'
 import type { SQL } from 'aonida/database/postgres/orm/sql'
 import { ContentError, CONTENT_QUERY_LIMITS } from '../public/types.js'
-import { effectiveModelLocales } from '../../localization/localization.js'
+import { effectiveModelLocales, localeChains } from '../../localization/localization.js'
 import { contentFieldUsage } from 'aonida/database'
 import type { CompiledField, CompiledModel, ContentReadContext, ContentReadSession, ContentQuery, ContentPredicate, ContentProjection, ContentProjectionField, ContentSort, CursorKey, JsonValue, ProjectLocalizationState } from 'aonida/database'
 import type { PhysicalColumn, PhysicalTable, PostgresModelSchema, PostgresSchema } from 'aonida/database/postgres'
@@ -30,6 +30,16 @@ const array = (values: readonly string[]) => sql`ARRAY[${sql.join(values.map(val
 export function postgresContentSession(db: Executor, schema: PostgresSchema, context: ContentReadContext, localization: ProjectLocalizationState): ContentReadSession {
   const models = new Map(schema.models.map(entry => [entry.model.id, entry]))
   const modelLocales = new Map(schema.models.map(entry => [entry.model.id, new Set(effectiveModelLocales(entry.model, localization))]))
+  const chains = localeChains(localization.locales)
+  function deliveryPath(model: string, locale: string | undefined) {
+    if (!locale) return []
+    const result: string[] = []
+    for (const code of chains.get(locale) ?? [locale]) {
+      if (!modelLocales.get(model)?.has(code) || context.allowsLocale?.(model, code) === false) break
+      result.push(code)
+    }
+    return result
+  }
   const scopes = new Map(schema.models.map(entry => [entry.model.id, [entry.document, entry.localized].flatMap((table, tableIndex) =>
     table?.columns.flatMap((column, index) => column.fieldPath && publicPath(entry.model.fields, column.fieldPath)
       ? [{ definition: column, alias: `c${tableIndex}_${index}`, localized: tableIndex === 1 }] : []) ?? [])]))
@@ -46,17 +56,24 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
   function source(entry: Scope, locale: string | undefined, draft: boolean): SQL {
     const { model, columns } = entry
     locale ??= model.localized ? localization.defaultLocale : undefined
-    const localePolicyAllows = !model.localized || modelLocales.get(model.model.id)?.has(locale ?? '') === true
+    const path = deliveryPath(model.model.id, locale)
+    const localePolicyAllows = !model.localized || path.length > 0
     const grants = draft && model.model.publishing ? context.draftGrant?.resources.filter(grant => grant.model === model.model.id &&
       (grant.locales === 'all' || (locale !== undefined && grant.locales.includes(locale)))) ?? [] : []
     const branch = (parent: PhysicalTable, localized: PhysicalTable | undefined, working: boolean, gate: SQL): SQL => {
       const stage = working ? 'draft' : 'published'
       const parentSource = documentSource(model, locale, stage, new Set(columns.filter(column => !column.localized).map(column => column.definition.name)))
-      const localeJoin = localized ? sql` JOIN ${localizedSource(model, stage, new Set(columns.filter(column => column.localized).map(column => column.definition.name)))} AS l ON l.parent_id = p.id AND l.locale = ${locale}` : sql``
+      const translations = localized && localizedSource(model, stage, new Set(columns.filter(column => column.localized).map(column => column.definition.name)))
+      // Pick one complete eligible row before filters, pagination, relations or search. Never inherit a draft.
+      const localeJoin = !translations ? sql`` : draft || path.length < 2
+        ? sql` JOIN ${translations} AS l ON l.parent_id = p.id AND l.locale = ${locale}`
+        : sql` JOIN LATERAL (SELECT t.* FROM ${translations} AS t
+            WHERE t.parent_id = p.id AND t.locale = ANY(${array(path)})
+            ORDER BY array_position(${array(path)}, t.locale) LIMIT 1) AS l ON true`
       const links = (table: PhysicalTable | undefined, alias: string) => working && model.model.publishing && model.relations.some(rel => rel.sourceTable === table?.name)
         ? qualified(alias, '__draft_links') : sql`NULL::jsonb`
       const fields = columns.map(column => sql`, ${qualified(column.localized ? 'l' : 'p', column.definition.name)} AS ${sql.identifier(column.alias)}`)
-      return sql`SELECT p.id AS logical_id, ${localized ? sql`l.id` : sql`NULL::text`} AS locale_id,
+      return sql`SELECT p.id AS logical_id, ${localized ? sql`l.id` : sql`NULL::text`} AS locale_id, ${localized ? sql`l.locale` : sql`NULL::text`} AS delivery_locale,
         ${links(parent, 'p')} AS shared_links, ${links(localized, 'l')} AS locale_links${sql.join(fields, sql``)}
         FROM ${parentSource} AS p${localeJoin}
         WHERE ${gate} AND ${localePolicyAllows} AND NOT EXISTS (SELECT 1 FROM public.content_trash t WHERE t.model = ${model.model.id} AND t.document_id = p.id)
@@ -398,7 +415,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     const search = input.search !== undefined ? await postgresPublicSearchMatches(db, schema, {
       model: input.model.id, fields: input.searchFields?.map(field => field.path) ?? [],
       ...(input.locale ? { locale: input.locale } : {}), query: input.search,
-      stage: input.model.publishing ? 'published' : 'draft', candidates,
+      delivery: deliveryPath(input.model.id, input.locale), stage: input.model.publishing ? 'published' : 'draft', candidates,
     }) : undefined
     const joined = search ? sql`${candidates} AS ${sql.identifier(root.name)} JOIN (${search}) AS matched ON matched.document_id COLLATE "default" = ${qualified(root.name, 'logical_id')} ${rankingJoin}` : sql`${from} ${rankingJoin}`
     const searchCte = search ? sql`${candidates} AS NOT MATERIALIZED (${eligible}), ` : sql``
@@ -507,7 +524,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
         const matches = await postgresPublicSearchMatches(db, schema, {
           model: input.model.id, fields: input.searchFields?.map(field => field.path) ?? [],
           ...(input.locale ? { locale: input.locale } : {}), query: input.search!,
-          stage: input.model.publishing ? 'published' : 'draft', candidates,
+          delivery: deliveryPath(input.model.id, input.locale), stage: input.model.publishing ? 'published' : 'draft', candidates,
         })
         branches.push(sql`(WITH ${candidates} AS NOT MATERIALIZED (
           SELECT ${sql.identifier(root.name)}.* FROM ${from} WHERE ${filter}
