@@ -1,3 +1,4 @@
+export { composeDashboardFacade } from './api/facade-hooks.js'
 export { Dashboard } from './app/dashboard.js'
 export type { DashboardRouterInstance } from './app/dashboard.js'
 export { useDashboardClient, useBootstrap, useInvalidateDocument } from './api/dashboard-queries.js'

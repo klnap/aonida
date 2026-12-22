@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ConfigurationError } from '../errors.js'
-import { declaredMethods } from '../models/module-definition.js'
+import { dashboardFacadeSource } from './dashboard-facade-source.js'
+import { ModuleRegistry } from '../models/registry.js'
+import { declaredMethods, normalizeModule } from '../models/module-definition.js'
 import type { Module } from '../models/types.js'
 import { facadeSource, services } from './facade-source.js'
 
@@ -63,7 +65,11 @@ export async function generateFacades(root: string, registry: readonly Module[],
       throw new ConfigurationError('No active module API for imported facade: ' + name)
   }
   if (!persist) return false
+  const active = registry.map(normalizeModule).filter(module => module.enabled !== false)
+  const dashboard = dashboardFacadeSource(new ModuleRegistry(active))
   const changed = await writeGenerated(root, 'facades.js', js)
+  await writeGenerated(root, 'dashboard-facades.js', dashboard.js)
+  await writeGenerated(root, 'dashboard-facades.d.ts', dashboard.types)
   await writeGenerated(root, 'facades.d.ts', types)
   return changed
 }

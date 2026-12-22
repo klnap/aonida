@@ -65,3 +65,32 @@ test('temporary links restore earlier bindings on failed or diagnostic loads', a
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('Dashboard bindings expose only active Management methods and preserve wire types', async () => {
+  const { Operation } = await import('./instance.js')
+  const { z } = await import('zod')
+  const schema = {
+    access: { permission: 'human' }, management: true,
+    input: z.strictObject({ quantity: z.string().transform(Number) }),
+    output: z.object({ units: z.number() }),
+    run: () => { throw Error('private-implementation') },
+  }
+  const statistics = Operation.query(schema)
+  const approve = Operation.mutation(schema)
+  const loans = Module({ name: 'loans', api: { statistics, approve, hidden: Operation.query({ ...schema, management: false }) } })
+  const directory = await mkdtemp(join(tmpdir(), 'aonida-dashboard-bindings-'))
+  try {
+    await generateFacades(directory, [loans(), Module({ name: 'absent', api: { statistics } })({ enabled: false })])
+    const js = await readFile(join(directory, '.aonida/dashboard-facades.js'), 'utf8')
+    const types = await readFile(join(directory, '.aonida/dashboard-facades.d.ts'), 'utf8')
+    expect(js).toContain('useStatistics:')
+    expect(js).toContain('useApprove:')
+    expect(js).not.toMatch(/hidden|absent|private-implementation|permission|app.config/)
+    expect(types).toContain('bindQuery<{ "quantity": string }, { "units": number }>')
+    expect(types).toContain('bindMutation<')
+    const conflict = Module({ name: 'loans', api: { approve, useApprove: statistics } })
+    await expect(generateFacades(directory, [conflict()])).rejects.toThrow(/conflicting Dashboard/)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
