@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from 'vite-plus/test'
-import { api, auth, Config, createApp } from '../../packages/aonida/src/index.js'
+import { api, auth, Config, createApp, createRequestHost } from '../../packages/aonida/src/index.js'
 import { createAppHost } from '../../packages/aonida/src/application/instance.js'
 import { compileAppSchema } from '../../packages/aonida/src/application/app-services.js'
 import { diffSchema, migrate } from '../../packages/aonida/src/database/postgres/migrations.js'
@@ -15,7 +15,8 @@ test('request-bound services isolate actors, peer calls, pending writes and back
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const delivered: unknown[] = []
-    const { editorial, reports, updated } = editorialFixture(delivered)
+    let cancelWrite: AbortController | undefined
+    const { editorial, reports, updated } = editorialFixture(delivered, () => cancelWrite?.abort())
     const config = Config({
       modules: [editorial, reports], database: { url, migrations: playgroundMigrations },
       authentication: { baseURL, secret: randomUUID() },
@@ -131,5 +132,17 @@ test('request-bound services isolate actors, peer calls, pending writes and back
       await expect(countVisible({}, { actor })).rejects.toMatchObject(denied)
     } finally { await Promise.all([a.close(), b.close()]) }
     expect(() => countVisible({})).toThrow(/unavailable/)
+    const warm = createRequestHost(config, { production: false })
+    try {
+      cancelWrite = new AbortController()
+      const interrupted = new Request(ownerRequest, { signal: cancelWrite.signal })
+      await expect(warm.withRequest(interrupted, app => app.services.editorial.createAndCheck({ rollback: false })))
+        .rejects.toMatchObject({ code: 'CANCELLED' })
+      expect(interrupted.signal.aborted).toBe(true)
+      cancelWrite = undefined
+      const visible = (request: Request) => warm.withRequest(request, app => app.services.editorial.countVisible({}))
+      expect(await visible(readerRequest)).toBe(1)
+      expect(await visible(ownerRequest)).toBe(3)
+    } finally { await warm.close() }
   })
 }, 60_000)
