@@ -43,10 +43,13 @@ if (!process.argv[2]) {
     ? "title: text(), details: group({ fields: { code: text().optional() } }), tier: select({ options: ['low','high'] })"
     : 'title: text()'
   const source = `
-import { Config, Model, createApp } from 'aonida'
+import { Config, Model, createApp, type AppConfig } from 'aonida'
 import { text, group, select } from 'aonida/fields'
 ${shapes.map(({ name }) => 'export const ' + name + " = Model({ name: '" + name + "', schema: { " + schema + ' } })').join('\n')}
 const config = Config({ models: [${shapes.map(({ name }) => name).join(', ')}] })
+// Keep literal inference in this application. Publish a bounded declaration to the host.
+const runtimeConfig: AppConfig = config
+export default runtimeConfig
 const app = await createApp(config)
 const row = await app.api.create({ model: 'recordaaa', data: { title: 'X'${nested ? ", details: {}, tier: 'low'" : ''} } })
 row.title
@@ -100,6 +103,7 @@ row.title
   assert.equal(emit.emitSkipped, false)
   const bytes = emit.outputFiles.reduce((sum, output) => sum + Buffer.byteLength(output.text), 0)
   assert.ok(bytes)
+  assert.ok(emit.outputFiles.some((file) => file.text.includes('runtimeConfig: AppConfig')))
   console.log(
     JSON.stringify({
       kind,
