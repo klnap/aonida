@@ -69,15 +69,12 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
         localization: 'none',
         upload: {
           mimeTypes: ['image/png'],
-          ...(transport ? { maxSizeBytes: transport.maxSizeBytes } : {}),
+          ...(transport ? { maxSizeBytes: transport.maxSizeBytes, destinations: ['images'] } : {}),
         },
         schema: { title: text({ required: true }) },
       }),
       ...owners,
     ]
-    const schema = compilePostgresSchema(compileAppSchema({ models }))
-    const plan = await diffSchema({ url, schema })
-    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const storage = fakeStorage()
     const failures = new Set()
     const failedDeletes = new Set()
@@ -114,12 +111,16 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
       },
     }
     if (!enumerate) delete adapter.listKeys
+    const providers = { storage: { default: adapter, ...(transport && { images: adapter }) }, ...(transport ? { upload: transport } : {}) }
+    const schema = compilePostgresSchema(compileAppSchema({ models, providers }))
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     const host = await createAppHost(
       {
         models,
         ...(contentAPI ? { contentAPI } : {}),
         database: { url, migrations: playgroundMigrations },
-        providers: { storage: { default: adapter }, ...(transport ? { upload: transport } : {}) },
+        providers,
       },
       { production: false },
     )
@@ -487,8 +488,8 @@ function directUploads(run, apiPath = '/api') {
       size: bytes.length,
       contentType: 'image/png',
     }
-    async function reserve() {
-      const { ticket, id, endpoint } = await post('', input, 201)
+    async function reserve(destination) {
+      const { ticket, id, endpoint } = await post('', { ...input, destination }, 201)
       const claims = await verifySanityUploadTicket(ticket, secret, { audience: endpoint })
       expect(claims.claimEndpoint).toBe(origin + apiPath + '/media/upload-intents/asset/' + id + '/claim')
       const path = '/asset/' + id
@@ -560,9 +561,11 @@ test(
         { contentType: 'text/html' },
         { contentType: 'image' },
         { subject: 'other' },
+        { destination: 'private' },
+        { destination: 'default' },
       ])
         await post('', { ...input, ...invalid }, 400)
-      const a = await reserve(),
+      const a = await reserve('images'),
         b = await reserve()
       expect(await a.claim(b.ticket)).toBe(400)
       await a.cancel(400, b.ticket)

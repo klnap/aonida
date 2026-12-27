@@ -60,7 +60,7 @@ export interface MediaAPI {
   renditions(input: import('./catalog.js').MediaIdentity & { readonly context?: import('../content/types.js').OperationContext }): Promise<readonly import('./rendition.js').MediaRendition[]>
   createRendition(input: import('./rendition.js').MediaRenditionInput): Promise<import('./rendition.js').MediaRendition>
   createServerRendition(input: import('./catalog.js').MediaIdentity & { readonly recipe: import('./recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('./rendition.js').MediaRendition>
-  createUploadTransfer(input: { readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number; readonly subject: string; readonly origin: string }): Promise<import('./upload-transport.js').UploadTransfer>
+  createUploadTransfer(input: { readonly destination?: string; readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number; readonly subject: string; readonly origin: string }): Promise<UploadTransfer>
   claimUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string }): Promise<void>
   completeUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt: string; readonly subject: string }): Promise<{ readonly document: import('../content/types.js').LocalDocument; readonly file: Omit<import('aonida/storage').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
   cancelUploadTransfer(input: import('./catalog.js').MediaIdentity & { readonly ticket: string }): Promise<boolean>
@@ -160,10 +160,10 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       throw new OperationError('INVALID_DOCUMENT_ID', 'Invalid asset identity.', { errorReason: 'mediaAssetUnavailable' })
     }
   }
-  const createUploadTransfer = async (input: { model: string; filename: string; contentType: string; size: number; subject: string; origin: string }): Promise<UploadTransfer> => {
+  const createUploadTransfer: MediaAPI['createUploadTransfer'] = async input => {
     if (!uploadTransport) throw new OperationError('INVALID_OPERATION', 'An external upload transport is not configured.', { errorReason: 'mediaUploadTransportUnavailable' })
     const { model, adapter: fallback } = modelFor(input.model)
-    const adapter = uploadAdapter(model, fallback)
+    const adapter = uploadAdapter(model, fallback, input.destination)
     requireLifecycleAction(model, 'create')
     if (adapter.id !== uploadTransport.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', `Storage provider "${adapter.id}" does not support configured external uploads.`, { errorReason: 'mediaUploadTransportUnavailable' })
     const filename = sanitizeFilename(input.filename)

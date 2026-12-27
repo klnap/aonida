@@ -3227,7 +3227,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.post('/api/admin/media/upload-intents', async context => {
     try {
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['model', 'filename', 'contentType', 'size'])
+      assertKeys(body, ['model', 'filename', 'contentType', 'size', 'destination'])
       if (typeof body.size !== 'number' || !Number.isSafeInteger(body.size)) throw new OperationError('INVALID_OPERATION', 'The upload size is invalid.', { errorReason: 'uploadTooLarge' })
       const actor = currentActor()
       if (!actor) throw new OperationError('INVALID_OPERATION', 'An authenticated actor is required.')
@@ -3235,6 +3235,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const origin = options.origin ?? context.req.header('origin') ?? ''
       const apiBase = origin ? new URL(`${(options.apiPath ?? '/api').replace(/\/$/, '')}/`, origin).toString() : ''
       return context.json(await runtime.media.createUploadTransfer({ model: requiredString(body.model, 'model'), filename: requiredString(body.filename, 'filename'),
+        ...(body.destination !== undefined && { destination: requiredString(body.destination, 'destination') }),
         contentType: requiredString(body.contentType, 'contentType'), size: body.size, subject: actor.id, origin: apiBase }), 201)
     } catch (error) { return handleError(context, error) }
   })
