@@ -18,10 +18,10 @@ test('App document calls share a verified session and roll back with their opera
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
-      Model.collection({ name: 'productVariant', localization: 'none', fields: { title: text() } }),
-      Model.collection({ name: 'bulletin', localization: 'field', lifecycle: { drafts: true, revisions: true }, fields: { title: text({ localized: true }) } }),
-      Model.collection({ name: 'notice', localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() } }),
-      Model.collection({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } }),
+      Model({ name: 'productVariant', localization: 'none', schema: { title: text({ required: false }) } }),
+      Model({ name: 'bulletin', localization: 'field', lifecycle: { drafts: true, revisions: true }, schema: { title: text({ required: false, localized: true }) } }),
+      Model({ name: 'notice', localization: 'none', lifecycle: { drafts: true, revisions: true }, schema: { title: text({ required: false }) } }),
+      Model({ name: 'asset', localization: 'none', upload: true, schema: { title: text({ required: false }) } }),
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
     const plan = await diffSchema({ url, schema })
@@ -444,7 +444,7 @@ test('App document calls share a verified session and roll back with their opera
 test('failed or cancelled server processing preserves the original and creates no rendition', async () => {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
-    const models = [Model.collection({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } })]
+    const models = [Model({ name: 'asset', localization: 'none', upload: true, schema: { title: text({ required: false }) } })]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
     const plan = await diffSchema({ url, schema })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })

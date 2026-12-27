@@ -4,13 +4,13 @@ import { scenario, customScenario } from './testing/management.mjs'
 import { Model, text, group, array } from '../src/models/declarations.js'
 
 const model = 'reports'
-const reports = Model.collection({
+const reports = Model({
   name: model,
   localization: 'none',
   lifecycle: { drafts: true, revisions: true },
-  fields: {
-    details: group({ fields: { title: text(), notes: text() } }),
-    rows: array({ fields: { amount: text(), source: text() } }),
+  schema: {
+    details: group({ required: false, fields: { title: text({ required: false }), notes: text({ required: false }) } }),
+    rows: array({ required: false, fields: { amount: text({ required: false }), source: text({ required: false }) } }),
   },
 })
 const read = ['schema:read', 'documents:read', 'model.reports:read']
@@ -238,11 +238,11 @@ async function invite({ request, login, anonymous, deliveries, password }, base,
   return { editor, grant }
 }
 test('media metadata requires both media and model writes even with global document access', async () => {
-  const asset = Model.collection({
+  const asset = Model({
     name: 'asset',
     localization: 'none',
     upload: { mimeTypes: ['image/png'] },
-    fields: { title: text() },
+    schema: { title: text({ required: false }) },
   })
   await scenario(
     async (context) => {

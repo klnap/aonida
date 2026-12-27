@@ -6,9 +6,9 @@ export const sku = (options = {}) => text({ maxLength: 64, trim: true, case: 'up
 export const catalog = Module({
   name: 'catalog',
   fields: [FieldType({ type: 'venueCode', dataType: 'string', referenceFree: true, searchText: true })],
-  models: [Model.collection({
+  models: [Model({
     name: 'venue', localization: 'none', lifecycle: { drafts: false, revisions: true },
-    fields: {
+    schema: {
       sku: sku({ unique: true, required: true }),
       code: { type: 'venueCode', validate: z.string().regex(/^V[0-9]+$/) },
     },

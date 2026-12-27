@@ -18,11 +18,12 @@ import { Model, Module, Operation, OperationError } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
-const unit = Model.collection({
+const unit = Model({
   name: 'unit', localization: 'none',
-  fields: {
+  schema: {
     sku: text({ required: true }),
     state: text({
+      required: false,
       defaultValue: 'available', validate: z.enum(['available', 'reserved']),
       access: { write: { operations: ['inventory.reserve'] } },
     }),

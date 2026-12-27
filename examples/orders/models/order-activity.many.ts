@@ -1,11 +1,11 @@
 import { Model } from 'aonida'
 import { reference, text } from 'aonida/fields'
 
-export const orderActivity = Model.collection({
+export const orderActivity = Model({
   name: 'orderActivity',
   label: 'Order activity',
   localization: 'none',
-  fields: {
+  schema: {
     order: reference('order', { required: true, access: { write: { operations: ['orders.shipOrder'] } } }),
     message: text({ required: true, access: { write: { operations: ['orders.shipOrder'] } } }),
   },

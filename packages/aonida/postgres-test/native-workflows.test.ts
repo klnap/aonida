@@ -216,7 +216,7 @@ test('current IAM intersects the start ceiling across nested calls, control requ
 },60000)
 
 test('CMS draft import and conditional product publication use real managed document Operations', async () => {
-  const models = ['article','product'].map(name => Model.collection({ name, localization: 'none',lifecycle: { drafts: true, revisions: true },fields: { title: text() } }))
+  const models = ['article','product'].map(name => Model({ name, localization: 'none',lifecycle: { drafts: true, revisions: true },schema: { title: text({ required: false }) } }))
   const data = z.object({ title: z.string() })
   const saved = z.object({ id: z.string(),version: z.number() })
   const draft = (model: string) => Operation.mutation({ name: model + '.draft',workflow: 'transactional',access,input: data,output: saved,

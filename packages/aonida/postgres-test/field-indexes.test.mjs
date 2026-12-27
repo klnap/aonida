@@ -8,12 +8,12 @@ import { Model, text, integer, group, array } from '../src/models/declarations.j
 import { withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 function schema(indexes, extra = {}) {
-  const product = Model.collection({
+  const product = Model({
     name: 'catalogItem', localization: 'field', indexes,
-    fields: {
-      brand: text({ index: true }), sku: text(), serial: text({ unique: true, index: true }),
-      label: text({ localized: true }), market: text({ localized: true }),
-      metadata: group({ fields: { rank: integer() } }),
+    schema: {
+      brand: text({ required: false, index: true }), sku: text({ required: false }), serial: text({ required: false, unique: true, index: true }),
+      label: text({ required: false, localized: true }), market: text({ required: false, localized: true }),
+      metadata: group({ required: false, fields: { rank: integer({ required: false }) } }),
       ...extra,
     },
   })

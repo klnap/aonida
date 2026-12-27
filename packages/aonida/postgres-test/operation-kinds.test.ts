@@ -7,7 +7,7 @@ import { fixture, login } from './testing/workflows.js'
 
 test('module queries are read-only even inside writes and through captured methods', async () => {
   const model = 'loan'
-  const loan = Model.collection({ name: model, localization: 'none', fields: { title: text({ required: true }) } })
+  const loan = Model({ name: model, localization: 'none', schema: { title: text({ required: true }) } })
   const access = { permission: 'documents:read' } as const
   const { create } = api
   const change = Operation.mutation({
@@ -59,8 +59,8 @@ test('module queries are read-only even inside writes and through captured metho
 
 test('approval is independent of general update authority and revoked at the next request', async () => {
   const model = 'loan'
-  const loan = Model.collection({ name: model, localization: 'none', fields: {
-    title: text(), state: text({ defaultValue: 'pending', access: { write: { operations: ['loans.approve'] } } }),
+  const loan = Model({ name: model, localization: 'none', schema: {
+    title: text({ required: false }), state: text({ required: false, defaultValue: 'pending', access: { write: { operations: ['loans.approve'] } } }),
   } })
   const approve = Operation.mutation({
     input: z.object({ id: z.string(), expectedVersion: z.number().int().positive() }),

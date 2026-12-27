@@ -64,11 +64,11 @@ test('conditional edits require draft read access and unsupported mutations reje
 
 test('direct saves require parent versions independently of history', async () => {
   const models = ['tracked', 'plain'].map((name) =>
-    Model.collection({
+    Model({
       name,
       localization: 'none',
       ...(name === 'tracked' ? { lifecycle: { revisions: true } } : {}),
-      fields: { title: text({ required: true }) },
+      schema: { title: text({ required: true }) },
     }),
   )
   await customScenario(models, async ({ request, services: { api } }) => {
@@ -101,8 +101,8 @@ test('direct saves require parent versions independently of history', async () =
 
 test('granular edits require continuous evidence and preserve unrelated changes', async () => {
   const model = 'mergeproof'
-  await customScenario([Model.collection({ name: model, localization: 'none',
-    fields: { title: text(), caption: text() } })], async ({ services: { api } }) => {
+  await customScenario([Model({ name: model, localization: 'none',
+    schema: { title: text({ required: false }), caption: text({ required: false }) } })], async ({ services: { api } }) => {
     const { id } = await api.create({ model, data: { title: 'Initial', caption: 'Before' } })
     const edit = (expectedVersion, data) => api.update({ model, id, expectedVersion, data, mergeDisjoint: true })
     await edit(1, { title: 'First' })
@@ -118,8 +118,8 @@ test('granular edits require continuous evidence and preserve unrelated changes'
 
 test('leases guard every writer and fence expired editors, including same-account tabs', async () => {
   const model = 'leaseproof'
-  await customScenario([Model.collection({ name: model, localization: 'none',
-    fields: { title: text(), caption: text() } })], async ({ services: { api }, sql, request }) => {
+  await customScenario([Model({ name: model, localization: 'none',
+    schema: { title: text({ required: false }), caption: text({ required: false }) } })], async ({ services: { api }, sql, request }) => {
     const { id } = await api.create({ model, data: { title: 'Initial' } })
     const path = '/api/admin/models/' + model + '/documents/' + id
     const a = crypto.randomUUID(), b = crypto.randomUUID()

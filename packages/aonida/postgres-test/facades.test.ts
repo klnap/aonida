@@ -113,11 +113,12 @@ test('model validators and hooks restore their owning module during root writes'
   const feature = Module({
     name: 'catalog',
     models: [
-      Model.collection({
+      Model({
         name: 'item',
         localization: 'none',
-        fields: {
+        schema: {
           title: text({
+            required: false,
             validate: ({ schema }) =>
               schema.superRefine(() => {
                 expect(() => modules.has('catalog')).toThrow(/must declare/)

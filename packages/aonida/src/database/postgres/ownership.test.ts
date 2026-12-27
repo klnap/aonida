@@ -59,8 +59,8 @@ describe('model persistence ownership', () => {
   })
 
   test('retains disabled module models and extensions only in the persistence schema', () => {
-    const articles = Model.collection({ name: 'articles', allowExtensions: ['archive'], localization: 'none', fields: { title: text() } })
-    const archive = Model.collection({ name: 'archive', localization: 'none', migrations: 'owners/archive', fields: { title: text() } })
+    const articles = Model({ name: 'articles', allowExtensions: ['archive'], localization: 'none', schema: { title: text({ required: false }) } })
+    const archive = Model({ name: 'archive', localization: 'none', migrations: 'owners/archive', schema: { title: text({ required: false }) } })
     const inactive = Module({
       name: 'archive',
       migrations: 'owners/archive-module',
@@ -113,7 +113,7 @@ describe('model persistence ownership', () => {
 })
 
 test('storage identity survives module extraction and validates normalized names', () => {
-  const product = Model.collection({ name: 'product', tableName: 'catalog_products', fields: { title: text() } })
+  const product = Model({ name: 'product', tableName: 'catalog_products', schema: { title: text({ required: false }) } })
   const local = compileAppSchema({ models: [], modules: [Module({ name: 'catalog', models: [product] })] })
   expect(local.owners).toBeUndefined()
   const physical = compilePostgresSchema(local)
@@ -123,7 +123,7 @@ test('storage identity survives module extraction and validates normalized names
   expect(compileAppSchema({ models: [], modules: [Module({ name: 'catalog', migrations: directory, models: [product] })] }).owners)
     .toEqual([{ owner: 'module:catalog', directory: directory.href, models: ['product'] }])
   for (const tableName of ['catalog_products', 'aonida_users', 'mikro_orm_migrations', 'x'.repeat(64), '"quoted"']) {
-    const other = Model.collection({ name: 'other', tableName, fields: { label: text() } })
+    const other = Model({ name: 'other', tableName, schema: { label: text({ required: false }) } })
     expect(() => compilePostgresSchema(compileAppSchema({ models: [product, other] }))).toThrow()
   }
 })
@@ -133,8 +133,8 @@ test('extension requires model consent, a direct owner dependency and a new fiel
     models: [],
     modules: [
       Module({ name: 'review', modules: { required }, extensions: [{ model: 'item', fields: { [name]: text() } }] }),
-      Module({ name: 'catalog', models: [Model.collection({
-        name: 'item', allowExtensions: consent, fields: { title: text({ immutable: true }) },
+      Module({ name: 'catalog', models: [Model({
+        name: 'item', allowExtensions: consent, schema: { title: text({ required: false, immutable: true }) },
       })] }),
     ],
   })
@@ -146,8 +146,8 @@ test('extension requires model consent, a direct owner dependency and a new fiel
 
 test('draft snapshots require the extension and active target to share a lifecycle', () => {
   const review = Module({ name: 'review', extensions: [{ model: 'item', fields: { note: text() } }] })
-  const item = Model.collection({ name: 'item', allowExtensions: ['review'], lifecycle: { drafts: true, revisions: true },
-    fields: { title: text() } })
+  const item = Model({ name: 'item', allowExtensions: ['review'], lifecycle: { drafts: true, revisions: true },
+    schema: { title: text({ required: false }) } })
   expect(() => compileAppSchema({ models: [item], modules: [review({ enabled: false })] })).toThrow(/draft and revision/)
   expect(compileAppSchema({ models: [item], modules: [review] }).models[0]?.fields.map(field => field.name)).toEqual(['title', 'note'])
 })

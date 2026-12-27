@@ -17,10 +17,11 @@ test('embeds accept only strict resource links and no executable markup', () => 
 
 test('image map metadata and geometry share stable rows and reference traversal', async () => {
   const schema = compileAppSchema({ models: [
-    Model.collection({ name: 'upload', localization: 'none', upload: true, fields: { title: text() } }),
-    Model.collection({ name: 'product', fields: { title: text() } }),
-    Model.collection({ name: 'scene', fields: { photo: imageMap({
-      shapes: ['polygon', 'rectangle'], fields: { product: reference('product'), title: text() },
+    Model({ name: 'upload', localization: 'none', upload: true, schema: { title: text({ required: false }) } }),
+    Model({ name: 'product', schema: { title: text({ required: false }) } }),
+    Model({ name: 'scene', schema: { photo: imageMap({
+      required: false,
+      shapes: ['polygon', 'rectangle'], fields: { product: reference('product', { required: false }), title: text({ required: false }) },
     }) } }),
   ] })
   const model = schema.models.find(item => item.id === 'scene')

@@ -12,7 +12,7 @@ test('EDTF subset preserves precision, checks calendar dates, qualifiers and int
     expect(field.validate.safeParse(input).success).toBe(false)
   expect(year().validate.safeParse('1987-01').success).toBe(false)
   expect(month().validate.parse('1987-01')).toBe('1987-01')
-  const schema = compileAppSchema({ models: [Model.collection({ name: 'museum', fields: { origin: field } })] })
+  const schema = compileAppSchema({ models: [Model({ name: 'museum', schema: { origin: field } })] })
   await expect(validateCandidate(schema.models[0], { origin: '1987-13' }, 'create')).rejects.toMatchObject({ validation: { path: 'document.origin' } })
 })
 

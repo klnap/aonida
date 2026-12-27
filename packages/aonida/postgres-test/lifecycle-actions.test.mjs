@@ -5,8 +5,8 @@ import { Model, text } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 
 const disabled = action => ({ code: 'LIFECYCLE_ACTION_DISABLED', params: { action } })
-const model = (name, actions, { single, ...options } = {}) => (single ? Model.singleton : Model.collection)({
-  name, localization: 'none', fields: { title: text() },
+const model = (name, actions, { single, ...options } = {}) => Model({ singleton: Boolean(single),
+  name, localization: 'none', schema: { title: text({ required: false }) },
   lifecycle: { drafts: true, revisions: true, actions }, ...options,
 })
 const data = { title: 'Initial' }

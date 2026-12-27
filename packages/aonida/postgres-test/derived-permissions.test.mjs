@@ -17,11 +17,11 @@ const double = (path) => ({
   resultType: 'number',
   expression: { op: 'add', left: field(path), right: field(path) },
 })
-const rates = Model.collection({
+const rates = Model({
   name: 'rates',
   localization: 'none',
-  fields: {
-    detail: group({ fields: { amount: number() } }),
+  schema: {
+    detail: group({ required: false, fields: { amount: number({ required: false }) } }),
     annual: computed(double('detail.amount')),
     total: generated(double('annual')),
   },
@@ -33,12 +33,12 @@ const sum = (path) =>
     resultType: 'number',
     expression: { op: 'aggregate', relation: 'rates', operation: 'sum', field: path },
   })
-const quotes = Model.collection({
+const quotes = Model({
   name: 'quotes',
   localization: 'none',
-  fields: {
-    rate: reference('rates'),
-    rates: reference('rates', { many: true }),
+  schema: {
+    rate: reference('rates', { required: false }),
+    rates: reference('rates', { required: false, many: true }),
     virtual: lookup('annual'),
     materialized: lookup('total'),
     combined: sum('total'),
@@ -122,22 +122,22 @@ test(
 )
 
 test('a lookup of a line-item total requires both the collection and its numeric input', () => {
-  const invoices = Model.collection({
+  const invoices = Model({
     name: 'invoices',
     localization: 'none',
-    fields: {
-      lines: array({ fields: { amount: number() } }),
+    schema: {
+      lines: array({ required: false, fields: { amount: number({ required: false }) } }),
       total: computed({
         resultType: 'number',
         expression: { op: 'aggregate', relation: 'lines', field: 'amount', operation: 'sum' },
       }),
     },
   })
-  const orders = Model.collection({
+  const orders = Model({
     name: 'orders',
     localization: 'none',
-    fields: {
-      invoice: reference('invoices'),
+    schema: {
+      invoice: reference('invoices', { required: false }),
       charge: computed({
         resultType: 'number',
         expression: { op: 'lookup', relation: 'invoice', field: 'total' },
@@ -179,12 +179,12 @@ test('a lookup of a line-item total requires both the collection and its numeric
 }, 60000)
 
 test('list totals and item counts use independent grants without requiring unrelated row fields', () => {
-  const batches = Model.collection({
+  const batches = Model({
     name: 'batches',
     localization: 'none',
-    fields: {
-      weights: primitiveList({ itemType: 'number' }),
-      items: array({ fields: { cost: number() } }),
+    schema: {
+      weights: primitiveList({ required: false, itemType: 'number' }),
+      items: array({ required: false, fields: { cost: number({ required: false }) } }),
       weight: computed({
         resultType: 'number',
         expression: { op: 'aggregate', relation: 'weights', operation: 'sum' },
@@ -195,11 +195,11 @@ test('list totals and item counts use independent grants without requiring unrel
       }),
     },
   })
-  const shipment = Model.collection({
+  const shipment = Model({
     name: 'shipments',
     localization: 'none',
-    fields: {
-      batch: reference('batches'),
+    schema: {
+      batch: reference('batches', { required: false }),
       weight: computed({
         resultType: 'number',
         expression: { op: 'lookup', relation: 'batch', field: 'weight' },
@@ -243,11 +243,11 @@ test('list totals and item counts use independent grants without requiring unrel
 test('reading an aggregate through a second relationship still checks the final model and source field', () => {
   const through = (field) =>
     computed({ resultType: 'number', expression: { op: 'lookup', relation: 'quote', field } })
-  const orders = Model.collection({
+  const orders = Model({
     name: 'orders',
     localization: 'none',
-    fields: {
-      quote: reference('quotes'),
+    schema: {
+      quote: reference('quotes', { required: false }),
       amount: through('combined'),
       units: through('count'),
       first: through('virtual'),

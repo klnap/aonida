@@ -4,12 +4,13 @@ import { Model, text } from '../src/models/declarations.js'
 
 const model = 'frontpage',
   path = 'models/' + model + '/singleton'
-const frontpage = Model.singleton({
+const frontpage = Model({
+  singleton: true,
   name: model,
   lifecycle: { drafts: true, revisions: true },
   localization: 'field',
-  fields: {
-    brand: text(),
+  schema: {
+    brand: text({ required: false }),
     headline: text({ localized: true, required: true }),
   },
 })
@@ -282,10 +283,11 @@ test(
   () =>
     customScenario(
       [
-        Model.singleton({
+        Model({
+          singleton: true,
           name: 'branding',
           lifecycle: { drafts: true, revisions: true },
-          fields: { name: text({ required: true }) },
+          schema: { name: text({ required: true }) },
         }),
       ],
       async ({ dashboard, services, request }) => {
@@ -322,11 +324,11 @@ test(
   () =>
     customScenario(
       [
-        Model.collection({
+        Model({
           name: 'bulletin',
           lifecycle: { drafts: true, revisions: true },
           localization: 'field',
-          fields: { headline: text({ localized: true }) },
+          schema: { headline: text({ required: false, localized: true }) },
         }),
       ],
       async ({ services: { api } }) => {

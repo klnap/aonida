@@ -20,7 +20,7 @@ const access = { permission: 'documents:read' } as const
 const input = z.object({ id: z.string() })
 const config = Config({
   database: { url: 'postgres://localhost/example' },
-  models: [Model.collection({ name: 'article', fields: { title: text(), slug: text() } })],
+  models: [Model({ name: 'article', schema: { title: text({ required: false }), slug: text({ required: false }) } })],
   providers: { storage: { backups: localStorage({ id: 'backups' }) } },
   modules: [
     Module({

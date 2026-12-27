@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
 const models = [
-  Model.collection({
+  Model({
     name: 'managed',
     dashboard: { layout: { primary: [
       { type: 'row', fields: ['title'], legend: 'Copy', collapsible: true },
@@ -14,16 +14,17 @@ const models = [
       'phone', 'weight', 'country', 'city', 'extras', 'region', 'summary',
     ] } },
     localization: 'none',
-    fields: {
-      title: text(),
+    schema: {
+      title: text({ required: false }),
       region: text({ required: { field: 'country', equals: 'PL' },
         dashboard: { condition: { and: [{ field: 'country', exists: true }, { not: { field: 'country', equals: 'DE' } }] } } }),
-      summary: text({ dashboard: { readOnly: { field: 'country', equals: 'DE' } } }),
-      extras: multiSelect({ options: () => ['Gift', 'Wrap'] }),
-      phone: telephone({ encrypted: true, defaultCountry: 'PL', dashboard: { preferredCountries: ['PL', 'DE'] } }),
-      weight: measurement({ unit: 'kg', units: ['kg', 'lb'], precision: 3 }),
-      country: select({ options: ['PL', 'DE'] }),
+      summary: text({ required: false, dashboard: { readOnly: { field: 'country', equals: 'DE' } } }),
+      extras: multiSelect({ required: false, options: () => ['Gift', 'Wrap'] }),
+      phone: telephone({ required: false, encrypted: true, defaultCountry: 'PL', dashboard: { preferredCountries: ['PL', 'DE'] } }),
+      weight: measurement({ required: false, unit: 'kg', units: ['kg', 'lb'], precision: 3 }),
+      country: select({ required: false, options: ['PL', 'DE'] }),
       city: select({
+        required: false,
         dependsOn: ['country'],
         options: ({ document }) => (document.country === 'PL' ? ['Warsaw'] : ['Berlin']),
       }),

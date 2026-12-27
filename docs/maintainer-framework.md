@@ -41,7 +41,7 @@ Prefer direct lowercase [runtime facades](aonida/application.md#runtime-facades)
 
 ## Declarations and compatibility
 
-Use explicit `Config`, `Model`, `Module`, `Operation`, `Event`, `Job`, `Workflow`, optional `Step` and custom-type `FieldType` registrations. Use singular camelCase names, keyed fields, `Model.singleton()`, `dashboard`, `modules.required`, `modules.optional`, `media()` and `reference(to, { many })`. Use kebab-case filenames ending in .many.ts, .single.ts, .module.ts, .operation.ts, .event.ts or .job.ts. File paths never trigger registration.
+Use explicit `Config`, `Model`, `Module`, `Operation`, `Event`, `Job`, `Workflow`, optional `Step` and custom-type `FieldType` registrations. Use singular camelCase names, keyed fields, `singleton: true`, `dashboard`, `modules.required`, `modules.optional`, `media()` and `reference(to, { many })`. Use kebab-case filenames ending in .many.ts, .single.ts, .module.ts, .operation.ts, .event.ts or .job.ts. File paths never trigger registration.
 
 Use `name` for declarations, `id` for instances and `label` for presentation. Use dotted camelCase for Operations, Events and Jobs. Operations and Jobs use `run({ input, app, ctx })` with separate execution guarantees. Declare Event contracts with `schema` in `events` and register listeners receiving `payload` in `subscriptions`. Use `setup` for module lifecycle. Registration never grants access. Keep raw Storage isolated from managed Media. Use `model` for Local API and SDK requests, and regenerate client types after changing exposed fields.
 

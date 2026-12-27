@@ -18,7 +18,7 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
     const source = `import { Module, Model, Operation, api, auth, modules } from 'aonida'
       import { text } from 'aonida/fields'
       import { z } from 'zod'
-      export const product = Model.collection({ name: 'product', localization: 'none', fields: { title: text() } })
+      export const product = Model({ name: 'product', localization: 'none', schema: { title: text({ required: false }) } })
       export const catalog = Module({ name: 'catalog', models: [product] })
       const add = Operation.mutation({
         input: z.string(), access: { permission: 'inventory:add', humanOnly: true },

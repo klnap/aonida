@@ -4,11 +4,11 @@ import { customScenario } from './testing/management.mjs'
 
 test('stores E.164 before uniqueness checks and leaves legacy values untouched on unrelated updates', async () => {
   const name = 'contacts'
-  const model = Model.collection({
+  const model = Model({
     name, localization: 'none', lifecycle: { drafts: false, revisions: false },
-    fields: {
-      phone: telephone({ defaultCountry: 'PL', countries: ['PL', 'IT'], unique: true }),
-      label: text(),
+    schema: {
+      phone: telephone({ required: false, defaultCountry: 'PL', countries: ['PL', 'IT'], unique: true }),
+      label: text({ required: false }),
     },
   })
   await customScenario([model], async ({ services: { api }, sql }) => {

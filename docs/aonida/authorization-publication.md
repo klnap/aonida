@@ -99,20 +99,22 @@ import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
 const fields = { title: text() }
-const settings = Model.singleton({
-  name: 'settings', fields,
+const settings = Model({
+  singleton: true,
+  name: 'settings', schema: fields,
   lifecycle: { actions: { delete: false } },
 })
-const homepage = Model.singleton({
-  name: 'homepage', fields,
+const homepage = Model({
+  singleton: true,
+  name: 'homepage', schema: fields,
   lifecycle: { drafts: true, actions: { delete: false, unpublish: false } },
 })
-const articles = Model.collection({
-  name: 'articles', fields,
+const articles = Model({
+  name: 'articles', schema: fields,
   lifecycle: { drafts: true, actions: { duplicate: false } },
 })
-const directory = Model.collection({
-  name: 'directory', fields,
+const directory = Model({
+  name: 'directory', schema: fields,
   lifecycle: { actions: { create: false, delete: false, duplicate: false } },
 })
 
@@ -121,12 +123,12 @@ const appendOnly = {
   update: false, delete: false, duplicate: false, publish: false,
   unpublish: false, restore: false, discardDraft: false,
 }
-const entries = Model.collection({
-  name: 'entries', localization: 'none', fields,
+const entries = Model({
+  name: 'entries', localization: 'none', schema: fields,
   lifecycle: { actions: appendOnly },
 })
-const archive = Model.collection({
-  name: 'archive', fields,
+const archive = Model({
+  name: 'archive', schema: fields,
   lifecycle: { actions: { ...appendOnly, create: false } },
 })
 ```

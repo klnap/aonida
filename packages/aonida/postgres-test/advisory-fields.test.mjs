@@ -5,9 +5,9 @@ import { customScenario } from './testing/management.mjs'
 test('advisory findings retain stable row IDs and never prevent writes', () => {
   const name = 'advisory'
   const seen = []
-  const schema = Model.collection({ name, localization: 'none', fields: {
-    parts: array({ fields: {
-      title: text({ validate: ({ actor, schema, warning, info }) => schema.superRefine(value => {
+  const schema = Model({ name, localization: 'none', schema: {
+    parts: array({ required: false, fields: {
+      title: text({ required: false, validate: ({ actor, schema, warning, info }) => schema.superRefine(value => {
         seen.push(actor.id)
         if (value.length > 3) warning('Long title', { key: 'modules.catalog.longTitle', params: { limit: 3 } })
         info('Consider adding a subtitle')

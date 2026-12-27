@@ -8,7 +8,7 @@ const source = `
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 import { createClient } from '@aonida/sdk'
-const article = Model.collection({ name: 'article', fields: { title: text({ required: true }) } })
+const article = Model({ name: 'article', schema: { title: text({ required: true }) } })
 const modelName = article.name
 const required = article.fields[0]!.required
 const client = createClient({ url: 'https://example.test' })

@@ -4,33 +4,33 @@ import type { App } from 'aonida'
 import { createClient, pagination } from '@aonida/sdk'
 import { z } from 'zod'
 
-const article = Model.collection({
+const article = Model({
   name: 'article',
   search: { fields: { title: 'high', body: 'low' } },
   dashboard: { search: { exclude: ['rank'] } },
   lifecycle: { actions: { create: false, delete: false, duplicate: true, update: true } },
-  fields: {
+  schema: {
     title: text({ required: true }),
-    rank: integer({ min: 0 }),
-    body: richText(),
-    destination: reference(['article', 'page'], { many: true }),
+    rank: integer({ required: false, min: 0 }),
+    body: richText({ required: false }),
+    destination: reference(['article', 'page'], { required: false, many: true }),
   },
 })
 const weight: 'high' = article.search.fields.title
 void weight
 // @ts-expect-error search weights are named levels
-Model.collection({ name: 'badSearch', fields: { title: text() }, search: { fields: { title: 3 } } })
+Model({ name: 'badSearch', schema: { title: text({ required: false }) }, search: { fields: { title: 3 } } })
 // @ts-expect-error per-field search configuration is not a field option
 text({ search: true })
 const name: 'article' = article.name
-const models: readonly Model[] = [article, Model.singleton({ name: 'homepage', lifecycle: { actions: { unpublish: false } }, fields: { title: text() } })]
+const models: readonly Model[] = [article, Model({ singleton: true, name: 'homepage', lifecycle: { actions: { unpublish: false } }, schema: { title: text({ required: false }) } })]
 void [name, models]
 // @ts-expect-error lifecycle actions are static booleans
-Model.collection({ name: 'badAction', fields: { title: text() }, lifecycle: { actions: { delete: () => false } } })
+Model({ name: 'badAction', schema: { title: text({ required: false }) }, lifecycle: { actions: { delete: () => false } } })
 // @ts-expect-error singleton actions do not coerce strings
-Model.singleton({ name: 'badSingle', fields: { title: text() }, lifecycle: { actions: { create: 'false' } } })
+Model({ singleton: true, name: 'badSingle', schema: { title: text({ required: false }) }, lifecycle: { actions: { create: 'false' } } })
 // @ts-expect-error read is an access control concern
-Model.collection({ name: 'badRead', fields: { title: text() }, lifecycle: { actions: { read: true } } })
+Model({ name: 'badRead', schema: { title: text({ required: false }) }, lifecycle: { actions: { read: true } } })
 // @ts-expect-error unknown option
 text({ required: true, requred: true })
 // @ts-expect-error incompatible numeric option
@@ -40,7 +40,7 @@ reference([])
 // @ts-expect-error legacy weak edges are not declarations
 reference('page', { weak: true })
 // @ts-expect-error redundant model identity
-Model.collection({ name: 'article', id: 'article', fields: {} })
+Model({ name: 'article', id: 'article', schema: {} })
 
 const catalog = Module({ name: 'catalog', models: [article], modules: { optional: ['media'] } })
 const config = Config({ database: { url: 'postgres://localhost/example' }, modules: [catalog] })
@@ -80,14 +80,14 @@ async function namedStorage() {
 }
 void namedStorage
 
-const product = Model.collection({
+const product = Model({
   name: 'product', label: 'Products',
-  fields: {
-    title: text({ required: true }), price: integer(), category: reference('category'),
-    images: media({ many: true }), cover: media(), specs: table(),
-    details: group({ fields: { weight: decimal({ scale: 2 }) } }),
-    lines: array({ fields: { title: text() } }),
-    body: blocks({ blocks: [{ id: 'hero', fields: { heading: text() } }] }),
+  schema: {
+    title: text({ required: true }), price: integer({ required: false }), category: reference('category', { required: false }),
+    images: media({ required: false, many: true }), cover: media({ required: false }), specs: table({ required: false }),
+    details: group({ required: false, fields: { weight: decimal({ required: false, scale: 2 }) } }),
+    lines: array({ required: false, fields: { title: text({ required: false }) } }),
+    body: blocks({ required: false, blocks: [{ id: 'hero', fields: { heading: text({ required: false }) } }] }),
   },
 })
 const productCreated = Event({ name: 'catalog.productCreated', schema: input })
@@ -191,7 +191,7 @@ Event({ name: 'catalog.created', input })
 reference('product', { onDelete: 'cascade' })
 
 async function registeredExtensions() {
-  const item = Model.collection({ name: 'item', fields: { score: { type: 'customScore' }, body: blocks({ blocks: ['notice'] }) } })
+  const item = Model({ name: 'item', schema: { score: { type: 'customScore' }, body: blocks({ required: false, blocks: ['notice'] }) } })
   const extras = Module({
     name: 'extras',
     fields: [FieldType({ type: 'customScore', dataType: 'number', referenceFree: true })],
@@ -320,7 +320,7 @@ async function sdkConsumer() {
 }
 void sdkConsumer
 
-const homepage = Model.singleton({ name: 'homepage', fields: { featured: boolean({ defaultValue: false }) } })
+const homepage = Model({ singleton: true, name: 'homepage', schema: { featured: boolean({ required: false, defaultValue: false }) } })
 const editorial = [article] as const
 const registered = Config({ database: config.database, models: [...editorial, homepage] })
 const collectionKind: false = registered.models[0].singleton
@@ -330,42 +330,42 @@ const initial: false = homepage.fields[0]!.defaultValue
 const target: 'author' = reference('author', { required: true }).relationTo
 void [collectionKind, singletonKind, fieldName, initial, target]
 // @ts-expect-error cardinality is selected by the declaration
-Model.collection({ name: 'article', single: true, fields: {} })
+Model({ name: 'article', single: true, schema: {} })
 // @ts-expect-error only collections support uploads
-Model.singleton({ name: 'homepage', upload: true, fields: {} })
+Model({ singleton: true, name: 'homepage', upload: true, schema: {} })
 // @ts-expect-error declare the target once
 reference('author', { to: 'page' })
 // @ts-expect-error module contributions use keyed fields
 Module({ name: 'extra', extensions: [{ model: 'article', fields: [{ name: 'title', type: 'text' }] }] })
 
-Model.collection({
+Model({
   name: 'typedChecks',
-  fields: {
-    title: text({ validate: ({ schema }) => schema.min(3).refine(async value => value.trim() !== '') }),
-    rank: integer({ validate: ({ schema }) => schema.positive() }),
+  schema: {
+    title: text({ required: false, validate: ({ schema }) => schema.min(3).refine(async value => value.trim() !== '') }),
+    rank: integer({ required: false, validate: ({ schema }) => schema.positive() }),
     // @ts-expect-error numeric validation has no string methods
-    invalidRank: integer({ validate: ({ schema }) => schema.trim() }),
+    invalidRank: integer({ required: false, validate: ({ schema }) => schema.trim() }),
   },
 })
 
-Model.collection({
+Model({
   name: 'inventory',
-  fields: {
-    sku: text({ immutable: true, defaultValue: ({ actor, locale }) => actor.id ?? locale }),
+  schema: {
+    sku: text({ required: false, immutable: true, defaultValue: ({ actor, locale }) => actor.id ?? locale }),
     // @ts-expect-error structural defaults cannot invent persistent row IDs
-    variants: array({ fields: { code: text() }, defaultValue: [] }),
+    variants: array({ required: false, fields: { code: text({ required: false }) }, defaultValue: [] }),
     // @ts-expect-error initializer must be synchronous
-    invalid: text({ defaultValue: async () => 'late' }),
+    invalid: text({ required: false, defaultValue: async () => 'late' }),
   },
 })
 
-Model.collection({
+Model({
   name: 'indexedProducts',
   indexes: [{ fields: ['brand', 'sku'], unique: true }],
-  fields: { brand: text({ index: true }), sku: text() },
+  schema: { brand: text({ required: false, index: true }), sku: text({ required: false }) },
 })
 // @ts-expect-error unknown root index field
-Model.collection({ name: 'badIndex', indexes: [{ fields: ['missing'] }], fields: { sku: text() } })
+Model({ name: 'badIndex', indexes: [{ fields: ['missing'] }], schema: { sku: text({ required: false }) } })
 // @ts-expect-error structural rows use uniqueBy
 array({ unique: true, fields: { sku: text() } })
 
@@ -395,7 +395,7 @@ select({ dependsOn: ['country'], options: ['Warsaw'] })
 
 import { defineUnitFamily } from 'aonida/units'
 const reels = defineUnitFamily('film.v1', { frame: '1', reel: '2400' })
-Model.collection({ name: 'film', fields: { length: reels.measurement({ unit: 'frame', index: true }) } })
+Model({ name: 'film', schema: { length: reels.measurement({ required: false, unit: 'frame', index: true }) } })
 // @ts-expect-error a unit must belong to this module family
 reels.measurement({ unit: 'kg' })
 
@@ -411,16 +411,16 @@ const editorialTitle = text({
 void [requiredSku, editorialTitle]
 
 import { email, telephone } from 'aonida/fields'
-const customer = Model.collection({
+const customer = Model({
   name: 'customer',
   encrypted: true,
-  fields: {
-    firstName: text(),
-    lastName: text(),
+  schema: {
+    firstName: text({ required: false }),
+    lastName: text({ required: false }),
     email: email({ required: true, unique: true }),
-    phone: telephone(),
-    internalNotes: text({ sensitive: true }),
-    publicName: text({ encrypted: false }),
+    phone: telephone({ required: false }),
+    internalNotes: text({ required: false, sensitive: true }),
+    publicName: text({ required: false, encrypted: false }),
   },
 })
 Config({ models: [customer], encryption: { key: process.env.AONIDA_ENCRYPTION_KEY! } })

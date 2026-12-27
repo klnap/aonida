@@ -9,13 +9,13 @@ import { array, Model, media, reference, text } from '../src/models/declarations
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 test('reconciles references into one pair and preserves filtered, ordered reads and rollback', async () => {
-  const author = Model.collection({ name: 'pairAuthor', localization: 'none', fields: { title: text() } })
-  const topic = Model.collection({ name: 'pairTopic', localization: 'none', fields: { title: text() } })
-  const post = Model.collection({ name: 'pairPost', localization: 'none', fields: {
-    title: text(), writer: reference(author.name), editor: reference(author.name),
-    credits: array({ fields: { person: reference(author.name), subject: reference([author.name, topic.name]), label: text() } }),
-    destinations: reference([author.name, topic.name], { many: true }),
-    reviewers: reference(author.name, { many: true }),
+  const author = Model({ name: 'pairAuthor', localization: 'none', schema: { title: text({ required: false }) } })
+  const topic = Model({ name: 'pairTopic', localization: 'none', schema: { title: text({ required: false }) } })
+  const post = Model({ name: 'pairPost', localization: 'none', schema: {
+    title: text({ required: false }), writer: reference(author.name, { required: false }), editor: reference(author.name, { required: false }),
+    credits: array({ required: false, fields: { person: reference(author.name, { required: false }), subject: reference([author.name, topic.name], { required: false }), label: text({ required: false }) } }),
+    destinations: reference([author.name, topic.name], { required: false, many: true }),
+    reviewers: reference(author.name, { required: false, many: true }),
   } })
   const models = [author, post, topic]
   const schema = compilePostgresSchema(compileAppSchema({ models }))
@@ -48,8 +48,8 @@ test('reconciles references into one pair and preserves filtered, ordered reads 
         { field: 'reviewers', position: 1, target_id: first.id }, { field: 'writer', position: 0, target_id: second.id },
       ])
       expect(await diffSchema({ url, schema })).toEqual([])
-      const changed = Model.collection({ name: post.name, localization: 'none', fields: {
-        title: text(), caption: text(), writer: reference(author.name), editor: reference(author.name),
+      const changed = Model({ name: post.name, localization: 'none', schema: {
+        title: text({ required: false }), caption: text({ required: false }), writer: reference(author.name, { required: false }), editor: reference(author.name, { required: false }),
       } })
       const changedSchema = compilePostgresSchema(compileAppSchema({ models: [author, changed, topic] }))
       await expect(diffSchema({ url, schema: changedSchema })).rejects.toBeInstanceOf(ReferenceProjectionError)
@@ -86,8 +86,8 @@ test('reconciles references into one pair and preserves filtered, ordered reads 
 
 test('managed usage metadata and ordered occurrences survive migration and index rebuilding', async () => {
   const models = [
-    Model.collection({ name: 'pairUpload', localization: 'none', upload: true, fields: { title: text() } }),
-    Model.collection({ name: 'pairGallery', localization: 'none', fields: { cover: media(), slides: media({ many: true }), attachments: reference('pairUpload', { many: true }) } }),
+    Model({ name: 'pairUpload', localization: 'none', upload: true, schema: { title: text({ required: false }) } }),
+    Model({ name: 'pairGallery', localization: 'none', schema: { cover: media({ required: false }), slides: media({ required: false, many: true }), attachments: reference('pairUpload', { required: false, many: true }) } }),
   ]
   const schema = compilePostgresSchema(compileAppSchema({ models }))
   await withDatabase(async (url, sql) => {
@@ -125,11 +125,11 @@ test('managed usage metadata and ordered occurrences survive migration and index
 
 test('localized pair rows keep the published target and immutable revision when a draft changes', async () => {
   const models = [
-    Model.collection({ name: 'pairTag', localization: 'none', fields: { title: text() } }),
-    Model.collection({ name: 'pairAsset', localization: 'none', upload: true, fields: { title: text() } }),
-    Model.collection({ name: 'pairStory', localization: 'field', lifecycle: { drafts: true, revisions: true }, fields: {
-      title: text({ localized: true }), tag: reference('pairTag', { localized: true }),
-      cover: media({ to: 'pairAsset', localized: true }),
+    Model({ name: 'pairTag', localization: 'none', schema: { title: text({ required: false }) } }),
+    Model({ name: 'pairAsset', localization: 'none', upload: true, schema: { title: text({ required: false }) } }),
+    Model({ name: 'pairStory', localization: 'field', lifecycle: { drafts: true, revisions: true }, schema: {
+      title: text({ required: false, localized: true }), tag: reference('pairTag', { required: false, localized: true }),
+      cover: media({ required: false, to: 'pairAsset', localized: true }),
     } }),
   ]
   const schema = compilePostgresSchema(compileAppSchema({ models }))

@@ -1,3 +1,4 @@
+import { localizationMode } from './defaults.js'
 import { checkKeys } from '../declaration-checks.js'
 import type * as Fields from './types.js'
 import { OperationError } from '../errors.js'
@@ -108,10 +109,10 @@ type AdvancedLink = Pick<SimpleLink, 'localized' | 'immutable' | 'description' |
 function structuredLink({ types, models, label, target, rel, ...options }: AdvancedLink) {
   if ([label, target, rel].some(flag => flag !== undefined && typeof flag !== 'boolean'))
     throw new OperationError('INVALID_FIELD', 'Structured link attributes use boolean switches.')
-  const choice = (values: string[]) => select({ options: values.map(value => ({ value, label: value })) })
+  const choice = (values: string[]) => select({ required: false, options: values.map(value => ({ value, label: value })) })
   return group({ ...options, fields: {
     href: { type: 'link' as const, required: true, types, ...(models !== undefined && { models }) },
-    ...(label && { label: text({ maxLength: 500 }) }),
+    ...(label && { label: text({ required: false, maxLength: 500 }) }),
     ...(target && { target: choice(['_self', '_blank']) }),
     ...(rel && { rel: choice(['noopener', 'noreferrer', 'nofollow', 'sponsored', 'ugc', 'noopener noreferrer']) }),
   } })
@@ -189,7 +190,8 @@ export function normalizeFields<F extends FieldMap>(fields: F, owner: string): N
         ['name', 'admin', 'weak', 'strong', 'cascade', 'restrict', 'onDelete'].some(option => option in field))
       throw new OperationError('INVALID_FIELD', `Invalid declaration for "${owner}.${key}". Use a camelCase field key and dashboard presentation.`)
     const { dashboard, ...definition } = field
-    return { ...definition, name: key, ...(dashboard && { admin: dashboard }) }
+    const writable = field.type !== 'identifier' && field.type !== 'computed' && field.type !== 'generated'
+    return { ...(writable && { required: true }), ...definition, name: key, ...(dashboard && { admin: dashboard }) }
   }) as unknown as NamedFields<F>
 }
 
@@ -261,39 +263,47 @@ function normalizeDashboard({ layout, ...rest }: ModelDashboardConfig): ModelAdm
   ] }
 }
 
-type ModelOptions = Omit<BaseModel, 'id' | 'fields' | 'admin'> & {
+type ModelOptions = Omit<BaseModel, 'id' | 'fields' | 'admin' | 'localization'> & {
   readonly name: string
+  readonly singleton?: boolean
+  readonly localization?: boolean | Fields.LocalizationMode
   readonly upload?: boolean | Fields.UploadOptions
   readonly dashboard?: ModelDashboardConfig
-  readonly fields: Readonly<Record<string, Declaration>>
+  readonly schema: FieldMap
 }
 
 export type Model = Fields.Model
-export const Model = Object.freeze({ collection: declareModel(false), singleton: declareModel(true) })
+type Declared<T extends ModelOptions> = Omit<T, 'schema' | 'dashboard' | 'singleton' | 'localization'> & {
+  readonly id: T['name']
+  readonly singleton: T extends { singleton: infer S extends boolean } ? S : false
+  readonly fields: NamedFields<T['schema']>
+  readonly admin?: ModelAdminConfig
+  readonly localization?: Fields.LocalizationMode
+}
 
-function declareModel<S extends boolean>(singleton: S) {
-  type Shape = S extends true ? Omit<ModelOptions, 'upload' | 'hierarchy' | 'orderable'> : ModelOptions
-  return <const T extends ModelOptions>(options: Exact<T, Shape> & {
-    readonly indexes?: readonly (Fields.ModelIndex & {
-      readonly fields: readonly (keyof T['fields'] | 'createdAt' | 'updatedAt' | `${string}.${string}`)[]
-    })[]
-  }) => {
-    const { name, fields, dashboard, ...rest } = options
-    // Existing kebab-case identifiers must retain their stored paths and prefixes.
-    if (typeof name !== 'string' || !/^(?:[a-z][a-zA-Z0-9]*|[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+)$/.test(name))
-      throw new OperationError('INVALID_MODEL', 'Use a camelCase model name.')
-    if (singleton && ['upload', 'hierarchy', 'orderable'].some(key => key in options))
-      throw new OperationError('INVALID_MODEL', 'Only collections support uploads, hierarchy and ordering.')
-    if (['id', 'admin', 'singleton'].some(key => key in options))
-      throw new OperationError('INVALID_MODEL', 'Use name and dashboard in model declarations.')
-    if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
-    checkKeys<ModelOptions>(options, 'model.' + name, { technical: true, allowExtensions: true, encrypted: true, name: true, upload: true, dashboard: true, fields: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
-    return {
-      ...rest, name: options.name as T['name'], id: options.name as T['name'],
-      singleton,
-      ...(dashboard && { admin: normalizeDashboard(dashboard) }),
-      fields: normalizeFields<T['fields']>(fields, name),
-    }
+export function Model<const T extends ModelOptions>(options: Exact<T, ModelOptions> & {
+  readonly indexes?: readonly (Fields.ModelIndex & {
+    readonly fields: readonly (keyof T['schema'] | 'createdAt' | 'updatedAt' | `${string}.${string}`)[]
+  })[]
+} & (T extends { singleton: true } ? { upload?: never; hierarchy?: never; orderable?: never } : unknown)): Declared<T>
+export function Model(options: ModelOptions) {
+  const { name, schema, dashboard, singleton = false, localization, ...rest } = options
+  // Existing kebab-case identifiers must retain their stored paths and prefixes.
+  if (typeof name !== 'string' || !/^(?:[a-z][a-zA-Z0-9]*|[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+)$/.test(name))
+    throw new OperationError('INVALID_MODEL', 'Use a camelCase model name.')
+  if (typeof singleton !== 'boolean') throw new OperationError('INVALID_MODEL', 'Use a boolean singleton flag.')
+  if (singleton && ['upload', 'hierarchy', 'orderable'].some(key => key in options))
+    throw new OperationError('INVALID_MODEL', 'Only collections support uploads, hierarchy and ordering.')
+  if (['id', 'admin', 'fields'].some(key => key in options))
+    throw new OperationError('INVALID_MODEL', 'Use name, schema and dashboard in model declarations.')
+  if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
+  checkKeys<ModelOptions>(options, 'model.' + name, { technical: true, allowExtensions: true, encrypted: true, name: true, upload: true, dashboard: true, schema: true, singleton: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+  const mode = localizationMode(localization)
+  return {
+    ...rest, name, id: name, singleton,
+    ...(mode !== undefined && { localization: mode }),
+    ...(dashboard && { admin: normalizeDashboard(dashboard) }),
+    fields: normalizeFields(schema, name),
   }
 }
 

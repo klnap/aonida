@@ -2,12 +2,12 @@ import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
-export const order = Model.collection({
+export const order = Model({
   name: 'order',
   label: 'Orders',
   localization: 'none',
   lifecycle: { drafts: true, revisions: true },
-  fields: {
+  schema: {
     number: text({ required: true, unique: true }),
     state: text({ required: true, defaultValue: 'pending', access: { write: { operations: ['orders.shipOrder'] } }, validate: z.enum(['pending', 'shipped']) }),
   },

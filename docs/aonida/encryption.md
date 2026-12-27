@@ -18,16 +18,16 @@ Supply its contents as AONIDA_ENCRYPTION_KEY through the deployment’s secret m
 import { Config, Model } from 'aonida'
 import { text, email, telephone } from 'aonida/fields'
 
-const customer = Model.collection({
+const customer = Model({
   name: 'customer',
   encrypted: true,
-  fields: {
-    firstName: text(),
-    lastName: text(),
+  schema: {
+    firstName: text({ required: false }),
+    lastName: text({ required: false }),
     email: email({ required: true, unique: true }),
-    phone: telephone(),
-    internalNotes: text({ sensitive: true }),
-    publicName: text({ encrypted: false }),
+    phone: telephone({ required: false }),
+    internalNotes: text({ required: false, sensitive: true }),
+    publicName: text({ required: false, encrypted: false }),
   },
 })
 
@@ -36,7 +36,7 @@ export default Config({ models: [customer], encryption: { key: process.env.AONID
 
 The example keeps the existing document localization default. Uniqueness applies per locale. For a single global address use a shared field with field localization or an unlocalized model. The display name still needs separate read or public permissions.
 
-The same rules apply to Model.singleton. An omitted or false model setting leaves ordinary fields unencrypted. True protects eligible payloads. An explicit field boolean wins in all cases. With no model setting, `email({ encrypted: true, unique: true })` protects just the address. Use `email({ encrypted: true, sensitive: true })` when existing disclosure restrictions should apply as well.
+The same rules apply to singletons. An omitted or false model setting leaves ordinary fields unencrypted. True protects eligible payloads. An explicit field boolean wins in all cases. With no model setting, `email({ encrypted: true, unique: true })` protects just the address. Use `email({ encrypted: true, sensitive: true })` when existing disclosure restrictions should apply as well.
 
 ## Threat model and boundaries
 

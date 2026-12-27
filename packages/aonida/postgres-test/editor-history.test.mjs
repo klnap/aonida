@@ -108,8 +108,8 @@ test('both comparison sides omit encrypted and sensitive values, including their
   const { Model, text } = await import('../src/models/declarations.js')
   const { randomBytes } = await import('node:crypto')
   const model = 'reviewable'
-  const schema = Model.collection({ name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
-    fields: { title: text(), privateCode: text({ encrypted: true }), restricted: text({ sensitive: true }) } })
+  const schema = Model({ name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
+    schema: { title: text({ required: false }), privateCode: text({ required: false, encrypted: true }), restricted: text({ required: false, sensitive: true }) } })
   await scenario(async ({ dashboard, services: { api } }) => {
     const client = await dashboard()
     const { id, version } = await api.create({ model, data: { title: 'Same', privateCode: 'Protected one', restricted: 'Hidden one' } })

@@ -4,7 +4,7 @@ import { compileAppSchema } from '../src/application/app-services.js'
 import { customScenario } from './testing/management.mjs'
 
 const name = 'customer'
-const model = fields => Model.collection({ name, localization: 'none', fields, lifecycle: { drafts: false, revisions: false } })
+const model = fields => Model({ name, localization: 'none', schema: fields, lifecycle: { drafts: false, revisions: false } })
 test('rejects unknown and circular dependencies and conflicting choice declarations', () => {
   const compile = fields => compileAppSchema({ models: [model(fields)] })
   const options = async () => ['x']
@@ -17,12 +17,12 @@ test('rejects unknown and circular dependencies and conflicting choice declarati
 test('async membership uses the final candidate and rejects unavailable or stale choices', () => {
   const calls = []
   const fields = {
-    country: select({ options: ['PL', 'DE'] }),
+    country: select({ required: false, options: ['PL', 'DE'] }),
     city: select({ dependsOn: ['country'], options: async ({ document, actor }) => {
       calls.push([document.country, actor.id])
       return document.country === 'PL' ? [{ value: 'waw', label: 'Warsaw' }] : ['ber']
     } }),
-    title: text(),
+    title: text({ required: false }),
   }
   const customer = model(fields)
   const compiled = compileAppSchema({ models: [customer] }).models[0]

@@ -6,14 +6,14 @@ import { smtpAdapter } from 'aonida/email/smtp'
 import { z } from 'zod'
 import { orders } from './orders.module.js'
 
-const asset = Model.collection({ name: 'asset', upload: true, localization: 'none', fields: { alt: text() } })
-const author = Model.collection({ name: 'author', localization: 'none', fields: { name: text() } })
-const article = Model.collection({
+const asset = Model({ name: 'asset', upload: true, localization: 'none', schema: { alt: text({ required: false }) } })
+const author = Model({ name: 'author', localization: 'none', schema: { name: text({ required: false }) } })
+const article = Model({
   name: 'article', lifecycle: { drafts: true, revisions: true }, localization: 'field', content: { public: true },
-  fields: {
+  schema: {
     title: text({ required: true, localized: true, content: { public: true } }),
-    author: reference(author.name, { localized: false }),
-    cover: media({ to: asset.name, localized: true }),
+    author: reference(author.name, { required: false, localized: false }),
+    cover: media({ required: false, to: asset.name, localized: true }),
   },
 })
 const access = { permission: 'documents:write' } as const

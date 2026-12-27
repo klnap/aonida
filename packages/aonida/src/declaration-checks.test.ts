@@ -16,8 +16,8 @@ test('offers one close registered name without resolving ambiguities or correcti
 
 test('only local inspection receives registry hints', () => {
   const database = { url: 'postgres://localhost/example' }
-  const category = Model.collection({ name: 'category', fields: { title: text() } })
-  const product = Model.collection({ name: 'product', fields: { category: reference('cateogry') } })
+  const category = Model({ name: 'category', schema: { title: text({ required: false }) } })
+  const product = Model({ name: 'product', schema: { category: reference('cateogry', { required: false }) } })
   const cases = [
     [{ database, moduless: ['private'] }, 'modules'],
     [{ database, authentication: { requireEmailCdoe: true } }, 'requireEmailCode'],

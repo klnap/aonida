@@ -4,12 +4,12 @@ import { Model, text, group } from '../src/models/declarations.js'
 import { fieldPermissionId } from '../../modules/auth/permissions.js'
 
 const model = 'bulletins'
-const bulletins = Model.collection({
+const bulletins = Model({
   name: model,
   localization: 'none',
-  fields: {
-    details: group({ fields: { title: text({}), notes: text({}) } }),
-    code: text({}),
+  schema: {
+    details: group({ required: false, fields: { title: text({ required: false }), notes: text({ required: false }) } }),
+    code: text({ required: false }),
   },
 })
 test(

@@ -134,11 +134,11 @@ Keep an internal customer reference available to authorized document readers whi
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const customer = Model.collection({
+export const customer = Model({
   name: 'customer',
-  fields: {
+  schema: {
     name: text({ required: true }),
-    internalReference: text({ sensitive: true }),
+    internalReference: text({ required: false, sensitive: true }),
   },
 })
 ```

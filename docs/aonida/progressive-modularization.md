@@ -21,11 +21,11 @@ Set `DATABASE_URL` to a disposable development database. In `models.ts` define t
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const product = Model.collection({
-  name: 'product', localization: 'none', fields: { title: text() },
+export const product = Model({
+  name: 'product', localization: 'none', schema: { title: text({ required: false }) },
 })
-export const category = Model.collection({
-  name: 'category', localization: 'none', fields: { title: text() },
+export const category = Model({
+  name: 'category', localization: 'none', schema: { title: text({ required: false }) },
 })
 ```
 

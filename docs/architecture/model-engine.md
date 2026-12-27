@@ -36,3 +36,6 @@ Unless marked inherited, an omitted option is local, absent and has no implicit 
 
 - Clean base, isolated checkout, frozen Bun install. Existing ModelRegistry and compileLogicalSchema already feed persistence, publication, API and Dashboard. Auth sessions use dedicated Auth storage, outside ordinary model defaults.
 - Next checks cover declaration migration, effective options, extension conflicts, validation, PostgreSQL, installed consumer inference and regression qualification.
+- Baseline package build passed 13 tasks, focused model/application tests passed 207 and PostgreSQL passed 17. Added a synchronized first-write barrier test and verified the existing PostgreSQL singleton check and unique constraint with competing transactions.
+- Defaults resolve inside the registry for both active and retained models. Offline Config accepts an absent environment URL. Opening the PostgreSQL runtime still requires a valid URL.
+- For a source migration on a clean branch run `bun scripts/migrate-models.mjs path/to/model.ts` with explicit files. Review the diff, especially preset factories, shared block declarations and dynamic options. The script supports named imports and inline keyed declarations. Dynamic shapes require manual review. It never connects to a database.

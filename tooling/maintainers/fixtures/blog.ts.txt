@@ -3,17 +3,17 @@ import { reference, text } from 'aonida/fields'
 import { z } from 'zod'
 import type { EmailAdapter } from 'aonida/email'
 
-const author = Model.collection({ name: 'author', localization: 'none', fields: { name: text() } })
-const category = Model.collection({ name: 'category', fields: { name: text() } })
-const article = Model.collection({
+const author = Model({ name: 'author', localization: 'none', schema: { name: text({ required: false }) } })
+const category = Model({ name: 'category', schema: { name: text({ required: false }) } })
+const article = Model({
   name: 'article', localization: 'field', lifecycle: { drafts: true, revisions: true },
   content: { public: true },
   access: { update: false },
-  fields: {
+  schema: {
     title: text({ localized: true, required: true, content: { public: true } }),
-    notes: text(),
-    writer: reference('author'),
-    topic: reference('category'),
+    notes: text({ required: false }),
+    writer: reference('author', { required: false }),
+    topic: reference('category', { required: false }),
   },
 })
 export const blog = Module({
@@ -23,7 +23,7 @@ export const blog = Module({
 })
 export const dormant = Module({
   name: 'dormant',
-  models: [Model.collection({ name: 'inactiveRecord', fields: { title: text() } })],
+  models: [Model({ name: 'inactiveRecord', schema: { title: text({ required: false }) } })],
   options: z.strictObject({ endpoint: z.string() }),
   setup() { throw new Error('Disabled setup must not execute') },
 })

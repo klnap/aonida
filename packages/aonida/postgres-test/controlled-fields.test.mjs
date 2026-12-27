@@ -10,12 +10,12 @@ test('effective mutation protection includes draft replacement, publication, sin
   const access = { write: { operations: ['review.approve'] } }
   const state = text({ access, defaultValue: 'pending' })
   const lifecycle = { drafts: true, revisions: true }
-  const item = Model.collection({ name: model, localization: 'none', lifecycle, fields: {
-    title: text(), state, detail: group({ access, fields: { reason: text() } }),
-    lines: array({ access, fields: { reason: text() } }),
+  const item = Model({ name: model, localization: 'none', lifecycle, schema: {
+    title: text({ required: false }), state, detail: group({ required: false, access, fields: { reason: text({ required: false }) } }),
+    lines: array({ required: false, access, fields: { reason: text({ required: false }) } }),
   } })
-  const single = Model.singleton({ name: 'policy', localization: 'none', fields: { state, title: text() } })
-  const translated = Model.collection({ name: 'localized', localization: 'document', fields: { state, title: text() } })
+  const single = Model({ singleton: true, name: 'policy', localization: 'none', schema: { state, title: text({ required: false }) } })
+  const translated = Model({ name: 'localized', localization: 'document', schema: { state, title: text({ required: false }) } })
   const approve = Operation.mutation({ name: 'review.approve', access: { permission: 'human' }, management: true,
     input: z.object({ id: z.string(), version: z.number() }), output: z.object({ version: z.number() }),
     run: ({ ctx, input }) => ctx.documents.update({ model, id: input.id, expectedVersion: input.version, data: { state: 'approved' } }),

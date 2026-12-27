@@ -17,14 +17,14 @@ An author directory and articles can start in one file. Omitted localization mea
 import { Config, Model } from 'aonida'
 import { boolean, reference, text } from 'aonida/fields'
 
-export const author = Model.collection({ name: 'author', fields: { name: text() } })
-export const article = Model.collection({
+export const author = Model({ name: 'author', schema: { name: text({ required: false }) } })
+export const article = Model({
   name: 'article',
-  fields: {
-    title: text(),
-    description: text(),
-    featured: boolean({ localized: false }),
-    author: reference('author'),
+  schema: {
+    title: text({ required: false }),
+    description: text({ required: false }),
+    featured: boolean({ required: false, localized: false }),
+    author: reference('author', { required: false }),
   },
 })
 export default Config({ models: [author, article] })
@@ -67,7 +67,7 @@ export const inventory = Module({
 })
 export const orders = Module({
   name: 'orders',
-  models: [Model.collection({ name: 'order', fields: { number: text() } })],
+  models: [Model({ name: 'order', schema: { number: text({ required: false }) } })],
   api: () => ({
     exists: async (id: string) => !!await api.findById({ model: 'order', id }),
   }),
@@ -147,9 +147,9 @@ The catalog owner explicitly accepts fields from review. This is required when u
 import { Config, Model, Module } from 'aonida'
 import { boolean, text } from 'aonida/fields'
 
-const product = Model.collection({
+const product = Model({
   name: 'product', localization: 'field', allowExtensions: ['review'],
-  fields: { sku: text({ unique: true }), name: text({ localized: true }) },
+  schema: { sku: text({ required: false, unique: true }), name: text({ required: false, localized: true }) },
 })
 const catalog = Module({ name: 'catalog', models: [product] })
 const review = Module({
@@ -175,11 +175,11 @@ import { text } from 'aonida/fields'
 
 export const inventory = Module({
   name: 'inventory', migrations: new URL('../migrations/owners/inventory/', import.meta.url),
-  models: [Model.collection({
+  models: [Model({
     name: 'stock', localization: 'field',
-    fields: {
-      serial: text({ encrypted: true, unique: true }),
-      caption: text({ encrypted: true, localized: true, unique: true }),
+    schema: {
+      serial: text({ required: false, encrypted: true, unique: true }),
+      caption: text({ required: false, encrypted: true, localized: true, unique: true }),
     },
   })],
 })

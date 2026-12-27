@@ -10,14 +10,14 @@ import {
 import { customScenario } from './testing/management.mjs'
 
 const model = 'briefs'
-const briefs = Model.collection({
+const briefs = Model({
   name: model,
   lifecycle: { drafts: true, revisions: true },
   localization: 'none',
-  fields: {
-    info: group({ fields: { lead: userReference() } }),
-    tasks: array({ fields: { label: text(), assignee: userReference() } }),
-    sections: blocks({ blocks: [{ id: 'review', fields: { editor: userReference() } }] }),
+  schema: {
+    info: group({ required: false, fields: { lead: userReference({ required: false }) } }),
+    tasks: array({ required: false, fields: { label: text({ required: false }), assignee: userReference({ required: false }) } }),
+    sections: blocks({ required: false, blocks: [{ id: 'review', fields: { editor: userReference({ required: false }) } }] }),
   },
 })
 

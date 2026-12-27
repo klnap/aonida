@@ -3,21 +3,21 @@ import { Model, text, reference } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'topics'
-const topics = Model.collection({
+const topics = Model({
   name: model,
   hierarchy: true,
   localization: 'document',
   lifecycle: { drafts: true, revisions: true },
-  fields: { title: text({}) },
+  schema: { title: text({ required: false }) },
 })
-const articles = Model.collection({
+const articles = Model({
   name: 'stories',
   localization: 'document',
   lifecycle: { drafts: true, revisions: true },
-  fields: {
-    title: text({}),
-    primary: reference(model, { inverse: 'featured' }),
-    topics: reference(model, { many: true, inverse: 'tagged' }),
+  schema: {
+    title: text({ required: false }),
+    primary: reference(model, { required: false, inverse: 'featured' }),
+    topics: reference(model, { required: false, many: true, inverse: 'tagged' }),
   },
 })
 function tree(name, exercise) {

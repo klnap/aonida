@@ -1,6 +1,6 @@
 # Models, modules, and providers
 
-Use `Model.collection()` for a collection and `Model.singleton()` for one logical document across locales. Prefer singular camelCase names. Existing IDs such as `articles` and `site-settings` keep their spelling. File suffixes such as `.many.ts` and `.single.ts` are optional. Import each model explicitly and register it once, either in the application's `models` or through a module.
+Use `Model()` for a collection and `singleton: true` for one logical document across locales. Prefer singular camelCase names. Existing IDs such as `articles` and `site-settings` keep their spelling. File suffixes such as `.many.ts` and `.single.ts` are optional. Import each model explicitly and register it once, either in the application's `models` or through a module.
 
 ## Application configuration
 
@@ -12,26 +12,27 @@ This complete `app.config.ts` uses one registry for both kinds. Split the declar
 import { Config, Model, Module } from 'aonida'
 import { boolean, group, reference, richText, text } from 'aonida/fields'
 
-const author = Model.collection({ name: 'author', fields: { name: text({ required: true }) } })
-const article = Model.collection({
+const author = Model({ name: 'author', schema: { name: text({ required: true }) } })
+const article = Model({
   name: 'article',
   allowExtensions: ['review'],
   localization: 'field',
   lifecycle: { drafts: true, revisions: true },
   access: { delete: false },
-  fields: {
+  schema: {
     title: text({ required: true, localized: true }),
-    body: richText(),
-    featured: boolean({ defaultValue: false, localized: false }),
+    body: richText({ required: false }),
+    featured: boolean({ required: false, defaultValue: false, localized: false }),
     author: reference('author', { required: true }),
-    related: reference('article', { many: true }),
-    seo: group({ fields: { description: text() } }),
+    related: reference('article', { required: false, many: true }),
+    seo: group({ required: false, fields: { description: text({ required: false }) } }),
   },
 })
-const homepage = Model.singleton({
+const homepage = Model({
+  singleton: true,
   name: 'homepage',
   lifecycle: { actions: { delete: false } },
-  fields: { title: text(), lead: reference('article') },
+  schema: { title: text({ required: false }), lead: reference('article', { required: false }) },
 })
 const editorial = [author, article] as const
 export const review = Module({
@@ -45,6 +46,10 @@ export default Config({
   modules: [review],
 })
 ```
+
+Writable schema fields are required by default. Set `required: false` for an optional field. Identifier requiredness is managed by the compiler. Computed and generated fields are read-only. Complete writes and publication enforce requiredness. Incomplete drafts may omit fields.
+
+To migrate existing declarations, replace the collection constructor with `Model`, add `singleton: true` for a single record and rename the outer field map to `schema`. Keep nested `fields`, model names, field keys, table names, migration ownership and ID prefixes unchanged. Explicitly mark formerly optional fields, including nested fields and contributions. Run type generation and inspect a schema diff before applying migrations.
 
 Field keys supply names and declaration order. Use the same keyed form in groups, array items, blocks and module extensions. Keep ordered alternatives and table columns as lists. A reference takes a target ID or a nonempty tuple of targets, then optional settings. String IDs support circular relationships. The registry checks target existence when the application compiles.
 
@@ -62,12 +67,12 @@ import { reference, text } from 'aonida/fields'
 import { z } from 'zod'
 
 const venueCode = FieldType({ type: 'venueCode', dataType: 'string', referenceFree: true })
-const venue = Model.collection({
+const venue = Model({
   name: 'venue',
-  fields: {
+  schema: {
     title: text({ required: true }),
     code: { type: 'venueCode', localized: false, validate: z.string().regex(/^V[0-9]+$/) },
-    story: reference('article'),
+    story: reference('article', { required: false }),
   },
 })
 
@@ -89,10 +94,10 @@ import { text } from 'aonida/fields'
 export const sku = (options: { unique?: boolean; required?: boolean; maxLength?: number } = {}) =>
   text({ maxLength: 64, trim: true, case: 'upper', ...options })
 
-export const part = Model.collection({
+export const part = Model({
   name: 'part',
   localization: 'none',
-  fields: { code: sku({ unique: true, required: true }) },
+  schema: { code: sku({ unique: true, required: true }) },
 })
 ```
 
@@ -109,12 +114,12 @@ import { Model } from 'aonida'
 import { text, integer } from 'aonida/fields'
 import { z } from 'zod'
 
-const article = Model.collection({
+const article = Model({
   name: 'article',
-  fields: {
+  schema: {
     title: text({ required: true, validate: z.string().min(3) }),
-    start: integer(),
-    end: integer(),
+    start: integer({ required: false }),
+    end: integer({ required: false }),
   },
   dashboard: { layout: { primary: ['title', ['start', 'end']] } },
   validate: z.object({ start: z.number().optional(), end: z.number().optional() }).superRefine((value, context) => {
@@ -263,7 +268,7 @@ Existing media and renditions retain their stored provider IDs and object keys. 
 
 ## Managed Media
 
-Register an upload model, for example `Model.collection({ name: 'asset', upload: true, localization: 'none', fields: { title: text() } })`. Declare `cover: media()` or `images: media({ many: true })`. With multiple upload models specify `to: 'asset'`. The single value is a managed usage and the ordered form uses rows with an `asset` usage. Inside an authorized execution use `await media.upload({ file })`. At the request boundary supply the authenticated Actor as the second argument `{ actor }`. Pass `model` when the destination is ambiguous. Use the same Actor options for reads and deletes. Role-authorized list calls must specify the upload models in `models`. The Local API reserves reconciliation, direct transfer lifecycle and server-side rendition processing for authenticated Super Admins. These native maintenance operations do not carry a record-scoped context.
+Register an upload model, for example `Model({ name: 'asset', upload: true, localization: 'none', schema: { title: text({ required: false }) } })`. Declare `cover: media()` or `images: media({ many: true })`. With multiple upload models specify `to: 'asset'`. The single value is a managed usage and the ordered form uses rows with an `asset` usage. Inside an authorized execution use `await media.upload({ file })`. At the request boundary supply the authenticated Actor as the second argument `{ actor }`. Pass `model` when the destination is ambiguous. Use the same Actor options for reads and deletes. Role-authorized list calls must specify the upload models in `models`. The Local API reserves reconciliation, direct transfer lifecycle and server-side rendition processing for authenticated Super Admins. These native maintenance operations do not carry a record-scoped context.
 
 ### Example Usage — upload an editorial attachment
 
@@ -341,9 +346,9 @@ import type { ZodType } from 'zod'
 import { Model } from 'aonida'
 import { datetime } from 'aonida/fields'
 
-export const reservation = Model.collection({
+export const reservation = Model({
   name: 'reservation',
-  fields: { start: datetime({ required: true }), end: datetime({ required: true }) },
+  schema: { start: datetime({ required: true }), end: datetime({ required: true }) },
   validate: ({ schema }): ZodType => schema.refine(({ start, end }) =>
     typeof start !== 'string' || typeof end !== 'string' || Date.parse(end) > Date.parse(start),
     { path: ['end'], message: 'End must follow start.' },
@@ -386,18 +391,19 @@ import type { ZodType } from 'zod'
 import { Model } from 'aonida'
 import { number, text } from 'aonida/fields'
 
-export const product = Model.collection({
+export const product = Model({
   name: 'product',
-  fields: {
-    price: number({ min: 0 }),
+  schema: {
+    price: number({ required: false, min: 0 }),
     discount: number({
+      required: false,
       min: 0,
       validate: ({ schema, document }): ZodType => schema.refine(value =>
         typeof document.price !== 'number' || value < document.price,
         'Discount must be lower than the regular price.',
       ).optional(),
     }),
-    sku: text({ validate: ({ z }): ZodType => z.string().min(3).optional() }),
+    sku: text({ required: false, validate: ({ z }): ZodType => z.string().min(3).optional() }),
   },
 })
 ```
@@ -416,13 +422,13 @@ A warehouse can issue an inventory number after intake. Once assigned, changing 
 import { Model } from 'aonida'
 import { text, currency } from 'aonida/fields'
 
-export const inventory = Model.collection({
+export const inventory = Model({
   name: 'inventory',
-  fields: {
-    inventoryNumber: text({ immutable: true, unique: true, trim: true, case: 'upper' }),
-    currency: currency({ defaultValue: ({ locale }) => locale === 'pl' ? 'PLN' : 'EUR' }),
-    shippingCode: text(),
-    billingCode: text({ defaultFrom: 'shippingCode' }),
+  schema: {
+    inventoryNumber: text({ required: false, immutable: true, unique: true, trim: true, case: 'upper' }),
+    currency: currency({ required: false, defaultValue: ({ locale }) => locale === 'pl' ? 'PLN' : 'EUR' }),
+    shippingCode: text({ required: false }),
+    billingCode: text({ required: false, defaultFrom: 'shippingCode' }),
   },
 })
 ```
@@ -446,12 +452,12 @@ const business = { and: [
   { field: 'country', in: ['PL', 'CZ'] },
 ] }
 
-export const customer = Model.collection({
+export const customer = Model({
   name: 'customer',
-  fields: {
-    category: text(),
-    country: text(),
-    status: text(),
+  schema: {
+    category: text({ required: false }),
+    country: text({ required: false }),
+    status: text({ required: false }),
     taxNumber: text({
       required: business,
       dashboard: { condition: business, readOnly: { field: 'status', equals: 'approved' } },
@@ -474,16 +480,16 @@ A catalog may reuse a supplier SKU across brands. A compound unique constraint p
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const catalogItem = Model.collection({
+export const catalogItem = Model({
   name: 'catalogItem',
   indexes: [
     { fields: ['brand', 'sku'], unique: true },
     { fields: ['status', 'createdAt'], where: { field: 'sku', exists: true } },
   ],
-  fields: {
+  schema: {
     brand: text({ required: true }),
     sku: text({ required: true }),
-    status: text({ index: true }),
+    status: text({ required: false, index: true }),
   },
 })
 ```
@@ -573,10 +579,10 @@ import { Model, Module } from 'aonida'
 import { defineUnitFamily } from 'aonida/units'
 
 export const reels = defineUnitFamily('film.v1', { frame: '1', reel: '2400' })
-const film = Model.collection({
+const film = Model({
   name: 'film',
-  fields: {
-    length: reels.measurement({ unit: 'frame', precision: 3, min: 0, index: true }),
+  schema: {
+    length: reels.measurement({ required: false, unit: 'frame', precision: 3, min: 0, index: true }),
   },
 })
 export const archive = Module({ name: 'archive', models: [film] })
@@ -836,9 +842,9 @@ The controls read form values and keep the inputs mounted, including unsaved edi
 import { Model } from 'aonida'
 import { text, percentage } from 'aonida/fields'
 
-export const campaigns = Model.collection({
+export const campaigns = Model({
   name: 'campaigns',
-  fields: { headline: text(), completion: percentage() },
+  schema: { headline: text({ required: false }), completion: percentage({ required: false }) },
   dashboard: { layout: { primary: [
     { type: 'row', legend: 'Copy', collapsible: true, fields: ['headline'] },
     { type: 'preview', id: 'summary', label: 'Headline', field: 'headline' },
@@ -863,12 +869,12 @@ A catalog shares its SKU and price across languages. Its label and group of prom
 import { Model } from 'aonida'
 import { decimal, group, text } from 'aonida/fields'
 
-export const product = Model.collection({
+export const product = Model({
   name: 'product', localization: 'field',
-  fields: {
-    sku: text(), price: decimal(),
-    name: text({ localized: true }),
-    promotion: group({ localized: true, fields: { headline: text(), summary: text() } }),
+  schema: {
+    sku: text({ required: false }), price: decimal({ required: false }),
+    name: text({ required: false, localized: true }),
+    promotion: group({ required: false, localized: true, fields: { headline: text({ required: false }), summary: text({ required: false }) } }),
   },
 })
 ```

@@ -5,7 +5,7 @@ import { z } from 'zod'
 const visible = { public: true }
 const title = () => text({ required: true, content: visible })
 const model = (name, fields, extra = {}) =>
-  Model.collection({ name, localization: 'none', content: visible, fields, ...extra })
+  Model({ name, localization: 'none', content: visible, schema: fields, ...extra })
 const ref = (to, many = false) => reference(to, { many, localized: false, content: visible })
 const methods = [
   'findById',

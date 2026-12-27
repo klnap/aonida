@@ -12,9 +12,9 @@ const request = period.extend({
 type Request = z.infer<typeof request>
 const result = z.strictObject({ orderId: z.string(), unitId: z.string() })
 
-const unit = Model.collection({
+const unit = Model({
   name: 'rentalUnit', localization: 'none', allowExtensions: ['rentals'],
-  fields: {
+  schema: {
     code: text({ required: true, unique: true }),
     calendar: text({ required: true, defaultValue: '[]',
       access: { write: { operations: ['fleet.hold'] } } }),
@@ -43,9 +43,9 @@ export const fleet = Module({
   name: 'fleet', permissions: { hold: 'Hold a rental unit' }, models: [unit], api: { hold },
 })
 
-const order = Model.collection({
+const order = Model({
   name: 'rentalOrder', localization: 'none',
-  fields: {
+  schema: {
     number: text({ required: true, unique: true }),
     state: text({ required: true, defaultValue: 'pending',
       access: { write: { operations: ['rentals.reserve'] } } }),

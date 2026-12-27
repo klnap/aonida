@@ -6,9 +6,9 @@ import { customScenario } from './testing/management.mjs'
 
 const lifecycle = { drafts: true, revisions: true }
 const model = 'dispatch'
-const story = Model.collection({ name: model, lifecycle, localization: 'field',
-  fields: { title: text({ localized: true, required: true }), subtitle: text({ localized: true }), sku: text(), source: reference('writer') } })
-const writer = Model.collection({ name: 'writer', lifecycle, localization: 'none', fields: { title: text() } })
+const story = Model({ name: model, lifecycle, localization: 'field',
+  schema: { title: text({ localized: true, required: true }), subtitle: text({ required: false, localized: true }), sku: text({ required: false }), source: reference('writer', { required: false }) } })
+const writer = Model({ name: 'writer', lifecycle, localization: 'none', schema: { title: text({ required: false }) } })
 
 test('bounded health pages separate localization, references and validation, with fresh results after correction', () =>
   customScenario([story, writer], async ({ services: { api }, dashboard, request, anonymous, login, deliveries, password }) => {
@@ -63,8 +63,8 @@ test('failed publication is actionable and removed from the current check after 
   }), 30000)
 
 test('private fields, rejected transactions and disabled publication stay outside diagnostics', () => {
-  const page = Model.collection({ name: 'notice', localization: 'none',
-    fields: { title: text({ required: true }), privateNote: text({ sensitive: true }) } })
+  const page = Model({ name: 'notice', localization: 'none',
+    schema: { title: text({ required: true }), privateNote: text({ required: false, sensitive: true }) } })
   return customScenario([page], async ({ services: { api }, dashboard }) => {
     const client = await dashboard()
     const model = 'notice'
@@ -84,7 +84,7 @@ test('private fields, rejected transactions and disabled publication stay outsid
 test('legacy dangling references report a field without the missing identifier', () => {
   const source = { id: 'notice', localization: 'none', fields: [{ name: 'title', type: 'text' },
     { name: 'writer', type: 'relationship', relationTo: 'writer', weak: true, localized: false }] }
-  const target = Model.collection({ name: 'writer', localization: 'none', fields: { title: text() } })
+  const target = Model({ name: 'writer', localization: 'none', schema: { title: text({ required: false }) } })
   return customScenario([source, target], async ({ services: { api }, dashboard, sql }) => {
     const client = await dashboard()
     const { id } = await api.create({ model: 'writer', data: { title: 'Removed author' } })

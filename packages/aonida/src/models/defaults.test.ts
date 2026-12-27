@@ -10,7 +10,7 @@ const defaults = { model: { localization: true, lifecycle: {
 const fields = { title: text({ required: true }) }
 
 test('module extraction preserves defaults, identity and compiled storage without mutating declarations', () => {
-  const article = Model.collection({ name: 'article', fields, lifecycle: { drafts: {}, actions: { update: true } } })
+  const article = Model({ name: 'article', schema: fields, lifecycle: { drafts: {}, actions: { update: true } } })
   const direct = compileAppSchema(Config({ defaults, models: [article] }))
   const packaged = compileAppSchema(Config({ defaults, modules: [Module({ name: 'blog', models: [article] })] }))
   expect(packaged.models).toEqual(direct.models)
@@ -22,16 +22,16 @@ test('module extraction preserves defaults, identity and compiled storage withou
 
 test('singletons inherit capabilities, explicit booleans reset them and technical records opt out', () => {
   const models = [
-    Model.singleton({ name: 'settings', fields }),
-    Model.collection({ name: 'contact', fields, localization: 'none', lifecycle: { drafts: false, revisions: true } }),
-    Model.collection({ name: 'session', fields, technical: true }),
+    Model({ singleton: true, name: 'settings', schema: fields }),
+    Model({ name: 'contact', schema: fields, localization: 'none', lifecycle: { drafts: false, revisions: true } }),
+    Model({ name: 'session', schema: fields, technical: true }),
   ]
   expect(compileAppSchema({ defaults, models }).models).toMatchObject([
     { singleton: true, publishing: true, lifecycle: { revisions: { max: 8 } } },
     { localization: 'none', publishing: false, lifecycle: { revisions: { max: 0 } } },
     { localization: 'none', publishing: false, lifecycle: { drafts: false, revisions: false } },
   ])
-  expect(() => Config({ models: [Model.collection({ name: 'bad', fields, technical: true, lifecycle: { drafts: true } })] })).toThrow(/Technical/)
+  expect(() => Config({ models: [Model({ name: 'bad', schema: fields, technical: true, lifecycle: { drafts: true } })] })).toThrow(/Technical/)
 })
 
 test('invalid defaults fail even without inheriting models', () => {

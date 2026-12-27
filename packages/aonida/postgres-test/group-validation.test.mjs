@@ -5,14 +5,15 @@ import { customScenario } from './testing/management.mjs'
 
 const model = 'leaflets'
 function declaration(single = false, access) {
-  return (single ? Model.singleton : Model.collection)({
+  return Model({ singleton: Boolean(single),
     name: model,
     ...(access ? { access } : {}),
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
-    fields: {
+    schema: {
       info: group({
-        fields: { code: text({ localized: false }), label: text({ localized: true }) },
+        required: false,
+        fields: { code: text({ required: false, localized: false }), label: text({ required: false, localized: true }) },
       }),
     },
     validate: z
@@ -144,11 +145,11 @@ test('unexpected validation failures block publication without exposing the caus
   const rules = z.object({ title: z.string() }).superRefine(() => {
     if (unavailable) throw new Error('private validation detail')
   })
-  const item = Model.collection({
+  const item = Model({
     name: 'bulletins',
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
-    fields: { title: text({ localized: true }) },
+    schema: { title: text({ required: false, localized: true }) },
     validate: rules,
   })
   return customScenario([item], async ({ services: { api }, request }) => {
@@ -194,16 +195,17 @@ test('revision restoration validates the effective draft against current shared 
 
 test('normalizes submitted text once before Zod and preserves it on unrelated updates', async () => {
   let calls = 0
-  const config = Model.collection({
+  const config = Model({
     name: model,
     localization: 'none',
-    fields: {
+    schema: {
       sku: text({
+        required: false,
         trim: true, unicode: 'NFC', case: 'upper', unique: true,
         normalize: value => { calls++; return value.replaceAll(' ', '-') },
         validate: z.string().regex(/^É-/),
       }),
-      label: text(),
+      label: text({ required: false }),
     },
   })
   await customScenario([config], async ({ services: { api } }) => {
@@ -219,14 +221,14 @@ test('normalizes submitted text once before Zod and preserves it on unrelated up
 
 test('awaits each refinement once on effective writes and rolls back dependent failures', async () => {
   let calls = 0
-  const config = Model.collection({
+  const config = Model({
     name: model, localization: 'none',
-    fields: {
-      code: text({ validate: ({ schema, document }) => schema.refine(async value => {
+    schema: {
+      code: text({ required: false, validate: ({ schema, document }) => schema.refine(async value => {
         calls++
         return value !== document.title
       }, 'Use a distinct code') }),
-      title: text({ validate: z.string().refine(async value => value !== 'reserved') }),
+      title: text({ required: false, validate: z.string().refine(async value => value !== 'reserved') }),
     },
     validate: ({ schema }) => schema.refine(async value => value.title !== 'blocked'),
   })
@@ -244,13 +246,13 @@ test('awaits each refinement once on effective writes and rolls back dependent f
 
 test('resolves default dependencies once, normalizes before immutable checks and rejects revision rollback', async () => {
   let calls = 0
-  const config = Model.collection({
+  const config = Model({
     name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
-    fields: {
-      copied: text({ defaultFrom: 'source' }),
-      source: text({ defaultFrom: 'name' }),
-      name: text({ defaultValue: ({ model }) => { calls++; return model } }),
-      code: text({ immutable: true, case: 'upper', trim: true }),
+    schema: {
+      copied: text({ required: false, defaultFrom: 'source' }),
+      source: text({ required: false, defaultFrom: 'name' }),
+      name: text({ required: false, defaultValue: ({ model }) => { calls++; return model } }),
+      code: text({ required: false, immutable: true, case: 'upper', trim: true }),
     },
   })
   await customScenario([config], async ({ services: { api } }) => {
@@ -272,10 +274,10 @@ test('resolves default dependencies once, normalizes before immutable checks and
 
 test('conditional requirements see the effective document and conditional read-only remains presentation only', async () => {
   const company = { and: [{ field: 'kind', equals: 'company' }, { not: { field: 'country', notIn: ['PL', 'CZ'] } }] }
-  const config = Model.collection({
+  const config = Model({
     name: model, localization: 'none', lifecycle: { drafts: false, revisions: true },
-    fields: {
-      kind: text(), country: text(),
+    schema: {
+      kind: text({ required: false }), country: text({ required: false }),
       tax: text({ required: company, dashboard: { condition: company, readOnly: company } }),
       description: text({ required: ({ document }) => document.kind === 'other' }),
     },

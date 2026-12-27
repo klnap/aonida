@@ -5,11 +5,11 @@ import { scenario } from './testing/management.mjs'
 
 const model = 'guides'
 const models = [
-  Model.collection({
+  Model({
     name: model,
     localization: 'none',
     lifecycle: { drafts: true, revisions: true },
-    fields: { body: richText() },
+    schema: { body: richText({ required: false }) },
   }),
 ]
 const document = (text) => ({
