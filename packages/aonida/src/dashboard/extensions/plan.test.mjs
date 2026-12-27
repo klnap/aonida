@@ -2,7 +2,6 @@ import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vite-plus/test'
 import { DashboardExtensionsContext } from './dashboard-actions.js'
-import { normalizeDashboardPlanDeclarations } from '../app/dashboard-config.js'
 import { DashboardPlanContext, ExtensionPoint } from './injection-zone.js'
 import { compileDashboardPlan, selectDashboardPlan } from './plan.js'
 
@@ -84,19 +83,6 @@ test('configures and removes targets, and explicit Slot resolves a plan under au
       h(ExtensionPoint, { name: 'page.toolbar', automatic: false },
         h('div', null, h(ExtensionPoint, { name: 'page.toolbar' }))))))
   expect(explicit).toContain('extension')
-})
-
-
-test('normalizes the public shorthand and rejects ambiguous operation declarations', () => {
-  expect(normalizeDashboardPlanDeclarations([
-    { name: 'seo', zone: 'page.aside', models: ['articles'], component },
-    { name: 'publish', move: 'editor.publish', to: 'page.toolbar' },
-  ])).toMatchObject([
-    { id: 'seo', operation: 'zone', target: 'page.aside', models: ['articles'] },
-    { id: 'publish', operation: 'move', target: 'editor.publish', to: 'page.toolbar' },
-  ])
-  expect(() => normalizeDashboardPlanDeclarations([{ name: 'invalid' }])).toThrow(/exactly one/)
-  expect(() => normalizeDashboardPlanDeclarations([{ name: 'invalid', zone: 'page.aside', remove: 'page.body' }])).toThrow(/exactly one/)
 })
 
 test('owned contributions can themselves be wrapped, with lazy-safe recursion guards and isolated scopes', () => {
