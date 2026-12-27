@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Job, JobError } from '../jobs/jobs.js'
 import type { JsonValue } from 'aonida/models'
 import type { DatabaseTransaction } from 'aonida/database'
+export { canDeliverCommentEmail } from './inbox-access.js'
 import type { NotificationEmailDelivery, NotificationEmailEnqueueInput, NotificationEmailJobInput, NotificationEmailRecipient } from './types.js'
 import { NotificationRegistry } from './registry.js'
 

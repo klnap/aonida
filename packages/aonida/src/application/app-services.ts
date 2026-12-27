@@ -27,7 +27,6 @@ import type { LocalAPI, LocalDocument, LocalTransactionAPI } from "../../../modu
 import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
 import { PermissionRegistry } from "../../../modules/auth/permissions.js"
 import { isDocumentId } from '../models/identity.js'
-import { canReadCommentAnchor, commentAnchorKey } from '@aonida/modules/comments'
 import { canReadEditorialDocument } from '../../../modules/auth/authorization.js'
 import { activeUserOperationContext } from "../../../modules/auth/access-management.js"
 import { createPublicationScheduling } from "../../../modules/content/publication/publication-scheduling.js"
@@ -66,7 +65,7 @@ import { createJobsAPI } from "../../../modules/jobs/jobs-runtime.js"
 import { createRedirectAPI, validateRedirectConfiguration } from "../../../modules/redirects/redirects.js"
 import type { RedirectAPI } from "../../../modules/redirects/redirects.js"
 import { NotificationRegistry, createNotificationAPI } from "../../../modules/notifications/registry.js"
-import { createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
+import { canDeliverCommentEmail, createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
 import type { NotificationAPI } from "../../../modules/notifications/registry.js"
 import { nativeModules } from './native-modules.js'
 import { referenceIndexFingerprint } from '../../../modules/content/integrity.js'
@@ -491,14 +490,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
         if (!context.authorization) return null
         const actor = { type: 'user' as const, id: 'user:' + userId, name: profile.name, email: profile.email, ...context.authorization }
         if (!canReadEditorialDocument(actor, model, stage)) return null
-        if (kind === 'document.comment') {
-          const { threadId, commentId, anchor } = resource
-          if (!threadId || !commentId || !anchor || !canReadCommentAnchor(actor, model, anchor)) return null
-          const targets = await database.documents.comments?.findTargets([{ threadId, commentId }])
-          if (!targets?.some(target => target.model === model.id && target.id === id &&
-            commentAnchorKey(target.anchor) === commentAnchorKey(anchor) &&
-            (anchor.scope !== 'localized' || anchor.locale === resource.locale))) return null
-        }
+        if (kind === 'document.comment' && !await canDeliverCommentEmail(database.documents.comments, actor, model, resource)) return null
         const state = await project.get()
         const locale = model.localization === 'none' ? undefined : resource.locale ?? state.defaultLocale
         if (model.localization === 'none' ? resource.locale !== undefined : !locale || !effectiveModelLocales(model, state).includes(locale)) return null

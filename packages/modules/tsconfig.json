@@ -92,9 +92,6 @@
       "@aonida/modules/auth/email": [
         "./auth/email.ts"
       ],
-      "@aonida/modules/comments": [
-        "./comments/index.ts"
-      ],
       "@aonida/modules/content-transfer": [
         "./content-transfer/module.ts"
       ],
