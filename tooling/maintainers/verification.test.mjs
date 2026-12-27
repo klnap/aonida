@@ -37,8 +37,14 @@ test('distribution builds retain the workspace prerequisite graph without buildi
 
 test('the full build checks both projects strictly before omitting duplicate no-emit passes', () => {
   const graph = plan('build')
-  const checks = workspace.typecheck.split(' && ')
+  expect(workspace.typecheck).toBe('bun run typecheck:prepare && bun run typecheck:built')
+  const checks = [workspace['typecheck:prepare'], workspace['typecheck:built']].flatMap((part) =>
+    part.split(' && '),
+  )
   expect(checks[0]).toBe('bun run build')
+  expect(manifest('apps/playground').scripts.typecheck).toBe(
+    'bun run content:typegen && tsc -p tsconfig.json --noEmit',
+  )
   expect(graph['build:bullmq'].dependsOn).toContain('build:framework')
   for (const name of ['build:framework', 'build:bullmq']) {
     const { cwd, args } = graph[name].steps[0]
@@ -65,9 +71,11 @@ test('the full build checks both projects strictly before omitting duplicate no-
   expect(checks).toEqual(
     expect.arrayContaining([
       'bun run --filter @aonida/sdk typecheck',
-      'bun run --filter @aonida/playground typecheck',
+      'bun run --filter @aonida/playground content:typegen',
+      'tsc -p apps/playground/tsconfig.json --noEmit',
       'bun run --filter @aonida/modules typecheck',
       'tsc -p packages/aonida/tsconfig.consumer.json',
+      'tsc -p packages/aonida/tsconfig.registered.json',
       'bun run --filter @aonida/web typecheck',
     ]),
   )

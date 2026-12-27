@@ -79,6 +79,10 @@ export function planChecks(
     add(['node_modules/.bin/vp', 'lint', ...lintFiles], 'changed source and test lint')
 
   const tests = new Set(currentPaths.filter(testPath))
+  if (changedPaths.has('package.json') || changedPaths.has('apps/playground/package.json'))
+    tests.add('tooling/maintainers/verification.test.mjs')
+  if (changedPaths.has('package.json') || changedPaths.has('.github/workflows/quality.yml'))
+    tests.add('tooling/maintainers/quality-workflow.test.mjs')
   for (const path of sources) {
     for (const kind of ['test', 'spec']) {
       const sibling = ['.ts', '.tsx', '.mjs', '.mts', '.cts', '.js', '.jsx']
