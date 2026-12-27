@@ -1,39 +1,55 @@
 import { Dashboard, DashboardExtension, Editor, useEditor } from 'aonida/dashboard'
 import { Button, Card, CardContent, CardHeader, CardTitle } from 'aonida/ui'
 import type { DashboardInjectionContext, DashboardPlanEntry } from 'aonida/dashboard'
+import { useTranslation } from 'react-i18next'
 import type { ReactNode } from 'react'
 
 function ArticleEditorLayout({ children }: { readonly children?: ReactNode }) {
-  return <Editor>{editor => <section className="grid gap-4" aria-label="Article editor layout">
-    <p className="text-xs text-ui-fg-subtle">Article editor · {editor.status}</p>
-    {children}
-  </section>}</Editor>
+  const { t } = useTranslation('dashboard')
+  return <Editor>{editor => {
+    const status = {
+      loading: t('developer.dashboardExamples.status.loading'),
+      saved: t('developer.dashboardExamples.status.saved'),
+      dirty: t('developer.dashboardExamples.status.dirty'),
+      saving: t('developer.dashboardExamples.status.saving'),
+      failed: t('developer.dashboardExamples.status.failed'),
+      conflict: t('developer.dashboardExamples.status.conflict'),
+    }[editor.status]
+    return <section className="grid gap-4" aria-label={t('developer.dashboardExamples.articleEditorLayout')}>
+      <p className="text-xs text-ui-fg-subtle">{t('developer.dashboardExamples.editorStatus', { status })}</p>
+      {children}
+    </section>
+  }}</Editor>
 }
 
 function SeoAside() {
+  const { t } = useTranslation('dashboard')
   return <Card>
-    <CardHeader><CardTitle>SEO preview</CardTitle></CardHeader>
-    <CardContent><p className="text-sm text-ui-fg-subtle">Edit the meta title in the article details to update search previews.</p></CardContent>
+    <CardHeader><CardTitle>{t('developer.dashboardExamples.seoPreview')}</CardTitle></CardHeader>
+    <CardContent><p className="text-sm text-ui-fg-subtle">{t('developer.dashboardExamples.seoGuidance')}</p></CardContent>
   </Card>
 }
 
 function SlugControl({ context, children }: { readonly context: DashboardInjectionContext; readonly children?: ReactNode }) {
+  const { t } = useTranslation('dashboard')
   return <div className="grid gap-1">
     {children}
-    {context.field === 'slug' ? <p className="text-xs text-ui-fg-subtle">Use a stable URL slug for article links.</p> : null}
+    {context.field === 'slug' ? <p className="text-xs text-ui-fg-subtle">{t('developer.dashboardExamples.slugGuidance')}</p> : null}
   </div>
 }
 
 function ArticlePageAction() {
   const editor = useEditor()
+  const { t } = useTranslation('dashboard')
   return <Button type="button" variant="secondary" onClick={() => navigator.clipboard.writeText(String(editor.form.store.getValues('title') ?? ''))}>
-    Copy title
+    {t('developer.dashboardExamples.copyTitle')}
   </Button>
 }
 
 function ExampleModuleAction() {
   const model = useEditor(editor => editor.model.id)
-  return <span className="text-xs text-ui-fg-subtle">Example module · {model}</span>
+  const { t } = useTranslation('dashboard')
+  return <span className="text-xs text-ui-fg-subtle">{t('developer.dashboardExamples.moduleAction', { model })}</span>
 }
 
 export const dashboardExampleDeclarations = Dashboard({ extensions: [

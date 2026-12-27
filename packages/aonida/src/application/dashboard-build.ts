@@ -76,6 +76,8 @@ const moduleDashboardDirectories = [...nativeModules, 'ordering', 'redirects']
 
 async function dashboardConfig(project: AppConfig, root: string, sourceDirectory?: string): Promise<InlineConfig> {
   const host = resolve(root, sourceDirectory ? '.aonida/dashboard-source' : '.aonida/dashboard')
+  // Isolated installs can give extensions a different React context from the host provider.
+  const translations = { find: /^react-i18next$/, replacement: fileURLToPath(import.meta.resolve('react-i18next')) }
   const browserEntry = project.dashboard?.entry
   const nativeImports = nativeModules.map((id, index) =>
     `import native${index} from 'aonida/dashboard/modules/${id}'`).join('\n')
@@ -139,6 +141,7 @@ mountDashboard(document.getElementById('root'), { ...config, pages: [diagnostics
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: sourceDirectory ? [
+        translations,
         { find: /^aonida\/ui(?:\/react)?$/, replacement: resolve(sourceDirectory, '../ui.ts') },
         { find: /^aonida\/icons$/, replacement: resolve(sourceDirectory, '../icons.ts') },
         { find: 'aonida/dashboard.css', replacement: resolve(sourceDirectory, 'styles/styles.css') },
@@ -148,7 +151,7 @@ mountDashboard(document.getElementById('root'), { ...config, pages: [diagnostics
         { find: /^aonida\/dashboard\/modules\/([a-z-]+)$/, replacement: resolve(sourceDirectory, '../../../modules/$1/dashboard/index.tsx') },
         { find: /^aonida\/dashboard\/((?:api|components|extensions|hooks|i18n|layouts|models|navigation|playground|workspace)\/(?:[\w-]+\/)*[\w.-]+\.js)$/, replacement: resolve(sourceDirectory, '$1') },
         { find: /^@aonida\/modules\/([a-z-]+)\/dashboard\/((?:[\w-]+\/)*[\w.-]+\.js)$/, replacement: resolve(sourceDirectory, '../../../modules/$1/dashboard/$2') },
-      ] : [],
+      ] : [translations],
     },
   }
 }
