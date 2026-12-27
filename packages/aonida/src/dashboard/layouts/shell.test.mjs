@@ -1,7 +1,7 @@
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test, vi } from 'vite-plus/test'
-import { ShellHost, Shell, Sidebar } from './shell.js'
+import { Breadcrumbs, ShellHost, Shell, Sidebar } from './shell.js'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: key => key, i18n: { dir: () => 'ltr' } }) }))
 vi.mock('@tanstack/react-router', () => ({
@@ -47,4 +47,17 @@ test('custom groups show only resolved model destinations', () => {
   expect(html).toContain('Loans')
   expect(html).toContain('href="/loan"')
   expect(html).not.toContain('secret')
+})
+
+test('the composed shell separates its header and exactly one main landmark', () => {
+  const html = render(() => h(Shell, null,
+    h(Shell.SkipLink), h(Shell.Sidebar),
+    h(Shell.Header, null, h(Breadcrumbs), h(Shell.Search), h(Shell.Actions, null, 'Save'), h(Shell.Account)),
+    h(Shell.Main, null, 'Body')))
+  expect(html.match(/navigation.skipToContent/g)).toHaveLength(1)
+  expect(html.match(/<main\b/g)).toHaveLength(1)
+  expect(html).toMatch(/Automatic navigation.*<header.*Automatic breadcrumbs.*Save.*<\/header>.*<main.*Body/)
+  const id = html.match(/href="#([^"]+)"/)[1]
+  expect(html).toContain('id="' + id + '"')
+  expect(html).toContain('tabindex="-1"')
 })

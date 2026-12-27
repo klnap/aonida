@@ -8,6 +8,9 @@ import { ScrollArea } from '../components/ui/scroll-area.js'
 import { NavigationFeedback } from './navigation-progress.js'
 
 import { Sidebar as Panel, SidebarContent, SidebarFooter, SidebarHeader, SidebarSeparator, SidebarGroup, SidebarGroupLabel } from '../components/ui/sidebar.js'
+import { IconButton } from '../components/ui/button.js'
+import { Breadcrumb } from '../components/ui/breadcrumb.js'
+import type { CommandEntry } from '../extensions/dashboard-actions.js'
 import { Icon } from '../components/ui/icon.js'
 import { icons as dashboardIcons } from '../components/icons.js'
 import { dashboardRoutes } from '../navigation/dashboard-routes.js'
@@ -27,6 +30,7 @@ type Host = PropsWithChildren<{
   sidebarOpen: boolean
   onSidebarOpenChange(open: boolean): void
   breadcrumbs: ReactNode
+  search?: CommandEntry
   published: boolean
 }>
 const HostContext = createContext<Host | null>(null)
@@ -58,18 +62,17 @@ export function ShellHost(props: Host) {
   return <HostContext.Provider value={props}><Layout /></HostContext.Provider>
 }
 
-function Root({ children }: PropsWithChildren) {
+function Root({ children, composed = false }: PropsWithChildren<{ composed?: boolean }>) {
   const { sidebarOpen, onSidebarOpenChange, rail } = useHost()
   return <SidebarProvider open={sidebarOpen} onOpenChange={onSidebarOpenChange}
     className="h-dvh min-h-0 overflow-hidden"
     style={rail ? { '--sidebar-width': '19.75rem' } as CSSProperties : undefined}>
-    <ShellFrame>{children}</ShellFrame>
+    <ShellFrame composed={composed}>{children}</ShellFrame>
   </SidebarProvider>
 }
 
-function ShellFrame({ children }: PropsWithChildren) {
+function ShellFrame({ children, composed }: PropsWithChildren<{ composed: boolean }>) {
   const [hasSidebar, setHasSidebar] = useState(false)
-  const { t } = useTranslation('dashboard')
   const { isMobile, setOpenMobile } = useSidebar()
   const mainId = useId()
   const main = useRef<HTMLElement>(null)
@@ -100,15 +103,47 @@ function ShellFrame({ children }: PropsWithChildren) {
     action?.()
   }
 
-  return <div data-dashboard-shell className="flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-ui-bg-subtle">
-    <a href={`#${mainId}`} className="sr-only focus:not-sr-only focus:absolute focus:start-3 focus:top-2 focus:z-50 focus:rounded-md focus:bg-ui-bg-base focus:p-2 focus:text-ui-fg-base focus-visible:ring-2 focus-visible:ring-ui-border-interactive"
-      onClick={event => { if (main.current) { event.preventDefault(); main.current.focus({ preventScroll: true }) } }}>{t('navigation.skipToContent')}</a>
+  return <div data-dashboard-shell className={composed
+    ? 'grid h-full min-h-0 w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-ui-bg-subtle [&>[data-slot=sidebar]]:row-span-2 [&>header]:col-start-2 [&>main]:col-start-2 [&>main]:row-start-2'
+    : 'flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-ui-bg-subtle'}>
     <NavigationFeedback navigating={loading}>
       <Frame.Provider value={{ mainId, main, mobileTrigger, loading, launch, onMobileOpenChangeComplete, hasSidebar, setHasSidebar }}>
+        {!composed && <SkipLink />}
         {children}
       </Frame.Provider>
     </NavigationFeedback>
   </div>
+}
+
+function SkipLink() {
+  const { t } = useTranslation('dashboard')
+  const { mainId, main } = useFrame()
+  return <a href={`#${mainId}`} className="sr-only focus:not-sr-only focus:absolute focus:start-3 focus:top-2 focus:z-50 focus:rounded-md focus:bg-ui-bg-base focus:p-2 focus:text-ui-fg-base focus-visible:ring-2 focus-visible:ring-ui-border-interactive"
+      onClick={event => { if (main.current) { event.preventDefault(); main.current.focus({ preventScroll: true }) } }}>{t('navigation.skipToContent')}</a>
+}
+
+export function Breadcrumbs({ children, ...props }: React.ComponentProps<'nav'>) {
+  const host = useContext(HostContext)
+  const { t } = useTranslation('dashboard')
+  if (children === undefined) return host?.breadcrumbs ?? null
+  return <Breadcrumb aria-label={t('navigation.breadcrumb')} {...props}>{children}</Breadcrumb>
+}
+
+function Search() {
+  const { search } = useHost()
+  if (!search) return null
+  const Glyph = search.icon
+  return <IconButton type="button" variant="ghost" aria-label={search.label} aria-haspopup="dialog"
+    onClick={() => search.run()}>{Glyph ? <Icon icon={Glyph} /> : search.label}</IconButton>
+}
+
+function Account({ children }: PropsWithChildren) {
+  return children ?? <InjectionZone name="sidebar.footer" />
+}
+
+function Actions({ children }: PropsWithChildren) {
+  const host = useHost()
+  return <HeaderActions>{children ?? host.children}</HeaderActions>
 }
 
 function Main({ children }: PropsWithChildren) {
@@ -153,7 +188,8 @@ function Content({ children }: PropsWithChildren) {
   )
 }
 
-function DefaultShell() {
+function DefaultShell({ children }: PropsWithChildren) {
+  if (children !== undefined) return <Root composed>{children}</Root>
   return <Shell.Root>
     <Sidebar />
     <Shell.Main>
@@ -167,7 +203,7 @@ function DefaultShell() {
 }
 
 export const Shell = Object.assign(DefaultShell, {
-  Root, Main, Header: Object.assign(Header, { Actions: HeaderActions }), Content, Outlet,
+  Root, SkipLink, Sidebar: SidebarRoot, Search, Actions, Account, Main, Header: Object.assign(Header, { Actions: HeaderActions }), Content, Outlet,
 })
 
 function SidebarRoot({ children }: PropsWithChildren) {

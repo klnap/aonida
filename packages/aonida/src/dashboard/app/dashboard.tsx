@@ -840,7 +840,7 @@ function RootRoute(): UI {
     <DashboardHomeContext.Provider value={{ bootstrap: data, preferences: productivity, destinations: workspace.entries }}>
     <ShellControlsContext.Provider value={{ developerUI, openQueries: playgroundScope ? () => changePlayground(true) : undefined,
       shortcuts: productivity.shortcuts, theme, onThemeChange: setTheme }}>
-    <ShellHost component={shell} rows={navigationRows(currentItems)} expanded={nav.expanded} onToggle={nav.setExpanded}
+    <ShellHost component={shell} search={productivity.palette} rows={navigationRows(currentItems)} expanded={nav.expanded} onToggle={nav.setExpanded}
       modelRow={model => {
         const entry = workspace.entries.get('model:' + model)
         if (!entry) return undefined
