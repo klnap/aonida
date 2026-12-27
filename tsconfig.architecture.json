@@ -224,6 +224,39 @@
       "aonida/models/exact-number": [
         "./packages/aonida/src/models/exact-number.ts"
       ],
+      "aonida/dashboard-contract": [
+        "./packages/aonida/src/contracts/dashboard/index.ts"
+      ],
+      "aonida/execution/transaction": [
+        "./packages/aonida/src/execution/transaction.ts"
+      ],
+      "aonida/testing": [
+        "./packages/aonida/src/testing/index.ts"
+      ],
+      "aonida/models/schema": [
+        "./packages/aonida/src/models/schema.ts"
+      ],
+      "aonida/models": [
+        "./packages/aonida/src/models/index.ts"
+      ],
+      "aonida/models/registry": [
+        "./packages/aonida/src/models/registry.ts"
+      ],
+      "aonida/email": [
+        "./packages/aonida/src/providers/email/index.ts"
+      ],
+      "aonida/units": [
+        "./packages/aonida/src/units.ts"
+      ],
+      "aonida/logging": [
+        "./packages/aonida/src/logging.ts"
+      ],
+      "aonida/models/unit-conversion": [
+        "./packages/aonida/src/models/unit-conversion.ts"
+      ],
+      "aonida/models/measurement": [
+        "./packages/aonida/src/models/measurement.ts"
+      ],
       "aonida/models/kebab-case": [
         "./packages/aonida/src/models/kebab-case.ts"
       ],
