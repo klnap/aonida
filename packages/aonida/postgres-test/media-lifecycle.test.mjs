@@ -3,6 +3,7 @@ import {
   verifySanityUploadTicket,
 } from '../../modules/media/protocol/sanity-upload.js'
 import { createAdminAPI } from '../src/api/admin-api.js'
+import { atApiPath } from '../src/api/route-prefix.js'
 import { DashboardClient } from '../src/dashboard/api/client.js'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
@@ -22,7 +23,7 @@ const bytes = Buffer.from(
 const image = (name) => new File([bytes], name, { type: 'image/png' })
 const recipe = { kind: 'image', output: { format: 'image/png' } }
 
-async function session(host, credentials) {
+async function session(host, credentials, apiPath = '/api') {
   const origin = 'http://127.0.0.1:4178'
   const signIn = await host.authentication.handle(
     new Request(origin + '/api/auth/sign-in/email', {
@@ -37,12 +38,13 @@ async function session(host, credentials) {
     .getSetCookie()
     .map((s) => s.split(';')[0])
     .join('; ')
-  const api = createAdminAPI(host.services, {
+  const api = atApiPath(createAdminAPI(host.services, {
+    apiPath,
     authentication: host.authentication,
     runRequest: host.runRequest,
     production: false,
     allowLocalMutations: true,
-  })
+  }), apiPath)
   const fetch = (url, init = {}) =>
     api.request(
       new Request(url, {
@@ -454,7 +456,7 @@ test(
   60000,
 )
 
-function directUploads(run) {
+function directUploads(run, apiPath = '/api') {
   const secret = crypto.randomUUID() + crypto.randomUUID()
   const transport = {
     id: 'cloudflare',
@@ -465,8 +467,8 @@ function directUploads(run) {
     maxSizeBytes: bytes.length,
   }
   return library(async ({ host, credentials, storage, reads }) => {
-    const { origin, fetch, api } = await session(host, credentials)
-    const base = origin + '/api/admin/media/upload-intents'
+    const { origin, fetch, api } = await session(host, credentials, apiPath)
+    const base = origin + apiPath + '/admin/media/upload-intents'
     const post = async (path, data, status = 200) => {
       const response = await fetch(base + path, {
         method: 'POST',
@@ -488,6 +490,7 @@ function directUploads(run) {
     async function reserve() {
       const { ticket, id, endpoint } = await post('', input, 201)
       const claims = await verifySanityUploadTicket(ticket, secret, { audience: endpoint })
+      expect(claims.claimEndpoint).toBe(origin + apiPath + '/media/upload-intents/asset/' + id + '/claim')
       const path = '/asset/' + id
       const key = 'image-' + crypto.randomUUID().replaceAll('-', '') + '-1x1-png'
       const receipt = (
@@ -538,6 +541,13 @@ function directUploads(run) {
     await run({ input, post, reserve, host })
   }, transport)
 }
+
+test('direct upload tickets point to the configured API prefix', () =>
+  directUploads(async ({ reserve }) => {
+    const transfer = await reserve()
+    expect(await transfer.claim()).toBe(201)
+    await transfer.cancel(200)
+  }, '/cms/backend'), 60000)
 
 test(
   'direct uploads bind claims and cancellation to one reservation and never create cancelled assets',
