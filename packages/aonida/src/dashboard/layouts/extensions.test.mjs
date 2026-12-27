@@ -1,0 +1,64 @@
+import { createElement as h } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, test } from 'vite-plus/test'
+import { normalizeDashboardPlanDeclarations } from '../app/dashboard-config.js'
+import { compileDashboardPlan } from '../extensions/plan.js'
+import { DashboardPlanContext, Slot } from '../extensions/injection-zone.js'
+import { ExtensionScope, TargetRendererContext } from '../extensions/scope.js'
+import { Page, Section } from './page.js'
+import { Field } from './field.js'
+
+function render(declarations, children, model = 'articles', renderTarget) {
+  const plan = compileDashboardPlan([{ id: 'app', plan: normalizeDashboardPlanDeclarations(declarations) }])
+  const scoped = h(ExtensionScope, { model, view: 'document' }, children)
+  const target = renderTarget ? h(TargetRendererContext.Provider, { value: renderTarget }, scoped) : scoped
+  return renderToStaticMarkup(h(DashboardPlanContext.Provider, { value: plan }, target))
+}
+
+test('standard and custom aside layouts resolve the scoped panel exactly once', () => {
+  const seo = [{ name: 'seo', zone: 'page.aside', models: ['articles'], component: () => h('b', null, 'SEO') }]
+  expect(render(seo, h(Page.Aside))).toContain('<b>SEO</b>')
+  expect(render(seo, h(Page.Aside), 'orders')).not.toContain('SEO')
+  const custom = h(Page.Aside, null, 'Custom', h(Slot, { name: 'page.aside' }))
+  expect(render(seo, custom).match(/SEO/g)).toHaveLength(1)
+  expect(render(seo, custom)).toContain('Custom<b>SEO</b>')
+})
+
+test('title, toolbar, nested section and field targets respect their own scopes', () => {
+  const extensions = [
+    { name: 'wrap', wrap: 'page.title', component: ({ children }) => h('mark', null, children) },
+    { name: 'tools', zone: 'page.toolbar', component: () => 'Tools' },
+    { name: 'custom-slug', replace: 'field.control', fields: ['slug'], component: ({ context }) => h('input', { name: context.field }) },
+  ]
+  const html = render(extensions, h(Page, null,
+    h(Page.Header, { title: 'Article' }),
+    h(Page.Body, null, h(Page.Content, null, h(Section, null, h(Section, null,
+      h(Field, { name: 'slug' }, h(Field.Control, { placeholder: 'original' })),
+      h(Field, { name: 'title' }, h(Field.Control, { placeholder: 'unchanged' }))))))))
+  expect(html).toMatch(/<mark><h1[^>]*>Article<\/h1><\/mark>/)
+  expect(html).toMatch(/Tools.*<\/header>/)
+  expect(html).toContain('name="slug"')
+  expect(html).toContain('placeholder="unchanged"')
+  expect(html).not.toContain('placeholder="original"')
+})
+
+
+test('publishing controls move into the Page toolbar and keep their scoped action', () => {
+  const plan = [{ name: 'publish', move: 'editor.publish', to: 'page.toolbar', models: ['articles'], views: ['document'] }]
+  const header = h(Page.Header, null, h(Page.Toolbar, null,
+    h(Slot, { name: 'editor.publish' }, h('button', null, 'Publish article'))))
+  const html = render(plan, h(Page, null, header), 'articles', target =>
+    target === 'editor.publish' ? h('button', { type: 'button' }, 'Publish article') : null)
+  expect(html.match(/Publish article/g)).toHaveLength(1)
+  expect(html).toMatch(/<button[^>]*>Publish article<\/button>/)
+  expect(render(plan, h(Page, null, h(Page.Header, null, h(Page.Toolbar))), 'orders', target =>
+    target === 'editor.publish' ? h('button', null, 'Publish article') : null)).not.toContain('Publish article')
+})
+
+test('wrapping a nested section preserves its contents without recursive contributions', () => {
+  const plan = [{ name: 'box', wrap: 'section.root', component: ({ children }) =>
+    h('div', null, 'Wrapper', children, h(Slot, { name: 'section.root' })) }]
+  const html = render(plan, h(Section, null, h(Section, null, 'Nested fields')))
+  expect(html.match(/Wrapper/g)).toHaveLength(1)
+  expect(html).toContain('Nested fields')
+})
