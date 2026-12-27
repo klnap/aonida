@@ -7,8 +7,8 @@ import { customScenario } from './testing/management.mjs'
 test('cyclic graph pages authorize incoming and outgoing edges in batches', () => {
   const model = 'item'
   let restricted = false
-  const items = Model.collection({ name: model, localization: 'none',
-    fields: { title: text(), parent: reference(model), links: array({ fields: { target: reference(model) } }) },
+  const items = Model({ name: model, localization: 'none',
+    schema: { title: text({ required: false }), parent: reference(model, { required: false }), links: array({ required: false, fields: { target: reference(model, { required: false }) } }) },
     access: { read: () => restricted ? { title: { ne: 'Hidden' } } : true } })
   return customScenario([items], async ({ services: { api } }) => {
     const { id, version } = await api.create({ model, data: { title: 'Root' } })

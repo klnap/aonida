@@ -13,12 +13,13 @@ import {
 
 const content = { public: true }
 const model = 'shipments'
-const shipments = Model.collection({
+const shipments = Model({
   name: model,
   localization: 'none',
   content,
-  fields: {
+  schema: {
     label: text({
+      required: false,
       content: {
         ...content,
         sort: true,
@@ -26,6 +27,7 @@ const shipments = Model.collection({
       },
     }),
     priority: number({
+      required: false,
       content: {
         ...content,
         sort: true,
@@ -33,13 +35,15 @@ const shipments = Model.collection({
       },
     }),
     items: array({
+      required: false,
       content: { ...content, filter: ['exists'] },
       fields: {
-        quantity: number({ content: { ...content, filter: ['gt', 'lte'] } }),
-        confirmed: boolean({ content: { ...content, filter: ['equals'] } }),
+        quantity: number({ required: false, content: { ...content, filter: ['gt', 'lte'] } }),
+        confirmed: boolean({ required: false, content: { ...content, filter: ['equals'] } }),
         destination: group({
+          required: false,
           content: { ...content, filter: ['exists'] },
-          fields: { city: text({ content: { ...content, filter: ['equals'] } }), contact: text() },
+          fields: { city: text({ required: false, content: { ...content, filter: ['equals'] } }), contact: text({ required: false }) },
         }),
       },
     }),
@@ -173,13 +177,13 @@ test('public cursors navigate backward to the nearest preceding page', () =>
 test('exact numeric cursors neither repeat nor skip adjacent values beyond double precision', () => {
   const model = 'readings'
   const sortable = { content: { public: true, sort: true } }
-  const readings = Model.collection({
+  const readings = Model({
     name: model,
     localization: 'none',
     content,
-    fields: {
+    schema: {
       serial: bigInteger(sortable),
-      value: decimal({ ...sortable, precision: 28, scale: 18 }),
+      value: decimal({ required: false, ...sortable, precision: 28, scale: 18 }),
     },
   })
   return scenario(

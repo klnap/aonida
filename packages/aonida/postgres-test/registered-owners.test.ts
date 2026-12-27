@@ -13,8 +13,8 @@ test('registered owners isolate document persistence, status and reversible modu
   const fixture = await migrationFolder(undefined, true)
   const folder = fixture.folder
   const migration = 'Migration20261213000000_initial'
-  const product = Model.collection({ name: 'product', migrations: 'owners/product', localization: 'none', fields: { title: text() } })
-  const settings = Model.collection({ name: 'settings', localization: 'none', fields: { title: text() } })
+  const product = Model({ name: 'product', migrations: 'owners/product', localization: 'none', schema: { title: text({ required: false }) } })
+  const settings = Model({ name: 'settings', localization: 'none', schema: { title: text({ required: false }) } })
   const config = { models: [], modules: [Module({ name: 'catalog', migrations: 'owners/catalog', models: [product, settings] })] }
   const schema = compileAppSchema(config)
   try {
@@ -54,7 +54,7 @@ test('registered owners isolate document persistence, status and reversible modu
         await sql.unsafe(`ALTER TABLE "${owner}".product RENAME COLUMN title TO previous_title`)
         expect(await status()).toMatchObject({ state: 'incompatible' })
         await sql.unsafe(`ALTER TABLE "${owner}".product RENAME COLUMN previous_title TO title`)
-        const moved = compileAppSchema({ models: [Model.collection({ name: 'product', localization: 'none', fields: { title: text() } })] })
+        const moved = compileAppSchema({ models: [Model({ name: 'product', localization: 'none', schema: { title: text({ required: false }) } })] })
         await expect(createRegisteredMigrations(moved, { url, folder })).rejects.toThrow('conflicting owner storage')
         await sql.unsafe('ALTER TABLE public.product RENAME TO displaced_product')
         expect(await status()).toMatchObject({ state: 'incompatible' })
@@ -68,8 +68,8 @@ test('native Redirects uses the registered owner in and outside transactions and
   const fixture = await migrationFolder(undefined, true)
   const folder = join(fixture.folder, 'fresh')
   await cp(join(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations'), folder, { recursive: true })
-  const writer = Model.collection({ name: 'writer', localization: 'none', migrations: 'owners/writer', hierarchy: true, orderable: true, fields: { name: text() } })
-  const post = Model.collection({ name: 'post', localization: 'none', search: { fields: { title: 'high' } }, fields: { title: text(), writer: reference('writer') } })
+  const writer = Model({ name: 'writer', localization: 'none', migrations: 'owners/writer', hierarchy: true, orderable: true, schema: { name: text({ required: false }) } })
+  const post = Model({ name: 'post', localization: 'none', search: { fields: { title: 'high' } }, schema: { title: text({ required: false }), writer: reference('writer', { required: false }) } })
   const config = { models: [writer], modules: [{ ...redirectsModule(), migrations: 'owners/redirects' },
     Module({ name: 'editorial', migrations: 'owners/editorial', models: [post] })] }
   const schema = compileAppSchema(config)
@@ -128,11 +128,11 @@ test('fresh owners resolve forward references and project central Media without 
   const folder = join(fixture.folder, 'fresh')
   try {
     await cp(join(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations'), folder, { recursive: true })
-    const gallery = Model.collection({ name: 'gallery', localization: 'none', migrations: 'owners/gallery', fields: {
-      author: reference('writer'), cover: media(), attachments: reference('asset', { many: true }),
+    const gallery = Model({ name: 'gallery', localization: 'none', migrations: 'owners/gallery', schema: {
+      author: reference('writer', { required: false }), cover: media({ required: false }), attachments: reference('asset', { required: false, many: true }),
     } })
-    const writer = Model.collection({ name: 'writer', localization: 'none', migrations: 'owners/writer', fields: { title: text() } })
-    const asset = Model.collection({ name: 'asset', localization: 'none', upload: true, search: { filename: true }, fields: { title: text() } })
+    const writer = Model({ name: 'writer', localization: 'none', migrations: 'owners/writer', schema: { title: text({ required: false }) } })
+    const asset = Model({ name: 'asset', localization: 'none', upload: true, search: { filename: true }, schema: { title: text({ required: false }) } })
     const schema = compileAppSchema({ models: [gallery, writer, asset] })
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder })

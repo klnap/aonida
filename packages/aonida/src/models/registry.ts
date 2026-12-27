@@ -1,3 +1,4 @@
+import { modelDefaults, resolveModel } from './defaults.js'
 import { telephoneOptions } from './telephone.js'
 import { isTextField } from './text-field.js'
 import { paginationLimits } from '../../../modules/content/pagination.js'
@@ -234,43 +235,55 @@ export interface RegisteredModel {
 
 export class ModelRegistry {
   readonly #models = new Map<string, RegisteredModel>()
-  constructor(models: readonly Model[], modules: readonly Module[], fields: FieldRegistry) {
-    for (const model of models) {
+  constructor(models: readonly Model[], modules: readonly Module[], fields: FieldRegistry,
+    options: Pick<AppDefinition, 'defaults' | 'extensions'> = {}) {
+    const defaults = modelDefaults(options.defaults)
+    const owners = new Map<string, string>()
+    const add = (declaration: Model, source: string) => {
+      const model = resolveModel(declaration, defaults)
       validateModelShape(model)
-      if (this.#models.has(model.id)) fail('DUPLICATE_MODEL', `Model id "${model.id}" is registered more than once.`)
+      const previous = owners.get(model.id)
+      if (previous) fail('DUPLICATE_MODEL', `Model "${model.id}" is registered more than once by ${previous} and ${source}.`)
+      owners.set(model.id, source)
       this.#models.set(model.id, { model: cloneModel(model), extensions: [] })
     }
-    for (const module of modules) for (const model of module.models ?? []) {
-      validateModelShape(model)
-      if (this.#models.has(model.id)) fail('DUPLICATE_MODEL', `Model id "${model.id}" from module "${module.name}" conflicts with an existing model.`)
-      this.#models.set(model.id, { model: cloneModel(model), extensions: [] })
+    for (const model of models) add(model, 'Config.models')
+    for (const module of modules) for (const model of module.models ?? []) add(model, module.name)
+
+    const apply = (extension: import('./types.js').ModelExtension, source: string, module?: Module) => {
+      const target = this.#models.get(extension.model)
+      if (!target) fail('UNKNOWN_EXTENSION_TARGET', `"${source}" extends unknown model "${extension.model}".`)
+      const owner = owners.get(extension.model)!
+      const consent = target.model.allowExtensions
+      // A declaration is portable data, never proof of a module's authority.
+      if (module && (!Array.isArray(consent) || !consent.includes(module.name)))
+        fail('FIELD_EXTENSION_CONFLICT', `Model "${extension.model}" must allow extensions from "${module.name}" in allowExtensions.`)
+      if (module && owner !== 'Config.models' && owner !== module.name &&
+          !module.modules?.required?.includes(owner))
+        fail('FIELD_EXTENSION_CONFLICT', `Module "${module.name}" must require "${owner}" to extend "${extension.model}".`)
+      const existing = new Map(target.model.fields.map(field => [field.name, owner]))
+      for (const applied of target.extensions) for (const field of applied.fields) existing.set(field.name, applied.module)
+      for (const field of extension.fields) {
+        const previous = existing.get(field.name)
+        if (previous) fail('FIELD_EXTENSION_CONFLICT', `Field "${extension.model}.${field.name}" from "${source}" conflicts with "${previous}".`)
+        existing.set(field.name, source)
+      }
+      const added = extension.fields.map(cloneField)
+      this.#models.set(extension.model, {
+        model: { ...target.model, fields: [...target.model.fields, ...added] },
+        extensions: [...target.extensions, { module: source, fields: added }],
+      })
+    }
+    for (const module of modules) for (const extension of module.extensions ?? []) apply(extension, module.name, module)
+    if (options.extensions !== undefined && !Array.isArray(options.extensions))
+      fail('INVALID_CONFIG', 'Config.extensions must be an array.')
+    for (const [index, extension] of (options.extensions ?? []).entries()) {
+      if (extension?.kind === 'module') continue
+      if (extension?.kind !== 'model' || !Array.isArray(extension.fields))
+        fail('INVALID_CONFIG', 'Use Model.extend() in Config.extensions.')
+      apply(extension, 'Config.extensions[' + index + ']')
     }
     for (const entry of this.#models.values()) validateFields(entry.model, fields)
-    const byId = new Map<string, { model: Model; extensions: { module: string; fields: Field[] }[] }>()
-    for (const [id, entry] of this.#models) byId.set(id, { model: cloneModel(entry.model), extensions: [] })
-    for (const module of modules) for (const extension of module.extensions ?? []) {
-      const target = byId.get(extension.model)
-      if (!target) fail('UNKNOWN_EXTENSION_TARGET', `Module "${module.name}" extends unknown model "${extension.model}".`)
-      const owner = modules.find(item => item.models?.some(model => model.id === extension.model))
-      const consent = target.model.allowExtensions
-      if (!Array.isArray(consent) || !consent.includes(module.name))
-        fail('FIELD_EXTENSION_CONFLICT', `Model "${extension.model}" must allow extensions from "${module.name}" in allowExtensions.`)
-      if (owner && owner !== module && !module.modules?.required?.includes(owner.name))
-        fail('FIELD_EXTENSION_CONFLICT', `Module "${module.name}" must require "${owner.name}" to extend "${extension.model}".`)
-      const existing = new Set(target.model.fields.map(field => field.name))
-      for (const applied of target.extensions) for (const field of applied.fields) existing.add(field.name)
-      for (const field of extension.fields) {
-        fields.validate(field, extension.model)
-        if (existing.has(field.name)) fail('FIELD_EXTENSION_CONFLICT', `Module "${module.name}" field "${field.name}" conflicts on model "${extension.model}".`)
-        existing.add(field.name)
-      }
-      target.extensions.push({ module: module.name, fields: extension.fields.map(cloneField) })
-      target.model = { ...target.model, fields: [...target.model.fields, ...extension.fields.map(cloneField)] }
-    }
-    for (const [id, entry] of byId) {
-      validateFields(entry.model, fields)
-      this.#models.set(id, { model: entry.model, extensions: entry.extensions })
-    }
   }
 
   get(id: string): Model | undefined {
@@ -303,7 +316,7 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
     if (module.permissions !== undefined && (!isObject(module.permissions) || Object.getPrototypeOf(module.permissions) !== Object.prototype))
       fail('INVALID_CONFIG', 'Use a permission action-to-label map.')
     moduleMetadata(module)
-    checkKeys<Omit<Module, '__requiresConfiguration'>>(module, 'module.' + module.name, { enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
+    checkKeys<Omit<Module, '__requiresConfiguration' | 'contributions'>>(module, 'module.' + module.name, { enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensionPoints: true, additions: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
     for (const [label, dependencies] of [['modules.required', module.modules?.required], ['modules.optional', module.modules?.optional]] as const) {
       if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((dependency: unknown) => !validModuleName(dependency)))) {
         fail('INVALID_CONFIG', `Module "${module.name}" ${label} must contain camelCase module names.`)
@@ -519,7 +532,7 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 }
 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
-  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'access', 'trackChanges', 'encrypted', 'sensitive', 'content', 'admin']
+  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'nullable', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'access', 'trackChanges', 'encrypted', 'sensitive', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength'],
     textarea: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength', 'minRows', 'maxRows'],
@@ -544,6 +557,9 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     assetUsage: ['relationTo', 'usage'],
     richText: ['editor', 'minLength', 'maxLength', 'minWords', 'maxWords', 'allowedNodes', 'allowedMarks', 'headingLevels', 'linkProtocols'],
   }
+  if (field.nullable !== undefined && (typeof field.nullable !== 'boolean' ||
+      !['text', 'textarea', 'number', 'integer', 'checkbox', 'decimal'].includes(field.type)))
+    fail('INVALID_FIELD', 'Unsupported nullable field at ' + path + '.' + field.name)
   if (isTextField(field)) {
     if (field.trim !== undefined && typeof field.trim !== 'boolean' ||
         field.case !== undefined && !['upper', 'lower', 'preserve'].includes(field.case) ||

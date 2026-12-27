@@ -11,7 +11,7 @@ const config = { mode: 'create' }
 
 test('a model-scoped import applies only the rows accepted for that collection', () => {
   const models = ['notices', 'bulletins'].map((name) =>
-    Model.collection({ name, localization: 'none', fields: { title: text() } }),
+    Model({ name, localization: 'none', schema: { title: text({ required: false }) } }),
   )
   return scenario(
     async ({ services, dashboard }) => {
@@ -73,7 +73,7 @@ test(
 
 test('nonlocalized updates persist the previewed row and reject invalid neighbors', () => {
   const models = [
-    Model.collection({ name: 'notices', localization: 'none', fields: { title: text(), note: text() } }),
+    Model({ name: 'notices', localization: 'none', schema: { title: text({ required: false }), note: text({ required: false }) } }),
   ]
   return scenario(
     async ({ services: { api }, dashboard }) => {
@@ -143,7 +143,7 @@ test(
 
 test('document-localized imports never discard misplaced data and update only selected variants', () => {
   const model = 'notices'
-  const models = [Model.collection({ name: model, localization: 'document', fields: { title: text() } })]
+  const models = [Model({ name: model, localization: 'document', schema: { title: text({ required: false }) } })]
   return scenario(
     async ({ services: { api }, dashboard }) => {
       const client = await dashboard()

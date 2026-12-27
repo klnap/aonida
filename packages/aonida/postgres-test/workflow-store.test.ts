@@ -36,6 +36,36 @@ test('workflow journal, signal winner and delivery fence share the database tran
         expect(await store.deliver('token',crypto.randomUUID(),{ n: 2 })).toBeUndefined()
         expect(await store.arm('late',id,'wait2',0)).toEqual({ kind: 'timeout' })
       })
+      // Observe actual contention while cancellation or the first arm holds the run.
+      await db.transaction(tx => tx.workflows!.arm('cancel',id,'wait3',Date.now()+60000))
+      for (const token of ['cancel','arming']) {
+        let delivery: Promise<string | undefined> | undefined
+        try {
+          await sql.begin(async tx => {
+            await tx`SELECT id FROM public.workflow_run WHERE id=${id} FOR UPDATE`
+            if (token === 'arming')
+              await tx`INSERT INTO public.workflow_signal(token,run_id,occurrence) VALUES (${token},${id},'wait4')`
+            delivery = db.transaction(async connection => {
+              const owner = await connection.workflows!.deliver(token,crypto.randomUUID(),{ n: 1 })
+              if (owner) await connection.workflows!.read(owner,true)
+              return owner
+            })
+            const deadline = AbortSignal.timeout(5000)
+            while (!(await tx`SELECT pid FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`).length)
+              deadline.throwIfAborted()
+            if (token === 'cancel') {
+              // Delivery must not hold the signal while waiting for the run.
+              await tx`SELECT token FROM public.workflow_signal WHERE token=${token} FOR UPDATE NOWAIT`
+              await tx`UPDATE public.workflow_signal SET closed=true WHERE token=${token}`
+            }
+          })
+        } finally { await delivery }
+        expect(await delivery).toBe(token === 'arming' ? id : undefined)
+      }
+      expect(await db.transaction(tx => tx.workflows!.arm('arming',id,'wait4',0)))
+        .toEqual({ kind: 'event',payload: { n: 1 } })
+      expect(await sql`SELECT closed,payload FROM public.workflow_signal WHERE token='cancel'`)
+        .toEqual([{ closed: true,payload: null }])
       await db.transaction(tx => tx.workflows!.arm('race',id,'return',Date.now()+60000))
       const [winner,matched] = await Promise.all([
         db.transaction(tx => tx.workflows!.arm('race',id,'return',0)),

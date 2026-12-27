@@ -7,7 +7,7 @@ import { fixture, login } from './testing/workflows.js'
 
 test('module queries are read-only even inside writes and through captured methods', async () => {
   const model = 'loan'
-  const loan = Model.collection({ name: model, localization: 'none', fields: { title: text({ required: true }) } })
+  const loan = Model({ name: model, localization: 'none', schema: { title: text({ required: true }) } })
   const access = { permission: 'documents:read' } as const
   const { create } = api
   const change = Operation.mutation({
@@ -59,8 +59,8 @@ test('module queries are read-only even inside writes and through captured metho
 
 test('approval is independent of general update authority and revoked at the next request', async () => {
   const model = 'loan'
-  const loan = Model.collection({ name: model, localization: 'none', fields: {
-    title: text(), state: text({ defaultValue: 'pending', access: { write: { operations: ['loans.approve'] } } }),
+  const loan = Model({ name: model, localization: 'none', schema: {
+    title: text({ required: false }), state: text({ required: false, defaultValue: 'pending', access: { write: { operations: ['loans.approve'] } } }),
   } })
   const approve = Operation.mutation({
     input: z.object({ id: z.string(), expectedVersion: z.number().int().positive() }),
@@ -85,15 +85,15 @@ test('approval is independent of general update authority and revoked at the nex
     const userId = await host.authentication.establishInvitedAccount({ email, password, ...names })
     await access.acceptInvitation({ token: invitation.token, userId, ...names })
     const reviewer = await login(host, email, password)
-    const item = await api.create({ model, data: { title: 'Book' } }, { actor })
+    const item = await app.api.create({ model, data: { title: 'Book' } }, { actor })
     const input = { id: item.id, expectedVersion: item.version! }
     const service = app.modules.get('loans') as { approve(value: typeof input): Promise<{ id: string }> }
     const submit = () => host.runRequest(reviewer, 'studio', () => service.approve(input))
     const denied = { code: 'RECORD_ACCESS_DENIED' }
-    await expect(api.update({ model, ...input, data: { state: 'approved' } }, { actor: reviewer })).rejects.toMatchObject(denied)
-    await expect(api.update({ model, ...input, data: { title: 'Override' } }, { actor: reviewer })).rejects.toMatchObject(denied)
+    await expect(app.api.update({ model, ...input, data: { state: 'approved' } }, { actor: reviewer })).rejects.toMatchObject(denied)
+    await expect(app.api.update({ model, ...input, data: { title: 'Override' } }, { actor: reviewer })).rejects.toMatchObject(denied)
     expect(await submit()).toEqual({ id: item.id })
-    expect((await api.findById({ model, id: item.id }, { actor }))?.state).toBe('approved')
+    expect((await app.api.findById({ model, id: item.id }, { actor }))?.state).toBe('approved')
     await access.assignRoles({ actorId, userId, roleIds: [] })
     const evidence = await collectCommittedModels(async () => { await expect(submit()).rejects.toMatchObject(denied) })
     expect(evidence.models).toEqual([])

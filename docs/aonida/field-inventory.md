@@ -134,11 +134,11 @@ Keep an internal customer reference available to authorized document readers whi
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const customer = Model.collection({
+export const customer = Model({
   name: 'customer',
-  fields: {
+  schema: {
     name: text({ required: true }),
-    internalReference: text({ sensitive: true }),
+    internalReference: text({ required: false, sensitive: true }),
   },
 })
 ```
@@ -146,3 +146,19 @@ export const customer = Model.collection({
 Use a private root leaf. Nested declarations, relationships, user references, links, rich text, structural containers, literal defaults, public projection and explicit change tracking are rejected at initialization. Sensitive fields cannot supply declarative conditions, computed dependencies or dependent defaults. Filtering, sorting and transfer by these fields are unavailable. Required predicates and contextual choice providers receive a document without sensitive keys. Trusted validation code can inspect the effective document. Candidate validation suppresses advisory messages for the entire model because callbacks can read sibling values.
 
 Without encryption, storage remains plaintext. Combine `sensitive: true` and `encrypted: true` to protect stored bytes as well. Sensitive values remain unavailable for search and ordinary revision inspection. Never include these values in logs or callback errors. Configure read and write permissions separately. Restrict application callbacks and logs accordingly. Changing this flag does not erase historical exports or database snapshots.
+
+## Reading the field contracts
+
+The matrix above describes the individual builders. These rules apply across its rows unless a preset restricts an option. A builder's logical type controls storage and validation. Presentation alone never changes a value into a different database type.
+
+| Family | Write and read values | Storage and projection |
+| --- | --- | --- |
+| Text, identity, codes, URLs, date and time | Strings in the declared format. The server validates allowed formats and normalizes configured text on submission. Managed identifiers use their own generator | Text or the listed PostgreSQL temporal type. Serialized values are strings |
+| Numeric scalars and controls | Finite numbers within field and precision limits. Booleans remain booleans. Zero and false are values | Native numeric and boolean columns. Exact decimals and big integers use strings at JSON boundaries |
+| Choices | A literal from static options or a string resolved against allowed dynamic options. Multi-value controls take lists | Stored values identify choices. Display labels are presentation metadata |
+| Groups and presets with children | Object with the declared keys. Each child retains its own validation path | Flattened root columns where possible. Localization and indexing follow supported child paths |
+| Arrays, blocks, dictionaries, JSON, tables and rich text | Structured values, with row identifiers or discriminators where specified. Validators report the affected path and repeated item | JSONB for composite values. Review historic row identifiers, type names, block discriminators and any embedded references during migrations |
+| References and Media | Target identifiers, ordered identifiers, typed target records or usage records according to the builder. Metadata associations carry target and metadata | Native references use source and target identities and field paths. Expansion can omit protected values. Media keeps its usage and framing metadata |
+| Computed and generated | Excluded from ordinary writes. Read shape follows the expression and declared output | Review generated expressions and backfill needs on schema changes. Computed and stored values have different indexing rules |
+
+A supplied null, missing key, empty string and empty list are distinct inputs. Required fields reject missing values at complete validation. Publication also checks meaningful text and required relationships. Drafts can defer completeness. The [Model Engine guide](model-engine.md) covers nullable rules, omission and defaults. Projected reads can omit private fields. Detail visibility, sorting, filters, uniqueness and read permission are independent decisions. A table or array child cannot be indexed as if it were a standalone scalar column. Review history, tracking rules and backfills whenever changing a field's physical type, localization, constraints or ownership.

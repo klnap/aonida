@@ -151,6 +151,7 @@ export interface DashboardField {
   readonly expression?: import("../../models/types.js").ComputationExpression
   readonly rendererModule?: string
   readonly localized: boolean
+  readonly nullable?: boolean
   readonly required: boolean
   readonly requiredWhen?: import('../../models/types.js').FieldCondition
   readonly trackChanges?: boolean

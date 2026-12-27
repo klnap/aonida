@@ -657,7 +657,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
             if (value === undefined) setPath(payload, path, fallback)
           }
           for (const source of [model.document, ...(input.locale && model.localized ? [model.localized] : [])]) {
-            for (const column of source.columns) if (column.fieldPath) fill(column.fieldPath, null)
+            for (const column of source.columns) if (column.fieldPath && !column.preservePresence && !column.measurementBase) fill(column.fieldPath, null)
             for (const relation of model.relations) if (relation.sourceTable === source.name) fill(relation.path, [])
           }
         }
@@ -1422,10 +1422,11 @@ async function storedResult(executor: Executor, modelName: string, model: Postgr
 
 async function extractData(executor: Executor, model: PostgresModelSchema, table: PhysicalTable, row: Record<string, unknown>, relationValues?: RelationValues): Promise<DocumentData> {
   const output: Record<string, JsonValue> = {}
+  const omitted = Array.isArray(row.__draft_omitted) ? new Set(row.__draft_omitted) : undefined
   for (const column of table.columns) {
     if (!column.fieldPath || column.measurementBase || column.lookup) continue
     const value = row[column.name]
-    if (value !== undefined) setPath(output, column.fieldPath, column.encrypted && value !== null
+    if (value !== undefined && !omitted?.has(column.name)) setPath(output, column.fieldPath, column.encrypted && value !== null
       ? openField(model, column, String(row.parent_id ?? row.id), row.locale == null ? undefined : String(row.locale), value).value
       : normalizeReturnedValue(value))
   }

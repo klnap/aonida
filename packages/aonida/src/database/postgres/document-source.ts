@@ -36,6 +36,7 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
   if (stage === 'published' && !preview) return sql`(SELECT * FROM ${name} WHERE published_at IS NOT NULL)`
   const localized = table.kind === 'localized'
   const revisions = sql.identifier(model.revisionTable)
+  const omitted: SQL[] = []
   const columns = table.columns.filter(c => !fields || !c.fieldPath || fields.has(c.name)).map(column => {
     const key = sql.identifier(column.name)
     if (!column.fieldPath) return sql`r.${key}`
@@ -50,7 +51,11 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
     const changed = (localized || preview && !model.localized) ? sql`TRUE` : column.encrypted || column.lookup
       ? sql`(r.published_at IS NULL OR b.id IS NULL OR ${prefix('d')} IS DISTINCT FROM ${prefix('b')})`
       : sql`(r.published_at IS NULL OR b.id IS NULL OR ${value} IS DISTINCT FROM (b.snapshot #> ${path}))`
-    return sql`CASE WHEN d.id IS NOT NULL AND ${preview ? sql`(m.revision IS NOT NULL OR ${changed})` : changed} THEN ${proposed} ELSE r.${key} END AS ${key}`
+    const useDraft = preview ? sql`(m.revision IS NOT NULL OR ${changed})` : changed
+    // JSON null is a supplied value. Only a missing JSON path returns SQL NULL.
+    if (column.preservePresence && !column.lookup && !preview)
+      omitted.push(sql`CASE WHEN ${useDraft} AND ${value} IS NULL THEN ${column.name}::text END`)
+    return sql`CASE WHEN d.id IS NOT NULL AND ${useDraft} THEN ${proposed} ELSE r.${key} END AS ${key}`
   })
   const select = localized
     ? sql`${revisions} d ON d.document_id = r.parent_id AND d.locale = r.locale AND d.status = 'draft'`
@@ -93,7 +98,10 @@ function source(model: PostgresModelSchema, table: PhysicalTable, locale: string
       ${base}
       WHERE COALESCE(m.publish, r.published_at IS NOT NULL))`
   }
-  return sql`(SELECT ${sql.join(columns, sql`, `)}${links} FROM ${name} r LEFT JOIN ${select} ${base})`
+  const presence = omitted.length
+    ? sql`, CASE WHEN d.id IS NOT NULL THEN to_jsonb(array_remove(ARRAY[${sql.join(omitted, sql`, `)}], NULL)) END AS __draft_omitted`
+    : sql``
+  return sql`(SELECT ${sql.join(columns, sql`, `)}${links}${presence} FROM ${name} r LEFT JOIN ${select} ${base})`
 }
 
 export function relationSource(model: PostgresModelSchema, relation: PostgresModelSchema['relations'][number], stage: Stage, locale?: string): SQL {

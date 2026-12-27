@@ -31,7 +31,7 @@ export const articles = Module({
 })
 ```
 
-Run the standard reviewed `aonida migrate` before deploying workers. Use a current signed-in user Actor returned by `app.auth.authenticate`. The user must have the necessary model, field and action permissions.
+Run the standard reviewed `aonida migrate` before deploying workers. Use a current signed-in user Actor returned by `auth.authenticate`. The user must have the necessary model, field and action permissions.
 
 ```ts
 import { workflows } from 'aonida'

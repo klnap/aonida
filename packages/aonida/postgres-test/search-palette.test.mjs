@@ -5,13 +5,13 @@ import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
 const models = [
-  Model.collection({
+  Model({
     name: 'managed',
     localization: 'none',
-    fields: { title: text(), notes: text() },
+    schema: { title: text({ required: false }), notes: text({ required: false }) },
     lifecycle: { drafts: true, revisions: true },
   }),
-  Model.singleton({ name: 'siteconfig', localization: 'none', fields: { title: text() } }),
+  Model({ singleton: true, name: 'siteconfig', localization: 'none', schema: { title: text({ required: false }) } }),
 ]
 test.runIf(tools)(
   'search palette debounces, cancels and navigates to the matching document',

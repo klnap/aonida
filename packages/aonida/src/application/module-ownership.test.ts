@@ -8,7 +8,7 @@ import { compileAppSchema } from './app-services.js'
 import { Operation, type App } from './instance.js'
 import { PermissionRegistry } from '../../../modules/auth/permissions.js'
 
-const asset = Model.collection({ name: 'asset', fields: { title: text() } })
+const asset = Model({ name: 'asset', schema: { title: text({ required: false }) } })
 const catalog = Module({ name: 'catalog', models: [asset], permissions: { approve: { en: 'Approve', pl: 'Zatwierdź' } } })
 const bridge = Module({ name: 'bridge', modules: { required: ['catalog'] } })
 
@@ -46,11 +46,11 @@ test('relationships in nested arrays, inline blocks and polymorphic references n
     blocks({ blocks: [{ id: 'card', fields: { related: reference('asset') } }] }),
     reference(['asset','loan']),
   ]) {
-    const loan = Model.collection({ name: 'loan', fields: { link: field } })
+    const loan = Model({ name: 'loan', schema: { link: field } })
     const feature = Module({ name: 'loans', modules: { required: ['bridge'], optional: ['catalog'] }, models: [loan] })
     expect(() => compileAppSchema({ models: [],modules: [feature, catalog, bridge] })).toThrow(/must require "catalog"/)
   }
-  const loan = Model.collection({ name: 'loan', fields: { link: reference('asset') } })
+  const loan = Model({ name: 'loan', schema: { link: reference('asset', { required: false }) } })
   expect(compileAppSchema({ models: [],modules: [catalog, Module({ name:'loans', models:[loan], modules:{required:['catalog']} })] }).models).toHaveLength(2)
 })
 

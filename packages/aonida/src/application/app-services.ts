@@ -14,6 +14,7 @@ import { createHierarchyAPI } from "../../../modules/taxonomy/operations.js"
 import { createOrderingAPI } from "../../../modules/ordering/operations.js"
 import { resolveDashboardI18n } from '../models/i18n.js'
 import { validateOwnership } from "../models/module-ownership.js"
+import { resolveContributions } from '../models/module-extensions.js'
 import { validateConfig, validateModuleContributions, resolveModules, registerBuiltinFields, BlockRegistry, FieldRegistry, ModelRegistry, ModuleRegistry } from "../models/registry.js"
 import { compileAccessUserFields, compileLogicalSchema } from "../models/schema.js"
 import type { ArrayField, BlocksField, AppDefinition, Field, GroupField, Model, Module, SelectField } from "../models/types.js"
@@ -21,7 +22,7 @@ import { paginationLimits } from '../../../modules/content/pagination.js'
 import type { MediaAPI } from "../../../modules/media/api.js"
 import type { DatabaseAdapter } from '../database/types.js'
 import type { CompiledSchema } from "../models/schema.js"
-import { createLocalAPI } from "../../../modules/content/local-api.js"
+import { createModelOperations } from '../execution/model-operations.js'
 import type { LocalAPI, LocalDocument, LocalTransactionAPI } from "../../../modules/content/types.js"
 import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
 import { PermissionRegistry } from "../../../modules/auth/permissions.js"
@@ -175,7 +176,7 @@ export interface AppServices {
   readonly fields: FieldRegistry
   readonly models: ModelRegistry
   readonly modules: ModuleRegistry
-  /** Canonical capability metadata contributed by Core and registered modules. */
+  /** Canonical capability metadata contributed by Framework and registered modules. */
   readonly permissions: PermissionRegistry
   readonly accessManagement: AccessManagementAPI
   /** Provider-independent service for direct transactional messages. */
@@ -210,7 +211,7 @@ export interface AppServices {
   readonly importExport?: ImportExportAPI
   /** Available when native Jobs, artifact persistence and explicitly private durable storage are configured. */
   readonly importExportBackground?: ImportExportBackgroundAPI
-  readonly readDocuments: import('../../../modules/content/local-api.js').RunLocalTransaction
+  readonly readDocuments: LocalAPI['transaction']
   readonly api: LocalAPI
   readonly media: MediaAPI
   readonly redirects?: RedirectAPI
@@ -236,7 +237,10 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const encryption = config.encryption === undefined ? undefined : protection(config.encryption)
   if (config.providers?.cache !== undefined) cacheSettings(config.providers.cache)
   validateTranslationConfig(config.providers?.translation, config.translation)
-  const orderedModules = resolveModules([...nativeModules, ...config.modules ?? []])
+  if (config.extensions !== undefined && !Array.isArray(config.extensions))
+    throw new OperationError('INVALID_CONFIG', 'Config.extensions must be an array.')
+  const orderedModules = resolveContributions(resolveModules([...nativeModules, ...config.modules ?? []].sort((a, b) =>
+    a?.name < b?.name ? -1 : a?.name > b?.name ? 1 : 0)), config.extensions?.filter(item => item?.kind === 'module') ?? [])
   // Validate named operation contributions before opening database connections.
   if (!encryption?.stableIndex && orderedModules.some(module => module.operations?.some(op => op.idempotent)))
     throw new OperationError('INVALID_CONFIG', 'Idempotent operations require encryption with stable index material.')
@@ -259,7 +263,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.name, fields)
   const richText = new RichTextFeatureRegistry(orderedModules)
   const notifications = new NotificationRegistry(orderedModules.flatMap(module => module.notifications ?? []))
-  const models = new ModelRegistry(config.models, orderedModules, fields)
+  const models = new ModelRegistry(config.models, orderedModules, fields, config)
   const permissions = new security.rbac.catalog(orderedModules, models.getAll())
   const events = new Set(orderedModules.flatMap(module => module.events ?? []))
   for (const workflow of orderedModules.flatMap(module => module.workflows ?? [])) {
@@ -389,6 +393,8 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     if (!current) return
     const ownerFor = (model: string, field?: string) => {
       const rootName = field?.split(/[.[]/)[0]
+      if (config.extensions?.some(extension => extension.kind === 'model' && extension.model === model &&
+        extension.fields.some(item => item.name === rootName))) return
       return orderedModules.find(module => module.extensions?.some(extension =>
         extension.model === model && extension.fields.some(item => item.name === rootName))) ??
         orderedModules.find(module => module.models?.some(item => item.id === model))
@@ -406,7 +412,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       },
     }
   }
-  const { api, withTransaction, readDocuments } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
+  const { api, withTransaction, readDocuments } = createModelOperations(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
   }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined, fieldRuntime, runOwned)
   const search = createContentSearch(schema, database?.search, database?.localization, contentOptions)
@@ -443,6 +449,8 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   }
   const normalized: AppDefinition = {
     pagination: contentOptions.pagination,
+    ...(config.extensions && { extensions: config.extensions }),
+    ...(config.defaults && { defaults: structuredClone(config.defaults) }),
     models: config.models.map(copyModel),
     ...(config.dashboard ? { dashboard: structuredClone(config.dashboard) } : {}),
     ...(config.accessManagement ? { accessManagement: { userFields: structuredClone(config.accessManagement.userFields ?? []) } } : {}),

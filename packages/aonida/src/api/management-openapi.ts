@@ -30,7 +30,7 @@ function configurationSchemas(prefix: '' | 'Localized') {
   }
 }
 
-/** Component schemas for every response. Core-owned deep structures state their known members. */
+/** Component schemas for every response. Framework-owned deep structures state their known members. */
 const schemas: Record<string, Schema> = {
   Pagination: { oneOf: [
     { const: false },

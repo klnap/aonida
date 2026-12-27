@@ -18,11 +18,12 @@ import { Model, Module, Operation, OperationError } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
-const unit = Model.collection({
+const unit = Model({
   name: 'unit', localization: 'none',
-  fields: {
+  schema: {
     sku: text({ required: true }),
     state: text({
+      required: false,
       defaultValue: 'available', validate: z.enum(['available', 'reserved']),
       access: { write: { operations: ['inventory.reserve'] } },
     }),
@@ -59,7 +60,7 @@ export const inventory = Module({
 
 Export the module from the server entry of your package. Register it explicitly in the host's `Config({ modules: [inventory], encryption: { key: process.env.AONIDA_ENCRYPTION_KEY! } })`. Supply a persistent, independent, random 32-byte key encoded as canonical base64. See [key rotation](encryption.md) and [reviewed migrations](migrations.md). Apply current native migrations, including `native:operations`, before admitting traffic. Startup never applies DDL. Keep migration ownership and the server import separate from the UI entry. Disable a module with its `{ enabled: false }` configuration and omit its Dashboard import to exclude its browser code.
 
-Assign the employee `inventory:reserve`, `documents:read`, `model.unit:read`, `field.unit.sku:read` and `field.unit.state:read`. These grants permit reading and reserving. Registration never assigns a role. Authenticate with `app.auth.authenticate(request)` and pass the successful result's actor to `app.api.execute(reserve, input, { actor, idempotencyKey })`. The handler receives parsed Zod input. Keep input parsing synchronous and free of effects. Output validation runs before commit.
+Assign the employee `inventory:reserve`, `documents:read`, `model.unit:read`, `field.unit.sku:read` and `field.unit.state:read`. These grants permit reading and reserving. Registration never assigns a role. Authenticate with `app.run(({ auth }) => auth.authenticate(request))` and pass the successful result's actor to `app.api.execute(reserve, input, { actor, idempotencyKey })`. The handler receives parsed Zod input. Keep input parsing synchronous and free of effects. Output validation runs before commit.
 
 ## Example Usage — approving a request
 
@@ -84,7 +85,7 @@ await jobs.enqueue(prepareDispatch.name, payload)
 
 The action is the only caller-supplied metadata. Use a fixed lowercase identifier beginning with a letter, followed by letters, digits or underscores, at most 32 characters. The full stored label is limited to 160 characters. For this example it is `business.orders.orders.ship_order.shipped`. The host records the registered owner and operation, trusted actor, visible document, observed version, timestamp and correlation ID through transactional activity storage. Use the existing restricted activity reader or a separate authorized projection for employees. Editorial revisions capture document states. Security audits and operational logs have separate purposes and retention. Keep secrets out of action labels, results, jobs and events. Ordinary document revisions and activity redaction still follow the model's encryption and sensitive-field rules.
 
-Declare peers in `modules.required`. Call the peer's public facade via `app.modules.get('inventory')`. That facade can invoke its own registered operation on the same App, inheriting the actor and PostgreSQL transaction. Await all mandatory effects. Throw on failure. A failed operation or invalid result rolls back document changes, history, Outbox registrations, jobs and the receipt. Another App or an independent external service commits separately. Use durable consumers or jobs for post-commit processing. Delivery is at least once. Pass a stable downstream idempotency key and reconcile uncertain external outcomes. Ordinary event listeners run in process.
+Declare peers in `modules.required`. Call the peer's public facade through the scoped `modules.get('inventory')` dependency. That facade can invoke its own registered operation on the same App, inheriting the actor and PostgreSQL transaction. Await all mandatory effects. Throw on failure. A failed operation or invalid result rolls back document changes, history, Outbox registrations, jobs and the receipt. Another App or an independent external service commits separately. Use durable consumers or jobs for post-commit processing. Delivery is at least once. Pass a stable downstream idempotency key and reconcile uncertain external outcomes. Ordinary event listeners run in process.
 
 ## Example Usage — recovering a lost response
 
@@ -186,7 +187,7 @@ export const loans = Module({
 })
 ```
 
-Register `loans` in Config. Inside a verified request use `await app.modules.get('loans').statistics({})` with the configured host, or `await api.execute('loans.statistics', {})` for dynamic dispatch. The first form infers the input and result from the module. A caller in another module must declare the dependency and use the provider's API. A role needs both the statistics grant and the relevant model and field access. Neither registration nor management exposure grants access.
+Register `loans` in Config. Inside a verified request use `await app.services.loans.statistics({})` with the configured host, or `await api.execute('loans.statistics', {})` for dynamic dispatch. The first form infers the input and result from the module. A caller in another module must declare the dependency and use the provider's API. A role needs both the statistics grant and the relevant model and field access. Neither registration nor management exposure grants access.
 
 Use `Operation.mutation` for writes, as in the reservation example. A descriptor without a name receives its identity from the API key. Use the bound method or compiled name to execute it. A supplied name must agree with the module and key. Keep explicit names for standalone operations and separately registered private workflow steps. Never register the same method twice. A plain function in the API remains an ordinary server helper with no privileged operation authority. Accessors are rejected without evaluation. The old callable Operation constructor has been removed.
 

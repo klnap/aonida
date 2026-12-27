@@ -6,25 +6,25 @@ const content = { public: true }
 const field = (path) => ({ op: 'field', path })
 const label = (...values) =>
   computed({ content, resultType: 'string', expression: { op: 'concat', values } })
-const writer = Model.collection({
+const writer = Model({
   name: 'contributor',
   localization: 'none',
   content,
-  fields: {
-    first: text({ content }),
-    last: text({ content }),
-    privateNote: text(),
+  schema: {
+    first: text({ required: false, content }),
+    last: text({ required: false, content }),
+    privateNote: text({ required: false }),
     full: label(field('first'), { op: 'literal', value: ' ', valueType: 'string' }, field('last')),
     display: label({ op: 'literal', value: 'By ', valueType: 'string' }, field('full')),
   },
 })
-const post = Model.collection({
+const post = Model({
   name: 'column',
   localization: 'none',
   content,
-  fields: {
-    lead: reference('contributor', { content }),
-    team: reference('contributor', { many: true, content }),
+  schema: {
+    lead: reference('contributor', { required: false, content }),
+    team: reference('contributor', { required: false, many: true, content }),
   },
 })
 test(

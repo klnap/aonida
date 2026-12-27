@@ -78,7 +78,7 @@ export function Config<const Config extends ConfigInput>(
 export function Config(input: ConfigInput): AppConfig {
   if (!input || typeof input !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
   checkKeys(input, 'config', {
-    encryption: true, models: true, modules: true, database: true, providers: true,
+    defaults: true, extensions: true, encryption: true, models: true, modules: true, database: true, providers: true,
     media: true, dashboard: true, accessManagement: true, initialization: true,
     translationDrift: true, localization: true, pagination: true, contentAPI: true, translation: true,
     logger: true, administration: true, delivery: true, authentication: true,
@@ -142,7 +142,7 @@ export function Config(input: ConfigInput): AppConfig {
       throw new ConfigurationError('Invalid storage provider configuration.')
     }
   }
-  migrationOptions(config, process.cwd())
+  if (input.database !== undefined || config.database.url) migrationOptions(config, process.cwd())
   compileAppSchema(config)
   return config
 }

@@ -20,7 +20,6 @@ import type { JsonValue } from 'aonida/models'
 import type { ContentAPIOptions } from '../content/public/types.js'
 import type { DatabaseAdapter, DatabaseTransaction } from "aonida/database"
 import type { MediaObjectRecord } from './persistence.js'
-import type { RunLocalTransaction } from '../content/local-api.js'
 import type { LocalAPI, LocalDocument } from '../content/types.js'
 import { compileWhere } from '../content/query.js'
 import { normalizePagination, pageMetadata } from '../content/pagination.js'
@@ -69,7 +68,7 @@ export interface MediaAPI {
   stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly context?: import('../content/types.js').OperationContext }): Promise<MediaMetadata | null>
 }
 
-export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: Readonly<Record<string, StorageAdapter>>, transaction: RunLocalTransaction,
+export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: Readonly<Record<string, StorageAdapter>>, transaction: LocalAPI['transaction'],
   database?: DatabaseAdapter, contentOptions?: ContentAPIOptions, serverProcessor?: import('./processor.js').ServerMediaProcessor,
   uploadTransport?: UploadTransport) {
   const models = new Map(schema.models.map(model => [model.id, model]))

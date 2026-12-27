@@ -4,10 +4,10 @@ import { importExportModule } from '../../modules/content-transfer/module.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'appointments'
-const appointments = Model.collection({
+const appointments = Model({
   name: model,
   localization: 'none',
-  fields: { day: date(), starts: datetime(), amount: number(), enabled: boolean(), meta: json() },
+  schema: { day: date({ required: false }), starts: datetime({ required: false }), amount: number({ required: false }), enabled: boolean({ required: false }), meta: json({ required: false }) },
 })
 const csv = (day, starts) =>
   new File(['day,starts\n' + day + ',' + starts], 'entries.csv', { type: 'text/csv' })

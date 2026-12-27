@@ -14,23 +14,23 @@ import { text, email, group, reference } from 'aonida/fields'
 import { z } from 'zod'
 import { writeFileSync } from 'node:fs'
 console.log('private-sentinel')
-const customer = Model.collection({
+const customer = Model({
   name:'customer', encrypted:true, allowExtensions:['billing'], localization:'field',
   lifecycle:{drafts:true,revisions:{max:7}},
-  fields:{
+  schema:{
     email:email({required:true,unique:true,sensitive:true}),
-    firstName:text({defaultValue:()=>{writeFileSync('called','');return 'private-sentinel'}}),
-    profile:group({encrypted:false,fields:{note:text({encrypted:true,validate:z.string()})}}),
-    label:text({encrypted:false,localized:true,unique:true,defaultValue:'private-sentinel'}),
-    company:reference('customer',{encrypted:false}),
-    code:text({index:true}), region:text(),
+    firstName:text({ required: false,defaultValue:()=>{writeFileSync('called','');return 'private-sentinel'}}),
+    profile:group({ required: false,encrypted:false,fields:{note:text({ required: false,encrypted:true,validate:z.string()})}}),
+    label:text({ required: false,encrypted:false,localized:true,unique:true,defaultValue:'private-sentinel'}),
+    company:reference('customer',{ required: false,encrypted:false}),
+    code:text({ required: false,index:true}), region:text({ required: false }),
   }, indexes:[{fields:['code','region'],unique:true}],
 })
 const contacts=Module({name:'contacts',models:[customer]})
 const billing=Module({name:'billing',modules:{required:['contacts']},
   extensions:[{model:'customer',fields:{tax:text({encrypted:false})}}]})
-const hidden=Module({name:'hidden',models:[Model.collection({name:'hidden',fields:{title:text()}})]})
-export default Config({models:[Model.singleton({name:'settings',fields:{title:text()}})],
+const hidden=Module({name:'hidden',models:[Model({name:'hidden',schema:{title:text({ required: false })}})]})
+export default Config({models:[Model({ singleton: true,name:'settings',schema:{title:text({ required: false })}})],
   modules:[contacts,billing,hidden({enabled:false})],
   encryption:{key:Buffer.alloc(32,7).toString('base64')},
   database:{url:'postgres://private-sentinel@127.0.0.1:1/absent'}})

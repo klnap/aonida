@@ -1,7 +1,7 @@
 import { Model } from 'aonida'
 import { array, blocks, group, identifier, media, number, reference, table, text } from 'aonida/fields'
 
-export const Products = Model.collection({
+export default Model({
   name: 'products',
   labels: { singular: 'Product', plural: 'Products' },
   lifecycle: { drafts: true, revisions: true },
@@ -16,12 +16,13 @@ export const Products = Model.collection({
       { field: 'slug', visible: true },
     ],
   },
-  fields: {
+  schema: {
     identifier: identifier({ label: 'Identifier', from: 'title', previousName: 'code', content: { public: true, filter: ['equals'], sort: true } }),
     title: text({ localized: true, required: true, content: { public: true, filter: ['equals', 'contains'], search: true, sort: true } }),
     slug: text({ localized: true, required: true, unique: true, content: { public: true, filter: ['equals'] } }),
     price: number({ localized: false, required: true, min: 0, content: { public: true, filter: ['equals', 'gte', 'lte'], sort: true } }),
     sizeChart: table({
+      required: false,
       localized: true,
       label: 'Size chart',
       content: { public: true },
@@ -33,6 +34,7 @@ export const Products = Model.collection({
       maxRows: 100,
     }),
     materialComposition: table({
+      required: false,
       label: 'Material composition',
       content: { public: true },
       columns: [
@@ -43,6 +45,7 @@ export const Products = Model.collection({
       maxRows: 100,
     }),
     specifications: table({
+      required: false,
       label: 'Specifications',
       content: { public: true },
       allowedColumnTypes: ['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'link'],
@@ -50,10 +53,12 @@ export const Products = Model.collection({
       maxRows: 100,
     }),
     tableGroup: group({
+      required: false,
       localized: false,
       content: { public: true },
       fields: {
         contents: table({
+          required: false,
           label: 'Group table',
           content: { public: true },
           columns: [
@@ -64,11 +69,13 @@ export const Products = Model.collection({
       },
     }),
     tableRows: array({
+      required: false,
       localized: true,
       content: { public: true },
       fields: {
-        label: text({ localized: true, content: { public: true } }),
+        label: text({ required: false, localized: true, content: { public: true } }),
         contents: table({
+          required: false,
           label: 'Array item table',
           content: { public: true },
           columns: [
@@ -79,23 +86,25 @@ export const Products = Model.collection({
       },
     }),
     tableBlocks: blocks({
+      required: false,
       localized: true,
       content: { public: true },
       blocks: [{
         id: 'table-content',
         label: 'Table content',
         fields: {
-          contents: table({ label: 'Block table', content: { public: true }, allowedColumnTypes: ['text', 'number'], maxColumns: 4, maxRows: 10 }),
+          contents: table({ required: false, label: 'Block table', content: { public: true }, allowedColumnTypes: ['text', 'number'], maxColumns: 4, maxRows: 10 }),
         },
       }],
     }),
     images: array({
+      required: false,
       localized: false,
       content: { public: true },
       fields: {
-        image: media({ to: 'assets', localized: false, content: { public: true, media: ['alt', 'url', 'width', 'height'] } }),
+        image: media({ required: false, to: 'assets', localized: false, content: { public: true, media: ['alt', 'url', 'width', 'height'] } }),
       },
     }),
-    categories: reference('categories', { many: true, localized: false, content: { public: true }, inverse: 'products', assignment: 'non-overlapping' }),
+    categories: reference('categories', { required: false, many: true, localized: false, content: { public: true }, inverse: 'products', assignment: 'non-overlapping' }),
   },
 })

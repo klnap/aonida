@@ -47,7 +47,7 @@ interface Tool {
   readonly title: string
   readonly description: string
   readonly input: Schema
-  /** Needs a signed-in administrator or an all-model credential in Core policy; never offered over Remote MCP. */
+  /** Needs a signed-in administrator or an all-model credential in Framework policy; never offered over Remote MCP. */
   readonly humanOnly?: true
   readonly kind: 'read' | 'write' | 'destructive' | 'translate'
   readonly run: (args: Args, context: Context) => Promise<unknown>
@@ -185,7 +185,7 @@ const tools: readonly Tool[] = [
   { name: 'aonida_create_locale_variant', title: 'Create a locale variant', kind: 'write', input: withPath('documentCreateLocale', { model, id: documentId }),
     description: 'Explicitly create a draft variant for a locale the model allows. Creates no other locales and publishes nothing.', run: send('POST', args => `${documentPath(args)}/locales`, args => rest(args, 'model', 'id')) },
   { name: 'aonida_delete_locale_variant', title: 'Delete a locale variant', kind: 'destructive', input: withPath('documentDeleteLocale', { model, id: documentId, locale }, ['locale']),
-    description: 'Delete one locale variant. Core refuses published or referenced variants.', run: send('DELETE', args => `${documentPath(args)}/locales/${segment(String(args.locale))}`, args => rest(args, 'model', 'id', 'locale')) },
+    description: 'Delete one locale variant. Framework refuses published or referenced variants.', run: send('DELETE', args => `${documentPath(args)}/locales/${segment(String(args.locale))}`, args => rest(args, 'model', 'id', 'locale')) },
 
   // ---- Publication (always explicit)
   { name: 'aonida_publish', title: 'Publish one locale', kind: 'write', input: withPath('documentPublish', { model, id: documentId }),

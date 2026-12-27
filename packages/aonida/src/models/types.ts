@@ -111,6 +111,7 @@ export interface FieldBase<TType extends string = string> {
   readonly pattern?: string
   readonly prefix?: LocalizedDashboardText
   readonly suffix?: LocalizedDashboardText
+  readonly nullable?: boolean
   readonly required?: boolean | FieldRequirement
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
@@ -525,6 +526,7 @@ export interface ModelIndex {
 }
 
 export interface BaseModel {
+  readonly technical?: boolean
   /** Only listed modules may contribute additive fields. The model owner manages their storage. */
   readonly allowExtensions?: readonly string[]
   readonly encrypted?: boolean
@@ -578,7 +580,12 @@ export interface Singleton extends BaseModel {
 
 export type Model = Collection | Singleton
 
+export interface ModelAddition extends ModelExtension {
+  readonly kind: 'model'
+}
+
 export interface ModelExtension {
+  readonly kind?: 'model'
   readonly model: string
   readonly fields: readonly Field[]
 }
@@ -684,12 +691,15 @@ export interface Module {
   readonly fields?: readonly FieldTypeDefinition[]
   readonly blocks?: readonly Block[]
   readonly richTextFeatures?: readonly RichTextFeatureDefinition[]
+  readonly extensionPoints?: import('./module-extensions.js').ExtensionPoints
+  readonly additions?: readonly import('./module-extensions.js').ModuleAddition[]
+  readonly contributions?: Readonly<Record<string, readonly unknown[]>>
   readonly extensions?: readonly ModelExtension[]
   readonly dashboardTranslations?: Readonly<Record<string, TranslationMessages>>
   readonly searchableFields?: readonly SearchableFieldContribution[]
   readonly qualityRules?: readonly QualityRule[]
   /**
-   * Capabilities owned by this module. The runtime validates these alongside Core permissions and exposes
+   * Capabilities owned by this module. The runtime validates these alongside Framework permissions and exposes
    * the resulting canonical registry to trusted server integrations. Registration never grants a capability.
    */
   readonly permissions?: Readonly<Record<string, LocalizedDashboardText>>
@@ -734,7 +744,7 @@ export interface ModuleSetupContext extends ModuleServiceContext {
   readonly signal: AbortSignal
 }
 
-/** A stable, server-enforced capability contributed by Core or a registered module. */
+/** A stable, server-enforced capability contributed by Framework or a registered module. */
 export interface PermissionDefinition {
   /** Stable machine identity in `resource:action` form. */
   readonly id: string
@@ -796,6 +806,8 @@ export interface LocaleMetadata {
 }
 
 export interface AppDefinition {
+  readonly extensions?: readonly (ModelAddition | import('./module-extensions.js').ModuleAddition)[]
+  readonly defaults?: { readonly model?: import('./defaults.js').ModelDefaults }
   readonly encryption?: import('../encryption.js').EncryptionConfig
   readonly inactiveModules?: readonly Module[]
   readonly providers?: {

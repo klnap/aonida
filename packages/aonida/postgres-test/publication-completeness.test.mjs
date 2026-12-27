@@ -6,19 +6,19 @@ import { customScenario } from './testing/management.mjs'
 const model = 'bulletins'
 const required = { localized: true, required: true }
 const models = [
-  Model.collection({ name: 'authors', localization: 'none', fields: { name: text() } }),
-  Model.collection({
+  Model({ name: 'authors', localization: 'none', schema: { name: text({ required: false }) } }),
+  Model({
     name: model,
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
     content: { public: true },
-    fields: {
-      title: text({ ...required, content: { public: true } }),
-      info: group({ fields: { summary: text(required) } }),
-      author: reference('authors', { ...required }),
-      reviewers: reference('authors', { ...required, many: true }),
-      format: text({ localized: true }),
-      credit: text({ ...required, dashboard: { condition: { field: 'format', equals: 'photo' } } }),
+    schema: {
+      title: text({ required: false, ...required, content: { public: true } }),
+      info: group({ required: false, fields: { summary: text(required) } }),
+      author: reference('authors', { required: false, ...required }),
+      reviewers: reference('authors', { required: false, ...required, many: true }),
+      format: text({ required: false, localized: true }),
+      credit: text({ required: false, ...required, dashboard: { condition: { field: 'format', equals: 'photo' } } }),
     },
   }),
 ]

@@ -63,7 +63,7 @@ export function imageMap<const F extends FieldMap>({ shapes: choices = shapes, f
   const allowed = subset(choices, shapes)
   return Object.assign(group({ ...options, fields: {
     source: image({ required: true, ...(to !== undefined && { to }) }),
-    markers: array({ maxRows: 500, fields: {
+    markers: array({ required: false, maxRows: 500, fields: {
       geometry: json({ required: true, validate: geometry.refine(value => allowed.has(value.type), 'Shape unavailable.') }),
       metadata: group({ fields, required: true }),
     } }),

@@ -4,10 +4,10 @@ import { compileAppSchema } from '../src/application/app-services.js'
 import { customScenario, scenario } from './testing/management.mjs'
 
 const name = 'shipment'
-const config = (drafts, options = {}) => Model.collection({
+const config = (drafts, options = {}) => Model({
   name, localization: 'none', lifecycle: { drafts, revisions: true },
-  fields: {
-    weight: measurement({ unit: 'kg', units: ['kg', 'lb', 'g'], precision: 3, min: 0, index: true, ...options }),
+  schema: {
+    weight: measurement({ required: false, unit: 'kg', units: ['kg', 'lb', 'g'], precision: 3, min: 0, index: true, ...options }),
   },
 })
 
@@ -68,8 +68,8 @@ test('measurement cursors sort exact equivalent values by id and bind requested 
 import { defineUnitFamily } from '../src/units.js'
 test('module-defined units share canonical filtering and output without changing source values', () => {
   const reels = defineUnitFamily('film.v1', { frame: '1', reel: '2400' })
-  const film = Model.collection({ name: 'film', localization: 'none', fields: {
-    length: reels.measurement({ unit: 'frame', precision: 3, min: 0, index: true }),
+  const film = Model({ name: 'film', localization: 'none', schema: {
+    length: reels.measurement({ required: false, unit: 'frame', precision: 3, min: 0, index: true }),
   } })
   return customScenario([film], async ({ services: { api } }) => {
     const length = { value: '1.50', unit: reels.unit('reel') }

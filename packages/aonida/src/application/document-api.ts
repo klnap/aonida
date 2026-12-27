@@ -4,30 +4,38 @@ import type { JsonValue } from '../models/types.js'
 import type { CompiledModel } from '../models/schema.js'
 import { OperationError } from '../errors.js'
 
-type Models<T> = T extends { readonly models: readonly (infer M)[] } ? M : never
+type Models<T> = T extends { readonly enabled: false } ? never : T extends { readonly models: readonly (infer M)[] } ? M : never
 type Registered<C> = Models<C> | (C extends { readonly modules: readonly (infer M)[] } ? Models<M> : never)
-type Names<C> = Registered<C> extends { readonly id: infer N extends string } ? N : never
+type ModelIndex<C> = { [M in Registered<C> as M extends { id: infer N extends string } ? N : never]: M }
+type Names<C> = keyof ModelIndex<C> & string
+type BaseModel<C, N> = ModelIndex<C>[N & keyof ModelIndex<C>]
 type Fields<M> = M extends { readonly fields: readonly (infer F)[] } ? F : never
 // Materialize interface-based Media values as JSON records, including framing and poster metadata.
 type JsonShape<T> = T extends object ? { [K in keyof T]: JsonShape<T[K]> } : T
 type Entries<M, K extends string> = M extends { readonly [P in K]: readonly (infer E)[] } ? E : never
-type Contributions<C, K extends string> = Entries<Entries<C, 'modules'>, K>
+type Contributions<C, K extends string> = Entries<Exclude<Entries<C, 'modules'>, { enabled: false }>, K>
+  | (K extends 'extensions' ? Entries<C, K> : never)
 type CustomValue<D> = [D] extends [never] ? JsonValue :
   D extends { dataType: 'number' } ? number :
   D extends { dataType: 'boolean' } ? boolean :
   D extends { dataType: 'string' | 'bigInteger' | 'decimal' | 'date' | 'datetime' } ? string : JsonValue
-type BlockValue<C, B> = B extends { id: infer Id extends string } ? { readonly type: Id; readonly id?: string } & Data<C, B> :
+type WriteMode = 'create' | 'patch' | 'draft'
+type BlockValue<C, B, Mode extends WriteMode | 'read' = 'read'> =
+  B extends { id: infer Id extends string } ? { readonly type: Id; readonly id?: string } &
+    (Mode extends WriteMode ? WriteData<C, B, Mode> : Data<C, B>) :
   B extends string ? Extract<Contributions<C, 'blocks'>, { id: B }> extends infer Definition
-    ? [Definition] extends [never] ? { readonly type: B; readonly [key: string]: JsonValue } : BlockValue<C, Definition>
+    ? [Definition] extends [never] ? { readonly type: B; readonly [key: string]: JsonValue } : BlockValue<C, Definition, Mode>
     : never : never
 type Value<C, F> =
   F extends { type: 'blocks'; blocks: readonly (infer B)[] } ? readonly BlockValue<C, B>[] :
+  F extends { type: 'computed' | 'generated'; resultType: infer T } ? CustomValue<{ dataType: T }> :
   F extends { type: 'assetUsage' } ? JsonShape<import('../../../modules/media/usage.js').AssetUsage> :
   F extends { type: 'polymorphicRelationship'; targets: readonly (infer Target extends string)[] }
     ? F extends { hasMany: true } ? readonly { readonly model: Target; readonly id: string }[] : { readonly model: Target; readonly id: string } :
   F extends { type: 'integer' | 'number' | 'percentage' | 'rating' | 'slider' | 'duration' } ? number :
   F extends { type: 'checkbox' } ? boolean :
   F extends { type: 'relationship'; hasMany: true } ? readonly string[] :
+  F extends { type: 'multiSelect' | 'checkboxGroup'; options: readonly { value: infer V extends string }[] } ? readonly V[] :
   F extends { type: 'multiSelect' | 'checkboxGroup' | 'tags' } ? readonly string[] :
   F extends { type: 'select' | 'radioGroup' | 'segmentedControl' | 'buttonGroup' | 'cardSelect'; options: readonly { value: infer V extends string }[] } ? V :
   F extends { type: 'telephone' | 'color' | 'icon' | 'code' | 'markdown' | 'link' | 'externalReference' | 'userReference' |
@@ -37,7 +45,73 @@ type Value<C, F> =
   F extends { type: 'array' } ? readonly (Data<C, F> & { readonly id?: string })[] :
   F extends { type: infer T } ? CustomValue<Extract<Contributions<C, 'fields'>, { type: T }>> : JsonValue
 type Data<C, M> = { readonly [F in Fields<M> as F extends { name: infer K extends string } ? K : never]?: Value<C, F> | null }
-type ModelOf<C, N> = Extract<Registered<C>, { id: N }> | Extract<Contributions<C, 'extensions'>, { model: N }>
+type ModelOf<C, N> = BaseModel<C, N> | Extract<Contributions<C, 'extensions'>, { model: N }>
+type Writable<F> = Exclude<F, { type: 'computed' | 'generated' }>
+// A group's required children are checked even when its own required flag is false.
+type RequiredKey<F> = F extends { name: infer K extends string }
+  ? F extends { defaultValue: unknown } | { defaultFrom: string } | { type: 'identifier' } ? never
+    : F extends { required: true } ? K : 'required' extends keyof F
+      ? F extends { type: 'group'; required: false }
+        ? string extends K ? never : [RequiredKey<Writable<Fields<F>>>] extends [never] ? never : K
+        : never
+      : K
+  : never
+// A group patch merges by key. Each supplied list or block replaces its rows.
+type RowMode<Mode> = Mode extends 'draft' ? 'draft' : 'create'
+type WriteValue<C, F, Mode extends WriteMode> =
+  F extends { type: 'group' } ? WriteData<C, F, Mode> :
+  F extends { type: 'array' } ? readonly (WriteData<C, F, RowMode<Mode>> & { readonly id?: string })[] :
+  F extends { type: 'blocks'; blocks: readonly (infer B)[] } ? readonly BlockValue<C, B, RowMode<Mode>>[] :
+  Value<C, F> | (F extends { nullable: true } ? null : F extends { nullable: false } ? never :
+    F extends { required: false } ? null : never)
+type WriteData<C, M, Mode extends WriteMode, F = Writable<Fields<M>>> = {
+  readonly [P in F as Mode extends 'create' ? RequiredKey<P> : never]: WriteValue<C, P, Mode>
+} & {
+  readonly [P in F as P extends { name: infer K extends string }
+    ? Mode extends 'create' ? Exclude<K, RequiredKey<P>> : K : never]?: WriteValue<C, P, Mode>
+}
+type Enabled<T, K extends PropertyKey, Fallback> = T extends { lifecycle: infer L } ? K extends keyof L ? L[K] : Fallback : Fallback
+type Capability<C, M, K extends PropertyKey> = M extends { technical: true } | { upload: true | object } ? false :
+  Enabled<M, K, C extends { defaults: { model: infer D } } ? Enabled<D, K, false> : false>
+type WriteInput<C, N, Mode extends 'create' | 'patch'> =
+  WriteData<C, ModelOf<C, N>, Capability<C, BaseModel<C, N>, 'drafts'> extends false ? Mode : 'draft'>
+type Duplicate<C, M> = M extends { singleton: true } | { upload: true | object } ? never :
+  Allowed<C, M, 'duplicate'> extends false ? never : Capability<C, M, 'drafts'> extends false ? never : true
+type ActionSetting<T, K extends string, Fallback> =
+  T extends { lifecycle: { actions: infer A } } ? K extends keyof A ? A[K] : Fallback : Fallback
+type Allowed<C, M, K extends string> = ActionSetting<M, K,
+  M extends { technical: true } | { upload: true | object } ? true :
+    C extends { defaults: { model: infer D } } ? ActionSetting<D, K, true> : true>
+type Localized<C, M> = M extends { technical: true } | { upload: true | object } ? false :
+  M extends { localization: infer L } ? L extends 'none' ? false : true :
+  C extends { defaults: { model: { localization: 'none' | false } } } ? false : true
+type LocaleOperation = 'createLocale' | 'deleteLocale' | 'getTranslationCounts' | 'getLocalization' | 'getTranslations' | 'publishAll'
+type OperationAllowed<C, M, K extends string> =
+  K extends 'publishAll' ? Allowed<C, M, 'publish'> :
+  K extends 'restoreRevision' | 'restoreTrash' ? Allowed<C, M, 'update'> extends false ? false : Allowed<C, M, 'restore'> :
+  K extends 'createLocale' ? Allowed<C, M, 'update'> :
+  K extends 'deleteLocale' ? Allowed<C, M, 'update'> extends false ? false : Allowed<C, M, 'delete'> :
+  // One singleton method initializes a missing record or patches an existing one.
+  K extends 'update' ? M extends { singleton: true } ? Allowed<C, M, 'create'> | Allowed<C, M, 'update'> : Allowed<C, M, K> :
+  Allowed<C, M, K>
+type Eligible<C, M, K extends string> = M extends { id: infer N extends string }
+  ? OperationAllowed<C, M, K> extends false ? never
+    : K extends (Localized<C, M> extends false ? LocaleOperation : never) ? never
+    : K extends 'publish' | 'publishAll' | 'unpublish' | 'discardDraft' | 'getLifecycleMetadata'
+      ? Capability<C, M, 'drafts'> extends false ? never : N
+    : K extends 'findRevision' | 'findRevisions' | 'restoreRevision'
+      ? Capability<C, M, 'revisions'> extends false ? never : N
+    : K extends 'get' | 'getSingletonIdentity' ? M extends { singleton: true } ? N : never
+    : K extends 'restoreTrash' ? M extends { singleton: true } | { upload: true | object } ? never : N
+    : K extends 'create' | 'delete' ? M extends { singleton: true } ? never : N
+    : N
+  : never
+type OperationModels<C, K extends string> = Eligible<C, Registered<C>, K>
+export type ConfiguredActions<C, A> = [Registered<C>] extends [never] ? A : string extends Names<C> ? A : {
+  [K in keyof A]: A[K] extends (input: infer I, ...args: infer P) => infer R
+    ? (input: I & { readonly model: OperationModels<C, K & string> }, ...args: P) => R
+    : A[K]
+}
 type Metadata = Pick<LocalDocument, 'id' | 'createdAt' | 'updatedAt' | 'locale' | 'localeId' | 'status' | 'version' | 'publishedAt' | 'hasLocalizedChanges' | 'hasSharedChanges'>
 type DocumentOf<C, N> = Metadata & Data<C, ModelOf<C, N>>
 type ExpandedField<C, F, D extends number> =
@@ -76,7 +150,6 @@ type SortKey<C, M> = keyof Queryable<C, M> & string
 type Ordering<C, M> = `${'' | '-'}${SortKey<C, M>}${'' | ':nulls-first' | ':nulls-last'}`
 type SingletonNames<C> = Extract<Registered<C>, { singleton: true }> extends infer M
   ? M extends { id: infer Id extends string } ? Id : never : never
-type CollectionNames<C> = Exclude<Names<C>, SingletonNames<C>>
 type UpdateOptions<C, N> = N extends SingletonNames<C>
   ? Omit<SingletonUpdateInput, 'context' | 'model' | 'data'>
   : Omit<UpdateInput, 'context' | 'model' | 'data' | 'editor'>
@@ -86,7 +159,25 @@ type Options = { readonly actor?: unknown }
 type GroupOptions = import('../../../modules/content/search.js').GroupOptions
 type GroupPage<Q, P> = Q extends { pagination: infer Override } ? Override : P
 type GroupFields<Q> = Q extends { select: infer Selection } ? Selection : {}
+type ReadFilter<C, N> = Omit<FindInput, 'context' | 'model' | 'pagination' | 'sort' | 'where' | 'perspective'> & {
+  readonly model: N
+  readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+}
+type Perspective<D extends number> = { readonly perspective?: FindInput['perspective'] & { readonly depth?: D } }
+type UniqueRead<N, D extends number> = { readonly model: N } & Pick<FindInput, 'locale' | 'stage'> & Perspective<D>
 export type ConfiguredDocuments<C> = {
+  count<const N extends Names<C>>(input: ReadFilter<C, N> & Pick<FindInput, 'perspective'>, options?: Options): Promise<number>
+  findOne<const N extends Names<C>, const D extends number = 0>(
+    input: ReadFilter<C, N> & Perspective<D> & {
+      readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
+    }, options?: Options,
+  ): Promise<QueryDocument<C, N, D> | null>
+  findById<const N extends Names<C>, const D extends number = 0>(
+    input: Omit<FindByIdInput, 'context' | 'model'> & UniqueRead<N, D>, options?: Options,
+  ): Promise<QueryDocument<C, N, D> | null>
+  get<const N extends SingletonNames<C>, const D extends number = 0>(
+    input: UniqueRead<N, D>, options?: Options,
+  ): Promise<QueryDocument<C, N, D> | null>
   search<const Groups extends Partial<Record<Names<C>, GroupOptions>>, const P extends PaginationInput | undefined = undefined>(
     input: Omit<import('../../../modules/content/search.js').GroupSearchInput, 'model' | 'pagination'> & {
       readonly model: Groups & Record<Exclude<keyof Groups, Names<C>>, never>
@@ -137,14 +228,15 @@ export type ConfiguredDocuments<C> = {
       readonly select?: S & Record<Exclude<keyof S, keyof DocumentOf<C, N>>, never>
     }, options?: Options & import('@aonida/sdk').PaginationIterationOptions,
   ): import('@aonida/sdk').PaginationIterator<Selected<DocumentOf<C, N>, S>, import('@aonida/sdk').IterationMode<P>>
-  update<const N extends Names<C>>(input: UpdateOptions<C, NoInfer<N>> & {
+  update<const N extends OperationModels<C, 'update'>>(input: UpdateOptions<C, NoInfer<N>> & {
     readonly model: N
-    readonly data: Partial<Data<C, ModelOf<C, NoInfer<N>>>>
+    readonly data: WriteInput<C, NoInfer<N>, 'patch'>
   }, options?: Options): Promise<DocumentOf<C, N>>
-  delete<const N extends CollectionNames<C>>(input: Omit<FindByIdInput, 'context' | 'model'> & { readonly model: N }, options?: Options): Promise<boolean>
-  create<const N extends CollectionNames<C>>(input: Omit<CreateInput, 'context' | 'model' | 'data' | 'id'> & {
+  delete<const N extends OperationModels<C, 'delete'>>(input: Omit<FindByIdInput, 'context' | 'model'> & { readonly model: N }, options?: Options): Promise<boolean>
+  create<const N extends OperationModels<C, 'create'>>(input: Omit<CreateInput, 'context' | 'model' | 'data' | 'id' | 'duplicate'> & {
+    readonly duplicate?: Duplicate<C, BaseModel<C, NoInfer<N>>>
     readonly model: N
-    readonly data: Data<C, ModelOf<C, NoInfer<N>>>
+    readonly data: WriteInput<C, NoInfer<N>, 'create'>
   }, options?: Options): Promise<DocumentOf<C, N>>
 }
 

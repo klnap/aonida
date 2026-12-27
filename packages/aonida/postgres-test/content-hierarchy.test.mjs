@@ -5,23 +5,23 @@ import { Model, text, reference } from '../src/models/declarations.js'
 const content = { public: true }
 const readable = { ...content, sort: true, filter: ['equals', 'startsWith'] }
 const model = 'sections'
-const sections = Model.collection({
+const sections = Model({
   name: model,
   localization: 'document',
   lifecycle: { drafts: true, revisions: true },
   hierarchy: true,
   path: { mode: 'path' },
   content,
-  fields: { title: text({ content: readable }), slug: text({ content: readable }) },
+  schema: { title: text({ required: false, content: readable }), slug: text({ required: false, content: readable }) },
 })
-const stories = Model.collection({
+const stories = Model({
   name: 'stories',
   localization: 'document',
   lifecycle: { drafts: true, revisions: true },
   content,
-  fields: {
-    title: text({ content: readable }),
-    section: reference(model, { inverse: 'features',
+  schema: {
+    title: text({ required: false, content: readable }),
+    section: reference(model, { required: false, inverse: 'features',
       content: { ...content, filter: ['equals', 'exists', 'in'] },
     }),
   },

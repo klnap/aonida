@@ -110,7 +110,7 @@ await withDatabase(async (url, sql) => {
       try {
         assert.equal(await app.ready(), true)
         async function login({ cookie }: { cookie: string }) {
-          const identity = await app.auth.authenticate(new Request(baseURL, { headers: { cookie } }))
+          const identity = await app.run(({ auth }) => auth.authenticate(new Request(baseURL, { headers: { cookie } })))
           assert.equal(identity.status, 'ok')
           return { actor: identity.actor }
         }
@@ -161,14 +161,14 @@ await withDatabase(async (url, sql) => {
         // Recreate the application from the installed package and the same credential.
         const reopened = await createApp({ ...config, authentication: { baseURL, secret } }, { root: folder, production: false })
         try {
-          const identity = await reopened.auth.authenticate(new Request(baseURL, { headers: { cookie: writer.cookie } }))
+          const identity = await reopened.run(({ auth }) => auth.authenticate(new Request(baseURL, { headers: { cookie: writer.cookie } })))
           assert.equal(identity.status, 'ok')
           assert.deepEqual(await reopened.api.execute(shipOrder.name, input, { actor: identity.actor, idempotencyKey: intent.idempotencyKey }), result)
         } finally { await reopened.close() }
         const disabled = await createApp({ ...config, modules: [{ ...config.modules[0], enabled: false }],
           authentication: { baseURL, secret } }, { root: folder, production: false })
         try {
-          const identity = await disabled.auth.authenticate(new Request(baseURL, { headers: { cookie: owner.cookie } }))
+          const identity = await disabled.run(({ auth }) => auth.authenticate(new Request(baseURL, { headers: { cookie: owner.cookie } })))
           assert.equal(identity.status, 'ok')
           await assert.rejects(disabled.api.execute(shipOrder, input, { actor: identity.actor, idempotencyKey: intent.idempotencyKey }),
             { code: 'OPERATION_NOT_FOUND' })

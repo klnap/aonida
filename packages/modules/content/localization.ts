@@ -108,9 +108,9 @@ export function localizationReadiness(fields: readonly CompiledField[], data: Re
       const label = resolveDashboardText(field.label, 'en') ?? field.name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase())
       const requiredHere = field.required && active
       if (requiredHere) required++
-      let missing = value === undefined || value === null
+      let missing = value === undefined || value === null && !field.nullable
       if (field.dataType === 'string' || field.type === 'richText' || field.type === 'relationship' || field.type === 'array' || field.type === 'blocks') {
-        missing ||= !meaningful(field, value)
+        missing ||= !(value === null && field.nullable) && !meaningful(field, value)
       }
       const issue = (at: string, code: FieldIssue['code'], message: string, validation?: import("../../aonida/src/errors.js").FieldValidation) => issues.push({
         documentId: options.documentId, field: at, scope: options.scope, ...(options.locale ? { locale: options.locale } : {}), code,

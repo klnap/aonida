@@ -1,3 +1,6 @@
+import { chainable, stringRules, numericRules, checkboxRules, decimalRules } from './field-rules.js'
+import { snapshot } from './snapshot.js'
+import { localizationMode } from './defaults.js'
 import { checkKeys } from '../declaration-checks.js'
 import type * as Fields from './types.js'
 import { OperationError } from '../errors.js'
@@ -14,9 +17,9 @@ function scalar<F extends Field>() {
       ({ ...options, type } as T & { readonly type: K })
 }
 
-export const text = scalar<TextField>()('text')
-export const textarea = scalar<TextField>()('textarea')
-export const integer = scalar<IntegerField>()('integer')
+export const text = chainable(scalar<TextField>()('text'), () => stringRules('text'))
+export const textarea = chainable(scalar<TextField>()('textarea'), () => stringRules('textarea'))
+export const integer = chainable(scalar<IntegerField>()('integer'), () => numericRules('integer'))
 export const richText = scalar<RichTextField>()('richText')
 
 export const email = scalar<Fields.EmailField>()('email')
@@ -26,7 +29,7 @@ export const color = scalar<Fields.ColorField>()('color')
 export const icon = scalar<Fields.IconField>()('icon')
 export const code = scalar<Fields.CodeField>()('code')
 export const markdown = scalar<Fields.MarkdownField>()('markdown')
-export const number = scalar<Fields.NumberField>()('number')
+export const number = chainable(scalar<Fields.NumberField>()('number'), () => numericRules('number'))
 export const percentage = scalar<Fields.PercentageField>()('percentage')
 function configured<F extends Field>() {
   return <const K extends F['type']>(type: K) =>
@@ -45,7 +48,7 @@ export const generated = configured<Fields.ComputedField>()('generated')
 export const externalReference = scalar<Fields.ExternalReferenceField>()('externalReference')
 export const userReference = scalar<Omit<Fields.UserReferenceField, 'relationTo' | 'weak' | 'hasMany'>>()('userReference')
 export const rating = scalar<Fields.RatingField>()('rating')
-export const boolean = scalar<Fields.CheckboxField>()('checkbox')
+export const boolean = chainable(scalar<Fields.CheckboxField>()('checkbox'), checkboxRules)
 type SelectInput = Omit<Options<Fields.SelectField>, 'validate' | 'resolveOptions' | 'dependsOn' | 'options' | 'optionsFrom'>
 type LiteralChoice = string | Fields.SelectOption
 type StaticSelect = SelectInput & { readonly options?: readonly LiteralChoice[]; readonly optionsFrom?: Fields.DynamicOptionsSource }
@@ -91,7 +94,7 @@ export const timeRange = scalar<Fields.TimeRangeField>()('timeRange')
 export const geolocation = scalar<Fields.GeolocationField>()('geolocation')
 export const address = scalar<Fields.AddressField>()('address')
 export const bigInteger = scalar<Fields.BigIntegerField>()('bigInteger')
-export const decimal = scalar<Fields.DecimalField>()('decimal')
+export const decimal = chainable(scalar<Fields.DecimalField>()('decimal'), decimalRules)
 export const money = scalar<Fields.MoneyField>()('money')
 export const numberRange = scalar<Fields.NumberRangeField>()('numberRange')
 export const decimalRange = scalar<Fields.DecimalRangeField>()('decimalRange')
@@ -108,10 +111,10 @@ type AdvancedLink = Pick<SimpleLink, 'localized' | 'immutable' | 'description' |
 function structuredLink({ types, models, label, target, rel, ...options }: AdvancedLink) {
   if ([label, target, rel].some(flag => flag !== undefined && typeof flag !== 'boolean'))
     throw new OperationError('INVALID_FIELD', 'Structured link attributes use boolean switches.')
-  const choice = (values: string[]) => select({ options: values.map(value => ({ value, label: value })) })
+  const choice = (values: string[]) => select({ required: false, options: values.map(value => ({ value, label: value })) })
   return group({ ...options, fields: {
     href: { type: 'link' as const, required: true, types, ...(models !== undefined && { models }) },
-    ...(label && { label: text({ maxLength: 500 }) }),
+    ...(label && { label: text({ required: false, maxLength: 500 }) }),
     ...(target && { target: choice(['_self', '_blank']) }),
     ...(rel && { rel: choice(['noopener', 'noreferrer', 'nofollow', 'sponsored', 'ugc', 'noopener noreferrer']) }),
   } })
@@ -177,8 +180,11 @@ export function reference(to: Reference['to'], options: ReferenceOptions | Assoc
 
 export type FieldMap = Readonly<Record<string, Declaration>>
 type NamedField<F> = F extends Field ? F : F & Field
+type DataKeys<F> = F extends { optional(): unknown }
+  ? 'optional' | 'nullable' | 'nullish' | 'default' | 'refine' | 'transform' | 'trim' | 'min' | 'max' | 'regex'
+  : never
 export type NamedFields<F extends FieldMap> = readonly {
-  [K in keyof F]: NamedField<Omit<F[K], 'dashboard' | 'name'> & { readonly name: K }>
+  [K in keyof F]: NamedField<Omit<F[K], 'dashboard' | 'name' | 'inputSchema' | DataKeys<F[K]>> & { readonly name: K }>
 }[keyof F][]
 
 export function normalizeFields<F extends FieldMap>(fields: F, owner: string): NamedFields<F> {
@@ -189,7 +195,8 @@ export function normalizeFields<F extends FieldMap>(fields: F, owner: string): N
         ['name', 'admin', 'weak', 'strong', 'cascade', 'restrict', 'onDelete'].some(option => option in field))
       throw new OperationError('INVALID_FIELD', `Invalid declaration for "${owner}.${key}". Use a camelCase field key and dashboard presentation.`)
     const { dashboard, ...definition } = field
-    return { ...definition, name: key, ...(dashboard && { admin: dashboard }) }
+    const writable = field.type !== 'identifier' && field.type !== 'computed' && field.type !== 'generated'
+    return { ...(writable && { required: true }), ...definition, name: key, ...(dashboard && { admin: dashboard }) }
   }) as unknown as NamedFields<F>
 }
 
@@ -261,40 +268,61 @@ function normalizeDashboard({ layout, ...rest }: ModelDashboardConfig): ModelAdm
   ] }
 }
 
-type ModelOptions = Omit<BaseModel, 'id' | 'fields' | 'admin'> & {
+type ModelOptions = Omit<BaseModel, 'id' | 'fields' | 'admin' | 'localization'> & {
   readonly name: string
+  readonly singleton?: boolean
+  readonly localization?: boolean | Fields.LocalizationMode
   readonly upload?: boolean | Fields.UploadOptions
   readonly dashboard?: ModelDashboardConfig
-  readonly fields: Readonly<Record<string, Declaration>>
+  readonly schema: FieldMap
 }
 
 export type Model = Fields.Model
-export const Model = Object.freeze({ collection: declareModel(false), singleton: declareModel(true) })
-
-function declareModel<S extends boolean>(singleton: S) {
-  type Shape = S extends true ? Omit<ModelOptions, 'upload' | 'hierarchy' | 'orderable'> : ModelOptions
-  return <const T extends ModelOptions>(options: Exact<T, Shape> & {
-    readonly indexes?: readonly (Fields.ModelIndex & {
-      readonly fields: readonly (keyof T['fields'] | 'createdAt' | 'updatedAt' | `${string}.${string}`)[]
-    })[]
-  }) => {
-    const { name, fields, dashboard, ...rest } = options
-    // Existing kebab-case identifiers must retain their stored paths and prefixes.
-    if (typeof name !== 'string' || !/^(?:[a-z][a-zA-Z0-9]*|[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+)$/.test(name))
-      throw new OperationError('INVALID_MODEL', 'Use a camelCase model name.')
-    if (singleton && ['upload', 'hierarchy', 'orderable'].some(key => key in options))
-      throw new OperationError('INVALID_MODEL', 'Only collections support uploads, hierarchy and ordering.')
-    if (['id', 'admin', 'singleton'].some(key => key in options))
-      throw new OperationError('INVALID_MODEL', 'Use name and dashboard in model declarations.')
-    if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
-    checkKeys<ModelOptions>(options, 'model.' + name, { allowExtensions: true, encrypted: true, name: true, upload: true, dashboard: true, fields: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
-    return {
-      ...rest, name: options.name as T['name'], id: options.name as T['name'],
-      singleton,
-      ...(dashboard && { admin: normalizeDashboard(dashboard) }),
-      fields: normalizeFields<T['fields']>(fields, name),
-    }
+type Localization<T> = T extends true ? 'document' : T extends false ? 'none' : T
+type LocalScope<T> = T extends { localization: infer L extends NonNullable<ModelOptions['localization']> }
+  ? { readonly localization: Localization<L> } : { readonly localization?: Fields.LocalizationMode }
+export type ModelDeclaration<T extends ModelOptions> = Omit<T, 'schema' | 'dashboard' | 'singleton' | 'localization'> & LocalScope<T> & {
+  extend<const F extends FieldMap>(addition: { readonly schema: F }): {
+    readonly kind: 'model'
+    readonly model: T['name']
+    readonly fields: NamedFields<F>
   }
+  readonly id: T['name']
+  readonly singleton: T extends { singleton: infer S extends boolean } ? S : false
+  readonly fields: NamedFields<T['schema']>
+  readonly admin?: ModelAdminConfig
+}
+
+export function Model<const T extends ModelOptions>(options: Exact<T, ModelOptions> & {
+  readonly indexes?: readonly (Fields.ModelIndex & {
+    readonly fields: readonly (keyof T['schema'] | 'createdAt' | 'updatedAt' | `${string}.${string}`)[]
+  })[]
+} & (T extends { singleton: true } ? { upload?: never; hierarchy?: never; orderable?: never } : unknown)): ModelDeclaration<T>
+export function Model(options: ModelOptions) {
+  const { name, schema, dashboard, singleton = false, localization, ...rest } = options
+  // Existing kebab-case identifiers must retain their stored paths and prefixes.
+  if (typeof name !== 'string' || !/^(?:[a-z][a-zA-Z0-9]*|[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+)$/.test(name))
+    throw new OperationError('INVALID_MODEL', 'Use a camelCase model name.')
+  if (typeof singleton !== 'boolean') throw new OperationError('INVALID_MODEL', 'Use a boolean singleton flag.')
+  if (singleton && ['upload', 'hierarchy', 'orderable'].some(key => key in options))
+    throw new OperationError('INVALID_MODEL', 'Only collections support uploads, hierarchy and ordering.')
+  if (['id', 'admin', 'fields'].some(key => key in options))
+    throw new OperationError('INVALID_MODEL', 'Use name, schema and dashboard in model declarations.')
+  if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
+  checkKeys<ModelOptions>(options, 'model.' + name, { technical: true, allowExtensions: true, encrypted: true, name: true, upload: true, dashboard: true, schema: true, singleton: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+  const mode = localizationMode(localization)
+  function extend<const F extends FieldMap>(addition: { readonly schema: F }) {
+    checkKeys(addition, 'model.' + name + '.extend', { schema: true })
+    const fields = normalizeFields(addition.schema, name)
+    if (!fields.length) throw new OperationError('INVALID_MODEL', 'Add fields to extend "' + name + '".')
+    return snapshot({ kind: 'model' as const, model: name, fields })
+  }
+  return Object.defineProperty({
+    ...rest, name, id: name, singleton, extend,
+    ...(mode !== undefined && { localization: mode }),
+    ...(dashboard && { admin: normalizeDashboard(dashboard) }),
+    fields: normalizeFields(schema, name),
+  }, 'extend', { enumerable: false, writable: false, configurable: false })
 }
 
 export function FieldType<const T extends FieldTypeDefinition>(definition: Exact<T, FieldTypeDefinition>): T {

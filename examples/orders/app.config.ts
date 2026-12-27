@@ -1,5 +1,5 @@
 import { Config } from 'aonida'
-import { orders } from './orders.module.js'
+import orders from './orders.module.js'
 
 export default Config({
   database: { url: process.env.DATABASE_URL! },

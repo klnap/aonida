@@ -8,10 +8,10 @@ import { integer, Model, percentage, reference, text } from '../src/models/decla
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 test('association metadata uses stable pair occurrences and stays atomic on reorder or conflict', () => withDatabase(async (url, sql) => {
-  const author = Model.collection({ name: 'author', localization: 'none', fields: { title: text() } })
-  const post = Model.collection({ name: 'book', localization: 'none', lifecycle: { drafts: false, revisions: true }, fields: {
-    authors: reference('author', { many: true, minItems: 1, maxItems: 4, fields: {
-      contribution: percentage({ required: true }), pages: integer({ min: 1 }),
+  const author = Model({ name: 'author', localization: 'none', schema: { title: text({ required: false }) } })
+  const post = Model({ name: 'book', localization: 'none', lifecycle: { drafts: false, revisions: true }, schema: {
+    authors: reference('author', { required: false, many: true, minItems: 1, maxItems: 4, fields: {
+      contribution: percentage({ required: true }), pages: integer({ required: false, min: 1 }),
     } }),
   } })
   const models = [author, post]

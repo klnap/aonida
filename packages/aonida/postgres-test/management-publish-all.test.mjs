@@ -4,12 +4,12 @@ import { scenario } from './testing/management.mjs'
 
 const model = 'bulletins'
 const models = [
-  Model.collection({
+  Model({
     name: model,
     content: { public: true },
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
-    fields: {
+    schema: {
       code: text({ required: true, content: { public: true } }),
       title: text({ localized: true, required: true }),
     },

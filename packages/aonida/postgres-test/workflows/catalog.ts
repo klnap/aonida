@@ -7,7 +7,7 @@ export const access = { permission: 'documents:read' } as const
 const item = z.object({ title: z.string().min(1) })
 const saved = z.object({ id: z.string(), version: z.number() })
 export const catalog = ['article', 'product'].map(name =>
-  Model.collection({ name, localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() } }))
+  Model({ name, localization: 'none', lifecycle: { drafts: true, revisions: true }, schema: { title: text({ required: false }) } }))
 const create = (model: string) => Operation.mutation({
   name: model + '.draft', access, input: item, output: saved,
   async run({ ctx, input }) {

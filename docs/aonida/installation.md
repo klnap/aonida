@@ -18,7 +18,7 @@ For an existing Bun project, run `bun add aonida`. Install Zod 4 if importing it
 
 ```ts
 import { Config } from 'aonida'
-import { article } from './src/models/article.many.js'
+import article from './src/models/article.many.js'
 
 export default Config({
   database: { url: process.env.DATABASE_URL! },

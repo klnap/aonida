@@ -11,7 +11,7 @@ import { adoptOwner } from '../src/database/postgres/adoption.js'
 import { legacyOwnerSchema, ownerHistory } from '../src/database/postgres/owner-migrations.js'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
-const product = Model.collection({ name: 'product', tableName: 'products', localization: 'none', fields: { title: text() } })
+const product = Model({ name: 'product', tableName: 'products', localization: 'none', schema: { title: text({ required: false }) } })
 const root = { models: [product] }
 const local = (name: string) => Module({ name, models: [product] })
 
@@ -23,7 +23,7 @@ test('M01–07, M25, M27 reorganize through the public API without DDL or extra 
       await migrate({ url, folder })
       expect(await createRegisteredMigrations(compileAppSchema(root), { url, folder })).toHaveLength(1)
       await migrate({ url, folder })
-      const replacement = Model.collection({ name: 'other', tableName: 'products', localization: 'none', fields: { title: text() } })
+      const replacement = Model({ name: 'other', tableName: 'products', localization: 'none', schema: { title: text({ required: false }) } })
       await expect(createRegisteredMigrations(compileAppSchema({ models: [replacement] }), { url, folder }))
         .rejects.toThrow('conflicting owner storage')
       await sql`CREATE TABLE ddl_trace (command text)`
@@ -53,7 +53,7 @@ test('M01–07, M25, M27 reorganize through the public API without DDL or extra 
       expect(counts[0]).toBeGreaterThan(0)
       expect(new Set(counts).size).toBe(1)
       expect(await sql`SELECT * FROM ddl_trace`).toEqual([])
-      const extended = Model.collection({ name: 'product', tableName: 'products', localization: 'none', fields: { title: text(), sku: text() } })
+      const extended = Model({ name: 'product', tableName: 'products', localization: 'none', schema: { title: text({ required: false }), sku: text({ required: false }) } })
       const schema = compileAppSchema({ models: [], modules: [Module({ name: 'catalog', models: [extended] })] })
       expect(await createRegisteredMigrations(schema, { url, folder, name: 'sku' })).toHaveLength(1)
       await migrate({ url, folder })
@@ -73,7 +73,7 @@ test('M08–11, M15–18 package baseline, incompatible catalog, adoption, repla
   const directory = join(fixture.folder, 'package', 'migrations')
   const module = Module({ name: 'catalog', migrations: pathToFileURL(directory + '/'), models: [product] })
   const schema = compileAppSchema({ models: [], modules: [module] })
-  const brand = Model.collection({ name: 'brand', localization: 'none', fields: { title: text() } })
+  const brand = Model({ name: 'brand', localization: 'none', schema: { title: text({ required: false }) } })
   const upgraded = compileAppSchema({ models: [], modules: [{ ...module, models: [product, brand] }] })
   try {
     await withDatabase(async url => {

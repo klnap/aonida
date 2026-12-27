@@ -1,10 +1,10 @@
 import { events, logger, Module } from 'aonida'
-import { order } from './models/order.many.js'
-import { orderActivity } from './models/order-activity.many.js'
+import order from './models/order.many.js'
+import orderActivity from './models/order-activity.many.js'
 import { shipOrder, prepareDispatch } from './operations/ship-order.operation.js'
 import { orderShipped } from './events/order-shipped.event.js'
 
-export const orders = Module({
+export default Module({
   name: 'orders',
   dashboardTranslations: { en: { dispatch: 'Dispatch queue' }, pl: { dispatch: 'Kolejka wysyłek' } },
   migrations: 'owners/orders',

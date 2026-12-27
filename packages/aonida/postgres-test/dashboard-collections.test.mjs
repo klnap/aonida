@@ -13,18 +13,18 @@ import {
 } from '../src/models/declarations.js'
 
 const model = 'scores'
-const scores = Model.collection({
+const scores = Model({
   name: model,
   localization: 'none',
-  fields: {
-    name: text({}),
-    price: number({}),
-    count: integer({}),
-    share: percentage({}),
-    stars: rating({}),
-    elapsed: duration({ unit: 'minutes' }),
-    level: slider({ min: 0, max: 10, step: 1 }),
-    enabled: boolean({}),
+  schema: {
+    name: text({ required: false }),
+    price: number({ required: false }),
+    count: integer({ required: false }),
+    share: percentage({ required: false }),
+    stars: rating({ required: false }),
+    elapsed: duration({ required: false, unit: 'minutes' }),
+    level: slider({ required: false, min: 0, max: 10, step: 1 }),
+    enabled: boolean({ required: false }),
   },
 })
 const path = '/api/admin/models/scores/documents'

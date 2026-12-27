@@ -14,13 +14,13 @@ test('one independent encrypted history binds to each installation and converges
   const folder = join(fixture.folder, 'portable')
   const inventory = Module({
     name: 'inventory', migrations: 'owners/inventory',
-    models: [Model.collection({
+    models: [Model({
       name: 'stock', localization: 'field',
-      fields: {
-        serial: text({ encrypted: true, unique: true }),
-        warehouse: text(),
-        code: text({ encrypted: true }),
-        label: text({ encrypted: true, localized: true, unique: true }),
+      schema: {
+        serial: text({ required: false, encrypted: true, unique: true }),
+        warehouse: text({ required: false }),
+        code: text({ required: false, encrypted: true }),
+        label: text({ required: false, encrypted: true, localized: true, unique: true }),
       },
       indexes: [{ fields: ['warehouse', 'code'], unique: true }],
     })],

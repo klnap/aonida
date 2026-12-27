@@ -2,19 +2,13 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { OperationError } from '../errors.js'
 import type { App } from './instance.js'
 
-const initialized = new Set<App>()
 const closing = new WeakSet<App>()
 interface Frame {
   binding?: { root: App; view: App; valid: (() => boolean) | undefined; parent: Frame | undefined }
 }
 const current = new AsyncLocalStorage<Frame>()
 
-export function activate(app: App) {
-  if (!closing.has(app)) initialized.add(app)
-}
-
 export function deactivate(app: App) {
-  initialized.delete(app)
   closing.add(app)
 }
 
@@ -66,15 +60,10 @@ export function resolveApp(service: string): App {
       )
     return binding.view
   }
-  if (initialized.size !== 1)
-    throw new OperationError(
-      'INVALID_OPERATION',
-      `Cannot resolve ${service}. ` +
-        (initialized.size
-          ? 'Multiple applications are active. Use an explicit instance or request scope.'
-          : 'No initialized application. Await createApp before using runtime services.'),
-    )
-  return initialized.values().next().value!
+  throw new OperationError(
+    'INVALID_OPERATION',
+    `Cannot resolve ${service}. No active execution. Use app.run(), app.withRequest() or an explicit instance.`,
+  )
 }
 
 /** Internal caller check for captured module methods and transaction capabilities. */

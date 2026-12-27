@@ -20,11 +20,11 @@ function dashboardConsumer() {
 void dashboardConsumer
 
 async function tagConsumer(app: import('aonida').App, actor: unknown) {
-  const { results: tags } = await app.tags.find({ pagination: { limit: 10 } }, { actor })
+  const { results: tags } = await app.run(({ tags }) => tags.find({ pagination: { limit: 10 } }, { actor }))
   const filter: import('aonida').TagFilter = { ids:tags.map(tag => tag.id), match:'all', includeDescendants:true }
   await app.api.find({ model:'articles',tags:filter },{ actor })
   // @ts-expect-error a full replacement requires evidence from a previous read
-  await app.tags.replace({ model:'articles',documentId:'example',ids:[] },{ actor })
+  await app.run(({ tags }) => tags.replace({ model:'articles',documentId:'example',ids:[] },{ actor }))
 }
 void tagConsumer
 

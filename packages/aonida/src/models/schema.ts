@@ -42,6 +42,7 @@ export interface CompiledField {
   /** Module that owns a safe custom Dashboard renderer for this explicitly reference-free scalar field. */
   readonly rendererModule?: string
   readonly localized: boolean
+  readonly nullable?: boolean
   readonly required: boolean
   readonly requiredWhen?: import('./types.js').FieldRequirement
   /** Server-only Zod rules. Kept non-enumerable in compiled models and never sent to clients. */
@@ -276,7 +277,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     }
     const persistenceBlocks = new BlockRegistry()
     for (const module of allModules) for (const block of module.blocks ?? []) persistenceBlocks.register(block, module.name, persistenceFields)
-    const persistenceModels = new ModelRegistry(config.models, allModules, persistenceFields)
+    const persistenceModels = new ModelRegistry(config.models, allModules, persistenceFields, config)
     const retainedIds = new Set<string>([
       ...inactiveModules.flatMap(module => module.models?.map(model => model.id) ?? []),
       ...inactiveModules.flatMap(module => module.extensions?.map(extension => extension.model) ?? []),
@@ -635,6 +636,7 @@ function compileField(
     ...(fieldTypes.hasOpaqueReferences(field.type) ? { opaqueReferences: true } : {}),
     ...(rendererModule ? { rendererModule } : {}),
     localized,
+    ...(field.nullable !== undefined && { nullable: field.nullable }),
     required: field.type === 'identifier' || field.required === true,
     ...(field.index ? { index: true as const } : {}),
     unique: field.type === 'identifier' || field.unique === true,

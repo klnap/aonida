@@ -21,7 +21,7 @@ import type { MachineAccess, Permission, PublishableModelGrant, SecretFieldGrant
  * against the framework’s administrator grant) and a verified API key into a machine actor that acts as itself with
  * exactly the permissions, models and locales recorded on the key. Applications supply configuration, the HTTP
  * host and this module's transactional email service, which delegates delivery to the application email provider. Nothing here is imported
- * by Core, the public Content API or browser bundles.
+ * by the Framework, the public Content API or browser bundles.
  *
  * The application owns the shared pool. Standalone callers and the optional development OAuth
  * provider use a module-owned pool with an isolated search path.
@@ -40,7 +40,7 @@ export interface AuthenticationOptions {
   readonly baseURL: string
   /** Exact origins allowed to send credentialed state-changing requests (the Dashboard origins). */
   readonly trustedOrigins: readonly string[]
-  /** Compiled Core, model, field and module capabilities available to machine credentials. */
+  /** Compiled Framework, model, field and module capabilities available to machine credentials. */
   readonly availablePermissions?: readonly string[]
   readonly secret?: string | undefined
   readonly production: boolean

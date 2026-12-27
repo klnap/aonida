@@ -64,7 +64,7 @@ try {
       ...session, 'sec-fetch-site': 'same-origin', 'x-aonida-activity': '1',
     } })
     assert.ok((await active.json())?.user)
-    const auth = await app.auth.authenticate(new Request(origin, { headers: session }))
+    const auth = await app.run(({ auth }) => auth.authenticate(new Request(origin, { headers: session })))
     assert.equal(auth.status, 'ok')
     const access = { actor: auth.actor }
     for (let tick = 0; tick < 60; tick++) {
@@ -77,12 +77,12 @@ try {
         const before = performance.now()
         await app.api.execute(edit, 'Working ' + label + '-' + minute + '-' + tick, access)
         writes.push(performance.now() - before)
-        const image = await app.media.get({ model: 'asset', id: state.asset }, access)
+        const image = await app.run(({ media }) => media.get({ model: 'asset', id: state.asset }, access))
         assert.equal((await new Response(image.body).arrayBuffer()).byteLength, 68)
         media++
-        const suggestion = await app.locale.translateField({
+        const suggestion = await app.run(({ locale }) => locale.translateField({
           model: 'article', id: state.article, sourceLocale: 'en', targetLocale: 'pl', field: 'title', overwrite: true,
-        })
+        }))
         assert.ok(suggestion.values.title.startsWith('PL '))
         translations++
       }

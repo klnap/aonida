@@ -7,10 +7,10 @@ import { createDocumentId } from '../src/models/identity.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'notices'
-const notices = Model.collection({
+const notices = Model({
   name: model,
   localization: 'none',
-  fields: { name: text(), owner: text() },
+  schema: { name: text({ required: false }), owner: text({ required: false }) },
   access: { read: ({ user }) => (user?.id === 'reviewer' ? { owner: { eq: 'mine' } } : true) },
 })
 
@@ -172,13 +172,13 @@ test(
   30000,
 )
 
-const stories = Model.collection({
+const stories = Model({
   name: 'stories',
   localization: 'field',
   lifecycle: { drafts: true, revisions: true },
-  fields: {
-    title: text({ localized: true }),
-    links: reference(model, { many: true, localized: true }),
+  schema: {
+    title: text({ required: false, localized: true }),
+    links: reference(model, { required: false, many: true, localized: true }),
   },
 })
 

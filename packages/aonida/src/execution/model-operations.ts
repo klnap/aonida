@@ -1,53 +1,87 @@
-import { previewPlan, previewAccess, expandPreview } from './publication/perspective.js'
-import { coverageCondition } from 'aonida/contracts/dashboard'
-import { assertImmutable, initializeFields } from './field-policies.js'
-import { normalizePatch } from './normalize-patch.js'
-import { administrativeFields } from './search.js'
-import { validateTagFilter } from './tags.js'
+import {
+  applyLifecycleMetadata,
+  assertExistingStructureIds,
+  assertNoGeneratedInput,
+  assertReadonlyFields,
+  cloneData,
+  composeDocument,
+  composeWithData,
+  containsComputation,
+  contentData,
+  editPaths,
+  fieldAtPath,
+  flattenFields,
+  freezeJson,
+  getPath,
+  hasCompiledFieldPath,
+  isLocalDocument,
+  isPatchNoop,
+  isRecord,
+  mergeFieldData,
+  mergeFieldInput,
+  mergeGenerated,
+  projectFieldScope,
+  publicDocument,
+  setPath,
+} from './model-data.js'
+import {
+  activitySummary,
+  readCheckpoint,
+  recordRevision,
+  redactOperationChanges,
+  revisionDetail,
+  summarizeRevisions,
+} from './model-history.js'
+import { previewPlan, previewAccess, expandPreview } from '../../../modules/content/publication/perspective.js'
+import { coverageCondition, equalContent } from 'aonida/contracts/dashboard'
+import { assertImmutable, initializeFields } from '../../../modules/content/field-policies.js'
+import { normalizePatch } from '../../../modules/content/normalize-patch.js'
+import { administrativeFields } from '../../../modules/content/search.js'
+import { validateTagFilter } from '../../../modules/content/tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { runTransaction, settleTransactionWork, recordModelChange, acceptSavepoint } from 'aonida/execution/transaction'
 import type { AfterCommit } from 'aonida/execution/transaction'
-import { enqueuePublicChanges, snapshotPublicContent } from './public/outbox.js'
+import { enqueuePublicChanges, snapshotPublicContent } from '../../../modules/content/public/outbox.js'
 import { createHash } from 'node:crypto'
-import { inspectReferences, hasOpaqueReferences, referenceKey } from './references.js'
-import { documentTitle, indexedReferences, verifyReindexPage, inspectIncoming, integrityScanLimit, referenceIndexFingerprint, referenceIssues, referenceProjections, requireIntegrity } from './integrity.js'
-import type { Dependency } from './integrity.js'
-import type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from './integrity-types.js'
-import { extractMediaReferences } from '../media/references.js'
+import { inspectReferences, hasOpaqueReferences, referenceKey } from '../../../modules/content/references.js'
+import { documentTitle, indexedReferences, verifyReindexPage, inspectIncoming, integrityScanLimit, referenceIndexFingerprint, referenceIssues, referenceProjections, requireIntegrity } from '../../../modules/content/integrity.js'
+import type { Dependency } from '../../../modules/content/integrity.js'
+import type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../../../modules/content/integrity-types.js'
+import { extractMediaReferences } from '../../../modules/media/references.js'
 import { ModelNotFoundError, OperationError, isValidOperationMessage } from "aonida/errors"
-import { createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, createRevisionId, isDocumentId } from 'aonida/models/identity'
+import { createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, isDocumentId } from 'aonida/models/identity'
 import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction } from "aonida/database"
-import type { DatabasePredicate, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from './persistence.js'
+import type { DatabasePredicate, LifecycleDocumentSnapshot, StoredDocumentResult } from '../../../modules/content/persistence.js'
 import type { JsonValue } from 'aonida/models'
 import type { Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from 'aonida/models/types'
-import { createJobTransactionAPI } from '../jobs/jobs-runtime.js'
-import { configuredRedirectTransition, modelPathEntries, persistAutomaticRedirectBatch } from '../redirects/redirects.js'
+import { createJobTransactionAPI } from '../../../modules/jobs/jobs-runtime.js'
+import { configuredRedirectTransition, modelPathEntries, persistAutomaticRedirectBatch } from '../../../modules/redirects/redirects.js'
 import type { FieldRegistry } from 'aonida/models/registry'
-import type { RichTextFeatureRegistry } from './rich-text/features.js'
-import { normalizePagination, pageMetadata } from './pagination.js'
-import { measurementOutput, compileSort, compileWhere, includesMissingLocale, validateFindInput } from './query.js'
-import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../auth/record-access.js"
-import { mergePublication } from './snapshot.js'
-import { enforceControlledWrite, isBusinessActivity } from './controlled.js'
-import { diffContent, equalContent } from './diff.js'
-import { translationCoverage, fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from './localization.js'
-import { canonicalLocaleCode, effectiveModelLocales } from '../localization/localization.js'
+import type { RichTextFeatureRegistry } from '../../../modules/content/rich-text/features.js'
+import { normalizePagination, pageMetadata } from '../../../modules/content/pagination.js'
+import { measurementOutput, compileSort, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
+import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
+import { mergePublication } from '../../../modules/content/snapshot.js'
+import { enforceControlledWrite, isBusinessActivity } from '../../../modules/content/controlled.js'
+import { diffContent } from '../../../modules/content/diff.js'
+import { translationCoverage, fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from '../../../modules/content/localization.js'
+import { canonicalLocaleCode, effectiveModelLocales } from '../../../modules/localization/localization.js'
 import type { EmailService } from 'aonida/email'
-import { evaluateComputedFields, expressionFieldPaths } from './computation.js'
-import { fieldPermissionId } from "../auth/permissions.js"
-import { assertInputScope, splitAndValidateDocument } from './validation.js'
+import { evaluateComputedFields, expressionFieldPaths } from '../../../modules/content/computation.js'
+import { fieldPermissionId } from "../../../modules/auth/permissions.js"
+import { assertInputScope, splitAndValidateDocument } from '../../../modules/content/validation.js'
 import { validateCandidate, type ValidationRuntime } from 'aonida/models/validation'
-import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, SingletonUpdateInput, UpdateInput } from './types.js'
+import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, SingletonUpdateInput, UpdateInput } from '../../../modules/content/types.js'
 
 const purgeAction = 'content.purge'
 
 type PublishBatch = { readonly targets: ReadonlySet<string>; readonly publishedAt: string }
 type RedirectPathTransition = { readonly locale?: string; readonly before?: Record<string, unknown>; readonly after?: Record<string, unknown> }
 
-export type RunLocalTransaction = <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => Promise<T>
+type RunLocalTransaction = LocalAPI['transaction']
 
-export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import("./public/types.js").ContentAPIOptions, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App, execution?: () => ValidationRuntime | undefined, runOwned: <T>(owner: string, work: () => T) => T = (_, work) => work()): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
+export function createModelOperations(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import("../../../modules/content/public/types.js").ContentAPIOptions, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App, execution?: () => ValidationRuntime | undefined, runOwned: <T>(owner: string, work: () => T) => T = (_, work) => work()): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
   if (!email) throw new OperationError('INVALID_CONFIG', 'The runtime Email Service is unavailable to module hooks.')
   const publicSnapshot = (db: DatabaseTransaction, model: CompiledModel, id?: string) =>
     snapshotPublicContent(db, schema, model, id, contentOptions, richText?.definitions ?? [])
@@ -239,23 +273,6 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return output
   }
 
-  async function recordRevision(connection: DatabaseTransaction, model: string, documentId: string, locale: string | undefined, operation: string, version: number, snapshot: Readonly<Record<string, JsonValue>>, operationId?: string,
-    status: 'draft' | 'historical' = ['create', 'createLocale', 'save', 'draft', 'autosave', 'restoreRevision'].includes(operation) ? 'draft' : 'historical'): Promise<void> {
-    const definition = resolveModel(model)
-    if (!definition.publishing && !definition.lifecycle.revisions) return
-    let base: Readonly<Record<string, JsonValue>> | undefined
-    if (definition.publishing && !definition.lifecycle.revisions) {
-      if (operation === 'unpublish') base = snapshot
-      else if (status === 'draft' && operation !== 'create' && operation !== 'createLocale') {
-        const current = await (locale
-          ? connection.getDocumentWithLocale({ model, id: documentId, locale, stage: 'published' })
-          : connection.getDocument({ model, id: documentId, stage: 'published' }).then(document => document && { document }))
-        if (current) base = contentData(definition, composeDocument(definition, current))
-      }
-    }
-    await connection.insertRevision({ status: definition.publishing ? status : 'historical', ...(base ? { base } : {}), id: createRevisionId(), model, documentId, ...(locale ? { locale } : {}), operation, version, snapshot: cloneData(snapshot), createdAt: new Date().toISOString(), ...(operationId ? { operationId } : {}) })
-  }
-
   function requireHistory(id: string) {
     const model = resolveModel(id)
     if (!model.lifecycle.revisions) throw new OperationError('PUBLISHING_DISABLED', 'Historical revisions are disabled.')
@@ -278,13 +295,13 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return model
   }
 
-  const lockForRecordPolicy = async (connection: DatabaseTransaction, model: CompiledModel, id: string, operation: import("../auth/record-access.js").RecordAccessOperation): Promise<void> => {
+  const lockForRecordPolicy = async (connection: DatabaseTransaction, model: CompiledModel, id: string, operation: import("../../../modules/auth/record-access.js").RecordAccessOperation): Promise<void> => {
     if (model.access?.[operation] === undefined || model.publishing) return
     if (!connection.lockDocument) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot lock records for conditional authorization.')
     await connection.lockDocument({ model: model.id, id })
   }
 
-  const requireRecordAccess = (model: CompiledModel, operation: import("../auth/record-access.js").RecordAccessOperation,
+  const requireRecordAccess = (model: CompiledModel, operation: import("../../../modules/auth/record-access.js").RecordAccessOperation,
     context: OperationContext | undefined, document?: Readonly<Record<string, unknown>>, data?: Readonly<Record<string, unknown>>, locale?: string,
     stage: 'draft' | 'published' = 'draft', candidate = false): void => {
     const rule = model.access?.[operation]
@@ -340,6 +357,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!await canReadRevisions(connection, model, id, context, requestedLocale)) throw new OperationError('RECORD_ACCESS_DENIED', 'Revision access is not permitted for this record.')
   }
 
+  async function authorizedRevision(connection: DatabaseOperations, model: CompiledModel, input: RevisionReference) {
+    const revision = await connection.getRevision({ model: model.id, id: input.id, revisionId: input.revisionId })
+    await requireRevisionRecordAccess(connection, model, input.id, input.context, revision?.locale)
+    return revision
+  }
+
   const readableLocaleCodes = async (connection: DatabaseOperations, model: CompiledModel, id: string,
     context: OperationContext | undefined, stage: 'draft' | 'published'): Promise<Set<string>> => {
     const locales = await modelLocales(model, connection)
@@ -359,7 +382,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return readable
   }
 
-  const assertRecordAccess = async (input: import('./types.js').RecordAccessCheckInput, transaction?: DatabaseTransaction): Promise<void> => {
+  const assertRecordAccess = async (input: import('../../../modules/content/types.js').RecordAccessCheckInput, transaction?: DatabaseTransaction): Promise<void> => {
     const model = resolveModel(input.model)
     const rule = model.access?.[input.operation]
     if (rule === undefined) return
@@ -468,8 +491,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return resolved
   }
 
-  const runHooks = async (model: string, operation: OperationName, phase: 'before', context: Omit<OperationHookContext, 'email'>, transaction: DatabaseTransaction): Promise<Record<string, import("../../aonida/src/models/types.js").JsonValue>> => {
-    let data: Record<string, import("../../aonida/src/models/types.js").JsonValue> = { ...context.data }
+  const runHooks = async (model: string, operation: OperationName, phase: 'before', context: Omit<OperationHookContext, 'email'>, transaction: DatabaseTransaction): Promise<Record<string, JsonValue>> => {
+    let data: Record<string, JsonValue> = { ...context.data }
     for (const registration of hooks) {
       if (registration.model !== model) continue
       const hook = registration[`${phase}${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
@@ -509,7 +532,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return runTransaction(requireDatabase(), work)
   }
 
-  const runTrackedMutation = async <T, I extends { readonly model: string; readonly id?: string; readonly locale?: string; readonly context?: import('./types.js').OperationContext }>(action: string, input: I, work: (connection: DatabaseTransaction, after: AfterCommit[], trackedInput: I) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[], emitOutbox = true): Promise<T> => runMutation(async (db, after) => {
+  const runTrackedMutation = async <T, I extends { readonly model: string; readonly id?: string; readonly locale?: string; readonly context?: import('../../../modules/content/types.js').OperationContext }>(action: string, input: I, work: (connection: DatabaseTransaction, after: AfterCommit[], trackedInput: I) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[], emitOutbox = true): Promise<T> => runMutation(async (db, after) => {
     const model = resolveModel(input.model)
     // Use the framework operation, never the caller's custom activity label.
     switch (action) {
@@ -633,12 +656,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const rightDocument = comparePublished ? afterPublished : afterDocument
     const beforeData = leftDocument ? contentData(model, leftDocument) : {}
     const afterData = rightDocument ? contentData(model, rightDocument) : {}
-    const changes = [] as import("../../aonida/src/models/types.js").JsonValue[]
+    const changes = [] as JsonValue[]
     const changedFields = new Set<string>()
     const appendDiff = (shared: boolean): void => {
       const diff = diffContent(model, beforeData, afterData, { stage: comparePublished ? 'published' : 'draft', ...(locale ? { locale } : {}), shared })
       for (const change of diff.changes) {
-        changes.push(change as unknown as import("../../aonida/src/models/types.js").JsonValue)
+        changes.push(change as unknown as JsonValue)
         const fieldPath = change.path.filter(segment => segment.type === 'field').map(segment => segment.name).join('.')
         if (fieldPath) changedFields.add(fieldPath)
       }
@@ -703,7 +726,29 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         throw new OperationError('RELATIONSHIP_CONFLICT', 'A permanently deleted document identity cannot be reused.', { errorReason: 'mediaIdentityReserved' })
       }
     }
-    const hooked = normalizePatch(model.fields, initializeFields(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection), { model: model.id, locale, actor: input.context?.actor, localizedOnly: false }))
+    return insertInitial(connection, model, input, locale, {
+      id,
+      place: () => hierarchy?.place({ model: model.id, id, parentId: input.parentId ?? null, ...(placementLocale ? { locale: placementLocale } : {}) }),
+    })
+  }
+
+  // First singleton writes and collection creation share the same validation,
+  // authorization, persistence, revision and hook boundaries.
+  async function insertInitial(
+    connection: DatabaseTransaction,
+    model: CompiledModel,
+    input: CreateInput | SingletonUpdateInput,
+    locale: string | undefined,
+    target: { id: string; place: () => Promise<unknown> | undefined } | { scope: UpdateInput['scope'] },
+  ): Promise<LocalDocument> {
+    const submitted = await runHooks(model.id, 'create', 'before', {
+      operation: 'create', model: model.id, ...('id' in target && { id: target.id }),
+      ...(locale && { locale }), ...(input.metadata && { metadata: input.metadata }), data: input.data,
+    }, connection)
+    const hooked = normalizePatch(model.fields, initializeFields(model.fields, submitted, {
+      model: model.id, locale, actor: input.context?.actor, localizedOnly: false,
+    }))
+    if ('scope' in target && target.scope) assertInputScope(model.fields, hooked, target.scope === 'shared' ? 'document' : 'localized')
     assertNoGeneratedInput(model.fields, hooked)
     const defaults = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
     const materialized = await withGenerated(model, mergeFieldInput(model.fields, defaults.document, hooked), locale, connection, undefined, input.context)
@@ -713,10 +758,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const candidate = mergeFieldData(model.fields, split.document, localized)
     await validateCandidate(model, candidate, 'create', locale, undefined, validationRuntime(input.context))
     requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
+    const id = 'id' in target ? target.id : createDocumentId(model.idPrefix)
     await connection.createDocument({ model: model.id, id, data: model.publishing ? {} : split.document })
     if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : localized })
-    if (model.publishing || model.lifecycle.revisions) await recordRevision(connection, model.id, id, locale, 'create', 1, candidate, input.context?.operationId)
-    await hierarchy?.place({ model: model.id, id, parentId: input.parentId ?? null, ...(placementLocale ? { locale: placementLocale } : {}) })
+    if (model.publishing || model.lifecycle.revisions) await recordRevision(connection, model, id, locale, 'create', 1, candidate, input.context?.operationId)
+    if ('id' in target) await target.place()
     const result: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id, locale })
       : await connection.getDocument({ model: model.id, id }).then(document => document ? { document } : null)
@@ -756,7 +802,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
     await connection.createLocalizedDocument({ model: model.id, parentId: input.id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : split.locale })
     const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    if (nextVersion !== undefined) await recordRevision(connection, model.id, input.id, locale, 'createLocale', nextVersion, candidate, input.context?.operationId)
+    if (nextVersion !== undefined) await recordRevision(connection, model, input.id, locale, 'createLocale', nextVersion, candidate, input.context?.operationId)
     await hierarchyFor(model, connection)?.place({ model: model.id, id: input.id, parentId: null, locale })
     const result = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
     if (!result) throw new OperationError('DATABASE_OPERATION_ERROR', `Created locale "${locale}" could not be read back.`)
@@ -765,7 +811,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return document
   }
 
-  const updateInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: UpdateInput | { readonly model: string; readonly locale?: string; readonly metadata?: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>; readonly data: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>; readonly context?: import('./types.js').OperationContext }): Promise<LocalDocument> => {
+  const updateInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: UpdateInput | { readonly model: string; readonly locale?: string; readonly metadata?: Readonly<Record<string, JsonValue>>; readonly data: Readonly<Record<string, JsonValue>>; readonly context?: import('../../../modules/content/types.js').OperationContext }): Promise<LocalDocument> => {
     const model = resolveModel(input.model)
     if ('mode' in input && input.mode !== undefined && (!model.lifecycle.drafts ||
         (input.mode === 'autosave' && !model.lifecycle.drafts.autosave))) {
@@ -812,11 +858,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const generatedSource = await withGenerated(model, mergeFieldInput(model.fields, currentData, hooked), locale, connection, scope === 'shared' ? 'document' : scope === 'localized' ? 'localized' : undefined, input.context)
     const materialized: Record<string, JsonValue> = { ...hooked }
     mergeGenerated(model.fields, materialized, generatedSource, scope === 'shared' ? 'document' : scope === 'localized' ? 'localized' : undefined)
-    const split = splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField })
+    const split = splitAndValidateDocument(model.fields, materialized, { complete: !model.publishing, partial: true, defaults: false, allowGenerated: true, richText, validateCustomField })
     const candidate = mergeFieldInput(model.fields, currentData, mergeFieldData(model.fields, split.document, split.locale))
     assertImmutable(model.fields, currentData, candidate)
-    await validateCandidate(model, candidate, 'update', locale, currentData, validationRuntime(input.context))
-    assertExistingStructureIds(model.fields, materialized, current, model)
+    await validateCandidate(model, candidate, 'update', locale, currentData, { ...validationRuntime(input.context), patch: materialized })
+    assertExistingStructureIds(model.fields, materialized, currentData, model.id)
     requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, materialized), locale)
     const paths = merge || connection.leases ? editPaths(model.fields, materialized, locale) : undefined
     if (input.editor && (!merge || !connection.leases || input.context?.actor?.id !== 'user:' + input.editor.userId))
@@ -834,7 +880,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if ((model.publishing || model.lifecycle.revisions) && nextVersion !== undefined) {
       const save = async (code: string | undefined, source: StoredDocumentResult) => {
         const before = contentData(model, composeDocument(model, source))
-        await recordRevision(connection, model.id, input.id, code, input.mode ?? 'save', nextVersion,
+        await recordRevision(connection, model, input.id, code, input.mode ?? 'save', nextVersion,
           mergeFieldInput(model.fields, before, mergeFieldData(model.fields, split.document, split.locale)), input.context?.operationId)
       }
       if (scope === 'shared' && model.localization !== 'none') {
@@ -868,28 +914,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     requireLifecycleAction(model, current ? 'update' : 'create')
     if (!current) {
       if (input.expectedVersion !== undefined) throw new OperationError('CONCURRENCY_CONFLICT', 'The expected singleton no longer exists.')
-      const data = normalizePatch(model.fields, initializeFields(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection), { model: model.id, locale, actor: input.context?.actor, localizedOnly: false }))
-      if (scope) assertInputScope(model.fields, data, scope === 'shared' ? 'document' : 'localized')
-      assertNoGeneratedInput(model.fields, data)
-      const defaults = splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
-      const materialized = await withGenerated(model, mergeFieldInput(model.fields, defaults.document, data), locale, connection, undefined, input.context)
-      assertReadonlyFields(model.fields, materialized, {})
-      const split = splitAndValidateDocument(model.fields, materialized, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
-      const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, generateIdentifiers: true, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
-      const candidate = mergeFieldData(model.fields, split.document, localized)
-      await validateCandidate(model, candidate, 'create', locale, undefined, validationRuntime(input.context))
-      requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
-      const id = createDocumentId(model.idPrefix)
-      await connection.createDocument({ model: model.id, id, data: model.publishing ? {} : split.document })
-      if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : localized })
-      if (model.publishing || model.lifecycle.revisions) await recordRevision(connection, model.id, id, locale, 'create', 1, candidate, input.context?.operationId)
-      const created: StoredDocumentResult | null = locale
-        ? await connection.getDocumentWithLocale({ model: model.id, id, locale })
-        : await connection.getDocument({ model: model.id, id }).then(document => document ? { document } : null)
-      if (!created) throw new OperationError('DATABASE_OPERATION_ERROR', `Created singleton "${model.id}" could not be read back.`)
-      const document = composeDocument(model, created)
-      await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
-      return document
+      return insertInitial(connection, model, input, locale, { scope })
     }
     if (scope !== 'shared' && locale && !current.localeDocument) throw new OperationError('OPERATION_NOT_FOUND', `Singleton "${model.id}" has no locale "${locale}"; use createLocale after the singleton exists.`)
     return updateInternal(connection, after, { ...input, id: current.document.id,
@@ -961,7 +986,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const deleted = await connection.deleteLocalizedDocument({ model: model.id, parentId: input.id, locale })
     if (deleted && version !== undefined) {
       const next = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-      await recordRevision(connection, model.id, input.id, locale, 'deleteLocale', next, contentData(model, composeDocument(model, current)), input.context?.operationId)
+      await recordRevision(connection, model, input.id, locale, 'deleteLocale', next, contentData(model, composeDocument(model, current)), input.context?.operationId)
     }
     if (deleted) await runAfterHooks(connection, model.id, 'delete', { operation: 'delete', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data })
     return deleted
@@ -1023,7 +1048,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     await enforceReferences(connection, model, input.id, analyze(model, publishedShared), 'published', locale, selfPublished, 'shared')
     await enforceReferences(connection, model, input.id, analyze(model, effectiveLocalized), 'published', locale, selfPublished, 'localized')
 
-    const sharedChanged = includeShared && (!previousShared || !sameJson(previousShared.data, workingShared))
+    const sharedChanged = includeShared && (!previousShared || !equalContent(previousShared.data, workingShared))
     const publishedLocalizedBefore = new Map<string, Readonly<Record<string, JsonValue>>>()
     if (sharedChanged && model.localization !== 'none') {
       for (const otherLocale of localesBefore) {
@@ -1040,7 +1065,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }
     if (input.impactToken) assertImpact(await previewImpact({ model: model.id, id: input.id, operation: 'publish',
       ...(locale ? { locale } : {}), includeShared: input.includeShared === true }, connection), input.impactToken)
-    const localizedWrite = locale && !sharedOnly && (!previous?.localeDocument || !sameJson(previous.localeDocument.data, localized))
+    const localizedWrite = locale && !sharedOnly && (!previous?.localeDocument || !equalContent(previous.localeDocument.data, localized))
       ? { locale, localeId: working.localeDocument!.id, localized } : undefined
     const hierarchy = hierarchyFor(model, connection)
     const placementChanged = await hierarchy?.publish({ model: model.id, id: input.id, ...(locale ? { locale } : {}) }) ?? false
@@ -1079,9 +1104,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'published' })
       : await connection.getDocument({ model: model.id, id: input.id, stage: 'published' }).then(document => document ? { document } : null)
     if (!publishedSnapshot) throw new OperationError('DATABASE_OPERATION_ERROR', 'Published snapshot could not be read back.')
-    await recordRevision(connection, model.id, input.id, locale, 'publish', nextVersion, contentData(model, composeDocument(model, publishedSnapshot, nextVersion)), input.context?.operationId)
+    await recordRevision(connection, model, input.id, locale, 'publish', nextVersion, contentData(model, composeDocument(model, publishedSnapshot, nextVersion)), input.context?.operationId)
     for (const [otherLocale, values] of publishedLocalizedBefore) {
-      await recordRevision(connection, model.id, input.id, otherLocale, 'publish', nextVersion,
+      await recordRevision(connection, model, input.id, otherLocale, 'publish', nextVersion,
         mergeFieldData(model.fields, publishedShared, values), input.context?.operationId)
     }
     const affectedLocales = sharedChanged ? [...new Set([...localesBefore.filter(Boolean), ...(locale ? [locale] : [])])] : locale ? [locale] : []
@@ -1111,10 +1136,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const structural = await hierarchyChanges(model, connection, [input.id], localeCodes)
     const targets = new Set(localeCodes.filter(locale => {
       const variant = variants.get(locale)
-      return variant?.working && (!variant.published || !sameJson(variant.working.data, variant.published.data) || structural.get(locale)?.has(input.id))
+      return variant?.working && (!variant.published || !equalContent(variant.working.data, variant.published.data) || structural.get(locale)?.has(input.id))
     }))
     const publishedBefore = await connection.listPublishedLocales({ model: model.id, id: input.id })
-    const sharedChanged = !snapshot.published || !sameJson(snapshot.working.data, snapshot.published.data)
+    const sharedChanged = !snapshot.published || !equalContent(snapshot.working.data, snapshot.published.data)
     if (sharedChanged && publishedBefore.length && input.confirmShared !== true) {
       throw new OperationError('INVALID_OPERATION', 'Confirm shared field changes before publishing all locales.', { errorReason: 'publicationNeedsSharedConfirmation' })
     }
@@ -1185,7 +1210,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const deleted = await connection.deletePublishedLocale({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     if (!deleted) return false
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    await recordRevision(connection, model.id, input.id, locale, 'unpublish', nextVersion, withdrawn, input.context?.operationId)
+    await recordRevision(connection, model, input.id, locale, 'unpublish', nextVersion, withdrawn, input.context?.operationId)
     queuePublicChange(after, { model: model.id, id: input.id, operation: 'unpublish', locales: locale ? [locale] : publishedLocales.filter(Boolean), sharedChanged: !locale && model.localization !== 'none', occurredAt: new Date().toISOString() })
     return true
   }
@@ -1212,8 +1237,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     await validateCandidate(model, remaining, 'discard', locale, prior, validationRuntime(input.context))
     await hierarchyFor(model, connection)?.discardDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    const status = sameJson(remaining, contentData(model, composeDocument(model, published))) ? 'historical' : 'draft'
-    await recordRevision(connection, model.id, input.id, locale, 'discard', nextVersion, remaining, input.context?.operationId, status)
+    const status = equalContent(remaining, contentData(model, composeDocument(model, published))) ? 'historical' : 'draft'
+    await recordRevision(connection, model, input.id, locale, 'discard', nextVersion, remaining, input.context?.operationId, status)
     const reread: StoredDocumentResult | null = locale ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
       ...(!input.includeShared ? { stage: 'draft' as const } : {}) }) : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!reread) throw new OperationError('DATABASE_OPERATION_ERROR', 'Discarded draft could not be read back.')
@@ -1226,8 +1251,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     assertRevisionId(input.revisionId)
     const locale = await resolveLocale(model, input.locale, connection)
     const version = await lockVersion(connection, model.id, input.id, input.expectedVersion)
-    const revision = await connection.getRevision({ model: model.id, id: input.id, revisionId: input.revisionId })
-    await requireRevisionRecordAccess(connection, model, input.id, input.context, revision?.locale)
+    const revision = await authorizedRevision(connection, model, input)
     if (!revision) throw new OperationError('REVISION_NOT_FOUND', `Revision "${input.revisionId}" does not belong to "${input.model}/${input.id}".`)
     if (revision.locale && revision.locale !== locale) throw new OperationError('INVALID_REVISION', `Revision "${revision.id}" belongs to locale "${revision.locale}", not "${locale}".`, { errorReason: 'revisionLocaleMismatch' })
     const isLocale = model.localization !== 'none' && Boolean(locale)
@@ -1267,7 +1291,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       if (locale && current.localeDocument) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument.id, locale, data: restoredSplit.locale })
     }
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    await recordRevision(connection, model.id, input.id, locale, 'restoreRevision', nextVersion, restoredCandidate, input.context?.operationId)
+    await recordRevision(connection, model, input.id, locale, 'restoreRevision', nextVersion, restoredCandidate, input.context?.operationId)
     const reread = isLocale && locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
         ...(!input.includeShared ? { stage: 'draft' as const } : {}) })
@@ -1547,7 +1571,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }
     if (!transaction && input.where) {
       const adapter = requireDatabase()
-      const requested = (where: import('./types.js').Where): boolean => Boolean(coverageCondition(fieldRecord(where.$translation).eq)) ||
+      const requested = (where: import('../../../modules/content/types.js').Where): boolean => Boolean(coverageCondition(fieldRecord(where.$translation).eq)) ||
         [where.and, where.or].some(items => Array.isArray(items) && items.some(item => item && requested(item)))
       if (adapter.readDocumentSnapshot && requested(input.where)) return adapter.readDocumentSnapshot(db => count(input, db))
     }
@@ -1776,7 +1800,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const source = snapshot.locales.find(item => item.locale === sourceLocale)?.working
     const baselines = new Map(fields.map(field => [field.path, sourceBaseline(field, fieldValue(source?.data, field.path))]))
     const sharedValues = parent ? await computedScope(model, parent.data, undefined, stage, connection, 'document') : null
-    const hasSharedChanges = Boolean(snapshot.working && (!snapshot.published || !sameJson(snapshot.working.data, snapshot.published.data)))
+    const hasSharedChanges = Boolean(snapshot.working && (!snapshot.published || !equalContent(snapshot.working.data, snapshot.published.data)))
     const structural = stage === 'draft' && model.publishing
       ? await hierarchyChanges(model, connection, [input.id], localeCodes)
       : new Map<string, Set<string>>()
@@ -1794,7 +1818,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         const readiness = localizationReadiness(model.fields, overlayFields(parent?.data ?? {}, values ?? {}, model.fields), {
           documentId: input.id, locale, scope: 'localized', richText, validateCustomField,
         })
-        const modified = item?.working && item.published && !sameJson(item.working.data, item.published.data)
+        const modified = item?.working && item.published && !equalContent(item.working.data, item.published.data)
         const hasHierarchyChanges = structural.get(locale)?.has(input.id) ?? false
         const status = !stored ? 'missing' : stage === 'published' ? 'published' : !model.publishing || !item?.published ? 'draft' : modified || hasSharedChanges || hasHierarchyChanges ? 'modified' : 'published'
         const fieldReviews = sourceLocale && locale !== sourceLocale && stored
@@ -1895,7 +1919,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   async function previewPublication(db: DatabaseOperations, model: CompiledModel, snapshot: LifecycleDocumentSnapshot, selectedLocale: string | undefined,
-    mode: 'selected' | 'all', sharedChanged: boolean, locales: readonly LifecycleLocaleMetadata[], requestedShared?: boolean): Promise<readonly import("../../aonida/src/errors.js").FieldIssue[]> {
+    mode: 'selected' | 'all', sharedChanged: boolean, locales: readonly LifecycleLocaleMetadata[], requestedShared?: boolean): Promise<readonly import("../errors.js").FieldIssue[]> {
     if (!snapshot.working) return []
     const working = snapshot.working.data
     const previouslyPublished = locales.filter(variant => variant.published)
@@ -1909,7 +1933,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const first = previouslyPublished.find(variant => variant.working)
       if (first) selected.push(first.locale)
     }
-    const issues: import("../../aonida/src/errors.js").FieldIssue[] = []
+    const issues: import("../errors.js").FieldIssue[] = []
     const registered = new Set(locales.map(item => item.locale))
     if (includeShared && snapshot.locales.some(variant => variant.published && !registered.has(variant.locale))) {
       issues.push({ documentId: snapshot.id, scope: 'shared', field: '', code: 'REFERENCE_UNSUPPORTED',
@@ -1956,7 +1980,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return model.localization === 'none' ? [] : localeCodes.map(localeCode => {
       const working = snapshot.locales.find(item => item.locale === localeCode)?.working
       const published = snapshot.locales.find(item => item.locale === localeCode)?.published
-      const hasLocalizedChanges = Boolean(working && (!published || !sameJson(working.data, published.data)))
+      const hasLocalizedChanges = Boolean(working && (!published || !equalContent(working.data, published.data)))
       const isPublished = Boolean(published)
       const exists = Boolean(working || published)
       const hasHierarchyChanges = structural?.get(localeCode)?.has(snapshot.id) ?? false
@@ -1994,7 +2018,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const structural = await hierarchyChanges(model, connection, ids, localeCodes)
     const result: LifecycleMetadata[] = []
     for (const snapshot of snapshots) {
-      const hasSharedChanges = Boolean(snapshot.working && (!snapshot.published || !sameJson(snapshot.working.data, snapshot.published.data)))
+      const hasSharedChanges = Boolean(snapshot.working && (!snapshot.published || !equalContent(snapshot.working.data, snapshot.published.data)))
       const locales = lifecycleLocales(model, snapshot, hasSharedChanges, localeCodes, structural)
       const selected = selectedLocale ? locales.find(item => item.locale === selectedLocale) : undefined
       const documentStatus = !snapshot.working ? 'missing' : !snapshot.published ? 'draft' : hasSharedChanges || structural.get('')?.has(snapshot.id) ? 'modified' : 'published'
@@ -2019,7 +2043,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (issues.length) throw new OperationError(stage === 'published' ? 'PUBLICATION_VALIDATION_ERROR' : 'RELATIONSHIP_CONFLICT', issues[0]!.message, { issues, errorReason: stage === 'published' ? 'publicationValidation' : 'referenceIntegrityBlocked' })
   }
 
-  async function assertRelationshipTargetsVisible(db: DatabaseTransaction, references: readonly import('./references.js').ContentReference[], context: OperationContext): Promise<void> {
+  async function assertRelationshipTargetsVisible(db: DatabaseTransaction, references: readonly import('../../../modules/content/references.js').ContentReference[], context: OperationContext): Promise<void> {
     if (context.actor?.type !== 'user' || context.authorization?.superAdmin) return
     const permissions = new Set(context.authorization?.permissions ?? [])
     for (const reference of references) {
@@ -2184,7 +2208,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!snapshot || !versions.length) throw new OperationError('OPERATION_NOT_FOUND', 'The document is unavailable in this perspective.')
     const selected = input.allLocales ? versions : versions.filter(version => locale === undefined || version.locale === locale)
     const result: IntegrityIssue[] = []
-    const add = (issues: readonly import("../../aonida/src/errors.js").FieldIssue[], severity: IntegrityIssue['severity'] = 'blocking') => {
+    const add = (issues: readonly import("../errors.js").FieldIssue[], severity: IntegrityIssue['severity'] = 'blocking') => {
       result.push(...issues.map(issue => ({ ...issue, severity })))
     }
     const readable = (fields: readonly CompiledField[]): boolean => fields.every(field =>
@@ -2251,7 +2275,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (selected[0]) appendQualityFindings(selected[0], 'shared')
     for (const version of selected) if (version.locale) appendQualityFindings(version, 'localized')
     if (model.publishing && model.localization !== 'none' && stage === 'draft') {
-      const sharedChanged = !snapshot.published || !sameJson(snapshot.working?.data, snapshot.published.data)
+      const sharedChanged = !snapshot.published || !equalContent(snapshot.working?.data, snapshot.published.data)
       const metadata = lifecycleLocales(model, snapshot, sharedChanged, localeCodes)
       const current = metadata.find(item => item.locale === locale)
       add(await previewPublication(db, model, snapshot, locale, input.allLocales ? 'all' : 'selected', sharedChanged, metadata,
@@ -2617,35 +2641,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const result = await connection.listRevisions({ window, model: input.model, id: input.id, ...(allowedLocales ? { allowedLocales } : {}),
       ...(input.locale ? { locale: input.locale } : {}), limit, offset })
     const pagination = result.pagination ?? pageMetadata(plan, result.docs.length, { total: result.totalDocs, prev: result.totalDocs > offset - limit, next: offset + result.docs.length < result.totalDocs })
-    const summaries = result.docs.map(revisionSummary)
-    if (!input.includeSummaries || !summaries.length) return {
-      results: summaries, pagination,
-    }
-    const operationIds = [...new Set(result.docs.flatMap(revision => revision.operationId ? [revision.operationId] : []))]
-    const [activity, checkpoints] = await Promise.all([
-      operationIds.length ? connection.listOperationRecords({
-        resourceType: 'document', resourceModel: input.model, resourceId: input.id, operationIds, limit: 100, offset: 0,
-      }) : undefined,
-      connection.listOperationRecords({
-        resourceType: 'revision-checkpoint', resourceModel: input.model, action: 'revision.checkpoint',
-        latestForResourceIds: summaries.map(summary => summary.id), limit, offset: 0,
-      }),
-    ])
-    const metadata = new Map(activity?.docs.flatMap(record => record.revisionReferences.map(id => [id, record] as const)))
-    const named = new Map(checkpoints.docs.map(record => [record.resourceId, record] as const))
-    const docs = summaries.map(summary => {
-      const record = metadata.get(summary.id)
-      const marker = named.get(summary.id)
-      const checkpoint = readCheckpoint(marker)
-      const changedFields = record?.changes.flatMap(change => {
-        if (!isRecord(change) || !isRecord(change.scope) || !Array.isArray(change.path)) return []
-        if (change.scope.shared !== true && (!summary.locale || change.scope.locale !== summary.locale)) return []
-        return [change.path.flatMap(part => isRecord(part) && typeof part.name === 'string' ? [part.name] : []).join('.')]
-      })
-      return { ...summary, ...(record?.actorId ? { actorId: record.actorId } : {}),
-        ...(changedFields ? { changedFields: [...new Set(changedFields.filter(Boolean))] } : {}), ...(checkpoint ? { checkpoint } : {}) }
-    })
-    return { results: docs, pagination }
+    return { results: await summarizeRevisions(connection, input, result.docs, limit), pagination }
   }
 
   async function findRevision(input: RevisionReference, transaction?: DatabaseTransaction): Promise<RevisionDocument | null> {
@@ -2653,20 +2649,15 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const model = requireHistory(input.model)
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
-    const revision = await connection.getRevision(input)
-    await requireRevisionRecordAccess(connection, model, input.id, input.context, revision?.locale)
-    return revision ? {
-      ...revisionDetail({ ...revision, snapshot: redactHistorySnapshot(model.fields, revision.snapshot) }),
-      unavailablePaths: unavailableHistoricalPaths(model.fields, revision.snapshot),
-    } : null
+    const revision = await authorizedRevision(connection, model, input)
+    return revision ? revisionDetail(model.fields, revision) : null
   }
 
   async function requireCheckpointRevision(connection: DatabaseTransaction, input: RevisionReference) {
     const model = requireHistory(input.model)
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
-    const revision = await connection.getRevision(input)
-    await requireRevisionRecordAccess(connection, model, input.id, input.context, revision?.locale)
+    const revision = await authorizedRevision(connection, model, input)
     if (!revision) throw new OperationError('REVISION_NOT_FOUND', 'Revision does not belong to this document.', { errorReason: 'revisionUnavailable' })
     if (revision.operation === 'unpublish') throw new OperationError('INVALID_REVISION', 'Only saved content revisions can be named.', { errorReason: 'revisionCannotBeNamed' })
     return revision
@@ -2706,7 +2697,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return readCheckpoint(saved)
   }
 
-  async function findActivity(input: import('./types.js').ActivityQueryInput, transaction?: DatabaseTransaction): Promise<import('./types.js').ActivityFindResult> {
+  async function findActivity(input: import('../../../modules/content/types.js').ActivityQueryInput, transaction?: DatabaseTransaction): Promise<import('../../../modules/content/types.js').ActivityFindResult> {
     const adapter = requireDatabase()
     if (!transaction && adapter.readDocumentSnapshot) return adapter.readDocumentSnapshot(db => findActivity(input, db))
     const { pagination: request, context, ...filters } = input
@@ -2750,175 +2741,15 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   return { api: publicAPI, withTransaction, readDocuments }
 }
 
-function composeDocument(model: CompiledModel, result: StoredDocumentResult, version?: number): LocalDocument {
-  const data = mergeFieldData(model.fields, result.document.data, result.localeDocument?.data ?? {})
-  const base = {
-    ...data,
-    id: result.document.id,
-    createdAt: result.document.createdAt,
-    updatedAt: result.localeDocument && result.localeDocument.updatedAt > result.document.updatedAt ? result.localeDocument.updatedAt : result.document.updatedAt,
-    ...((version ?? result.document.version) !== undefined ? { version: version ?? result.document.version } : {}),
-    ...(result.localeDocument?.publishedAt || result.document.publishedAt ? { publishedAt: result.localeDocument?.publishedAt ?? result.document.publishedAt } : {}),
-  }
-  return result.localeDocument
-    ? { ...base, localeId: result.localeDocument.id, locale: result.localeDocument.locale }
-    : base
-}
-
-function fieldAtPath(fields: readonly CompiledField[], path: string): CompiledField | undefined {
-  let candidates = fields, result: CompiledField | undefined
-  for (const part of path.split('.')) {
-    result = candidates.find(field => field.name === part)
-    if (!result) return
-    candidates = result.fields ?? []
-  }
-  return result
-}
-
-function containsComputation(field: CompiledField): boolean {
-  return field.type === 'computed' || field.type === 'generated' || (field.fields ?? []).some(containsComputation)
-}
-
-function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
-  return fields.flatMap(field => [field, ...flattenFields(field.fields ?? [])])
-}
-
-// Groups are patched recursively. Lists, blocks and rich text are replaced as whole fields.
-function editPaths(fields: readonly CompiledField[], patch: Readonly<Record<string, JsonValue>>, locale?: string): string[] {
-  const paths: string[] = []
-  for (const field of fields) {
-    if (!Object.hasOwn(patch, field.name)) continue
-    const value = patch[field.name]
-    if (field.type === 'group') {
-      if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'A granular group edit must specify its child fields.')
-      paths.push(...editPaths(field.fields ?? [], value, locale))
-    } else {
-      if (field.localized && !locale) throw new OperationError('INVALID_LOCALIZATION', 'Choose a locale for localized edits.')
-      paths.push(JSON.stringify([field.localized ? locale : null, field.path]))
-    }
-  }
-  return paths
-}
-
-function mergeFieldInput(fields: readonly CompiledField[], current: Readonly<Record<string, JsonValue>>, patch: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
-  const result: Record<string, JsonValue> = { ...current, ...patch }
-  for (const field of fields) if (field.type === 'group') {
-    const before = current[field.name], after = patch[field.name]
-    if (isRecord(before) || isRecord(after)) result[field.name] = mergeFieldInput(field.fields ?? [], isRecord(before) ? before : {}, isRecord(after) ? after : {})
-  }
-  return result
-}
-
-function projectFieldScope(fields: readonly CompiledField[], source: Readonly<Record<string, JsonValue>>, scope: 'document' | 'localized'): Record<string, JsonValue> {
-  const result: Record<string, JsonValue> = {}
-  for (const field of fields) {
-    const value = source[field.name]
-    if (field.type === 'group') {
-      if (!isRecord(value)) continue
-      const nested = projectFieldScope(field.fields ?? [], value, scope)
-      if (Object.keys(nested).length) result[field.name] = nested
-    } else if (field.localized === (scope === 'localized') && value !== undefined) result[field.name] = value
-  }
-  return result
-}
-
-function mergeGenerated(fields: readonly CompiledField[], target: Record<string, JsonValue>, values: Readonly<Record<string, JsonValue>>, scope?: 'document' | 'localized'): void {
-  for (const field of fields) {
-    if (field.type === 'generated' && (scope === undefined || field.localized === (scope === 'localized'))) {
-      const value = getPath(values, field.path.split('.'))
-      if (value !== undefined) target[field.name] = value
-    } else if (field.type === 'group' && containsComputation(field)) {
-      const needsGenerated = (field.fields ?? []).some(child => hasGeneratedInScope(child, scope))
-      const group = target[field.name]
-      if (isRecord(group)) mergeGenerated(field.fields ?? [], group, values, scope)
-      else if (needsGenerated) {
-        const nested: Record<string, JsonValue> = {}
-        mergeGenerated(field.fields ?? [], nested, values, scope)
-        target[field.name] = nested
-      }
-    }
-  }
-}
-
-function hasGeneratedInScope(field: CompiledField, scope?: 'document' | 'localized'): boolean {
-  return field.type === 'generated' && (scope === undefined || field.localized === (scope === 'localized')) ||
-    (field.fields ?? []).some(child => hasGeneratedInScope(child, scope))
-}
-
-function setPath(target: Record<string, JsonValue>, path: readonly string[], value: JsonValue): void {
-  const [head, ...tail] = path
-  if (!head) return
-  if (!tail.length) { target[head] = value; return }
-  const existing = target[head]
-  const nested = isRecord(existing) ? existing : {}
-  setPath(nested, tail, value)
-  target[head] = nested
-}
-
-function assertNoGeneratedInput(fields: readonly CompiledField[], input: Readonly<Record<string, unknown>>): void {
-  for (const field of fields) {
-    if ((field.type === 'computed' || field.type === 'generated') && Object.hasOwn(input, field.name)) {
-      throw new OperationError('INVALID_OPERATION', `Computed field "${field.name}" is read-only.`)
-    }
-    const value = input[field.name]
-    if (field.type === 'group' && value !== null && typeof value === 'object' && !Array.isArray(value)) assertNoGeneratedInput(field.fields ?? [], value as Record<string, unknown>)
-  }
-}
-
-function publicDocument(model: CompiledModel, document: LocalDocument): LocalDocument {
-  const { version, hasSharedChanges, hasLocalizedChanges, ...published } = document
-  if (model.localization !== 'none' && !document.locale) {
-    const { publishedAt, ...shared } = published
-    return { ...shared, status: 'missing' }
-  }
-  return { ...published, status: 'published' }
-}
-
-function applyLifecycleMetadata(document: LocalDocument, metadata: LifecycleMetadata | undefined): LocalDocument {
-  if (!metadata || metadata.status === 'missing') return document
-  return {
-    ...document,
-    version: metadata.version,
-    status: metadata.status,
-    ...(metadata.publishedAt ? { publishedAt: metadata.publishedAt } : {}),
-    hasLocalizedChanges: metadata.hasLocalizedChanges,
-    hasSharedChanges: metadata.hasSharedChanges,
-  }
-}
-
-function mergeFieldData(fields: readonly CompiledField[], document: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, localized: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>): Record<string, import("../../aonida/src/models/types.js").JsonValue> {
-  const result: Record<string, import("../../aonida/src/models/types.js").JsonValue> = {}
-  for (const field of fields) {
-    if (field.type === 'group') {
-      const parentRaw = document[field.name]
-      const localeRaw = localized[field.name]
-      const parentValue = isRecord(parentRaw) ? parentRaw : {}
-      const localeValue = isRecord(localeRaw) ? localeRaw : {}
-      const merged = mergeFieldData(field.fields ?? [], parentValue, localeValue)
-      if (Object.keys(merged).length) result[field.name] = merged
-      continue
-    }
-    const source = field.localized ? localized : document
-    if (Object.hasOwn(source, field.name)) result[field.name] = source[field.name]!
-  }
-  return result
-}
-
-function contentData(model: CompiledModel, document: LocalDocument): Record<string, import("../../aonida/src/models/types.js").JsonValue> {
-  const output: Record<string, import("../../aonida/src/models/types.js").JsonValue> = {}
-  for (const field of model.fields) if (Object.hasOwn(document, field.name)) output[field.name] = document[field.name] as import("../../aonida/src/models/types.js").JsonValue
-  return output
-}
-
 async function validateNativeUserReferences(
   fields: readonly CompiledField[],
-  previous: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>,
-  next: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>,
+  previous: Readonly<Record<string, JsonValue>>,
+  next: Readonly<Record<string, JsonValue>>,
   transaction: DatabaseTransaction,
 ): Promise<void> {
-  const collect = (source: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>) => {
+  const collect = (source: Readonly<Record<string, JsonValue>>) => {
     const references = new Map<string, string>()
-    const visit = (field: CompiledField, value: import("../../aonida/src/models/types.js").JsonValue | undefined, path: string): void => {
+    const visit = (field: CompiledField, value: JsonValue | undefined, path: string): void => {
       if (value === undefined || value === null) return
       if (field.type === 'userReference' && field.nativeUserDirectory) {
         if (typeof value === 'string' && value.length > 0 && value.length <= 128 && !/[\u0000-\u001f\u007f]/.test(value)) references.set(path, value)
@@ -2956,35 +2787,7 @@ async function validateNativeUserReferences(
   }
 }
 
-function assertExistingStructureIds(fields: readonly CompiledField[], input: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, current: StoredDocumentResult, model: CompiledModel): void {
-  const parent = current.document.data
-  const localized = current.localeDocument?.data ?? {}
-  const visit = (field: CompiledField, object: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, path: string): void => {
-    if (!Object.hasOwn(object, field.name)) return
-    const value = object[field.name]
-    if (field.type === 'group' && isRecord(value)) {
-      for (const child of field.fields ?? []) visit(child, value, `${path}.${field.name}`)
-      return
-    }
-    if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) {
-      const scopeData = field.localized ? localized : parent
-      const oldValue = getPath(scopeData, field.path.split('.'))
-      const oldIds = new Set(Array.isArray(oldValue) ? oldValue.flatMap(entry => isRecord(entry) && typeof entry.id === 'string' ? [entry.id] : []) : [])
-      for (const entry of value) if (isRecord(entry) && typeof entry.id === 'string' && !oldIds.has(entry.id)) {
-        throw new OperationError('INVALID_OPERATION', `Instance id "${entry.id}" at "${model.id}.${field.path}" does not belong to this document and locale.`)
-      }
-    }
-  }
-  for (const field of fields) visit(field, input, model.id)
-}
-
-function getPath(source: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, path: readonly string[]): import("../../aonida/src/models/types.js").JsonValue | undefined {
-  let value: import("../../aonida/src/models/types.js").JsonValue | undefined = source[path[0]!]
-  for (const segment of path.slice(1)) value = isRecord(value) ? value[segment] : undefined
-  return value
-}
-
-function validateHookData(value: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, model: string, phase: string): Record<string, import("../../aonida/src/models/types.js").JsonValue> {
+function validateHookData(value: Readonly<Record<string, JsonValue>>, model: string, phase: string): Record<string, JsonValue> {
   if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', `${phase} hook for model "${model}" must return a data object.`)
   return { ...value }
 }
@@ -3018,85 +2821,8 @@ async function lockVersion(connection: DatabaseTransaction, model: string, id: s
   return actual
 }
 
-function readCheckpoint(record: { readonly changes: readonly JsonValue[]; readonly createdAt: string } | undefined): RevisionCheckpoint | null {
-  const value = record?.changes[0]
-  if (!record || !isRecord(value) || typeof value.name !== 'string') return null
-  return { name: value.name, createdAt: typeof value.createdAt === 'string' ? value.createdAt : record.createdAt,
-    ...(typeof value.creator === 'string' ? { creator: value.creator } : {}) }
-}
-
-function revisionSummary(revision: Omit<RevisionRecord, 'snapshot'>): RevisionDocument {
-  return { id: revision.id, model: revision.model, documentId: revision.documentId, ...(revision.locale ? { locale: revision.locale } : {}), operation: revision.operation, version: revision.version, createdAt: revision.createdAt }
-}
-
-function activitySummary(record: import("../../aonida/src/database/types.js").StoredOperationRecord): import('./types.js').ActivityRecord {
-  return {
-    id: record.id, operationId: record.operationId, ...(record.correlationId ? { correlationId: record.correlationId } : {}), action: record.action,
-    actor: { type: record.actorType, ...(record.actorId !== undefined ? { id: record.actorId } : {}) }, source: record.source,
-    resource: { type: record.resourceType, ...(record.resourceModel ? { model: record.resourceModel } : {}), id: record.resourceId },
-    ...(record.locale ? { locale: record.locale } : {}), ...(record.scope ? { scope: record.scope } : {}),
-    ...(record.versionBefore !== undefined ? { versionBefore: record.versionBefore } : {}), ...(record.versionAfter !== undefined ? { versionAfter: record.versionAfter } : {}),
-    changedFields: record.changedFields, changes: record.changes, revisionReferences: record.revisionReferences, createdAt: record.createdAt,
-  }
-}
-
-function redactOperationChanges(changes: readonly JsonValue[], paths: readonly string[]): readonly JsonValue[] {
-  if (!paths.length) return JSON.parse(JSON.stringify(changes)) as readonly JsonValue[]
-  return changes.map(change => {
-    if (!isRecord(change) || !Array.isArray(change.path)) return change
-    const fieldPath = change.path.flatMap(segment => isRecord(segment) && segment.type === 'field' && typeof segment.name === 'string' ? [segment.name] : []).join('.')
-    // A group change may contain a hidden leaf, and a leaf may belong to a hidden group.
-    if (fieldPath && !paths.some(path => path === fieldPath || fieldPath.startsWith(`${path}.`) || path.startsWith(`${fieldPath}.`))) return change
-    return { ...change, before: { kind: 'redacted' }, after: { kind: 'redacted' } } as JsonValue
-  })
-}
-
-function unavailableHistoricalPaths(fields: readonly CompiledField[], values: Readonly<Record<string, JsonValue>>, base = ''): string[] {
-  return Object.entries(values).flatMap(([name, value]) => {
-    const path = base ? `${base}.${name}` : name
-    const field = fields.find(candidate => candidate.name === name)
-    if (!field) return [path]
-    if (!field.trackChanges) return []
-    if (field.type === 'group' && isRecord(value)) return unavailableHistoricalPaths(field.fields ?? [], value, path)
-    if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) return value.flatMap(item => {
-      if (!isRecord(item)) return []
-      const nested = field.type === 'blocks' ? field.blocks?.find(block => block.id === item.type)?.fields : field.fields
-      const itemPath = `${path}[${String(item.id ?? 'unidentified')}]`
-      if (!nested) return [itemPath]
-      const content = Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'id' && (field.type !== 'blocks' || key !== 'type')))
-      return unavailableHistoricalPaths(nested, content, itemPath)
-    })
-    return []
-  })
-}
-
-function redactHistorySnapshot(fields: readonly CompiledField[], snapshot: Readonly<Record<string, JsonValue>>): Readonly<Record<string, JsonValue>> {
-  const redact = (definitions: readonly CompiledField[], values: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> => {
-    const result: Record<string, JsonValue> = {}
-    for (const field of definitions) {
-      if (!field.trackChanges || !Object.hasOwn(values, field.name)) continue
-      const value = values[field.name]!
-      if (field.type === 'group' && isRecord(value)) result[field.name] = redact(field.fields ?? [], value)
-      else if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) {
-        result[field.name] = value.map(item => {
-          if (!isRecord(item)) return item
-          const nested = field.type === 'blocks' ? field.blocks?.find(block => block.id === item.type)?.fields : field.fields
-          if (field.type === 'blocks' && !nested) return { id: item.id!, type: item.type! }
-          return nested ? { ...redact(nested, item), id: item.id!, ...(field.type === 'blocks' ? { type: item.type! } : {}) } : item
-        })
-      } else result[field.name] = value
-    }
-    return result
-  }
-  return redact(fields, snapshot)
-}
-
-function revisionDetail(revision: RevisionRecord): RevisionDocument {
-  return { ...revisionSummary(revision), snapshot: cloneData(revision.snapshot) }
-}
-
 async function validatePublication(model: CompiledModel, data: Readonly<Record<string, JsonValue>>, richText: RichTextFeatureRegistry | undefined,
-  validateCustomField: (field: import("../../aonida/src/models/schema.js").CompiledField, value: JsonValue, path: string) => import("../../aonida/src/errors.js").OperationMessage | undefined,
+  validateCustomField: (field: CompiledField, value: JsonValue, path: string) => import("../errors.js").OperationMessage | undefined,
   documentId: string, locale: string | undefined, conditional: boolean, runtime?: ValidationRuntime): Promise<void> {
   try { await validateCandidate(model, data, 'publish', locale, undefined, runtime) }
   catch (error) {
@@ -3128,7 +2854,7 @@ async function validatePublication(model: CompiledModel, data: Readonly<Record<s
     const rawPath = validation?.path.replace(/^document\./, '')
     const field = rawPath && stableFieldPath(data, rawPath)
     const localized = field && localizedFields(model.fields).some(candidate => field === candidate.path || field.startsWith(`${candidate.path}.`) || field.startsWith(`${candidate.path}[`) || candidate.path.startsWith(`${field}.`))
-    const issues: import("../../aonida/src/errors.js").FieldIssue[] = field ? [{ documentId, field, scope: localized ? 'localized' : 'shared',
+    const issues: import("../errors.js").FieldIssue[] = field ? [{ documentId, field, scope: localized ? 'localized' : 'shared',
       ...(localized && locale ? { locale } : {}), code: validation?.reason === 'required' ? 'REQUIRED_FIELD' : 'INVALID_FIELD',
       ...(validation ? { validation: { ...validation, path: field } } : {}),
       message: error instanceof OperationError ? error.message.replace(/^\[[A-Z_]+\] /, '') : 'Check this value.' }] : []
@@ -3139,73 +2865,7 @@ async function validatePublication(model: CompiledModel, data: Readonly<Record<s
   }
 }
 
-function hasCompiledFieldPath(fields: readonly import("../../aonida/src/models/schema.js").CompiledField[], path: string): boolean {
-  const normalize = (value: string) => value.replace(/\[[^\]]*\]|\{[^}]*\}/g, '[]')
-  const normalizedPath = normalize(path)
-  for (const field of fields) {
-    if (normalize(field.path) === normalizedPath) return true
-    if (field.fields && hasCompiledFieldPath(field.fields, path)) return true
-    for (const block of field.blocks ?? []) if (hasCompiledFieldPath(block.fields, path)) return true
-  }
-  return false
-}
-
-function freezeJson<T extends JsonValue>(value: T): T {
-  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Array.isArray(value) ? value : Object.values(value)) freezeJson(child)
-    Object.freeze(value)
-  }
-  return value
-}
-
-function composeWithData(model: CompiledModel, shared: Readonly<Record<string, JsonValue>>, localized: Readonly<Record<string, JsonValue>>, id: string, locale: string): LocalDocument {
-  return { ...mergeFieldData(model.fields, shared, localized), id, locale, localeId: 'loc_validation_only', createdAt: '', updatedAt: '' }
-}
-
-function cloneData<T extends Readonly<Record<string, JsonValue>>>(data: T): T {
-  return JSON.parse(JSON.stringify(data)) as T
-}
-
-function sameJson(left: unknown, right: unknown): boolean {
-  return stableJson(left) === stableJson(right)
-}
-
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
-  if (isRecord(value)) return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`
-  return JSON.stringify(value)
-}
-
-function isPatchNoop(current: Readonly<Record<string, JsonValue>>, patch: Readonly<Record<string, JsonValue>>): boolean {
-  const equal = (existing: JsonValue | undefined, next: JsonValue): boolean => {
-    if (isRecord(existing) && isRecord(next)) return Object.keys(next).every(key => equal(existing[key], next[key]!))
-    return sameJson(existing, next)
-  }
-  return Object.entries(patch).every(([key, value]) => equal(current[key], value))
-}
-
-
 function capitalize(value: string): string { return value[0]!.toUpperCase() + value.slice(1) }
-function isRecord(value: unknown): value is Record<string, import("../../aonida/src/models/types.js").JsonValue> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
-
-function assertReadonlyFields(fields: readonly CompiledField[], input: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, existing: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, parent = ''): void {
-  for (const field of fields) {
-    if (!Object.hasOwn(input, field.name)) continue
-    const path = parent ? `${parent}.${field.name}` : field.name
-    const next = input[field.name]
-    const previous = existing[field.name]
-    if (field.admin?.readOnly === true && !equalContent(next, previous)) throw new OperationError('INVALID_OPERATION', `Read-only field "${path}" cannot be changed.`)
-    if (field.type === 'group' && isRecord(next)) assertReadonlyFields(field.fields ?? [], next, isRecord(previous) ? previous : {}, path)
-    if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(next)) for (const item of next) {
-      if (!isRecord(item)) continue
-      const children = field.type === 'blocks' ? field.blocks?.find(block => block.id === item.type)?.fields : field.fields
-      const old = typeof item.id === 'string' && Array.isArray(previous) ? previous.find(candidate => isRecord(candidate) && candidate.id === item.id) : undefined
-      if (children) assertReadonlyFields(children, item, isRecord(old) ? old : {}, `${path}[${typeof item.id === 'string' ? item.id : '?'}]`)
-    }
-  }
-}
-function isLocalDocument(value: unknown): value is LocalDocument { return typeof value === 'object' && value !== null && 'id' in value && typeof value.id === 'string' && 'createdAt' in value }
-
 function integrityPage(value = 1): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > 1000) throw new OperationError('QUERY_VALIDATION_ERROR', 'Integrity page must be between 1 and 1000.')
   return value
@@ -3217,7 +2877,7 @@ function permissionSegment(value: string): string {
   return segment
 }
 
-function uniqueIssues<T extends import("../../aonida/src/errors.js").FieldIssue>(issues: readonly T[]): T[] {
+function uniqueIssues<T extends import("../errors.js").FieldIssue>(issues: readonly T[]): T[] {
   return [...new Map(issues.map(issue => [JSON.stringify([issue.scope, issue.locale, issue.field, issue.code, issue.message, 'ruleId' in issue ? issue.ruleId : null]), issue])).values()]
 }
 

@@ -24,6 +24,8 @@ export interface SplitDocumentData {
 
 interface ValidationOptions {
   readonly complete: boolean
+  /** Group patches merge by key. Lists and blocks replace every row. */
+  readonly partial?: boolean
   readonly publication?: boolean
   readonly defaults: boolean
   readonly generateIdentifiers?: boolean
@@ -74,6 +76,7 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
     const active = scope !== 'localized' || !options.conditionRoot || !condition || evaluateCondition(condition, leaf => conditionValue(leaf, input, options.conditionRoot))
     const fieldOptions = active ? { ...options, siblingValues: input } : { ...options, complete: false, siblingValues: input }
     const supplied = Object.hasOwn(input, field.name)
+    if (options.partial && !supplied) continue
     if (field.type === 'group') {
       const defaultValue = options.defaults && isRecord(field.defaultValue) ? field.defaultValue : undefined
       const raw = supplied ? input[field.name] : defaultValue
@@ -103,7 +106,7 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
       if (fieldOptions.complete && field.required) throw invalid(`${path}.${field.name}`, 'required value is missing', { reason: 'required' })
       continue
     }
-    if (value === null && field.required && fieldOptions.complete) throw invalid(`${path}.${field.name}`, 'required value cannot be null', { reason: 'required' })
+    if (value === null && !field.nullable && field.required && fieldOptions.complete) throw invalid(`${path}.${field.name}`, 'required value cannot be null', { reason: 'required' })
     if (fieldOptions.publication && fieldOptions.complete && field.required) {
       if ((field.type === 'relationship' || field.type === 'polymorphicRelationship') && Array.isArray(value) && !value.length) {
         throw invalid(`${path}.${field.name}`, 'required relationship cannot be empty', { reason: 'required' })
@@ -113,7 +116,8 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
       }
     }
     if (fieldOptions.complete && field.required && field.type === 'richText' && !isRichTextRequiredValue(value)) throw invalid(`${path}.${field.name}`, 'required rich text content is empty', { reason: 'required' })
-    output[field.name] = validateValue(field, value, `${path}.${field.name}`, fieldOptions)
+    output[field.name] = validateValue(field, value, `${path}.${field.name}`,
+      options.partial && (field.type === 'array' || field.type === 'blocks') ? { ...fieldOptions, partial: false } : fieldOptions)
   }
   return output
 }

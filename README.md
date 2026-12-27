@@ -44,8 +44,8 @@ The generated project has one primary configuration, `app.config.ts`:
 ```ts
 import { Config } from 'aonida'
 import { env } from './src/env.server.js'
-import { article } from './src/models/article.many.js'
-import { page } from './src/models/page.many.js'
+import article from './src/models/article.many.js'
+import page from './src/models/page.many.js'
 
 export default Config({
   database: { url: env.DATABASE_URL! },
@@ -60,20 +60,20 @@ import { Model } from 'aonida'
 import { text, textarea, richText } from 'aonida/fields'
 import { z } from 'zod'
 
-export const article = Model.collection({
+export default Model({
   name: 'article',
   labels: { singular: 'Article', plural: 'Articles' },
   lifecycle: { drafts: true, revisions: true },
   content: { public: true },
-  fields: {
+  schema: {
     title: text({ required: true, validate: z.string().min(3), content: { public: true } }),
-    summary: textarea({ content: { public: true } }),
-    body: richText(),
+    summary: textarea({ required: false, content: { public: true } }),
+    body: richText({ required: false }),
   },
 })
 ```
 
-Use `Model.singleton()` for one logical document across locales. See [models and modules](docs/aonida/models-modules-providers.md) for references, validation and extensions. Existing installations must keep their persisted model names until a reviewed migration preserves their data and references.
+Use `singleton: true` for one logical document across locales. See [models and modules](docs/aonida/models-modules-providers.md) for references, validation and extensions. Existing installations must keep their persisted model names until a reviewed migration preserves their data and references.
 
 ## Transactional email
 

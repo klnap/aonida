@@ -45,7 +45,7 @@ export function isPermission(value: unknown): value is Permission {
 
 /** What a credential grants. Models and locales are explicit: `*` means all, a list means only those, and nothing is implied. */
 export interface MachineAccess {
-  /** Core permissions and schema-registered field capabilities. */
+  /** Framework permissions and schema-registered field capabilities. */
   readonly permissions: readonly string[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]

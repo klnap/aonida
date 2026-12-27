@@ -4,7 +4,11 @@ import { resolveApp } from './runtime.js'
 
 /** Optionally augment this interface once in the consuming TypeScript project. */
 export interface RegisteredApplication {}
-type Runtime = RegisteredApplication extends { config: infer C } ? ConfiguredApp<C> : App
+type Runtime = RegisteredApplication extends { config: infer C }
+  ? ConfiguredApp<C> & Pick<App, 'auth' | 'tags' | 'media' | 'locale'> & {
+      readonly modules: import('../models/types.js').ModuleResolver<ConfiguredApp<C>['services']>
+    }
+  : App
 
 // A closed list prevents accidental forwarding of worker or private methods.
 // The mapped type requires every public method, including overloaded methods.

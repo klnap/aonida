@@ -52,9 +52,9 @@ In the server model declaration, use declarative strings or language maps. Only 
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const exhibit = Model.collection({
+export const exhibit = Model({
   name: 'exhibit',
-  fields: { name: text(), inventoryNumber: text() },
+  schema: { name: text({ required: false }), inventoryNumber: text({ required: false }) },
   dashboard: {
     views: {
       list: { metadata: { title: 'Museum collection' } },

@@ -6,9 +6,9 @@ import { customScenario } from './testing/management.mjs'
 
 const model = 'product'
 const lifecycle = { drafts: true, revisions: true }
-const products = Model.collection({ name: model, lifecycle, localization: 'none',
-  fields: { title: text(), category: reference('category') } })
-const categories = Model.collection({ name: 'category', lifecycle, localization: 'none', fields: { title: text() } })
+const products = Model({ name: model, lifecycle, localization: 'none',
+  schema: { title: text({ required: false }), category: reference('category', { required: false }) } })
+const categories = Model({ name: 'category', lifecycle, localization: 'none', schema: { title: text({ required: false }) } })
 const member = (row, operation = 'publish', name = model) => ({
   model: name, operation, documentId: row.id, expectedVersion: row.version, locales: [], includeShared: true,
 })
@@ -62,7 +62,7 @@ test('authorized projection matches actual publication, selection, ordering and 
   }), 60000)
 
 test('localized preview keeps shared data, rejects stale, cancelled, revoked and missing revisions', () => {
-  const story = Model.collection({ name: 'article', localization: 'field', lifecycle, fields: { title: text({ localized: true }), sku: text() } })
+  const story = Model({ name: 'article', localization: 'field', lifecycle, schema: { title: text({ required: false, localized: true }), sku: text({ required: false }) } })
   return customScenario([story], async ({ services: { api, contentReleases }, owner, dashboard, sql }) => {
     const model = 'article'
     const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }
@@ -94,7 +94,7 @@ test('localized preview keeps shared data, rejects stale, cancelled, revoked and
 
 test('historical locale uses the reviewed shared fields and optional fallback participates in SQL selection', () => {
   const model = 'story'
-  const story = Model.collection({ name: model, localization: 'field', lifecycle, fields: { title: text({ localized: true }), sku: text() } })
+  const story = Model({ name: model, localization: 'field', lifecycle, schema: { title: text({ required: false, localized: true }), sku: text({ required: false }) } })
   return customScenario([story], async ({ services: { project, api, contentReleases }, owner }) => {
     await project.registerLocale({ code: 'en-GB', fallback: 'en' })
     const context = { actor: { type: 'user', id: owner.id }, authorization: { superAdmin: true, roles: [], permissions: [] } }

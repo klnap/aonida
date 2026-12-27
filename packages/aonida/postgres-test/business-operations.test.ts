@@ -16,12 +16,12 @@ test('operation grants, atomic history, retry, contention and independent budget
     const model = 'reservation'
     const access = { permission: 'documents:read' } as const
     const controlled = { write: { operations: ['stock.reserve'] } }
-    const stock = Model.collection({ name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
-      fields: { label: text(), state: text({ access: controlled, defaultValue: 'free' }) } })
+    const stock = Model({ name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
+      schema: { label: text({ required: false }), state: text({ required: false, access: controlled, defaultValue: 'free' }) } })
     const job = Job({ name: 'stock.dispatch', input: z.string(), async run() {} })
     const event = Event({ name: 'stock.reserved', schema: z.string(), durable: true })
     const input = z.object({ id: z.string(), version: z.number() })
-    const allocated = Model.collection({ name: 'allocation', localization: 'none', fields: { item: text() } })
+    const allocated = Model({ name: 'allocation', localization: 'none', schema: { item: text({ required: false }) } })
     const allocate = Operation.mutation({
       name: 'warehouse.allocate', input: z.string(), access,
       async run({ ctx, input }) { await ctx.documents.create({ model: 'allocation', data: { item: input } }) },

@@ -21,10 +21,10 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
     await migrate({ url, folder: playgroundMigrations })
     const model = 'reservation'
     const models = [
-      Model.collection({
+      Model({
         name: model,
         localization: 'field',
-        fields: { title: text({ localized: true }) },
+        schema: { title: text({ required: false, localized: true }) },
       }),
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))

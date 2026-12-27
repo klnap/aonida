@@ -7,11 +7,12 @@ export const inventory = Module({
   api: { available: () => true },
 })
 
-const loan = Model.collection({
+const loan = Model({
   name: 'loan', localization: 'none',
-  fields: {
+  schema: {
     title: text({ required: true }),
     decision: text({
+      required: false,
       defaultValue: 'pending', validate: z.enum(['pending', 'approved']),
       access: { write: { operations: ['loans.approve', 'loans.rollback'] } },
     }),

@@ -17,21 +17,21 @@ Search uses the application database. No separate server, worker or shared resul
 import { Model } from 'aonida'
 import { text, richText } from 'aonida/fields'
 
-export default Model.collection({
+export default Model({
   name: 'article',
   content: { public: true },
   search: { fields: { title: 'high', description: 'medium', body: 'low' } },
   dashboard: { search: { exclude: ['internalNotes'] } },
-  fields: {
-    title: text({ content: { public: true, search: true } }),
-    description: text({ content: { public: true, search: true } }),
-    body: richText({ content: { public: true, search: true } }),
-    internalNotes: text(),
+  schema: {
+    title: text({ required: false, content: { public: true, search: true } }),
+    description: text({ required: false, content: { public: true, search: true } }),
+    body: richText({ required: false, content: { public: true, search: true } }),
+    internalNotes: text({ required: false }),
   },
 })
 ```
 
-The same configuration works with `Model.singleton()` for global discovery. Single-document Content operations don't accept list search.
+The same configuration works with `singleton: true` for global discovery. Single-document Content operations don't accept list search.
 
 - Without model configuration, the public field selection uses eligible title and slug text fields and registered module contributions. Title selection prefers title, name or label, then the first eligible scalar. Use `search.titleField` to choose a different eligible title. The model and the complete path must be public and the leaf must grant Content search. Credentials may narrow these grants further.
 - `search: { fields: ['title', 'description', 'body'] }` uses high weight for primary fields and medium elsewhere. A weighted map accepts high, medium, low or false. Declare at most 64 public paths. A module can contribute paths through `searchableFields`. Use dot paths such as `seo.summary`, `links.label` and `layout.hero.title`. Compilation validates the merged schema, including extensions, paths and weights.

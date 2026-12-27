@@ -4,12 +4,12 @@ import { Model, text, reference, array } from '../src/models/declarations.js'
 
 const content = { public: true }
 const model = 'editions'
-const editions = Model.collection({
+const editions = Model({
   name: model, localization: 'document', content,
-  fields: {
-    title: text({ content }), note: text({ content }),
-    related: reference(model, { content, many: true }),
-    items: array({ content, fields: { value: text({ content }) } }),
+  schema: {
+    title: text({ required: false, content }), note: text({ required: false, content }),
+    related: reference(model, { required: false, content, many: true }),
+    items: array({ required: false, content, fields: { value: text({ required: false, content }) } }),
   },
 })
 

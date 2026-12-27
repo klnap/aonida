@@ -242,7 +242,15 @@ try {
         }
         assert.equal('checkbox' in fields, false)
         assert.equal(fields.boolean().type, 'checkbox')
-        assert.deepEqual(Object.keys(root.Model).sort(), ['collection','singleton'])
+        assert.equal(typeof root.Model, 'function')
+        assert.deepEqual(Object.keys(root.Model), [])
+        const model = root.Model({ name: 'invoice', schema: { label: fields.text().trim().min(1) } })
+        const add = model.extend({ schema: { code: fields.text().optional() } })
+        const config = root.Config({ modules: [root.Module({ name: 'billing', models: [model] })], extensions: [add] })
+        assert.equal(config.modules[0].models[0].fields.length, 1)
+        assert.equal(config.extensions[0].fields[0].name, 'code')
+        assert.equal(Object.isFrozen(add.fields), true)
+        assert.throws(() => root.Config({ models: [model], extensions: [add, add] }), /code/)
         if(typeof root.createApp!=='function'||typeof createClient!=='function') process.exit(1)`,
       ],
       options,
@@ -269,7 +277,9 @@ createClient({})
       },
     )
     const source = await readFile(new URL('./fixtures/blog.ts.txt', import.meta.url), 'utf8')
-    await writeFile(config, source.replace("reference('author')", "reference('unknown')"))
+    const invalid = source.replace("reference('author'", "reference('unknown'")
+    assert.notEqual(invalid, source)
+    await writeFile(config, invalid)
     await assert.rejects(
       run(cli, ['config:validate', '--json'], options),
       (error) =>
@@ -294,6 +304,10 @@ createClient({})
     assert.equal(info.providers.email, 'non-delivering')
     await run(cli, ['types:generate', 'content.generated.ts'], options)
     // Compile the installed testing and query examples. Never run a documentation snippet.
+    const framework = await readFile(join(docs, 'model-engine.md'), 'utf8')
+    const examples = [...framework.matchAll(/```ts\r?\n([^]*?)\r?\n```/g)]
+    assert.equal(examples.length, 4)
+    await writeFile(join(cwd, 'framework.mts'), examples.map(match => match[1]).join('\n'))
     const caching = await readFile(join(docs, 'caching.md'), 'utf8')
     const cacheExamples = [...caching.split('## Published Content cache')[0].matchAll(/```ts\r?\n([^]*?)\r?\n```/g)]
     assert.equal(cacheExamples.length, 9)
@@ -377,6 +391,7 @@ createClient({})
           'query.mts',
           'testing.mts',
           'cache.mts',
+          'framework.mts',
           'starter/app.config.ts',
           'configuration.mts',
           'module-example.mts',

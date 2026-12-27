@@ -29,7 +29,7 @@ This comparison predates expanded Dashboard and Management authorization. Its Su
 
 Jobs, Media, Notifications, and every other independently developed module must integrate with this IAM contract before its Dashboard surface is exposed to ordinary users:
 
-- Register stable, module-namespaced permission IDs through the runtime permission registry. Do not reuse a Core or another module's permission ID. Keep Super Admin-only and protected capabilities unassignable to ordinary roles.
+- Register stable, module-namespaced permission IDs through the runtime permission registry. Do not reuse a Framework permission ID or another module's permission ID. Keep Super Admin-only and protected capabilities unassignable to ordinary roles.
 - Enforce permissions in the authoritative server operation before reading protected data, evaluating user-controlled query criteria, performing side effects, or returning results. Dashboard navigation, hidden buttons, route guards, and client-supplied permission lists are presentation only.
 - Classify every Management API operation in `managementOperations`. Use a concrete permission rule for supported human and machine actors; leave unclassified and unsupported operations denied. Do not route a module operation around the Management API authorization gate.
 - Derive the target resource and actor from the trusted request actor and server-side module state. Never accept caller-supplied actor IDs, role claims, tenant/resource ownership, or elevated permission lists.

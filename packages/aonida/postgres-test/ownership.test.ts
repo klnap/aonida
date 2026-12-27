@@ -7,10 +7,10 @@ import { compilePostgresSchema } from '../src/database/postgres/schema.js'
 import { Model, reference } from '../src/models/declarations.js'
 import { withDatabase } from '../../../tooling/testing/postgres/support.js'
 
-const articles = Model.collection({
-  name: 'articles', lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: {
-    author: reference('authors'),
-    topics: reference('topics', { many: true }),
+const articles = Model({
+  name: 'articles', lifecycle: { drafts: true, revisions: true }, localization: 'field', schema: {
+    author: reference('authors', { required: false }),
+    topics: reference('topics', { required: false, many: true }),
   },
 })
 const authors = { id: 'authors', fields: [{ name: 'name', type: 'text' }] } as const

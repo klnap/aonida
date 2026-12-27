@@ -17,10 +17,10 @@ A group is a display label. Set **Language group** in Dashboard Settings → Loc
 
 ### Example Usage
 
-After initialization, review a partial configuration against the current installation. The same locale metadata works with `app.locale.registerLocale` and `app.locale.updateLocale`.
+After initialization, review a partial configuration against the current installation. The same locale metadata works with `locale.registerLocale` and `locale.updateLocale`.
 
 ```ts
-const plan = await app.locale.planConfiguration({
+const plan = await app.run(({ locale }) => locale.planConfiguration({
   version: 1,
   localization: {
     locales: [
@@ -39,9 +39,9 @@ const plan = await app.locale.planConfiguration({
       { code: 'zh-Hant-TW', group: 'Chinese', fallback: 'zh-Hant' },
     ],
   },
-})
+}))
 // After reviewing the changes and blockers on this installation
-if (plan.eligible && plan.changesRequired) await app.locale.applyConfiguration(plan)
+if (plan.eligible && plan.changesRequired) await app.run(({ locale }) => locale.applyConfiguration(plan))
 ```
 
 Omit a property to preserve it. Send `null` to clear it. A chain can contain up to 16 distinct registered locales including the requested one. Duplicate declarations, cycles, self-links and unknown targets are rejected. Remove inbound links before deleting a locale. Configuration application rechecks the plan under the project lock.

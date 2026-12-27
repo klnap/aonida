@@ -155,7 +155,7 @@ For a disposable reset, stop **every** process using the file, verify ownership,
 
 ## Example Usage — Custom inventory module
 
-Core supplies an owner-bound App view in module setup, services and API factories. Another module using the same key has a different journal. Keep reservations inside an authoritative database transaction.
+Framework supplies an owner-bound App view in module setup, services and API factories. Another module using the same key has a different journal. Keep reservations inside an authoritative database transaction.
 
 ```ts
 import { cache } from 'aonida'
@@ -169,7 +169,7 @@ const inventory = Module({
   }),
 })
 const shop = await createApp(Config({ database, modules: [inventory], providers: { cache: memoryCache() } }))
-const units: number = await shop.modules.get('inventory').summary()
+const units: number = await shop.services.inventory.summary()
 await shop.close()
 ```
 
@@ -212,7 +212,7 @@ Use a matching application build and authoritative writable PostgreSQL primary f
 
 ```ts
 import { Config, memoryCache } from 'aonida'
-import { article } from './src/models/article.many.js'
+import article from './src/models/article.many.js'
 
 export default Config({
   database: { url: process.env.DATABASE_URL! },

@@ -107,8 +107,8 @@ describe('PostgreSQL reference lifecycle concurrency', () => {
   test('independent edits can share a target and Media while a competing source edit is rejected', async () => {
     await withDatabase(async (url, sql) => {
       await migrate({ url, folder: playgroundMigrations })
-      const asset = Model.collection({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } })
-      const story = Model.collection({ name: 'story', localization: 'none', fields: { title: text(), cover: media() } })
+      const asset = Model({ name: 'asset', localization: 'none', upload: true, schema: { title: text({ required: false }) } })
+      const story = Model({ name: 'story', localization: 'none', schema: { title: text({ required: false }), cover: media({ required: false }) } })
       const config = { models: [...models, asset, story], database: postgres({ url, maxConnections: 4 }) }
       const schema = compilePostgresSchema(compileAppSchema(config))
       const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })

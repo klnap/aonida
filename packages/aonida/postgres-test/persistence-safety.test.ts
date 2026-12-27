@@ -21,12 +21,12 @@ test('disabled and removed module persistence remains intact without runtime reg
   await cp(join(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations'), folder, {
     recursive: true,
   })
-  const item = Model.collection({
+  const item = Model({
     name: 'catalogItem',
     localization: 'none',
-    fields: {
-      title: text(),
-      related: reference('articles', { many: true }),
+    schema: {
+      title: text({ required: false }),
+      related: reference('articles', { required: false, many: true }),
     },
   })
   const archive = Module({
@@ -38,7 +38,7 @@ test('disabled and removed module persistence remains intact without runtime reg
     ],
   })
   const active = {
-    models: [Model.collection({ name: 'articles', allowExtensions: ['archive'], localization: 'none', fields: { title: text() } })],
+    models: [Model({ name: 'articles', allowExtensions: ['archive'], localization: 'none', schema: { title: text({ required: false }) } })],
     modules: [archive],
   }
   const activeSchema = compileAppSchema(active)
