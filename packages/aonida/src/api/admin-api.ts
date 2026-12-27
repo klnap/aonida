@@ -83,7 +83,7 @@ async function withThumbnailProcessingSlot<T>(operation: () => Promise<T>): Prom
   }
 }
 
-export function createAdminAPI(runtime: AppServices, options: { readonly origin?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly runRequest: RunAppRequest; readonly execute?: (name: string, input: unknown, options: { idempotencyKey?: string }) => Promise<unknown>; readonly comments?: (request: Request, actor: HumanActor) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
+export function createAdminAPI(runtime: AppServices, options: { readonly origin?: string; readonly apiPath?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly runRequest: RunAppRequest; readonly execute?: (name: string, input: unknown, options: { idempotencyKey?: string }) => Promise<unknown>; readonly comments?: (request: Request, actor: HumanActor) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
   const app = new Hono()
   let activeTransfers = 0
   const maxConcurrentTransfers = 2
@@ -637,7 +637,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
 
   app.get('/api/admin/management/v1/openapi.json', context => {
-    const render = () => JSON.stringify(managementOpenApi(runtime.modules.management))
+    const render = () => JSON.stringify(managementOpenApi(runtime.modules.management, options.apiPath ?? '/api'))
     return context.body(runtime.staticJSON?.('management-openapi', render) ?? render(), 200, {
       'Content-Type': 'application/json',
     })
@@ -3232,8 +3232,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const actor = currentActor()
       if (!actor) throw new OperationError('INVALID_OPERATION', 'An authenticated actor is required.')
       context.header('Cache-Control', 'private, no-store')
+      const origin = options.origin ?? context.req.header('origin') ?? ''
+      const apiBase = origin ? new URL(`${(options.apiPath ?? '/api').replace(/\/$/, '')}/`, origin).toString() : ''
       return context.json(await runtime.media.createUploadTransfer({ model: requiredString(body.model, 'model'), filename: requiredString(body.filename, 'filename'),
-        contentType: requiredString(body.contentType, 'contentType'), size: body.size, subject: actor.id, origin: options.origin ?? context.req.header('origin') ?? '' }), 201)
+        contentType: requiredString(body.contentType, 'contentType'), size: body.size, subject: actor.id, origin: apiBase }), 201)
     } catch (error) { return handleError(context, error) }
   })
 

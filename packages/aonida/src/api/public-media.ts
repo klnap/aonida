@@ -5,11 +5,11 @@ import { parseByteRange } from './media-range.js'
 
 const path = '/api/content/v1/media/assets'
 
-export function localPublicMediaPolicy(port: number, configuredIds?: string): ContentAPIOptions['publicMediaUrl'] {
+export function localPublicMediaPolicy(port: number, configuredIds?: string, apiPath = '/api'): ContentAPIOptions['publicMediaUrl'] {
   if (!configuredIds?.trim()) return undefined
   const ids = new Set(configuredIds.split(',').map(value => value.trim()))
   if ([...ids].some(id => !isDocumentId(id))) throw new Error('DASHBOARD_PUBLIC_MEDIA_IDS must contain comma-separated asset document IDs.')
-  return ({ model, id }) => model === 'assets' && ids.has(id) ? `http://127.0.0.1:${port}${path}/${id}` : undefined
+  return ({ model, id }) => model === 'assets' && ids.has(id) ? `http://127.0.0.1:${port}${apiPath.replace(/\/$/, '')}${path.slice('/api'.length)}/${id}` : undefined
 }
 
 export function createLocalPublicMediaAPI(runtime: AppServices): Hono {
