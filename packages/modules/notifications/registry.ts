@@ -40,12 +40,14 @@ function safeResource(resource: NotificationResource | undefined): NotificationR
   return { ...resource }
 }
 
-export class NotificationRegistry {
-  readonly #definitions = new Map<string, NotificationDefinition>()
+type RegisteredNotification = NotificationDefinition & { readonly owner?: string }
 
-  constructor(definitions: readonly NotificationDefinition[] = []) {
+export class NotificationRegistry {
+  readonly #definitions = new Map<string, RegisteredNotification>()
+
+  constructor(definitions: readonly RegisteredNotification[] = []) {
     for (const definition of definitions) {
-      if (!namePattern.test(definition.name) || !categoryPattern.test(definition.category) || this.#definitions.has(definition.name) ||
+      if (definition.name.length > 120 || !namePattern.test(definition.name) || !categoryPattern.test(definition.category) || this.#definitions.has(definition.name) ||
           !definition.channels.length || new Set(definition.channels).size !== definition.channels.length ||
           definition.channels.some(channel => channel !== 'inApp' && channel !== 'email') ||
           !/^([a-z][a-z0-9_-]*\.)+[a-z][a-zA-Z0-9_-]*$/.test(definition.messageKey) || typeof definition.validate !== 'function' ||
@@ -64,7 +66,7 @@ export class NotificationRegistry {
     return available.length ? [{ name, category, channels: available, optional: optional !== false, messageKey }] : []
   }) }
 
-  validate(input: NotificationSendInput): { definition: NotificationDefinition; recipients: readonly string[]; resource: NotificationResource | null } {
+  validate(input: NotificationSendInput): { definition: RegisteredNotification; recipients: readonly string[]; resource: NotificationResource | null } {
     if (!input || typeof input !== 'object') throw new OperationError('INVALID_OPERATION', 'Notification input is invalid.')
     const definition = this.#definitions.get(input.type)
     if (!definition) throw new OperationError('INVALID_OPERATION', `Notification type "${input.type}" is not registered.`)
@@ -72,7 +74,7 @@ export class NotificationRegistry {
         input.recipients.some(id => typeof id !== 'string' || !/^user:[A-Za-z0-9_-]{1,128}$/.test(id))) {
       throw new OperationError('INVALID_OPERATION', 'Notifications require one or more eligible user recipients.')
     }
-    if (!input.idempotencyKey || input.idempotencyKey.length > 200 || input.idempotencyKey.includes('\0')) {
+    if (typeof input.idempotencyKey !== 'string' || !input.idempotencyKey || input.idempotencyKey.length > 200 || input.idempotencyKey.includes('\0')) {
       throw new OperationError('INVALID_OPERATION', 'Notification idempotency key is invalid.')
     }
     if (!input.data || Object.getPrototypeOf(input.data) !== Object.prototype || !jsonValue(input.data) || JSON.stringify(input.data).length > 8192 || !definition.validate(input.data)) {
@@ -101,12 +103,14 @@ export function createNotificationAPI(registry: NotificationRegistry, storage: N
     categories: registry.categories(emailDelivery !== undefined),
     async send(input, options) {
       const { definition, recipients, resource } = registry.validate(input)
+      // The registry supplies the owner. A caller cannot select a different module through its payload.
+      const occurrence = JSON.stringify([definition.owner, definition.name, input.idempotencyKey])
       const write = async (target: NotificationStorage, tx?: DatabaseTransaction) => {
         const storageId = (id: string) => id.slice('user:'.length)
         let created = 0
         let duplicates = 0
         let skipped = 0
-        for (const recipientId of recipients) {
+        for (const recipientId of [...recipients].sort()) {
           const userId = storageId(recipientId)
           const recipientPreferences = new Map((await target.preferences(userId)).map(item => [`${item.category}:${item.channel}`, item.enabled]))
           const inApp = definition.channels.includes('inApp') && recipientPreferences.get(`${definition.category}:inApp`) !== false
@@ -117,7 +121,7 @@ export function createNotificationAPI(registry: NotificationRegistry, storage: N
             const record: StoredNotificationInput = {
               type: input.type, category: definition.category, recipientId: userId, data: input.data,
               actorId: input.actorId ?? null, resource, groupKey: input.groupKey ?? null,
-              idempotencyKey: input.idempotencyKey,
+              idempotencyKey: occurrence,
             }
             outcome = await target.create(record)
           }
@@ -128,7 +132,7 @@ export function createNotificationAPI(registry: NotificationRegistry, storage: N
             if (!tx?.jobs) throw new OperationError('QUEUE_NOT_CONFIGURED', 'Notification email requires configured durable job storage.')
             await emailDelivery!.enqueue(tx, {
               recipientId: userId, type: input.type, data: input.data, resource,
-              idempotencyKey: `${input.idempotencyKey}:email`,
+              idempotencyKey: `${occurrence}:email`,
             })
           }
         }

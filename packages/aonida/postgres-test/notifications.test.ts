@@ -2,6 +2,7 @@ import { createAppServices } from 'aonida/internal'
 import type { App } from 'aonida/internal'
 import { describe, expect, test } from 'vite-plus/test'
 import { smtpAdapter } from '../../providers/email/smtp/src/index.js'
+import { nativeNotificationTypes } from '../../modules/notifications/builtins.js'
 import { Notification } from "../../modules/notifications/index.js"
 import { postgres } from '../src/database/postgres/index.js'
 import { join } from 'node:path'
@@ -70,6 +71,55 @@ describe('persistent notifications', () => {
       } finally { await runtime.close() }
     })
   }, 120_000)
+
+  test('separates notification occurrences across types and groups with atomic email-only retries', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder })
+      for (const id of ['buyer', 'reviewer']) {
+        await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${id + '@example.test'}, true)`
+        await sql`INSERT INTO public.cms_users (user_id) VALUES (${id})`
+      }
+      const category = 'orders.shipments'
+      const shipped = Notification<Readonly<Record<string, unknown>>>({
+        name: 'orders.shipped', category, channels: ['inApp', 'email'],
+        messageKey: 'modules.orders.shipped', email: nativeNotificationTypes[0]!.email!,
+        validate(value): value is { number: string } {
+          return typeof value === 'object' && value !== null && 'number' in value && typeof value.number === 'string'
+        },
+      })
+      const runtime = await createAppServices({
+        models: [], database: postgres({ url, maxConnections: 4 }),
+        modules: [{ name: 'orders', notifications: [shipped, { ...shipped, name: 'orders.returned' }] }],
+        providers: { email: { name: 'test-capture', delivers: true, async send() { throw Error('unexpected delivery') } } },
+      })
+      try {
+        const store = runtime.database!.documents.notifications!
+        const event = { type: shipped.name, recipients: ['user:buyer', 'user:reviewer', 'user:buyer'],
+          data: { number: 'A17' }, idempotencyKey: 'shipment-42', groupKey: 'orders' }
+        const totals = async () => sql`SELECT
+          (SELECT count(*)::int FROM public.cms_notifications) AS inbox,
+          (SELECT count(*)::int FROM public.cms_job_execution WHERE job_name='notifications.email.deliver') AS jobs`
+        await store.savePreferences('buyer', [{ category, channel: 'email', enabled: true }])
+        await expect(runtime.notifications.send({ ...event, data: {} })).rejects.toThrow()
+        await expect(runtime.database!.transaction(async transaction => {
+          await runtime.notifications.send(event, { transaction })
+          throw Error('rollback shipment')
+        })).rejects.toThrow('rollback shipment')
+        expect(await totals()).toMatchObject([{ inbox: 0, jobs: 0 }])
+        const results = await Promise.all([event, { ...event, recipients: ['user:reviewer', 'user:buyer'] }]
+          .map(input => runtime.notifications.send(input)))
+        expect(results.map(result => result.created).sort()).toEqual([0, 2])
+        expect(await totals()).toMatchObject([{ inbox: 2, jobs: 1 }])
+        await runtime.notifications.send({ ...event, type: 'orders.returned' })
+        await runtime.notifications.send({ ...event, idempotencyKey: 'shipment-43' })
+        expect(await totals()).toMatchObject([{ inbox: 6, jobs: 3 }])
+        await store.savePreferences('buyer', [{ category, channel: 'inApp', enabled: false }, { category, channel: 'email', enabled: true }])
+        const email = { ...event, recipients: ['user:buyer'], idempotencyKey: 'shipment-44' }
+        await Promise.all([runtime.notifications.send(email), runtime.notifications.send(email)])
+        expect(await totals()).toMatchObject([{ inbox: 6, jobs: 4 }])
+      } finally { await runtime.close() }
+    })
+  }, 30000)
 
   test('registers custom types, persists atomically, enforces recipient scope, preferences and retention', async () => {
     await withDatabase(async (url, sql) => {

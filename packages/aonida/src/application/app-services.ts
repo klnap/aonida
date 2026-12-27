@@ -262,7 +262,8 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const blocks = new BlockRegistry()
   for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.name, fields)
   const richText = new RichTextFeatureRegistry(orderedModules)
-  const notifications = new NotificationRegistry(orderedModules.flatMap(module => module.notifications ?? []))
+  const notifications = new NotificationRegistry(orderedModules.flatMap(module =>
+    (module.notifications ?? []).map(definition => ({ ...definition, owner: module.name }))))
   const models = new ModelRegistry(config.models, orderedModules, fields, config)
   const permissions = new security.rbac.catalog(orderedModules, models.getAll())
   const events = new Set(orderedModules.flatMap(module => module.events ?? []))

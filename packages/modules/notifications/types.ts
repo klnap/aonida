@@ -81,7 +81,7 @@ export interface NotificationSendInput {
   readonly data: Readonly<Record<string, unknown>>
   readonly actorId?: string
   readonly resource?: NotificationResource
-  /** Stable logical event identity. Retries with the same recipient and key are idempotent. */
+  /** Stable logical event identity. Scoped to the registering module, type, recipient and channel. Grouping does not affect retries. */
   readonly idempotencyKey: string
   readonly groupKey?: string
 }
