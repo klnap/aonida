@@ -39,10 +39,13 @@ type Descriptor<D> = {
     : D[K]
 }
 type Edges = NonNullable<ModuleContract['modules']>
+// Index only the supplied edge lists. A missing optional or required key
+// must not erase the literal names on the other list.
+type PeerNames<M extends Edges> = Extract<M[keyof M & keyof Edges], readonly string[]>[number]
 type Context<S extends Schema, P extends object, M extends Edges, Q extends ExtensionPoints> = ModuleServiceContext<
   Readonly<Options<S>>,
   {
-    [K in NonNullable<M['required'] | M['optional']>[number]]: K extends keyof P ? P[K] : unknown
+    [K in PeerNames<M>]: K extends keyof P ? P[K] : unknown
   }
 > & { readonly contributions: PointValues<Q> }
 type Tools<C, F> = C & { readonly services: Readonly<F> }
@@ -185,8 +188,15 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
     ...(api && { api: methods ? ({ app }: ModuleServiceContext) => {
       const bound = { ...methods } as Record<string, unknown>
       for (const [key, name] of bindings)
-        bound[key] = (input: unknown, options?: { idempotencyKey?: string; locale?: string }) =>
-          app.api.execute(name, input, options)
+        bound[key] = (input: unknown, options?: { idempotencyKey?: string; locale?: string }) => {
+          // The host may pass a verified actor to api.execute. Public service
+          // methods always take their authority from the current execution.
+          const { idempotencyKey, locale } = options ?? {}
+          return app.api.execute(name, input, {
+            ...(idempotencyKey !== undefined && { idempotencyKey }),
+            ...(locale !== undefined && { locale }),
+          })
+        }
       return Object.freeze(bound)
     } : api }),
     ...(definition.permissions && { permissions: immutable(definition.permissions) }),
