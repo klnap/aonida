@@ -170,6 +170,7 @@ test('identity coalesces per request while role refresh revokes stale authority'
     if (result.status !== 'ok') throw Error('Expected current role')
     expect(result.actor).toMatchObject({ superAdmin: false, permissions: ['documents:read'], roles: ['reader'] })
     resolveUserAccess.mockResolvedValueOnce({ ...access, permissions: [], roles: [] })
+    expect(await auth.currentActor({ ...result.actor, superAdmin: true })).toBeUndefined()
     const narrowed = await auth.currentActor(result.actor)
     expect(narrowed).toMatchObject({ permissions: [], roles: [] })
     expect(auth.sessionId(narrowed!)).toBe('verified')
@@ -180,6 +181,8 @@ test('identity coalesces per request while role refresh revokes stale authority'
     query.mockResolvedValueOnce({ rowCount: 0 })
     expect(await auth.currentActor(result.actor)).toBeUndefined()
     resolveUserAccess.mockRejectedValueOnce(Error('private provider details'))
+    expect(await auth.currentActor(result.actor)).toBeUndefined()
+    resolveUserAccess.mockRejectedValueOnce(Error('private provider details'))
     expect(await auth.roleActor(request)).toEqual({ status: 'unavailable' })
     query.mockRejectedValueOnce(Object.assign(Error('private database details'), { code: '42P01' }))
     expect(await auth.sessionIdentity(browserRequest())).toEqual({ status: 'unavailable' })
@@ -187,6 +190,7 @@ test('identity coalesces per request while role refresh revokes stale authority'
       { level: 'debug', component: 'authentication', event: 'identity.reused', count: 1 },
       { level: 'debug', component: 'authentication', event: 'identity.loaded', count: 1 },
       { level: 'debug', component: 'authentication', event: 'identity.denied', count: 1 },
+      { level: 'error', component: 'authentication', event: 'role-refresh.failed', code: 'AUTH_UNAVAILABLE' },
       { level: 'error', component: 'authentication', event: 'role-actor.failed', code: 'AUTH_UNAVAILABLE' },
       { level: 'error', component: 'authentication', event: 'identity.failed', code: 'AUTH_SCHEMA_MISSING' },
     ])

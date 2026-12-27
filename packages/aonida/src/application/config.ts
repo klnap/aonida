@@ -132,7 +132,9 @@ export function Config(input: ConfigInput) {
     passwordRecovery: true, blockedPasswordSha256: true, checkBreachedPasswords: true, legacyPasswordUntil: true,
     identityProviders: true, emailOtp: true, requireEmailCode: true, authorizePasswordRecovery: true, trustedProxyHeader: true,
   })
-  if (input.providers !== undefined) checkKeys(input.providers, 'providers', { cache: true, storage: true, translation: true, email: true, upload: true })
+  if (input.providers !== undefined) checkKeys(input.providers, 'providers', { queue: true, cache: true, storage: true, translation: true, email: true, upload: true })
+  if (input.providers?.queue !== undefined && typeof input.providers.queue?.start !== 'function')
+    throw new ConfigurationError('providers.queue requires a worker transport with start().')
   if (input.api !== undefined) checkKeys(input.api, 'api', { path: true })
   if (input.dashboard !== undefined) checkKeys(input.dashboard, 'dashboard', { path: true, i18n: true, entry: true, styles: true, favicon: true, developerTools: true })
   if (input.dashboard?.developerTools !== undefined) checkKeys(input.dashboard.developerTools, 'dashboard.developerTools', {
