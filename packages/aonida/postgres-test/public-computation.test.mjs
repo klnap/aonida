@@ -15,7 +15,7 @@ const writer = Model({
     last: text({ required: false, content }),
     privateNote: text({ required: false }),
     full: label(field('first'), { op: 'literal', value: ' ', valueType: 'string' }, field('last')),
-    display: label({ required: false, op: 'literal', value: 'By ', valueType: 'string' }, field('full')),
+    display: label({ op: 'literal', value: 'By ', valueType: 'string' }, field('full')),
   },
 })
 const post = Model({
