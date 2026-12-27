@@ -11,7 +11,7 @@ The Playground includes opt-in examples for the public Dashboard extension and m
 
 ## Example Usage
 
-The browser example is in `apps/playground/dashboard/examples.tsx`. It registers application declarations and a module-owned plan, then `dashboard/config.tsx` adds them only when the opt-in flag is enabled.
+In a Dashboard browser entry, add application declarations to `extensions`. The Playground also registers a module-owned plan when the browser example is enabled.
 
 ```tsx
 import { Dashboard } from 'aonida/dashboard'
@@ -30,4 +30,4 @@ export default Dashboard({
 
 Extension components receive `{ context, children? }`. Use `wrap` when a custom layout should preserve the built-in content, and reserve `replace` for a component that renders the full target itself. The Playground's slug control is registered only for the existing `articles.slug` field. Keep browser components free of server app, database, provider, and credential imports. Extension visibility does not grant authorization. Backend operations remain responsible for access checks. See [Dashboard extension plans](extension-plan.md) for target behavior, conflicts, and scoping.
 
-The model-defaults example is in `apps/playground/examples/model-defaults.ts`. It gives `categories` and the `example` module a wide `name` column. Other root models opt out because they may have different fields. It does not alter model storage or access rules. Model defaults can affect generated schema when they include localization or lifecycle settings, so review migrations before applying such changes. See [Model defaults](model-defaults.md) for inheritance and safety details.
+The model-defaults example gives `categories` and the `example` module a wide `name` column. Other root models opt out because they may have different fields. It does not alter model storage or access rules. Model defaults can affect generated schema when they include localization or lifecycle settings, so review migrations before applying such changes. See [Model defaults](model-defaults.md) for inheritance and safety details.
