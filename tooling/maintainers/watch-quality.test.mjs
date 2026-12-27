@@ -56,3 +56,28 @@ test('fails closed on absent, failed, unrelated or unavailable checks', async ()
     ),
   ).rejects.toThrow('offline')
 })
+
+test('keeps watching a long matrix without repeating unchanged status or waiting forever', async () => {
+  const running = { ...run, status: 'in_progress', conclusion: '' }
+  const seen = []
+  let probes = 0
+  await watchQuality(
+    'main',
+    sha,
+    () => (++probes === 80 ? run : running),
+    (state) => seen.push(state),
+    noop,
+  )
+  expect(seen).toEqual(['7 in_progress', '7 completed success'])
+  let waits = 0
+  await expect(
+    watchQuality(
+      'main',
+      sha,
+      () => running,
+      noop,
+      () => waits++,
+    ),
+  ).rejects.toThrow('timeout')
+  expect(waits).toBe(120)
+})
