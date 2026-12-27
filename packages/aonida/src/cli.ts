@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { watch, writeFileSync, readFileSync } from 'node:fs'
 import { developmentStatus, recordDevelopment } from './application/development-status.js'
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
+import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
 import { ConfigurationError } from './errors.js'
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -174,6 +175,9 @@ async function run(): Promise<number> {
   // method was known. Re-link captured references before starting any services.
   if (watchWorker && changed && imports.length && !restore) return reloadFacades
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
+  const discoveryCommand = ['config:validate', 'app:info', 'types:generate', 'build'].includes(command) || watchWorker
+  const features = discoveryCommand ? await discoverFeatures({ root, source, config }) : undefined
+  if (features && command !== 'build') await writeFeatureManifest(root, features.manifest)
   if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
     requireProductionLogin(config)
   }
@@ -254,6 +258,7 @@ async function run(): Promise<number> {
       commands: commandNames,
       development: await developmentStatus(),
       models: schema.models.map(model => model.id).sort(),
+      features: features?.manifest.entries ?? [],
       schema: schema.models.map(model => ({ id: model.id, singleton: model.singleton, localization: model.localization, fields: fieldCatalog(model.fields) })),
       nativeOwners: (await import('./database/postgres/native-owners.js')).nativeOwnerIds,
       dependencies: activeModules.map(module => ({ name: module.name, required: module.modules?.required ?? [], optional: module.modules?.optional ?? [] })),
@@ -503,7 +508,8 @@ async function run(): Promise<number> {
         }],
       })
       if (!result.success) throw commandFailure('Could not compile app.config.ts and its server modules.')
-      await buildDashboard(config, root, join(staging, 'dashboard'))
+      await writeFeatureManifestTo(join(staging, 'features.json'), features!.manifest)
+      await buildDashboard(config, root, join(staging, 'dashboard'), features)
       const previous = `${staging}-previous`
       const hadBuild = await rename(built, previous).then(() => true, error => {
         if (error.code !== 'ENOENT') throw error
@@ -532,7 +538,7 @@ async function run(): Promise<number> {
     if (!useBuild) {
       phase = 'dashboard'
       const { developDashboard } = await import('./application/dashboard-build.js')
-      dashboard = await developDashboard(config, root, port, application.url)
+      dashboard = await developDashboard(config, root, port, application.url, features)
     }
     if (watchWorker) await recordDevelopment({ phase: 'ready' })
     p.log.info(`aonida. listening on http://127.0.0.1:${port}/dashboard`)
@@ -552,6 +558,8 @@ function present(value: unknown, title: string): void {
 
 function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
   const check = diagnosticFromError(error, root)
+  const feature = featureDiagnostic(error)
+  if (feature) return { ...check, code: 'INVALID_CONFIG', message: feature, remediation: 'Check the registered feature entries and their Dashboard imports.' }
   if (phase === 'configuration' && typeof Bun === 'undefined' && check.code === 'IMPORT_FAILED' && command !== 'start' && !(command === 'dev' && argument === '--built'))
     return { ...check, remediation: 'Check app.config.ts imports and package exports. Run bun run aonida <command> to resolve .js imports of TypeScript sources.' }
   if ((command === 'search:status' || command === 'search:reindex') && !(error instanceof Error && commandFailures.has(error))) {
@@ -575,13 +583,35 @@ function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
 }
 
 async function watchDevelopment(): Promise<number> {
-  let worker: ReturnType<typeof Bun.spawn> | undefined
+  let worker: { kill(signal: 'SIGTERM'): void; exited: Promise<number> } | undefined
+  let changed = false
+  let resumeChange: (() => void) | undefined
+  let watchers: ReturnType<typeof watch>[] = []
   const stop = new AbortController()
-  const shutdown = () => { stop.abort(); worker?.kill('SIGTERM') }
+  const shutdown = () => { stop.abort(); resumeChange?.(); worker?.kill('SIGTERM') }
+  const refreshWatchers = async () => {
+    for (const watcher of watchers) watcher.close()
+    const moduleRoots = await registeredModuleRoots(source)
+    const paths = [...new Set([root, ...moduleRoots])]
+    watchers = paths.map(path => watch(path, { recursive: true, signal: stop.signal }, (_, file: string | Buffer | null) => {
+      const changedPath = file?.toString().replaceAll('\\', '/')
+      if (changedPath && /(?:^|\/)(?:\.git|\.aonida|\.tbd|node_modules)(?:\/|$)/.test(changedPath)) return
+      if (changedPath && !(/\.([cm]?[jt]sx?|json)$|(?:^|\/)\.env(?:\.|$)/.test(changedPath))) return
+      // Bun watches server imports and Vite handles browser HMR. Restart only for
+      // discovery inputs, or for any repair while a failed worker is waiting.
+      if (worker && changedPath && !/(?:^|\/)(?:app\.config\.ts|dashboard\.tsx|dashboard\/index\.tsx|(?:dashboard|notifications\/(?:emails|sms))\/i18n\/[^/]+\.ts|\.env(?:\..*)?)$/.test(changedPath)) return
+      changed = true
+      resumeChange?.()
+      worker?.kill('SIGTERM')
+    }))
+  }
   process.once('SIGINT', shutdown)
   process.once('SIGTERM', shutdown)
   try {
     while (!stop.signal.aborted) {
+      changed = false
+      await refreshWatchers()
+      if (stop.signal.aborted) return 0
       worker = Bun.spawn([process.execPath, '--watch', import.meta.path, '__dev-worker'], {
         cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',
         env: { ...process.env, AONIDA_DEV_SUPERVISOR: String(process.pid) },
@@ -589,21 +619,17 @@ async function watchDevelopment(): Promise<number> {
       const exit = await worker.exited
       worker = undefined
       if (stop.signal.aborted) return 0
+      if (changed) continue
       if (exit === reloadFacades) continue
       if (exit !== 75) return exit
       // An unsuccessful import may never enter Bun's module graph. Wait for a project edit
       // before relaunching, rather than continuously retrying invalid code or startup.
-      await new Promise<void>((done, reject) => {
-        const watcher = watch(root, { recursive: true, signal: stop.signal }, (_, file) => {
-          if (!file || /(^|[/\\])(node_modules|\.git|\.aonida)([/\\]|$)/.test(file)) return
-          if (/\.([cm]?[jt]sx?|json)$|(^|[/\\])\.env(\.|$)/.test(file)) watcher.close()
-        })
-        watcher.once('close', done)
-        watcher.once('error', reject)
-      })
+      if (!changed && !stop.signal.aborted) await new Promise<void>(done => { resumeChange = done })
+      resumeChange = undefined
     }
     return 0
   } finally {
+    for (const watcher of watchers) watcher.close()
     process.off('SIGINT', shutdown)
     process.off('SIGTERM', shutdown)
   }
