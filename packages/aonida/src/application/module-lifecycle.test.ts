@@ -92,31 +92,40 @@ describe('module lifecycle', () => {
 
   test('cleans initialized modules when a later setup fails', async () => {
     const calls: string[] = []
-    const lifecycle = createModuleLifecycle()
-    await expect(
-      lifecycle.initialize(
-        [
-          {
-            name: 'base',
-            setup: () => () => {
-              calls.push('close:base')
-            },
-          },
-          {
-            name: 'feature',
-            modules: { required: ['base'] },
-            setup: () => {
-              throw new Error('failed to start')
-            },
-          },
-        ],
-        {} as App,
-        new AbortController().signal,
-      ),
-    ).rejects.toThrow('failed to start')
+    const startupError = new Error('failed to start')
+    let fail = true
+    const modules = [
+      {
+        name: 'base',
+        setup: () => () => {
+          calls.push('close:base')
+        },
+      },
+      {
+        name: 'middle',
+        modules: { required: ['base'] },
+        setup: (context: { onDispose(dispose: () => void): void }) => {
+          context.onDispose(() => {
+            calls.push('close:middle')
+          })
+          if (fail) throw startupError
+        },
+      },
+      { name: 'later', modules: { required: ['middle'] }, setup: () => { calls.push('start:later') } },
+    ] satisfies readonly Module[]
+    const failed = createModuleLifecycle()
+    await expect(failed.initialize(modules, {} as App, new AbortController().signal)).rejects.toBe(startupError)
     expect(calls).toEqual([])
-    await lifecycle.close()
-    expect(calls).toEqual(['close:base'])
+    const closing = failed.close()
+    expect(failed.close()).toBe(closing)
+    await closing
+    expect(calls).toEqual(['close:middle', 'close:base'])
+
+    fail = false
+    const recovered = createModuleLifecycle()
+    await recovered.initialize(modules, {} as App, new AbortController().signal)
+    await recovered.close()
+    expect(calls).toEqual(['close:middle', 'close:base', 'start:later', 'close:middle', 'close:base'])
   })
 
   test('reports setup contract violations and still releases earlier resources', async () => {

@@ -47,7 +47,7 @@ After the in-memory check, a fresh framework package reproduced the result witho
 
 ## Stage 16 modular framework
 
-**LOCAL QUALIFICATION** [Wave 1](architecture/foundation.md#stage-16-modular-framework-roadmap) covers module method maps, direct dependencies, permission declarations, cancellation, scoped operation authority and [identity](aonida/application.md#current-actor-and-user). The [installed consumer](../packages/aonida/postgres-test/package-migrations.test.ts) checks public cross-module operations and rollback. [Encrypted extraction](../packages/aonida/postgres-test/encryption.test.mjs) preserves indexed values, publications and revision identity. Existing security and F8 decisions remain open. No enterprise SSO or production Remote MCP qualification.
+**LOCAL QUALIFICATION** [Wave 1](architecture/foundation.md#stage-16-modular-framework-roadmap) covers module method maps, direct dependencies, permission declarations, cancellation, scoped operation authority and [identity](aonida/application.md#current-actor-and-user). The [installed consumer](../tests/integration/package-migrations.integration.test.ts) checks public cross-module operations and rollback. [Encrypted extraction](../packages/aonida/postgres-test/encryption.test.mjs) preserves indexed values, publications and revision identity. Existing security and F8 decisions remain open. No enterprise SSO or production Remote MCP qualification.
 
 ## Generated server facades
 
