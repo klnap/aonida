@@ -1,0 +1,117 @@
+import { parse } from 'acorn'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const valid = /^[a-z][A-Za-z0-9]{0,62}$/
+const binding = (name: string) => name[0]!.toUpperCase() + name.slice(1)
+
+function registration(source: string, key: 'models' | 'modules', symbol: string, move?: string) {
+  const tree = parse(source, { ecmaVersion: 'latest', sourceType: 'module' })
+  const statement = tree.body.find(item => item.type === 'ExportDefaultDeclaration')
+  const call = statement?.declaration
+  if (call?.type !== 'CallExpression' || call.callee.type !== 'Identifier' || call.callee.name !== 'Config') return
+  const config = call.arguments[0]
+  if (config?.type !== 'ObjectExpression' || config.properties.some(p => p.type !== 'Property' || p.computed || p.key.type !== 'Identifier')) return
+  const edits: { start: number; end: number; text: string }[] = []
+  let found = false, removed = false
+  for (const prop of config.properties) {
+    if (prop.type !== 'Property' || prop.key.type !== 'Identifier') return
+    const name = prop.key.name
+    if (name !== key && !(move && name === 'models')) continue
+    const array = prop.value
+    if (array.type !== 'ArrayExpression' || array.elements.some(item => item?.type !== 'Identifier')) return
+    if (name === key) {
+      if (found) return
+      found = true
+      const start = array.start + 1
+      edits.push({ start, end: start, text: symbol + (array.elements.length ? ', ' : '') })
+    } else {
+      const index = array.elements.findIndex(item => item?.type === 'Identifier' && item.name === move)
+      const item = array.elements[index]
+      if (!item || removed) return
+      const next = array.elements[index + 1]
+      const previous = array.elements[index - 1]
+      const start = previous ? previous.end : item.start
+      const end = previous ? item.end : next?.start ?? array.end - 1
+      if (/[/]/.test(source.slice(start, end))) return
+      edits.push({ start, end, text: '' })
+      removed = true
+    }
+  }
+  if (move && !removed) return
+  if (!found) edits.push({ start: config.start + 1, end: config.start + 1, text: ` ${key}: [${symbol}], ` })
+  for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    source = source.slice(0, edit.start) + edit.text + source.slice(edit.end)
+  }
+  return source
+}
+
+async function existing(path: string) {
+  const info = await lstat(path).catch(error => {
+    if (error.code === 'ENOENT') return undefined
+    throw error
+  })
+  if (!info) return
+  if (!info.isFile()) throw new Error('Expected a regular declaration file.')
+  return readFile(path, 'utf8')
+}
+
+export async function generateDeclaration(root: string, kind: 'model' | 'module', name: string, move?: string, apply?: string) {
+  if (!valid.test(name) || (move !== undefined && (kind !== 'module' || !valid.test(move)))) throw new Error('Invalid declaration name.')
+  const symbol = binding(name)
+  const key = kind === 'model' ? 'models' : 'modules'
+  const directories = kind === 'model' ? ['models'] : ['modules', name]
+  const file = kind === 'model' ? `models/${name}.ts` : `modules/${name}/index.ts`
+  const target = join(root, file)
+  const config = join(root, 'app.config.ts')
+  const source = await existing(config)
+  if (!source) throw new Error('Missing configuration.')
+  const imported = `import ${symbol} from './${file.slice(0, -3)}.js'`
+  const model = move && binding(move)
+  const content = kind === 'model'
+    ? `import { Model } from 'aonida'\nimport { text } from 'aonida/fields'\n\nexport default Model({ name: '${name}', schema: { title: text({ required: true }) } })\n`
+    : `import { Module } from 'aonida'\n${move ? `import ${model} from '../../models/${move}.js'\n` : ''}\nexport default Module({ name: '${name}', inheritDefaults: true, models: [${model ?? ''}] })\n`
+  async function checkDirectories(create: boolean) {
+    let dir = root
+    for (const part of directories) {
+      dir = join(dir, part)
+      if (create) await mkdir(dir).catch(error => { if (error.code !== 'EEXIST') throw error })
+      const info = await lstat(dir).catch(error => { if (error.code !== 'ENOENT') throw error })
+      if (info && !info.isDirectory()) throw new Error('Unsafe declaration directory.')
+    }
+  }
+  await checkDirectories(false)
+  const current = await existing(target)
+  const snippet = { imported, registration: `${key}: [${symbol}]`, removeRootModel: model }
+  const plan = { file, owner: kind === 'module' ? name : 'application', content, ...snippet }
+  if (current !== undefined) return { ...plan, status: current === content && source.includes(imported) ? 'unchanged' : 'conflict' }
+  const originalImport = `import ${model} from './models/${move}.js'`
+  let edited: string | undefined
+  try {
+    if (!move || source.split('\n').includes(originalImport)) {
+      edited = registration(source, key, symbol, model)
+      if (edited && move && model) {
+        const withoutImport = edited.replace(originalImport + '\n', '')
+        if (!new RegExp(`\\b${model}\\b`).test(withoutImport)) edited = withoutImport
+      }
+      if (edited) parse(imported + '\n' + edited, { ecmaVersion: 'latest', sourceType: 'module' })
+    }
+  } catch { edited = undefined }
+  if (!edited || symbol === model) return { ...plan, status: 'manual' }
+  const revision = createHash('sha256').update(source).update(content).digest('hex')
+  if (apply === undefined) return { ...plan, status: 'new', revision }
+  if (apply !== revision) throw new Error('Stale preview.')
+  await checkDirectories(true)
+  const temporary = config + '.' + randomUUID()
+  const mode = (await lstat(config)).mode & 0o777
+  await writeFile(temporary, imported + '\n' + edited, { flag: 'wx', mode })
+  try {
+    await writeFile(target, content, { flag: 'wx' })
+    if (await existing(config) !== source) throw new Error('Configuration changed during generation.')
+    await rename(temporary, config)
+  } finally {
+    await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error })
+  }
+  return { ...plan, status: 'created' }
+}
