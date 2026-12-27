@@ -7,9 +7,9 @@ Use `Config`, `Model` and `Module` from `aonida`. Import factories from `aonida/
 
 Feature freeze. Public release blocked. No publishing packages, deploying, production Remote MCP, hosted graph, force pushes or bypassing gates. Preserve unrelated work. Deny by default, resolve identity on the server and never log secrets. Use disposable infrastructure only, never the working database. Never retry uncertain effects without reconciliation.
 
-Run `node tooling/maintainers/resume.mjs --all`. Follow [parallel development](docs/maintenance.md#parallel-development) and [Git naming](docs/maintenance.md#git-naming). Queue approved work in isolated worktrees. Monitor private PRs in the background. Continue independent work through main CI. Serialize merges and [cleanup](docs/maintenance.md#managed-worktree-cleanup).
+Run `node tooling/maintainers/resume.mjs --all`. Follow [parallel development](docs/maintenance.md#parallel-development) and [Git naming](docs/maintenance.md#git-naming). Queue approved work in isolated worktrees. Monitor open PRs in the background. Continue independent work through main CI. Serialize merges and [cleanup](docs/maintenance.md#managed-worktree-cleanup).
 
-Discovery depends on launch directory. Read scoped AGENTS.md and relevant guides before edits, tests or review. Check installed docs and actual source. Keep Dashboard UI/UX last. Keep private guidance outside docs/aonida and the starter.
+Discovery depends on launch directory. Read scoped AGENTS.md and relevant guides before edits, tests or review. Check installed docs and actual source. Keep Dashboard UI/UX last. Keep maintainer guidance outside docs/aonida and the starter.
 
 | Task | Read |
 | --- | --- |
@@ -20,7 +20,7 @@ Discovery depends on launch directory. Read scoped AGENTS.md and relevant guides
 | Dashboard and extensions | [Browser](docs/maintainer-dashboard.md) |
 | Durable execution | [Workflows](docs/aonida/workflows.md) |
 | Every change, including recovery and review | [Verification policy](docs/quality-gates.md) · [Focused checks](.agents/skills/aonida-verify/SKILL.md) |
-| Memory, resume, private PR, release boundaries | [Maintenance](docs/maintenance.md) |
+| Memory, resume, PRs, release boundaries | [Maintenance](docs/maintenance.md) |
 
 Use [efficient sessions](docs/quality-gates.md#efficient-sessions). Recover [limitations](docs/architecture/outstanding-qualification.md#engineering-limitations). Record dispositions. Level 1 locally, 2 on PRs and main, approved 3 for release. Require independent policy and exception review. Preserve coverage and gates. Check instructions via `bun run check:agents`. Refresh the block via CLI.
 

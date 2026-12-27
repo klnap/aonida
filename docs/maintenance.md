@@ -2,13 +2,19 @@
 
 Apply the [engineering verification policy](quality-gates.md) to each change and handoff. Use [foundation](architecture/foundation.md) for boundaries, [unified execution](architecture/unified-execution.md) for execution decisions and [access management](architecture/access-management.md) for permissions. Recover matching IDs in the [engineering register](architecture/outstanding-qualification.md#engineering-limitations) and search the [completion ledger](feature-completion.md) by behavior for supporting evidence. Carry IDs, target stages and evidence references across account handoffs in the repository. Keep private traces outside Git. Historical results describe their tested revision. Keep implemented, proposed and unsupported behavior distinct. Update relevant contracts with changes, including Dashboard/backend agreements.
 
+## Maintainer material
+
+Repository instructions, root `AGENTS.md`, developer documentation and `tooling/testing/` may be public after disclosure review. For development tools, “private” describes a distribution boundary. Keep them out of published npm packages and production dependencies. Keep repository procedures separate from installed documentation and the starter. Preserve the consumer agent rules managed by the CLI.
+
+Keep secrets, customer data, confidential documents, personal session records and raw operational evidence outside Git. Review source history, contributions, logs and artifacts before changing repository visibility. Public source visibility grants no authority to publish packages, cut a release or deploy.
+
 ## Feature documentation
 
 Include a concise English “Use Cases” section for each significant feature. Give two to four realistic examples that explain the context, the user's problem, how the feature helps and the expected outcome. For public functionality explain the purpose, API, configuration, behavior, limitations and relevant security considerations. Provide a copyable “Example Usage” section. For example, show how a Christmas 2027 campaign tag groups products, landing pages and editorial material.
 
 ## Parallel development
 
-Use this workflow for every [privately integrated change](#private-integration). Keep [verification levels and test obligations](quality-gates.md) independent per task. Multiple branches and private PRs may progress together. Serialize merges through successful integrated CI.
+Use this workflow for every [development change](#private-integration). Keep [verification levels and test obligations](quality-gates.md) independent per task. Multiple branches and open PRs may progress together. Serialize merges through successful integrated CI.
 
 | Resource | Default | Adaptation |
 | --- | --- | --- |
@@ -137,6 +143,8 @@ The original `node tooling/maintainers/resume.mjs` still checks the current chec
 Keep the ledger and checkpoint concise. Summarize the change, relevant verification and corrected failures, PR and integrated revision, CI and checkout status, then material limitations. Distinguish engineering completion from production readiness. Reserve detailed reports for significant architecture, security and release work.
 
 ## Private integration
+
+This procedure covers development PRs in the public repository. Keep sensitive recovery evidence outside Git and public discussion. The separate release approval still applies.
 
 Follow the [three verification levels](quality-gates.md#engineering-verification-policy). Require independent security review and owner authorization for policy and acceptance changes. After review, a maintainer verifies the exact files and sets the repository Actions variable `APPROVED_POLICY_SHA256` to the reviewed output of `node tooling/maintainers/dependency-policy.ts digest`. Never grant PR jobs variable write access, approve from job output or copy a candidate digest automatically. Missing or mismatched approval blocks integration.
 
