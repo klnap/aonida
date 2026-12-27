@@ -302,8 +302,10 @@ type ModuleAPIs<C> = C extends { readonly modules: readonly (infer M)[] }
       import('../models/module-definition.js').ModuleAPIOf<D> }
   : 'modules' extends keyof C ? Record<string, unknown> : Record<never, never>
 type NativeContext = Pick<App, 'auth' | 'tags' | 'media' | 'locale' | 'notifications' | 'email' | 'importExport'>
-export type AppInstance = Omit<App, keyof NativeContext | 'modules'> & {
+type RequestContext = NativeContext & { readonly request: Request }
+export type AppInstance = Omit<App, keyof NativeContext | 'modules' | 'withRequest'> & {
   readonly services: Readonly<Record<string, unknown>>
+  withRequest<T>(request: Request, work: (context: RequestContext) => T | Promise<T>): Promise<T>
   run<T>(work: (context: NativeContext) => T | Promise<T>): Promise<T>
 }
 export type ConfiguredApp<C> = Omit<AppInstance, 'services' | 'storage' | 'api' | 'jobs' | 'workflows'> & {
@@ -326,6 +328,8 @@ export async function createApp(config: AppConfig, options: { readonly root?: st
     ))
     return Object.freeze({
       ...instance, services,
+      withRequest: <T>(request: Request, work: (context: RequestContext) => T | Promise<T>) =>
+        host.app.withRequest(request, () => work(Object.freeze({ ...context, request }))),
       run: <T>(work: (context: NativeContext) => T | Promise<T>) => host.dispatch(() => work(context)),
     })
   } catch (error) {

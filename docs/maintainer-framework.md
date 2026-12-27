@@ -27,7 +27,7 @@ Prefer direct lowercase [runtime facades](aonida/application.md#runtime-facades)
 
 ## Native capabilities and providers
 
-- Application code uses the framework capabilities `app.auth`, `app.notifications`, `app.email`, `app.media`, `app.storage`, and `app.locale`. Better Auth stays inside the native auth module; do not configure it as a provider.
+- Public App Instances expose `app.storage`, `app.api` and configured `app.services`. Use the callback context of `app.run` or `app.withRequest` for native services such as `auth`, `notifications`, `email`, `media` and `locale`. The native `app.*` capabilities below refer to the internal host or its operation view. Better Auth stays inside the native auth module.
 - Providers are replaceable technical implementations. Keep `app.media` independent from named `app.storage` instances. Configure storage by purpose (`media`, optionally `private` or `archive`); the application composition boundary supplies LocalStorage for `media` when omitted. Persisted media provider IDs are compatibility data and must continue to resolve.
 - `app.email.send` invokes the configured adapter synchronously and returns its acceptance result; it does not enqueue. A feature that requires deferred delivery must explicitly enqueue a job. Keep React Email composition and domain-owned templates.
 - Import/export is registered with `importExportModule` and exposed as `app.importExport`; the stable internal module ID and persisted transfer records remain `content-transfer` for compatibility. Background artifacts require private, durable `providers.storage.private`; without it, do not claim background execution is enabled.

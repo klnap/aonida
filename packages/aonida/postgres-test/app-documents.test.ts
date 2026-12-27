@@ -5,7 +5,7 @@ import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
 import { preparePostgresSearch, backfillPostgresSearch } from '../src/database/postgres/search-provisioning.js'
 import { compileAppSchema } from '../src/application/app-services.js'
-import { createAppHost, Operation, Event } from '../src/application/instance.js'
+import { createApp, createAppHost, Operation, Event } from '../src/application/instance.js'
 import { Model, text } from '../src/models/declarations.js'
 import { fakeStorage } from '../src/testing/fakes.js'
 import { login } from './testing/workflows.js'
@@ -17,6 +17,7 @@ import { aonidaRepositoryRoot, playgroundMigrations, withDatabase } from '../../
 test('App document calls share a verified session and roll back with their operation', async () => {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
+    const secret = crypto.randomUUID()
     const models = [
       Model({ name: 'productVariant', localization: 'none', schema: { title: text({ required: false }) } }),
       Model({ name: 'bulletin', localization: 'field', lifecycle: { drafts: true, revisions: true }, schema: { title: text({ required: false, localized: true }) } }),
@@ -71,7 +72,7 @@ test('App document calls share a verified session and roll back with their opera
       } } },
       providers: { storage: { default: fakeStorage().adapter } },
       contentAPI: { cursorSecret: crypto.randomUUID() }, models, database: { url, migrations: playgroundMigrations },
-      authentication: { baseURL, secret: 'foundation-document-test-secret-32-characters',
+      authentication: { baseURL, secret,
         identityProviders: { example: {
           async verify(request) { return request.headers.get('authorization') === 'test-proof' ? 'member' : undefined },
           async session(subject) { return subject === 'member' ? mapped : undefined },
@@ -112,6 +113,25 @@ test('App document calls share a verified session and roll back with their opera
       const created = await host.app.api.create({ model, data }, options)
       const { tags, withRequest } = host.app
       const request = new Request(baseURL, { headers: { cookie } })
+      const embedded = await createApp({
+        models: [], database: { url, migrations: playgroundMigrations }, authentication: { baseURL, secret },
+      }, { production: false })
+      try {
+        await expect(embedded.withRequest(new Request(baseURL), () => true))
+          .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+        const scoped = await embedded.withRequest(request, async context => {
+          expect(context.request).toBe(request)
+          expect(Object.isFrozen(context)).toBe(true)
+          expect(context.auth.actor?.id).toBe(identity.actor.id)
+          expect(embedded.services.auth.current()).toBe(context.auth.actor)
+          expect(host.app.auth.actor).toBeUndefined()
+          await expect(embedded.withRequest(new Request(baseURL), () => true))
+            .rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+          return embedded.withRequest(request, nested => nested.auth)
+        })
+        expect(scoped.actor).toBeUndefined()
+        expect(embedded.services.auth.current()).toBeUndefined()
+      } finally { await embedded.close() }
       const tag = await tags.create({ data: { name: 'New', color: '#123abc' } }, options)
       await expect(tags.find()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(withRequest(new Request(baseURL), () => true)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })

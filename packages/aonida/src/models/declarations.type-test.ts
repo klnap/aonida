@@ -118,6 +118,13 @@ async function documents() {
   // @ts-expect-error misspelled registered name
   await app.api.execute('catalog.cretaeProduct', { title: 'Ready' })
   const base: App = app
+  const url: string = await base.withRequest(new Request('https://example.test/'), ({ request, auth }) => {
+    void auth.user
+    return request.url
+  })
+  void url
+  // @ts-expect-error a background execution has no request
+  await app.run(context => context.request)
   await base.ready()
   await app.jobs.enqueue('catalog.syncProducts', { id: 'item' })
   await app.jobs.schedule('catalog.refresh', { id: 'item' }, new Date())

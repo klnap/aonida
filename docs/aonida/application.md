@@ -1,6 +1,6 @@
 # Application and operations
 
-Create one App for each process or worker lifecycle. The returned `App` owns its resources and must be closed during orderly shutdown.
+Create an App Instance for each isolated application lifecycle. A process may host several independent instances. Each returned `App` owns its resources and must be closed during orderly shutdown.
 
 Use [application modules](models-modules-providers.md#application-modules) for optional business APIs. Keep the App at the composition boundary. Module callbacks receive an owner-specific view that restricts peer resolution and operation execution.
 
@@ -38,6 +38,8 @@ export function shutdown() {
   return app.close()
 }
 ```
+
+For explicit dependencies, pass a function to `app.withRequest(request, ({ auth }) => auth.user)`. The callback receives the original request and scoped native services after authentication. Use `app.services.auth.current()` for the current actor. The callback may also take no arguments. A nested call can reuse the same request outside a transaction. It cannot replace the active request. A background `app.run` callback receives the same native services without a request.
 
 Framework requests and operations already establish execution scopes. Resolution uses the current execution view. Use `app.run(() => ...)` for a background task or `app.withRequest(request, ...)` for a request. Unscoped calls, expired continuations and closing scopes fail with `INVALID_OPERATION`. Resolution can throw synchronously. A captured method such as `const { get } = cache` resolves on each invocation. Await all work, including iteration, before leaving its scope.
 
