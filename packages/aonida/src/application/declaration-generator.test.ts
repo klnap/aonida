@@ -97,3 +97,14 @@ test('resumes an interrupted registration only after a new preview of the identi
     expect(await generate()).toMatchObject({ status: 'unchanged' })
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test('detects an existing ID under another file and binding without executing it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'declarations-'))
+  try {
+    await writeFile(join(root, 'app.config.ts'), "import News from './news.js'\nexport default Config({ models: [News] })")
+    await writeFile(join(root, 'news.ts'), "throw Error('offline only')\nexport default Model({ name: 'article' })")
+    expect(await generateDeclaration(root, 'model', 'article')).toMatchObject({ status: 'conflict' })
+    expect(await generateDeclaration(root, 'model', 'author')).toMatchObject({ status: 'new' })
+    expect(await readdir(root)).toEqual(['app.config.ts', 'news.ts'])
+  } finally { await rm(root, { recursive: true, force: true }) }
+})

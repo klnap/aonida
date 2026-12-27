@@ -75,6 +75,46 @@ async function existing(path: string) {
   return readFile(path, 'utf8')
 }
 
+// Inspect conventional local registrations without importing application code.
+async function registeredName(root: string, source: string, key: 'models' | 'modules', name: string) {
+  const parsed = literalConfig(source)
+  if (!parsed) return
+  const property = parsed.config.properties.find(item =>
+    item.type === 'Property' && item.key.type === 'Identifier' && item.key.name === key)
+  if (!property) return false
+  if (property.type !== 'Property' || property.value.type !== 'ArrayExpression') return
+  const imports = new Map<string, string>()
+  for (const node of parsed.tree.body) {
+    if (node.type !== 'ImportDeclaration' || typeof node.source.value !== 'string') continue
+    for (const item of node.specifiers) {
+      if (item.type === 'ImportDefaultSpecifier') imports.set(item.local.name, node.source.value)
+    }
+  }
+  for (const item of property.value.elements) {
+    if (item?.type !== 'Identifier') return
+    const path = imports.get(item.name)
+    if (!path || !/^\.\/(?:[\w-]+\/)*[\w-]+\.[jt]s$/.test(path)) return
+    const parts = path.slice(2).split('/')
+    const file = parts.pop()!
+    let directory = root
+    for (const part of parts) {
+      directory = join(directory, part)
+      if (!(await lstat(directory)).isDirectory()) throw new Error('Unsafe declaration directory.')
+    }
+    const declaration = await existing(join(directory, file.replace(/\.js$/, '.ts'))) ?? await existing(join(directory, file))
+    if (!declaration) return
+    const tree = parse(declaration, { ecmaVersion: 'latest', sourceType: 'module' })
+    const call = tree.body.find(node => node.type === 'ExportDefaultDeclaration')?.declaration
+    if (call?.type !== 'CallExpression' || call.arguments[0]?.type !== 'ObjectExpression') return
+    const entries = call.arguments[0].properties
+    if (entries.some(entry => entry.type !== 'Property' || entry.computed)) return
+    const id = entries.find(entry => entry.type === 'Property' && entry.key.type === 'Identifier' && entry.key.name === 'name')
+    if (id?.type !== 'Property' || id.value.type !== 'Literal' || typeof id.value.value !== 'string') return
+    if (id.value.value === name) return true
+  }
+  return false
+}
+
 export async function generateDeclaration(root: string, kind: 'model' | 'module', name: string, move?: string, apply?: string) {
   if (!valid.test(name) || (move !== undefined && (kind !== 'module' || !valid.test(move)))) throw new Error('Invalid declaration name.')
   const symbol = binding(name)
@@ -130,7 +170,9 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   const originalImport = `import ${model} from './models/${move}.js'`
   let change: ReturnType<typeof registration>
   try {
-    if (!move || source.split('\n').includes(originalImport)) {
+    const collision = await registeredName(root, source, key, name)
+    if (collision) return { ...plan, status: 'conflict' }
+    if (collision === false && (!move || source.split('\n').includes(originalImport))) {
       change = registration(source, key, symbol, model)
       if (change && move && model) {
         const withoutImport = change.source.replace(originalImport + '\n', '')
