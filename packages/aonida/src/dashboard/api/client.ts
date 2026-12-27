@@ -970,8 +970,9 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents`, 'POST', input, documentFor(undefined, input.locale))
   }
 
-  async uploadAsset(model: string, file: File, kind?: MediaKind, kinds?: readonly MediaKind[], options: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void; onTransfer?: (transfer: UploadTransfer) => void; transfer?: UploadTransfer } = {}): Promise<DashboardDocumentResult> {
+  async uploadAsset(model: string, file: File, kind?: MediaKind, kinds?: readonly MediaKind[], options: { destination?: string; signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void; onTransfer?: (transfer: UploadTransfer) => void; transfer?: UploadTransfer } = {}): Promise<DashboardDocumentResult> {
     const params = new URLSearchParams({ filename: file.name })
+    if (options.destination !== undefined) params.set('destination', options.destination)
     if (kind) params.set('kind', kind)
     if (kinds?.length) params.set('kinds', kinds.join(','))
     const path = `/models/${encodeURIComponent(model)}/assets?${params}`
@@ -981,7 +982,7 @@ export class DashboardClient {
     if (this.#uploadTransportConfigured) {
       const transfer = options.transfer ?? await this.#request('/media/upload-intents', options.signal, isUploadTransfer, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model, filename: file.name, contentType: file.type || 'application/octet-stream', size: file.size }),
+        body: JSON.stringify({ model, destination: options.destination, filename: file.name, contentType: file.type || 'application/octet-stream', size: file.size }),
       })
       options.onTransfer?.(transfer)
       return this.#sendUpload(transfer.endpoint, file, options.signal, options.onProgress, transfer)
@@ -1673,7 +1674,9 @@ function isDashboardModel(value: unknown): boolean {
     (value.admin === undefined || isDashboardAdmin(value.admin)) &&
     (value.effectiveLocales === undefined || Array.isArray(value.effectiveLocales) && value.effectiveLocales.every(isString)) &&
     (value.localePolicy === undefined || isModelLocalePolicy(value.localePolicy)) &&
-    (value.upload === undefined || isRecord(value.upload) && Array.isArray(value.upload.mimeTypes) && value.upload.mimeTypes.every(isString) && isNumber(value.upload.maxSizeBytes)) &&
+    (value.upload === undefined || isRecord(value.upload) && Array.isArray(value.upload.mimeTypes) && value.upload.mimeTypes.every(isString) &&
+      (value.upload.destinations === undefined || Array.isArray(value.upload.destinations) && value.upload.destinations.every(isString)) &&
+      isNumber(value.upload.maxSizeBytes)) &&
     Array.isArray(value.fields) && value.fields.every(isDashboardField)
 }
 interface CheckpointResponse { checkpoint: { name: string; createdAt: string; creator?: string } | null }
