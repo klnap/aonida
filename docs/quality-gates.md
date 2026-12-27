@@ -2,25 +2,35 @@
 
 ## Engineering verification policy
 
-This is the default policy for every change. Choose the highest applicable development level by tracing behavior, callers, generated contracts and transitive consumers. Combine relevant rows below. The gate matrix specifies how to verify each guarantee. Existing security, architecture, compatibility, migration, coverage and integration requirements always apply.
+This is the default policy for every change. Use Level 1 while iterating, Level 2 for every PR and integrated main revision, and Level 3 before release. Trace behavior, callers, generated contracts and transitive consumers. Combine relevant rows below. The gate matrix specifies how to verify each guarantee. Existing security, architecture, compatibility, migration, coverage and integration requirements always apply.
 
 At every level check the impact on [relevant limitations](architecture/outstanding-qualification.md#engineering-limitations). Fix confirmed defects in scope and verify the original failure. Before closure give every material finding an explicit disposition in that register, including missing evidence. Preserve prior failures and report remaining impact and next conditions.
 
-### Level 1 — Standard Development
+### Level 1 — Local Development
 
-Start here for ordinary features, helpers, fields, configuration, business modules, Dashboard components, public API conveniences, fixes, documentation and developer tooling. Inspect relevant code and contracts, implement a cohesive batch with tests, run [focused checks](../.agents/skills/aonida-verify/SKILL.md) plus relevant type and static checks, fix demonstrated problems and update affected documentation. Review the final diff and submit through [private integration](maintenance.md#private-integration). Required hosted CI runs comprehensive offline regression.
+Start here for ordinary features, helpers, fields, configuration, business modules, Dashboard components, public API conveniences, fixes, documentation and developer tooling. Inspect relevant code and contracts, implement a cohesive batch with tests, run [focused checks](../.agents/skills/aonida-verify/SKILL.md) plus relevant type and static checks, fix demonstrated problems and update affected documentation. Review the final diff and submit through [private integration](maintenance.md#private-integration). Delegate broad regression to [hosted CI](#hosted-execution).
 
-Avoid automatic local workspace builds, full `check:ci`, service or browser suites, installed consumers, runtime matrices, benchmarks and mutation campaigns. Add work for affected guarantees, demonstrated failures or mandatory gates.
+Before a costly local check, compare relevant inputs with completed evidence, live processes and the actual hosted jobs for this revision. Prefer the smallest affected test, type check and diff review. Run a full build, `check:ci`, coverage, service matrix, consumer matrix, browser suite, benchmark or broad audit locally only for a specific diagnostic, material risk or missing hosted coverage. Record the reason and reserve the [single local slot](maintenance.md#parallel-development).
 
-### Level 2 — Core Development
+### Level 2 — Development Integration
 
-Apply Level 1 and verify affected guarantees for authentication, permissions, sessions, execution context, encryption, persistence, migrations, transactions, cache consistency, concurrency, collaborative editing, module architecture, public exports, shared contracts and critical infrastructure. Exercise real boundaries that offline CI cannot prove. Include affected runtimes, providers, browsers, cross-instance behavior and recovery paths where applicable.
+Every PR and integrated main revision must pass hosted quality. Block on compilation, types, architecture, required tests, coverage thresholds, integrity, authorization, security, secrets and the dependency decision below. Skipped or unavailable required evidence cannot pass. Record and investigate increased exposure even if an automated check passes.
 
-Trace the actual dependency graph. Broaden local verification to the full relevant graph when impact is uncertain, a change spans subsystems or failures indicate wider regressions. Use local `check:ci` when needed to reproduce or investigate broad failures. Run missing environment-specific checks separately. A file filter alone cannot establish impact.
+Apply Level 1 and verify affected guarantees for authentication, permissions, sessions, execution context, encryption, persistence, migrations, transactions, cache consistency, concurrency, collaborative editing, module architecture, public exports, shared contracts and critical infrastructure. Exercise real boundaries beyond hosted coverage. Include affected runtimes, providers, browsers, cross-instance behavior and recovery paths where applicable.
 
-### Level 3 — Release Qualification
+Trace transitive dependencies beyond path filters. Preserve required local verification until a working hosted equivalent is confirmed. A failed gate requires diagnosis and affected downstream checks. Reuse unaffected results. If a failure repeats, reassess inputs and cause before another run.
 
-Only start with explicit release or production-readiness authorization. The approved plan can include full regression, service and runtime matrices, historical replay, clean installs and upgrades, external modules, browser and performance campaigns, sustained resource use, failover, security, deployment topology and release artifacts. Preserve historical results and outstanding obligations including open F8. Engineering completion grants no release or deployment approval.
+### Level 3 — Production and Release Qualification
+
+Require separate approval before package publication, a version release, production deployment or explicit production qualification. Run `bun run check:release` against disposable infrastructure for full regression, both strict audits, migrations, integrations and installed consumers. Complete the security assessment, real upgrades and historical replay, infrastructure and failover tests, critical Dashboard journeys, production performance and release artifact checks from the matrix. Preserve outstanding obligations including open F8. Record evidence against the exact release revision. A successful command alone grants no permission to release.
+
+All publishable workspaces invoke this entry point at prepublish. Any new publication, release or production deployment path must require it and the reviewed Level 3 evidence before side effects. Keep the public release freeze until explicitly lifted.
+
+### Dependency decisions
+
+Run unfiltered `bun audit --json` on both the workspace and CI client locks. Keep raw reports visible before the decision. Missing, incomplete, unrecognized or failed reports block both levels. Assess and report Low and Moderate findings by reachability and impact. Block every Critical, every new High and every increase in exposure. Release blocks every High. Only Level 2 may accept an inherited High under the [reviewed policy](../tooling/maintainers/dependency-policy.ts). The exact advisory, package, chain, version, original evidence, exposure, rationale, owner, approval date, absolute expiry and remediation must be independently reviewed. Never extend automatically.
+
+DEP-1 covers the two named advisories in the existing React Email graph only. The lock fingerprint covers both workspace parents, all paths and integrity hashes. Source matching covers renderer, parser and template references. Review indirect data-flow changes separately. Untrusted invitation names and notification model names are rendered as text. A runtime probe with feed markup in each recorded two parseDocument calls and zero getFeed or removeSubsets calls. The four Moderate DOM traversal findings also lack a call path here. The Low Hono Lambda adapter finding does not affect the current server path. Reassess on a new entry point. Replace DEP-1 with a compatible upstream fix, check rendering and run the strict audit.
 
 ### Test obligations
 
@@ -34,7 +44,7 @@ For defects, add a reproducer and observe the failure before fixing when feasibl
 | --- | --- | --- |
 | Documentation or instructions | Check links, examples and changed contracts. Run `bun run check:agents` for guidance. | Repeating service tests for prose |
 | Utility | Run `node_modules/.bin/vp test <test-path>` for the unit and callers, plus the affected package type check. | Workspace build |
-| Dashboard component | Test interactions and denials, check types and run `bun run i18n:check` for strings. Exercise the affected browser route for runtime changes. | Unrelated browser flows |
+| Dashboard component | Test changed behavior, denials, types and a relevant browser smoke scenario. Check strings with `bun run i18n:check`. Exercise authorization, data loss and critical writes in depth. | Full UI regression after backend changes and unrelated visual details |
 | Public types or exports | Check positive and negative consumers on fresh output, use the declaration row below and `bun run check:exports` for packaging. Verify installed consumers when resolution or distribution changes. | Browser runs for type-only changes |
 | Shared framework | Check affected source and compiled consumers, architecture and dependent packages. Expand to the full graph if closure is unclear. | Unaffected provider suites |
 | PostgreSQL persistence | Use disposable PostgreSQL for affected writes, rollback, contention, replay and upgrades. Check key binding and preserved records for encrypted changes. | Unrelated Dashboard tests |
@@ -62,7 +72,7 @@ On [resume](maintenance.md#resume), check actual Git state, checkpoint, live pro
 
 ### Reproducing automated regression
 
-PR and integrated main jobs each audit dependencies, install once and run `bun run check:ci` in a fresh environment. Preserve both jobs and all required checks. Never bring untrusted PR artifacts into privileged workflows. To reproduce the complete offline job locally after the dependency and Git checks below, run `bun run check:ci` with the frozen install. It stops on failure. Rerun the failing command and any affected downstream checks. The export checker reads npm's local dry-run pack inventory without executing exports.
+Use `bun run check:ci` only to reproduce the complete offline portion with a frozen install when necessary. The command stops on failure. For hosted failures read the relevant step excerpt, run the matching command below and check affected dependents. The export checker reads npm’s local dry-run pack inventory without executing exports.
 
 ## Future performance decisions
 
@@ -77,22 +87,23 @@ Keep frozen workloads, thresholds, raw results and historical dispositions uncha
 
 ## Gate matrix
 
-GitHub Actions runs the offline workflow on pushes to `main` and pull requests targeting `main`. All commands fail the job on a nonzero exit. GitHub reports the check result. Enforcement through required checks is controlled by repository settings.
+GitHub Actions runs [Quality gates](../.github/workflows/quality.yml) on pushes to `main` and pull requests targeting `main`. All commands fail the job on a nonzero exit. GitHub reports the check result. Enforcement through required checks is controlled by repository settings.
 
 | Guarantee | Command or check | Environment and trigger | Failure and limits |
 | --- | --- | --- | --- |
 | Frozen dependencies | `bun install --frozen-lockfile --ignore-scripts` | Hosted Ubuntu runner and local reproduction | Rejects an inconsistent lockfile and skips install lifecycle scripts. |
-| Build, strict TypeScript and public contract declarations | `bun run typecheck` | Offline job and local `check:ci` | Builds the workspace once, checks consumers against fresh output and rejects type errors. |
-| Package export consistency | `bun run check:exports` | Offline job and local `check:ci` after build | Rejects packaged test files and missing exact, wildcard, or executable targets across the three distributions. Build and consumer tests cover resolution and types separately. |
-| Business, security and unit regressions | `bun run test:coverage` | Offline job and local `check:ci` after build | Runs the same unit suite as `bun run test`, with coverage. Authentication tests exercise synthetic policies and credentials. |
+| Build, strict TypeScript and public contract declarations | `bun run typecheck` | Hosted and local `check:ci` | Builds the workspace once, checks consumers against fresh output and rejects type errors. |
+| Package export consistency | `bun run check:exports` | Hosted and local `check:ci` after build | Rejects packaged test files and missing exact, wildcard, or executable targets across the three distributions. Build and consumer tests cover resolution and types separately. |
+| Business, security and unit regressions | `bun run test:coverage` | Hosted and local `check:ci` after build | Runs the same unit suite as `bun run test`, with coverage. Authentication tests exercise synthetic policies and credentials. |
 | Coverage regression | Thresholds in `vite.config.ts` | Same unit run | Names the affected file and metric. Run `bun run test:coverage` and open `coverage/index.html` to locate missed branches. |
-| Package ownership, source and browser boundaries | `bun run check:architecture` | Offline job and local `check:ci` after build | Both graphs must pass. Package exports that resolve through built artifacts require the build first. |
-| Localization | `bun run i18n:check` | Offline job and local `check:ci` | Flags localization contract errors. Existing informational diagnostics can still appear. |
-| Build tooling | `bun run check:tooling` | Offline job and local `check:ci` | Vite+ verifies the tracked build and packaging entry points. |
+| Package ownership, source and browser boundaries | `bun run check:architecture` | Hosted and local `check:ci` after build | Both graphs must pass. Package exports that resolve through built artifacts require the build first. |
+| Localization | `bun run i18n:check` | Hosted and local `check:ci` | Flags localization contract errors. Existing informational diagnostics can still appear. |
+| Build tooling | `bun run check:tooling` | Hosted and local `check:ci` | Vite+ verifies the tracked build and packaging entry points. |
 | Git whitespace | `git diff --check <base> HEAD` | Hosted job before installation. Use the PR base or pushed-from commit locally. | Flags whitespace in changed lines. A new ref with an all-zero previous SHA is checked against an empty tree. |
 | Introduced secrets | `gitleaks git --redact=100 --no-banner --log-opts="--diff-merges=first-parent <base>..HEAD"` | Hosted job before installation. Run the same command with Gitleaks 8.24.3 locally. | Flags findings with values redacted. A new ref falls back to scanning history reachable from HEAD. Heuristic detection and a scoped history scan leave residual risk. |
-| Known dependency vulnerabilities | `bun run check:dependencies` | Hosted job before installation and local reproduction with registry access | Bun checks the lockfile. High and critical findings and failed advisory requests block the job. Lower severities are outside the blocking threshold. |
-| PostgreSQL, migrations, queues and deployment-specific behavior | `bun run test:integration` and `bun run test:migrations` | Explicit infrastructure-backed verification | Separate evidence from disposable environments. Ordinary CI runs only the offline suite. |
+| Known dependency vulnerabilities | `bun run check:dependencies` | Independent `audit` job with registry access, including the separate CI client lock | Strict by default. Hosted Level 2 uses `bun run check:integration-audit` under [dependency decisions](#dependency-decisions). |
+| PostgreSQL, migrations, Auth, queues and providers | `bun run test:integration` and `bun run test:migrations` | Hosted jobs reuse the build and run the component suites directly | Service containers are disposable. Deployment-specific behavior still needs separate evidence. |
+| Installed consumers | `bun run test:consumer` | Hosted for distribution inputs, packaging, fixture and workflow changes | Checks all four package managers against this run’s distributions. |
 
 ## Coverage policy
 
@@ -112,7 +123,12 @@ The denominator includes production sources without test imports. The [coverage 
 
 ## Hosted execution
 
-The workflow pins actions to commit SHAs and verifies the Gitleaks archive against a pinned digest. It uses read-only repository access, disables persisted checkout credentials, and runs pull requests under the ordinary `pull_request` event. A fresh runner builds once and runs unit tests once. Only newer revisions of the same PR cancel obsolete work. Each main push runs independently. Execution is bounded to 15 minutes. Coverage files stay in the local or ephemeral runner workspace. See the [GitHub Actions secure use reference](https://docs.github.com/en/actions/reference/security/secure-use) and [Bun audit reference](https://bun.com/docs/pm/cli/audit).
+The workflow keeps the `quality.yml` identity, `Quality gates` name and required `quality` job. Only a newer revision of the same PR cancels obsolete work. Every push to main runs independently. The final job requires success from all dependencies and accepts a skipped consumer job only after an explicit negative scope decision.
+
+- The dependency audit runs independently. The build checks Git whitespace and introduced secrets with checksum-verified Gitleaks, then runs the full strict type check with one workspace build. Each downstream job installs the frozen graph. Only main populates the exact Bun download cache. The build shares compiled packages and generated Playground inputs by same-run artifact for two days. Never promote PR artifacts into privileged jobs.
+- Contracts, unit coverage, PostgreSQL, integration and applicable consumers run in parallel. PostgreSQL uses four disjoint file shards with one test worker per runner. Fresh PostgreSQL 18, Redis, Valkey and Mailpit services use loopback ports. The harness creates and drops unique databases. No developer database, production infrastructure or repository credentials are required.
+- The build has 15 minutes, downstream jobs at most 30 and aggregation two. The [monitor](maintenance.md#background-checks-and-isolation) also allows for scheduling. For cost comparisons record run creation and completion plus individual job durations from GitHub metadata. Compare total runner time separately from wall time, queue delay and billed minutes.
+- Actions are pinned by commit. Checkout credentials are disabled on read-only runners. Coverage stays ephemeral. Browser builds, profiling, source coverage and deployment matrices remain risk-based. See [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use) and [Bun audit](https://bun.com/docs/pm/cli/audit).
 
 ## Stage 15.3 maintainer checks
 
@@ -123,9 +139,9 @@ Apply the selection rules above to shared configuration, generators and transiti
 | Instructions change | `bun run check:agents` | Seconds. Checks a 4,096-byte root and repository-visible instruction chains against 32,768 UTF-8 bytes and exercises the actual updater twice. Start at the root and follow its subsystem links. Ignored local overrides and personal configuration need separate review. |
 | Management or permissions change | `bun run management:openapi` then `git diff -- docs/management-openapi.json` and `node_modules/.bin/vp test packages/aonida/src/api/management-openapi.test.mjs` | After building. Checks local pointers, the registry, schema structure, response projections and served snapshot. External references are rejected. Ajv uses the fixed 2020-12 dialect without format assertions. Review semantic changes against the accepted base. |
 | Management compatibility | `node tooling/maintainers/openapi-compatibility.mjs --self-test` | Local oasdiff 1.45.0 (Apache-2.0) on PATH and Git history through b989b19. Seconds. Compares the integrated Stage 15.3 contract (including the revision scope removal in a5632ba) with external references disabled. Checks operation identities separately. Exercises seven breaking edits including a closed diagnostics response and an optional input addition. Still run generator and structural checks. |
-| Regular offline job | `bun run check:ci` | Also runs the instruction, install trust, SBOM fixture, path, OpenAPI and property regressions. Production package code must not import tests or the PostgreSQL harness, even through type imports. Move reusable contracts into production code. Test sources can import fixtures. No extra hosted jobs. |
+| Offline reproduction | `bun run check:ci` | Also runs the instruction, install trust, SBOM fixture, path, OpenAPI and property regressions. Production package code must not import tests or the PostgreSQL harness, even through type imports. Move reusable contracts into production code. Test sources can import fixtures. |
 | Dependency change | `bun install --frozen-lockfile --ignore-scripts`, `bun pm untrusted`, `bun run check:dependencies` | Bun 1.4.5 applies a 72-hour minimum age to new workspace resolutions. Use `bun install --ignore-scripts --minimum-release-age=0` for an urgent reviewed fix and inspect the lock diff. Frozen installs keep existing resolutions. The starter does not ship the workspace bunfig. Review all new install hooks and trust changes. |
-| Workflow change | `actionlint` and `zizmor --offline .github/workflows/quality.yml` | Optional local binaries. Review suppressions, SHA pins, checkout credentials, permissions, cache, artifact downloads and PR input handling. |
+| Workflow change | `actionlint` and `zizmor --offline .github/workflows/quality.yml .github/actions/workspace/action.yml` | Optional local binaries. Review suppressions, SHA pins, checkout credentials, permissions, cache, artifact downloads and PR input handling. |
 | Declaration change | `node tooling/maintainers/editor.mjs` and `node_modules/.bin/tsc -p packages/aonida/tsconfig.consumer.json --extendedDiagnostics` | Use current staged distributions. Probes SDK and model completions, literal hovers and a spelling diagnostic. Compare compiler measurements under the same conditions. Instantiations do not measure editor latency. |
 | Freeze comparison | `node tooling/maintainers/compatibility.mjs BASE_DIRECTORY FULL_BASE_SHA` | Build both clean checkouts separately. Compares declarations, distribution manifests, creator and starter bytes. Both additive and breaking changes require inspection. The script trusts the local build outputs. |
 | Consumer qualification | `bun run test:consumer` or `node tooling/maintainers/consumer.mjs npm pnpm` | Minutes. Requires the selected managers on PATH, Node, Bun, tar and network for public third-party dependencies. Uses fresh homes and caches, loopback GETs for the three unpublished archives and no registry publishing. Tests CLI, imports, NodeNext, Bundler, starter creation and managed upgrades. Does not simulate an older framework release. |

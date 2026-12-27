@@ -1,11 +1,15 @@
 import { execFileSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 
+// Include runner queue time, the build, the longest downstream job and aggregation.
+const intervalMs = 45_000
+const maxIntervals = (90 * 60_000) / intervalMs
+
 export async function watchQuality(branch, sha, lookup, report, pause) {
   if (!branch || !/^[a-f0-9]{40}$/.test(sha)) throw Error('Expected branch and full SHA')
   const event = branch === 'main' ? 'push' : 'pull_request'
   let previous
-  for (let attempt = 0; attempt < 30; attempt++) {
+  for (let attempt = 0; attempt <= maxIntervals; attempt++) {
     if (attempt) await pause()
     const run = lookup(event)
     if (
@@ -61,6 +65,6 @@ if (import.meta.main) {
         ),
       )[0],
     console.log,
-    () => delay(45000),
+    () => delay(intervalMs),
   )
 }

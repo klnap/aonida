@@ -126,7 +126,7 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
           } finally { await host.close() }
         `)
         execFileSync('bun', ['qualify.mjs'], { cwd, env: { ...process.env, DATABASE_URL: url } })
-        expect(await sql`SELECT title FROM product ORDER BY title`).toEqual([{ title: 'Blue' }, { title: 'accepted' }])
+        expect(await sql`SELECT title FROM product ORDER BY title COLLATE "C"`).toEqual([{ title: 'Blue' }, { title: 'accepted' }])
         expect(await sql`INSERT INTO inventory_stock DEFAULT VALUES RETURNING id`).toEqual([{ id: 1 }])
         expect(await readFile(join(dir, 'Migration20261221000000_initial.js'), 'utf8')).toContain('CREATE TABLE inventory_stock')
       })

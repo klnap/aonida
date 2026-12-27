@@ -1,5 +1,5 @@
 export * from '../framework.js'
-export type { AdminTabConfig, CollectionColumnConfig, FieldAdminConfig, ModelAdminConfig } from '../models/types.js'
+export type { AdminTabConfig, CollectionColumnConfig, FieldAdminConfig } from '../models/types.js'
 export type { SingletonUpdateInput } from '../../../modules/content/types.js'
 export type { StorageAPI } from '../providers/storage/types.js'
 export type { MediaAPI } from '../../../modules/media/api.js'

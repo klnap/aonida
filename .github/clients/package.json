@@ -1,0 +1,8 @@
+{
+  "name": "ci-clients",
+  "private": true,
+  "dependencies": {
+    "pnpm": "10.34.10",
+    "yarn": "1.22.22"
+  }
+}

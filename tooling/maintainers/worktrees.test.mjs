@@ -14,13 +14,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 import { cleanup, overview, save } from './resume.mjs'
+import { github } from './worktrees.mjs'
 
-function fixture(ctx, mode = 'merge', branch = 'feat/test') {
+function fixture(ctx, mode = 'merge', branch = 'feat/test', sibling) {
   const tmp = mkdtempDisposableSync(join(tmpdir(), 'cleanup Łódź '))
   ctx.onTestFinished(() => tmp.remove())
   const home = tmp.path
-  const main = join(home, 'app')
-  const tree = main + '-worktrees/test'
+  const main = sibling ? join(home, 'code', 'aonida') : join(home, 'app')
+  const tree = sibling ? join(home, 'code', sibling, 'test') : main + '-worktrees/test'
   const git = (cwd, ...args) =>
     execFileSync(
       'git',
@@ -274,7 +275,7 @@ test('finish from primary archives completion and removes only the reviewed inst
 case "$*" in
   "pr list --state open "*) echo '[]' ;;
   "pr list --state merged "*) echo '${JSON.stringify([pr])}' ;;
-  "api "*) echo '${JSON.stringify([[{ name: 'main', commit: { sha: remote.main } }]])}' ;;
+  "api "*) echo '${JSON.stringify({ name: 'main', protected: false, sha: remote.main })}' ;;
   "run list "*) echo '${JSON.stringify([remote.run(11), remote.run(12)])}' ;;
   *) exit 1 ;;
 esac
@@ -317,6 +318,44 @@ test.for(['other/test', 'refactor/another-task', 'fix/nested/test'])(
     const { complete, check, tree } = fixture(ctx, 'merge', branch)
     complete()
     expect(check()).toMatchObject([{ status: 'pending', reason: 'Unmanaged or retained' }])
+    expect(existsSync(tree)).toBe(true)
+  },
+)
+
+test('GitHub recovery protects branches across pages and rejects incomplete metadata', () => {
+  const sha = 'a'.repeat(40)
+  const rows = Array.from({ length: 101 }, (_, index) => ({
+    name: index ? 'branch-' + index : 'main',
+    protected: index === 100,
+    sha,
+  }))
+  const snapshot = () =>
+    github('/fixture', (_cwd, command, args) => {
+      expect(command).toBe('gh')
+      if (args[0] === 'api') {
+        expect(args).toContain('--paginate')
+        expect(args).toContain('--jq')
+        expect(args).not.toContain('--slurp')
+        return rows.map((row) => JSON.stringify(row)).join('\n') + '\n'
+      }
+      if (args.includes('open'))
+        return JSON.stringify([{ baseRefName: 'main', headRefName: 'feat/open' }])
+      return '[]'
+    })
+  const remote = snapshot()
+  expect(remote.main).toBe(sha)
+  expect(remote.protected).toEqual(new Set(['main', 'branch-100', 'feat/open']))
+  delete rows[100].protected
+  expect(snapshot).toThrow(/branch metadata/)
+})
+
+test.for(['tbd-cms-worktrees', 'other-worktrees'])(
+  'the Aonida checkout recognizes only the documented sibling directory (%s)',
+  (sibling, ctx) => {
+    const { complete, check, tree } = fixture(ctx, 'merge', 'feat/test', sibling)
+    complete()
+    const status = sibling === 'tbd-cms-worktrees' ? 'eligible' : 'pending'
+    expect(check({ apply: false })).toMatchObject([{ status }])
     expect(existsSync(tree)).toBe(true)
   },
 )

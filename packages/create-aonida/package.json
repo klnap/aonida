@@ -15,6 +15,7 @@
     "@clack/prompts": "1.9.0"
   },
   "scripts": {
+    "prepublishOnly": "cd ../.. && bun run check:release",
     "build": "bun stage-starter.js"
   }
 }
