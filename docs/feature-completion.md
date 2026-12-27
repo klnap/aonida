@@ -670,7 +670,7 @@ Installed applications use separate development and editorial guides. The starte
 
 ## Maintainer context
 
-[Private guidance](maintenance.md) routes decisions, vocabulary and handoff. The minimal Atlas pilot conflicted with selective reading and the terminal consumer block. The existing instruction suite enforces root and chain budgets, navigation and installer parity. No distribution or runtime changes.
+[Maintainer guidance](maintenance.md) routes decisions, vocabulary and handoff. The minimal Atlas pilot conflicted with selective reading and the terminal consumer block. The existing instruction suite enforces root and chain budgets, navigation and installer parity. No distribution or runtime changes.
 
 ## Stage 15.3.2 · Behavioral test expansion · partial
 

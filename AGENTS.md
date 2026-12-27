@@ -9,7 +9,7 @@ Feature freeze. Public release blocked. No publishing packages, deploying, produ
 
 Run `node tooling/maintainers/resume.mjs --all`. Follow [parallel development](docs/maintenance.md#parallel-development) and [Git naming](docs/maintenance.md#git-naming). Queue approved work in isolated worktrees. Monitor private PRs in the background. Continue independent work through main CI. Serialize merges and [cleanup](docs/maintenance.md#managed-worktree-cleanup).
 
-Discovery depends on launch directory. Read scoped AGENTS.md and relevant guides before edits, tests or review. Check installed docs and actual source. Keep Dashboard UI/UX last. Keep private guidance outside docs/aonida and the starter.
+Discovery depends on launch directory. Read scoped AGENTS.md and relevant guides before edits, tests or review. Check installed docs and actual source. Keep Dashboard UI/UX last. Keep maintainer guidance outside docs/aonida and the starter.
 
 | Task | Read |
 | --- | --- |

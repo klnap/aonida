@@ -2,6 +2,12 @@
 
 Apply the [engineering verification policy](quality-gates.md) to each change and handoff. Use [foundation](architecture/foundation.md) for boundaries, [unified execution](architecture/unified-execution.md) for execution decisions and [access management](architecture/access-management.md) for permissions. Recover matching IDs in the [engineering register](architecture/outstanding-qualification.md#engineering-limitations) and search the [completion ledger](feature-completion.md) by behavior for supporting evidence. Carry IDs, target stages and evidence references across account handoffs in the repository. Keep private traces outside Git. Historical results describe their tested revision. Keep implemented, proposed and unsupported behavior distinct. Update relevant contracts with changes, including Dashboard/backend agreements.
 
+## Maintainer material
+
+Repository instructions, root `AGENTS.md`, developer documentation and `tooling/testing/` may be public after disclosure review. For development tools, “private” describes a distribution boundary. Keep them out of published npm packages and production dependencies. Keep repository procedures separate from installed documentation and the starter. Preserve the consumer agent rules managed by the CLI.
+
+Keep secrets, customer data, confidential documents, personal session records and raw operational evidence outside Git. Review source history, contributions, logs and artifacts before changing repository visibility. Public source visibility grants no authority to publish packages, cut a release or deploy.
+
 ## Feature documentation
 
 Include a concise English “Use Cases” section for each significant feature. Give two to four realistic examples that explain the context, the user's problem, how the feature helps and the expected outcome. For public functionality explain the purpose, API, configuration, behavior, limitations and relevant security considerations. Provide a copyable “Example Usage” section. For example, show how a Christmas 2027 campaign tag groups products, landing pages and editorial material.
