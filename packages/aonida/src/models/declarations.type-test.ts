@@ -158,13 +158,13 @@ async function documents() {
   // @ts-expect-error omitted from selection
   found.results[0]?.price
   const created = await app.api.create({ model: 'product', data: { title: 'Blue', details: { weight: '1.20' } } })
-  await app.api.create({ model: 'product', data: { body: [{ type: 'hero', heading: 'Title' }] } })
+  await app.api.create({ model: 'product', data: { title: 'Blue', body: [{ type: 'hero', heading: 'Title' }] } })
   // @ts-expect-error block fields retain their inferred types
-  await app.api.create({ model: 'product', data: { body: [{ type: 'hero', heading: 42 }] } })
+  await app.api.create({ model: 'product', data: { title: 'Blue', body: [{ type: 'hero', heading: 42 }] } })
   // @ts-expect-error managed Media requires a model and asset ID
-  await app.api.create({ model: 'product', data: { cover: 'key' } })
+  await app.api.create({ model: 'product', data: { title: 'Blue', cover: 'key' } })
   // @ts-expect-error polymorphic target must be registered in the declaration
-  await app.api.create({ model: 'article', data: { destination: [{ model: 'product', id: 'key' }] } })
+  await app.api.create({ model: 'article', data: { title: 'Blue', destination: [{ model: 'product', id: 'key' }] } })
   const price: number | null | undefined = created.price
   // @ts-expect-error not a registered model
   await app.api.find({ model: 'missing' })
@@ -175,9 +175,9 @@ async function documents() {
   // @ts-expect-error wrong filter operand
   await app.api.find({ model: 'product', where: { price: { eq: 'invalid' } } })
   // @ts-expect-error wrong data type
-  await app.api.create({ model: 'product', data: { price: 'invalid' } })
+  await app.api.create({ model: 'product', data: { title: 'Blue', price: 'invalid' } })
   // @ts-expect-error wrong nested field
-  await app.api.create({ model: 'product', data: { details: { typo: 'bad' } } })
+  await app.api.create({ model: 'product', data: { title: 'Blue', details: { typo: 'bad' } } })
   // @ts-expect-error payload must match event schema
   await app.events.emit(productCreated, { id: 1 })
   void [title, price]
@@ -204,9 +204,9 @@ async function registeredExtensions() {
   const heading: string | null | undefined = row.body?.[0]?.heading
   await app.api.find({ model: 'item', where: { score: { gte: 1 }, featured: { eq: true } }, select: { featured: true } })
   // @ts-expect-error registered scalar inputs follow their logical data type
-  await app.api.create({ model: 'item', data: { score: '2' } })
+  await app.api.create({ model: 'item', data: { score: '2', featured: true } })
   // @ts-expect-error registered blocks have known fields
-  await app.api.create({ model: 'item', data: { body: [{ type: 'notice', heading: false }] } })
+  await app.api.create({ model: 'item', data: { score: 2, featured: true, body: [{ type: 'notice', heading: false }] } })
   // @ts-expect-error extensions participate in filter checking
   await app.api.find({ model: 'item', where: { featured: { eq: 'yes' } } })
 }
@@ -465,3 +465,40 @@ decimal().default(2.5)
 text().transform(value => value.length)
 // @ts-expect-error numeric fields do not have string validators
 integer().regex(/a/)
+
+async function strictWrites() {
+  const app = await createApp(Config({ models: [canonicalInvoice] }))
+  const data = { title: 'Example', subtitle: null, lines: [{ count: 3 }] }
+  await app.api.create({ model: 'invoice', data })
+  // @ts-expect-error a nullable field still requires a key
+  await app.api.create({ model: 'invoice', data: { title: 'Example', lines: [] } })
+  // @ts-expect-error optional exact decimal excludes explicit null
+  await app.api.create({ model: 'invoice', data: { ...data, price: null } })
+  // @ts-expect-error required row values cannot be omitted
+  await app.api.create({ model: 'invoice', data: { ...data, lines: [{}] } })
+  // @ts-expect-error required text is not nullable
+  await app.api.create({ model: 'invoice', data: { ...data, title: null } })
+  const drafts = await createApp(Config({ defaults: { model: { lifecycle: { drafts: true } } }, models: [canonicalInvoice] }))
+  await drafts.api.create({ model: 'invoice', data: {} })
+}
+void strictWrites
+
+async function lifecycleContracts() {
+  const account = Model({ name: 'account', lifecycle: { revisions: true }, schema: { name: text() } })
+  const post = Model({ name: 'post', lifecycle: { drafts: true, actions: { delete: false } }, schema: { body: text() } })
+  const app = await createApp(Config({ models: [account, post, homepage] }))
+  await app.api.get({ model: 'homepage' })
+  await app.api.findRevisions({ model: 'account', id: 'key' })
+  await app.api.publish({ model: 'post', id: 'key' })
+  // @ts-expect-error editorial operations are unavailable on history-only models
+  await app.api.publish({ model: 'account', id: 'key' })
+  // @ts-expect-error no history for this model
+  await app.api.findRevisions({ model: 'post', id: 'key' })
+  // @ts-expect-error disabled action
+  await app.api.delete({ model: 'post', id: 'key' })
+  // @ts-expect-error singleton cannot be deleted
+  await app.api.delete({ model: 'homepage', id: 'key' })
+  // @ts-expect-error singleton is initialized by update
+  await app.api.create({ model: 'homepage', data: {} })
+}
+void lifecycleContracts

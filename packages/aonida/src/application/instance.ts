@@ -11,7 +11,7 @@ import { searchHighlights } from '../../../modules/content/search-highlights.js'
 import type { ApplicationSearchInput, ApplicationSearchResult, GroupSearchInput, GroupSearchResult } from '../../../modules/content/search.js'
 import type { AnyWorkflow, Workflows } from '../../../modules/workflows/contracts.js'
 import { searchModels } from '../models/identity.js'
-import { selectDocuments, type DocumentMethods } from './document-api.js'
+import { selectDocuments, type ConfiguredActions, type DocumentMethods } from './document-api.js'
 import { isDeepStrictEqual } from 'node:util'
 import { isOperationError, OperationError, ValidationError, validationIssuesFrom } from '../errors.js'
 import type { TrustedActor } from '../contracts/actor.js'
@@ -304,7 +304,8 @@ export type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' 
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
-  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'count' | 'findById' | 'findOne' | Exclude<keyof ModelActions, 'update' | 'delete'>> & DocumentMethods<C, Pick<AppAPI, 'paginate' | 'find' | 'create' | 'search' | 'update' | 'delete'>>
+  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'count' | 'findById' | 'findOne'>
+    & ConfiguredActions<C, Omit<ModelActions, 'update' | 'delete'>> & DocumentMethods<C, Pick<AppAPI, 'paginate' | 'find' | 'create' | 'search' | 'update' | 'delete'>>
 }
 /** Compose a non-HTTP App. Authorized operations receive a transaction-bound context. */
 export function createApp<const C extends AppConfig>(config: C, options?: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean }): Promise<ConfiguredApp<C>>
