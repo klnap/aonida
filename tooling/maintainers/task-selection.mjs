@@ -35,40 +35,50 @@ function hasOverlap(left, right) {
   )
 }
 
-// Called under the task directory lock. Review capacity before using the optional third slot.
-export function admit(note, others) {
+// Conservatively budget concurrent compilers. A small host can still verify one task.
+export function verificationLimit(
+  freeCPUs = availableParallelism() - loadavg()[0],
+  freeBytes = process.availableMemory(),
+) {
+  return Math.max(1, Math.floor(Math.min(freeCPUs / 4, freeBytes / (4 * 1024 ** 3))))
+}
+
+// Called under the shared task lock before reserving local resources.
+export function admit(note, others, heavy = verificationLimit()) {
   if (others.some((task) => task.invalid))
     throw Error('Reconcile invalid task records before starting work')
   const active = others.filter(holdsScope)
   if (active.some((task) => task.worktree === note.worktree || task.branch === note.branch))
     throw Error('Each active task requires a separate worktree and branch')
-  if (note.status === 'verifying' && others.some((task) => task.status === 'verifying'))
+  if (
+    note.status === 'verifying' &&
+    others.filter((task) => task.status === 'verifying').length >= heavy
+  )
     throw Error('Another local verification is active')
   if (integrating(note) && others.some(integrating)) throw Error('Another integration is active')
   if (
-    note.status === 'implementing' &&
-    others.filter((task) => task.status === 'implementing').length >= 3
+    ['implementing', 'verifying'].includes(note.status) &&
+    active.some((task) => hasOverlap(note, task))
   )
-    throw Error('Implementation capacity reached')
-  if (note.status === 'implementing' && active.some((task) => hasOverlap(note, task)))
     throw Error('Overlapping active task scope')
-  if (hasPR(note) && others.filter(hasPR).length >= 5) throw Error('PR capacity reached')
 }
 
 // Advisory only. Never start a process, change worktrees or infer approval from a roadmap.
-export function select(tasks, capacity = 2, constrained = false, prCapacity = 3) {
-  if (!Number.isSafeInteger(capacity) || capacity < 0) throw Error('Invalid capacity')
-  if (!Number.isSafeInteger(prCapacity) || prCapacity < 0 || prCapacity > 5)
+export function select(tasks, capacity = null, constrained = false, prCapacity = null) {
+  if (capacity !== null && (!Number.isSafeInteger(capacity) || capacity < 0))
+    throw Error('Invalid capacity')
+  if (prCapacity !== null && (!Number.isSafeInteger(prCapacity) || prCapacity < 0))
     throw Error('Invalid PR capacity')
   const active = tasks.filter((t) => t.status === 'implementing')
   const verifying = tasks.filter((t) => t.status === 'verifying')
   const prs = tasks.filter(hasPR)
   const occupied = tasks.filter(holdsScope)
-  const canOpenPR = prs.length < prCapacity && !tasks.some((t) => t.invalid)
-  const limit = constrained ? 0 : Math.min(capacity, verifying.length || !canOpenPR ? 2 : 3)
+  const canOpenPR =
+    (prCapacity === null || prs.length < prCapacity) && !tasks.some((t) => t.invalid)
+  const limit = constrained ? 0 : capacity
   const candidate =
     !tasks.some((t) => t.invalid) &&
-    active.length < limit &&
+    (limit === null || active.length < limit) &&
     tasks.find(
       (t) =>
         ['ready', 'queued'].includes(t.status) &&
@@ -79,6 +89,7 @@ export function select(tasks, capacity = 2, constrained = false, prCapacity = 3)
   return {
     implementing: active.length,
     verifying: verifying.length,
+    verificationLimit: verificationLimit(),
     openPRs: prs.length,
     prLimit: prCapacity,
     canOpenPR,

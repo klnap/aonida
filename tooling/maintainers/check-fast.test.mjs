@@ -1,0 +1,152 @@
+import { expect, test } from 'vite-plus/test'
+import { directImporters } from './fast-types.mjs'
+import { collectChangedPaths, planChecks } from './check-fast.mjs'
+
+const commands = (paths, options) => planChecks(paths, options).map(({ args }) => args.join(' '))
+
+test('changed paths combine committed, tracked, staged and untracked inputs and require a base', () => {
+  expect(
+    collectChangedPaths({
+      base: 'origin/main',
+      committed: 'packages/a.ts\0packages/b.ts\0',
+      tracked: 'packages/b.ts\0packages/c.ts\0',
+      untracked: 'packages/new.ts\0',
+    }),
+  ).toEqual(['packages/a.ts', 'packages/b.ts', 'packages/c.ts', 'packages/new.ts'])
+  expect(() =>
+    collectChangedPaths({ base: '', committed: '', tracked: '', untracked: '' }),
+  ).toThrow('origin/main')
+  expect(() =>
+    collectChangedPaths({
+      base: 'origin/main',
+      committed: '../outside.ts\0',
+      tracked: '',
+      untracked: '',
+    }),
+  ).toThrow('outside the repository')
+})
+
+test('source and test changes select lint, sibling and importing tests, targeted types and architecture', () => {
+  const paths = ['packages/aonida/src/contracts/management/index.ts']
+  const importers = ['packages/aonida/src/api/management-openapi.test.mjs']
+  const checks = commands(paths, {
+    importers,
+    existingFiles: new Set([...paths, ...importers]),
+  })
+  expect(checks).toContain(
+    'node_modules/.bin/vp lint packages/aonida/src/contracts/management/index.ts',
+  )
+  expect(checks).toContain(
+    'node_modules/.bin/vp test --maxWorkers=2 --config coverage.config.ts packages/aonida/src/api/management-openapi.test.mjs',
+  )
+  expect(checks).toContain(
+    'node tooling/maintainers/fast-types.mjs packages/aonida/src/contracts/management/index.ts',
+  )
+  expect(
+    checks.filter((command) =>
+      command.startsWith('node tooling/maintainers/fast-architecture.mjs'),
+    ),
+  ).toHaveLength(1)
+  expect(checks.some((command) => command === 'bun run check:ci')).toBe(false)
+})
+
+test('spec files are included in focused lint, test, type and architecture checks', () => {
+  const spec = 'packages/sdk/test/client.spec.ts'
+  const checks = commands([spec])
+  expect(checks).toContain(`node_modules/.bin/vp lint ${spec}`)
+  expect(checks).toContain(`node_modules/.bin/vp test --maxWorkers=2 ${spec}`)
+  expect(checks).toContain(`node tooling/maintainers/fast-types.mjs ${spec}`)
+  expect(
+    checks.filter((command) =>
+      command.startsWith('node tooling/maintainers/fast-architecture.mjs'),
+    ),
+  ).toHaveLength(1)
+})
+
+test('direct importer discovery finds source consumers without a distribution build', () => {
+  const importers = directImporters(['packages/aonida/src/contracts/management/index.ts'])
+  expect(importers).toContain('packages/aonida/src/api/management-openapi.ts')
+  const checks = commands(['packages/aonida/src/contracts/management/index.ts'], {
+    importers,
+    existingFiles: new Set(['packages/aonida/src/contracts/management/index.ts', ...importers]),
+  })
+  expect(
+    checks.some(
+      (command) => command.includes('fast-types.mjs') && command.includes('management-openapi.ts'),
+    ),
+  ).toBe(true)
+  expect(
+    checks.some(
+      (command) =>
+        command.includes('fast-architecture.mjs') && command.includes('management-openapi.ts'),
+    ),
+  ).toBe(true)
+})
+
+test('Management OpenAPI contract changes select their snapshot once with source coverage', () => {
+  const snapshot = 'packages/aonida/src/api/management-openapi.test.mjs'
+  const checks = commands(
+    ['docs/management-openapi.json', 'packages/aonida/src/api/management-contracts.ts'],
+    {
+      existingFiles: new Set([
+        'docs/management-openapi.json',
+        'packages/aonida/src/api/management-contracts.ts',
+      ]),
+    },
+  )
+  expect(checks.filter((command) => command.includes(snapshot))).toHaveLength(1)
+  expect(checks).toContain(
+    `node_modules/.bin/vp test --maxWorkers=2 --config coverage.config.ts ${snapshot}`,
+  )
+})
+
+test('Dashboard and maintainer instruction edits select their focused checks', () => {
+  expect(commands(['packages/modules/content/dashboard/feature.tsx'])).toContain(
+    'bun run i18n:check',
+  )
+  expect(commands(['packages/modules/content/dashboard/feature.ts'])).toContain(
+    'bun run i18n:check',
+  )
+  expect(commands(['i18next.config.ts'])).toContain('bun run i18n:check')
+  expect(commands(['scripts/check-dashboard-i18n.ts'])).toContain('bun run i18n:check')
+  expect(commands(['.agents/skills/aonida-verify/SKILL.md'])).toContain('bun run check:agents')
+  expect(commands(['AGENTS.md'])).toContain('bun run check:agents')
+})
+
+test('dependency changes preserve focused source checks and root scripts-only edits stay focused', () => {
+  const checks = commands(['bun.lock', 'packages/sdk/src/client.ts'], {
+    dependencyChange: true,
+    architectureInputs: ['packages/aonida/src', 'packages/modules'],
+  })
+  expect(checks).toContain('node tooling/maintainers/fast-types.mjs packages/sdk/src/client.ts')
+  expect(
+    checks.filter((command) =>
+      command.startsWith('node tooling/maintainers/fast-architecture.mjs'),
+    ),
+  ).toHaveLength(1)
+  const scriptsOnly = commands(['package.json'])
+  expect(scriptsOnly).toEqual([
+    'node_modules/.bin/vp test --maxWorkers=2 tooling/maintainers/quality-workflow.test.mjs tooling/maintainers/verification.test.mjs',
+  ])
+  expect(scriptsOnly.some((command) => command.includes('fast-types.mjs'))).toBe(false)
+  expect(scriptsOnly.some((command) => command.includes('install'))).toBe(false)
+})
+
+test('architecture alias changes expand to the full architecture source directories', () => {
+  const architectureInputs = ['packages/aonida/src', 'packages/modules', 'apps/web/src']
+  const checks = commands(['tsconfig.architecture.json'], { architectureInputs })
+  expect(checks).toEqual([
+    `node tooling/maintainers/fast-architecture.mjs ${architectureInputs.join(' ')}`,
+  ])
+})
+
+test('deleted paths are never passed to tools as inputs', () => {
+  expect(
+    planChecks(
+      ['packages/modules/content/deleted.ts', 'packages/modules/content/deleted.test.ts'],
+      {
+        existingFiles: new Set(),
+      },
+    ),
+  ).toEqual([])
+})

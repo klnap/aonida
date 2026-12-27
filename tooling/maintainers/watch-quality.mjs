@@ -18,7 +18,8 @@ export async function watchQuality(branch, sha, lookup, report, pause) {
         run.event !== event ||
         run.headBranch !== branch ||
         run.workflowName !== 'Quality gates' ||
-        !Number.isSafeInteger(run.databaseId))
+        !Number.isSafeInteger(run.databaseId) ||
+        run.databaseId <= 0)
     )
       throw Error('Unexpected CI identity')
     const state = run
@@ -34,36 +35,34 @@ export async function watchQuality(branch, sha, lookup, report, pause) {
   throw Error('CI unconfirmed before timeout')
 }
 
+// Resolve the workflow by filename in the same request as the filtered run lookup.
+export function qualityRun(branch, sha, event, execute = execFileSync) {
+  const query = new URLSearchParams({ branch, head_sha: sha, event, per_page: '1' })
+  const endpoint = 'repos/klnap/aonida/actions/workflows/quality.yml/runs?' + query
+  const { workflow_runs: runs } = JSON.parse(
+    execute('gh', ['api', endpoint], { encoding: 'utf8', timeout: 30000 }),
+  )
+  if (!Array.isArray(runs) || runs.length > 1) throw Error('Unexpected CI response')
+  const [run] = runs
+  if (!runs.length) return
+  if (run?.repository?.id !== 1486042044) throw Error('Unexpected CI repository')
+  return {
+    databaseId: run.id,
+    headSha: run.head_sha,
+    headBranch: run.head_branch,
+    event: run.event,
+    workflowName: run.name,
+    status: run.status,
+    conclusion: run.conclusion,
+  }
+}
+
 if (import.meta.main) {
   const [, , branch, sha] = process.argv
   await watchQuality(
     branch,
     sha,
-    (event) =>
-      JSON.parse(
-        execFileSync(
-          'gh',
-          [
-            'run',
-            'list',
-            '--repo',
-            'klnap/tbd-cms',
-            '--workflow',
-            'quality.yml',
-            '--branch',
-            branch,
-            '--commit',
-            sha,
-            '--event',
-            event,
-            '--limit',
-            '1',
-            '--json',
-            'databaseId,workflowName,event,headBranch,headSha,status,conclusion',
-          ],
-          { encoding: 'utf8', timeout: 30000 },
-        ),
-      )[0],
+    (event) => qualityRun(branch, sha, event),
     console.log,
     () => delay(intervalMs),
   )

@@ -1,0 +1,44 @@
+name: Framework development
+description: Propose a framework change with a verifiable outcome.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For planned work, start the title with the assigned ID, for example `[CORE-01] Unify application configuration`.
+        This issue is public. Omit credentials, private logs and personal information.
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: What should change for framework users or maintainers?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: Which parts of the framework will change?
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: Proposed API
+      description: Show a short usage example if the public contract changes.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: List observable outcomes and important failure cases.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Link prerequisites and add blocking relationships on GitHub.
+  - type: textarea
+    id: exclusions
+    attributes:
+      label: Out of scope
+      description: Note significant exclusions if needed.

@@ -84,8 +84,8 @@ jobs:
       - uses: ./.github/actions/workspace
         with:
           build: 'false'
-      - name: Build once and check TypeScript
-        run: bun run typecheck
+      - name: Build the workspace and prepare generated Playground types
+        run: bun run typecheck:prepare
       - name: Preserve distribution modes and generated Playground inputs
         run: |
           tar -cf "$RUNNER_TEMP/workspace.tar" packages/*/dist packages/providers/*/*/dist \
@@ -111,6 +111,7 @@ jobs:
       - run: bun run check:architecture
       - run: bun run i18n:check
       - run: bun run check:exports
+      - run: bun run typecheck:built
 
   unit:
     needs: build

@@ -1,0 +1,252 @@
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { isAbsolute, resolve, sep } from 'node:path'
+import { directImporters } from './fast-types.mjs'
+
+const architectureRoots = [
+  'packages/aonida/src',
+  'packages/modules',
+  'packages/cli/src',
+  'packages/mcp/src',
+  'packages/sdk/src',
+  'packages/providers/email/smtp/src',
+  'packages/providers/jobs/bullmq/src',
+  'packages/providers/storage/local/src',
+  'packages/providers/storage/sanity/src',
+  'packages/providers/translation/deepl/src',
+  'packages/providers/upload/cloudflare/src',
+  'apps/playground',
+  'apps/web/src',
+  'apps/playground/modules',
+  'scripts',
+  'tests',
+]
+
+const rootPath = resolve(import.meta.dirname, '../..')
+const testPath = (path) => /(?:^|\/)[^/]+\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/.test(path)
+const sourcePath = (path) => /\.(?:[cm]?[jt]sx?)$/.test(path) && !testPath(path)
+const quote = (arg) => JSON.stringify(arg)
+const display = (args) => args.map(quote).join(' ')
+
+function git(args) {
+  return execFileSync('git', args, { cwd: rootPath, encoding: 'utf8' })
+}
+
+function pathsFrom(output) {
+  return output.split('\0').filter(Boolean)
+}
+
+function validatePaths(paths) {
+  for (const path of paths) {
+    if (!path || isAbsolute(path) || path.startsWith('-') || path.startsWith('!'))
+      throw new Error(`expected a repository-relative path: ${path}`)
+    const absolute = resolve(rootPath, path)
+    if (absolute !== rootPath && !absolute.startsWith(rootPath + sep))
+      throw new Error(`path is outside the repository: ${path}`)
+  }
+  return [...new Set(paths)].sort((left, right) => left.localeCompare(right))
+}
+
+export function collectChangedPaths({ base, committed, tracked, untracked }) {
+  if (!base) throw new Error('origin/main is unavailable; fetch it before running check:fast')
+  return validatePaths([...pathsFrom(committed), ...pathsFrom(tracked), ...pathsFrom(untracked)])
+}
+
+export function planChecks(
+  paths,
+  {
+    dependencyChange = false,
+    existingFiles,
+    importers = [],
+    architectureInputs = architectureRoots,
+  } = {},
+) {
+  paths = validatePaths(paths)
+  if (!paths.length) return []
+  const checks = []
+  const add = (args, reason) => checks.push({ args, reason })
+  const changedPaths = new Set(paths)
+  const isCurrent = (path) =>
+    changedPaths.has(path)
+      ? !existingFiles || existingFiles.has(path)
+      : existsSync(resolve(rootPath, path))
+  const currentPaths = paths.filter(isCurrent)
+  const sources = currentPaths.filter(sourcePath)
+  const importPaths = validatePaths(importers).filter(isCurrent)
+  const affected = [...new Set([...currentPaths, ...importPaths])]
+  const lintFiles = currentPaths.filter((path) => /\.[cm]?[jt]sx?$/.test(path))
+  if (lintFiles.length)
+    add(['node_modules/.bin/vp', 'lint', ...lintFiles], 'changed source and test lint')
+
+  const tests = new Set(currentPaths.filter(testPath))
+  if (changedPaths.has('package.json') || changedPaths.has('apps/playground/package.json'))
+    tests.add('tooling/maintainers/verification.test.mjs')
+  if (changedPaths.has('package.json') || changedPaths.has('.github/workflows/quality.yml'))
+    tests.add('tooling/maintainers/quality-workflow.test.mjs')
+  for (const path of sources) {
+    for (const kind of ['test', 'spec']) {
+      const sibling = ['.ts', '.tsx', '.mjs', '.mts', '.cts', '.js', '.jsx']
+        .map((extension) => path.replace(/\.[^.]+$/, `.${kind}${extension}`))
+        .find((candidate) => existsSync(resolve(rootPath, candidate)))
+      if (sibling) tests.add(sibling)
+    }
+  }
+  for (const path of importPaths.filter(testPath)) tests.add(path)
+
+  const openApiChanged = paths.some(
+    (path) =>
+      path === 'docs/management-openapi.json' ||
+      /management-(?:openapi|contracts|operations)/.test(path) ||
+      path.includes('/contracts/management/'),
+  )
+  if (openApiChanged) {
+    const snapshotTest = 'packages/aonida/src/api/management-openapi.test.mjs'
+    if (!isCurrent(snapshotTest)) throw Error('Missing Management OpenAPI snapshot test')
+    tests.add(snapshotTest)
+  }
+  const testFiles = [...tests].sort((left, right) => left.localeCompare(right))
+  if (testFiles.length) {
+    const sourceTests = testFiles.some(
+      (path) => path.startsWith('packages/aonida/src/') || path.startsWith('packages/modules/'),
+    )
+    add(
+      [
+        'node_modules/.bin/vp',
+        'test',
+        '--maxWorkers=2',
+        ...(sourceTests ? ['--config', 'coverage.config.ts'] : []),
+        ...testFiles,
+      ],
+      openApiChanged
+        ? 'Management OpenAPI snapshot and affected tests'
+        : 'changed and affected tests',
+    )
+  }
+
+  const typeFiles = affected.filter((path) => /\.(?:[cm]?ts|tsx)$/.test(path))
+  if (typeFiles.length)
+    add(
+      ['node', 'tooling/maintainers/fast-types.mjs', ...typeFiles],
+      'changed TypeScript and direct source importers',
+    )
+  if (
+    paths.some(
+      (path) =>
+        path.startsWith('apps/playground/modules/') ||
+        /^packages\/modules\/media\/.*\.tsx$/.test(path) ||
+        /(?:^|\/)i18n\.ts$/.test(path) ||
+        /(?:^|\/)dashboard\/.*\.[cm]?[jt]sx?$/.test(path) ||
+        ['i18next.config.ts', 'scripts/check-dashboard-i18n.ts'].includes(path),
+    )
+  )
+    add(['bun', 'run', 'i18n:check'], 'Dashboard localization contract')
+  if (
+    paths.some(
+      (path) =>
+        /(^|\/)AGENTS(?:\.override)?\.md$/.test(path) ||
+        path.startsWith('.agents/') ||
+        ['docs/maintenance.md', 'docs/quality-gates.md'].includes(path),
+    )
+  )
+    add(['bun', 'run', 'check:agents'], 'maintainer instruction chain')
+
+  const architectureConfigChanged = paths.some((path) =>
+    [
+      'tsconfig.architecture.json',
+      '.dependency-cruiser.cjs',
+      '.dependency-cruiser-runtime.cjs',
+    ].includes(path),
+  )
+  const architecturePaths =
+    architectureConfigChanged || dependencyChange
+      ? architectureInputs
+      : affected.filter((path) => /\.[cm]?[jt]sx?$/.test(path))
+  if (architecturePaths.length)
+    add(
+      ['node', 'tooling/maintainers/fast-architecture.mjs', ...architecturePaths],
+      'changed source, tests and direct importers architecture',
+    )
+
+  return checks
+}
+
+function dependencyManifestChanged(path) {
+  if (path === 'bun.lock') return true
+  if (!(path === 'package.json' || path.endsWith('/package.json'))) return false
+  try {
+    const base = JSON.parse(git(['show', `origin/main:${path}`]))
+    const current = JSON.parse(readFileSync(resolve(rootPath, path), 'utf8'))
+    const fields = [
+      'dependencies',
+      'devDependencies',
+      'peerDependencies',
+      'optionalDependencies',
+      'overrides',
+      'workspaces',
+    ]
+    return fields.some(
+      (field) => JSON.stringify(base[field] ?? null) !== JSON.stringify(current[field] ?? null),
+    )
+  } catch {
+    // A new or unreadable manifest can alter workspace resolution, so treat it as impact.
+    return true
+  }
+}
+
+function run({ args, reason }) {
+  const result = spawnSync(args[0], args.slice(1), { cwd: rootPath, stdio: 'inherit' })
+  if (result.error) throw result.error
+  if (result.status !== 0)
+    throw new Error(`${reason} failed (${result.status ?? result.signal}): ${display(args)}`)
+}
+
+export function main(argv = process.argv.slice(2)) {
+  const planOnly = argv.includes('--plan')
+  const explicitPaths = argv.filter((arg) => arg !== '--plan')
+  const base = (() => {
+    try {
+      return git(['rev-parse', '--verify', 'origin/main'])
+    } catch {
+      return ''
+    }
+  })()
+  const paths = explicitPaths.length
+    ? validatePaths(explicitPaths)
+    : collectChangedPaths({
+        base,
+        committed: base ? git(['diff', '--name-only', '-z', 'origin/main...HEAD']) : '',
+        tracked: base ? git(['diff', '--name-only', '-z', 'HEAD']) : '',
+        untracked: git(['ls-files', '--others', '--exclude-standard', '-z']),
+      })
+  if (!paths.length) {
+    console.log('check:fast: no changed paths against origin/main')
+    return
+  }
+  const dependencyChange = paths.some(dependencyManifestChanged)
+  const existingFiles = new Set(paths.filter((path) => existsSync(resolve(rootPath, path))))
+  const sourcePaths = paths.filter((path) => sourcePath(path) && existingFiles.has(path))
+  const importers = sourcePaths.length ? directImporters(sourcePaths) : []
+  const checks = planChecks(paths, {
+    dependencyChange,
+    existingFiles,
+    importers,
+  })
+  console.log(
+    `check:fast: ${paths.length} changed path(s)${explicitPaths.length ? ' (explicit)' : ' against origin/main'}`,
+  )
+  if (!checks.length)
+    console.log('No automatic checks selected. Review the affected contracts manually.')
+  for (const check of checks) {
+    console.log(`→ ${check.reason}: ${display(check.args)}`)
+    if (!planOnly) run(check)
+  }
+}
+
+if (import.meta.main) {
+  try {
+    main()
+  } catch (error) {
+    console.error(`check:fast: ${error.message}`)
+    process.exitCode = 1
+  }
+}

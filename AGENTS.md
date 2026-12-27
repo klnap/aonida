@@ -7,7 +7,7 @@ Use `Config`, `Model` and `Module` from `aonida`. Import factories from `aonida/
 
 Feature freeze. Public release blocked. No publishing packages, deploying, production Remote MCP, hosted graph, force pushes or bypassing gates. Preserve unrelated work. Deny by default, resolve identity on the server and never log secrets. Use disposable infrastructure only, never the working database. Never retry uncertain effects without reconciliation.
 
-Run `node tooling/maintainers/resume.mjs --all`. Follow [parallel development](docs/maintenance.md#parallel-development) and [Git naming](docs/maintenance.md#git-naming). Queue approved work in isolated worktrees. Monitor open PRs in the background. Continue independent work through main CI. Serialize merges and [cleanup](docs/maintenance.md#managed-worktree-cleanup).
+Run `node tooling/maintainers/resume.mjs --github` and `--all`. Follow [GitHub coordination](docs/maintenance.md#github-coordination) and [parallel development](docs/maintenance.md#parallel-development). Reserve approved work before editing. Run `bun run check:fast`. Continue independent work through CI. Serialize merges through green main.
 
 Discovery depends on launch directory. Read scoped AGENTS.md and relevant guides before edits, tests or review. Check installed docs and actual source. Keep Dashboard UI/UX last. Keep maintainer guidance outside docs/aonida and the starter.
 

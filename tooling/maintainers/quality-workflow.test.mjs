@@ -21,12 +21,45 @@ test('the monitored check requires every job and retains the offline gates on PR
   expect(quality.if).toBe('always()')
   expect(quality.needs.toSorted()).toEqual(Object.keys(jobs).sort())
   const scripts = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url))).scripts
-  for (const gate of [...scripts['check:ci'].split(' && '), 'bun run check:integration-audit'])
+  for (const gate of [
+    ...scripts['check:ci'].split(' && ').filter((command) => command !== 'bun run typecheck'),
+    'bun run typecheck:prepare',
+    'bun run typecheck:built',
+    'bun run check:integration-audit',
+  ])
     expect(commands.filter((run) => run === gate)).toHaveLength(1)
+  expect(scripts.typecheck).toBe('bun run typecheck:prepare && bun run typecheck:built')
+  expect(scripts['typecheck:prepare']).toBe(
+    'bun run build && bun run --filter @aonida/playground content:typegen',
+  )
+  expect(scripts['typecheck:built'].split(' && ')).toEqual([
+    'bun run --filter @aonida/sdk typecheck',
+    'tsc -p apps/playground/tsconfig.json --noEmit',
+    'bun run --filter @aonida/modules typecheck',
+    'tsc -p packages/aonida/tsconfig.consumer.json',
+    'tsc -p packages/aonida/tsconfig.registered.json',
+    'bun run --filter @aonida/web typecheck',
+  ])
   expect(commands).toContain('bun run test:migrations')
   expect(commands.some((run) => run?.includes('bun run test:consumer'))).toBe(true)
   expect(jobs.audit.needs).toBeUndefined()
   expect(jobs.build.needs).toBeUndefined()
+  for (const job of [jobs.contracts, jobs.unit, jobs.postgres, jobs.integration, jobs.consumers])
+    expect(job.needs).toBe('build')
+  expect(jobs.contracts.steps.at(-1)).toEqual({ run: 'bun run typecheck:built' })
+  const build = jobs.build.steps
+  const prepare = build.findIndex((step) => step.run === 'bun run typecheck:prepare')
+  const archive = build.findIndex((step) => step.run?.includes('tar -cf'))
+  const upload = build.findIndex((step) => step.uses?.startsWith('actions/upload-artifact@'))
+  expect(prepare).toBeGreaterThanOrEqual(0)
+  expect(archive).toBeGreaterThan(prepare)
+  expect(upload).toBeGreaterThan(archive)
+  expect(build[archive].run).toContain('apps/playground/.generated')
+  expect(workflow.permissions).toEqual({ contents: 'read' })
+  for (const job of [jobs.build, jobs.contracts]) {
+    expect(job.if).toBeUndefined()
+    expect(JSON.stringify(job)).not.toContain('continue-on-error')
+  }
 })
 
 test('the aggregate check rejects failed, skipped, cancelled and unconfirmed results', () => {

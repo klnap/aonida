@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { checkoutId, evaluate, github, outputs } from './worktrees.mjs'
+import { checkoutId, evaluate, github, outputs, isAonida } from './worktrees.mjs'
 import { admit, integrating, pressure, select } from './task-selection.mjs'
 
 // Only inspect a trusted checkout. Use validated identities and registered paths. Never execute note contents.
@@ -34,6 +34,7 @@ function repository(git) {
     origin,
   )?.[1]
 }
+const sameRepository = (left, right) => left === right || (isAonida(left) && isAonida(right))
 
 export function inspect(cwd) {
   const git = gitAt(cwd)
@@ -63,7 +64,7 @@ export function inspect(cwd) {
     throw Error('Invalid resume fields')
   const identity = repository(git)
   const conflicts = []
-  if (!identity || identity !== note.repository) conflicts.push('repository')
+  if (!identity || !sameRepository(identity, note.repository)) conflicts.push('repository')
   if (note.branch !== branch) conflicts.push('branch')
   if (note.head !== head) conflicts.push('head')
   if (note.base !== main) conflicts.push('base')
@@ -123,6 +124,10 @@ function validate(id, n) {
     !actions.has(n.status) ||
     ![n.repository, n.title, n.scope, n.next].every(text) ||
     (!waiting(n.status) && ![n.branch, n.worktree, n.evidence].every(text)) ||
+    (n.issue !== undefined &&
+      (!Number.isSafeInteger(n.issue) ||
+        n.issue < 1 ||
+        !/^[A-Z][A-Z0-9]*-[0-9]{2,}$/.test(n.planningId))) ||
     !Array.isArray(n.areas) ||
     !n.areas.every(text) ||
     (n.contracts !== undefined && !stringList(n.contracts)) ||
@@ -176,6 +181,12 @@ function saveUnlocked(cwd, id, version, patch) {
     const status = patch.status ?? old?.status
     const unbound = waiting(status)
     if (
+      old?.issue &&
+      ((patch.issue ?? old.issue) !== old.issue ||
+        (patch.planningId ?? old.planningId) !== old.planningId)
+    )
+      throw Error('Preserve GitHub issue identity')
+    if (
       old &&
       (['completed', 'cancelled'].includes(old.status) || (unbound && !waiting(old.status)))
     )
@@ -185,7 +196,7 @@ function saveUnlocked(cwd, id, version, patch) {
     const identity = repository(git)
     if (
       old &&
-      (old.repository !== identity ||
+      (!sameRepository(old.repository, identity) ||
         ((old.worktree !== worktree || old.branch !== branch) && !waiting(old.status)))
     )
       throw Error('Different repository or worktree')
@@ -228,7 +239,7 @@ function saveUnlocked(cwd, id, version, patch) {
       // IDs are validated path components. Archived parent records survive worktree removal.
       for (const dep of note.dependencies) {
         const parent = validate(dep, readNote(join(dir, dep + '.json')))
-        if (parent.repository !== identity || parent.status !== 'completed')
+        if (!sameRepository(parent.repository, identity) || parent.status !== 'completed')
           throw Error('Pending prerequisite')
       }
     }
@@ -259,6 +270,7 @@ function saveUnlocked(cwd, id, version, patch) {
       path,
       id,
       status: note.status,
+      ...(note.issue ? { issue: note.issue } : {}),
       version: note.version,
       head: note.head,
       main: note.main,
@@ -323,7 +335,7 @@ function records(dir, identity) {
     const id = name.slice(0, -5)
     try {
       const note = validate(id, readNote(join(dir, name)))
-      if (note.repository !== identity) throw Error()
+      if (!sameRepository(note.repository, identity)) throw Error()
       notes.set(id, note)
     } catch {
       tasks.push({
@@ -338,8 +350,9 @@ function records(dir, identity) {
   return { notes, locks, tasks }
 }
 
-export function overview(cwd, capacity, constrained = pressure(cwd), prCapacity = 3) {
+export function overview(cwd, capacity, constrained = pressure(cwd), prCapacity, candidate) {
   const { worktrees, notes, locks, tasks, main } = inventory(cwd)
+  if (candidate) admit(candidate, [...notes.values(), ...tasks])
   const cleanup = []
   for (const n of notes.values()) {
     const row = worktrees.find((t) => t.worktree === n.worktree)
@@ -400,6 +413,7 @@ export function overview(cwd, capacity, constrained = pressure(cwd), prCapacity 
       priority,
       level,
       pr,
+      ...(n.issue ? { issue: n.issue, planningId: n.planningId } : {}),
       areas: n.areas,
       contracts: n.contracts ?? [],
       criteriaCount: n.criteria?.length ?? 0,
@@ -494,7 +508,7 @@ export function cleanup(cwd, { apply = false, only, outputs = {}, host = github,
       locks.length ||
       tasks.length ||
       worktrees[0].unavailable ||
-      completed.some((n) => n.repository !== 'klnap/tbd-cms')
+      completed.some((n) => !isAonida(n.repository))
     )
       return completed.map(({ id }) => ({
         id,
@@ -585,8 +599,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const cwd = process.cwd()
   let result
   if (!command) result = inspect(cwd)
-  else if (command === '--all' && extra.length === 0) {
-    result = overview(cwd, Number(id ?? 2), pressure(cwd), Number(version ?? 3))
+  else if (command === '--github') {
+    const { githubWork } = await import('./github-work.mjs')
+    try {
+      result = githubWork(process.argv.slice(3), { overview, save })
+    } catch (error) {
+      console.error(error.message)
+      process.exitCode = 1
+    }
+  } else if (command === '--all' && extra.length === 0) {
+    result = overview(
+      cwd,
+      id === undefined ? undefined : Number(id),
+      pressure(cwd),
+      version === undefined ? undefined : Number(version),
+    )
   } else if (command === '--outputs' && validId(id) && version === undefined) {
     const { worktrees, notes } = inventory(cwd)
     const n = notes.get(id)
@@ -611,9 +638,30 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       throw Error('Expected JSON on stdin')
     }
     result = checkpoint(cwd, id, Number(version ?? 0), patch, command === '--finish')
+    const event =
+      command === '--finish'
+        ? 'finish'
+        : { implementing: 'sync', pr_pending: 'sync', blocked: 'block', main_pending: 'sync' }[
+            patch.status
+          ]
+    if (result.issue && event) {
+      // The offline checkpoint remains durable even if GitHub is unavailable.
+      result.project = 'pending'
+      if (process.env.AONIDA_TICKET) {
+        try {
+          const { githubWork } = await import('./github-work.mjs')
+          result.project = githubWork([event, String(result.issue)], { overview, save }).status
+        } catch {
+          console.error(
+            'Checkpoint saved. Reconcile GitHub before retrying the project transition.',
+          )
+          process.exitCode = 1
+        }
+      }
+    }
   } else
     throw Error(
       'Usage: resume.mjs [--all [CAPACITY [PR_CAPACITY]] | --outputs ID | --cleanup [--dry-run|--outputs] | --save/--finish ID [VERSION] < patch.json]',
     )
-  console.log(JSON.stringify(result, null, 2))
+  if (result !== undefined) console.log(JSON.stringify(result, null, 2))
 }

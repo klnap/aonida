@@ -1,0 +1,27 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, test } from 'vite-plus/test'
+import { checkFiles, directImporters } from './fast-types.mjs'
+
+const temporary = []
+afterEach(() => {
+  for (const directory of temporary.splice(0)) rmSync(directory, { recursive: true, force: true })
+})
+
+test('typechecks only supplied roots and resolves their direct source importers', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'aonida-fast-types-'))
+  temporary.push(directory)
+  const valid = join(directory, 'valid.ts')
+  const invalid = join(directory, 'invalid.ts')
+  writeFileSync(valid, "export const value: string = 'ok'\n")
+  writeFileSync(invalid, 'export const value: string = 42\n')
+
+  const diagnostics = checkFiles([valid, invalid])
+  expect(diagnostics.map(({ code, file }) => [code, file?.fileName])).toEqual([[2322, invalid]])
+
+  const importers = directImporters([
+    'packages/aonida/src/contracts/management/management-contracts.ts',
+  ])
+  expect(importers).toContain('packages/aonida/src/contracts/management/management-operations.ts')
+})

@@ -229,7 +229,7 @@ test('queued tasks preserve insertion order, priority and dependencies across pa
   expect(next()).toBeNull()
 })
 
-test('admission reserves isolated work, one heavy check and one integration through main CI', (ctx) => {
+test('admission reserves isolated work, heavy verification and one integration through main CI', (ctx) => {
   const { main, add, task } = fixture(ctx)
   const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((name) => add(name))
   const head = git(a, 'rev-parse', 'HEAD')
@@ -242,12 +242,13 @@ test('admission reserves isolated work, one heavy check and one integration thro
   expect(() => save(b, 'b', 0, { ...start, areas: ['packages/aonida'] })).toThrow(/Overlapping/)
   save(b, 'b', 0, start)
   save(c, 'c', 0, start)
-  expect(() => save(d, 'd', 0, start)).toThrow(/capacity/)
+  save(d, 'd', 0, start)
+  expect(overview(main).selection.implementing).toBe(4)
   save(a, 'a', 1, {
     status: 'verifying',
     verification: [{ name: 'model tests', head, result: 'passed', at: 1 }],
   })
-  expect(() => save(b, 'b', 1, { status: 'verifying' })).toThrow(/verification is active/)
+  expect(overview(main).selection.verifying).toBe(1)
   expect(task('a')).toMatchObject({
     criteriaCount: 1,
     verificationCount: 1,
@@ -278,4 +279,36 @@ test('an invalid task requires reconciliation before another task can reserve ca
   expect(() =>
     save(add('waiting'), 'waiting', 1, { status: 'implementing', evidence: '/private' }),
   ).toThrow(/invalid task/)
+})
+
+test('GitHub task identity survives local recovery without a second backlog', (ctx) => {
+  const { add, task } = fixture(ctx)
+  const cwd = add('planned')
+  const identity = { issue: 42, planningId: 'DX-01' }
+  save(cwd, 'planned', 0, { ...start, ...identity })
+  expect(task('planned')).toMatchObject(identity)
+  expect(() => save(cwd, 'planned', 1, { issue: 43 })).toThrow('Preserve GitHub issue identity')
+  expect(() => save(cwd, 'planned', 1, { planningId: 'DX-02' })).toThrow(
+    'Preserve GitHub issue identity',
+  )
+  expect(save(cwd, 'planned', 1, { status: 'pr_pending', pr: 100 })).toMatchObject({
+    issue: 42,
+    version: 2,
+  })
+})
+
+test('preflight rejects overlapping ownership before a remote claim', (ctx) => {
+  const { main, add } = fixture(ctx)
+  save(add('one'), 'one', 0, { ...start, areas: ['packages/example'], contracts: ['Config'] })
+  const check = (areas, contracts) =>
+    overview(main, undefined, false, undefined, {
+      status: 'implementing',
+      branch: 'feat/two',
+      worktree: 'two',
+      areas,
+      contracts,
+    })
+  expect(() => check(['packages/example/src'], [])).toThrow('Overlapping')
+  expect(() => check(['other'], ['config'])).toThrow('Overlapping')
+  expect(() => check(['other'], [])).not.toThrow()
 })
