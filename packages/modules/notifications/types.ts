@@ -38,7 +38,10 @@ export interface NotificationEmailJobInput {
   readonly resource: NotificationResource | null
 }
 
-export interface NotificationEmailEnqueueInput extends NotificationEmailJobInput { readonly idempotencyKey: string }
+export interface NotificationEmailEnqueueInput extends NotificationEmailJobInput {
+  readonly idempotencyKey: string
+  readonly legacyKey?: string
+}
 
 export interface NotificationEmailRecipient {
   readonly email: string
@@ -81,13 +84,14 @@ export interface NotificationSendInput {
   readonly data: Readonly<Record<string, unknown>>
   readonly actorId?: string
   readonly resource?: NotificationResource
-  /** Stable logical event identity. Retries with the same recipient and key are idempotent. */
+  /** Stable logical event identity. Scoped to the registering module, type, recipient and channel. Grouping does not affect retries. */
   readonly idempotencyKey: string
   readonly groupKey?: string
 }
 
 export interface StoredNotificationInput extends Omit<NotificationSendInput, 'recipients' | 'actorId' | 'resource' | 'groupKey'> {
   readonly recipientId: string
+  readonly legacyKey?: string
   readonly category: string
   readonly actorId?: string | null
   readonly resource?: NotificationResource | null
