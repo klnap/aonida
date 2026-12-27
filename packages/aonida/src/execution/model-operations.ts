@@ -24,6 +24,14 @@ import {
   publicDocument,
   setPath,
 } from './model-data.js'
+import {
+  activitySummary,
+  readCheckpoint,
+  recordRevision,
+  redactOperationChanges,
+  revisionDetail,
+  summarizeRevisions,
+} from './model-history.js'
 import { previewPlan, previewAccess, expandPreview } from '../../../modules/content/publication/perspective.js'
 import { coverageCondition, equalContent } from 'aonida/contracts/dashboard'
 import { assertImmutable, initializeFields } from '../../../modules/content/field-policies.js'
@@ -41,10 +49,10 @@ import type { Dependency } from '../../../modules/content/integrity.js'
 import type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../../../modules/content/integrity-types.js'
 import { extractMediaReferences } from '../../../modules/media/references.js'
 import { ModelNotFoundError, OperationError, isValidOperationMessage } from "aonida/errors"
-import { createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, createRevisionId, isDocumentId } from 'aonida/models/identity'
+import { createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, isDocumentId } from 'aonida/models/identity'
 import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction } from "aonida/database"
-import type { DatabasePredicate, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from '../../../modules/content/persistence.js'
+import type { DatabasePredicate, LifecycleDocumentSnapshot, StoredDocumentResult } from '../../../modules/content/persistence.js'
 import type { JsonValue } from 'aonida/models'
 import type { Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from 'aonida/models/types'
 import { createJobTransactionAPI } from '../../../modules/jobs/jobs-runtime.js'
@@ -265,23 +273,6 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     return output
   }
 
-  async function recordRevision(connection: DatabaseTransaction, model: string, documentId: string, locale: string | undefined, operation: string, version: number, snapshot: Readonly<Record<string, JsonValue>>, operationId?: string,
-    status: 'draft' | 'historical' = ['create', 'createLocale', 'save', 'draft', 'autosave', 'restoreRevision'].includes(operation) ? 'draft' : 'historical'): Promise<void> {
-    const definition = resolveModel(model)
-    if (!definition.publishing && !definition.lifecycle.revisions) return
-    let base: Readonly<Record<string, JsonValue>> | undefined
-    if (definition.publishing && !definition.lifecycle.revisions) {
-      if (operation === 'unpublish') base = snapshot
-      else if (status === 'draft' && operation !== 'create' && operation !== 'createLocale') {
-        const current = await (locale
-          ? connection.getDocumentWithLocale({ model, id: documentId, locale, stage: 'published' })
-          : connection.getDocument({ model, id: documentId, stage: 'published' }).then(document => document && { document }))
-        if (current) base = contentData(definition, composeDocument(definition, current))
-      }
-    }
-    await connection.insertRevision({ status: definition.publishing ? status : 'historical', ...(base ? { base } : {}), id: createRevisionId(), model, documentId, ...(locale ? { locale } : {}), operation, version, snapshot: cloneData(snapshot), createdAt: new Date().toISOString(), ...(operationId ? { operationId } : {}) })
-  }
-
   function requireHistory(id: string) {
     const model = resolveModel(id)
     if (!model.lifecycle.revisions) throw new OperationError('PUBLISHING_DISABLED', 'Historical revisions are disabled.')
@@ -364,6 +355,12 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   const requireRevisionRecordAccess = async (connection: DatabaseOperations, model: CompiledModel, id: string,
     context: OperationContext | undefined, requestedLocale?: string): Promise<void> => {
     if (!await canReadRevisions(connection, model, id, context, requestedLocale)) throw new OperationError('RECORD_ACCESS_DENIED', 'Revision access is not permitted for this record.')
+  }
+
+  async function authorizedRevision(connection: DatabaseOperations, model: CompiledModel, input: RevisionReference) {
+    const revision = await connection.getRevision({ model: model.id, id: input.id, revisionId: input.revisionId })
+    await requireRevisionRecordAccess(connection, model, input.id, input.context, revision?.locale)
+    return revision
   }
 
   const readableLocaleCodes = async (connection: DatabaseOperations, model: CompiledModel, id: string,
@@ -764,7 +761,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const id = 'id' in target ? target.id : createDocumentId(model.idPrefix)
     await connection.createDocument({ model: model.id, id, data: model.publishing ? {} : split.document })
     if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : localized })
-    if (model.publishing || model.lifecycle.revisions) await recordRevision(connection, model.id, id, locale, 'create', 1, candidate, input.context?.operationId)
+    if (model.publishing || model.lifecycle.revisions) await recordRevision(connection, model, id, locale, 'create', 1, candidate, input.context?.operationId)
     if ('id' in target) await target.place()
     const result: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id, locale })
@@ -805,7 +802,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
     await connection.createLocalizedDocument({ model: model.id, parentId: input.id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : split.locale })
     const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    if (nextVersion !== undefined) await recordRevision(connection, model.id, input.id, locale, 'createLocale', nextVersion, candidate, input.context?.operationId)
+    if (nextVersion !== undefined) await recordRevision(connection, model, input.id, locale, 'createLocale', nextVersion, candidate, input.context?.operationId)
     await hierarchyFor(model, connection)?.place({ model: model.id, id: input.id, parentId: null, locale })
     const result = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
     if (!result) throw new OperationError('DATABASE_OPERATION_ERROR', `Created locale "${locale}" could not be read back.`)
@@ -883,7 +880,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if ((model.publishing || model.lifecycle.revisions) && nextVersion !== undefined) {
       const save = async (code: string | undefined, source: StoredDocumentResult) => {
         const before = contentData(model, composeDocument(model, source))
-        await recordRevision(connection, model.id, input.id, code, input.mode ?? 'save', nextVersion,
+        await recordRevision(connection, model, input.id, code, input.mode ?? 'save', nextVersion,
           mergeFieldInput(model.fields, before, mergeFieldData(model.fields, split.document, split.locale)), input.context?.operationId)
       }
       if (scope === 'shared' && model.localization !== 'none') {
@@ -989,7 +986,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const deleted = await connection.deleteLocalizedDocument({ model: model.id, parentId: input.id, locale })
     if (deleted && version !== undefined) {
       const next = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-      await recordRevision(connection, model.id, input.id, locale, 'deleteLocale', next, contentData(model, composeDocument(model, current)), input.context?.operationId)
+      await recordRevision(connection, model, input.id, locale, 'deleteLocale', next, contentData(model, composeDocument(model, current)), input.context?.operationId)
     }
     if (deleted) await runAfterHooks(connection, model.id, 'delete', { operation: 'delete', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data })
     return deleted
@@ -1107,9 +1104,9 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'published' })
       : await connection.getDocument({ model: model.id, id: input.id, stage: 'published' }).then(document => document ? { document } : null)
     if (!publishedSnapshot) throw new OperationError('DATABASE_OPERATION_ERROR', 'Published snapshot could not be read back.')
-    await recordRevision(connection, model.id, input.id, locale, 'publish', nextVersion, contentData(model, composeDocument(model, publishedSnapshot, nextVersion)), input.context?.operationId)
+    await recordRevision(connection, model, input.id, locale, 'publish', nextVersion, contentData(model, composeDocument(model, publishedSnapshot, nextVersion)), input.context?.operationId)
     for (const [otherLocale, values] of publishedLocalizedBefore) {
-      await recordRevision(connection, model.id, input.id, otherLocale, 'publish', nextVersion,
+      await recordRevision(connection, model, input.id, otherLocale, 'publish', nextVersion,
         mergeFieldData(model.fields, publishedShared, values), input.context?.operationId)
     }
     const affectedLocales = sharedChanged ? [...new Set([...localesBefore.filter(Boolean), ...(locale ? [locale] : [])])] : locale ? [locale] : []
@@ -1213,7 +1210,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const deleted = await connection.deletePublishedLocale({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     if (!deleted) return false
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    await recordRevision(connection, model.id, input.id, locale, 'unpublish', nextVersion, withdrawn, input.context?.operationId)
+    await recordRevision(connection, model, input.id, locale, 'unpublish', nextVersion, withdrawn, input.context?.operationId)
     queuePublicChange(after, { model: model.id, id: input.id, operation: 'unpublish', locales: locale ? [locale] : publishedLocales.filter(Boolean), sharedChanged: !locale && model.localization !== 'none', occurredAt: new Date().toISOString() })
     return true
   }
@@ -1241,7 +1238,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     await hierarchyFor(model, connection)?.discardDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
     const status = equalContent(remaining, contentData(model, composeDocument(model, published))) ? 'historical' : 'draft'
-    await recordRevision(connection, model.id, input.id, locale, 'discard', nextVersion, remaining, input.context?.operationId, status)
+    await recordRevision(connection, model, input.id, locale, 'discard', nextVersion, remaining, input.context?.operationId, status)
     const reread: StoredDocumentResult | null = locale ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
       ...(!input.includeShared ? { stage: 'draft' as const } : {}) }) : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!reread) throw new OperationError('DATABASE_OPERATION_ERROR', 'Discarded draft could not be read back.')
@@ -1254,8 +1251,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     assertRevisionId(input.revisionId)
     const locale = await resolveLocale(model, input.locale, connection)
     const version = await lockVersion(connection, model.id, input.id, input.expectedVersion)
-    const revision = await connection.getRevision({ model: model.id, id: input.id, revisionId: input.revisionId })
-    await requireRevisionRecordAccess(connection, model, input.id, input.context, revision?.locale)
+    const revision = await authorizedRevision(connection, model, input)
     if (!revision) throw new OperationError('REVISION_NOT_FOUND', `Revision "${input.revisionId}" does not belong to "${input.model}/${input.id}".`)
     if (revision.locale && revision.locale !== locale) throw new OperationError('INVALID_REVISION', `Revision "${revision.id}" belongs to locale "${revision.locale}", not "${locale}".`, { errorReason: 'revisionLocaleMismatch' })
     const isLocale = model.localization !== 'none' && Boolean(locale)
@@ -1295,7 +1291,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
       if (locale && current.localeDocument) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument.id, locale, data: restoredSplit.locale })
     }
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    await recordRevision(connection, model.id, input.id, locale, 'restoreRevision', nextVersion, restoredCandidate, input.context?.operationId)
+    await recordRevision(connection, model, input.id, locale, 'restoreRevision', nextVersion, restoredCandidate, input.context?.operationId)
     const reread = isLocale && locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
         ...(!input.includeShared ? { stage: 'draft' as const } : {}) })
@@ -2645,35 +2641,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const result = await connection.listRevisions({ window, model: input.model, id: input.id, ...(allowedLocales ? { allowedLocales } : {}),
       ...(input.locale ? { locale: input.locale } : {}), limit, offset })
     const pagination = result.pagination ?? pageMetadata(plan, result.docs.length, { total: result.totalDocs, prev: result.totalDocs > offset - limit, next: offset + result.docs.length < result.totalDocs })
-    const summaries = result.docs.map(revisionSummary)
-    if (!input.includeSummaries || !summaries.length) return {
-      results: summaries, pagination,
-    }
-    const operationIds = [...new Set(result.docs.flatMap(revision => revision.operationId ? [revision.operationId] : []))]
-    const [activity, checkpoints] = await Promise.all([
-      operationIds.length ? connection.listOperationRecords({
-        resourceType: 'document', resourceModel: input.model, resourceId: input.id, operationIds, limit: 100, offset: 0,
-      }) : undefined,
-      connection.listOperationRecords({
-        resourceType: 'revision-checkpoint', resourceModel: input.model, action: 'revision.checkpoint',
-        latestForResourceIds: summaries.map(summary => summary.id), limit, offset: 0,
-      }),
-    ])
-    const metadata = new Map(activity?.docs.flatMap(record => record.revisionReferences.map(id => [id, record] as const)))
-    const named = new Map(checkpoints.docs.map(record => [record.resourceId, record] as const))
-    const docs = summaries.map(summary => {
-      const record = metadata.get(summary.id)
-      const marker = named.get(summary.id)
-      const checkpoint = readCheckpoint(marker)
-      const changedFields = record?.changes.flatMap(change => {
-        if (!isRecord(change) || !isRecord(change.scope) || !Array.isArray(change.path)) return []
-        if (change.scope.shared !== true && (!summary.locale || change.scope.locale !== summary.locale)) return []
-        return [change.path.flatMap(part => isRecord(part) && typeof part.name === 'string' ? [part.name] : []).join('.')]
-      })
-      return { ...summary, ...(record?.actorId ? { actorId: record.actorId } : {}),
-        ...(changedFields ? { changedFields: [...new Set(changedFields.filter(Boolean))] } : {}), ...(checkpoint ? { checkpoint } : {}) }
-    })
-    return { results: docs, pagination }
+    return { results: await summarizeRevisions(connection, input, result.docs, limit), pagination }
   }
 
   async function findRevision(input: RevisionReference, transaction?: DatabaseTransaction): Promise<RevisionDocument | null> {
@@ -2681,20 +2649,15 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const model = requireHistory(input.model)
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
-    const revision = await connection.getRevision(input)
-    await requireRevisionRecordAccess(connection, model, input.id, input.context, revision?.locale)
-    return revision ? {
-      ...revisionDetail({ ...revision, snapshot: redactHistorySnapshot(model.fields, revision.snapshot) }),
-      unavailablePaths: unavailableHistoricalPaths(model.fields, revision.snapshot),
-    } : null
+    const revision = await authorizedRevision(connection, model, input)
+    return revision ? revisionDetail(model.fields, revision) : null
   }
 
   async function requireCheckpointRevision(connection: DatabaseTransaction, input: RevisionReference) {
     const model = requireHistory(input.model)
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
-    const revision = await connection.getRevision(input)
-    await requireRevisionRecordAccess(connection, model, input.id, input.context, revision?.locale)
+    const revision = await authorizedRevision(connection, model, input)
     if (!revision) throw new OperationError('REVISION_NOT_FOUND', 'Revision does not belong to this document.', { errorReason: 'revisionUnavailable' })
     if (revision.operation === 'unpublish') throw new OperationError('INVALID_REVISION', 'Only saved content revisions can be named.', { errorReason: 'revisionCannotBeNamed' })
     return revision
@@ -2856,83 +2819,6 @@ async function lockVersion(connection: DatabaseTransaction, model: string, id: s
   const actual = await connection.lockLifecycleDocument({ model, id })
   if (actual !== expectedVersion) throw new OperationError('CONCURRENCY_CONFLICT', `Document "${id}" has changed: expected version ${expectedVersion}, current version is ${actual}.`)
   return actual
-}
-
-function readCheckpoint(record: { readonly changes: readonly JsonValue[]; readonly createdAt: string } | undefined): RevisionCheckpoint | null {
-  const value = record?.changes[0]
-  if (!record || !isRecord(value) || typeof value.name !== 'string') return null
-  return { name: value.name, createdAt: typeof value.createdAt === 'string' ? value.createdAt : record.createdAt,
-    ...(typeof value.creator === 'string' ? { creator: value.creator } : {}) }
-}
-
-function revisionSummary(revision: Omit<RevisionRecord, 'snapshot'>): RevisionDocument {
-  return { id: revision.id, model: revision.model, documentId: revision.documentId, ...(revision.locale ? { locale: revision.locale } : {}), operation: revision.operation, version: revision.version, createdAt: revision.createdAt }
-}
-
-function activitySummary(record: import("../database/types.js").StoredOperationRecord): import('../../../modules/content/types.js').ActivityRecord {
-  return {
-    id: record.id, operationId: record.operationId, ...(record.correlationId ? { correlationId: record.correlationId } : {}), action: record.action,
-    actor: { type: record.actorType, ...(record.actorId !== undefined ? { id: record.actorId } : {}) }, source: record.source,
-    resource: { type: record.resourceType, ...(record.resourceModel ? { model: record.resourceModel } : {}), id: record.resourceId },
-    ...(record.locale ? { locale: record.locale } : {}), ...(record.scope ? { scope: record.scope } : {}),
-    ...(record.versionBefore !== undefined ? { versionBefore: record.versionBefore } : {}), ...(record.versionAfter !== undefined ? { versionAfter: record.versionAfter } : {}),
-    changedFields: record.changedFields, changes: record.changes, revisionReferences: record.revisionReferences, createdAt: record.createdAt,
-  }
-}
-
-function redactOperationChanges(changes: readonly JsonValue[], paths: readonly string[]): readonly JsonValue[] {
-  if (!paths.length) return JSON.parse(JSON.stringify(changes)) as readonly JsonValue[]
-  return changes.map(change => {
-    if (!isRecord(change) || !Array.isArray(change.path)) return change
-    const fieldPath = change.path.flatMap(segment => isRecord(segment) && segment.type === 'field' && typeof segment.name === 'string' ? [segment.name] : []).join('.')
-    // A group change may contain a hidden leaf, and a leaf may belong to a hidden group.
-    if (fieldPath && !paths.some(path => path === fieldPath || fieldPath.startsWith(`${path}.`) || path.startsWith(`${fieldPath}.`))) return change
-    return { ...change, before: { kind: 'redacted' }, after: { kind: 'redacted' } } as JsonValue
-  })
-}
-
-function unavailableHistoricalPaths(fields: readonly CompiledField[], values: Readonly<Record<string, JsonValue>>, base = ''): string[] {
-  return Object.entries(values).flatMap(([name, value]) => {
-    const path = base ? `${base}.${name}` : name
-    const field = fields.find(candidate => candidate.name === name)
-    if (!field) return [path]
-    if (!field.trackChanges) return []
-    if (field.type === 'group' && isRecord(value)) return unavailableHistoricalPaths(field.fields ?? [], value, path)
-    if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) return value.flatMap(item => {
-      if (!isRecord(item)) return []
-      const nested = field.type === 'blocks' ? field.blocks?.find(block => block.id === item.type)?.fields : field.fields
-      const itemPath = `${path}[${String(item.id ?? 'unidentified')}]`
-      if (!nested) return [itemPath]
-      const content = Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'id' && (field.type !== 'blocks' || key !== 'type')))
-      return unavailableHistoricalPaths(nested, content, itemPath)
-    })
-    return []
-  })
-}
-
-function redactHistorySnapshot(fields: readonly CompiledField[], snapshot: Readonly<Record<string, JsonValue>>): Readonly<Record<string, JsonValue>> {
-  const redact = (definitions: readonly CompiledField[], values: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> => {
-    const result: Record<string, JsonValue> = {}
-    for (const field of definitions) {
-      if (!field.trackChanges || !Object.hasOwn(values, field.name)) continue
-      const value = values[field.name]!
-      if (field.type === 'group' && isRecord(value)) result[field.name] = redact(field.fields ?? [], value)
-      else if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) {
-        result[field.name] = value.map(item => {
-          if (!isRecord(item)) return item
-          const nested = field.type === 'blocks' ? field.blocks?.find(block => block.id === item.type)?.fields : field.fields
-          if (field.type === 'blocks' && !nested) return { id: item.id!, type: item.type! }
-          return nested ? { ...redact(nested, item), id: item.id!, ...(field.type === 'blocks' ? { type: item.type! } : {}) } : item
-        })
-      } else result[field.name] = value
-    }
-    return result
-  }
-  return redact(fields, snapshot)
-}
-
-function revisionDetail(revision: RevisionRecord): RevisionDocument {
-  return { ...revisionSummary(revision), snapshot: cloneData(revision.snapshot) }
 }
 
 async function validatePublication(model: CompiledModel, data: Readonly<Record<string, JsonValue>>, richText: RichTextFeatureRegistry | undefined,
