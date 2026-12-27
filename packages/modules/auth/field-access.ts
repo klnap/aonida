@@ -1,4 +1,4 @@
-import { canReadLocalComputation } from '../content/computation.js'
+import { canReadLocalComputation } from 'aonida/models/computation-paths'
 import type { LocalizationWorkspace, Where } from '../content/types.js'
 import type { CompiledField, CompiledModel } from "aonida/models/schema"
 import type { TrustedActor } from 'aonida/contracts/actor'

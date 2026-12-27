@@ -230,8 +230,17 @@ try {
         `import {createClient} from '@aonida/sdk'; import * as root from 'aonida'
         import * as fields from 'aonida/fields'
         import assert from 'node:assert/strict'
-        for (const key of ['defineConfig','defineModule','defineModel','defineField','defineJob','defineEvent','defineOperation','defineNotification','defineStep','defineWorkflow','checkbox',...Object.keys(fields)])
+        for (const key of ['defineConfig','defineModule','defineModel','defineField','defineJob','defineEvent','defineOperation','defineNotification','defineStep','defineWorkflow','checkbox'])
           assert.equal(key in root, false, key)
+        const methods = new Map(Object.entries({ email: 'send', media: 'upload', locale: 'get', tags: 'find' }))
+        for (const key of Object.keys(fields)) {
+          if (!methods.has(key)) assert.equal(key in root, false, key)
+        }
+        for (const [key, method] of methods) {
+          assert.equal(typeof fields[key], 'function', key)
+          assert.equal(typeof root[key], 'object', key)
+          assert.equal(typeof root[key][method], 'function', key)
+        }
         assert.equal('checkbox' in fields, false)
         assert.equal(fields.boolean().type, 'checkbox')
         assert.deepEqual(Object.keys(root.Model).sort(), ['collection','singleton'])
@@ -289,7 +298,10 @@ createClient({})
     const caching = await readFile(join(docs, 'caching.md'), 'utf8')
     const cacheExamples = [...caching.split('## Published Content cache')[0].matchAll(/```ts\r?\n([^]*?)\r?\n```/g)]
     assert.equal(cacheExamples.length, 9)
-    await writeFile(join(cwd, 'cache.mts'), cacheExamples.map(match => match[1]).join('\n'))
+    // Examples share declarations but repeat the same standalone facade import.
+    const cacheSource = cacheExamples.map(match => match[1]).join('\n').split(/\r?\n/)
+      .filter((line, index, lines) => line !== "import { cache } from 'aonida'" || index === lines.indexOf(line))
+    await writeFile(join(cwd, 'cache.mts'), cacheSource.join('\n'))
     const testing = await readFile(join(docs, 'testing.md'), 'utf8')
     const example = testing.match(/```ts\r?\n([^]*?)\r?\n```/)?.[1]
     assert.ok(example)
@@ -353,6 +365,7 @@ createClient({})
           '--strict',
           '--declaration',
           '--emitDeclarationOnly',
+          '--rootDir', cwd,
           '--declarationDir',
           declarations,
           '--skipLibCheck', 'false',

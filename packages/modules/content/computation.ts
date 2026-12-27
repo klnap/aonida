@@ -1,3 +1,5 @@
+import { expressionFieldPaths, findFieldPath } from 'aonida/models/computation-paths'
+export { canReadLocalComputation, expressionFieldPaths } from 'aonida/models/computation-paths'
 import { validDate, validDateTime } from 'aonida/models/validation'
 import type { CompiledField, CompiledModel } from "aonida/models/schema"
 import type { ComputationExpression } from 'aonida/models/types'
@@ -232,16 +234,6 @@ function resultType(field: CompiledField): import("aonida/models").ComputationRe
   if (field.type === 'computed' || field.type === 'generated') return field.resultType ?? 'json'
   return field.dataType === 'richText' || field.dataType === 'group' || field.dataType === 'array' || field.dataType === 'blocks' || field.dataType === 'relationship' ? 'json' : field.dataType
 }
-function findFieldPath(fields: readonly CompiledField[], path: string): CompiledField | undefined {
-  let candidates = fields, result: CompiledField | undefined
-  for (const part of path.split('.')) {
-    if (!/^[A-Za-z][A-Za-z0-9]*$/.test(part)) return
-    result = candidates.find(field => field.name === part)
-    if (!result) return
-    candidates = result.fields ?? []
-  }
-  return result
-}
 function collectComputations(fields: readonly CompiledField[]): CompiledField[] {
   return fields.flatMap(field => [...((field.type === 'computed' || field.type === 'generated') ? [field] : []), ...collectComputations(field.fields ?? [])])
 }
@@ -317,34 +309,6 @@ function computationOrder(fields: readonly CompiledField[], include: 'virtual' |
   }
   for (const field of candidates) visit(field)
   return ordered
-}
-
-export function expressionFieldPaths(expression: ComputationExpression): string[] {
-  switch (expression.op) {
-    case 'field': return [expression.path]
-    case 'lookup': case 'aggregate': return [expression.relation]
-    case 'concat': case 'coalesce': case 'and': case 'or': return expression.values.flatMap(expressionFieldPaths)
-    case 'add': case 'subtract': case 'multiply': case 'divide': case 'equal': case 'notEqual': case 'lessThan': case 'lessThanOrEqual': case 'greaterThan': case 'greaterThanOrEqual': return [...expressionFieldPaths(expression.left), ...expressionFieldPaths(expression.right)]
-    case 'not': return expressionFieldPaths(expression.value)
-    case 'if': return [...expressionFieldPaths(expression.condition), ...expressionFieldPaths(expression.then), ...expressionFieldPaths(expression.else)]
-    default: return []
-  }
-}
-
-/** Checks the complete local dependency chain before granting a derived field. */
-export function canReadLocalComputation(fields: readonly CompiledField[], field: CompiledField, canReadField: (path: string) => boolean): boolean {
-  const visited = new Set<string>()
-  const check = (candidate: CompiledField): boolean => {
-    if (!candidate.expression || visited.has(candidate.path)) return true
-    visited.add(candidate.path)
-    return expressionFieldPaths(candidate.expression).every(path => {
-      const dependency = findFieldPath(fields, path)
-      // Related records need a separate model, field and record decision.
-      return dependency !== undefined && dependency.type !== 'relationship' && canReadField(path) &&
-        (dependency.type !== 'array' && dependency.type !== 'blocks') && check(dependency)
-    })
-  }
-  return check(field)
 }
 
 const expressionPaths = expressionFieldPaths

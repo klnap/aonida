@@ -3,7 +3,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { DashboardClient } from './client.js'
 import { collectionOptions, documentOptions, useDashboardClient } from './dashboard-queries.js'
 
-export { auth } from '../../../../modules/auth/dashboard/facade.js'
+export { auth } from '@aonida/modules/auth/dashboard/facade.js'
 export { media } from '../../../../modules/media/dashboard/facade.js'
 
 type Find = { model: string } & Parameters<DashboardClient['listDocuments']>[1]

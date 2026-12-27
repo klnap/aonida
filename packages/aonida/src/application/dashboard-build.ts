@@ -1,3 +1,4 @@
+import { moduleDashboard } from './module-dashboard.js'
 import { createServer as createHttpServer } from 'node:http'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -71,8 +72,8 @@ async function browserPath(root: string, host: string, path: string, key: string
   return specifier.startsWith('.') ? specifier : `./${specifier}`
 }
 
-const nativeModules = ['content', 'auth', 'taxonomy', 'media', 'localization', 'jobs', 'notifications', 'comments', 'content-transfer']
-const moduleDashboardDirectories = [...nativeModules, 'ordering', 'redirects']
+const nativeModules = ['content', 'taxonomy', 'media', 'localization', 'jobs', 'notifications', 'comments', 'content-transfer']
+const moduleDashboardDirectories = [...nativeModules, 'auth', 'ordering', 'redirects']
 
 async function dashboardConfig(project: AppConfig, root: string, sourceDirectory?: string): Promise<InlineConfig> {
   const host = resolve(root, sourceDirectory ? '.aonida/dashboard-source' : '.aonida/dashboard')
@@ -80,8 +81,7 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
   const nativeImports = nativeModules.map((id, index) =>
     `import native${index} from 'aonida/dashboard/modules/${id}'`).join('\n')
   const nativeExtensions = nativeModules.map((_, index) => `native${index}`).join(', ')
-  const dependencies = Object.fromEntries((project.modules ?? []).filter(item => item.enabled !== false).map(item =>
-    [item.name, [...(item.modules?.required ?? []), ...(item.modules?.optional ?? [])]]))
+  const { imports, checks, extensions, dependencies } = moduleDashboard(project.modules)
   const stylesheet = project.dashboard?.styles
   const extension = browserEntry
     ? `import config from ${JSON.stringify(await browserPath(root, host, browserEntry, 'dashboard.entry'))}\n`
@@ -104,8 +104,10 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
     writeFile(resolve(host, 'main.js'), `import { diagnosticsDashboardPage, mountDashboard } from 'aonida/dashboard'
 import ${JSON.stringify(css)}
 ${nativeImports}
+${imports}
 ${extension}
-mountDashboard(document.getElementById('root'), { ...config, pages: [diagnosticsDashboardPage, ...(config.pages ?? [])] }, [${nativeExtensions}], ${JSON.stringify(dependencies)})
+${checks}
+mountDashboard(document.getElementById('root'), { ...config, pages: [diagnosticsDashboardPage, ...(config.pages ?? [])] }, [${[nativeExtensions, ...extensions].filter(Boolean).join(', ')}], ${JSON.stringify(dependencies)})
 `),
   ])
   return {

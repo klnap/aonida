@@ -54,7 +54,7 @@ export function createPublicationScheduling(options: {
   readonly contentOptions?: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string }
   readonly api: LocalAPI
   readonly database: DatabaseAdapter | undefined
-  readonly accessManagement: AccessManagementAPI
+  readonly accessManagement: Pick<AccessManagementAPI, 'resolveUser' | 'canUser'>
   readonly models: readonly CompiledModel[]
   readonly getJobs: () => JobsAPI
 }): { readonly api: PublicationScheduleAPI; readonly job: JobDefinition<JobInput, JsonValue> } {

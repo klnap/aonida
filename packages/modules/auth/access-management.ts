@@ -5,7 +5,6 @@ import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInv
 import type { JsonValue } from 'aonida/models'
 import { OperationError } from "aonida/errors"
 import type { PermissionRegistry } from './permissions.js'
-import { splitAndValidateDocument } from '../content/validation.js'
 import type { CompiledField } from "aonida/models/schema"
 import type { FieldRegistry } from 'aonida/models/registry'
 import type { RichTextFeatureRegistry } from '../content/rich-text/features.js'
@@ -14,6 +13,7 @@ import type { OperationContext } from '../content/types.js'
 export interface AccessManagementOptions {
   readonly logger?: import('aonida/logging').Logger
   readonly userFields?: readonly CompiledField[]
+  readonly validateProfile?: (value: Readonly<Record<string, JsonValue>>) => Readonly<Record<string, JsonValue>>
   readonly fieldTypes?: FieldRegistry
   readonly richText?: RichTextFeatureRegistry
 }
@@ -501,13 +501,10 @@ function validateUserProfile(value: Readonly<Record<string, JsonValue>>, options
   try { serialized = JSON.stringify(value) }
   catch { throw new OperationError('INVALID_OPERATION', 'User profile fields must be serializable JSON.') }
   if (new TextEncoder().encode(serialized).byteLength > 32_768) throw new OperationError('INVALID_OPERATION', 'User profile fields must be a JSON object no larger than 32 KB.')
-  return splitAndValidateDocument(options.userFields ?? [], value, {
-    complete: false,
-    defaults: false,
-    scopes: ['document'],
-    ...(options.richText ? { richText: options.richText } : {}),
-    validateCustomField: (field, item, path) => options.fieldTypes?.validateValue(field.type, item, { field, path }),
-  }).document
+  if (options.validateProfile) return options.validateProfile(value)
+  if (options.userFields?.length || Object.keys(value).length)
+    throw new OperationError('INVALID_CONFIG', 'Custom account fields require profile validation.')
+  return {}
 }
 function invitationTokenBytes(token: string): Uint8Array { return Uint8Array.from(token.match(/.{2}/g)!, pair => Number.parseInt(pair, 16)) }
 function assertProfileJson(value: unknown): asserts value is Readonly<Record<string, JsonValue>> {

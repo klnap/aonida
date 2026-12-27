@@ -1,4 +1,4 @@
-import { canReadLocalComputation } from '../computation.js'
+import { canReadLocalComputation } from 'aonida/models/computation-paths'
 import { allowsPublicMedia, resolvePublicMediaUrl } from './media-delivery.js'
 import { isDocumentId } from 'aonida/models/identity'
 import type { ContentAssetRecord } from './database.js'

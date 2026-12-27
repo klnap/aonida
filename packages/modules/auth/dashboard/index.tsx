@@ -1,3 +1,4 @@
+import { TeamActivity } from './account/team-activity.js'
 import { AccountMenu } from './account/account-menu.js'
 import { DashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
 import { icons as dashboardIcons } from 'aonida/dashboard/components/icons.js'
@@ -20,7 +21,7 @@ const extension: DashboardExtension = DashboardExtension({
   id: 'auth',
   slots: { 'sidebar.footer': { id: 'account', component: AccountMenu } },
   pages,
-  views: { AuthenticationFlow, OAuthConsent },
+  views: { AuthenticationFlow, OAuthConsent, TeamActivity },
 })
 
 export default extension

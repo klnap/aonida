@@ -209,6 +209,9 @@
       "aonida/models/lifecycle": [
         "./packages/aonida/src/models/lifecycle.ts"
       ],
+      "aonida/models/computation-paths": [
+        "./packages/aonida/src/models/computation-paths.ts"
+      ],
       "aonida/models/validation": [
         "./packages/aonida/src/models/validation.ts"
       ],

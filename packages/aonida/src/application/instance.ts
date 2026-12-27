@@ -1,3 +1,4 @@
+import { security } from './security.js'
 import { documentReads, guardEffects, inQuery, queryViolation, runQuery } from './query.js'
 import { executionView, activate, deactivate, withinApp } from './runtime.js'
 import { tagFacade, type Tags } from './tags.js'
@@ -17,7 +18,7 @@ import { isOperationError, OperationError, ValidationError, validationIssuesFrom
 import type { TrustedActor } from '../contracts/actor.js'
 import type { JobEnqueueOptions, JobExecution, JobScheduleInput, JobsAPI } from '../../../modules/jobs/jobs.js'
 import type { LocalTransactionAPI, OperationContext } from '../../../modules/content/types.js'
-import type { ActorResult } from '../../../modules/auth/authentication.js'
+import type { ActorResult } from '@aonida/modules/auth'
 import type { AppConfig } from './config.js'
 import { createAppResources } from './lifecycle.js'
 import type { AppResources } from './lifecycle.js'
@@ -28,16 +29,11 @@ import type { ProjectAPI } from '../../../modules/localization/localization.js'
 import type { TranslationAPI } from '../../../modules/localization/translation.js'
 import type { StorageAdapter, StorageAPI, StorageInstances } from '../providers/storage/types.js'
 import type { EmailService } from '../providers/email/index.js'
-import type { Authentication } from '../../../modules/auth/authentication.js'
-import type { OperationAccess } from '../../../modules/auth/authorization.js'
-import { authorizeAccess } from '../../../modules/auth/authorization.js'
+import type { Authentication } from '@aonida/modules/auth'
+import type { OperationAccess } from '@aonida/modules/auth'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
 import type { ImportExportAPI } from '../../../modules/content-transfer/contracts.js'
 import type { ModuleResolver } from '../models/types.js'
-import { authorizeMediaAccess } from '../../../modules/auth/management-policy.js'
-import { allSecretFieldPermissions } from '../../../modules/auth/field-access.js'
-import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
-import { actorOperationContext } from '../../../modules/auth/operation-context.js'
 
 type ContextInput<T> = T extends object ? Omit<T, 'context'> : T
 type BoundService<T> = {
@@ -337,20 +333,11 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     void pending.finally(() => executions.delete(pending)).catch(() => undefined)
     return pending
   }
-  const profiles = new WeakMap<TrustedActor, NonNullable<AppContext['user']>>()
-  function profile(actor?: TrustedActor) {
-    if (actor?.type !== 'user') return undefined
-    let value = profiles.get(actor)
-    if (!value) {
-      value = Object.freeze({ id: actor.id, name: actor.name, email: actor.email, ...authentication.profileNames(actor) })
-      profiles.set(actor, value)
-    }
-    return value
-  }
+  const { profile, context: identityContext, authenticate, authorizeAccess, authorizeApplicationDocument, authorizeMediaAccess } =
+    security.auth.bindIdentity(authentication, services.schema.models)
 
   function actorContext(actor: TrustedActor, source: 'local-api' | 'studio', correlationId?: string) {
-    const identity = actorOperationContext(actor, source,
-      actor.type === 'user' ? undefined : allSecretFieldPermissions(services.schema.models, actor))
+    const identity = identityContext(actor, source)
     return Object.freeze({ ...identity, correlationId: correlationId ?? services.execution.current()?.context.correlationId ?? crypto.randomUUID() })
   }
   const inActorScope = async <T>(actorInput: unknown, source: 'local-api' | 'studio', work: (actor: TrustedActor, context: OperationContext) => T | Promise<T>, correlationId?: string, request?: Request): Promise<T> => {
@@ -703,11 +690,8 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         return scope?.actor ?? scope?.worker ?? (scope?.context.actor?.type === 'system' ? systemIdentity : undefined)
       },
       get user() { return profile(services.execution.current()?.actor) },
-      authenticate: (request: Request, provider?: string) => track(async () => {
-      if (provider !== undefined) return authentication.external(request, provider)
-      const result = await authentication.actor(request)
-      return result.status === 'forbidden' && !request.headers.has('x-api-key') ? authentication.roleActor(request) : result
-    }), status: () => track(() => authentication.status()) }),
+      authenticate: (request: Request, provider?: string) => track(() => authenticate(request, provider)),
+      status: () => track(() => authentication.status()) }),
     notifications: Object.freeze({
       ...notifications, send: tracked(notifications.send), prune: tracked(notifications.prune),
     }),

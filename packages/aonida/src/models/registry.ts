@@ -302,8 +302,11 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
           !validModuleName(key) || typeof factory !== 'function'))) fail('INVALID_CONFIG', 'Declare module services and public API as factories.')
     if (module.permissions !== undefined && (!isObject(module.permissions) || Object.getPrototypeOf(module.permissions) !== Object.prototype))
       fail('INVALID_CONFIG', 'Use a permission action-to-label map.')
+    if (module.dashboardEntry !== undefined && (typeof module.dashboardEntry !== 'string' ||
+      !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)+$/.test(module.dashboardEntry)))
+      fail('INVALID_CONFIG', 'Use a package subpath for the Dashboard entry.')
     moduleMetadata(module)
-    checkKeys<Omit<Module, '__requiresConfiguration'>>(module, 'module.' + module.name, { enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
+    checkKeys<Omit<Module, '__requiresConfiguration'>>(module, 'module.' + module.name, { enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensions: true, dashboardEntry: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
     for (const [label, dependencies] of [['modules.required', module.modules?.required], ['modules.optional', module.modules?.optional]] as const) {
       if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((dependency: unknown) => !validModuleName(dependency)))) {
         fail('INVALID_CONFIG', `Module "${module.name}" ${label} must contain camelCase module names.`)

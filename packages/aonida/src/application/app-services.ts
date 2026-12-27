@@ -24,15 +24,15 @@ import type { CompiledSchema } from "../models/schema.js"
 import { createLocalAPI } from "../../../modules/content/local-api.js"
 import type { LocalAPI, LocalDocument, LocalTransactionAPI } from "../../../modules/content/types.js"
 import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
-import { PermissionRegistry } from "../../../modules/auth/permissions.js"
-import { activeUserOperationContext } from "../../../modules/auth/access-management.js"
+import { PermissionRegistry } from '@aonida/modules/auth'
+import { activeUserOperationContext } from '@aonida/modules/auth'
 import { createPublicationScheduling } from "../../../modules/content/publication/publication-scheduling.js"
 import type { PublicationScheduleAPI } from "../../../modules/content/publication/publication-scheduling.js"
 import { createContentReleases } from "../../../modules/content/publication/content-releases.js"
 import type { ContentReleaseAPI } from "../../../modules/content/publication/content-releases.js"
-import type { AccessManagementAPI } from "../../../modules/auth/access-management.js"
+import type { AccessManagementAPI } from '@aonida/modules/auth'
 import { createMediaAPI } from "../../../modules/media/api.js"
-import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
+import { authorizeApplicationDocument } from '@aonida/modules/auth'
 import { searchModels } from '../models/identity.js'
 import type { ApplicationSearchInput } from '../../../modules/content/search.js'
 import { administrativeFields, createContentSearch } from "../../../modules/content/search.js"
@@ -71,14 +71,14 @@ export type { AppConfiguration, ConfigurationAPI, ConfigurationApplyResult, Conf
 export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationProvider, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from "../../../modules/localization/translation.js"
 export { deterministicTranslationProvider } from "../../../modules/localization/providers/translation-providers.js"
 export { actorFor } from '../contracts/actor.js'
-export { andRecordAccess, matchesRecordCondition, mergeRecordPatch, orRecordAccess, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
-export type { ModelRecordAccess, RecordAccessContext, RecordAccessOperation, RecordAccessResult, RecordAccessRule, RecordAccessUser } from "../../../modules/auth/record-access.js"
+export { andRecordAccess, matchesRecordCondition, mergeRecordPatch, orRecordAccess, recordAccessContext, resolveRecordAccessRule } from '@aonida/modules/auth'
+export type { ModelRecordAccess, RecordAccessContext, RecordAccessOperation, RecordAccessResult, RecordAccessRule, RecordAccessUser } from '@aonida/modules/auth'
 export type { DelegatedActor, HumanActor, MachineActor, RestrictedActor, TrustedActor } from '../contracts/actor.js'
-export { authorizeAccess, authorizeHumanPermissions, isPermission, permissions } from "../../../modules/auth/authorization.js"
-export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from "../../../modules/auth/authorization.js"
-export { PermissionRegistry, authorizeModuleAccess, corePermissions, fieldPermissionId, authorizeRoleFieldWrite, roleHasEveryFieldGrant } from "../../../modules/auth/permissions.js"
-export { createAccessManagementAPI } from "../../../modules/auth/access-management.js"
-export type { AccessManagementAPI, AccessManagementOptions, EffectiveUserAccess } from "../../../modules/auth/access-management.js"
+export { authorizeAccess, authorizeHumanPermissions, isPermission, permissions } from '@aonida/modules/auth'
+export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from '@aonida/modules/auth'
+export { PermissionRegistry, authorizeModuleAccess, corePermissions, fieldPermissionId, authorizeRoleFieldWrite, roleHasEveryFieldGrant } from '@aonida/modules/auth'
+export { createAccessManagementAPI } from '@aonida/modules/auth'
+export type { AccessManagementAPI, AccessManagementOptions, EffectiveUserAccess } from '@aonida/modules/auth'
 export type { ActiveAccessUser } from '../database/types.js'
 export { consoleEmailAdapter, createEmailService } from '../providers/email/index.js'
 export type { EmailAdapter, EmailAdapterResult, EmailAddress, EmailAttachment, EmailConfig, EmailInput, EmailMessage, EmailService, EmailTemplateContent } from '../providers/email/index.js'
@@ -100,6 +100,7 @@ export type { ContentAPIOptions, ContentFieldAccess, ContentFilterOperator, Cont
 export type { ContentSearchInput, ContentSearchResult, ContentSearchHit, ModelSearch, SearchGrant, SearchWeight } from "../../../modules/content/search.js"
 export { searchFilename } from "../../../modules/content/search.js"
 
+import { splitAndValidateDocument } from '../../../modules/content/validation.js'
 export { validateValue as validateContentFieldValue } from "../../../modules/content/validation.js"
 export { Job, JobError } from "../../../modules/jobs/jobs.js"
 export type { JobAttempt, JobDefinition, JobEnqueueOptions, JobExecution, JobHandlerContext, JobInputSchema, JobProgress, JobRecurrence, JobSchedule, JobScheduleInput, JobTransactionAPI, JobsAPI, JobStatus } from "../../../modules/jobs/jobs.js"
@@ -457,7 +458,16 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const artifactStorage = storage.private
   const logger: Logger = config.logger ?? (() => undefined)
   const lifecycle = new AbortController()
-  const accessManagement = security.rbac.open(database, permissions, { logger, userFields, fieldTypes: fields, richText })
+  const accessManagement = security.rbac.open(database, permissions, {
+    logger, userFields,
+    validateProfile: value => splitAndValidateDocument(userFields, value, {
+      complete: false,
+      defaults: false,
+      scopes: ['document'],
+      richText,
+      validateCustomField: (field, item, path) => fields.validateValue(field.type, item, { field, path }),
+    }).document,
+  })
   const notificationEmailDelivery = email.deliveryAvailable && database?.jobs && database.documents.notifications
     ? createNotificationEmailDelivery() : undefined
   const notificationEmailJob = notificationEmailDelivery && database?.documents.notifications

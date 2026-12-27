@@ -28,7 +28,7 @@ export type { App, AppAPI, AppAuth, AppContext, AppEvent, AppEventContext as Eve
 export { Workflow, Step, WorkflowRetry } from '../../modules/workflows/contracts.js'
 export type { Steps, RunId, WorkflowSnapshot, WorkflowDefinition, Workflows } from '../../modules/workflows/contracts.js'
 
-export type { ModuleResolver, ModuleServiceContext } from './models/types.js'
+export type { ModelAdminConfig, ModuleResolver, ModuleServiceContext } from './models/types.js'
 export { occurrences, isOpenAt } from './models/calendar.js'
 export type { Tags } from './application/tags.js'
 export * from './application/facades.js'

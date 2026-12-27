@@ -685,6 +685,8 @@ export interface Module {
   readonly blocks?: readonly Block[]
   readonly richTextFeatures?: readonly RichTextFeatureDefinition[]
   readonly extensions?: readonly ModelExtension[]
+  /** Public package subpath exporting the module's browser-only DashboardExtension as default. */
+  readonly dashboardEntry?: string
   readonly dashboardTranslations?: Readonly<Record<string, TranslationMessages>>
   readonly searchableFields?: readonly SearchableFieldContribution[]
   readonly qualityRules?: readonly QualityRule[]

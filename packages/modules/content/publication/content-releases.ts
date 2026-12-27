@@ -43,7 +43,7 @@ export function createContentReleases(options: {
   readonly contentOptions?: { readonly pagination?: PaginationConfig; readonly cursorSecret?: string }
   readonly api: LocalAPI
   readonly database: ContentReleaseDatabaseOperations | undefined
-  readonly accessManagement: AccessManagementAPI
+  readonly accessManagement: Pick<AccessManagementAPI, 'resolveUser' | 'canUser'>
   readonly models: readonly CompiledModel[]
   readonly getJobs: () => JobsAPI
 }): { readonly api: ContentReleaseAPI; readonly job: JobDefinition<JobInput, JsonValue> } {

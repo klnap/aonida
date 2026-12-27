@@ -2,11 +2,25 @@
 const { readdirSync } = require('node:fs')
 const imports = require('./tooling/maintainers/native-imports.json')
 
+// Package entry points are restricted to their existing host responsibilities.
+// Relative paths to these files remain forbidden, including in the composition root.
+const hostContracts = {
+  'aonida/src/application/security.ts': 'auth/index.ts',
+  'aonida/src/application/app-services.ts': 'auth/index.ts',
+  'aonida/src/execution/internal.ts': 'auth/index.ts',
+  'aonida/src/database/postgres/index.ts': 'auth/index.ts',
+  'aonida/src/dashboard/api/facades.ts': 'auth/dashboard/facade.ts',
+}
+const boundaries = { ...imports }
+for (const [source, entry] of Object.entries(hostContracts)) {
+  boundaries[source] = [...(imports[source] ?? []), entry]
+}
+
 // Each exception names both endpoints. New files get no exceptions. See the migration
 // owners in docs/architecture/native-module-boundaries.md before retiring an edge.
 function nativeRules(owner, allowed = '', server = false) {
   const prefix = owner + '/'
-  const edges = Object.entries(imports).filter(([file]) =>
+  const edges = Object.entries(boundaries).filter(([file]) =>
     file.startsWith(prefix) && !(server && file.startsWith(prefix + 'dashboard/')))
   const exact = paths => paths.map(path => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
   const forbid = (id, from, exceptions) => ({
@@ -25,6 +39,12 @@ function nativeRules(owner, allowed = '', server = false) {
 
 module.exports = {
   forbidden: [
+    {
+      name: 'host-auth-contracts-use-package-exports',
+      severity: 'error',
+      from: { path: '^packages/aonida/src/', pathNot: '\\.(?:test|spec)\\.' },
+      to: { path: '^packages/modules/auth/(?:index|dashboard/facade)\\.ts$', dependencyTypesNot: ['aliased'] },
+    },
     ...['application', 'models', 'dashboard', 'api', 'execution', 'database'].flatMap(area => nativeRules('aonida/src/' + area)),
     ...readdirSync(__dirname + '/packages/modules', { withFileTypes: true })
       .filter(entry => entry.isDirectory() && !['dist', 'coverage', 'node_modules'].includes(entry.name) && /^[a-z][a-z0-9-]*$/.test(entry.name))

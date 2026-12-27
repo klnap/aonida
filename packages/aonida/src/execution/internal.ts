@@ -15,22 +15,22 @@ export { actorFor } from '../contracts/actor.js'
 export type { DelegatedActor, HumanActor, MachineActor, RestrictedActor, TrustedActor } from '../contracts/actor.js'
 export { runTransaction, settleTransactionWork } from './transaction.js'
 export type { AfterCommit } from './transaction.js'
-export { activeUserOperationContext } from "../../../modules/auth/access-management.js"
+export { activeUserOperationContext } from '@aonida/modules/auth'
 export { splitAndValidateDocument } from "../../../modules/content/validation.js"
 export type * from "../../../modules/content-transfer/contracts.js"
 export { applyMediaImageAdjustments } from "../../../modules/media/recipe.js"
 export type { ServerMediaProcessControl, ServerMediaProcessor } from "../../../modules/media/processor.js"
 export { createExecutionScope } from './scope.js'
 export { diagnosticCheck } from './health.js'
-export { actorOperationContext } from "../../../modules/auth/operation-context.js"
+export { actorOperationContext } from '@aonida/modules/auth'
 export { bindContentCredential } from "../../../modules/content/public/credential-access.js"
-export { canonicalLocale, createManagementPolicy } from "../../../modules/auth/management-policy.js"
+export { canonicalLocale, createManagementPolicy } from '@aonida/modules/auth'
 export {
   allSecretFieldPermissions, containsReadableRelationship, isRoleQueryablePath, isRoleSupportedField, permissionSegment, actorFieldPermissions,
   projectRoleWorkspace, projectRoleDocument, canReadOrganizerScope, canOrganize, roleFieldScope, roleCanReadRelationshipTargets, roleReadableFields, roleReadPermission, secretFieldPermissions, whereFieldNames,
-} from "../../../modules/auth/field-access.js"
-export { authorizeApplicationDocument } from "../../../modules/auth/application-documents.js"
-export { canReadEditorialDocument } from "../../../modules/auth/authorization.js"
+} from '@aonida/modules/auth'
+export { authorizeApplicationDocument } from '@aonida/modules/auth'
+export { canReadEditorialDocument } from '@aonida/modules/auth'
 export { authorizeDiscussion, canReadCommentAnchor, discussion } from "../../../modules/comments/discussion.js"
 export type { CommentAccess } from "../../../modules/comments/discussion.js"
 export { createInboxOperations } from "../../../modules/notifications/inbox-access.js"

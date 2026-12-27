@@ -11,7 +11,7 @@ import type { PresetLibrary } from '../../../../modules/content/public/query-pre
 import { postgresComments, commentCounts, purgeComments } from "../../../../modules/comments/postgres/comments.js"
 import { postgresNotifications } from "../../../../modules/notifications/postgres/notifications.js"
 import { postgresImportExportArtifacts } from "../../../../modules/content-transfer/postgres/transfer-artifacts.js"
-import { postgresAccessControl, activeUser } from "../../../../modules/auth/postgres/access-control.js"
+import { postgresAccessControl, activeUser } from '@aonida/modules/auth'
 import { postgresSearch } from "../../../../modules/content/postgres/search.js"
 import { postgresJobs, terminalExecution, inactiveDelivery } from "../../../../modules/jobs/postgres/jobs.js"
 import { postgresPublicationSchedules } from "../../../../modules/content/publication/postgres/publication-schedules.js"

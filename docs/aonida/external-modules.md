@@ -254,6 +254,8 @@ Use `assigned` with the resource scope to read `assignments[documentId]`. Pass t
 
 ## Dashboard and Content boundaries
 
+For automatic browser registration, declare `dashboardEntry: '@acme/orders/dashboard'` on `Module({ name: 'orders', ... })`. Export a browser-only `DashboardExtension` with the same ID as the default export of that package subpath. Make the package available to the host build. Enabled modules contribute in dependency order. Only the specifier, owner and direct dependency names are used for registration. Keep credentials and server imports out of the browser entry. Avoid registering the same extension again in the host config. UI visibility never grants server access.
+
 ### Example Usage — dispatch an order
 
 Expose the Dashboard config from `@acme/business/ui` and point the host's `dashboard.entry` at a file re-exporting its default. Use [record routes](dashboard.md#module-record-routes) and load the heavy view with `lazy`. Use the existing `aonida/ui` Drawer, fields, buttons and prompt. The schema imported by the browser must contain validation only. Import the server operation using `import type`.

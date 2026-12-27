@@ -85,6 +85,7 @@
       "sharp": [
         "./node_modules/sharp"
       ],
+      "@aonida/modules/auth": ["../modules/auth/index.ts"],
       "@aonida/modules/browser": [
         "../modules/browser.ts"
       ]

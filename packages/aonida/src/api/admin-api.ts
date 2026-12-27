@@ -24,7 +24,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { inspectHealthPage, healthCategory } from 'aonida/internal'
 import { inspectReferences } from '@aonida/modules/content'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
-import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/modules/auth'
+import { security } from '../application/security.js'
 import type { AdminAuthentication } from '@aonida/modules/auth'
 import type { RunAppRequest } from './execution.js'
 import { authorizeHumanPermissions, fieldPermissionId, isPermission } from 'aonida/internal'
@@ -33,7 +33,7 @@ import type { RestrictedActor, HumanActor } from 'aonida/internal'
 import { effectiveModelLocales, modelLocalePolicy, publicQuerySchema } from 'aonida/internal'
 import { matchManagementOperation } from 'aonida/contracts/management'
 import { managementOpenApi } from './management-openapi.js'
-import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
+import type { ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentLocalizationResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentQualityResponse, ManagementDocumentResponse, ManagementDocumentTrashResponse, ManagementDocumentUpdateInput, ManagementInputName, ManagementJobResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleVariantDeleteResponse, ManagementLocalesResponse, ManagementMediaDeleteResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementPublicationScheduleResponse, ManagementPublicationSchedulesResponse, ManagementPublishAllResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
 import { managementLocale, routingMediaType, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, validateManagementInput } from './management.js'
 import { mediaKinds, mediaSorts } from '@aonida/modules/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/modules/media'
@@ -110,6 +110,8 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   const originPolicy = options.origin ? new URL(options.origin) : undefined
   const production = options.production ?? process.env.NODE_ENV === 'production'
   const acceptHost = (host: string) => originPolicy ? host.toLowerCase() === originPolicy.host.toLowerCase() : /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)
+  // The issuer and error handlers must share the same Auth constructors.
+  const { accountActions, credentialPolicy, attemptLimiter, ConsentError, ProvisioningError } = security.auth.admin
   const allowInvitationAttempt = attemptLimiter(10, 60_000)
   app.use('/api/admin/*', async (context, next) => {
     const requestId = crypto.randomUUID()
@@ -132,6 +134,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     throw new Error('AONIDA_SETUP_TOKEN must be an operator-provisioned base64url credential containing at least 32 random bytes.')
   }
   const authentication = options.authentication
+  const accounts = accountActions(runtime.accessManagement, authentication)
   const currentActor = () => runtime.execution.current()?.actor
   function partialReader(id: string) {
     const actor = currentActor()
@@ -198,75 +201,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     ])
     return { update, delete: remove, restore, publish, unpublish }
   }
-  function canonicalCredentialInput(input: ManagementCredentialCreateInput): ManagementCredentialCreateInput {
-    const scope = (value: '*' | readonly string[]) => {
-      if (value === '*') return value
-      const locales = value.map(canonicalLocaleCode)
-      if (new Set(locales).size !== locales.length) throw new OperationError('INVALID_OPERATION', 'Choose each credential locale only once.')
-      return locales
-    }
-    return { ...input, locales: scope(input.locales),
-      ...(input.contentGrants ? { contentGrants: input.contentGrants.map(grant => ({ ...grant, locales: scope(grant.locales) })) } : {}) }
-  }
-  const validateContentKeyGrants = async (kind: 'secret' | 'publishable', input: { models: '*' | readonly string[]; locales: '*' | readonly string[]; contentGrants?: readonly import('aonida/internal').PublishableModelGrant[]; fieldGrants?: readonly import('aonida/internal').SecretFieldGrant[] }, requireSecretFields = false) => {
-    if (kind === 'secret') {
-      if (input.contentGrants !== undefined) throw new OperationError('INVALID_OPERATION', 'Field grants are configured separately for Secret Keys.')
-      if (input.fieldGrants === undefined) {
-        if (requireSecretFields) throw new OperationError('INVALID_OPERATION', 'Secret Keys require an explicit field permission matrix.')
-        return
-      }
-      const seenModels = new Set<string>()
-      for (const grant of input.fieldGrants) {
-        const model = runtime.schema.models.find(candidate => candidate.id === grant.model)
-        if (!model || seenModels.has(grant.model) || input.models !== '*' && !input.models.includes(grant.model)) {
-          throw new OperationError('INVALID_OPERATION', `Model "${grant.model}" is not in this Secret Key's model scope.`)
-        }
-        seenModels.add(grant.model)
-        const available = new Set(secretFieldPaths(model.fields))
-        const seenPaths = new Set<string>()
-        for (const field of grant.fields) {
-          if (!available.has(field.path) || seenPaths.has(field.path)) throw new OperationError('INVALID_OPERATION', `Field "${field.path}" is not a unique field in model "${model.id}".`)
-          seenPaths.add(field.path)
-        }
-      }
-      return
-    }
-    if (input.fieldGrants !== undefined) throw new OperationError('INVALID_OPERATION', 'Field grants are configured separately for Secret Keys.')
-    if (!input.contentGrants?.length) throw new OperationError('INVALID_OPERATION', 'Choose at least one explicitly public model grant.')
-    const project = await runtime.project.get()
-    const seenModels = new Set<string>()
-    for (const grant of input.contentGrants) {
-      const model = runtime.schema.models.find(candidate => candidate.id === grant.model)
-      if (!model?.contentPublic || seenModels.has(grant.model) || input.models !== '*' && !input.models.includes(grant.model)) {
-        throw new OperationError('INVALID_OPERATION', `Model "${grant.model}" is not in this Publishable Key's public model allowlist.`)
-      }
-      seenModels.add(grant.model)
-      if (model.singleton ? grant.operations.some(operation => operation !== 'singleton') : grant.operations.includes('singleton')) {
-        throw new OperationError('INVALID_OPERATION', `The operation grant for "${model.id}" does not match its collection or singleton type.`)
-      }
-      const effective = effectiveModelLocales(model, project)
-      if (grant.locales !== '*' && grant.locales.some(locale => !effective.includes(locale) || input.locales !== '*' && !input.locales.includes(locale))) {
-        throw new OperationError('INVALID_OPERATION', `A locale grant for "${model.id}" is outside the configured locale scope.`)
-      }
-      const paths = new Set<string>()
-      const available = new Map<string, CompiledField>()
-      const visit = (fields: readonly CompiledField[]) => { for (const field of fields) { available.set(field.path, field); visit(field.fields ?? []); for (const block of field.blocks ?? []) visit(block.fields) } }
-      visit(model.fields)
-      for (const fieldGrant of grant.fields) {
-        const field = available.get(fieldGrant.path)
-        if (!field?.content?.public || paths.has(fieldGrant.path) || fieldGrant.filter && !field.content.filter?.length || fieldGrant.sort && field.content.sort !== true || fieldGrant.search && field.content.search !== true) {
-          throw new OperationError('INVALID_OPERATION', `Field "${fieldGrant.path}" is not explicitly public with the requested query capabilities.`)
-        }
-        paths.add(fieldGrant.path)
-      }
-    }
-  }
-
-  function secretFieldPaths(fields: readonly CompiledField[]): string[] {
-    return fields.flatMap(field => {
-      return [field.path, ...secretFieldPaths(field.fields ?? []), ...(field.blocks ?? []).flatMap(block => secretFieldPaths(block.fields))]
-    })
-  }
+  const { canonicalCredentialInput, validateContentKeyGrants } = credentialPolicy(
+    runtime.schema.models, canonicalLocaleCode, () => runtime.project.get(), effectiveModelLocales,
+  )
 
   const canPurgeTrash = () => !production && options.allowLocalMutations === true &&
     Boolean(runtime.database?.documents.integrity?.permanentDeletion)
@@ -469,12 +406,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.post('/api/invitations/accept', async context => {
     try {
       const input = await managementBody(context.req.raw, 'invitationAccept')
-      const invitation = await runtime.accessManagement.inspectInvitation(input.token)
-      if (!invitation) throw new OperationError('INVALID_OPERATION', 'This invitation is invalid or has expired.')
-      const userId = await authentication.establishInvitedAccount({
-        email: invitation.email, firstName: input.firstName, lastName: input.lastName, password: input.password,
-      })
-      await runtime.accessManagement.acceptInvitation({ token: input.token, userId, firstName: input.firstName, lastName: input.lastName })
+      await accounts.acceptInvitation(input)
       context.header('Cache-Control', 'no-store')
       return context.json({ accepted: true }, 201)
     } catch (error) { return provisioningFailure(context, error) }
@@ -838,20 +770,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
   app.post('/api/admin/management/v1/access/invitations', async context => {
-    let created: Awaited<ReturnType<typeof runtime.accessManagement.createInvitation>> | undefined
     try {
-      if (!authentication.emailDeliveryAvailable || !authentication.sendInvitationEmail) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Configure a delivering Email adapter before sending invitations.')
-      const input = await managementBody(context.req.raw, 'invitationCreate')
-      created = await runtime.accessManagement.createInvitation({ ...input, actorId: humanIssuer() })
-      await authentication.sendInvitationEmail({ to: created.invitation.email, token: created.token, expiresAt: created.invitation.expiresAt })
-      return context.json({ contractVersion: 1, invitation: created.invitation }, 201)
-    } catch (error) {
-      if (created) {
-        try { await runtime.accessManagement.revokeInvitation({ id: created.invitation.id, actorId: humanIssuer() }) }
-        catch { /* The original failure is returned; the pending token is unusable without a delivered link. */ }
-      }
-      return handleError(context, error)
-    }
+      const invitation = await accounts.invite(async () => ({
+        ...await managementBody(context.req.raw, 'invitationCreate'), actorId: humanIssuer(),
+      }))
+      return context.json({ contractVersion: 1, invitation }, 201)
+    } catch (error) { return handleError(context, error) }
   })
   app.delete('/api/admin/management/v1/access/invitations/:id', async context => {
     try {
@@ -883,19 +807,16 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   app.put('/api/admin/management/v1/access/users/:userId/status', async context => {
     try {
       const input = await managementBody(context.req.raw, 'userStatus')
-      const user = await runtime.accessManagement.setUserStatus({ ...input, userId: context.req.param('userId'), actorId: humanIssuer() })
-      if (user.status === 'inactive') await authentication.revokeUserSessions(user.userId)
-      return context.json({ contractVersion: 1, user: { ...user, permissions: (await runtime.accessManagement.resolveUser(user.userId))?.permissions ?? [] } })
+      const user = await accounts.changeStatus({ ...input, userId: context.req.param('userId'), actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, user })
     } catch (error) { return handleError(context, error) }
   })
   app.put('/api/admin/management/v1/access/users/:userId/roles', async context => {
     try {
       const userId = context.req.param('userId')
       const { roleIds } = await managementBody(context.req.raw, 'roleAssignments')
-      await runtime.accessManagement.assignRoles({ userId, roleIds, actorId: humanIssuer() })
-      const access = await runtime.accessManagement.resolveUser(userId)
-      if (!access) throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
-      return context.json({ contractVersion: 1, userId, roles: access.directRoles, effectiveRoleAssignments: access.effectiveRoleAssignments, permissions: access.permissions })
+      const result = await accounts.assignRoles({ userId, roleIds, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, ...result })
     } catch (error) { return handleError(context, error) }
   })
   app.put('/api/admin/management/v1/access/users/roles/bulk', async context => {

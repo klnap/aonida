@@ -50,6 +50,7 @@ export interface DashboardViewProps {
   NotificationBell: {}
   LocalesSettings: {}
   LocalePreview: {}
+  TeamActivity: {}
   OAuthConsent: {}
   AuthenticationFlow: { required: DashboardAuthRequiredError }
   EditorialHome: DashboardEditorialHomeProps
