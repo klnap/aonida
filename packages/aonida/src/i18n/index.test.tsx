@@ -46,3 +46,24 @@ createTranslator(orders, 'en')('shipped.unknown')
 createTranslator(orders, 'en')('shipped.subject')
 // @ts-expect-error the English interpolation variable is named number
 createTranslator(orders, 'en')('shipped.subject', { count: 2 })
+
+test('plural keys use the overlay locale and recompute the category on English fallback', () => {
+  const english = { cart: { items_one: '{{count}} item', items_other: '{{count}} items' } }
+  const catalog = defineCatalog({
+    owner: 'orders', channel: 'dashboard', english,
+    translations: { pl: { cart: { items_few: '{{count}} przedmioty', items_many: '{{count}} przedmiotów' } } },
+  })
+  const translate = createTranslator(catalog, 'pl-PL')
+  expect(translate('cart.items', { count: 2 })).toBe('2 przedmioty')
+  expect(translate('cart.items', { count: 5 })).toBe('5 przedmiotów')
+  expect(translate('cart.items', { count: 1 })).toBe('1 item')
+  expect(createTranslator(catalog, 'en')('cart.items', { count: 2 })).toBe('2 items')
+  expect(() => defineCatalog({ owner: 'orders', channel: 'dashboard', english,
+    translations: { pl: { cart: { items_two: '{{count}}' } } } })).toThrow('orders.dashboard.pl.cart.items_two')
+  expect(() => defineCatalog({ owner: 'orders', channel: 'dashboard', english,
+    translations: { pl: { cart: { items_few: '{{amount}}' } } } })).toThrow('interpolation')
+  // @ts-expect-error a plural family requires a numeric count
+  translate('cart.items', { count: '2' })
+  // @ts-expect-error a plural family requires count
+  translate('cart.items')
+})
