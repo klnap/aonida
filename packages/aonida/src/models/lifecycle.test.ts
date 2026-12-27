@@ -27,3 +27,12 @@ test('actions default to enabled only for supported operations and compile per m
   expect(first.actions).toMatchObject({ update: true, delete: false, duplicate: true, publish: true, unpublish: true, discardDraft: true })
   expect(compileLifecycle({ actions }).actions?.delete).toBe(true)
 })
+
+test('autosave and revision age bounds are validated before storage', () => {
+  expect(compileLifecycle({ drafts: { autosave: { debounce: 1200, maxWait: 5000 } }, revisions: { max: 0, maxAge: '180d' } }))
+    .toMatchObject({ drafts: { autosave: { interval: 1200, maxWait: 5000 } }, revisions: { max: 0, maxAge: '180d' } })
+  for (const autosave of [{ debounce: 500, maxWait: 499 }, { interval: 500, debounce: 600 }, { debounce: 200 }, { maxWait: 1000 }])
+    expect(() => compileLifecycle({ drafts: { autosave } } as Lifecycle)).toThrow(/Invalid lifecycle/)
+  for (const maxAge of ['0d', '1000000d', '1.5d', '1h', -1, null])
+    expect(() => compileLifecycle({ revisions: { max: 2, maxAge } } as Lifecycle)).toThrow(/Invalid lifecycle/)
+})

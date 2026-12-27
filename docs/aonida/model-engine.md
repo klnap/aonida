@@ -62,14 +62,14 @@ const Settings = Model({ name: 'settings', singleton: true, schema: { siteName: 
 const Session = Model({ name: 'sessionRecord', technical: true, schema: { key: text() } })
 const config = Config({
   database: { url: process.env.DATABASE_URL! },
-  defaults: { model: { localization: true, lifecycle: { drafts: false, revisions: true } } },
+  defaults: { models: { localized: true, lifecycle: { drafts: false, revisions: true } } },
   models: [Settings, Session],
   modules: [Atlas, Museum],
 })
 export default config
 ```
 
-An omitted option inherits its category. Localization accepts true for document scope, false for none, or the scope names document, field and none. Lifecycle actions merge per key. A boolean replaces the corresponding drafts or revisions policy. Draft options inherit omitted keys. Revision retention belongs to revisions.max. Arrays and validation callbacks stay on their owners. Defaults reject unsupported keys including singleton. Technical records and upload collections skip editorial defaults. Native Auth sessions use dedicated Auth storage.
+Application models inherit [model defaults](model-defaults.md). Modules opt in with `inheritDefaults: true`. Review the effective settings before moving a declaration between owners. Model options take precedence, including explicit `false`. Technical records remain isolated. Native Auth sessions use dedicated Auth storage.
 
 A singleton has one logical identity across translations. A read may return null. The first valid update initializes it. Concurrent initializers must handle a conflict by reading again. Supply the current expected version for subsequent changes. Creation, general deletion and duplication are unavailable. History is independent of publishing. Enabling an action still requires authorization.
 

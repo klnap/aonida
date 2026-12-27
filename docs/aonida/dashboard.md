@@ -1,5 +1,7 @@
 # Dashboard extensions
 
+See the [Dashboard extension examples](dashboard-examples.md) for the opt-in Playground examples and their public API boundaries.
+
 The built-in Dashboard is part of the installed framework. Configure a browser entry and optional stylesheet in `app.config.ts`:
 
 ```ts
@@ -67,7 +69,33 @@ export const exhibit = Model({
 
 ## Shell and Sidebar
 
-Use `Dashboard({ shell: MyShell })` in the browser entry. Without a replacement the workspace renders `<Shell />`. The workspace owns authentication, cache isolation, routing, keyboard shortcuts and unsaved change protection. Render a single `Shell.Outlet` for the active page. Keep `Shell.Root` and `Shell.Main` for skip navigation, mobile focus, scroll restoration and delayed route progress.
+Use `Dashboard({ shell: MyShell })` in the browser entry. Without a replacement the workspace renders `<Shell />`. The workspace owns authentication, cache isolation, routing, keyboard shortcuts and unsaved change protection. Render a single `Shell.Outlet` for the active page. Use `Shell.SkipLink` with a single `Shell.Main` in a custom shell. The legacy `Shell.Root` already includes the skip link. Both preserve mobile focus, scroll restoration and route progress.
+
+```tsx
+import { Shell, Sidebar, Breadcrumbs } from 'aonida/dashboard'
+
+function ArticleShell() {
+  return (
+    <Shell>
+      <Shell.SkipLink />
+      <Shell.Sidebar>
+        <Sidebar.Header><Sidebar.Brand /></Sidebar.Header>
+        <Sidebar.Content><Sidebar.Navigation /></Sidebar.Content>
+        <Sidebar.Footer />
+      </Shell.Sidebar>
+      <Shell.Header>
+        <Breadcrumbs />
+        <Shell.Search />
+        <Shell.Actions />
+        <Shell.Account />
+      </Shell.Header>
+      <Shell.Main><Shell.Content><Shell.Outlet /></Shell.Content></Shell.Main>
+    </Shell>
+  )
+}
+```
+
+The header uses the workspace search and utilities. `Shell.Account` renders the registered sidebar footer contributions in the header. Place those contributions only once.
 
 ### Use Cases
 

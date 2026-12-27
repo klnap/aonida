@@ -28,16 +28,16 @@ import { DataTable, ListView, Page, Pagination, Toolbar } from 'aonida/dashboard
 <ListView.Root model="article">
   <Page.Root>
     <Page.Header>
-      <Page.Header.Title />
-      <Page.Header.Actions>
-        <Toolbar.Start>Editorial</Toolbar.Start>
-        <Toolbar.End>Articles</Toolbar.End>
-      </Page.Header.Actions>
+      <Page.Heading><Page.Title /><Page.Description>Editorial queue</Page.Description></Page.Heading>
+      <Page.Actions><Toolbar.End>Articles</Toolbar.End></Page.Actions>
+      <Page.Toolbar><Toolbar.Start>Editorial</Toolbar.Start></Page.Toolbar>
     </Page.Header>
-    <Page.Content>
-      <DataTable columns={['title']} pagination={false} />
-    </Page.Content>
-    <Page.Footer><Pagination /></Page.Footer>
+    <Page.Body>
+      <Page.Content>
+        <DataTable columns={['title']} pagination={false} />
+        <Pagination />
+      </Page.Content>
+    </Page.Body>
   </Page.Root>
 </ListView.Root>
 ```
@@ -63,3 +63,31 @@ import { DetailView, Form, Page } from 'aonida/dashboard'
 ```
 
 A render callback on ListView.Root receives the default collection layout. On DetailView.Root it receives the editor fields. A manual detail layout replaces the standard heading and toolbar. Use the default view with a local content override to keep publication controls.
+
+## Page composition
+
+Use `Page.Heading` and `Page.Actions` for the first row and `Page.Toolbar` for the full-width second row. Place `Page.Content` and an optional `Page.Aside` inside `Page.Body`. The aside stacks on narrow screens. Without it, content spans the body. Put pagination directly inside content or in a semantic footer. The former `Page.Footer` helper has been removed.
+
+### Example Usage
+
+```tsx
+import { Field, Section } from 'aonida/dashboard'
+
+<Section>
+  <Section.Header>
+    <div><Section.Title>Attribution</Section.Title><Section.Description>Public credit</Section.Description></div>
+    <Section.Actions>{actions}</Section.Actions>
+  </Section.Header>
+  <Section.Content>
+    <Field name="author" invalid={Boolean(error)}>
+      <Field.Label>Author</Field.Label>
+      <Field.Description>Use the author's display name.</Field.Description>
+      <Field.Control required />
+      <Field.Error>{error}</Field.Error>
+      <Field.Actions>{suggestions}</Field.Actions>
+    </Field>
+  </Section.Content>
+</Section>
+```
+
+The label, description and error share the control's accessible relationships. Keep one control per field. For a specialized control use a compatible input from `aonida/ui` inside the same field.

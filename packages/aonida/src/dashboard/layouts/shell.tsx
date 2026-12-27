@@ -1,4 +1,4 @@
-import { InjectionZone } from '../extensions/injection-zone.js'
+import { ExtensionPoint, InjectionZone } from '../extensions/injection-zone.js'
 import { useTranslation } from 'react-i18next'
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, ComponentType, PropsWithChildren, ReactNode, Ref, RefObject } from 'react'
@@ -8,6 +8,9 @@ import { ScrollArea } from '../components/ui/scroll-area.js'
 import { NavigationFeedback } from './navigation-progress.js'
 
 import { Sidebar as Panel, SidebarContent, SidebarFooter, SidebarHeader, SidebarSeparator, SidebarGroup, SidebarGroupLabel } from '../components/ui/sidebar.js'
+import { IconButton } from '../components/ui/button.js'
+import { Breadcrumb } from '../components/ui/breadcrumb.js'
+import type { CommandEntry } from '../extensions/dashboard-actions.js'
 import { Icon } from '../components/ui/icon.js'
 import { icons as dashboardIcons } from '../components/icons.js'
 import { dashboardRoutes } from '../navigation/dashboard-routes.js'
@@ -27,6 +30,7 @@ type Host = PropsWithChildren<{
   sidebarOpen: boolean
   onSidebarOpenChange(open: boolean): void
   breadcrumbs: ReactNode
+  search?: CommandEntry
   published: boolean
 }>
 const HostContext = createContext<Host | null>(null)
@@ -58,18 +62,17 @@ export function ShellHost(props: Host) {
   return <HostContext.Provider value={props}><Layout /></HostContext.Provider>
 }
 
-function Root({ children }: PropsWithChildren) {
+function Root({ children, composed = false }: PropsWithChildren<{ composed?: boolean }>) {
   const { sidebarOpen, onSidebarOpenChange, rail } = useHost()
-  return <SidebarProvider open={sidebarOpen} onOpenChange={onSidebarOpenChange}
+  return <ExtensionPoint name="shell.root"><SidebarProvider open={sidebarOpen} onOpenChange={onSidebarOpenChange}
     className="h-dvh min-h-0 overflow-hidden"
     style={rail ? { '--sidebar-width': '19.75rem' } as CSSProperties : undefined}>
-    <ShellFrame>{children}</ShellFrame>
-  </SidebarProvider>
+    <ShellFrame composed={composed}>{children}</ShellFrame>
+  </SidebarProvider></ExtensionPoint>
 }
 
-function ShellFrame({ children }: PropsWithChildren) {
+function ShellFrame({ children, composed }: PropsWithChildren<{ composed: boolean }>) {
   const [hasSidebar, setHasSidebar] = useState(false)
-  const { t } = useTranslation('dashboard')
   const { isMobile, setOpenMobile } = useSidebar()
   const mainId = useId()
   const main = useRef<HTMLElement>(null)
@@ -100,21 +103,53 @@ function ShellFrame({ children }: PropsWithChildren) {
     action?.()
   }
 
-  return <div data-dashboard-shell className="flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-ui-bg-subtle">
-    <a href={`#${mainId}`} className="sr-only focus:not-sr-only focus:absolute focus:start-3 focus:top-2 focus:z-50 focus:rounded-md focus:bg-ui-bg-base focus:p-2 focus:text-ui-fg-base focus-visible:ring-2 focus-visible:ring-ui-border-interactive"
-      onClick={event => { if (main.current) { event.preventDefault(); main.current.focus({ preventScroll: true }) } }}>{t('navigation.skipToContent')}</a>
+  return <div data-dashboard-shell className={composed
+    ? 'grid h-full min-h-0 w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-ui-bg-subtle [&>[data-slot=sidebar]]:row-span-2 [&>header]:col-start-2 [&>main]:col-start-2 [&>main]:row-start-2'
+    : 'flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-ui-bg-subtle'}>
     <NavigationFeedback navigating={loading}>
       <Frame.Provider value={{ mainId, main, mobileTrigger, loading, launch, onMobileOpenChangeComplete, hasSidebar, setHasSidebar }}>
+        {!composed && <SkipLink />}
         {children}
       </Frame.Provider>
     </NavigationFeedback>
   </div>
 }
 
+function SkipLink() {
+  const { t } = useTranslation('dashboard')
+  const { mainId, main } = useFrame()
+  return <a href={`#${mainId}`} className="sr-only focus:not-sr-only focus:absolute focus:start-3 focus:top-2 focus:z-50 focus:rounded-md focus:bg-ui-bg-base focus:p-2 focus:text-ui-fg-base focus-visible:ring-2 focus-visible:ring-ui-border-interactive"
+      onClick={event => { if (main.current) { event.preventDefault(); main.current.focus({ preventScroll: true }) } }}>{t('navigation.skipToContent')}</a>
+}
+
+export function Breadcrumbs({ children, ...props }: React.ComponentProps<'nav'>) {
+  const host = useContext(HostContext)
+  const { t } = useTranslation('dashboard')
+  if (children === undefined) return host?.breadcrumbs ?? null
+  return <Breadcrumb aria-label={t('navigation.breadcrumb')} {...props}>{children}</Breadcrumb>
+}
+
+function Search() {
+  const { search } = useHost()
+  if (!search) return null
+  const Glyph = search.icon
+  return <IconButton type="button" variant="ghost" aria-label={search.label} aria-haspopup="dialog"
+    onClick={() => search.run()}>{Glyph ? <Icon icon={Glyph} /> : search.label}</IconButton>
+}
+
+function Account({ children }: PropsWithChildren) {
+  return children ?? <InjectionZone name="sidebar.footer" />
+}
+
+function Actions({ children }: PropsWithChildren) {
+  const host = useHost()
+  return <HeaderActions><ExtensionPoint name="shell.header.actions">{children ?? host.children}</ExtensionPoint></HeaderActions>
+}
+
 function Main({ children }: PropsWithChildren) {
   const { mainId, main } = useFrame()
   return (
-    <SidebarInset id={mainId} ref={main} tabIndex={-1}
+    <ExtensionPoint name="shell.main"><SidebarInset id={mainId} ref={main} tabIndex={-1}
       className="min-h-0 min-w-0 overflow-clip outline-none">
       <ScrollArea className="w-full flex-1 rounded-[inherit] bg-ui-bg-base [--workspace-header-height:--spacing(12)] sm:[--workspace-header-height:--spacing(14)]"
         viewportProps={{ render: <div data-scroll-restoration-id="dashboard-main" />,
@@ -122,7 +157,7 @@ function Main({ children }: PropsWithChildren) {
         contentClassName="flex min-h-full w-full flex-col items-center">
         {children}
       </ScrollArea>
-    </SidebarInset>
+    </SidebarInset></ExtensionPoint>
   )
 }
 
@@ -136,11 +171,11 @@ function Header({ children }: PropsWithChildren) {
   const { isMobile, openMobile } = useSidebar()
   const { published, breadcrumbs, children: actions } = useHost()
   const label = isMobile && !openMobile ? t('navigation.openNavigation') : t('navigation.toggleSidebar')
-  return <Topbar sticky published={published} navigation={<>
+  return <ExtensionPoint name="shell.header"><Topbar sticky published={published} navigation={<>
     {hasSidebar && <SidebarTrigger ref={mobileTrigger} label={label} className="-ml-1"
       aria-label={label} data-dashboard-mobile-navigation={isMobile ? '' : undefined} />}
     {children ?? <>{breadcrumbs}<InjectionZone name="shell.header.start" /></>}
-  </>}>{children === undefined ? actions : null}</Topbar>
+  </>}>{children === undefined ? <ExtensionPoint name="shell.header.actions">{actions}</ExtensionPoint> : null}</Topbar></ExtensionPoint>
 }
 
 function Content({ children }: PropsWithChildren) {
@@ -153,7 +188,8 @@ function Content({ children }: PropsWithChildren) {
   )
 }
 
-function DefaultShell() {
+function DefaultShell({ children }: PropsWithChildren) {
+  if (children !== undefined) return <Root composed>{children}</Root>
   return <Shell.Root>
     <Sidebar />
     <Shell.Main>
@@ -167,7 +203,7 @@ function DefaultShell() {
 }
 
 export const Shell = Object.assign(DefaultShell, {
-  Root, Main, Header: Object.assign(Header, { Actions: HeaderActions }), Content, Outlet,
+  Root, SkipLink, Sidebar: SidebarRoot, Search, Actions, Account, Main, Header: Object.assign(Header, { Actions: HeaderActions }), Content, Outlet,
 })
 
 function SidebarRoot({ children }: PropsWithChildren) {
@@ -178,11 +214,11 @@ function SidebarRoot({ children }: PropsWithChildren) {
     setHasSidebar(true)
     return () => setHasSidebar(false)
   }, [setHasSidebar])
-  if (children === undefined) return sidebar(launch, onMobileOpenChangeComplete, mobileTrigger)
-  return <Panel variant="inset" collapsible="offcanvas" mobileTriggerRef={mobileTrigger}
+  if (children === undefined) return <ExtensionPoint name="shell.sidebar">{sidebar(launch, onMobileOpenChangeComplete, mobileTrigger)}</ExtensionPoint>
+  return <ExtensionPoint name="shell.sidebar"><Panel variant="inset" collapsible="offcanvas" mobileTriggerRef={mobileTrigger}
     side={i18n.dir() === 'rtl' ? 'right' : 'left'} dir={i18n.dir()}
     mobileLabel={t('navigation.primary')} mobileDescription={t('navigation.navigationDescription')}
-    onMobileOpenChangeComplete={onMobileOpenChangeComplete}>{children}</Panel>
+    onMobileOpenChangeComplete={onMobileOpenChangeComplete}>{children}</Panel></ExtensionPoint>
 }
 
 function Group({ label, children }: PropsWithChildren<{ label?: string }>) {
@@ -191,7 +227,7 @@ function Group({ label, children }: PropsWithChildren<{ label?: string }>) {
 
 function Navigation({ children }: PropsWithChildren) {
   const { rows, expanded, onToggle } = useHost()
-  return children ?? <NavigationTree rows={rows} expanded={expanded} onToggle={onToggle} />
+  return <ExtensionPoint name="sidebar.navigation">{children ?? <NavigationTree rows={rows} expanded={expanded} onToggle={onToggle} />}</ExtensionPoint>
 }
 
 function Item({ model }: { model: string }) {
@@ -214,9 +250,17 @@ function Brand() {
   )
 }
 
+function NavigationHeader({ children, ...props }: React.ComponentProps<typeof SidebarHeader>) {
+  return <SidebarHeader {...props}><ExtensionPoint name="sidebar.header">{children}</ExtensionPoint></SidebarHeader>
+}
+
+function NavigationFooter({ children, ...props }: React.ComponentProps<typeof SidebarFooter>) {
+  return <SidebarFooter {...props}><ExtensionPoint name="sidebar.footer">{children}</ExtensionPoint></SidebarFooter>
+}
+
 export const Sidebar = Object.assign(SidebarRoot, {
-  Header: SidebarHeader, Brand, Content: SidebarContent, Navigation, Group, Item,
-  Separator: SidebarSeparator, Footer: SidebarFooter,
+  Header: NavigationHeader, Brand, Content: SidebarContent, Navigation, Group, Item,
+  Separator: SidebarSeparator, Footer: NavigationFooter,
 })
 
 export function Topbar({ navigation, published, children, ref, sticky = false }: PropsWithChildren<{

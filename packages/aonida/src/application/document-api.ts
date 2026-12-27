@@ -4,7 +4,8 @@ import type { JsonValue } from '../models/types.js'
 import type { CompiledModel } from '../models/schema.js'
 import { OperationError } from '../errors.js'
 
-type Models<T> = T extends { readonly enabled: false } ? never : T extends { readonly models: readonly (infer M)[] } ? M : never
+type Models<T> = T extends { readonly enabled: false } ? never : T extends { readonly models: readonly (infer M)[] } ? M :
+  T extends { readonly descriptor: infer D } ? Models<D> : T extends (...args: any[]) => infer R ? Models<R> : never
 type Registered<C> = Models<C> | (C extends { readonly modules: readonly (infer M)[] } ? Models<M> : never)
 type ModelIndex<C> = { [M in Registered<C> as M extends { id: infer N extends string } ? N : never]: M }
 type Names<C> = keyof ModelIndex<C> & string
@@ -71,20 +72,27 @@ type WriteData<C, M, Mode extends WriteMode, F = Writable<Fields<M>>> = {
     ? Mode extends 'create' ? Exclude<K, RequiredKey<P>> : K : never]?: WriteValue<C, P, Mode>
 }
 type Enabled<T, K extends PropertyKey, Fallback> = T extends { lifecycle: infer L } ? K extends keyof L ? L[K] : Fallback : Fallback
+type DefaultSettings<C> = C extends { defaults: { models: infer D } } ? D : C extends { defaults: { model: infer D } } ? D : {}
+type InheritingModels<Owner> = Owner extends { inheritDefaults: true } ? Models<Owner> : never
+type DefaultsFor<C, M> =
+  M extends { technical: true } | { upload: true | object } | { inheritDefaults: false } ? {} :
+  M extends { inheritDefaults: true } | Models<C> | InheritingModels<Entries<C, 'modules'>> ? DefaultSettings<C> : {}
+type IsSingleton<C, M> = M extends { singleton: infer S extends boolean } ? S :
+  DefaultsFor<C, M> extends { singleton: true } ? true : false
 type Capability<C, M, K extends PropertyKey> = M extends { technical: true } | { upload: true | object } ? false :
-  Enabled<M, K, C extends { defaults: { model: infer D } } ? Enabled<D, K, false> : false>
+  Enabled<M, K, Enabled<DefaultsFor<C, M>, K, false>>
 type WriteInput<C, N, Mode extends 'create' | 'patch'> =
   WriteData<C, ModelOf<C, N>, Capability<C, BaseModel<C, N>, 'drafts'> extends false ? Mode : 'draft'>
-type Duplicate<C, M> = M extends { singleton: true } | { upload: true | object } ? never :
+type Duplicate<C, M> = IsSingleton<C, M> extends true ? never : M extends { upload: true | object } ? never :
   Allowed<C, M, 'duplicate'> extends false ? never : Capability<C, M, 'drafts'> extends false ? never : true
 type ActionSetting<T, K extends string, Fallback> =
   T extends { lifecycle: { actions: infer A } } ? K extends keyof A ? A[K] : Fallback : Fallback
 type Allowed<C, M, K extends string> = ActionSetting<M, K,
   M extends { technical: true } | { upload: true | object } ? true :
-    C extends { defaults: { model: infer D } } ? ActionSetting<D, K, true> : true>
+    ActionSetting<DefaultsFor<C, M>, K, true>>
 type Localized<C, M> = M extends { technical: true } | { upload: true | object } ? false :
   M extends { localization: infer L } ? L extends 'none' ? false : true :
-  C extends { defaults: { model: { localization: 'none' | false } } } ? false : true
+  DefaultsFor<C, M> extends { localized: false } | { localization: false | 'none' } ? false : true
 type LocaleOperation = 'createLocale' | 'deleteLocale' | 'getTranslationCounts' | 'getLocalization' | 'getTranslations' | 'publishAll'
 type OperationAllowed<C, M, K extends string> =
   K extends 'publishAll' ? Allowed<C, M, 'publish'> :
@@ -92,7 +100,7 @@ type OperationAllowed<C, M, K extends string> =
   K extends 'createLocale' ? Allowed<C, M, 'update'> :
   K extends 'deleteLocale' ? Allowed<C, M, 'update'> extends false ? false : Allowed<C, M, 'delete'> :
   // One singleton method initializes a missing record or patches an existing one.
-  K extends 'update' ? M extends { singleton: true } ? Allowed<C, M, 'create'> | Allowed<C, M, 'update'> : Allowed<C, M, K> :
+  K extends 'update' ? IsSingleton<C, M> extends true ? Allowed<C, M, 'create'> | Allowed<C, M, 'update'> : Allowed<C, M, K> :
   Allowed<C, M, K>
 type Eligible<C, M, K extends string> = M extends { id: infer N extends string }
   ? OperationAllowed<C, M, K> extends false ? never
@@ -101,9 +109,9 @@ type Eligible<C, M, K extends string> = M extends { id: infer N extends string }
       ? Capability<C, M, 'drafts'> extends false ? never : N
     : K extends 'findRevision' | 'findRevisions' | 'restoreRevision'
       ? Capability<C, M, 'revisions'> extends false ? never : N
-    : K extends 'get' | 'getSingletonIdentity' ? M extends { singleton: true } ? N : never
-    : K extends 'restoreTrash' ? M extends { singleton: true } | { upload: true | object } ? never : N
-    : K extends 'create' | 'delete' ? M extends { singleton: true } ? never : N
+    : K extends 'get' | 'getSingletonIdentity' ? IsSingleton<C, M> extends true ? N : never
+    : K extends 'restoreTrash' ? IsSingleton<C, M> extends true ? never : M extends { upload: true | object } ? never : N
+    : K extends 'create' | 'delete' ? IsSingleton<C, M> extends true ? never : N
     : N
   : never
 type OperationModels<C, K extends string> = Eligible<C, Registered<C>, K>
@@ -148,8 +156,8 @@ type PathMap<Paths extends { path: string; value: unknown }> = { [P in Paths as 
 type Queryable<C, M> = Pick<Metadata, 'id' | 'createdAt' | 'updatedAt'> & PathMap<QueryPath<C, Fields<M>>>
 type SortKey<C, M> = keyof Queryable<C, M> & string
 type Ordering<C, M> = `${'' | '-'}${SortKey<C, M>}${'' | ':nulls-first' | ':nulls-last'}`
-type SingletonNames<C> = Extract<Registered<C>, { singleton: true }> extends infer M
-  ? M extends { id: infer Id extends string } ? Id : never : never
+type SingletonNames<C> = Registered<C> extends infer M
+  ? M extends { id: infer Id extends string } ? IsSingleton<C, M> extends true ? Id : never : never : never
 type UpdateOptions<C, N> = N extends SingletonNames<C>
   ? Omit<SingletonUpdateInput, 'context' | 'model' | 'data'>
   : Omit<UpdateInput, 'context' | 'model' | 'data' | 'editor'>

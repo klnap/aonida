@@ -1,3 +1,6 @@
+import { compileDashboardPlan } from './plan.js'
+import type { DashboardPlanTarget } from './plan-targets.js'
+export { dashboardPlanTargets, type DashboardPlanTarget } from './plan-targets.js'
 import { normalizeSlots, slotRegistry } from './slots.js'
 import type { DashboardSlots, Position, SlotOverrides } from './slots.js'
 import type { DashboardModelContributions } from './model-contributions.js'
@@ -101,6 +104,7 @@ export interface DashboardInjectionContext {
 export interface DashboardInjectionZoneContexts {}
 
 export type DashboardInjectionZoneName =
+  | DashboardPlanTarget
   | 'application.header' | 'application.footer' | 'application.utilities' | 'application.overlays'
   | 'navigation.before' | 'navigation.after' | 'navigation.utilities' | 'navigation.footer'
   | 'home.before' | 'home.main' | 'home.after'
@@ -128,8 +132,24 @@ export interface DashboardWidget<Context = DashboardInjectionContext> extends Po
   readonly available?: (context: Context) => boolean
 }
 
+export type DashboardPlanOperation = 'zone' | 'configure' | 'wrap' | 'replace' | 'move' | 'remove'
+export interface DashboardPlanEntry extends Position {
+  readonly id: string
+  readonly operation: DashboardPlanOperation
+  readonly target: DashboardPlanTarget
+  readonly component?: ComponentType<{
+    readonly context: DashboardInjectionContext
+    readonly children?: ReactNode
+  }>
+  readonly to?: DashboardPlanTarget
+  readonly models?: readonly string[]
+  readonly views?: readonly string[]
+  readonly fields?: readonly string[]
+}
+
 /** Contributions are supplied by trusted Dashboard application code. */
 export interface DashboardExtension {
+  readonly plan?: readonly DashboardPlanEntry[]
   readonly slots?: DashboardSlots
   readonly ownsSlots?: readonly string[]
   readonly dependencies?: readonly string[]
@@ -267,6 +287,7 @@ export function registerDashboardExtensions(input: readonly DashboardExtension[]
     if (extension.inspector && (extension.inspector.id !== extension.id || typeof extension.inspector.inspect !== 'function')) throw new Error(`Invalid inspector namespace: ${extension.id}`)
   }
   slotRegistry(extensions, overrides)
+  compileDashboardPlan(extensions)
   return extensions
 }
 

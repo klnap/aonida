@@ -1,14 +1,15 @@
 export { ListView, DetailView } from "./models/views/public-views.js"
 export { Pagination } from "./components/view-pagination.js"
 export type { ViewRegions, RenderRegion } from "./models/view-regions.js"
-export { Form } from "./models/form.js"
+export { Form, Editor } from "./models/form.js"
+export { useEditor, type EditorSnapshot, type EditorForm } from './models/editor-api.js'
 export { Tabs, type ComposerConfig } from "./models/composer.js"
 export { useListView, useDetailView, useForm, useField, type ListViewState, type DetailViewState, type FormState } from "./models/view-state.js"
 export { composeDashboardFacade } from './api/facade-hooks.js'
-export { Dashboard } from './app/dashboard-config.js'
+export { Dashboard, type DashboardPlanShorthand } from './app/dashboard-config.js'
 export { positionEntries } from './extensions/slots.js'
 export type { DashboardSlots, Position, SlotOverrides } from './extensions/slots.js'
-export { InjectionZone as Slot } from './extensions/injection-zone.js'
+export { ExtensionPoint, Slot, type ExtensionPointProps } from './extensions/injection-zone.js'
 export { DashboardApp } from './app/dashboard.js'
 export type { DashboardRouterInstance } from './app/dashboard.js'
 export { useDashboardClient, useBootstrap, useInvalidateDocument } from './api/dashboard-queries.js'
@@ -35,7 +36,7 @@ export type { IconProps } from './components/ui/icon.js'
 export { icons } from './components/icons.js'
 export { createDataTableColumnHelper, useDataTable } from './components/data-table.js'
 export type { DataTableCommand, DataTableFilter, DataTableFilteringState, DataTableOptions, DataTableRowData, DataTableRowSelectionState, UseDataTableReturn } from './components/data-table.js'
-export { DashboardExtension, Widget, InjectionZoneName } from './extensions/dashboard-actions.js'
+export { DashboardExtension, Widget, InjectionZoneName, dashboardPlanTargets, type DashboardPlanTarget, type DashboardPlanOperation, type DashboardPlanEntry } from './extensions/dashboard-actions.js'
 export type { DashboardWidget, DashboardInjectionZoneName, DashboardInjectionContext, DashboardInjectionZoneContexts, DashboardInjectionContextFor } from './extensions/dashboard-actions.js'
 export { InjectionZone } from './extensions/injection-zone.js'
 export type { InjectionZoneProps } from './extensions/injection-zone.js'
@@ -48,7 +49,8 @@ export { ErrorPanel as ErrorState, NotFound as EmptyState } from './components/d
 export { Skeleton as LoadingState } from './components/ui/skeleton.js'
 export { NavigationTree as Tree } from './layouts/navigation-tree.js'
 export { Controller as FormController } from 'react-hook-form'
-export { Field, FieldLabel, FieldDescription } from './components/ui/field.js'
+export { Field } from './layouts/field.js'
+export { FieldLabel, FieldDescription } from './components/ui/field.js'
 export type { DashboardColumnRenderer } from './extensions/dashboard-actions.js'
 export { CollectionView, ModelTable } from './models/views/collection-view.js'
 export { DocumentView, ModelForm } from './models/views/document-view.js'
@@ -60,7 +62,7 @@ export { OtpInput } from './components/ui/otp-input.js'
 export { Select } from './components/ui/select.js'
 export { Badge } from './components/ui/badge.js'
 export { Dialog } from './components/ui/dialog.js'
-export { Shell, Sidebar } from './layouts/shell.js'
+export { Shell, Sidebar, Breadcrumbs } from './layouts/shell.js'
 export { useShellControls } from './layouts/shell-controls.js'
 export type { ShellControls } from './layouts/shell-controls.js'
 export { DropdownMenu as ActionMenu } from './components/ui/dropdown-menu.js'

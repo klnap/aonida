@@ -5,8 +5,8 @@ import { Model, text } from './declarations.js'
 import { Module } from './module-definition.js'
 
 const defaults = {
-  model: {
-    localization: true,
+  models: {
+    localized: true,
     lifecycle: {
       drafts: { autosave: false },
       revisions: { max: 8 },
@@ -24,7 +24,7 @@ test('module extraction preserves defaults, identity and compiled storage withou
   })
   const direct = compileAppSchema(Config({ defaults, models: [article] }))
   const packaged = compileAppSchema(
-    Config({ defaults, modules: [Module({ name: 'blog', models: [article] })] }),
+    Config({ defaults, modules: [Module({ name: 'blog', inheritDefaults: true, models: [article] })] }),
   )
   expect(packaged.models).toEqual(direct.models)
   expect(direct.models[0]).toMatchObject({
@@ -65,14 +65,72 @@ test('singletons inherit capabilities, explicit booleans reset them and technica
 
 test('invalid defaults fail even without inheriting models', () => {
   for (const model of [
-    [],
-    null,
-    { singleton: true },
+    { singleton: "yes" },
     { validate: () => true },
     { indexes: [] },
     { lifecycle: { drafts: null } },
     { lifecycle: { actions: { update: () => true } } },
     { localization: 'all' },
+    { retention: { revisions: { maxAge: '180d' } } },
   ])
-    expect(() => Config({ defaults: { model: model as never } })).toThrow()
+    expect(() => Config({ defaults: { models: model as never } })).toThrow()
+})
+
+test('requested defaults map autosave and revision retention limits into lifecycle compilation', () => {
+  const config = Config({ defaults: { models: {
+    localized: true,
+    lifecycle: { drafts: { autosave: { interval: 1200 } }, revisions: true },
+    retention: { revisions: { limit: 100 } },
+    system: { createdAt: true, updatedAt: true, createdBy: true, updatedBy: true },
+  } }, models: [Model({ name: 'article', schema: fields })] })
+  expect(compileAppSchema(config).models[0]).toMatchObject({
+    localization: 'document',
+    lifecycle: { drafts: { autosave: { interval: 1200 } }, revisions: { max: 100 } },
+  })
+})
+
+
+test('application and module defaults require explicit module inheritance and explicit model false wins', () => {
+  const defaults = { models: { singleton: true, localized: false, lifecycle: { revisions: true }, retention: { revisions: { limit: 100, maxAge: '180d' } } } } as const
+  const explicit = Model({ name: 'plain', singleton: false, localized: true, lifecycle: { revisions: false }, schema: fields })
+  const local = compileAppSchema(Config({ defaults, models: [explicit], modules: [
+    Module({ name: 'isolated', models: [Model({ name: 'isolatedModel', schema: fields })] }),
+    Module({ name: 'enabled', inheritDefaults: true, models: [Model({ name: 'enabledModel', schema: fields })] }),
+  ] }))
+  expect(local.models.find(model => model.id === 'plain')).toMatchObject({ singleton: false, localization: 'document', lifecycle: { revisions: false } })
+  expect(local.models.find(model => model.id === 'isolatedModel')).toMatchObject({ singleton: false, localization: 'document' })
+  expect(local.models.find(model => model.id === 'enabledModel')).toMatchObject({ singleton: true, localization: 'none', lifecycle: { revisions: { max: 100, maxAge: '180d' } } })
+})
+
+test('model inheritance can opt out and per-model retention overrides default retention', () => {
+  const defaults = { models: { singleton: true, localized: false, lifecycle: { revisions: true }, retention: { revisions: { limit: 20, maxAge: '30d' } } } } as const
+  const app = compileAppSchema(Config({ defaults, models: [
+    Model({ name: 'plain', inheritDefaults: false, localized: true, schema: fields }),
+    Model({ name: 'retained', retention: { revisions: { limit: 7, maxAge: '90d' } }, schema: fields }),
+    Model({ name: 'technicalRecord', technical: true, schema: fields }),
+  ] }))
+  expect(app.models[0]).toMatchObject({ singleton: false, localization: 'document', lifecycle: { revisions: false } })
+  expect(app.models[1]).toMatchObject({ singleton: true, lifecycle: { revisions: { max: 7, maxAge: '90d' } } })
+  expect(app.models[2]).toMatchObject({ singleton: false, localization: 'none', lifecycle: { revisions: false } })
+})
+
+test('model settings stay scoped by owner and explicit denials win across app instances', () => {
+  const local = Model({ name: 'local', inheritDefaults: true, system: { createdAt: false }, content: { public: false }, schema: fields })
+  const excluded = Model({ name: 'excluded', inheritDefaults: false, schema: fields })
+  const modules = [Module({ name: 'blog', models: [local] }), Module({ name: 'catalog', inheritDefaults: true, models: [excluded] })]
+  const defaults = { models: {
+    content: { public: true }, system: { createdAt: true, updatedAt: true },
+    lifecycle: { drafts: { autosave: { debounce: 1200, maxWait: 5000 } } },
+  } } as const
+  const inherited = compileAppSchema(Config({ defaults, modules }))
+  expect(inherited.models.find(model => model.id === 'local')).toMatchObject({
+    system: { createdAt: false, updatedAt: true }, contentPublic: false,
+    lifecycle: { drafts: { autosave: { interval: 1200, maxWait: 5000 } } },
+  })
+  expect(inherited.models.find(model => model.id === 'excluded')).toMatchObject({ contentPublic: false, publishing: false })
+  expect(compileAppSchema(Config({ modules })).models.find(model => model.id === 'local')).toMatchObject({
+    system: { createdAt: false }, contentPublic: false, publishing: false,
+  })
+  expect(() => Config({ defaults: { models: { singleton: true, orderable: true } } })).toThrow(/Singleton/)
+  expect(() => Config({ defaults: { model: {}, models: {} } })).toThrow(/defaults.models/)
 })
