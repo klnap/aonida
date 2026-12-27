@@ -6,19 +6,19 @@ export type LifecycleActions = Readonly<Partial<Record<LifecycleAction, boolean>
 
 export interface Lifecycle {
   readonly actions?: LifecycleActions
-  readonly drafts?: boolean | { readonly autosave?: boolean | { readonly interval: number } }
-  readonly revisions?: boolean | { readonly max: number }
+  readonly drafts?: boolean | { readonly autosave?: boolean | { readonly interval: number } | { readonly debounce: number; readonly maxWait?: number } }
+  readonly revisions?: boolean | { readonly max: number; readonly maxAge?: `${number}d` }
 }
 export interface CompiledLifecycle {
   /** Unsupported actions are absent. A false value means the model disabled the action. */
   readonly actions?: LifecycleActions
-  readonly drafts: false | { readonly autosave: false | { readonly interval: number } }
-  readonly revisions: false | { readonly max: number }
+  readonly drafts: false | { readonly autosave: false | { readonly interval: number; readonly maxWait?: number } }
+  readonly revisions: false | { readonly max: number; readonly maxAge?: `${number}d` }
 }
 
 export function compileLifecycle(input: Lifecycle = {}, model: { singleton?: boolean; upload?: unknown; localization?: string } = {}): CompiledLifecycle {
   function invalid(): never {
-    throw new OperationError('INVALID_MODEL', 'Invalid lifecycle settings. Use only known boolean actions. Use booleans or configure drafts.autosave.interval (250–60000 ms) and revisions.max (non-negative safe integer).')
+    throw new OperationError('INVALID_MODEL', 'Invalid lifecycle settings. Use only known boolean actions. Use booleans or configure autosave debounce (250–60000 ms), optional maxWait, revision count and positive maxAge in days.')
   }
   function check(value: unknown, ...keys: string[]) {
     if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype ||
@@ -32,11 +32,18 @@ export function compileLifecycle(input: Lifecycle = {}, model: { singleton?: boo
   }
   const { drafts = false, revisions = false } = input
   if (typeof drafts !== 'boolean') check(drafts, 'autosave')
-  if (typeof revisions !== 'boolean') check(revisions, 'max')
+  if (typeof revisions !== 'boolean') check(revisions, 'max', 'maxAge')
   const autosave = typeof drafts === 'boolean' ? drafts : drafts.autosave ?? true
   if (typeof drafts === 'object' && drafts.autosave === null) invalid()
-  if (typeof autosave !== 'boolean') check(autosave, 'interval')
-  const interval = typeof autosave === 'boolean' ? 1200 : autosave.interval
+  if (typeof autosave !== 'boolean') {
+    check(autosave, 'interval', 'debounce', 'maxWait')
+    if ('interval' in autosave && ('debounce' in autosave || 'maxWait' in autosave)) invalid()
+  }
+  const interval = typeof autosave === 'boolean' ? 1200 : 'interval' in autosave ? autosave.interval : autosave.debounce
+  const maxWait = typeof autosave === 'object' && 'maxWait' in autosave ? autosave.maxWait : undefined
+  if (maxWait !== undefined && (!Number.isSafeInteger(maxWait) || maxWait < interval || maxWait > 2_147_483_647)) invalid()
+  const maxAge = typeof revisions === 'boolean' ? undefined : revisions.maxAge
+  if (maxAge !== undefined && (typeof maxAge !== 'string' || !/^[1-9][0-9]{0,5}d$/.test(maxAge))) invalid()
   const max = typeof revisions === 'boolean' ? 0 : revisions.max
   if (!Number.isSafeInteger(interval) || interval < 250 || interval > 60000 || !Number.isSafeInteger(max) || max < 0) invalid()
   const enabled: LifecycleActions = Object.freeze({
@@ -47,7 +54,7 @@ export function compileLifecycle(input: Lifecycle = {}, model: { singleton?: boo
     ...(drafts && { publish: actions.publish ?? true, unpublish: actions.unpublish ?? true, discardDraft: actions.discardDraft ?? true }),
     ...((revisions || !model.singleton && !model.upload) && { restore: actions.restore ?? true }),
   })
-  return { actions: enabled, drafts: drafts && { autosave: autosave && { interval } }, revisions: revisions && { max } }
+  return { actions: enabled, drafts: drafts && { autosave: autosave && { interval, ...(maxWait !== undefined && { maxWait }) } }, revisions: revisions && { max, ...(maxAge && { maxAge }) } }
 }
 
 // Capability and authorization checks stay with the operation that owns them.

@@ -249,6 +249,7 @@ export interface DashboardModel {
   readonly localePolicy?: ModelLocalePolicy
   readonly effectiveLocales?: readonly string[]
   readonly publishing: boolean
+  readonly system?: import('../../models/defaults.js').ModelDefaults['system']
   readonly lifecycle?: import('../../models/lifecycle.js').CompiledLifecycle
   readonly contentPublic?: boolean
   readonly description?: string

@@ -239,8 +239,8 @@ export class ModelRegistry {
     options: Pick<AppDefinition, 'defaults' | 'extensions'> = {}) {
     const defaults = modelDefaults(options.defaults)
     const owners = new Map<string, string>()
-    const add = (declaration: Model, source: string) => {
-      const model = resolveModel(declaration, defaults)
+    const add = (declaration: Model, source: string, inherit = true) => {
+      const model = resolveModel(declaration, (declaration.inheritDefaults ?? inherit) ? defaults : undefined)
       validateModelShape(model)
       const previous = owners.get(model.id)
       if (previous) fail('DUPLICATE_MODEL', `Model "${model.id}" is registered more than once by ${previous} and ${source}.`)
@@ -248,7 +248,7 @@ export class ModelRegistry {
       this.#models.set(model.id, { model: cloneModel(model), extensions: [] })
     }
     for (const model of models) add(model, 'Config.models')
-    for (const module of modules) for (const model of module.models ?? []) add(model, module.name)
+    for (const module of modules) for (const model of module.models ?? []) add(model, module.name, module.inheritDefaults === true)
 
     const apply = (extension: import('./types.js').ModelExtension, source: string, module?: Module) => {
       const target = this.#models.get(extension.model)
@@ -315,8 +315,10 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
           !validModuleName(key) || typeof factory !== 'function'))) fail('INVALID_CONFIG', 'Declare module services and public API as factories.')
     if (module.permissions !== undefined && (!isObject(module.permissions) || Object.getPrototypeOf(module.permissions) !== Object.prototype))
       fail('INVALID_CONFIG', 'Use a permission action-to-label map.')
+    if (module.inheritDefaults !== undefined && typeof module.inheritDefaults !== 'boolean')
+      fail('INVALID_CONFIG', 'Expected a boolean inheritDefaults for module ' + module.name)
     moduleMetadata(module)
-    checkKeys<Omit<Module, '__requiresConfiguration' | 'contributions'>>(module, 'module.' + module.name, { enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensionPoints: true, additions: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
+    checkKeys<Omit<Module, '__requiresConfiguration' | 'contributions'>>(module, 'module.' + module.name, { inheritDefaults: true, enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensionPoints: true, additions: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
     for (const [label, dependencies] of [['modules.required', module.modules?.required], ['modules.optional', module.modules?.optional]] as const) {
       if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((dependency: unknown) => !validModuleName(dependency)))) {
         fail('INVALID_CONFIG', `Module "${module.name}" ${label} must contain camelCase module names.`)
