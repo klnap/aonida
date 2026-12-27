@@ -79,13 +79,13 @@ describe('optional BullMQ runner', () => {
         pollIntervalMs: 1000,
         jobs: runtime.jobs,
       })
-      async function verifyExecution(id: string) {
-        const queued = await runtime.jobs.enqueue('adapter.bullmqCheck', { id })
+      async function verifyExecution(id: string, queuedId?: string) {
+        const jobId = queuedId ?? (await runtime.jobs.enqueue('adapter.bullmqCheck', { id })).id
         const deadline = Date.now() + 15_000
-        let current = await runtime.jobs.get(queued.id)
+        let current = await runtime.jobs.get(jobId)
         while (current?.status !== 'succeeded' && current?.status !== 'failed' && Date.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, 100))
-          current = await runtime.jobs.get(queued.id)
+          current = await runtime.jobs.get(jobId)
         }
         expect(current).toMatchObject({ status: 'succeeded', result: { completed: id }, attemptHistory: [{ status: 'succeeded' }] })
       }
@@ -93,10 +93,12 @@ describe('optional BullMQ runner', () => {
         await verifyExecution('verified')
         // Drop only this fixture's schedule, then reconnect the runner's shared client.
         expect(await queue.removeJobScheduler('aonida-native-jobs-poll')).toBe(true)
+        // Commit while no scheduler exists. Recovery must find this row without another enqueue.
+        const pending = await runtime.jobs.enqueue('adapter.bullmqCheck', { id: 'reconnected' })
         const ready = once(connection, 'ready')
         connection.disconnect(true)
         await ready
-        await verifyExecution('reconnected')
+        await verifyExecution('reconnected', pending.id)
         expect(await queue.getJobSchedulersCount()).toBe(1)
         await runner.close()
         const owned = await bullmq({ url: redisUrl!, namespace: queueName }).start(runtime.jobs)
