@@ -880,3 +880,18 @@ export const product = Model({
 ```
 
 Omitting `localization` selects `document`. Eligible values follow the locale by default, with `localized: false` for shared values. In `field` mode opt in with `localized: true`. Children inherit their group's choice. Array and block items follow their container's storage rules. Use `none` to prohibit localized fields. Review storage changes before changing a field's mode. See [simple models and additive extensions](external-modules.md).
+
+## Preview a model or module declaration
+
+Use these commands from the project root. Preview prints the source, path, owner, registration and a revision. Apply only the revision you reviewed.
+
+```sh
+bun run aonida model:create article --json
+bun run aonida model:create article --apply <revision>
+bun run aonida module:create editorial --move article --json
+bun run aonida module:create editorial --move article --apply <revision>
+```
+
+The move reuses the generated model file and replaces its root registration with a module that inherits model defaults. A computed configuration or unfamiliar import requires manual registration. Review the suggested import and array change before editing. A conflict leaves the existing file intact. If interrupted after file creation, inspect both the file and configuration before continuing.
+
+Generation runs offline. Review schema changes separately with the migration commands.

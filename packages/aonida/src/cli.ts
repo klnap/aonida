@@ -31,6 +31,8 @@ const commands = [
   'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
   'app:info            Inspect configured models, modules, and provider capabilities.',
+  'model:create <name> [--apply revision]  Preview or create a model.',
+  'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
   'models              List compiled models.',
   'models:list         Alias for models.',
   'models:inspect <model> [--field path|--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
@@ -67,7 +69,7 @@ const watchWorker = argv[0] === '__dev-worker'
 const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
-const jsonCommands = new Set(['encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonCommands = new Set(['model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -95,6 +97,17 @@ async function run(): Promise<number> {
   }
   if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
   if (jsonOutput && argv.filter(value => value === '--json').length > 1) throw commandFailure('Specify --json only once.')
+  if (command === 'model:create' || command === 'module:create') {
+    const flags = [...extra]
+    const move = flags[0] === '--move' ? (flags.shift(), flags.shift() ?? '') : undefined
+    const apply = flags[0] === '--apply' ? (flags.shift(), flags.shift() ?? '') : undefined
+    if (!argument || flags.length || move === '' || apply === '') throw commandFailure('Check the declaration name and flags with aonida --help.')
+    const { generateDeclaration } = await import('./application/declaration-generator.js')
+    const plan = await generateDeclaration(root, command === 'model:create' ? 'model' : 'module', argument, move, apply)
+      .catch(() => { throw commandFailure('Cannot generate safely. Check the name, paths and current configuration, then preview again.') })
+    present(plan, 'Declaration plan')
+    return plan.status === 'conflict' || plan.status === 'manual' ? 1 : 0
+  }
   if (command === 'agents:update') {
     if (extra.length || (argument !== undefined && argument !== '--check')) throw commandFailure('Use agents:update [--check] from the consumer project root.')
     if (argument === '--check') {
@@ -454,6 +467,7 @@ async function run(): Promise<number> {
       let heartbeatWork: Promise<void> | undefined
       const workerId = randomUUID()
       let workerRegistered = false
+      let transport: { close(): Promise<void> } | undefined
       try {
         const jobs = host.services.database?.jobs
         if (!jobs) throw commandFailure('The configured database does not provide persistent Jobs storage.')
@@ -467,14 +481,20 @@ async function run(): Promise<number> {
             }).finally(() => { heartbeatWork = undefined })
           }, 10_000)
           heartbeat.unref?.()
+          if (config.providers?.queue) {
+            transport = await config.providers.queue.start({ processBatch: application.processJobs })
+          }
         }
         do {
           const batch = await application.processJobs({ limit, signal: controller.signal })
           if (command === 'jobs:process') { present(batch, 'Job batch'); break }
           if (controller.signal.aborted) break
-          if (batch.claimed === 0 && batch.schedules === 0) await new Promise(done => setTimeout(done, 1000))
+          if (batch.claimed === 0 && batch.schedules === 0) await new Promise(done => setTimeout(done, transport ? 5000 : 1000))
         } while (!controller.signal.aborted)
       } finally {
+        await transport?.close().catch(() => {
+          host.services.logger({ level: 'error', component: 'jobs', event: 'worker.transport_close_failed' })
+        })
         if (heartbeat) clearInterval(heartbeat)
         await heartbeatWork
         if (workerRegistered) await host.services.database?.jobs?.unregisterWorker(workerId).catch(() => undefined)

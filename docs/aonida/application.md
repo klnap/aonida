@@ -89,6 +89,10 @@ Call registered services directly on `app.services`, for example `app.services.i
 
 ### Transactions and background work
 
+A bound module operation reads the actor from the current execution on every call, even when you capture a method before entering `app.withRequest`. Its call options carry only the locale and idempotency key. A payload or options object cannot select a different actor.
+
+Calling `app.run` starts background work without the caller's request or actor. Protected operations still require an authorized execution. Starting background work inside a transaction fails with `INVALID_OPERATION`. Enqueue durable work in the transaction or wait for it to commit before starting a separate execution.
+
 Use [an Operation](business-operations.md) for atomic changes. Nested Local API calls participate in the current transaction. Keep transaction-only capabilities such as `ctx.documents` and `ctx.history` on the context. Durable event emission and transactional job enqueue keep their existing commit rules. Ordinary in-process listeners cannot run inside a transaction. The [application cache](caching.md) bypasses shared storage during protected execution. Do not cache personalized reads under a shared key. Email, external requests and raw storage have their own effects. Jobs and durable listeners start fresh executions without the original request's privileges. Keep workflow replay deterministic and place effects in steps.
 
 ### Example Usage — register one project's inferred types
@@ -303,6 +307,8 @@ The optional `createBullMQRunner` from `aonida/jobs/bullmq` wakes the same runne
 After a Redis reconnect the runner upserts its recurring wakeup under the original queue-scoped ID, even when Redis starts empty. Use the same polling interval across peers. Verify a due job by ID in PostgreSQL. If registration fails or keys disappear without a reconnect, check Redis permissions, persistence and eviction policy, then restart one runner on that queue. Never enqueue replacements for work already in PostgreSQL.
 
 For multiple writers, mount the same object namespace and use identical provider IDs. A local directory on each independent host will split the data. Keep temporary processing space separate. For background import/export also configure durable private storage. When replacing an asset, upload a new object and update the reference with the reviewed document version. Published and historical references can retain the original. If deletion reports an unavailable Media index, review storage and run `await media.reconcile({}, { actor })` as a verified Super Admin during maintenance. Inspect reported issues before deleting anything. Reconciliation can clean staged objects.
+
+For authenticated HTTP invocations, create one `createRequestHost(config)` from `aonida` per isolate. Await `host.withRequest(request, app => ...)` for each invocation. Concurrent cold requests share startup and the next invocation retries a failed startup. Await writes and durable enqueue operations inside the callback. The host starts no queue consumer. Call `await host.close()` at shutdown. Four warm isolates can use up to 20 application and 12 authentication connections with default pools, plus separate workers.
 
 In a serverless deployment, invoke `app.processJobs({ limit, signal })` from an authenticated scheduled trigger. Invoke `app.processOutbox({ limit, signal })` when delivery is configured. Await each batch before returning. Close an invocation-owned App in `finally`. A platform that reuses a process can reuse its App while it remains open.
 

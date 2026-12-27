@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
-import { createBullMQRunner, migrateBullMQPostgres } from '../src/index.js'
+import { bullmq, createBullMQRunner, migrateBullMQPostgres } from '../src/index.js'
 import { Job } from 'aonida'
 import { postgres, migrate } from 'aonida/database/postgres'
 import { playgroundMigrations, withDatabase } from '../../../../../tooling/testing/postgres/support.js'
@@ -98,6 +98,14 @@ describe('optional BullMQ runner', () => {
         await ready
         await verifyExecution('reconnected')
         expect(await queue.getJobSchedulersCount()).toBe(1)
+        await runner.close()
+        const owned = await bullmq({ url: redisUrl!, namespace: queueName }).start(runtime.jobs)
+        try {
+          await verifyExecution('owned')
+        } finally {
+          await Promise.all([owned.close(), owned.close()])
+        }
+        expect(await connection.ping()).toBe('PONG')
       } finally {
         await runner.close()
         await queue.close()
