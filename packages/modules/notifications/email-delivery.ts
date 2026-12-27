@@ -51,6 +51,11 @@ export function createNotificationEmailDelivery(): NotificationEmailDelivery {
   return {
     async enqueue(transaction: DatabaseTransaction, input: NotificationEmailEnqueueInput) {
       if (!transaction.jobs) throw new JobError('Notification email requires durable job storage.', { retryable: false, code: 'QUEUE_NOT_CONFIGURED' })
+      if (input.legacyKey && transaction.jobs.getByIdempotencyKey) {
+        const previous = await transaction.jobs.getByIdempotencyKey(jobName, await idempotencyIdentity(input.recipientId, input.legacyKey))
+        const prior = previous && jobInput.safeParse(previous.input)
+        if (prior?.success && prior.data.type === input.type && prior.data.recipientId === input.recipientId) return
+      }
       const identity = await idempotencyIdentity(input.recipientId, input.idempotencyKey)
       await transaction.jobs.enqueue({
         id: crypto.randomUUID(),

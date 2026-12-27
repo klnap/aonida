@@ -3,7 +3,7 @@ import type { App } from 'aonida/internal'
 import { describe, expect, test } from 'vite-plus/test'
 import { smtpAdapter } from '../../providers/email/smtp/src/index.js'
 import { nativeNotificationTypes } from '../../modules/notifications/builtins.js'
-import { Notification } from "../../modules/notifications/index.js"
+import { createNotificationEmailDelivery, Notification } from "../../modules/notifications/index.js"
 import { postgres } from '../src/database/postgres/index.js'
 import { join } from 'node:path'
 import { migrate } from '../src/database/postgres/migrations.js'
@@ -167,6 +167,19 @@ describe('persistent notifications', () => {
         const email = { ...event, recipients: ['user:buyer'], idempotencyKey: 'shipment-44' }
         await Promise.all([runtime.notifications.send(email), runtime.notifications.send(email)])
         expect(await totals()).toMatchObject([{ inbox: 6, jobs: 4 }])
+        // Simulate records persisted before owner-scoped keys were introduced.
+        await runtime.database!.transaction(async tx => {
+          await tx.notifications!.create({
+            type: shipped.name, recipientId: 'reviewer', category, data: event.data, idempotencyKey: 'legacy',
+          })
+          await createNotificationEmailDelivery().enqueue(tx, {
+            type: shipped.name, recipientId: 'buyer', resource: null, data: event.data, idempotencyKey: 'legacy:email',
+          })
+        })
+        await runtime.notifications.send({ ...event, idempotencyKey: 'legacy' })
+        expect(await totals()).toMatchObject([{ inbox: 7, jobs: 5 }])
+        await runtime.notifications.send({ ...event, type: 'orders.returned', idempotencyKey: 'legacy' })
+        expect(await totals()).toMatchObject([{ inbox: 8, jobs: 6 }])
       } finally { await runtime.close() }
     })
   }, 30000)

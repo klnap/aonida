@@ -121,7 +121,7 @@ export function createNotificationAPI(registry: NotificationRegistry, storage: N
             const record: StoredNotificationInput = {
               type: input.type, category: definition.category, recipientId: userId, data: input.data,
               actorId: input.actorId ?? null, resource, groupKey: input.groupKey ?? null,
-              idempotencyKey: occurrence,
+              idempotencyKey: occurrence, legacyKey: input.idempotencyKey,
             }
             outcome = await target.create(record)
           }
@@ -132,7 +132,7 @@ export function createNotificationAPI(registry: NotificationRegistry, storage: N
             if (!tx?.jobs) throw new OperationError('QUEUE_NOT_CONFIGURED', 'Notification email requires configured durable job storage.')
             await emailDelivery!.enqueue(tx, {
               recipientId: userId, type: input.type, data: input.data, resource,
-              idempotencyKey: `${occurrence}:email`,
+              idempotencyKey: `${occurrence}:email`, legacyKey: `${input.idempotencyKey}:email`,
             })
           }
         }

@@ -38,7 +38,10 @@ export interface NotificationEmailJobInput {
   readonly resource: NotificationResource | null
 }
 
-export interface NotificationEmailEnqueueInput extends NotificationEmailJobInput { readonly idempotencyKey: string }
+export interface NotificationEmailEnqueueInput extends NotificationEmailJobInput {
+  readonly idempotencyKey: string
+  readonly legacyKey?: string
+}
 
 export interface NotificationEmailRecipient {
   readonly email: string
@@ -88,6 +91,7 @@ export interface NotificationSendInput {
 
 export interface StoredNotificationInput extends Omit<NotificationSendInput, 'recipients' | 'actorId' | 'resource' | 'groupKey'> {
   readonly recipientId: string
+  readonly legacyKey?: string
   readonly category: string
   readonly actorId?: string | null
   readonly resource?: NotificationResource | null
