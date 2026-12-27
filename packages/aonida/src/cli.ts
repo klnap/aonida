@@ -30,6 +30,8 @@ const commands = [
   'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
   'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
   'app:info            Inspect configured models, modules, and provider capabilities.',
+  'model:create <name> [--apply revision]  Preview or create a model.',
+  'module:create <name> [--move model] [--apply revision]  Preview or create a module.',
   'models              List compiled models.',
   'models:list         Alias for models.',
   'models:inspect <model> [--field path|--storage|--indexes|--relationships|--encryption|--database]  Inspect compiled storage.',
@@ -66,7 +68,7 @@ const watchWorker = argv[0] === '__dev-worker'
 const reloadFacades = 76
 const commandNames = commands.map(line => line.split(' ')[0]!)
 const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
-const jsonCommands = new Set(['encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonCommands = new Set(['model:create', 'module:create', 'encryption:verify', 'encryption:rotate', 'encryption:convert', 'models', 'models:inspect', 'models:audit', 'migration:adopt', 'config:validate', 'app:info', 'references:reindex', 'search:status', 'search:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
 const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
 const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
@@ -94,6 +96,17 @@ async function run(): Promise<number> {
   }
   if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
   if (jsonOutput && argv.filter(value => value === '--json').length > 1) throw commandFailure('Specify --json only once.')
+  if (command === 'model:create' || command === 'module:create') {
+    const flags = [...extra]
+    const move = flags[0] === '--move' ? (flags.shift(), flags.shift() ?? '') : undefined
+    const apply = flags[0] === '--apply' ? (flags.shift(), flags.shift() ?? '') : undefined
+    if (!argument || flags.length || move === '' || apply === '') throw commandFailure('Check the declaration name and flags with aonida --help.')
+    const { generateDeclaration } = await import('./application/declaration-generator.js')
+    const plan = await generateDeclaration(root, command === 'model:create' ? 'model' : 'module', argument, move, apply)
+      .catch(() => { throw commandFailure('Cannot generate safely. Check the name, paths and current configuration, then preview again.') })
+    present(plan, 'Declaration plan')
+    return plan.status === 'conflict' || plan.status === 'manual' ? 1 : 0
+  }
   if (command === 'agents:update') {
     if (extra.length || (argument !== undefined && argument !== '--check')) throw commandFailure('Use agents:update [--check] from the consumer project root.')
     if (argument === '--check') {
