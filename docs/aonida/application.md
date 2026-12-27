@@ -70,6 +70,10 @@ Call registered services directly on `app.services`, for example `app.services.i
 
 ### Transactions and background work
 
+A bound module operation reads the actor from the current execution on every call, even when you capture a method before entering `app.withRequest`. Its call options carry only the locale and idempotency key. A payload or options object cannot select a different actor.
+
+Calling `app.run` starts background work without the caller's request or actor. Protected operations still require an authorized execution. Starting background work inside a transaction fails with `INVALID_OPERATION`. Enqueue durable work in the transaction or wait for it to commit before starting a separate execution.
+
 Use [an Operation](business-operations.md) for atomic changes. Nested Local API calls participate in the current transaction. Keep transaction-only capabilities such as `ctx.documents` and `ctx.history` on the context. Durable event emission and transactional job enqueue keep their existing commit rules. Ordinary in-process listeners cannot run inside a transaction. The [application cache](caching.md) bypasses shared storage during protected execution. Do not cache personalized reads under a shared key. Email, external requests and raw storage have their own effects. Jobs and durable listeners start fresh executions without the original request's privileges. Keep workflow replay deterministic and place effects in steps.
 
 ### Example Usage — register one project's inferred types
