@@ -149,3 +149,16 @@ function validateNotice(data: unknown) {
   return invalid
 }
 void validateNotice
+
+const Exporters = Module({
+  name: 'exporters',
+  extensionPoints: { formats: z.strictObject({ name: z.string(), precision: z.number().default(2) }) },
+  api: ({ contributions }) => ({
+    sizes: (): number[] => contributions.formats.map(format => format.precision),
+  }),
+})
+Config({ modules: [Exporters], extensions: [Exporters.extend({ formats: [{ name: 'sheet' }] })] })
+// @ts-expect-error unknown extension point
+Exporters.extend({ reports: [] })
+// @ts-expect-error invalid contributor input
+Exporters.extend({ formats: [{ name: 'sheet', precision: 'thin' }] })

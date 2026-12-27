@@ -146,6 +146,7 @@ export function createModuleLifecycle(
         const context = {
           app,
           modules: app.modules,
+          contributions: owner.contributions ?? Object.freeze({}),
           options: owner.options ?? Object.freeze({}),
           onDispose,
           signal,

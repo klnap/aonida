@@ -14,6 +14,7 @@ import { createHierarchyAPI } from "../../../modules/taxonomy/operations.js"
 import { createOrderingAPI } from "../../../modules/ordering/operations.js"
 import { resolveDashboardI18n } from '../models/i18n.js'
 import { validateOwnership } from "../models/module-ownership.js"
+import { resolveContributions } from '../models/module-extensions.js'
 import { validateConfig, validateModuleContributions, resolveModules, registerBuiltinFields, BlockRegistry, FieldRegistry, ModelRegistry, ModuleRegistry } from "../models/registry.js"
 import { compileAccessUserFields, compileLogicalSchema } from "../models/schema.js"
 import type { ArrayField, BlocksField, AppDefinition, Field, GroupField, Model, Module, SelectField } from "../models/types.js"
@@ -236,8 +237,10 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const encryption = config.encryption === undefined ? undefined : protection(config.encryption)
   if (config.providers?.cache !== undefined) cacheSettings(config.providers.cache)
   validateTranslationConfig(config.providers?.translation, config.translation)
-  const orderedModules = resolveModules([...nativeModules, ...config.modules ?? []].sort((a, b) =>
-    a?.name < b?.name ? -1 : a?.name > b?.name ? 1 : 0))
+  if (config.extensions !== undefined && !Array.isArray(config.extensions))
+    throw new OperationError('INVALID_CONFIG', 'Config.extensions must be an array.')
+  const orderedModules = resolveContributions(resolveModules([...nativeModules, ...config.modules ?? []].sort((a, b) =>
+    a?.name < b?.name ? -1 : a?.name > b?.name ? 1 : 0)), config.extensions?.filter(item => item?.kind === 'module') ?? [])
   // Validate named operation contributions before opening database connections.
   if (!encryption?.stableIndex && orderedModules.some(module => module.operations?.some(op => op.idempotent)))
     throw new OperationError('INVALID_CONFIG', 'Idempotent operations require encryption with stable index material.')
@@ -390,7 +393,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     if (!current) return
     const ownerFor = (model: string, field?: string) => {
       const rootName = field?.split(/[.[]/)[0]
-      if (config.extensions?.some(extension => extension.model === model &&
+      if (config.extensions?.some(extension => extension.kind === 'model' && extension.model === model &&
         extension.fields.some(item => item.name === rootName))) return
       return orderedModules.find(module => module.extensions?.some(extension =>
         extension.model === model && extension.fields.some(item => item.name === rootName))) ??

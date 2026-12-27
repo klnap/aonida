@@ -691,6 +691,9 @@ export interface Module {
   readonly fields?: readonly FieldTypeDefinition[]
   readonly blocks?: readonly Block[]
   readonly richTextFeatures?: readonly RichTextFeatureDefinition[]
+  readonly extensionPoints?: import('./module-extensions.js').ExtensionPoints
+  readonly additions?: readonly import('./module-extensions.js').ModuleAddition[]
+  readonly contributions?: Readonly<Record<string, readonly unknown[]>>
   readonly extensions?: readonly ModelExtension[]
   readonly dashboardTranslations?: Readonly<Record<string, TranslationMessages>>
   readonly searchableFields?: readonly SearchableFieldContribution[]
@@ -803,7 +806,7 @@ export interface LocaleMetadata {
 }
 
 export interface AppDefinition {
-  readonly extensions?: readonly ModelAddition[]
+  readonly extensions?: readonly (ModelAddition | import('./module-extensions.js').ModuleAddition)[]
   readonly defaults?: { readonly model?: import('./defaults.js').ModelDefaults }
   readonly encryption?: import('../encryption.js').EncryptionConfig
   readonly inactiveModules?: readonly Module[]

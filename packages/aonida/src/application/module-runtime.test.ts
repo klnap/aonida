@@ -277,3 +277,34 @@ test('the same portable integration resolves only the direct providers in its cu
     await offline.close()
   }
 })
+
+test('module-owned points validate before setup, carry parsed outputs and isolate applications', async () => {
+  const atlas = Module({
+    name: 'atlas', version: '1',
+    extensionPoints: { exporters: z.strictObject({ name: z.string(), limit: z.number().default(2) }) },
+    services: {
+      limits: ({ contributions }) => contributions.exporters.map(item => item.limit),
+    },
+    api: ({ services }) => ({ list: () => services.limits }),
+  })
+  const raw = { name: 'label' }
+  const addition = atlas.extend({ exporters: [raw] })
+  raw.name = 'changed'
+  expect(addition.values.exporters).toEqual([{ name: 'label' }])
+  const labels = Module({ name: 'labels', extensions: [addition] })
+  const { resolveContributions } = await import('../models/module-extensions.js')
+  const { Config } = await import('./config.js')
+  for (const modules of [[atlas, labels], [labels, atlas], [atlas]]) {
+    const runtime = createModuleLifecycle()
+    try {
+      await runtime.initialize(resolveContributions(resolveModules(modules), []), host, signal)
+      expect((runtime.resolver.get('atlas') as { list(): number[] }).list()).toEqual(modules.length === 1 ? [] : [2])
+    } finally { await runtime.close() }
+  }
+  expect(() => Config({ modules: [labels] })).toThrow(/atlas.*labels/)
+  expect(() => Config({ modules: [Module({ name: 'atlas', version: '2' }), labels] })).toThrow(/incompatible.*atlas/)
+  expect(() => Config({ modules: [labels, atlas], extensions: [addition] })).toThrow(/atlas.exporters.*labels.*Config.extensions/)
+  expect(() => Config({ modules: [atlas], extensions: [{
+    ...addition, values: { exporters: [{ name: 'sensitive', limit: false }] },
+  }] })).toThrow(/Invalid named contribution atlas.exporters/)
+})

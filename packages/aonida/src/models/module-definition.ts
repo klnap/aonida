@@ -1,3 +1,4 @@
+import { moduleAddition, type ModuleAddition, type ExtensionPoints, type Additions, type Contributions as PointValues } from './module-extensions.js'
 import { snapshot } from './snapshot.js'
 import type { Operation, OperationResult } from '../application/instance.js'
 import type { ZodObject, input, output } from 'zod'
@@ -23,10 +24,10 @@ type Options<S extends Schema> = S extends ZodObject ? output<S> : object
 type Input<S extends Schema> = S extends ZodObject ? input<S> : object
 type Base = Omit<
   ModuleContract,
-  'options' | 'enabled' | 'services' | 'setup' | 'api' | '__requiresConfiguration' | 'blocks' | 'extensions'
+  'options' | 'enabled' | 'services' | 'setup' | 'api' | '__requiresConfiguration' | 'blocks' | 'extensions' | 'additions' | 'contributions'
 > & {
   readonly blocks?: readonly BlockInput[]
-  readonly extensions?: readonly (ModelAddition | { readonly model: string; readonly fields: FieldMap })[]
+  readonly extensions?: readonly (ModuleAddition | ModelAddition | { readonly model: string; readonly fields: FieldMap })[]
 }
 type Contribution<T> = T extends ModelAddition ? T : T extends { readonly fields: infer F extends FieldMap }
   ? Omit<T, 'fields'> & { readonly fields: NamedFields<F> }
@@ -38,12 +39,12 @@ type Descriptor<D> = {
     : D[K]
 }
 type Edges = NonNullable<ModuleContract['modules']>
-type Context<S extends Schema, P extends object, M extends Edges> = ModuleServiceContext<
+type Context<S extends Schema, P extends object, M extends Edges, Q extends ExtensionPoints> = ModuleServiceContext<
   Readonly<Options<S>>,
   {
     [K in NonNullable<M['required'] | M['optional']>[number]]: K extends keyof P ? P[K] : unknown
   }
->
+> & { readonly contributions: PointValues<Q> }
 type Tools<C, F> = C & { readonly services: Readonly<F> }
 // Keep the declaration structural so an independently published definition
 // can be emitted without referencing a package-private unique symbol.
@@ -59,7 +60,8 @@ type Callable<D, S extends Schema, A> = {
   readonly descriptor: Readonly<D>
   (options: { enabled: false }): Registered<D, A> & { readonly enabled: false }
   (options: Input<S> & { enabled?: boolean }): Registered<D, A>
-} & ({} extends Input<S>
+} & (D extends { readonly extensionPoints: infer Q extends ExtensionPoints }
+  ? { extend(values: Additions<Q>): ModuleAddition } : {}) & ({} extends Input<S>
   ? Registered<D, A> & (() => Registered<D, A>)
   : { readonly __requiresConfiguration: true })
 
@@ -67,6 +69,7 @@ type Author<P extends object> = <
   const N extends string,
   const D extends Base,
   const M extends Edges = {},
+  const Q extends ExtensionPoints = {},
   S extends Schema = undefined,
   F extends object = {},
   A extends object = object,
@@ -74,11 +77,12 @@ type Author<P extends object> = <
   definition: D &
     Record<Exclude<keyof D, keyof Base | 'options' | 'services' | 'api' | 'setup'>, never> & {
       name: N
+      extensionPoints?: Q
       modules?: M
       options?: S
-      services?: { [K in keyof F]: (context: Context<S, P, M>) => F[K] }
-      api?: ((context: Tools<Context<S, P, M>, F>) => A) | (A & { [K in keyof A]: ((...args: never[]) => unknown) | DescriptorOperation })
-      setup?: (context: Tools<Context<S, P, M>, F>) => ReturnType<NonNullable<ModuleContract['setup']>>
+      services?: { [K in keyof F]: (context: Context<S, P, M, Q>) => F[K] }
+      api?: ((context: Tools<Context<S, P, M, Q>, F>) => A) | (A & { [K in keyof A]: ((...args: never[]) => unknown) | DescriptorOperation })
+      setup?: (context: Tools<Context<S, P, M, Q>, F>) => ReturnType<NonNullable<ModuleContract['setup']>>
     },
 ) => Callable<Descriptor<D> & { readonly name: N }, S, PublicMethods<A>>
 
@@ -145,7 +149,15 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
     throw new TypeError(
       'Use a non-reserved camelCase module name and modules.required or modules.optional.',
     )
-  const { options: schema, blocks, extensions, api, ...definition } = source
+  const { options: schema, blocks, extensions, api, extensionPoints, ...definition } = source
+  if (extensionPoints !== undefined && (!extensionPoints || Object.getPrototypeOf(extensionPoints) !== Object.prototype ||
+      !Object.keys(extensionPoints).length || Object.entries(extensionPoints).some(([key, schema]) =>
+        !validModuleName(key) || typeof schema?.safeParse !== 'function')))
+    throw new ConfigurationError('Declare named Zod extension points for ' + source.name)
+  if (extensions !== undefined && (!Array.isArray(extensions) || extensions.some(item => !item || typeof item !== 'object')))
+    throw new ConfigurationError('Expected an array of extensions for ' + source.name)
+  const additions = extensions?.filter((item): item is ModuleAddition => 'kind' in item && item.kind === 'module')
+  const fieldExtensions = extensions?.filter(item => !('kind' in item && item.kind === 'module'))
   if (api !== undefined && typeof api !== 'function' && (!api || typeof api !== 'object' || !validMethods(api, true)))
     throw new ConfigurationError('Use distinct, non-reserved method names in Module.api.')
   const methods = typeof api === 'object' ? Object.freeze({ ...api }) : undefined
@@ -176,7 +188,9 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
     } : api }),
     ...(definition.permissions && { permissions: immutable(definition.permissions) }),
     ...(blocks && { blocks: blocks.map(block => ({ ...block, fields: normalizeFields(block.fields, block.id) })) }),
-    ...(extensions && { extensions: extensions.map(extension => 'kind' in extension ? extension : ({
+    ...(extensionPoints && { extensionPoints: Object.freeze({ ...extensionPoints }) }),
+    ...(additions?.length && { additions }),
+    ...(fieldExtensions?.length && { extensions: fieldExtensions.map(extension => 'kind' in extension ? extension : ({
       ...extension, fields: normalizeFields(extension.fields, extension.model),
     })) }),
   }
@@ -262,6 +276,8 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
     Object.defineProperty(configure, key, { value, enumerable: true })
   }
   Object.defineProperties(configure, {
+    ...(extensionPoints && { extend: { value: (values: ModuleAddition['values']) =>
+      moduleAddition({ name, ...(descriptor.version && { version: descriptor.version }) }, values) } }),
     descriptor: { value: descriptor },
     [brand]: { value: configure },
   })
