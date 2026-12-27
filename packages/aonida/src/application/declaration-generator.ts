@@ -6,13 +6,31 @@ import { join } from 'node:path'
 const valid = /^[a-z][A-Za-z0-9]{0,62}$/
 const binding = (name: string) => name[0]!.toUpperCase() + name.slice(1)
 
-function registration(source: string, key: 'models' | 'modules', symbol: string, move?: string) {
+function literalConfig(source: string) {
   const tree = parse(source, { ecmaVersion: 'latest', sourceType: 'module' })
   const statement = tree.body.find(item => item.type === 'ExportDefaultDeclaration')
   const call = statement?.declaration
   if (call?.type !== 'CallExpression' || call.callee.type !== 'Identifier' || call.callee.name !== 'Config') return
   const config = call.arguments[0]
   if (config?.type !== 'ObjectExpression' || config.properties.some(p => p.type !== 'Property' || p.computed || p.key.type !== 'Identifier')) return
+  return { tree, config }
+}
+
+function registered(source: string, key: 'models' | 'modules', symbol: string, specifier: string) {
+  const parsed = literalConfig(source)
+  if (!parsed) return false
+  const imported = parsed.tree.body.some(node => node.type === 'ImportDeclaration' && node.source.value === specifier &&
+    node.specifiers.some(item => item.type === 'ImportDefaultSpecifier' && item.local.name === symbol))
+  if (!imported) return false
+  const matches = parsed.config.properties.filter(prop => prop.type === 'Property' && prop.key.type === 'Identifier' && prop.key.name === key)
+  const property = matches[0]
+  if (matches.length !== 1 || property?.type !== 'Property' || property.value.type !== 'ArrayExpression') return false
+  return property.value.elements.filter(item => item?.type === 'Identifier' && item.name === symbol).length === 1
+}
+
+function registration(source: string, key: 'models' | 'modules', symbol: string, move?: string) {
+  const config = literalConfig(source)?.config
+  if (!config) return
   const edits: { start: number; end: number; text: string }[] = []
   let found = false, removed = false
   for (const prop of config.properties) {
@@ -67,7 +85,8 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   const config = join(root, 'app.config.ts')
   const source = await existing(config)
   if (!source) throw new Error('Missing configuration.')
-  const imported = `import ${symbol} from './${file.slice(0, -3)}.js'`
+  const specifier = `./${file.slice(0, -3)}.js`
+  const imported = `import ${symbol} from '${specifier}'`
   const model = move && binding(move)
   const content = kind === 'model'
     ? `import { Model } from 'aonida'\nimport { text } from 'aonida/fields'\n\nexport default Model({ name: '${name}', schema: { title: text({ required: true }) } })\n`
@@ -85,7 +104,14 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   const current = await existing(target)
   const snippet = { imported, registration: `${key}: [${symbol}]`, removeRootModel: model }
   const plan = { file, owner: kind === 'module' ? name : 'application', content, ...snippet }
-  if (current !== undefined) return { ...plan, status: current === content && source.includes(imported) ? 'unchanged' : 'conflict' }
+  if (current !== undefined) {
+    try {
+      if (current === content && registered(source, key, symbol, specifier)) return { ...plan, status: 'unchanged' }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+    }
+    return { ...plan, status: 'conflict' }
+  }
   async function modelSource() {
     if (!move) return ''
     const directory = join(root, 'models')

@@ -15,6 +15,14 @@ test('previews without writes and moves an explicitly registered model only once
     if (!('revision' in preview)) throw Error('Expected revision')
     await generateDeclaration(root, 'model', 'article', undefined, preview.revision)
     expect(await generateDeclaration(root, 'model', 'article')).toMatchObject({ status: 'unchanged' })
+    const registered = await readFile(config, 'utf8')
+    for (const invalid of [registered.replace('[Article]', '[]'), registered.replace('[Article]', '[Article, Article]'),
+      registered.replace('import Article', '// import Article')]) {
+      await writeFile(config, invalid)
+      expect(await generateDeclaration(root, 'model', 'article')).toMatchObject({ status: 'conflict' })
+      expect(await readFile(config, 'utf8')).toBe(invalid)
+    }
+    await writeFile(config, registered)
     const move = await generateDeclaration(root, 'module', 'editorial', 'article')
     if (!('revision' in move)) throw Error('Expected move revision')
     await generateDeclaration(root, 'module', 'editorial', 'article', move.revision)
