@@ -1,3 +1,4 @@
+declare const __AONIDA_API_PATH__: string
 import type { FilterExpression } from 'aonida/contracts/dashboard'
 import type { TranslationSuggestion } from '@aonida/modules/browser'
 import { DashboardAuthRequiredError } from 'aonida/contracts/dashboard'
@@ -124,7 +125,7 @@ export class DashboardClient {
   readonly #baseUrl: string
   #uploadTransportConfigured = false
 
-  constructor(baseUrl = '/api/admin', private readonly fetcher: (url: string, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init)) {
+  constructor(baseUrl = (typeof __AONIDA_API_PATH__ === 'string' ? __AONIDA_API_PATH__ : '/api') + '/admin', private readonly fetcher: (url: string, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init)) {
     this.#baseUrl = baseUrl.replace(/\/$/, '')
   }
 

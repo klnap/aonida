@@ -166,7 +166,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     let claimOrigin: URL
     try { claimOrigin = new URL(input.origin) } catch { throw new OperationError('INVALID_CONFIG', 'A configured application origin is required for external upload tickets.', { errorReason: 'mediaUploadTransportUnavailable' }) }
     if (claimOrigin.protocol !== 'https:' && !(claimOrigin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(claimOrigin.hostname))) throw new OperationError('INVALID_CONFIG', 'External upload tickets require an HTTPS app origin.', { errorReason: 'mediaUploadTransportUnavailable' })
-    const claimEndpoint = new URL(`/api/media/upload-intents/${encodeURIComponent(model.id)}/${encodeURIComponent(id)}/claim`, claimOrigin).toString()
+    if (claimOrigin.pathname === '/') claimOrigin.pathname = '/api/'
+    const claimEndpoint = new URL(`media/upload-intents/${encodeURIComponent(model.id)}/${encodeURIComponent(id)}/claim`, claimOrigin).toString()
     const provider = adapter.directUploadContext
     if (!provider?.projectId || !provider.dataset || typeof input.subject !== 'string' || !input.subject || input.subject.length > 256) throw new OperationError('INVALID_OPERATION', 'The configured provider cannot issue a bound upload ticket.', { errorReason: 'mediaUploadTransportUnavailable' })
     const claims = { audience: endpoint, claimEndpoint, collection: model.id, dataset: provider.dataset, expiresAt: now + 10 * 60_000, filename, issuedAt: now,

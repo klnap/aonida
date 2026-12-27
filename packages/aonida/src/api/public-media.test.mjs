@@ -34,6 +34,8 @@ test('local delivery discloses only explicitly selected public asset identities'
   expect(() => localPublicMediaPolicy(8080, id + ',bad')).toThrow(/document IDs/)
   const allow = localPublicMediaPolicy(8080, ' ' + id + ' ')
   expect(allow({ model: 'assets', id })).toBe('http://127.0.0.1:8080' + path)
+  expect(localPublicMediaPolicy(8080, id, '/cms/backend')({ model: 'assets', id }))
+    .toBe('http://127.0.0.1:8080/cms/backend/content/v1/media/assets/' + id)
   expect(allow({ model: 'private', id })).toBeUndefined()
   expect(allow({ model: 'assets', id: createDocumentId() })).toBeUndefined()
   const { app, resolvePublicMedia, get, send } = delivery()

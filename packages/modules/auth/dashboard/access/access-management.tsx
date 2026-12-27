@@ -1,3 +1,4 @@
+import { dashboardPagePath } from 'aonida/dashboard/navigation/dashboard-routes.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
@@ -70,7 +71,7 @@ export function AccessManagement() {
           {(roles.data ?? []).map(role => <label key={role.id} className="flex items-center gap-2 text-xs text-ui-fg-base"><input type="checkbox" checked={roleIds.includes(role.id)} disabled={pending !== undefined} onChange={event => setSelectedRoles(current => ({ ...current, [user.userId]: event.target.checked ? [...roleIds, role.id] : roleIds.filter(id => id !== role.id) }))} />{role.name}</label>)}
           {changed && <Button type="button" size="sm" variant="secondary" loading={pending === `${user.userId}:roles`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:roles`, async () => { await client.replaceUserRoles(user.userId, roleIds); setSelectedRoles(current => { const next = { ...current }; delete next[user.userId]; return next }) })}>{t('access.saveRoles')}</Button>}
           <div className="grid gap-1 border-t border-ui-border-base pt-2"><h3 className="text-xs font-semibold text-ui-fg-base">{t('access.inheritedRoles')}</h3>
-            {user.effectiveRoleAssignments.filter(assignment => assignment.teams.length > 0).map(assignment => <p key={assignment.role.id} className="text-xs text-ui-fg-subtle">{assignment.role.name} · {assignment.teams.map((team, index) => <span key={team.id}>{index > 0 && ', '}<a className="underline-offset-4 hover:underline" href="/dashboard/settings/access/teams">{team.name}</a></span>)}</p>)}
+            {user.effectiveRoleAssignments.filter(assignment => assignment.teams.length > 0).map(assignment => <p key={assignment.role.id} className="text-xs text-ui-fg-subtle">{assignment.role.name} · {assignment.teams.map((team, index) => <span key={team.id}>{index > 0 && ', '}<a className="underline-offset-4 hover:underline" href={dashboardPagePath('/settings/access/teams')}>{team.name}</a></span>)}</p>)}
             {!user.effectiveRoleAssignments.some(assignment => assignment.teams.length > 0) && <p className="text-xs text-ui-fg-subtle">{t('settings.teams.noRoles')}</p>}
           </div>
           <div className="grid gap-1 border-t border-ui-border-base pt-2"><h3 className="text-xs font-semibold text-ui-fg-base">{t('access.effectiveRoles')}</h3>
@@ -475,7 +476,7 @@ function RoleTeams({ roleId }: { roleId: string }) {
     <summary className="cursor-pointer rounded px-2 py-1 text-xs text-ui-fg-base focus-visible:outline-2 focus-visible:outline-ui-border-interactive">{t('access.roleTeams')}</summary>
     <div className="absolute z-20 mt-2 grid max-h-56 w-64 gap-2 overflow-auto rounded-md border border-ui-border-base bg-ui-bg-base p-3 shadow-md">
       {teams.isError && <p role="alert" className="text-xs text-ui-fg-error">{t('settings.teams.loadFailed')}</p>}
-      {(teams.data?.results ?? []).map(team => <a key={team.id} href="/dashboard/settings/access/teams" className="truncate text-xs text-ui-fg-base underline-offset-4 hover:underline">{team.name}</a>)}
+      {(teams.data?.results ?? []).map(team => <a key={team.id} href={dashboardPagePath('/settings/access/teams')} className="truncate text-xs text-ui-fg-base underline-offset-4 hover:underline">{team.name}</a>)}
       {!teams.data?.results.length && !teams.isLoading && !teams.isError && <p className="text-xs text-ui-fg-subtle">{t('settings.teams.noRoles')}</p>}
       {teams.data && teams.data.pagination.total.items > 20 && <div className="flex items-center justify-between border-t border-ui-border-base pt-2 text-xs"><span>{t('access.results', { count: teams.data.pagination.total.items, page, pages: Math.ceil(teams.data.pagination.total.items / 20) })}</span><div className="flex gap-1"><Button type="button" size="sm" variant="secondary" disabled={page <= 1 || teams.isFetching} onClick={() => setPage(current => current - 1)}>{t('access.previous')}</Button><Button type="button" size="sm" variant="secondary" disabled={page >= Math.ceil(teams.data.pagination.total.items / 20) || teams.isFetching} onClick={() => setPage(current => current + 1)}>{t('access.next')}</Button></div></div>}
     </div>
@@ -491,7 +492,7 @@ function RoleMembers({ roleId }: { roleId: string }) {
     <summary className="cursor-pointer rounded px-2 py-1 text-xs text-ui-fg-base focus-visible:outline-2 focus-visible:outline-ui-border-interactive">{t('access.roleUsers')}</summary>
     <div className="absolute z-20 mt-2 grid max-h-56 w-64 gap-2 overflow-auto rounded-md border border-ui-border-base bg-ui-bg-base p-3 shadow-md">
       {members.isError && <p role="alert" className="text-xs text-ui-fg-error">{t('access.loadFailed')}</p>}
-      {(members.data?.results ?? []).map(user => <a key={user.userId} href="/dashboard/settings/access" className="truncate text-xs text-ui-fg-base underline-offset-4 hover:underline">{user.name || user.email}</a>)}
+      {(members.data?.results ?? []).map(user => <a key={user.userId} href={dashboardPagePath('/settings/access')} className="truncate text-xs text-ui-fg-base underline-offset-4 hover:underline">{user.name || user.email}</a>)}
       {!members.data?.results.length && !members.isLoading && !members.isError && <p className="text-xs text-ui-fg-subtle">{t('access.noDirectUsers')}</p>}
       {members.data && members.data.pagination.total.items > 20 && <div className="flex items-center justify-between border-t border-ui-border-base pt-2 text-xs"><span>{t('access.results', { count: members.data.pagination.total.items, page, pages: Math.ceil(members.data.pagination.total.items / 20) })}</span><div className="flex gap-1"><Button type="button" size="sm" variant="secondary" disabled={page <= 1 || members.isFetching} onClick={() => setPage(current => current - 1)}>{t('access.previous')}</Button><Button type="button" size="sm" variant="secondary" disabled={page >= Math.ceil(members.data.pagination.total.items / 20) || members.isFetching} onClick={() => setPage(current => current + 1)}>{t('access.next')}</Button></div></div>}
     </div>

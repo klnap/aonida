@@ -1,4 +1,4 @@
-import { Config, Event, FieldType, Job, Model, Module, createApp, localStorage, Operation } from 'aonida'
+import { Config, Event, FieldType, Job, Model, Module, createApp, localStorage, Operation, redisCache } from 'aonida'
 import { select, computed, measurement, boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
 import type { App } from 'aonida'
 import { createClient, pagination } from '@aonida/sdk'
@@ -41,6 +41,22 @@ reference([])
 reference('page', { weak: true })
 // @ts-expect-error redundant model identity
 Model({ name: 'article', id: 'article', schema: {} })
+
+const minimal = Config({ models: [article] })
+const defaultPaths: ['/dashboard', '/api'] = [minimal.dashboard.path, minimal.api.path]
+void defaultPaths
+const deployed = Config({
+  models: [article], modules: [Module({ name: 'editorial' })],
+  dashboard: { path: '/studio/' }, api: { path: '/backend' },
+  providers: { cache: redisCache({ url: 'redis://localhost', namespace: 'publisher', secret: 'x'.repeat(32) }) },
+  defaults: { models: { localized: true, singleton: false, retention: { revisions: { limit: 100, maxAge: '180d' } } } },
+})
+const namesAndPaths: ['article', 'article', 'editorial', '/studio', '/backend'] = [
+  minimal.models[0].name, deployed.models[0].name, deployed.modules[0].name, deployed.dashboard.path, deployed.api.path,
+]
+void namesAndPaths
+// @ts-expect-error a deployment path must be a string
+Config({ api: { path: false } })
 
 const catalog = Module({ name: 'catalog', models: [article], modules: { optional: ['media'] } })
 const config = Config({ database: { url: 'postgres://localhost/example' }, modules: [catalog] })

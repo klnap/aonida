@@ -6,7 +6,7 @@ import { jsonLogger } from '../logging.js'
 import type { AppServices } from './app-services.js'
 import { security } from './security.js'
 import type { Authentication } from '@aonida/modules/auth'
-import type { AppConfig } from './config.js'
+import { deploymentPaths, type AppConfig } from './config.js'
 import { createAppServicesFromConfig } from './composition.js'
 
 export interface AppResources {
@@ -24,6 +24,7 @@ export async function createAppResources(
   config: AppConfig,
   options: { readonly activeHandlers?: () => string[]; readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean; readonly deliverEvent?: import('../database/postgres/index.js').PostgresOptions['deliverEvent']; readonly getApp?: () => import('./instance.js').App } = {},
 ): Promise<AppResources> {
+  const paths = deploymentPaths(config)
   const logger = config.logger ?? jsonLogger()
   const production = options.production ?? process.env.NODE_ENV === 'production'
   const originValue = config.authentication?.baseURL ?? process.env.AUTH_BASE_URL ??
@@ -64,6 +65,7 @@ export async function createAppResources(
       ...config.authentication,
       databaseUrl: config.database.url,
       baseURL: origin.origin,
+      ...paths,
       trustedOrigins: config.authentication?.trustedOrigins ?? [origin.origin],
       availablePermissions: services.permissions.all().map(permission => permission.id),
       resolveUserAccess: userId => services.accessManagement.resolveUser(userId),
