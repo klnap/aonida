@@ -1,5 +1,31 @@
+import {
+  applyLifecycleMetadata,
+  assertExistingStructureIds,
+  assertNoGeneratedInput,
+  assertReadonlyFields,
+  cloneData,
+  composeDocument,
+  composeWithData,
+  containsComputation,
+  contentData,
+  editPaths,
+  fieldAtPath,
+  flattenFields,
+  freezeJson,
+  getPath,
+  hasCompiledFieldPath,
+  isLocalDocument,
+  isPatchNoop,
+  isRecord,
+  mergeFieldData,
+  mergeFieldInput,
+  mergeGenerated,
+  projectFieldScope,
+  publicDocument,
+  setPath,
+} from './model-data.js'
 import { previewPlan, previewAccess, expandPreview } from '../../../modules/content/publication/perspective.js'
-import { coverageCondition } from 'aonida/contracts/dashboard'
+import { coverageCondition, equalContent } from 'aonida/contracts/dashboard'
 import { assertImmutable, initializeFields } from '../../../modules/content/field-policies.js'
 import { normalizePatch } from '../../../modules/content/normalize-patch.js'
 import { administrativeFields } from '../../../modules/content/search.js'
@@ -30,7 +56,7 @@ import { measurementOutput, compileSort, compileWhere, includesMissingLocale, va
 import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
 import { mergePublication } from '../../../modules/content/snapshot.js'
 import { enforceControlledWrite, isBusinessActivity } from '../../../modules/content/controlled.js'
-import { diffContent, equalContent } from '../../../modules/content/diff.js'
+import { diffContent } from '../../../modules/content/diff.js'
 import { translationCoverage, fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from '../../../modules/content/localization.js'
 import { canonicalLocaleCode, effectiveModelLocales } from '../../../modules/localization/localization.js'
 import type { EmailService } from 'aonida/email'
@@ -703,7 +729,29 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
         throw new OperationError('RELATIONSHIP_CONFLICT', 'A permanently deleted document identity cannot be reused.', { errorReason: 'mediaIdentityReserved' })
       }
     }
-    const hooked = normalizePatch(model.fields, initializeFields(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection), { model: model.id, locale, actor: input.context?.actor, localizedOnly: false }))
+    return insertInitial(connection, model, input, locale, {
+      id,
+      place: () => hierarchy?.place({ model: model.id, id, parentId: input.parentId ?? null, ...(placementLocale ? { locale: placementLocale } : {}) }),
+    })
+  }
+
+  // First singleton writes and collection creation share the same validation,
+  // authorization, persistence, revision and hook boundaries.
+  async function insertInitial(
+    connection: DatabaseTransaction,
+    model: CompiledModel,
+    input: CreateInput | SingletonUpdateInput,
+    locale: string | undefined,
+    target: { id: string; place: () => Promise<unknown> | undefined } | { scope: UpdateInput['scope'] },
+  ): Promise<LocalDocument> {
+    const submitted = await runHooks(model.id, 'create', 'before', {
+      operation: 'create', model: model.id, ...('id' in target && { id: target.id }),
+      ...(locale && { locale }), ...(input.metadata && { metadata: input.metadata }), data: input.data,
+    }, connection)
+    const hooked = normalizePatch(model.fields, initializeFields(model.fields, submitted, {
+      model: model.id, locale, actor: input.context?.actor, localizedOnly: false,
+    }))
+    if ('scope' in target && target.scope) assertInputScope(model.fields, hooked, target.scope === 'shared' ? 'document' : 'localized')
     assertNoGeneratedInput(model.fields, hooked)
     const defaults = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
     const materialized = await withGenerated(model, mergeFieldInput(model.fields, defaults.document, hooked), locale, connection, undefined, input.context)
@@ -713,10 +761,11 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const candidate = mergeFieldData(model.fields, split.document, localized)
     await validateCandidate(model, candidate, 'create', locale, undefined, validationRuntime(input.context))
     requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
+    const id = 'id' in target ? target.id : createDocumentId(model.idPrefix)
     await connection.createDocument({ model: model.id, id, data: model.publishing ? {} : split.document })
     if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : localized })
     if (model.publishing || model.lifecycle.revisions) await recordRevision(connection, model.id, id, locale, 'create', 1, candidate, input.context?.operationId)
-    await hierarchy?.place({ model: model.id, id, parentId: input.parentId ?? null, ...(placementLocale ? { locale: placementLocale } : {}) })
+    if ('id' in target) await target.place()
     const result: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id, locale })
       : await connection.getDocument({ model: model.id, id }).then(document => document ? { document } : null)
@@ -816,7 +865,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const candidate = mergeFieldInput(model.fields, currentData, mergeFieldData(model.fields, split.document, split.locale))
     assertImmutable(model.fields, currentData, candidate)
     await validateCandidate(model, candidate, 'update', locale, currentData, { ...validationRuntime(input.context), patch: materialized })
-    assertExistingStructureIds(model.fields, materialized, current, model)
+    assertExistingStructureIds(model.fields, materialized, currentData, model.id)
     requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, materialized), locale)
     const paths = merge || connection.leases ? editPaths(model.fields, materialized, locale) : undefined
     if (input.editor && (!merge || !connection.leases || input.context?.actor?.id !== 'user:' + input.editor.userId))
@@ -868,28 +917,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     requireLifecycleAction(model, current ? 'update' : 'create')
     if (!current) {
       if (input.expectedVersion !== undefined) throw new OperationError('CONCURRENCY_CONFLICT', 'The expected singleton no longer exists.')
-      const data = normalizePatch(model.fields, initializeFields(model.fields, await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection), { model: model.id, locale, actor: input.context?.actor, localizedOnly: false }))
-      if (scope) assertInputScope(model.fields, data, scope === 'shared' ? 'document' : 'localized')
-      assertNoGeneratedInput(model.fields, data)
-      const defaults = splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
-      const materialized = await withGenerated(model, mergeFieldInput(model.fields, defaults.document, data), locale, connection, undefined, input.context)
-      assertReadonlyFields(model.fields, materialized, {})
-      const split = splitAndValidateDocument(model.fields, materialized, { complete: !model.publishing, defaults: true, allowGenerated: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
-      const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, generateIdentifiers: true, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
-      const candidate = mergeFieldData(model.fields, split.document, localized)
-      await validateCandidate(model, candidate, 'create', locale, undefined, validationRuntime(input.context))
-      requireRecordAccess(model, 'create', input.context, undefined, candidate, locale, 'draft', true)
-      const id = createDocumentId(model.idPrefix)
-      await connection.createDocument({ model: model.id, id, data: model.publishing ? {} : split.document })
-      if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: model.publishing ? {} : localized })
-      if (model.publishing || model.lifecycle.revisions) await recordRevision(connection, model.id, id, locale, 'create', 1, candidate, input.context?.operationId)
-      const created: StoredDocumentResult | null = locale
-        ? await connection.getDocumentWithLocale({ model: model.id, id, locale })
-        : await connection.getDocument({ model: model.id, id }).then(document => document ? { document } : null)
-      if (!created) throw new OperationError('DATABASE_OPERATION_ERROR', `Created singleton "${model.id}" could not be read back.`)
-      const document = composeDocument(model, created)
-      await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
-      return document
+      return insertInitial(connection, model, input, locale, { scope })
     }
     if (scope !== 'shared' && locale && !current.localeDocument) throw new OperationError('OPERATION_NOT_FOUND', `Singleton "${model.id}" has no locale "${locale}"; use createLocale after the singleton exists.`)
     return updateInternal(connection, after, { ...input, id: current.document.id,
@@ -1023,7 +1051,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     await enforceReferences(connection, model, input.id, analyze(model, publishedShared), 'published', locale, selfPublished, 'shared')
     await enforceReferences(connection, model, input.id, analyze(model, effectiveLocalized), 'published', locale, selfPublished, 'localized')
 
-    const sharedChanged = includeShared && (!previousShared || !sameJson(previousShared.data, workingShared))
+    const sharedChanged = includeShared && (!previousShared || !equalContent(previousShared.data, workingShared))
     const publishedLocalizedBefore = new Map<string, Readonly<Record<string, JsonValue>>>()
     if (sharedChanged && model.localization !== 'none') {
       for (const otherLocale of localesBefore) {
@@ -1040,7 +1068,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     }
     if (input.impactToken) assertImpact(await previewImpact({ model: model.id, id: input.id, operation: 'publish',
       ...(locale ? { locale } : {}), includeShared: input.includeShared === true }, connection), input.impactToken)
-    const localizedWrite = locale && !sharedOnly && (!previous?.localeDocument || !sameJson(previous.localeDocument.data, localized))
+    const localizedWrite = locale && !sharedOnly && (!previous?.localeDocument || !equalContent(previous.localeDocument.data, localized))
       ? { locale, localeId: working.localeDocument!.id, localized } : undefined
     const hierarchy = hierarchyFor(model, connection)
     const placementChanged = await hierarchy?.publish({ model: model.id, id: input.id, ...(locale ? { locale } : {}) }) ?? false
@@ -1111,10 +1139,10 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const structural = await hierarchyChanges(model, connection, [input.id], localeCodes)
     const targets = new Set(localeCodes.filter(locale => {
       const variant = variants.get(locale)
-      return variant?.working && (!variant.published || !sameJson(variant.working.data, variant.published.data) || structural.get(locale)?.has(input.id))
+      return variant?.working && (!variant.published || !equalContent(variant.working.data, variant.published.data) || structural.get(locale)?.has(input.id))
     }))
     const publishedBefore = await connection.listPublishedLocales({ model: model.id, id: input.id })
-    const sharedChanged = !snapshot.published || !sameJson(snapshot.working.data, snapshot.published.data)
+    const sharedChanged = !snapshot.published || !equalContent(snapshot.working.data, snapshot.published.data)
     if (sharedChanged && publishedBefore.length && input.confirmShared !== true) {
       throw new OperationError('INVALID_OPERATION', 'Confirm shared field changes before publishing all locales.', { errorReason: 'publicationNeedsSharedConfirmation' })
     }
@@ -1212,7 +1240,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     await validateCandidate(model, remaining, 'discard', locale, prior, validationRuntime(input.context))
     await hierarchyFor(model, connection)?.discardDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    const status = sameJson(remaining, contentData(model, composeDocument(model, published))) ? 'historical' : 'draft'
+    const status = equalContent(remaining, contentData(model, composeDocument(model, published))) ? 'historical' : 'draft'
     await recordRevision(connection, model.id, input.id, locale, 'discard', nextVersion, remaining, input.context?.operationId, status)
     const reread: StoredDocumentResult | null = locale ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale,
       ...(!input.includeShared ? { stage: 'draft' as const } : {}) }) : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
@@ -1776,7 +1804,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const source = snapshot.locales.find(item => item.locale === sourceLocale)?.working
     const baselines = new Map(fields.map(field => [field.path, sourceBaseline(field, fieldValue(source?.data, field.path))]))
     const sharedValues = parent ? await computedScope(model, parent.data, undefined, stage, connection, 'document') : null
-    const hasSharedChanges = Boolean(snapshot.working && (!snapshot.published || !sameJson(snapshot.working.data, snapshot.published.data)))
+    const hasSharedChanges = Boolean(snapshot.working && (!snapshot.published || !equalContent(snapshot.working.data, snapshot.published.data)))
     const structural = stage === 'draft' && model.publishing
       ? await hierarchyChanges(model, connection, [input.id], localeCodes)
       : new Map<string, Set<string>>()
@@ -1794,7 +1822,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
         const readiness = localizationReadiness(model.fields, overlayFields(parent?.data ?? {}, values ?? {}, model.fields), {
           documentId: input.id, locale, scope: 'localized', richText, validateCustomField,
         })
-        const modified = item?.working && item.published && !sameJson(item.working.data, item.published.data)
+        const modified = item?.working && item.published && !equalContent(item.working.data, item.published.data)
         const hasHierarchyChanges = structural.get(locale)?.has(input.id) ?? false
         const status = !stored ? 'missing' : stage === 'published' ? 'published' : !model.publishing || !item?.published ? 'draft' : modified || hasSharedChanges || hasHierarchyChanges ? 'modified' : 'published'
         const fieldReviews = sourceLocale && locale !== sourceLocale && stored
@@ -1956,7 +1984,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     return model.localization === 'none' ? [] : localeCodes.map(localeCode => {
       const working = snapshot.locales.find(item => item.locale === localeCode)?.working
       const published = snapshot.locales.find(item => item.locale === localeCode)?.published
-      const hasLocalizedChanges = Boolean(working && (!published || !sameJson(working.data, published.data)))
+      const hasLocalizedChanges = Boolean(working && (!published || !equalContent(working.data, published.data)))
       const isPublished = Boolean(published)
       const exists = Boolean(working || published)
       const hasHierarchyChanges = structural?.get(localeCode)?.has(snapshot.id) ?? false
@@ -1994,7 +2022,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const structural = await hierarchyChanges(model, connection, ids, localeCodes)
     const result: LifecycleMetadata[] = []
     for (const snapshot of snapshots) {
-      const hasSharedChanges = Boolean(snapshot.working && (!snapshot.published || !sameJson(snapshot.working.data, snapshot.published.data)))
+      const hasSharedChanges = Boolean(snapshot.working && (!snapshot.published || !equalContent(snapshot.working.data, snapshot.published.data)))
       const locales = lifecycleLocales(model, snapshot, hasSharedChanges, localeCodes, structural)
       const selected = selectedLocale ? locales.find(item => item.locale === selectedLocale) : undefined
       const documentStatus = !snapshot.working ? 'missing' : !snapshot.published ? 'draft' : hasSharedChanges || structural.get('')?.has(snapshot.id) ? 'modified' : 'published'
@@ -2251,7 +2279,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     if (selected[0]) appendQualityFindings(selected[0], 'shared')
     for (const version of selected) if (version.locale) appendQualityFindings(version, 'localized')
     if (model.publishing && model.localization !== 'none' && stage === 'draft') {
-      const sharedChanged = !snapshot.published || !sameJson(snapshot.working?.data, snapshot.published.data)
+      const sharedChanged = !snapshot.published || !equalContent(snapshot.working?.data, snapshot.published.data)
       const metadata = lifecycleLocales(model, snapshot, sharedChanged, localeCodes)
       const current = metadata.find(item => item.locale === locale)
       add(await previewPublication(db, model, snapshot, locale, input.allLocales ? 'all' : 'selected', sharedChanged, metadata,
@@ -2750,166 +2778,6 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
   return { api: publicAPI, withTransaction, readDocuments }
 }
 
-function composeDocument(model: CompiledModel, result: StoredDocumentResult, version?: number): LocalDocument {
-  const data = mergeFieldData(model.fields, result.document.data, result.localeDocument?.data ?? {})
-  const base = {
-    ...data,
-    id: result.document.id,
-    createdAt: result.document.createdAt,
-    updatedAt: result.localeDocument && result.localeDocument.updatedAt > result.document.updatedAt ? result.localeDocument.updatedAt : result.document.updatedAt,
-    ...((version ?? result.document.version) !== undefined ? { version: version ?? result.document.version } : {}),
-    ...(result.localeDocument?.publishedAt || result.document.publishedAt ? { publishedAt: result.localeDocument?.publishedAt ?? result.document.publishedAt } : {}),
-  }
-  return result.localeDocument
-    ? { ...base, localeId: result.localeDocument.id, locale: result.localeDocument.locale }
-    : base
-}
-
-function fieldAtPath(fields: readonly CompiledField[], path: string): CompiledField | undefined {
-  let candidates = fields, result: CompiledField | undefined
-  for (const part of path.split('.')) {
-    result = candidates.find(field => field.name === part)
-    if (!result) return
-    candidates = result.fields ?? []
-  }
-  return result
-}
-
-function containsComputation(field: CompiledField): boolean {
-  return field.type === 'computed' || field.type === 'generated' || (field.fields ?? []).some(containsComputation)
-}
-
-function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
-  return fields.flatMap(field => [field, ...flattenFields(field.fields ?? [])])
-}
-
-// Groups are patched recursively. Lists, blocks and rich text are replaced as whole fields.
-function editPaths(fields: readonly CompiledField[], patch: Readonly<Record<string, JsonValue>>, locale?: string): string[] {
-  const paths: string[] = []
-  for (const field of fields) {
-    if (!Object.hasOwn(patch, field.name)) continue
-    const value = patch[field.name]
-    if (field.type === 'group') {
-      if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'A granular group edit must specify its child fields.')
-      paths.push(...editPaths(field.fields ?? [], value, locale))
-    } else {
-      if (field.localized && !locale) throw new OperationError('INVALID_LOCALIZATION', 'Choose a locale for localized edits.')
-      paths.push(JSON.stringify([field.localized ? locale : null, field.path]))
-    }
-  }
-  return paths
-}
-
-function mergeFieldInput(fields: readonly CompiledField[], current: Readonly<Record<string, JsonValue>>, patch: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
-  const result: Record<string, JsonValue> = { ...current, ...patch }
-  for (const field of fields) if (field.type === 'group') {
-    const before = current[field.name], after = patch[field.name]
-    if (isRecord(before) || isRecord(after)) result[field.name] = mergeFieldInput(field.fields ?? [], isRecord(before) ? before : {}, isRecord(after) ? after : {})
-  }
-  return result
-}
-
-function projectFieldScope(fields: readonly CompiledField[], source: Readonly<Record<string, JsonValue>>, scope: 'document' | 'localized'): Record<string, JsonValue> {
-  const result: Record<string, JsonValue> = {}
-  for (const field of fields) {
-    const value = source[field.name]
-    if (field.type === 'group') {
-      if (!isRecord(value)) continue
-      const nested = projectFieldScope(field.fields ?? [], value, scope)
-      if (Object.keys(nested).length) result[field.name] = nested
-    } else if (field.localized === (scope === 'localized') && value !== undefined) result[field.name] = value
-  }
-  return result
-}
-
-function mergeGenerated(fields: readonly CompiledField[], target: Record<string, JsonValue>, values: Readonly<Record<string, JsonValue>>, scope?: 'document' | 'localized'): void {
-  for (const field of fields) {
-    if (field.type === 'generated' && (scope === undefined || field.localized === (scope === 'localized'))) {
-      const value = getPath(values, field.path.split('.'))
-      if (value !== undefined) target[field.name] = value
-    } else if (field.type === 'group' && containsComputation(field)) {
-      const needsGenerated = (field.fields ?? []).some(child => hasGeneratedInScope(child, scope))
-      const group = target[field.name]
-      if (isRecord(group)) mergeGenerated(field.fields ?? [], group, values, scope)
-      else if (needsGenerated) {
-        const nested: Record<string, JsonValue> = {}
-        mergeGenerated(field.fields ?? [], nested, values, scope)
-        target[field.name] = nested
-      }
-    }
-  }
-}
-
-function hasGeneratedInScope(field: CompiledField, scope?: 'document' | 'localized'): boolean {
-  return field.type === 'generated' && (scope === undefined || field.localized === (scope === 'localized')) ||
-    (field.fields ?? []).some(child => hasGeneratedInScope(child, scope))
-}
-
-function setPath(target: Record<string, JsonValue>, path: readonly string[], value: JsonValue): void {
-  const [head, ...tail] = path
-  if (!head) return
-  if (!tail.length) { target[head] = value; return }
-  const existing = target[head]
-  const nested = isRecord(existing) ? existing : {}
-  setPath(nested, tail, value)
-  target[head] = nested
-}
-
-function assertNoGeneratedInput(fields: readonly CompiledField[], input: Readonly<Record<string, unknown>>): void {
-  for (const field of fields) {
-    if ((field.type === 'computed' || field.type === 'generated') && Object.hasOwn(input, field.name)) {
-      throw new OperationError('INVALID_OPERATION', `Computed field "${field.name}" is read-only.`)
-    }
-    const value = input[field.name]
-    if (field.type === 'group' && value !== null && typeof value === 'object' && !Array.isArray(value)) assertNoGeneratedInput(field.fields ?? [], value as Record<string, unknown>)
-  }
-}
-
-function publicDocument(model: CompiledModel, document: LocalDocument): LocalDocument {
-  const { version, hasSharedChanges, hasLocalizedChanges, ...published } = document
-  if (model.localization !== 'none' && !document.locale) {
-    const { publishedAt, ...shared } = published
-    return { ...shared, status: 'missing' }
-  }
-  return { ...published, status: 'published' }
-}
-
-function applyLifecycleMetadata(document: LocalDocument, metadata: LifecycleMetadata | undefined): LocalDocument {
-  if (!metadata || metadata.status === 'missing') return document
-  return {
-    ...document,
-    version: metadata.version,
-    status: metadata.status,
-    ...(metadata.publishedAt ? { publishedAt: metadata.publishedAt } : {}),
-    hasLocalizedChanges: metadata.hasLocalizedChanges,
-    hasSharedChanges: metadata.hasSharedChanges,
-  }
-}
-
-function mergeFieldData(fields: readonly CompiledField[], document: Readonly<Record<string, JsonValue>>, localized: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
-  const result: Record<string, JsonValue> = {}
-  for (const field of fields) {
-    if (field.type === 'group') {
-      const parentRaw = document[field.name]
-      const localeRaw = localized[field.name]
-      const parentValue = isRecord(parentRaw) ? parentRaw : {}
-      const localeValue = isRecord(localeRaw) ? localeRaw : {}
-      const merged = mergeFieldData(field.fields ?? [], parentValue, localeValue)
-      if (Object.keys(merged).length) result[field.name] = merged
-      continue
-    }
-    const source = field.localized ? localized : document
-    if (Object.hasOwn(source, field.name)) result[field.name] = source[field.name]!
-  }
-  return result
-}
-
-function contentData(model: CompiledModel, document: LocalDocument): Record<string, JsonValue> {
-  const output: Record<string, JsonValue> = {}
-  for (const field of model.fields) if (Object.hasOwn(document, field.name)) output[field.name] = document[field.name] as JsonValue
-  return output
-}
-
 async function validateNativeUserReferences(
   fields: readonly CompiledField[],
   previous: Readonly<Record<string, JsonValue>>,
@@ -2954,34 +2822,6 @@ async function validateNativeUserReferences(
   for (const id of additions) if (!await transaction.accessControl.isActiveUser(id)) {
     throw new OperationError('INVALID_OPERATION', 'Choose an active user from the native identity directory.')
   }
-}
-
-function assertExistingStructureIds(fields: readonly CompiledField[], input: Readonly<Record<string, JsonValue>>, current: StoredDocumentResult, model: CompiledModel): void {
-  const parent = current.document.data
-  const localized = current.localeDocument?.data ?? {}
-  const visit = (field: CompiledField, object: Readonly<Record<string, JsonValue>>, path: string): void => {
-    if (!Object.hasOwn(object, field.name)) return
-    const value = object[field.name]
-    if (field.type === 'group' && isRecord(value)) {
-      for (const child of field.fields ?? []) visit(child, value, `${path}.${field.name}`)
-      return
-    }
-    if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) {
-      const scopeData = field.localized ? localized : parent
-      const oldValue = getPath(scopeData, field.path.split('.'))
-      const oldIds = new Set(Array.isArray(oldValue) ? oldValue.flatMap(entry => isRecord(entry) && typeof entry.id === 'string' ? [entry.id] : []) : [])
-      for (const entry of value) if (isRecord(entry) && typeof entry.id === 'string' && !oldIds.has(entry.id)) {
-        throw new OperationError('INVALID_OPERATION', `Instance id "${entry.id}" at "${model.id}.${field.path}" does not belong to this document and locale.`)
-      }
-    }
-  }
-  for (const field of fields) visit(field, input, model.id)
-}
-
-function getPath(source: Readonly<Record<string, JsonValue>>, path: readonly string[]): JsonValue | undefined {
-  let value: JsonValue | undefined = source[path[0]!]
-  for (const segment of path.slice(1)) value = isRecord(value) ? value[segment] : undefined
-  return value
 }
 
 function validateHookData(value: Readonly<Record<string, JsonValue>>, model: string, phase: string): Record<string, JsonValue> {
@@ -3139,73 +2979,7 @@ async function validatePublication(model: CompiledModel, data: Readonly<Record<s
   }
 }
 
-function hasCompiledFieldPath(fields: readonly CompiledField[], path: string): boolean {
-  const normalize = (value: string) => value.replace(/\[[^\]]*\]|\{[^}]*\}/g, '[]')
-  const normalizedPath = normalize(path)
-  for (const field of fields) {
-    if (normalize(field.path) === normalizedPath) return true
-    if (field.fields && hasCompiledFieldPath(field.fields, path)) return true
-    for (const block of field.blocks ?? []) if (hasCompiledFieldPath(block.fields, path)) return true
-  }
-  return false
-}
-
-function freezeJson<T extends JsonValue>(value: T): T {
-  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Array.isArray(value) ? value : Object.values(value)) freezeJson(child)
-    Object.freeze(value)
-  }
-  return value
-}
-
-function composeWithData(model: CompiledModel, shared: Readonly<Record<string, JsonValue>>, localized: Readonly<Record<string, JsonValue>>, id: string, locale: string): LocalDocument {
-  return { ...mergeFieldData(model.fields, shared, localized), id, locale, localeId: 'loc_validation_only', createdAt: '', updatedAt: '' }
-}
-
-function cloneData<T extends Readonly<Record<string, JsonValue>>>(data: T): T {
-  return JSON.parse(JSON.stringify(data)) as T
-}
-
-function sameJson(left: unknown, right: unknown): boolean {
-  return stableJson(left) === stableJson(right)
-}
-
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
-  if (isRecord(value)) return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`
-  return JSON.stringify(value)
-}
-
-function isPatchNoop(current: Readonly<Record<string, JsonValue>>, patch: Readonly<Record<string, JsonValue>>): boolean {
-  const equal = (existing: JsonValue | undefined, next: JsonValue): boolean => {
-    if (isRecord(existing) && isRecord(next)) return Object.keys(next).every(key => equal(existing[key], next[key]!))
-    return sameJson(existing, next)
-  }
-  return Object.entries(patch).every(([key, value]) => equal(current[key], value))
-}
-
-
 function capitalize(value: string): string { return value[0]!.toUpperCase() + value.slice(1) }
-function isRecord(value: unknown): value is Record<string, JsonValue> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
-
-function assertReadonlyFields(fields: readonly CompiledField[], input: Readonly<Record<string, JsonValue>>, existing: Readonly<Record<string, JsonValue>>, parent = ''): void {
-  for (const field of fields) {
-    if (!Object.hasOwn(input, field.name)) continue
-    const path = parent ? `${parent}.${field.name}` : field.name
-    const next = input[field.name]
-    const previous = existing[field.name]
-    if (field.admin?.readOnly === true && !equalContent(next, previous)) throw new OperationError('INVALID_OPERATION', `Read-only field "${path}" cannot be changed.`)
-    if (field.type === 'group' && isRecord(next)) assertReadonlyFields(field.fields ?? [], next, isRecord(previous) ? previous : {}, path)
-    if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(next)) for (const item of next) {
-      if (!isRecord(item)) continue
-      const children = field.type === 'blocks' ? field.blocks?.find(block => block.id === item.type)?.fields : field.fields
-      const old = typeof item.id === 'string' && Array.isArray(previous) ? previous.find(candidate => isRecord(candidate) && candidate.id === item.id) : undefined
-      if (children) assertReadonlyFields(children, item, isRecord(old) ? old : {}, `${path}[${typeof item.id === 'string' ? item.id : '?'}]`)
-    }
-  }
-}
-function isLocalDocument(value: unknown): value is LocalDocument { return typeof value === 'object' && value !== null && 'id' in value && typeof value.id === 'string' && 'createdAt' in value }
-
 function integrityPage(value = 1): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > 1000) throw new OperationError('QUERY_VALIDATION_ERROR', 'Integrity page must be between 1 and 1000.')
   return value

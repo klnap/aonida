@@ -211,3 +211,30 @@ test('localized presence survives unrelated edits inside a required group', asyn
     )
   })
 }, 30000)
+
+test('nested row identities cannot move across their owning block', async () => {
+  const model = 'handbook'
+  const book = Model({
+    name: model,
+    localization: false,
+    schema: {
+      chapters: blocks({
+        blocks: [{ id: 'chapter', fields: { lines: array({ fields: { label: text() } }) } }],
+      }),
+    },
+  })
+  await customScenario([book], async ({ services: { api } }) => {
+    const chapters = ['Alpha', 'Beta'].map((label) => ({ type: 'chapter', lines: [{ label }] }))
+    const saved = await api.create({ model, data: { chapters } })
+    const [first, second] = saved.chapters
+    const key = { model, id: saved.id, expectedVersion: saved.version }
+    const change = (chapters) => api.update({ ...key, data: { chapters } })
+    await expect(change([{ ...first, lines: second.lines }, second])).rejects.toMatchObject({
+      code: 'INVALID_OPERATION',
+    })
+    await expect(change([{ type: 'chapter', lines: first.lines }])).rejects.toMatchObject({
+      code: 'INVALID_OPERATION',
+    })
+    await expect(change([second, first])).resolves.toMatchObject({ chapters: [second, first] })
+  })
+}, 30000)
