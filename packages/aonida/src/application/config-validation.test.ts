@@ -107,3 +107,33 @@ test.each(['auth', 'rbac', 'inboxNotifications'])('host module %s cannot be repl
   for (const enabled of [true, false])
     expect(() => compileAppSchema({ models: [], modules: [{ name, enabled }] })).toThrow()
 })
+
+test('normalizes independent Dashboard and API paths without changing the source configuration', () => {
+  const dashboard = Object.freeze({ path: '/workspace/studio', i18n: { defaultLanguage: 'en' } })
+  const custom = Config({ dashboard, api: { path: '/backend' } })
+  const minimal = Config({ models: [] })
+  expect([minimal.dashboard.path, minimal.api.path]).toEqual(['/dashboard', '/api'])
+  expect([custom.dashboard.path, custom.api.path]).toEqual(['/workspace/studio', '/backend'])
+  expect(custom.dashboard).toEqual(dashboard)
+  expect(Config({ api: { path: '/backend/' } }).api.path).toBe('/backend')
+  expect(() => Config({ dashboard: { path: '/api/editor' }, api: { path: '/backend' } })).toThrow('dashboard.path')
+  expect(() => Config({ database: { url: '' } })).toThrow('DATABASE_URL')
+  expect(Config(custom).dashboard).toEqual(dashboard)
+  expect(Config({ api: { path: '/studio-api' }, dashboard: { path: '/studio' } }).api.path).toBe('/studio-api')
+})
+
+test('rejects ambiguous mounts, protocol-relative paths, traversal and route conflicts before startup', () => {
+  for (const path of ['', '/', 'relative', '//host', '/a//b', '/a//', '/a/../b', '/%2fother', '/a?query', '/b#hash', '/health/live', '/a:*']) {
+    for (const owner of ['api', 'dashboard']) {
+      expect(() => Config(owner === 'api' ? { api: { path } } : { dashboard: { path } })).toThrow(owner + '.path')
+    }
+  }
+  for (const path of ['https://user:private@example.test/', '/api?key=private', '/cms#private']) {
+    const load = () => Config({ api: { path } })
+    expect(load).toThrow('api.path')
+    expect(load).not.toThrow('private')
+  }
+  for (const path of ['/studio', '/STUDIO', '/studio/api']) {
+    expect(() => Config({ dashboard: { path: '/studio' }, api: { path } })).toThrow('must not overlap')
+  }
+})

@@ -4,6 +4,25 @@ Create an App Instance for each isolated application lifecycle. A process may ho
 
 Use [application modules](models-modules-providers.md#application-modules) for optional business APIs. Keep the App at the composition boundary. Module callbacks receive an owner-specific view that restricts peer resolution and operation execution.
 
+## Deployment paths and providers
+
+Start with `Config({ models: [Article] })`. Offline inspection needs no running services. At runtime, supply `database.url` or set `DATABASE_URL`. Apply reviewed migrations separately. Changing a route or moving a declaration does not migrate stored records.
+
+```ts
+import { Config } from 'aonida'
+import Article from './models/article.js'
+
+export default Config({
+  models: [Article],
+  dashboard: { path: '/studio' },
+  api: { path: '/backend' },
+})
+```
+
+The two paths default independently to `/dashboard` and `/api`. Use absolute paths with letters, digits, underscores and hyphens in each segment. A single trailing slash is removed. Avoid overlapping prefixes, the reserved `/health` routes and Dashboard paths under `/api`. Rebuild browser assets after a change. Point the SDK's `url` at the API base, for example `https://cms.example.org/backend`, and update reverse proxy rules and authentication callback URLs. Keep `authentication.baseURL` at the origin. For the Management CLI and local MCP, set `AONIDA_API_PATH=/backend` separately from the loopback origin in `AONIDA_URL`. Dashboard language settings stay in `dashboard.i18n`.
+
+Use [model defaults](model-defaults.md) for inherited behavior. Configure adapters independently under `providers`. Cache stays off unless configured. A cache adapter owns its connection settings and namespace and does not start a queue. Keep the existing `authentication` and `media` keys.
+
 ## Runtime facades
 
 Import server services directly from `aonida`. Uppercase declarations such as `Config`, `Model`, `Module`, `Operation`, `Event`, `Job` and `Workflow` describe the application. Lowercase field helpers come from `aonida/fields`. Use `import { media as mediaField } from 'aonida/fields'` alongside the runtime `media`.
