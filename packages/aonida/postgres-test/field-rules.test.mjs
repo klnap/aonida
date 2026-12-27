@@ -27,3 +27,21 @@ test('native rules validate nested paths, normalize only writes and preserve nul
     expect(await api.findById(key)).toMatchObject({ title: 'Example!', subtitle: null, paid: true })
   })
 }, 30000)
+
+test('omitted drafts and validated optional SQL columns stay editable after a round trip', async () => {
+  const { z } = await import('zod')
+  const model = 'contract'
+  const contract = Model({ name: model, localization: false, lifecycle: { drafts: true }, schema: {
+    title: text().min(2),
+    note: text({ required: false, validate: z.string().min(2) }),
+    paid: boolean().default(false),
+  } })
+  await customScenario([contract], async ({ services: { api } }) => {
+    const { id } = await api.create({ model, data: {} })
+    const key = { model, id, expectedVersion: 1 }
+    await expect(api.update({ ...key, data: { note: null } })).rejects.toMatchObject({ validation: { path: 'document.note' } })
+    await expect(api.update({ ...key, data: { paid: true } })).resolves.toMatchObject({ paid: true })
+    await expect(api.publish({ ...key, expectedVersion: 2 })).rejects.toThrow()
+    await expect(api.update({ ...key, expectedVersion: 2, data: { title: 'Ready' } })).resolves.toMatchObject({ title: 'Ready' })
+  })
+}, 30000)

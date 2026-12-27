@@ -815,7 +815,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const split = splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField })
     const candidate = mergeFieldInput(model.fields, currentData, mergeFieldData(model.fields, split.document, split.locale))
     assertImmutable(model.fields, currentData, candidate)
-    await validateCandidate(model, candidate, 'update', locale, currentData, validationRuntime(input.context))
+    await validateCandidate(model, candidate, 'update', locale, currentData, { ...validationRuntime(input.context), patch: materialized })
     assertExistingStructureIds(model.fields, materialized, current, model)
     requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, materialized), locale)
     const paths = merge || connection.leases ? editPaths(model.fields, materialized, locale) : undefined

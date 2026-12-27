@@ -184,6 +184,8 @@ test('public instances expose only their own module services and explicit scopes
         expect(a).not.toHaveProperty('modules')
         expect(a).not.toHaveProperty('auth')
         expect(Object.isFrozen(a.services)).toBe(true)
+        expect(a.services.auth.current()).toBeUndefined()
+        expect(a.services.rbac.permissions()).toBeUndefined()
         expect(a.services.atlas.names()).toEqual(['museum'])
         expect(b.services.atlas.names()).toEqual([])
         expect(() => modules.get('atlas')).toThrow(/No active execution/)

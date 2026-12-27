@@ -27,6 +27,7 @@ interface CandidateContext {
 type Actor = { readonly type: 'user' | 'system' | 'integration' | 'unknown'; readonly id?: string | null }
 type Advisory = { path: string; severity: 'warning' | 'info'; message: string; presentation?: OperationMessage }
 export interface ValidationRuntime {
+  readonly patch?: DocumentData | undefined
   readonly actor?: Actor | undefined
   readonly signal?: AbortSignal | undefined
   readonly report?: (advice: Advisory) => void
@@ -166,7 +167,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
     return dependencySnapshot
   }
 
-  async function visit(plan: readonly CompiledField[], parent: DocumentData, prefix: string) {
+  async function visit(plan: readonly CompiledField[], parent: DocumentData, prefix: string, submitted?: DocumentData) {
     for (const field of plan) {
       runtime.signal?.throwIfAborted()
       const path = prefix + '.' + field.name
@@ -204,10 +205,13 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
         if (!accepted) throw new ValidationError('Unavailable selection.', { validation: { path, reason: 'invalid' },
           validationIssues: [{ path, code: 'custom', message: 'Select an available option.' }] })
       }
-      // An omitted optional scalar round-trips through SQL NULL. Explicit input
-      // nulls were already rejected in the submitted patch, before the merge.
-      if (value === null && field.nullable === false && !field.required) continue
       const validate = field.validate
+      // Missing columns are read back as SQL NULL. Keep explicit nulls, nullable
+      // rules and context-dependent checks distinct from an omitted patch key.
+      if (value === null && field.nullable === false && !field.required) continue
+      if (value === null && !field.nullable && typeof validate !== 'function' &&
+        operation === 'update' && runtime.patch && (!submitted || !Object.hasOwn(submitted, field.name)) &&
+        (!field.required || model.publishing)) continue
       if (validate && (value !== undefined || typeof validate === 'function' && (!draft || !model.publishing))) {
         await runFor(field.path, async () => {
           const schema = typeof validate === 'function'
@@ -217,22 +221,26 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
           await parseCandidate(schema, value, path, false, redact)
         })
       }
+      const input = submitted && Object.hasOwn(submitted, field.name) ? submitted[field.name] : undefined
       if (field.type === 'group' && field.fields && record(value)) {
-        await visit(validators(field.fields), value, path)
+        await visit(validators(field.fields), value, path, record(input) ? input : undefined)
       } else if (Array.isArray(value) && (field.type === 'array' || field.type === 'blocks')) {
         for (const [index, row] of value.entries()) {
           if (!record(row)) continue
           const children = field.type === 'array' ? field.fields : field.blocks?.find(block => block.id === row.type)?.fields
-          if (children) await visit(validators(children), row, path + '[' + index + ']')
+          const item = Array.isArray(input) ? input[index] : undefined
+          if (children) await visit(validators(children), row, path + '[' + index + ']', record(item) ? item : undefined)
         }
       } else if (field.columns && record(value) && Array.isArray(value.rows)) {
         for (const [index, row] of value.rows.entries()) {
-          if (record(row) && record(row.cells)) await visit(validators(field.columns), row.cells, path + '.rows[' + index + '].cells')
+          const item = record(input) && Array.isArray(input.rows) ? input.rows[index] : undefined
+          if (record(row) && record(row.cells)) await visit(validators(field.columns), row.cells, path + '.rows[' + index + '].cells',
+            record(item) && record(item.cells) ? item.cells : undefined)
         }
       }
     }
   }
-  if (fields.length) await visit(fields, data, 'document')
+  if (fields.length) await visit(fields, data, 'document', runtime.patch)
   runtime.signal?.throwIfAborted()
   const validate = model.validate
   if (validate) {
