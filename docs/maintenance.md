@@ -15,10 +15,10 @@ Use this workflow for every [privately integrated change](#private-integration).
 | Approved queue | Unlimited | Append with a stable ID, including during a session |
 | Active implementations | 2 | Up to 3 when resources and boundaries allow |
 | Open development PRs | 3 | Up to 5 when review and CI capacity allow |
-| Expensive local builds or campaigns | 1 | Up to 2 with independent resources and measured headroom |
+| Expensive local builds or campaigns | 1 maximum | Reserve `verifying` before starting and reconcile the process before release |
 | Integrations into main | 1 maximum | Keep exclusive through main CI and reconciliation |
 
-Users can explicitly adjust implementation and verification capacity. Never overlap integrations. Keep the primary checkout available on main when practical. One checkout suffices for serial work. Use separate Git worktrees, branches, indexes, evidence and runtime state for concurrent tasks. Never edit inputs under active verification.
+Keep the primary checkout on main when practical. Give each independent task its own branch, Git worktree, checkpoint, PR, evidence and runtime state. Never edit inputs under active verification.
 
 ### Git naming
 
@@ -36,9 +36,9 @@ Only queue explicit user approvals or a still-authorized plan or repository back
 
 On arrival append new work without interrupting active edits. For explicit higher priority, preserve partial work before switching. At each handoff, CI transition and natural checkpoint, run `node tooling/maintainers/resume.mjs --all`. Verify approval and readiness, then continue the next eligible task immediately. Remote-only waits release implementation slots. Keep an existing active task moving while another awaits checks. One agent can switch directories. Additional agents require explicit permission and a demonstrable benefit.
 
-- `selection.next` suggests a queued or ready ID in descending user priority, oldest first among equals. Missing or unfinished dependencies, stale bases and overlapping declared areas prevent automatic selection. For large queues filter the JSON to `selection`, relevant IDs and conflicts. Review blocked older tasks each pass and resolve dependencies to avoid starvation. Explicitly assess stacks separately.
-- The local estimate uses task records, one-minute load, available memory and disk. Under pressure it stops suggesting starts. A local verification or three recorded PRs limit optional expansion. Use `--all 1` to reduce capacity, `--all 0` to pause starts or `--all 3` after assessing headroom. Check actual processes, service budgets, open PRs, file overlap and architectural conflicts. Serialize sensitive edits. Use less capacity whenever contention would slow useful work.
-- The tool reads local state and suggests work. Agents perform readiness checks, switches, monitoring and integration. It launches nothing. If no approved task fits, review the current change, fill test or documentation gaps, prepare integration or clean up owned resources. Otherwise wait efficiently.
+- `selection.next` suggests approved queued or ready work by descending priority, then age. Pending dependencies, stale bases and overlapping declared areas or contracts prevent selection. Use stable subsystem names or repository paths. A path also owns its descendants. Coordinate ownership before changing shared contracts. Check actual diffs and review blocked work each pass.
+- Check actual processes and hosted PR capacity alongside `selection`. Load, memory or disk pressure pauses starts. Use `--all 0` to pause or `--all 1` to reduce concurrency. Use `--all 3 5` only after independently assessing local resources and CI throughput. A full PR queue or an expensive check reduces optional expansion. Keep implementing independent work and hold new PRs while `canOpenPR` is false. Reconcile open PRs with GitHub before delivery.
+- The tool never launches work. Linux and WSL saves use a short exclusive lock across worktrees. They reject conflicting reservations, malformed peers and hard capacity violations. On other platforms use one writer. When no approved work fits, close gaps in the current change or wait efficiently.
 
 ### Worktrees and checkpoint examples
 
@@ -46,7 +46,7 @@ From the primary checkout, with a verified main and an approved independent task
 
 ```sh
 node tooling/maintainers/resume.mjs --save loading <<'JSON'
-{"title":"Loading feedback","scope":"Approved Dashboard loading indicators","areas":["dashboard-loading"],"status":"ready","next":"Check loading and failure states"}
+{"title":"Loading feedback","scope":"Approved Dashboard loading indicators","areas":["dashboard-loading"],"contracts":["dashboard/loading"],"priority":2,"dependencies":[],"criteria":["Pending and failed actions are distinct"],"status":"ready","next":"Check loading and failure states"}
 JSON
 git worktree add -b feat/loading ../tbd-cms-worktrees/loading main
 cd ../tbd-cms-worktrees/loading
@@ -57,7 +57,7 @@ JSON
 
 Use a fresh ID of up to 63 lowercase letters, digits or hyphens starting with a letter or digit. The first save creates a private record. Each update requires its last returned version and merges a JSON patch. The checkout supplies Git identity, path, branch, HEAD and observed origin/main. The initial base defaults to HEAD for active tasks or origin/main for queued work. Supply the actual reviewed `base` for other starting points. Use full SHAs. After a ref change inspect it, refresh invalidated checks and explicitly include changed `head` or `main` on update. Preserve tested revisions separately in evidence.
 
-Record `title`, approved `scope`, `next` and `status`. Use `priority` (higher first, default 1), `level` (default 1), `dependencies` (IDs), `areas` (shared file or subsystem names), `outstanding` (checks) and an `evidence` location for bound tasks. Lists default to empty. Before starting work, update queued items from any checkout. If main advanced during the wait, review impact and supply the observed `main` and suitable `base` before binding to the worktree. For example, each command below assumes the preceding version and a separate approved task.
+Record `title`, approved `scope`, `criteria`, `priority` (higher first), `level`, `dependencies` (task IDs), `areas`, `contracts`, `next` and `status`. Bound tasks require an `evidence` directory. Keep pending checks in `outstanding` and compact results in `verification`. Each result contains `name`, full `head`, `result` (`passed`, `failed` or `blocked`) and `at` (Unix milliseconds). Arrays replace earlier values, so preserve relevant entries and archive details privately. Older records remain valid. Update waiting work from any checkout. If main advanced, review impact and supply the observed `main` and suitable `base` before binding.
 
 ```sh
 printf '%s\n' '{"priority":4,"dependencies":["loading"]}' | node tooling/maintainers/resume.mjs --save review 1
@@ -65,7 +65,7 @@ printf '%s\n' '{"status":"deferred"}' | node tooling/maintainers/resume.mjs --sa
 printf '%s\n' '{"status":"ready"}' | node tooling/maintainers/resume.mjs --save review 3
 ```
 
-Use `queued` for readiness review and `ready` for startable work. Cancel waiting work with `{"status":"cancelled"}`. Keep active work bound to its branch and checkout. Use `implementing`, `verifying` or `blocked` with a concrete next step. Record `pr_pending` and numeric `pr` after pushing. Save `merge_ready` after checks and dependency completion. After merge and fetch record `main_pending`, `integrated` and `main` at the merge SHA. Only record `completed` after integrated CI succeeds, the tree matches and outstanding work is cleared. Completed and cancelled records remain private and leave the active overview.
+Use `queued` for readiness review, `ready` to start and `cancelled` to retire waiting work. Keep `implementing` during focused development. Reserve `verifying` for a costly local check. Use `blocked` with a concrete next step. After push and PR creation, save `pr_pending` with numeric `pr` and exact `head`, start the background monitor and select independent work immediately. The PR keeps its scope and releases its implementation slot.
 
 **Stacked work.** For an approved dependent change, review and pin the parent's HEAD. Create the child with `git worktree add -b feat/module-dashboard ../tbd-cms-worktrees/module-dashboard feat/module-operations`. Record the parent ID in `dependencies` and its SHA as `base`. Target the parent for a small review diff. CI targeting main may only start after retargeting. Finish the parent first. For a regular merge bring verified main into the child and retarget main. After squash or rewritten history create a fresh branch on verified main and replay only reviewed child commits after the pinned parent. Preserve the old branch, reconcile its PR and check the new diff and CI. Never force-push shared work.
 
@@ -90,13 +90,13 @@ echo "$!" > "$run/pid"
 
 For dirty inputs also capture a private fingerprint including generated and untracked inputs. A missing exit status means unknown. Verify process identity, inputs and status before reuse. No session persistence is guaranteed. Share Git objects and immutable Bun downloads. Use separate frozen installs when needed, generated files, build trees, Vite caches, environment variables, test credentials, browser profiles, server ports, temporary files, SQLite files and uploads. Allocate isolated disposable PostgreSQL databases or schemas, distinct ports for separate instances and isolated Redis or Valkey namespaces. Use separate instances if tests flush shared state. Stop only owned resources.
 
-Start one background `node tooling/maintainers/watch-quality.mjs BRANCH FULL_SHA` per pending revision using the capture pattern above. Use the reviewed branch and HEAD for PRs, then main and the integrated SHA. It reports transitions only and exits nonzero on failure, lookup error or timeout. Reattach before starting another monitor. Avoid manual polling. Checkpoint handoffs, blockers and completed gates. Recheck merge eligibility at integration and retain the independent SHA, tree and run checks in `--finish`.
+Start one background `node tooling/maintainers/watch-quality.mjs BRANCH FULL_SHA` per pending revision using the capture pattern above. Use the reviewed branch and HEAD for PRs, then main and the integrated SHA. It queries only run metadata every 45 seconds for up to 120 intervals plus lookup time. It reports transitions only and exits nonzero on failure, lookup error or timeout. Reattach before starting another monitor. Avoid manual polling. Checkpoint handoffs, blockers and completed gates. Recheck merge eligibility at integration and retain the independent SHA, tree and run checks in `--finish`.
 
 ### Integration and recovery examples
 
 - **Recover two tasks.** From a trusted checkout inspect `--all`, then [reconcile](#resume) A and B in their own directories. If A is waiting on a PR and B has edits, verify A's current checks and continue B. Unexpected dirty files require inspecting staged, unstaged and untracked work and confirming ownership. Preserve changes and isolate other work. Never reset, clean or recreate over a missing checkout.
-- **Return to a failed PR.** Use `gh pr view NUMBER --json headRefOid,baseRefName,baseRefOid,reviewDecision,mergeStateStatus,statusCheckRollup`. Read relevant excerpts from the failed job. Separate infrastructure issues from regressions, fix in the owning worktree, retest affected guarantees and push. Continue other work. Avoid blind retries and full successful logs. Use the background monitor above.
-- **Integrate one PR.** Coordinate one integrator. Refresh refs and confirm green main, completed prerequisites, current target main and reviewed base, unchanged HEAD, required reviews, checks and eligibility. If main moved assess impact, update the branch safely, review the actual candidate and refresh affected evidence and hosted checks. Use `gh pr merge NUMBER --merge --match-head-commit SHA` only after approval. Verify the integrated commit and tree. Continue B while A's main CI runs. Hold all further merges until success and synchronization.
+- **Return to a failed PR.** Use `gh pr view NUMBER --json headRefOid,baseRefName,reviewDecision,mergeStateStatus,statusCheckRollup` and `gh api repos/klnap/tbd-cms/pulls/NUMBER --jq .base.sha`. Read relevant excerpts from the failed job. Separate infrastructure issues from regressions, fix in the owning worktree, retest affected guarantees and push. Continue other work. Avoid blind retries and full successful logs. Use the background monitor above.
+- **Integrate one PR.** Confirm current green main, completed dependencies, reviewed base, exact HEAD, successful checks, approvals and eligibility. If main moved, reconcile and review the new candidate and refresh affected evidence. Save `merge_ready` with no outstanding work, then reserve `integrating` before issuing `gh pr merge NUMBER --merge --match-head-commit SHA`. Recheck remote state before merging. Reconcile uncertain outcomes before releasing a reservation. After merge and fetch, record `main_pending` with `integrated` and `main` at the merge SHA. Monitor it in the background and select independent work immediately. Hold integration until the tree matches and integrated CI passes, then [finish](#managed-worktree-cleanup).
 - **Failed main.** Pause ordinary merges, preserve worktrees and investigate the exact revision. Prioritize security or data integrity, broken main, failed prerequisites, current verification, then independent work. Resolve infrastructure faults or integrate a confirmed repair through the protected review path. Require green main before reopening integration.
 - **Finish B.** After success synchronize clean primary main with `git merge --ff-only origin/main`, then follow [managed worktree cleanup](#managed-worktree-cleanup).
 
@@ -123,7 +123,7 @@ Protect active dependencies, open PR branches, unique commits, local edits, reco
 
 ## Resume
 
-Run `node tooling/maintainers/resume.mjs --all` for the [parallel workflow](#parallel-development). No install or service required. The overview derives checkouts from Git and joins separate records in `aonida-tasks/<id>.json` under `git rev-parse --git-common-dir`. Each save uses an exclusive lock, version check and atomic rename. On version conflict reread before updating. For a leftover lock verify the writer has stopped, preserve the lock and prior evidence separately, then reconcile. Do not remove a live lock.
+Run `node tooling/maintainers/resume.mjs --all` for the [parallel workflow](#parallel-development). No install or service required. The overview derives checkouts from Git and joins separate records in `aonida-tasks/<id>.json` under `git rev-parse --git-common-dir`. Each save uses the per-task lock, version check and atomic rename. On version conflict reread before updating. For a leftover lock verify the writer has stopped, preserve the lock and prior evidence separately, then reconcile. Do not remove a live lock.
 
 The original `node tooling/maintainers/resume.mjs` still checks the current checkout's `aonida-resume.json` in its Git directory. Preserve the primary note and archive it before updating. Legacy fields are `repository`, `stage`, `branch`, `base`, `head` and `next`. Use owner-only regular files up to 16 KiB each. Exclude credentials, environment dumps, raw payloads and personal data. Private state survives sessions sharing the checkout. For another machine or OS user arrange a secure handoff and reconcile identity, refs and paths before use.
 
@@ -137,6 +137,11 @@ The original `node tooling/maintainers/resume.mjs` still checks the current chec
 Keep the ledger and checkpoint concise. Summarize the change, relevant verification and corrected failures, PR and integrated revision, CI and checkout status, then material limitations. Distinguish engineering completion from production readiness. Reserve detailed reports for significant architecture, security and release work.
 
 ## Private integration
+
+Follow the [three verification levels](quality-gates.md#engineering-verification-policy). Require independent security review and owner authorization for policy and acceptance changes. After review, a maintainer verifies the exact files and sets the repository Actions variable `APPROVED_POLICY_SHA256` to the reviewed output of `node tooling/maintainers/dependency-policy.ts digest`. Never grant PR jobs variable write access, approve from job output or copy a candidate digest automatically. Missing or mismatched approval blocks integration.
+
+Before merging, run `APPROVED_POLICY_SHA256=$(gh api repos/klnap/tbd-cms/actions/variables/APPROVED_POLICY_SHA256 --jq .value) node tooling/maintainers/dependency-policy.ts verify-commit "$HEAD_SHA"` in the trusted main checkout against the fetched full candidate SHA. This reads Git objects without executing candidate code. Bootstrap a new verifier only from an independently reviewed checkout. Inspect workflow, check entry point and exposure changes from a trusted checkout even if the candidate reports success. A PR can edit its own workflow. Require new independent approval for any gate change, and reassess increased exposure. Check expiry again before merge. No development acceptance applies to [production](quality-gates.md#level-3--production-and-release-qualification).
+
 
 For each change, establish acceptance criteria and examine the implementation and evidence. Research unresolved questions only. Implement, test and document in coherent batches. Verify architecture, compatibility, security, data integrity and deterministic execution. Review the actual diff and failure evidence in proportion to risk, using isolated review contexts where available. Include negative tests, runtime evidence and security-oriented review for high-risk changes. Correct material defects and repeat affected checks. Link the ledger evidence to the current register decisions and report material open items at closure. Reopen accepted work only for a material finding.
 

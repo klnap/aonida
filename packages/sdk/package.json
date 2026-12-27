@@ -18,6 +18,7 @@
     }
   },
   "scripts": {
+    "prepublishOnly": "cd ../.. && bun run check:release",
     "build": "vp pack",
     "test": "vp test --maxWorkers=2 test",
     "typecheck": "tsc -p tsconfig.json --noEmit"

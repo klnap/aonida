@@ -13,7 +13,7 @@ import {
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkoutId, evaluate, github, outputs } from './worktrees.mjs'
-import { pressure, select } from './task-selection.mjs'
+import { admit, integrating, pressure, select } from './task-selection.mjs'
 
 // Only inspect a trusted checkout. Use validated identities and registered paths. Never execute note contents.
 const gitAt =
@@ -91,6 +91,7 @@ const actions = new Map(
     verifying: 'Check process, inputs and exit status',
     pr_pending: 'Check PR head, base and CI',
     merge_ready: 'Recheck prerequisites, reviews, CI and integration order',
+    integrating: 'Reconcile reserved PR, merge result and exact main SHA',
     main_pending: 'Verify integrated tree and main CI before another merge',
     blocked: 'Investigate blocker',
     completed: 'Confirm cleanup',
@@ -103,6 +104,18 @@ const validId = (id) => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,62}$/.te
 const sha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
 const text = (value) => typeof value === 'string' && Boolean(value.trim())
 function validate(id, n) {
+  const stringList = (value) => Array.isArray(value) && value.every(text)
+  const verification = (value) =>
+    Array.isArray(value) &&
+    value.every(
+      (check) =>
+        check &&
+        text(check.name) &&
+        sha(check.head) &&
+        ['passed', 'failed', 'blocked'].includes(check.result) &&
+        Number.isSafeInteger(check.at) &&
+        check.at >= 0,
+    )
   if (
     !n ||
     !validId(id) ||
@@ -112,6 +125,9 @@ function validate(id, n) {
     (!waiting(n.status) && ![n.branch, n.worktree, n.evidence].every(text)) ||
     !Array.isArray(n.areas) ||
     !n.areas.every(text) ||
+    (n.contracts !== undefined && !stringList(n.contracts)) ||
+    (n.criteria !== undefined && !stringList(n.criteria)) ||
+    (n.verification !== undefined && !verification(n.verification)) ||
     !Number.isSafeInteger(n.created) ||
     ![n.base, n.head, n.main].every(sha) ||
     ![1, 2, 3].includes(n.level) ||
@@ -124,7 +140,9 @@ function validate(id, n) {
     !Array.isArray(n.outstanding) ||
     !n.outstanding.every(text) ||
     ((n.pr !== undefined ||
-      ['pr_pending', 'merge_ready', 'main_pending', 'completed'].includes(n.status)) &&
+      ['pr_pending', 'merge_ready', 'integrating', 'main_pending', 'completed'].includes(
+        n.status,
+      )) &&
       (!Number.isSafeInteger(n.pr) || n.pr < 1)) ||
     ((n.integrated !== undefined || ['main_pending', 'completed'].includes(n.status)) &&
       !sha(n.integrated))
@@ -143,7 +161,7 @@ function storage(git, create = false) {
 }
 
 // A separate lock and generation per task. Never replace another writer's lock.
-export function save(cwd, id, version, patch) {
+function saveUnlocked(cwd, id, version, patch) {
   if (!validId(id) || !patch || typeof patch !== 'object' || Array.isArray(patch))
     throw Error('Expected task ID and patch')
   const git = gitAt(cwd)
@@ -199,17 +217,39 @@ export function save(cwd, id, version, patch) {
       dirty: !unbound && dirty,
     })
     if (unbound && (note.pr || note.integrated)) throw Error('Unexpected queued PR')
-    if (['merge_ready', 'completed'].includes(note.status) && (dirty || note.outstanding.length))
+    if (
+      ['merge_ready', 'integrating', 'completed'].includes(note.status) &&
+      (dirty || note.outstanding.length)
+    )
       throw Error('Unresolved verification or dirty worktree')
     if (['main_pending', 'completed'].includes(note.status) && note.integrated !== main)
       throw Error('Reconcile integrated main')
-    if (['merge_ready', 'main_pending', 'completed'].includes(note.status)) {
+    if (['merge_ready', 'integrating', 'main_pending', 'completed'].includes(note.status)) {
       // IDs are validated path components. Archived parent records survive worktree removal.
       for (const dep of note.dependencies) {
         const parent = validate(dep, readNote(join(dir, dep + '.json')))
         if (parent.repository !== identity || parent.status !== 'completed')
           throw Error('Pending prerequisite')
       }
+    }
+    if (
+      status === 'integrating' &&
+      old?.status !== 'integrating' &&
+      (old?.status !== 'merge_ready' ||
+        old.head !== head ||
+        old.pr !== note.pr ||
+        old.main !== main ||
+        note.base !== main)
+    )
+      throw Error('Reserve only the reviewed PR head on current main')
+    if (
+      !unbound &&
+      status !== 'completed' &&
+      (old?.status !== status || old.pr !== note.pr || patch.areas || patch.contracts)
+    ) {
+      const { notes, tasks } = records(dir, identity)
+      notes.delete(id)
+      admit(note, [...notes.values(), ...tasks])
     }
     const data = JSON.stringify(note, null, 2) + '\n'
     if (Buffer.byteLength(data) > 16384) throw Error('Oversized task')
@@ -230,6 +270,11 @@ export function save(cwd, id, version, patch) {
   } finally {
     closeSync(fd)
   }
+}
+
+export function save(cwd, id, version, patch) {
+  const { dir } = storage(gitAt(cwd), true)
+  return coordinated(dir, () => saveUnlocked(cwd, id, version, patch), true)
 }
 
 function inventory(cwd) {
@@ -265,6 +310,10 @@ function inventory(cwd) {
       }
     })
   const main = git('for-each-ref', '--format=%(objectname)', 'refs/remotes/origin/main') || null
+  return { worktrees, main, dir, ...records(dir, identity) }
+}
+
+function records(dir, identity) {
   const notes = new Map()
   const tasks = []
   const locks = []
@@ -277,13 +326,19 @@ function inventory(cwd) {
       if (note.repository !== identity) throw Error()
       notes.set(id, note)
     } catch {
-      tasks.push({ id, priority: 0, created: 0, action: 'Reconcile invalid task record' })
+      tasks.push({
+        id,
+        invalid: true,
+        priority: 0,
+        created: 0,
+        action: 'Reconcile invalid task record',
+      })
     }
   }
-  return { worktrees, notes, locks, tasks, main, dir }
+  return { notes, locks, tasks }
 }
 
-export function overview(cwd, capacity, constrained = pressure(cwd)) {
+export function overview(cwd, capacity, constrained = pressure(cwd), prCapacity = 3) {
   const { worktrees, notes, locks, tasks, main } = inventory(cwd)
   const cleanup = []
   for (const n of notes.values()) {
@@ -316,7 +371,7 @@ export function overview(cwd, capacity, constrained = pressure(cwd)) {
     if (!index) row.state = 'primary'
     else if (row.locked || !row.state || row.unavailable) row.state = 'protected'
   }
-  const integrating = [...notes.values()].some((n) => n.status === 'main_pending')
+  const merging = [...notes.values()].some(integrating)
   for (const [id, n] of notes) {
     if (['completed', 'cancelled'].includes(n.status)) continue
     const live = worktrees.find((t) => t.worktree === n.worktree)
@@ -335,7 +390,7 @@ export function overview(cwd, capacity, constrained = pressure(cwd)) {
     const { version, status, priority, level, pr } = n
     const action = conflicts.length
       ? 'Reconcile Git state before reusing evidence'
-      : (pending.length || integrating) && status === 'merge_ready'
+      : (pending.length || merging) && status === 'merge_ready'
         ? 'Wait for prerequisites and integrated CI'
         : actions.get(status)
     tasks.push({
@@ -346,8 +401,13 @@ export function overview(cwd, capacity, constrained = pressure(cwd)) {
       level,
       pr,
       areas: n.areas,
+      contracts: n.contracts ?? [],
+      criteriaCount: n.criteria?.length ?? 0,
+      verificationCount: n.verification?.length ?? 0,
+      verification: (n.verification ?? []).map(({ head, result, at }) => ({ head, result, at })),
       created: n.created,
       branch: live?.branch,
+      head: n.head,
       base: n.base,
       pending,
       conflicts,
@@ -355,7 +415,7 @@ export function overview(cwd, capacity, constrained = pressure(cwd)) {
     })
   }
   tasks.sort((a, b) => b.priority - a.priority || a.created - b.created)
-  const selection = select(tasks, capacity, constrained)
+  const selection = select(tasks, capacity, constrained, prCapacity)
   // Never print private scope, commands, evidence paths or free-form notes.
   return {
     main,
@@ -363,20 +423,20 @@ export function overview(cwd, capacity, constrained = pressure(cwd)) {
     locks,
     selection,
     cleanup,
-    tasks: tasks.map(({ areas: _areas, created: _created, ...row }) => row),
+    tasks: tasks.map(({ areas: _areas, contracts: _contracts, created: _created, ...row }) => row),
   }
 }
 
-// A short OS lock on the existing task directory serializes cleanup with CLI
-// saves. It disappears on interruption. Per-task versions still fence updates.
-function coordinated(dir, action, writer = false) {
+// A short OS lock serializes slot reservations and cleanup across worktrees.
+// It disappears on interruption. Per-task versions still fence updates.
+function coordinated(dir, action, portable = false) {
   if (process.platform !== 'linux') {
-    if (writer) return action()
+    if (portable) return action()
     throw Error('Cleanup requires a Linux checkout')
   }
   const fd = openSync(dir, 'r')
   try {
-    execFileSync('flock', [writer ? '-s' : '-x', '-w', '3', '3'], {
+    execFileSync('flock', ['-x', '-w', '3', '3'], {
       stdio: ['ignore', 'ignore', 'pipe', fd],
     })
     return action()
@@ -505,7 +565,7 @@ function checkpoint(cwd, id, version, patch, finish) {
         target = row.worktree
         fields.status = 'completed'
       }
-      return save(target, id, version, fields)
+      return saveUnlocked(target, id, version, fields)
     },
     true,
   )
@@ -525,8 +585,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const cwd = process.cwd()
   let result
   if (!command) result = inspect(cwd)
-  else if (command === '--all' && version === undefined) result = overview(cwd, Number(id ?? 2))
-  else if (command === '--outputs' && validId(id) && version === undefined) {
+  else if (command === '--all' && extra.length === 0) {
+    result = overview(cwd, Number(id ?? 2), pressure(cwd), Number(version ?? 3))
+  } else if (command === '--outputs' && validId(id) && version === undefined) {
     const { worktrees, notes } = inventory(cwd)
     const n = notes.get(id)
     const row = worktrees.slice(1).find((t) => t.worktree === n?.worktree)
@@ -552,7 +613,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     result = checkpoint(cwd, id, Number(version ?? 0), patch, command === '--finish')
   } else
     throw Error(
-      'Usage: resume.mjs [--all [CAPACITY] | --outputs ID | --cleanup [--dry-run|--outputs] | --save/--finish ID [VERSION] < patch.json]',
+      'Usage: resume.mjs [--all [CAPACITY [PR_CAPACITY]] | --outputs ID | --cleanup [--dry-run|--outputs] | --save/--finish ID [VERSION] < patch.json]',
     )
   console.log(JSON.stringify(result, null, 2))
 }

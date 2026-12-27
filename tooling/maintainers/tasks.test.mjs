@@ -228,3 +228,54 @@ test('queued tasks preserve insertion order, priority and dependencies across pa
   expect(() => save(main, 'another', 2, { status: 'ready' })).toThrow(/Preserve/)
   expect(next()).toBeNull()
 })
+
+test('admission reserves isolated work, one heavy check and one integration through main CI', (ctx) => {
+  const { main, add, task } = fixture(ctx)
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((name) => add(name))
+  const head = git(a, 'rev-parse', 'HEAD')
+  save(a, 'a', 0, {
+    ...start,
+    contracts: ['packages/aonida/src/model'],
+    criteria: ['preserve public behavior'],
+  })
+  expect(() => save(a, 'other', 0, start)).toThrow(/separate worktree/)
+  expect(() => save(b, 'b', 0, { ...start, areas: ['packages/aonida'] })).toThrow(/Overlapping/)
+  save(b, 'b', 0, start)
+  save(c, 'c', 0, start)
+  expect(() => save(d, 'd', 0, start)).toThrow(/capacity/)
+  save(a, 'a', 1, {
+    status: 'verifying',
+    verification: [{ name: 'model tests', head, result: 'passed', at: 1 }],
+  })
+  expect(() => save(b, 'b', 1, { status: 'verifying' })).toThrow(/verification is active/)
+  expect(task('a')).toMatchObject({
+    criteriaCount: 1,
+    verificationCount: 1,
+    verification: [{ head, result: 'passed', at: 1 }],
+  })
+  expect(JSON.stringify(overview(main))).not.toMatch(
+    /preserve public behavior|packages\/aonida|model tests|private\/evidence/,
+  )
+  expect(() => save(a, 'a', 2, { status: 'integrating', pr: 1 })).toThrow(/reviewed/)
+  save(a, 'a', 2, { status: 'merge_ready', pr: 1 })
+  save(b, 'b', 1, { status: 'merge_ready', pr: 2 })
+  expect(() => save(a, 'a', 3, { status: 'integrating', pr: 9 })).toThrow(/reviewed/)
+  save(a, 'a', 3, { status: 'integrating' })
+  expect(overview(main).selection.integrating).toBe(true)
+  expect(() => save(b, 'b', 2, { status: 'integrating' })).toThrow(/integration is active/)
+  save(a, 'a', 4, { status: 'main_pending', integrated: head })
+  expect(() => save(b, 'b', 2, { status: 'integrating' })).toThrow(/integration is active/)
+  save(a, 'a', 5, { status: 'completed' })
+  save(b, 'b', 2, { status: 'integrating' })
+})
+
+test('an invalid task requires reconciliation before another task can reserve capacity', (ctx) => {
+  const { main, add } = fixture(ctx)
+  const { path } = save(main, 'corrupt', 0, { ...start, status: 'queued' })
+  writeFileSync(path, 'invalid')
+  save(main, 'waiting', 0, { ...start, status: 'queued' })
+  expect(overview(main, 2, false).selection.next).toBeNull()
+  expect(() =>
+    save(add('waiting'), 'waiting', 1, { status: 'implementing', evidence: '/private' }),
+  ).toThrow(/invalid task/)
+})
