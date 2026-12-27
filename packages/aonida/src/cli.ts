@@ -541,7 +541,7 @@ async function run(): Promise<number> {
       dashboard = await developDashboard(config, root, port, application.url, features)
     }
     if (watchWorker) await recordDevelopment({ phase: 'ready' })
-    p.log.info(`aonida. listening on http://127.0.0.1:${port}/dashboard`)
+    p.log.info(`aonida. listening on http://127.0.0.1:${port}${config.dashboard.path}`)
     await new Promise<void>(done => {
       process.once('SIGINT', done)
       process.once('SIGTERM', done)

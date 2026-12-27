@@ -43,7 +43,13 @@ export function resolveManagementTarget(option: string | undefined): URL {
   }
   const port = Number(target!.port)
   if (!Number.isInteger(port) || port < 1 || port > 65535) invalidArguments('--url must contain a valid TCP port.')
-  return target!
+  const apiPath = process.env.AONIDA_API_PATH
+  if (apiPath !== undefined) {
+    if (!/^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?$/.test(apiPath) || /^\/health(?:\/|$)/i.test(apiPath))
+      invalidArguments('AONIDA_API_PATH must be an absolute API path of unambiguous segments outside /health.')
+    target.pathname = apiPath.replace(/\/$/, '')
+  }
+  return target
 }
 
 export function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
@@ -77,7 +83,11 @@ export async function exchange(target: URL, method: string, path: string, payloa
   const signal = transfer.signal ? AbortSignal.any([controller.signal, transfer.signal]) : controller.signal
   let response: Response
   try {
-    response = await (transfer.fetcher ?? fetch)(new URL(path, target), {
+    const url = new URL(path, target)
+    if (target.pathname !== '/' && url.pathname.startsWith('/api/')) {
+      url.pathname = target.pathname + url.pathname.slice('/api'.length)
+    }
+    response = await (transfer.fetcher ?? fetch)(url, {
       method,
       headers: {
         accept: transfer.binary ? '*/*' : 'application/json',

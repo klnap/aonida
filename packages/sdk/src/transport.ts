@@ -42,10 +42,12 @@ export class ContentRequestError extends Error {
   }
 }
 
+type ContentFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
 export interface ContentTransportOptions {
   /** Origin or base URL of the aonida Content API. */
   readonly url: string
-  readonly fetch?: typeof globalThis.fetch
+  readonly fetch?: ContentFetch
   readonly headers?: HeadersInit
 }
 
@@ -55,12 +57,21 @@ export interface ContentRequestOptions {
   readonly method?: 'GET' | 'POST'
 }
 
+function contentEndpoint(path: string, url: string): URL {
+  const endpoint = new URL(url)
+  if ((endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') || endpoint.username || endpoint.password)
+    throw new TypeError('Content API requires an HTTP(S) URL without embedded credentials.')
+  // Inspect the input before URL normalization can remove traversal segments.
+  if (!/^https?:\/\/[^/?#\\\s]+(?:\/[A-Za-z0-9_-]+)*\/?$/i.test(url))
+    throw new TypeError('Content API URL path must be normalized and cannot include a query or fragment.')
+  const base = endpoint.pathname.replace(/\/$/, '') || '/api'
+  endpoint.pathname = base + path.slice('/api'.length)
+  return endpoint
+}
+
 /** Sends one request to the canonical Content API endpoint. */
 export function createContentTransport(options: ContentTransportOptions) {
-  const endpoint = new URL(CONTENT_QUERY_PATH, options.url)
-  if ((endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') || endpoint.username || endpoint.password) {
-    throw new TypeError('Content API requires an HTTP(S) URL without embedded credentials.')
-  }
+  const endpoint = contentEndpoint(CONTENT_QUERY_PATH, options.url)
   const send = options.fetch ?? globalThis.fetch
   const defaults = new Headers(options.headers)
   return async (query: unknown, request: ContentRequestOptions = {}): Promise<unknown> => {
@@ -83,10 +94,7 @@ export function createContentTransport(options: ContentTransportOptions) {
 
 /** Resolves an explicitly public redirect through the canonical Content API boundary. */
 export function createRedirectTransport(options: ContentTransportOptions) {
-  const endpoint = new URL(CONTENT_REDIRECT_PATH, options.url)
-  if ((endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') || endpoint.username || endpoint.password) {
-    throw new TypeError('Content API requires an HTTP(S) URL without embedded credentials.')
-  }
+  const endpoint = contentEndpoint(CONTENT_REDIRECT_PATH, options.url)
   const send = options.fetch ?? globalThis.fetch
   const defaults = new Headers(options.headers)
   return async (input: string | ContentRedirectRequest, request: ContentRequestOptions = {}): Promise<ContentRedirectResult | null> => {
@@ -209,7 +217,7 @@ function validSearch(query: Record<string, unknown>, value: unknown): boolean {
   return validPaginated(query, value, doc)
 }
 
-async function readContent(send: typeof fetch, url: URL, init: RequestInit, validate?: (value: unknown) => boolean): Promise<unknown> {
+async function readContent(send: ContentFetch, url: URL, init: RequestInit, validate?: (value: unknown) => boolean): Promise<unknown> {
   let response: Response | undefined
   let body: unknown
   try {

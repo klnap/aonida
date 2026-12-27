@@ -385,3 +385,10 @@ test('Management generation shares wire names, pagination and exposure with Open
   ])
   expect(source.declarations).toContain('options: { idempotencyKey: string')
 })
+
+test('a configured API base moves Management paths and sign-in references together', () => {
+  const document = managementOpenApi(undefined, '/backend')
+  expect(document.paths['/backend/admin/management/v1/openapi.json']).toBeDefined()
+  expect(document.paths['/api/admin/management/v1/openapi.json']).toBeUndefined()
+  expect(document.info.description).toContain('/backend/auth/sign-in/email')
+})

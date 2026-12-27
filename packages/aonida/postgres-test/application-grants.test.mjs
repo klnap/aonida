@@ -37,7 +37,7 @@ const decision = {
   offlineAccess: true,
 }
 
-function grantTest(name, exercise) {
+function grantTest(name, exercise, apiPath = '/api') {
   test(
     name,
     () =>
@@ -55,6 +55,7 @@ function grantTest(name, exercise) {
         const auth = createAuthentication({
           baseURL,
           databaseUrl: url,
+          apiPath,
           production: false,
           secret: crypto.randomUUID(),
           trustedOrigins: [baseURL],
@@ -189,6 +190,22 @@ grantTest(
     expect((await protect()).status).toBe(401)
     expect(accept).not.toHaveBeenCalled()
   },
+)
+
+grantTest(
+  'custom issuer paths reach the OAuth provider without exposing additional routes',
+  async ({ auth, remote }) => {
+    expect(remote.discoveryPaths).toContain('/.well-known/oauth-authorization-server/backend/auth')
+    const request = new Request(baseURL + '/api/auth/oauth2/authorize?state=fixture')
+    expect((await auth.handle(request, '127.0.0.1')).status).toBe(200)
+    const issuer = new URL(handler.mock.calls[0][0].url)
+    expect(issuer.pathname).toBe('/backend/auth/oauth2/authorize')
+    expect(issuer.searchParams.get('state')).toBe('fixture')
+    expect(issuer.searchParams.get('prompt')).toBe('consent')
+    expect((await auth.handle(new Request(baseURL + '/api/auth/private'), '127.0.0.1')).status).toBe(404)
+    expect(handler).toHaveBeenCalledTimes(1)
+  },
+  '/backend',
 )
 
 grantTest(

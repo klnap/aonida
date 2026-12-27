@@ -156,3 +156,18 @@ test('pagination rejects mixed modes, fractional page numbers and invalid cursor
     })
   }
 })
+
+test('content and redirect transports honor an API base path', async () => {
+  const requests: URL[] = []
+  const send = async (input: RequestInfo | URL) => {
+    requests.push(new URL(input instanceof Request ? input.url : input.toString()))
+    return Response.json(null)
+  }
+  await createContentTransport({ url: 'https://cms.example/backend/', fetch: send })({ operation: 'findOne', model: 'article' })
+  await createRedirectTransport({ url: 'https://cms.example/backend/', fetch: send })('/')
+  expect(requests.map(request => request.pathname)).toEqual([
+    '/backend/content/v1/query', '/backend/content/v1/redirects',
+  ])
+  expect(() => createContentTransport({ url: 'https://cms.example/backend/../api' })).toThrow(/normalized/)
+  expect(() => createRedirectTransport({ url: 'https://cms.example//attacker.example' })).toThrow(/normalized/)
+})

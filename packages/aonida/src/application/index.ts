@@ -6,10 +6,11 @@ import { createServer } from 'node:http'
 import { compress } from 'hono/compress'
 import { resolve } from 'node:path'
 import { createHealthHandler } from '../execution/health.js'
+import { atApiPath } from '../api/route-prefix.js'
 import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy, mountRemoteMcp } from '../api/index.js'
 import { dashboardRedirect } from './dashboard-redirect.js'
 import { createAppHost } from './instance.js'
-import { requireProductionLogin, type AppConfig } from './config.js'
+import { deploymentPaths, requireProductionLogin, type AppConfig } from './config.js'
 
 const browserPolicy = "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -25,9 +26,10 @@ export interface AppServerOptions {
 export async function startApp(config: AppConfig, options: AppServerOptions) {
   if (options.production) requireProductionLogin(config)
   const { dashboard, administration, delivery } = config
+  const { apiPath, dashboardPath } = deploymentPaths(config)
   const allowWrites = administration?.readOnly !== true
   if (options.production && delivery?.localAssetIds?.length) throw new Error('Loopback media delivery is available only in development.')
-  const publicMediaUrl = delivery?.localAssetIds?.length ? localPublicMediaPolicy(options.port, delivery.localAssetIds.join(',')) : undefined
+  const publicMediaUrl = delivery?.localAssetIds?.length ? localPublicMediaPolicy(options.port, delivery.localAssetIds.join(','), apiPath) : undefined
   let application: Awaited<ReturnType<typeof createAppHost>> | undefined
   let endpoint: ReturnType<typeof mountRemoteMcp> | undefined
   let server: ReturnType<typeof createServer> | undefined
@@ -55,6 +57,7 @@ export async function startApp(config: AppConfig, options: AppServerOptions) {
       runRequest: appInstance.runRequest,
       execute: appInstance.app.api.execute,
       origin,
+      apiPath,
       production: options.production,
       allowLocalMutations: allowWrites,
       allowLocalEditorialFeed: dashboard?.developerTools?.editorialFeed ?? true,
@@ -78,20 +81,21 @@ export async function startApp(config: AppConfig, options: AppServerOptions) {
     if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(services))
     if (options.assets) {
       const assets = options.assets
-      app.on(['GET', 'HEAD'], ['/', '/dashboard', '/dashboard/*'], (context, next) => {
+      const base = dashboardPath
+      app.on(['GET', 'HEAD'], ['/', base, base + '/*'], (context, next) => {
         const { pathname, search } = new URL(context.req.url)
-        const redirect = dashboardRedirect(pathname, search)
+        const redirect = dashboardRedirect(pathname, search, base)
         return redirect ? context.redirect(redirect.location, redirect.status) : next()
       })
-      app.use('/dashboard/_assets/*', compress())
-      app.get('/dashboard/_assets/*', serveStatic({
+      app.use(base + '/_assets/*', compress())
+      app.get(base + '/_assets/*', serveStatic({
         root: assets,
-        rewriteRequestPath: path => path.slice('/dashboard/'.length),
+        rewriteRequestPath: path => path.slice(base.length + 1),
         onFound: (path, context) => {
           if (/-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/i.test(path)) context.header('Cache-Control', 'public, max-age=31536000, immutable')
         },
       }), context => context.notFound())
-      app.on(['GET', 'HEAD'], ['/dashboard', '/dashboard/*'], async context => {
+      app.on(['GET', 'HEAD'], [base, base + '/*'], async context => {
         context.header('Cache-Control', 'no-cache')
         const html = await readFile(resolve(assets, 'index.html'), 'utf8')
         // Only the built-in theme bootstrap needs inline execution.
@@ -100,10 +104,11 @@ export async function startApp(config: AppConfig, options: AppServerOptions) {
         return context.html(html.replace('<script>', `<script nonce="${nonce}">`))
       })
     }
+    const routes = atApiPath(app, apiPath)
     const hostname = '127.0.0.1'
     const handleRequest = getRequestListener((request, { incoming }) => {
       const address = incoming.socket.remoteAddress
-      return appInstance.dispatch(() => app.fetch(request, { requestIP: () => address ? { address } : null }))
+      return appInstance.dispatch(() => routes.fetch(request, { requestIP: () => address ? { address } : null }))
     })
     const listener = server = createServer((request, response) => {
       // The Dashboard and sandboxed media supply their own response-specific CSP.
