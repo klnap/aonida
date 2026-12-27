@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { bullmq, createBullMQRunner, migrateBullMQPostgres } from '../src/index.js'
-import { Job } from 'aonida'
+import { Job, redisCache } from 'aonida'
 import { postgres, migrate } from 'aonida/database/postgres'
 import { playgroundMigrations, withDatabase } from '../../../../../tooling/testing/postgres/support.js'
 
@@ -112,11 +112,24 @@ describe('optional BullMQ runner', () => {
         await verifyExecution('reconnected', pending.id)
         expect(await queue.getJobSchedulersCount()).toBe(1)
         await runner.close()
-        const owned = await bullmq({ url: redisUrl!, namespace: queueName }).start(runtime.jobs)
-        try {
-          await verifyExecution('owned')
-        } finally {
-          await Promise.all([owned.close(), owned.close()])
+        for (const first of ['cache', 'queue']) {
+          const key = randomUUID()
+          const cache = redisCache({ url: redisUrl!, namespace: key, secret: randomUUID(), timeoutMs: 500 }).open()
+          const owned = await bullmq({ url: redisUrl!, namespace: queueName }).start(runtime.jobs)
+          try {
+            await cache.set(key, 'before', 30_000)
+            if (first === 'cache') {
+              await cache.close()
+              await verifyExecution('owned')
+            } else {
+              await Promise.all([owned.close(), owned.close()])
+              expect(await cache.get(key, 128)).toBe('before')
+              await cache.set(key, 'after', 30_000)
+              expect(await cache.get(key, 128)).toBe('after')
+            }
+          } finally {
+            await Promise.all([owned.close(), cache.close()])
+          }
         }
         expect(await runtime.jobs.get(cancelled)).toBeNull()
         expect(await sql`SELECT id FROM indexing_receipts ORDER BY id`).toEqual([
