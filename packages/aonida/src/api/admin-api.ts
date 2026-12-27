@@ -1823,7 +1823,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.upload) throw new OperationError('INVALID_OPERATION', `Model "${model.id}" is not an upload collection.`)
-      const params = requireSearch(context.req.url, ['filename', 'kind', 'kinds'])
+      const params = requireSearch(context.req.url, ['filename', 'kind', 'kinds', 'destination'])
       const filename = params.get('filename')
       if (!filename) throw new OperationError('INVALID_OPERATION', 'filename is required.')
       const kind = params.get('kind') as MediaKind | null
@@ -1831,7 +1831,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const kinds = mediaKindList(params.get('kinds'))
       const body = context.req.raw.body
       if (!body) throw new OperationError('INVALID_OPERATION', 'Upload body is required.')
-      const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream',
+      const uploaded = await runtime.media.upload({ model: model.id, filename, ...(params.has('destination') && { destination: params.get('destination')! }), contentType: context.req.header('content-type') ?? 'application/octet-stream',
         body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: dashboardContext })
       const response: ManagementMediaUploadResponse = { contractVersion: 1, model: model.id, id: uploaded.document.id, file: uploaded.file }
       return context.json(response, 201)
@@ -3324,7 +3324,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.upload) return errorResponse(context, 400, 'UPLOAD_DISABLED', `Model "${model.id}" is not an upload collection.`)
-      const params = requireSearch(context.req.url, ['filename', 'kind', 'kinds'])
+      const params = requireSearch(context.req.url, ['filename', 'kind', 'kinds', 'destination'])
       const filename = params.get('filename')
       const kind = params.get('kind') as MediaKind | null
       const kinds = mediaKindList(params.get('kinds'))
@@ -3332,7 +3332,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (!filename) return errorResponse(context, 400, 'INVALID_FILENAME', 'A filename query parameter is required.')
       const body = context.req.raw.body
       if (!body) return errorResponse(context, 400, 'BODY_REQUIRED', 'Upload body is required.')
-      const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream', body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: dashboardContext })
+      const uploaded = await runtime.media.upload({ model: model.id, filename, ...(params.has('destination') && { destination: params.get('destination')! }), contentType: context.req.header('content-type') ?? 'application/octet-stream', body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: dashboardContext })
       return context.json(await readDocumentResult(runtime, model, uploaded.document.id, undefined, 'draft'), 201)
     } catch (error) { return handleError(context, error) }
   })
