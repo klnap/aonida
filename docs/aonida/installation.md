@@ -26,6 +26,14 @@ export default Config({
 })
 ```
 
+## Registered feature companions
+
+Register each module in a direct, literal `modules: [...]` array inside the default `Config({ ... })` call before its companion files are considered. Each array item must be an imported module value or an imported module factory call. Use a distinct import path per module. Spreads, computed properties and other dynamic module expressions have unknown ownership, so their companions are skipped.
+
+For a registered local or installed module, the CLI discovers `dashboard/index.tsx`, Dashboard catalogs in `dashboard/i18n/<locale>.ts`, and server catalogs in `notifications/emails/i18n/<locale>.ts` or `notifications/sms/i18n/<locale>.ts`. Local module imports use the directory containing the module declaration as their owner root. Package imports use the matching package root from `package.json`, falling back to the resolved entry directory if no matching package metadata is found. A module's `services/` files remain server implementation details and are never exposed automatically. An optional application Dashboard entry is `dashboard.tsx`. Set `dashboard.entry` to override it for custom layouts.
+
+Validation, `app:info`, type generation, development and builds use the same discovery result. The portable manifest is generated at `.aonida/features.json`. Builds carry it as `.aonida/build/features.json`. Do not edit either generated file. Development refreshes discovery after source additions, renames and removals. A production start serves the completed build without searching source directories.
+
 On a fresh database, install the framework's bundled migrations first. Then create and apply the migration for your declared models:
 
 ```sh

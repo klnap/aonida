@@ -1,6 +1,6 @@
 import { createServer as createHttpServer } from 'node:http'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
-import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
 import type { InlineConfig, PluginOption } from 'vite'
@@ -9,6 +9,7 @@ import { createDashboardOverlay } from './vite-overlay.js'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import type { AppConfig } from './config.js'
+import { forbiddenDashboardImport, type FeatureDiscovery } from './feature-discovery.js'
 
 function developmentOverlay(): PluginOption {
   return [
@@ -36,29 +37,16 @@ function developmentOverlay(): PluginOption {
 }
 
 const sensitiveFiles = /(?:^|\/)(?:\.env(?:\.[^/]+)?|[^/]+\.(?:key|pem|pfx|p12))$|\/(?:\.aonida|\.tbd)\/build(?:-[^/]+)?\//
-const serverFiles = /(?:^|\/)(?:(?:aonida|cms)\.config\.[cm]?[jt]s|[^/]+\.server\.[cm]?[jt]sx?)$/
+const serverFiles = /(?:^|\/)(?:(?:aonida|app|cms)\.config\.[cm]?[jt]s|[^/]+\.server\.[cm]?[jt]sx?)$|(?:^|\/)(?:services|notifications\/(?:emails|sms))(?:\/|$)/
+const browserModuleSubpaths = /^(?:browser|content\/ui|media\/ui|content\/rich-text(?:\/react)?|media\/image-processing|(?:auth|comments|content|content-transfer|jobs|localization|media|notifications|ordering|redirects|taxonomy)\/dashboard\/(?:[\w-]+\/)*[\w-]+\.js)$/
 // The pure Zod field-rule validator is deliberately shared by server validation and Dashboard clipboard handling.
 const browserEntries = /^(?:dashboard\/(?:modules\/[a-z-]+|i18n|assets\/content-icons\.js|(?:api|components|extensions|hooks|i18n|layouts|models|navigation|playground|workspace)\/(?:[\w-]+\/)*[\w-]+\.js)|contracts\/dashboard|models\/(?:identity|i18n|exact-number|measurement|kebab-case|validation)|errors|icons|dashboard(?:\.css|-contract)?|browser|media(?:\/react|\/image-processing)?|rich-text(?:\/react|\/toc)?|sdk|ui(?:\/react)?)$/
 
-function browserBoundary(): PluginOption {
-  return {
-    name: 'aonida:dashboard-browser-boundary',
-    enforce: 'pre',
-    resolveId(source, importer) {
-      const specifier = source.split('?')[0]!
-      if (/^@aonida\/(?:runtime\/postgres|http|cli|mcp)(?:\/|$)/.test(specifier) ||
-        /^aonida(?:\/|$)/.test(specifier) &&
-        !browserEntries.test(specifier.replace(/^aonida\/?/, ''))) {
-        this.error(`Server package ${specifier} cannot be imported by the Dashboard${importer ? ` (imported from ${relative(process.cwd(), importer)})` : ''}.`)
-      }
-    },
-    load(id) {
-      const filename = id.split('?')[0]!.replaceAll('\\', '/')
-      if (serverFiles.test(filename) || sensitiveFiles.test(filename)) {
-        this.error('Server-only modules cannot be imported by the Dashboard.')
-      }
-    },
-  }
+export function dashboardImportIsServerOnly(path: string): boolean {
+  const normalized = path.replaceAll('\\', '/')
+  const moduleSubpath = /^@aonida\/modules(?:\/(.*))?$/.exec(normalized)
+  if (moduleSubpath) return !moduleSubpath[1] || !browserModuleSubpaths.test(moduleSubpath[1])
+  return serverFiles.test(normalized) || sensitiveFiles.test(normalized)
 }
 
 async function browserPath(root: string, host: string, path: string, key: string): Promise<string> {
@@ -74,20 +62,50 @@ async function browserPath(root: string, host: string, path: string, key: string
 const nativeModules = ['content', 'auth', 'taxonomy', 'media', 'localization', 'jobs', 'notifications', 'comments', 'content-transfer']
 const moduleDashboardDirectories = [...nativeModules, 'ordering', 'redirects']
 
-async function dashboardConfig(project: AppConfig, root: string, sourceDirectory?: string): Promise<InlineConfig> {
+async function dashboardConfig(project: AppConfig, root: string, sourceDirectory?: string, features?: FeatureDiscovery, report?: (error: Error) => void): Promise<InlineConfig> {
+  function browserBoundary(): PluginOption {
+    const deny = (specifier: string, importer?: string) => {
+      const error = forbiddenDashboardImport(specifier, importer)
+      report?.(error)
+      return error.message
+    }
+    return {
+      name: 'aonida:dashboard-browser-boundary',
+      enforce: 'pre',
+      resolveId(source, importer) {
+        const specifier = source.split('?')[0]!
+        if (dashboardImportIsServerOnly(specifier) || /^@aonida\/(?:runtime\/postgres|http|cli|mcp)(?:\/|$)/.test(specifier) ||
+          /^aonida(?:\/|$)/.test(specifier) &&
+          !browserEntries.test(specifier.replace(/^aonida\/?/, ''))) {
+          this.error(deny(specifier, importer))
+        }
+      },
+      load(id) {
+        const filename = id.split('?')[0]!.replaceAll('\\', '/')
+        if (dashboardImportIsServerOnly(filename)) {
+          this.error(deny(filename))
+        }
+      },
+    }
+  }
+
   const host = resolve(root, sourceDirectory ? '.aonida/dashboard-source' : '.aonida/dashboard')
   // Isolated installs can give extensions a different React context from the host provider.
   const translations = { find: /^react-i18next$/, replacement: fileURLToPath(import.meta.resolve('react-i18next')) }
   const browserEntry = project.dashboard?.entry
+  const applicationEntry = features?.resolved.find(entry => entry.owner === 'application' && entry.kind === 'dashboard')
   const nativeImports = nativeModules.map((id, index) =>
     `import native${index} from 'aonida/dashboard/modules/${id}'`).join('\n')
-  const nativeExtensions = nativeModules.map((_, index) => `native${index}`).join(', ')
+  const moduleEntries = (features?.resolved ?? []).filter(entry => entry.kind === 'dashboard' && entry.owner.startsWith('module:') &&
+    !nativeModules.includes(entry.owner.slice('module:'.length)))
+  const featureImports = moduleEntries.map((entry, index) => `import feature${index} from ${JSON.stringify(entry.file)}`).join('\n')
+  const nativeExtensions = [...nativeModules.map((_, index) => `native${index}`), ...moduleEntries.map((_, index) => `feature${index}`)].join(', ')
   const dependencies = Object.fromEntries((project.modules ?? []).filter(item => item.enabled !== false).map(item =>
     [item.name, [...(item.modules?.required ?? []), ...(item.modules?.optional ?? [])]]))
   const stylesheet = project.dashboard?.styles
   const extension = browserEntry
     ? `import config from ${JSON.stringify(await browserPath(root, host, browserEntry, 'dashboard.entry'))}\n`
-    : 'const config = {}\n'
+    : applicationEntry ? `import config from ${JSON.stringify(applicationEntry.file)}\n` : 'const config = {}\n'
   const css = stylesheet ? await browserPath(root, host, stylesheet, 'dashboard.styles') : 'aonida/dashboard.css'
   const favicon = project.dashboard?.favicon
   const icon = favicon
@@ -99,13 +117,15 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
   }
   const iconName = `favicon${iconExtension}`
   const html = await readFile(new URL('./dashboard.html', import.meta.url), 'utf8')
+  const iconContent = await readFile(icon)
   await mkdir(host, { recursive: true })
   await Promise.all([
-    writeFile(resolve(host, iconName), await readFile(icon)),
+    writeFile(resolve(host, iconName), iconContent),
     writeFile(resolve(host, 'index.html'), html.replace('__AONIDA_FAVICON__', `./${iconName}`)),
     writeFile(resolve(host, 'main.js'), `import { diagnosticsDashboardPage, mountDashboard } from 'aonida/dashboard'
 import ${JSON.stringify(css)}
 ${nativeImports}
+${featureImports}
 ${extension}
 mountDashboard(document.getElementById('root'), { ...config, pages: [diagnosticsDashboardPage, ...(config.pages ?? [])] }, [${nativeExtensions}], ${JSON.stringify(dependencies)})
 `),
@@ -160,16 +180,19 @@ mountDashboard(document.getElementById('root'), { ...config, pages: [diagnostics
   }
 }
 
-export async function buildDashboard(project: AppConfig, root: string, outDir: string): Promise<void> {
-  const config = await dashboardConfig(project, root)
-  await build({ ...config, mode: 'production', build: { outDir, assetsDir: '_assets', emptyOutDir: true } })
+export async function buildDashboard(project: AppConfig, root: string, outDir: string, features?: FeatureDiscovery): Promise<void> {
+  // Vite wraps plugin errors. Retain the controlled diagnostic for this build only.
+  let denied: Error | undefined
+  const config = await dashboardConfig(project, root, undefined, features, error => { denied ??= error })
+  try { await build({ ...config, mode: 'production', build: { outDir, assetsDir: '_assets', emptyOutDir: true } }) }
+  catch (error) { throw denied ?? error }
 }
 
-export async function developDashboard(project: AppConfig, root: string, port: number, api: URL) {
+export async function developDashboard(project: AppConfig, root: string, port: number, api: URL, features?: FeatureDiscovery) {
   // The maintainer checkout can serve the Dashboard and its module views from source.
   const workspaceSource = fileURLToPath(new URL('../../../../../src/dashboard', import.meta.url))
   const sourceDirectory = await Bun.file(resolve(workspaceSource, 'index.ts')).exists() ? workspaceSource : undefined
-  const config = await dashboardConfig(project, root, sourceDirectory)
+  const config = await dashboardConfig(project, root, sourceDirectory, features)
   const proxy = { target: api.origin, changeOrigin: false }
   const dashboardPath = project.dashboard?.path ?? '/dashboard'
   const proxyPaths = [project.api?.path ?? '/api', '/health', '/.well-known']
@@ -184,9 +207,13 @@ export async function developDashboard(project: AppConfig, root: string, port: n
       middlewareMode: { server: http },
       hmr: { server: http },
       fs: {
-        allow: sourceDirectory ? [root, sourceDirectory, ...moduleDashboardDirectories.map(id => resolve(sourceDirectory, '../../../modules', id, 'dashboard'))] : [root],
+        allow: [
+          root,
+          ...(sourceDirectory ? [sourceDirectory, ...moduleDashboardDirectories.map(id => resolve(sourceDirectory, '../../../modules', id, 'dashboard'))] : []),
+          ...(features?.resolved.filter(entry => entry.kind === 'dashboard' && entry.owner.startsWith('module:')).map(entry => dirname(entry.file)) ?? []),
+        ],
         deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
-          '**/*.server.*', '**/app.config.*', '**/{.aonida,.tbd}/{build,build-*}/**'],
+          '**/*.server.*', '**/app.config.*', '**/services/**', '**/notifications/{emails,sms}/**', '**/{.aonida,.tbd}/{build,build-*}/**'],
       },
       proxy: Object.fromEntries(proxyPaths.map(path => ['^' + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:/|[?]|$)', proxy])),
     },
