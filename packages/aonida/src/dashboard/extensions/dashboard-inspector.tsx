@@ -1,4 +1,5 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { ReactElement, ReactNode } from 'react'
 import type { CompiledDashboardPlanEntry, DashboardPlanMetadata } from './plan.js'
 import { dashboardPlanTargets, targetKind } from './plan-targets.js'
@@ -44,7 +45,7 @@ export function DashboardInspectorTarget({
 }
 
 function conflicts(entries: readonly CompiledDashboardPlanEntry[]) {
-  const result: string[] = []
+  const result: { left: string; right: string; target: string }[] = []
   for (let left = 0; left < entries.length; left++) {
     for (let right = left + 1; right < entries.length; right++) {
       const a = entries[left]!
@@ -55,7 +56,7 @@ function conflicts(entries: readonly CompiledDashboardPlanEntry[]) {
       const scopes = (['models', 'views', 'fields'] as const).every((key) =>
         !a[key]?.length || !b[key]?.length || a[key]!.some((value) => b[key]!.includes(value)))
       if (a.target === b.target && singleton(a) && singleton(b) && sameGroup && scopes)
-        result.push(`${a.identity} conflicts with ${b.identity} at ${a.target}`)
+        result.push({ left: a.identity, right: b.identity, target: a.target })
     }
   }
   return result
@@ -68,6 +69,7 @@ export function DashboardInspector({
   readonly plan: DashboardPlanMetadata
   readonly children: ReactNode
 }) {
+  const { t } = useTranslation('dashboard')
   const id = useId()
   const [open, setOpen] = useState(false)
   const [selected, select] = useState<string | null>(null)
@@ -79,6 +81,8 @@ export function DashboardInspector({
   }, [])
   const state = useMemo(() => ({ selected: open ? selected : null, report }), [open, selected, report])
   const targets = useMemo(() => [...new Set([...dashboardPlanTargets, ...plan.zones])].sort(), [plan])
+  const operations = ['configure', 'wrap', 'replace', 'move', 'remove']
+  if (!selected || targetKind(selected) === 'zone') operations.unshift('zone')
   const diagnostics = useMemo(() => conflicts(plan.entries), [plan])
   useEffect(() => {
     if (!open) return
@@ -97,18 +101,18 @@ export function DashboardInspector({
 
   return <InspectorContext.Provider value={state}>
     {children}
-    <button type="button" aria-label="Open Dashboard Inspector" onClick={() => setOpen((value) => !value)}
+    <button type="button" aria-label={t('extensionInspector.open')} onClick={() => setOpen((value) => !value)}
       className="fixed bottom-3 right-3 z-[10000] rounded-md border border-ui-border-base bg-ui-bg-base px-3 py-2 text-ui-fg-base shadow-lg">
-      Inspector
+      {t('extensionInspector.label')}
     </button>
-    {open && <aside role="dialog" aria-label="Dashboard Inspector" className="fixed inset-y-3 right-3 z-[10001] flex w-[min(28rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-lg border border-ui-border-base bg-ui-bg-base text-ui-fg-base shadow-2xl">
+    {open && <aside role="dialog" aria-label={t('extensionInspector.title')} className="fixed inset-y-3 right-3 z-[10001] flex w-[min(28rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-lg border border-ui-border-base bg-ui-bg-base text-ui-fg-base shadow-2xl">
       <header className="flex items-center justify-between border-b border-ui-border-base px-4 py-3">
-        <h2 className="font-semibold">Dashboard Inspector</h2>
-        <button type="button" onClick={() => setOpen(false)} aria-label="Close Dashboard Inspector">Close</button>
+        <h2 className="font-semibold">{t('extensionInspector.title')}</h2>
+        <button type="button" onClick={() => setOpen(false)} aria-label={t('extensionInspector.close')}>{t('common.actions.close')}</button>
       </header>
       <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
         <section aria-labelledby={id + "-targets"}>
-          <h3 id={id + "-targets"} className="mb-2 text-sm font-semibold">Targets and owners</h3>
+          <h3 id={id + "-targets"} className="mb-2 text-sm font-semibold">{t('extensionInspector.targets')}</h3>
           <ul className="space-y-1">
             {targets.map((target) => {
               const owners = [...new Set(plan.byTarget.get(target)?.map((entry) => entry.owner) ?? [])]
@@ -117,29 +121,29 @@ export function DashboardInspector({
                 <button type="button" className="min-w-0 flex-1 truncate text-left font-mono" onClick={() => select(selected === target ? null : target)}>
                   {target} <span className="font-sans text-ui-fg-subtle">({kind}{owners.length ? ` · ${owners.join(', ')}` : ' · Dashboard'})</span>
                 </button>
-                <button type="button" aria-label={`Copy target ID ${target}`} onClick={() => void copy(target)} className="shrink-0 text-xs">{copied === target ? 'Copied' : 'Copy ID'}</button>
+                <button type="button" aria-label={t('extensionInspector.copyTarget', { target })} onClick={() => void copy(target)} className="shrink-0 text-xs">{copied === target ? t('extensionInspector.copied') : t('extensionInspector.copy')}</button>
               </li>
             })}
           </ul>
         </section>
         <section aria-labelledby={id + "-active"}>
-          <h3 id={id + "-active"} className="mb-2 text-sm font-semibold">Active contributions</h3>
+          <h3 id={id + "-active"} className="mb-2 text-sm font-semibold">{t('extensionInspector.active')}</h3>
           {active.some(point => point.entries.length) ? <ul className="space-y-1 text-sm">
             {active.flatMap((point) => point.entries.map((entry) => <li key={`${point.key}:${entry.identity}`} className="font-mono">
-              {entry.identity} <span className="font-sans text-ui-fg-subtle">{entry.operation} at {point.target}</span>
+              {entry.identity} <span className="font-sans text-ui-fg-subtle">{t('extensionInspector.at', { operation: entry.operation, target: point.target })}</span>
             </li>))}
-          </ul> : <p className="text-sm text-ui-fg-subtle">No plan contributions are active in the rendered view.</p>}
+          </ul> : <p className="text-sm text-ui-fg-subtle">{t('extensionInspector.noActive')}</p>}
         </section>
         <section aria-labelledby={id + "-operations"}>
-          <h3 id={id + "-operations"} className="mb-2 text-sm font-semibold">Operations</h3>
-          <p className="mb-2 text-sm text-ui-fg-subtle">{!selected || targetKind(selected) === 'zone' ? 'zone, ' : ''}configure, wrap, replace, move, remove</p>
+          <h3 id={id + "-operations"} className="mb-2 text-sm font-semibold">{t('extensionInspector.operations')}</h3>
+          <p className="mb-2 text-sm text-ui-fg-subtle">{operations.join(', ')}</p>
           {plan.entries.length ? <ul className="space-y-1 text-sm">
             {plan.entries.map((entry) => <li key={entry.identity} className="font-mono">{entry.identity} <span className="font-sans text-ui-fg-subtle">{entry.operation}: {entry.target}{entry.to ? ` → ${entry.to}` : ''}</span></li>)}
-          </ul> : <p className="text-sm text-ui-fg-subtle">No extension plan operations are registered.</p>}
+          </ul> : <p className="text-sm text-ui-fg-subtle">{t('extensionInspector.noOperations')}</p>}
         </section>
         <section aria-labelledby={id + "-conflicts"}>
-          <h3 id={id + "-conflicts"} className="mb-2 text-sm font-semibold">Conflict diagnostics</h3>
-          {diagnostics.length ? <ul className="space-y-1 text-sm text-ui-fg-error">{diagnostics.map((item) => <li key={item}>{item}</li>)}</ul> : <p className="text-sm text-ui-fg-subtle">No conflicting compiled operations.</p>}
+          <h3 id={id + "-conflicts"} className="mb-2 text-sm font-semibold">{t('extensionInspector.conflicts')}</h3>
+          {diagnostics.length ? <ul className="space-y-1 text-sm text-ui-fg-error">{diagnostics.map((item) => <li key={JSON.stringify(item)}>{t('extensionInspector.conflict', item)}</li>)}</ul> : <p className="text-sm text-ui-fg-subtle">{t('extensionInspector.noConflicts')}</p>}
         </section>
       </div>
     </aside>}
