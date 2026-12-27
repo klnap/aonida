@@ -1,3 +1,4 @@
+import { modelDefaults, resolveModel } from './defaults.js'
 import { telephoneOptions } from './telephone.js'
 import { isTextField } from './text-field.js'
 import { paginationLimits } from '../../../modules/content/pagination.js'
@@ -234,13 +235,16 @@ export interface RegisteredModel {
 
 export class ModelRegistry {
   readonly #models = new Map<string, RegisteredModel>()
-  constructor(models: readonly Model[], modules: readonly Module[], fields: FieldRegistry) {
-    for (const model of models) {
+  constructor(models: readonly Model[], modules: readonly Module[], fields: FieldRegistry, options: Pick<AppDefinition, 'defaults'> = {}) {
+    const defaults = modelDefaults(options.defaults)
+    for (const declaration of models) {
+      const model = resolveModel(declaration, defaults)
       validateModelShape(model)
       if (this.#models.has(model.id)) fail('DUPLICATE_MODEL', `Model id "${model.id}" is registered more than once.`)
       this.#models.set(model.id, { model: cloneModel(model), extensions: [] })
     }
-    for (const module of modules) for (const model of module.models ?? []) {
+    for (const module of modules) for (const declaration of module.models ?? []) {
+      const model = resolveModel(declaration, defaults)
       validateModelShape(model)
       if (this.#models.has(model.id)) fail('DUPLICATE_MODEL', `Model id "${model.id}" from module "${module.name}" conflicts with an existing model.`)
       this.#models.set(model.id, { model: cloneModel(model), extensions: [] })

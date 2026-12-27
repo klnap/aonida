@@ -276,7 +276,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     }
     const persistenceBlocks = new BlockRegistry()
     for (const module of allModules) for (const block of module.blocks ?? []) persistenceBlocks.register(block, module.name, persistenceFields)
-    const persistenceModels = new ModelRegistry(config.models, allModules, persistenceFields)
+    const persistenceModels = new ModelRegistry(config.models, allModules, persistenceFields, config)
     const retainedIds = new Set<string>([
       ...inactiveModules.flatMap(module => module.models?.map(model => model.id) ?? []),
       ...inactiveModules.flatMap(module => module.extensions?.map(extension => extension.model) ?? []),

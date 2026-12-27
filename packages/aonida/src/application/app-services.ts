@@ -259,7 +259,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.name, fields)
   const richText = new RichTextFeatureRegistry(orderedModules)
   const notifications = new NotificationRegistry(orderedModules.flatMap(module => module.notifications ?? []))
-  const models = new ModelRegistry(config.models, orderedModules, fields)
+  const models = new ModelRegistry(config.models, orderedModules, fields, config)
   const permissions = new security.rbac.catalog(orderedModules, models.getAll())
   const events = new Set(orderedModules.flatMap(module => module.events ?? []))
   for (const workflow of orderedModules.flatMap(module => module.workflows ?? [])) {
@@ -443,6 +443,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   }
   const normalized: AppDefinition = {
     pagination: contentOptions.pagination,
+    ...(config.defaults && { defaults: structuredClone(config.defaults) }),
     models: config.models.map(copyModel),
     ...(config.dashboard ? { dashboard: structuredClone(config.dashboard) } : {}),
     ...(config.accessManagement ? { accessManagement: { userFields: structuredClone(config.accessManagement.userFields ?? []) } } : {}),

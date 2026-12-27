@@ -525,6 +525,7 @@ export interface ModelIndex {
 }
 
 export interface BaseModel {
+  readonly technical?: boolean
   /** Only listed modules may contribute additive fields. The model owner manages their storage. */
   readonly allowExtensions?: readonly string[]
   readonly encrypted?: boolean
@@ -796,6 +797,7 @@ export interface LocaleMetadata {
 }
 
 export interface AppDefinition {
+  readonly defaults?: { readonly model?: import('./defaults.js').ModelDefaults }
   readonly encryption?: import('../encryption.js').EncryptionConfig
   readonly inactiveModules?: readonly Module[]
   readonly providers?: {
