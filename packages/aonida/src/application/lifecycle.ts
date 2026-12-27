@@ -61,6 +61,9 @@ export async function createAppResources(
     if (production && mediaProviderId === 'local' && mediaProvider?.durable !== true) {
       throw new OperationError('INVALID_CONFIG', 'Production LocalStorage requires an explicitly configured durable filesystem provider.')
     }
+    if (typeof services.database?.accessControl?.getUserAuthorization !== 'function') {
+      throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Application authentication requires a user authorization provider.')
+    }
     authentication = security.auth.open({
       ...config.authentication,
       databaseUrl: config.database.url,
