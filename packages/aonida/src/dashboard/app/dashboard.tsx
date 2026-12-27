@@ -7,7 +7,7 @@ import { CollectionView } from '../models/views/collection-view.js'
 import { DocumentView } from '../models/views/document-view.js'
 import { SingletonView } from '../models/views/singleton-view.js'
 import { CreateView } from '../models/views/create-view.js'
-import { DashboardPlanContext, InjectionZone, SlotAccess } from '../extensions/injection-zone.js'
+import { DashboardPlanContext, ExtensionPoint, InjectionZone, SlotAccess } from '../extensions/injection-zone.js'
 import { compileDashboardPlan } from '../extensions/plan.js'
 import { DashboardExtensionProviders, DashboardPresentation, DashboardView, useDashboardView } from '../extensions/dashboard-views.js'
 import type { DashboardQuerySession } from '../extensions/dashboard-views.js'
@@ -1046,7 +1046,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
     </> : <>
       <SidebarHeader role="region" aria-label={branding.name} className="shrink-0 gap-3 p-3 pb-0 group-data-[collapsible=icon]:gap-2 group-data-[collapsible=icon]:px-2">
         <PublicSidebar.Brand />
-        <InjectionZone name="sidebar.header" />
+        <ExtensionPoint name="sidebar.header" />
         <div className="flex flex-col gap-1.5">
           <SidebarSeparator className={dividerClass} />
           <SidebarSearch search={search} launch={launch} />
@@ -1062,7 +1062,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
             contentClassName="flex min-w-0 flex-col gap-1.5 p-3 group-data-[collapsible=icon]:px-2">
             <TagNavigation expanded={expanded} onToggle={onToggle}>
               <InjectionZone name="navigation.before" />
-              {orderedNavigation}
+              <ExtensionPoint name="sidebar.navigation">{orderedNavigation}</ExtensionPoint>
               {rows.length > customizableRows.length && <NavigationTree rows={rows.slice(customizableRows.length)} expanded={expanded} onToggle={onToggle} />}
             </TagNavigation>
           </ScrollArea>
@@ -1080,7 +1080,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
       </nav>}
       <SidebarSeparator className={dividerClass} />
       <ShellControlsContext.Provider value={{ developerUI, openQueries, openLayout, theme, onThemeChange, shortcuts, launch }}>
-        <InjectionZone name="sidebar.footer" />
+        <ExtensionPoint name="sidebar.footer" />
       </ShellControlsContext.Provider>
       <InjectionZone name="navigation.footer" />
     </SidebarFooter>

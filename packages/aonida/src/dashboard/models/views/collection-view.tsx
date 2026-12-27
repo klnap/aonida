@@ -1,3 +1,4 @@
+import { ExtensionScope } from '../../extensions/scope.js'
 import { ViewRegion } from '../view-regions.js'
 import { ListState } from "../view-state.js"
 import { ResourceTags, TagFilterButton, useTagColumn } from '../../components/native-tags.js'
@@ -961,5 +962,7 @@ function formatCell(value: unknown, t: ReturnType<typeof useTranslation<'dashboa
 }
 
 export function CollectionView({ model }: { model: string }) {
-  return <Page><ModelTable model={model} routeOutlet showHeading /></Page>
+  return <ExtensionScope model={model} view="collection">
+    <Page><Page.Body><Page.Content><ModelTable model={model} routeOutlet showHeading /></Page.Content><Page.Aside /></Page.Body></Page>
+  </ExtensionScope>
 }
