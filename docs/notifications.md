@@ -23,11 +23,10 @@ const mentioned = Notification<Readonly<Record<string, unknown>>>({
 export const exampleModule = Module({
   name: 'example',
   notifications: [mentioned],
-  dashboardTranslations: {
-    en: { notifications: { reviewRequested: 'A review was requested.' } },
-  },
 })
 ```
+
+Place Dashboard, email and SMS copy in separate `dashboard/i18n/`, `notifications/emails/i18n/` and `notifications/sms/i18n/` locale directories. Each participating channel needs an `en.ts` default export. Keep email and SMS templates on the server; only Dashboard catalogs are browser resources. The legacy `dashboardTranslations` field remains available while existing modules migrate.
 
 The framework validates type and category identities, supported channels, data size and shape, resource identity and recipient IDs. Store only semantic arguments and stable resource references; do not copy document or comment text into notification data. Types that offer only in-app delivery work without an email configuration.
 

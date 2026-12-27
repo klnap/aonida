@@ -305,6 +305,7 @@
       "aonida/dashboard/modules/content-transfer": [
         "./packages/modules/content-transfer/dashboard/index"
       ],
+      "aonida/i18n": ["./packages/aonida/src/i18n/index"],
       "aonida/dashboard/i18n": [
         "./packages/aonida/src/dashboard/i18n/index"
       ],

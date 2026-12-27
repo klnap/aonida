@@ -7,6 +7,7 @@ import { watch, writeFileSync, readFileSync } from 'node:fs'
 import { developmentStatus, recordDevelopment } from './application/development-status.js'
 import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
 import { discoverFeatures, featureDiagnostic, registeredModuleRoots, writeFeatureManifest, writeFeatureManifestTo } from './application/feature-discovery.js'
+import { writeTranslationCatalogs } from './application/translation-catalogs.js'
 import { ConfigurationError } from './errors.js'
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -177,7 +178,10 @@ async function run(): Promise<number> {
   const activeModules = (config.modules ?? []).filter(module => module.enabled !== false)
   const discoveryCommand = ['config:validate', 'app:info', 'types:generate', 'build'].includes(command) || watchWorker
   const features = discoveryCommand ? await discoverFeatures({ root, source, config }) : undefined
-  if (features && command !== 'build') await writeFeatureManifest(root, features.manifest)
+  if (features && command !== 'build') {
+    await writeTranslationCatalogs(root, features)
+    await writeFeatureManifest(root, features.manifest)
+  }
   if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
     requireProductionLogin(config)
   }
@@ -494,6 +498,7 @@ async function run(): Promise<number> {
   }
   if (command === 'build') {
     compileAppSchema(config)
+    await writeTranslationCatalogs(root, features!)
     const { buildDashboard } = await import('./application/dashboard-build.js')
     await mkdir(state, { recursive: true })
     const staging = await mkdtemp(join(state, 'build-'))

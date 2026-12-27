@@ -4,6 +4,7 @@ import { dashboardImportIsServerOnly } from './dashboard-build.js'
 
 test('browser boundary rejects notification templates and sensitive files', () => {
   expect(dashboardImportIsServerOnly('/project/modules/editorial/notifications/emails/i18n/en.ts')).toBe(true)
+  expect(dashboardImportIsServerOnly('/project/.aonida/i18n-server.ts')).toBe(true)
   expect(dashboardImportIsServerOnly('C:\\project\\modules\\editorial\\notifications\\sms\\welcome.tsx')).toBe(true)
   expect(dashboardImportIsServerOnly('/project/app.config.ts')).toBe(true)
   expect(dashboardImportIsServerOnly('/project/modules/editorial/services/inventory.ts')).toBe(true)

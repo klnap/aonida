@@ -37,10 +37,10 @@ function developmentOverlay(): PluginOption {
 }
 
 const sensitiveFiles = /(?:^|\/)(?:\.env(?:\.[^/]+)?|[^/]+\.(?:key|pem|pfx|p12))$|\/(?:\.aonida|\.tbd)\/build(?:-[^/]+)?\//
-const serverFiles = /(?:^|\/)(?:(?:aonida|app|cms)\.config\.[cm]?[jt]s|[^/]+\.server\.[cm]?[jt]sx?)$|(?:^|\/)(?:services|notifications\/(?:emails|sms))(?:\/|$)/
+const serverFiles = /(?:^|\/)(?:(?:aonida|app|cms)\.config\.[cm]?[jt]s|[^/]+\.server\.[cm]?[jt]sx?|\.aonida\/i18n-server\.[cm]?[jt]s)$|(?:^|\/)(?:services|notifications\/(?:emails|sms))(?:\/|$)/
 const browserModuleSubpaths = /^(?:browser|content\/ui|media\/ui|content\/rich-text(?:\/react)?|media\/image-processing|(?:auth|comments|content|content-transfer|jobs|localization|media|notifications|ordering|redirects|taxonomy)\/dashboard\/(?:[\w-]+\/)*[\w-]+\.js)$/
 // The pure Zod field-rule validator is deliberately shared by server validation and Dashboard clipboard handling.
-const browserEntries = /^(?:dashboard\/(?:modules\/[a-z-]+|i18n|assets\/content-icons\.js|(?:api|components|extensions|hooks|i18n|layouts|models|navigation|playground|workspace)\/(?:[\w-]+\/)*[\w-]+\.js)|contracts\/dashboard|models\/(?:identity|i18n|exact-number|measurement|kebab-case|validation)|errors|icons|dashboard(?:\.css|-contract)?|browser|media(?:\/react|\/image-processing)?|rich-text(?:\/react|\/toc)?|sdk|ui(?:\/react)?)$/
+const browserEntries = /^(?:dashboard\/(?:modules\/[a-z-]+|i18n|assets\/content-icons\.js|(?:api|components|extensions|hooks|i18n|layouts|models|navigation|playground|workspace)\/(?:[\w-]+\/)*[\w-]+\.js)|contracts\/dashboard|models\/(?:identity|i18n|exact-number|measurement|kebab-case|validation)|errors|i18n|icons|dashboard(?:\.css|-contract)?|browser|media(?:\/react|\/image-processing)?|rich-text(?:\/react|\/toc)?|sdk|ui(?:\/react)?)$/
 
 export function dashboardImportIsServerOnly(path: string): boolean {
   const normalized = path.replaceAll('\\', '/')
@@ -205,7 +205,8 @@ export async function developDashboard(project: AppConfig, root: string, port: n
         allow: [
           root,
           ...(sourceDirectory ? [sourceDirectory, ...moduleDashboardDirectories.map(id => resolve(sourceDirectory, '../../../modules', id, 'dashboard'))] : []),
-          ...(features?.resolved.filter(entry => entry.kind === 'dashboard' && entry.owner.startsWith('module:')).map(entry => dirname(entry.file)) ?? []),
+          ...(features?.resolved.filter(entry => entry.owner.startsWith('module:') &&
+            (entry.kind === 'dashboard' || entry.kind === 'translation' && entry.channel === 'dashboard')).map(entry => dirname(entry.file)) ?? []),
         ],
         deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
           '**/*.server.*', '**/app.config.*', '**/services/**', '**/notifications/{emails,sms}/**', '**/{.aonida,.tbd}/{build,build-*}/**'],
