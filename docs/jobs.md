@@ -132,3 +132,20 @@ Register `/api/cron/aonida` in the consumer's `vercel.json` `crons` array and se
 ## Optional adapters
 
 The BullMQ adapter is a wakeup transport and does not execute handler functions directly. It does not own or mirror the job lifecycle. Redis is optional; the native PostgreSQL worker remains complete without it.
+
+### Optional Redis wakeups
+
+Use the queue adapter to wake a persistent worker for indexing while keeping job identity, retries and execution in PostgreSQL. A request-only host or a host configured only for caching opens no queue connection.
+
+```ts
+import { Config } from 'aonida'
+import { bullmq } from 'aonida/jobs/bullmq'
+
+export default Config({
+  providers: {
+    queue: bullmq({ url: process.env.QUEUE_URL!, namespace: 'catalog-jobs' }),
+  },
+})
+```
+
+Start the worker with `bun run aonida jobs:worker`. The adapter owns a separate Redis connection and checks for a non-evicting memory policy. Use a separate queue deployment if the cache requires eviction. The worker also polls PostgreSQL when idle to recover missed wakeups. A queue wakeup carries no business payload. The existing explicit runner remains available for applications that manage worker startup themselves.
