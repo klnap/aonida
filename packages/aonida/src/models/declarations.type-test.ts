@@ -1,5 +1,5 @@
 import { Config, Event, FieldType, Job, Model, Module, createApp, localStorage, Operation } from 'aonida'
-import { select, measurement, boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
+import { select, computed, measurement, boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
 import type { App } from 'aonida'
 import { createClient, pagination } from '@aonida/sdk'
 import { z } from 'zod'
@@ -205,6 +205,8 @@ async function registeredExtensions() {
   await app.api.find({ model: 'item', where: { score: { gte: 1 }, featured: { eq: true } }, select: { featured: true } })
   // @ts-expect-error registered scalar inputs follow their logical data type
   await app.api.create({ model: 'item', data: { score: '2', featured: true } })
+  // @ts-expect-error a module block requires its declared heading
+  await app.api.create({ model: 'item', data: { score: 2, featured: true, body: [{ type: 'notice' }] } })
   // @ts-expect-error registered blocks have known fields
   await app.api.create({ model: 'item', data: { score: 2, featured: true, body: [{ type: 'notice', heading: false }] } })
   // @ts-expect-error extensions participate in filter checking
@@ -529,3 +531,58 @@ const missingAmount: z.input<typeof formSchema> = { title: 'Book' }
 // @ts-expect-error exact decimals accept strings, never floating point amounts
 const floatingAmount: z.input<typeof formSchema> = { title: 'Book', amount: 0.1 }
 void [formData, missingAmount, floatingAmount]
+
+async function nestedContracts() {
+  const page = Model({
+    name: 'page',
+    schema: {
+      address: group({ required: false, fields: { street: text(), city: text() } }),
+      rank: computed({ resultType: 'number', expression: { op: 'literal', valueType: 'number', value: 1 } }),
+      layout: blocks({ blocks: [{ id: 'hero', fields: { title: text() } }] }),
+    },
+  })
+  const app = await createApp(Config({ models: [page] }))
+  const address = { street: 'Main', city: 'Rome' }
+  const layout = [{ type: 'hero', title: 'Intro' }] as const
+  const created = await app.api.create({ model: 'page', data: { address, layout } })
+  const rank: number | null | undefined = created.rank
+  void rank
+  // @ts-expect-error computed fields are read-only
+  await app.api.create({ model: 'page', data: { address, layout, rank: 2 } })
+  // @ts-expect-error a required child also constrains an optional group
+  await app.api.create({ model: 'page', data: { layout } })
+  // @ts-expect-error new blocks must include required children
+  await app.api.create({ model: 'page', data: { address, layout: [{ type: 'hero' }] } })
+  await app.api.update({ model: 'page', id: 'key', data: { address: { city: 'Venice' } } })
+  // @ts-expect-error a replacement block is a complete row
+  await app.api.update({ model: 'page', id: 'key', data: { layout: [{ type: 'hero' }] } })
+  const drafts = await createApp(Config({ defaults: { model: { lifecycle: { drafts: true } } }, models: [page, canonicalInvoice] }))
+  await drafts.api.create({ model: 'page', data: { address: { city: 'Rome' }, layout: [{ type: 'hero' }] } })
+  await drafts.api.update({ model: 'invoice', id: 'key', data: { lines: [{}] } })
+  // @ts-expect-error draft rows still have known field types
+  await drafts.api.create({ model: 'page', data: { layout: [{ type: 'hero', title: 2 }] } })
+}
+void nestedContracts
+
+async function localeContracts() {
+  const local = Model({ name: 'local', localization: true, lifecycle: { actions: { delete: false } }, schema: { title: text() } })
+  const shared = Model({ name: 'shared', lifecycle: { drafts: true }, schema: { title: text() } })
+  const locked = Model({ name: 'locked', localization: 'field', lifecycle: { revisions: true, actions: { update: false } }, schema: { title: text() } })
+  const app = await createApp(Config({ models: [local, shared, locked], defaults: { model: { localization: false } } }))
+  await app.api.createLocale({ model: 'local', id: 'key', locale: 'pl', data: { title: 'Książka' } })
+  await app.api.getTranslations({ model: 'locked', id: 'key' })
+  await app.api.publish({ model: 'shared', id: 'key' })
+  // @ts-expect-error inherited shared scope has no translations
+  await app.api.getTranslations({ model: 'shared', id: 'key' })
+  // @ts-expect-error publishAll requires localization
+  await app.api.publishAll({ model: 'shared', id: 'key', expectedVersion: 1 })
+  // @ts-expect-error deleting a locale also needs the delete action
+  await app.api.deleteLocale({ model: 'local', id: 'key', locale: 'pl' })
+  // @ts-expect-error adding a locale requires the update action
+  await app.api.createLocale({ model: 'locked', id: 'key', locale: 'pl', data: {} })
+  // @ts-expect-error restoring requires update in addition to restore
+  await app.api.restoreRevision({ model: 'locked', id: 'key', revisionId: 'old' })
+  // @ts-expect-error lifecycle metadata is for publishing models
+  await app.api.getLifecycleMetadata({ model: 'local', ids: ['key'] })
+}
+void localeContracts

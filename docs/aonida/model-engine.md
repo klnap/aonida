@@ -106,6 +106,8 @@ Keep contextual validation, secrets and database access on the server. Never imp
 
 ### Inference and scale
 
+Groups merge by key on update. An optional group can still have required children. A submitted array or block list replaces the whole list, so each row must be complete on a non-draft model. Preserve row IDs under their original parent and block type. Drafts may omit required values until publication. Publication distinguishes a missing nullable key from an explicit null.
+
 Read shapes permit omitted and redacted values. Write types distinguish required keys, defaults and explicit nulls. Keep literal declarations through Config to infer model names, extension fields, select values and available actions. At large scale export models individually and compose the configuration inside the application. TypeScript can exceed its declaration serialization limit for a single exported configuration containing hundreds of inline declarations.
 
 Use [the field inventory](field-inventory.md) for all factories and their restrictions. Use reference for one target or ordered multiple values. Field identity distinguishes two links to the same target. Preserve field paths when migrating. Permissions still restrict expansion. See [models and providers](models-modules-providers.md) for custom fields, renderers, localization and package contracts.

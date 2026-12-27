@@ -278,7 +278,10 @@ type ModelOptions = Omit<BaseModel, 'id' | 'fields' | 'admin' | 'localization'> 
 }
 
 export type Model = Fields.Model
-export type ModelDeclaration<T extends ModelOptions> = Omit<T, 'schema' | 'dashboard' | 'singleton' | 'localization'> & {
+type Localization<T> = T extends true ? 'document' : T extends false ? 'none' : T
+type LocalScope<T> = T extends { localization: infer L extends NonNullable<ModelOptions['localization']> }
+  ? { readonly localization: Localization<L> } : { readonly localization?: Fields.LocalizationMode }
+export type ModelDeclaration<T extends ModelOptions> = Omit<T, 'schema' | 'dashboard' | 'singleton' | 'localization'> & LocalScope<T> & {
   extend<const F extends FieldMap>(addition: { readonly schema: F }): {
     readonly kind: 'model'
     readonly model: T['name']
@@ -288,7 +291,6 @@ export type ModelDeclaration<T extends ModelOptions> = Omit<T, 'schema' | 'dashb
   readonly singleton: T extends { singleton: infer S extends boolean } ? S : false
   readonly fields: NamedFields<T['schema']>
   readonly admin?: ModelAdminConfig
-  readonly localization?: Fields.LocalizationMode
 }
 
 export function Model<const T extends ModelOptions>(options: Exact<T, ModelOptions> & {

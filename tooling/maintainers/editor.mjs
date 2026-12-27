@@ -54,7 +54,7 @@ try {
   assert.match(diagnostics[0].message, /required/)
   for (const [prefix, expected] of [
     ['article.', ['extend', 'fields', 'name']],
-    ['text().', ['trim', 'min', 'max', 'optional', 'nullish', 'nullable', 'refine', 'regex']],
+    ['text().', ['trim', 'min', 'max', 'optional', 'nullish', 'nullable', 'refine', 'regex', 'inputSchema']],
     ['row.', ['title', 'subtitle']],
     ['app.services.', ['blog']],
     ['app.services.blog.', ['list']],
