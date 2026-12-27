@@ -1,3 +1,4 @@
+import { SQL } from 'bun'
 import { createAppServices, actorOperationContext } from 'aonida/internal'
 import type { LayoutPreference } from 'aonida/dashboard-contract'
 import assert from 'node:assert/strict'
@@ -98,7 +99,20 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const published = await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'pl', expectedVersion: english.version!, includeShared: true })
     await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: published.version! })
 
-    // Isolated fixture database only: a fixed fixture actor stands in for a session. The server never uses this.
+    // Editor coordination verifies both the session and the administrator grant in PostgreSQL.
+    const sessionId = crypto.randomUUID()
+    const userId = 'fixture'
+    const sql = new SQL(url, { max: 1 })
+    try {
+      await sql.begin(async tx => {
+        await tx`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${userId}, 'Fixture', 'fixture@example.test', true)`
+        await tx`INSERT INTO public.cms_administrators (user_id, origin) VALUES (${userId}, 'first-administrator')`
+        await tx`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${userId}, 'Fixture', 'Editor', 'active')`
+        await tx`INSERT INTO public.session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
+          VALUES (${sessionId}, ${userId}, ${crypto.randomUUID()}, now(), now(), now() + interval '1 hour')`
+      })
+    } finally { await sql.close() }
+    // The browser still uses a synthetic Super Admin. This does not test sign-in.
     const fixtureActor = Object.freeze({ type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', superAdmin: true as const, permissions: Object.freeze([]) })
     const fixtureAuthentication = {
       recoveryEnabled: false, otpEnabled: false, minPasswordLength: 15,
@@ -106,13 +120,13 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       humanActor: async () => ({ status: 'ok' as const, setCookies: [], actor: fixtureActor }),
       isTrustedActor: (value: unknown): value is typeof fixtureActor => value === fixtureActor,
       currentActor: async (value: unknown) => value === fixtureActor ? fixtureActor : undefined,
-      // The isolated browser actor needs a session identity for advisory editor presence.
-      // This remains a synthetic Super Admin fixture, not ordinary-user auth acceptance.
-      sessionId: () => 'dashboard-regression-session',
+      sessionId: () => sessionId,
       listCredentials: async () => [], createCredential: async () => { throw new Error('Not available in the fixture.') },
       updateCredential: async () => false, rotateCredential: async () => undefined, revokeCredential: async () => false,
       remote: undefined,
-      handle: async () => new Response(null, { status: 404 }),
+      handle: async (request: Request) => request.method === 'GET' && new URL(request.url).pathname === '/api/auth/get-session'
+        ? Response.json({ session: { id: sessionId }, user: { id: userId } })
+        : new Response(null, { status: 404 }),
       status: async () => ({ schema: 'available' as const, superAdmin: 'provisioned' as const }),
       provisionSuperAdmin: async () => { throw new Error('Not available in the fixture.') },
       establishInvitedAccount: async () => { throw new Error('Not available in the fixture.') },
