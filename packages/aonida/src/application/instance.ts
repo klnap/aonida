@@ -475,10 +475,17 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         const run = readOnly ? services.readDocuments : services.api.transaction
         return await run(async (transaction, database) => {
           const ctx = makeContext(transaction, context, actor, execution.locale, () => contextActive)
-          return services.execution.run({ ...services.execution.current(), actor, context, ...(execution.locale && { locale: execution.locale }), transaction,
+          const checkCancellation = () => {
+            if (ctx.signal?.aborted) throw new OperationError('CANCELLED', 'Operation cancelled.')
+          }
+          checkCancellation()
+          const result = await services.execution.run({ ...services.execution.current(), actor, context, ...(execution.locale && { locale: execution.locale }), transaction,
             ...(!readOnly && { tagTransaction: callback => transaction.participate(() => callback(transaction, database)) }),
             ...(database.receipts && { receipts: database.receipts }), ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
             transaction.participate(() => work(ctx)))
+          // Reject inside the transaction callback so a cancelled write cannot commit.
+          checkCancellation()
+          return result
         })
       } finally { contextActive = false }
     }))
