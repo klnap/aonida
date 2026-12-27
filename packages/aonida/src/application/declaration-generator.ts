@@ -22,14 +22,14 @@ function registration(source: string, key: 'models' | 'modules', symbol: string,
     const array = prop.value
     if (array.type !== 'ArrayExpression' || array.elements.some(item => item?.type !== 'Identifier')) return
     if (name === key) {
-      if (found) return
+      if (found || array.elements.some(item => item?.type === 'Identifier' && item.name === symbol)) return
       found = true
       const start = array.start + 1
       edits.push({ start, end: start, text: symbol + (array.elements.length ? ', ' : '') })
     } else {
       const index = array.elements.findIndex(item => item?.type === 'Identifier' && item.name === move)
       const item = array.elements[index]
-      if (!item || removed) return
+      if (!item || removed || array.elements.slice(index + 1).some(other => other?.type === 'Identifier' && other.name === move)) return
       const next = array.elements[index + 1]
       const previous = array.elements[index - 1]
       const start = previous ? previous.end : item.start
@@ -86,6 +86,14 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   const snippet = { imported, registration: `${key}: [${symbol}]`, removeRootModel: model }
   const plan = { file, owner: kind === 'module' ? name : 'application', content, ...snippet }
   if (current !== undefined) return { ...plan, status: current === content && source.includes(imported) ? 'unchanged' : 'conflict' }
+  async function modelSource() {
+    if (!move) return ''
+    const directory = join(root, 'models')
+    if (!(await lstat(directory)).isDirectory()) throw new Error('Unsafe model directory.')
+    const declaration = await existing(join(directory, move + '.ts'))
+    if (!declaration) throw new Error('Missing model declaration.')
+    return declaration
+  }
   const originalImport = `import ${model} from './models/${move}.js'`
   let edited: string | undefined
   try {
@@ -99,7 +107,8 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
     }
   } catch { edited = undefined }
   if (!edited || symbol === model) return { ...plan, status: 'manual' }
-  const revision = createHash('sha256').update(source).update(content).digest('hex')
+  const movedSource = await modelSource()
+  const revision = createHash('sha256').update(JSON.stringify([source, content, movedSource])).digest('hex')
   if (apply === undefined) return { ...plan, status: 'new', revision }
   if (apply !== revision) throw new Error('Stale preview.')
   await checkDirectories(true)
@@ -108,7 +117,7 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   await writeFile(temporary, imported + '\n' + edited, { flag: 'wx', mode })
   try {
     await writeFile(target, content, { flag: 'wx' })
-    if (await existing(config) !== source) throw new Error('Configuration changed during generation.')
+    if (await existing(config) !== source || await modelSource() !== movedSource) throw new Error('Configuration changed during generation.')
     await rename(temporary, config)
   } finally {
     await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error })

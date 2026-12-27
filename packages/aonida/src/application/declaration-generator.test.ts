@@ -41,3 +41,28 @@ test('preserves computed, stale and symlinked targets', async () => {
     await expect(generateDeclaration(root, 'model', '../escape')).rejects.toThrow('Invalid')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test('a move requires one registration and the same model source reviewed in preview', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'declarations-'))
+  const config = join(root, 'app.config.ts')
+  const source = "import Article from './models/article.js'\nexport default Config({ models: [Article] })"
+  const move = (revision?: string) => generateDeclaration(root, 'module', 'editorial', 'article', revision)
+  try {
+    await writeFile(config, 'export default Config({ models: [] })')
+    const article = await generateDeclaration(root, 'model', 'article')
+    if (!('revision' in article)) throw Error('Expected model preview')
+    await generateDeclaration(root, 'model', 'article', undefined, article.revision)
+    await writeFile(config, source.replace('[Article]', '[Article, Article]'))
+    expect(await move()).toMatchObject({ status: 'manual' })
+    await writeFile(config, source)
+    const preview = await move()
+    if (!('revision' in preview)) throw Error('Expected move preview')
+    const model = join(root, 'models/article.ts')
+    await writeFile(model, article.content + '// author edit\n')
+    await expect(move(preview.revision)).rejects.toThrow('Stale preview')
+    await rm(model)
+    await expect(move()).rejects.toThrow('Missing model')
+    expect(await readFile(config, 'utf8')).toBe(source)
+    expect(await readdir(root)).not.toContain('modules')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
