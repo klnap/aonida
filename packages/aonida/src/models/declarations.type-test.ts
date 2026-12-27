@@ -429,3 +429,21 @@ Config({ models: [customer], encryption: {
   keys: { default: process.env.OLD_KEY!, next: process.env.NEW_KEY! },
   indexKey: process.env.OLD_KEY!,
 } })
+
+async function independentApps() {
+  const exhibit = Model({ name: 'exhibit', schema: { title: text() } })
+  const inventory = exhibit.extend({ schema: { inventoryNumber: text({ required: false }) } })
+  const atlas = Module({ name: 'atlas', models: [exhibit] })
+  const museum = Module({ name: 'museum', extensions: [inventory] })
+  const base = await createApp(Config({ modules: [atlas] }))
+  const local = await createApp(Config({ modules: [atlas], extensions: [inventory] }))
+  const packaged = await createApp(Config({ modules: [museum, atlas] }))
+  const input = { model: 'exhibit', data: { title: 'Vase', inventoryNumber: 'A01' } } as const
+  await local.api.create(input)
+  await packaged.api.create(input)
+  // @ts-expect-error a separate app does not inherit extension fields
+  await base.api.create({ model: 'exhibit', data: { title: 'Vase', inventoryNumber: 'A01' } })
+  // @ts-expect-error the extension is typed through its module
+  await packaged.api.create({ model: 'exhibit', data: { title: 'Vase', inventoryNumber: 23 } })
+}
+void independentApps

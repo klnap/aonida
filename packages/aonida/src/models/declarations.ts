@@ -1,3 +1,4 @@
+import { snapshot } from './snapshot.js'
 import { localizationMode } from './defaults.js'
 import { checkKeys } from '../declaration-checks.js'
 import type * as Fields from './types.js'
@@ -274,6 +275,11 @@ type ModelOptions = Omit<BaseModel, 'id' | 'fields' | 'admin' | 'localization'> 
 
 export type Model = Fields.Model
 type Declared<T extends ModelOptions> = Omit<T, 'schema' | 'dashboard' | 'singleton' | 'localization'> & {
+  extend<const F extends FieldMap>(addition: { readonly schema: F }): {
+    readonly kind: 'model'
+    readonly model: T['name']
+    readonly fields: NamedFields<F>
+  }
   readonly id: T['name']
   readonly singleton: T extends { singleton: infer S extends boolean } ? S : false
   readonly fields: NamedFields<T['schema']>
@@ -299,12 +305,18 @@ export function Model(options: ModelOptions) {
   if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
   checkKeys<ModelOptions>(options, 'model.' + name, { technical: true, allowExtensions: true, encrypted: true, name: true, upload: true, dashboard: true, schema: true, singleton: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
   const mode = localizationMode(localization)
-  return {
-    ...rest, name, id: name, singleton,
+  function extend<const F extends FieldMap>(addition: { readonly schema: F }) {
+    checkKeys(addition, 'model.' + name + '.extend', { schema: true })
+    const fields = normalizeFields(addition.schema, name)
+    if (!fields.length) throw new OperationError('INVALID_MODEL', 'Add fields to extend "' + name + '".')
+    return snapshot({ kind: 'model' as const, model: name, fields })
+  }
+  return Object.defineProperty({
+    ...rest, name, id: name, singleton, extend,
     ...(mode !== undefined && { localization: mode }),
     ...(dashboard && { admin: normalizeDashboard(dashboard) }),
     fields: normalizeFields(schema, name),
-  }
+  }, 'extend', { enumerable: false, writable: false, configurable: false })
 }
 
 export function FieldType<const T extends FieldTypeDefinition>(definition: Exact<T, FieldTypeDefinition>): T {

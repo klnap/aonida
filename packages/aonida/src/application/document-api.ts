@@ -4,14 +4,15 @@ import type { JsonValue } from '../models/types.js'
 import type { CompiledModel } from '../models/schema.js'
 import { OperationError } from '../errors.js'
 
-type Models<T> = T extends { readonly models: readonly (infer M)[] } ? M : never
+type Models<T> = T extends { readonly enabled: false } ? never : T extends { readonly models: readonly (infer M)[] } ? M : never
 type Registered<C> = Models<C> | (C extends { readonly modules: readonly (infer M)[] } ? Models<M> : never)
 type Names<C> = Registered<C> extends { readonly id: infer N extends string } ? N : never
 type Fields<M> = M extends { readonly fields: readonly (infer F)[] } ? F : never
 // Materialize interface-based Media values as JSON records, including framing and poster metadata.
 type JsonShape<T> = T extends object ? { [K in keyof T]: JsonShape<T[K]> } : T
 type Entries<M, K extends string> = M extends { readonly [P in K]: readonly (infer E)[] } ? E : never
-type Contributions<C, K extends string> = Entries<Entries<C, 'modules'>, K>
+type Contributions<C, K extends string> = Entries<Exclude<Entries<C, 'modules'>, { enabled: false }>, K>
+  | (K extends 'extensions' ? Entries<C, K> : never)
 type CustomValue<D> = [D] extends [never] ? JsonValue :
   D extends { dataType: 'number' } ? number :
   D extends { dataType: 'boolean' } ? boolean :

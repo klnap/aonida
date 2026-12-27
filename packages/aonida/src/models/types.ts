@@ -579,7 +579,12 @@ export interface Singleton extends BaseModel {
 
 export type Model = Collection | Singleton
 
+export interface ModelAddition extends ModelExtension {
+  readonly kind: 'model'
+}
+
 export interface ModelExtension {
+  readonly kind?: 'model'
   readonly model: string
   readonly fields: readonly Field[]
 }
@@ -797,6 +802,7 @@ export interface LocaleMetadata {
 }
 
 export interface AppDefinition {
+  readonly extensions?: readonly ModelAddition[]
   readonly defaults?: { readonly model?: import('./defaults.js').ModelDefaults }
   readonly encryption?: import('../encryption.js').EncryptionConfig
   readonly inactiveModules?: readonly Module[]

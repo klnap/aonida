@@ -236,7 +236,8 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const encryption = config.encryption === undefined ? undefined : protection(config.encryption)
   if (config.providers?.cache !== undefined) cacheSettings(config.providers.cache)
   validateTranslationConfig(config.providers?.translation, config.translation)
-  const orderedModules = resolveModules([...nativeModules, ...config.modules ?? []])
+  const orderedModules = resolveModules([...nativeModules, ...config.modules ?? []].sort((a, b) =>
+    a?.name < b?.name ? -1 : a?.name > b?.name ? 1 : 0))
   // Validate named operation contributions before opening database connections.
   if (!encryption?.stableIndex && orderedModules.some(module => module.operations?.some(op => op.idempotent)))
     throw new OperationError('INVALID_CONFIG', 'Idempotent operations require encryption with stable index material.')
@@ -389,6 +390,8 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
     if (!current) return
     const ownerFor = (model: string, field?: string) => {
       const rootName = field?.split(/[.[]/)[0]
+      if (config.extensions?.some(extension => extension.model === model &&
+        extension.fields.some(item => item.name === rootName))) return
       return orderedModules.find(module => module.extensions?.some(extension =>
         extension.model === model && extension.fields.some(item => item.name === rootName))) ??
         orderedModules.find(module => module.models?.some(item => item.id === model))
@@ -443,6 +446,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   }
   const normalized: AppDefinition = {
     pagination: contentOptions.pagination,
+    ...(config.extensions && { extensions: config.extensions }),
     ...(config.defaults && { defaults: structuredClone(config.defaults) }),
     models: config.models.map(copyModel),
     ...(config.dashboard ? { dashboard: structuredClone(config.dashboard) } : {}),

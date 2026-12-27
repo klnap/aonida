@@ -1,6 +1,7 @@
+import { snapshot } from './snapshot.js'
 import type { Operation, OperationResult } from '../application/instance.js'
 import type { ZodObject, input, output } from 'zod'
-import type { Module as ModuleContract, ModuleServiceContext } from './types.js'
+import type { ModelAddition, Module as ModuleContract, ModuleServiceContext } from './types.js'
 import { normalizeFields, type BlockInput, type FieldMap, type NamedFields } from './declarations.js'
 import { ConfigurationError } from '../errors.js'
 
@@ -25,9 +26,9 @@ type Base = Omit<
   'options' | 'enabled' | 'services' | 'setup' | 'api' | '__requiresConfiguration' | 'blocks' | 'extensions'
 > & {
   readonly blocks?: readonly BlockInput[]
-  readonly extensions?: readonly { readonly model: string; readonly fields: FieldMap }[]
+  readonly extensions?: readonly (ModelAddition | { readonly model: string; readonly fields: FieldMap })[]
 }
-type Contribution<T> = T extends { readonly fields: infer F extends FieldMap }
+type Contribution<T> = T extends ModelAddition ? T : T extends { readonly fields: infer F extends FieldMap }
   ? Omit<T, 'fields'> & { readonly fields: NamedFields<F> }
   : never
 type Contributions<T> = T extends readonly (infer Entry)[] ? readonly Contribution<Entry>[] : never
@@ -133,13 +134,6 @@ export function validMethods(api: object, operations = false) {
     })
 }
 
-// Snapshot author-owned data without cloning schema instances or opaque operation identities.
-function snapshot(value: unknown): unknown {
-  if (Array.isArray(value)) return Object.freeze(value.map(snapshot))
-  if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return value
-  return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, item]) => [key, snapshot(item)])))
-}
-
 function declareModule(source: Base & { options?: ZodObject; api?: object }) {
   if (
     !source ||
@@ -182,7 +176,7 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
     } : api }),
     ...(definition.permissions && { permissions: immutable(definition.permissions) }),
     ...(blocks && { blocks: blocks.map(block => ({ ...block, fields: normalizeFields(block.fields, block.id) })) }),
-    ...(extensions && { extensions: extensions.map(extension => ({
+    ...(extensions && { extensions: extensions.map(extension => 'kind' in extension ? extension : ({
       ...extension, fields: normalizeFields(extension.fields, extension.model),
     })) }),
   }
