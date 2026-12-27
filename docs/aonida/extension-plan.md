@@ -19,6 +19,54 @@ Each declaration has one operation. `zone`, `replace`, `wrap`, `configure` and `
 
 The original owner-scoped API remains available through `DashboardExtension({ id, plan })` and through `extensions` entries with `id` and `plan`. A plan entry uses `{ id, operation, target }`. IDs are stable within each extension owner and are namespaced as `owner.entry` in metadata. `before`, `after` and numeric `order` define deterministic placement; `?id` marks an optional positioning reference. Missing required references and cycles fail during registration. Single-target conflicts are rejected when their filters overlap.
 
+## Built-in target inventory
+
+The public `dashboardPlanTargetInventory` is the authoritative inventory exported by `aonida/dashboard`. Each record gives the stable target ID, target kind, built-in owner, accepted operations and context keys available from that target or its active view. All context values are optional. `zone` is valid only for a zone target. `configure`, `wrap`, `replace` and `remove` apply to either kind. A move destination must be a zone. A built-in action can move without a custom component only when its registry entry has a renderer.
+
+| Target ID | Kind | Owner | Supported operations | Context |
+| --- | --- | --- | --- | --- |
+| `shell.root` | element | `aonida` | configure, wrap, replace, remove, move | view |
+| `shell.sidebar` | element | `aonida` | configure, wrap, replace, remove, move | view |
+| `shell.header` | element | `aonida` | configure, wrap, replace, remove, move | view |
+| `shell.header.actions` | zone | `aonida` | zone, configure, wrap, replace, remove, move | view |
+| `shell.main` | element | `aonida` | configure, wrap, replace, remove, move | view |
+| `sidebar.header` | zone | `aonida` | zone, configure, wrap, replace, remove, move | view |
+| `sidebar.navigation` | zone | `aonida` | zone, configure, wrap, replace, remove, move | view |
+| `sidebar.footer` | zone | `aonida` | zone, configure, wrap, replace, remove, move | view |
+| `page.root` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `page.header` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `page.heading` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `page.title` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `page.description` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `page.actions` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `page.toolbar` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `page.body` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `page.content` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `page.aside` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `section.root` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `section.header` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `section.title` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `section.description` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `section.actions` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `section.content` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `field.root` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
+| `field.label` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
+| `field.description` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
+| `field.control` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
+| `field.error` | element | `aonida` | configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
+| `field.actions` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, locale, view, field, canWrite |
+| `editor.fields` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `editor.tabs` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `editor.status` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `editor.save` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `editor.publish` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `editor.preview` | element | `aonida` | configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `editor.metadata` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `editor.revisions` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+| `editor.localization` | zone | `aonida` | zone, configure, wrap, replace, remove, move | model, documentId, locale, stage, view, canWrite |
+
+The built-in owner is `aonida`. Application declarations compile under the `app` owner and module declarations use their registered module owner. The inventory intentionally does not claim ownership of module or application slots.
+
 `ExtensionPoint` applies replacement, configuration, wrapping, removal and movement to its standard children, then renders registered zone contributions. Pass `automatic={false}` to leave placement to explicit `<Slot name="..." />` children. A slot resolves the same compiled plan, with recursion protection. The compiled plan is indexed by target and scoped to each Dashboard instance. `dashboardPlanTargets` lists the built-in target names for tooling; custom target strings remain supported.
 
 Extensions are trusted application UI. Server authorization remains authoritative; extension visibility and context do not grant permissions.

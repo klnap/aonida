@@ -1,4 +1,4 @@
-import { Dashboard, DashboardExtension, Editor, useEditor } from 'aonida/dashboard'
+import { Dashboard, DashboardExtension, Editor, Field, FormController, useEditor } from 'aonida/dashboard'
 import { Button, Card, CardContent, CardHeader, CardTitle } from 'aonida/ui'
 import type { DashboardInjectionContext, DashboardPlanEntry } from 'aonida/dashboard'
 import { useTranslation } from 'react-i18next'
@@ -24,18 +24,28 @@ function ArticleEditorLayout({ children }: { readonly children?: ReactNode }) {
 
 function SeoAside() {
   const { t } = useTranslation('dashboard')
-  return <Card>
+  return <Card data-playground-seo-panel="">
     <CardHeader><CardTitle>{t('developer.dashboardExamples.seoPreview')}</CardTitle></CardHeader>
     <CardContent><p className="text-sm text-ui-fg-subtle">{t('developer.dashboardExamples.seoGuidance')}</p></CardContent>
   </Card>
 }
 
-function SlugControl({ context, children }: { readonly context: DashboardInjectionContext; readonly children?: ReactNode }) {
-  const { t } = useTranslation('dashboard')
-  return <div className="grid gap-1">
-    {children}
-    {context.field === 'slug' ? <p className="text-xs text-ui-fg-subtle">{t('developer.dashboardExamples.slugGuidance')}</p> : null}
-  </div>
+function SlugControl({ context }: { readonly context: DashboardInjectionContext }) {
+  const editor = useEditor()
+  const definition = editor.model.fields.find(field => field.name === context.field)
+  if (!definition) return null
+  return <Field name={definition.name}>
+    <Field.Label optional={!definition.required}>{definition.label}</Field.Label>
+    {definition.description ? <Field.Description>{definition.description}</Field.Description> : null}
+    <FormController name={definition.name} control={editor.form.store.control} render={({ field, fieldState }) => <>
+      <Field.Control {...field} value={field.value ?? ''} aria-invalid={fieldState.invalid} data-playground-slug-control="" />
+      <Field.Error>{fieldState.error?.message}</Field.Error>
+    </>} />
+  </Field>
+}
+
+function ArticleTitle({ children }: { readonly children?: ReactNode }) {
+  return <div className="rounded-md border border-ui-border-base px-2 py-1" data-example-title="">{children}</div>
 }
 
 function ArticlePageAction() {
@@ -55,7 +65,8 @@ function ExampleModuleAction() {
 export const dashboardExampleDeclarations = Dashboard({ extensions: [
   { name: 'custom-article-editor', wrap: 'editor.fields', models: ['articles'], views: ['document'], component: ArticleEditorLayout },
   { name: 'article-seo-aside', zone: 'page.aside', models: ['articles'], views: ['document'], component: SeoAside },
-  { name: 'article-slug-control', wrap: 'field.control', models: ['articles'], views: ['document'], fields: ['slug'], component: SlugControl },
+  { name: 'article-title', wrap: 'page.title', models: ['articles'], views: ['document'], component: ArticleTitle },
+  { name: 'article-slug-control', replace: 'field.control', models: ['articles'], views: ['document'], fields: ['slug'], component: SlugControl },
   { name: 'article-page-action', zone: 'page.actions', models: ['articles'], views: ['document'], component: ArticlePageAction },
   { name: 'move-publish-to-toolbar', move: 'editor.publish', to: 'page.toolbar', models: ['articles'], views: ['document'] },
 ] }).extensions
