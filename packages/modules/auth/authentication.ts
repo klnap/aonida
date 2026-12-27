@@ -622,7 +622,13 @@ export function createAuthentication(options: AuthenticationOptions, application
               OR (NOT $4::boolean AND NOT EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.user_id)))`, [sessionId, userId, lifetime, trusted.superAdmin])
         if (!current.rowCount) return undefined
         if (!options.resolveUserAccess) return trusted.superAdmin ? trusted : undefined
-        const access = await options.resolveUserAccess(userId)
+        let access
+        try {
+          access = await options.resolveUserAccess(userId)
+        } catch {
+          options.logger({ level: 'error', component: 'authentication', event: 'role-refresh.failed', code: 'AUTH_UNAVAILABLE' })
+          return undefined
+        }
         if (!access || access.status !== 'active' || access.superAdmin !== trusted.superAdmin) return undefined
         const refreshed = registerActor<HumanActor>({ ...trusted, permissions: [...access.permissions], roles: access.roles.map(role => role.id) })
         names.set(refreshed, names.get(trusted) ?? {})
