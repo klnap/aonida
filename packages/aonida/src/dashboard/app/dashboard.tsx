@@ -67,6 +67,7 @@ import { normalizeMediaView } from '../api/media-state.js'
 import { DashboardExtensionsContext, DashboardModelIconsContext, registerDashboardExtensions } from '../extensions/dashboard-actions.js'
 import type { DashboardActionIcon, DashboardExtension } from '../extensions/dashboard-actions.js'
 import { InspectorExtensionsContext } from '../extensions/inspector-extensions.js'
+import { DashboardInspector } from '../extensions/dashboard-inspector.js'
 import { CommandPalette } from '../navigation/command-palette.js'
 import type { CommandEntry } from '../extensions/dashboard-actions.js'
 import type { DashboardHomePreferences as HomePreferences } from '../extensions/dashboard-views.js'
@@ -395,7 +396,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     ? <AuthenticationView required={bootstrap.error} />
     : <BootstrapState error={bootstrap.error} />
   if (!bootstrap.data || unavailable) return <BootstrapState error={bootstrap.error} retrying={bootstrap.isFetching} />
-  return <DashboardExtensionsContext.Provider value={allowed}>
+  const dashboard = <DashboardExtensionsContext.Provider value={allowed}>
     <DashboardPlanContext.Provider value={extensionPlan}>
     <SlotAccess.Provider value={bootstrap.data}>
     <DashboardExtensionProviders>
@@ -408,6 +409,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     </SlotAccess.Provider>
     </DashboardPlanContext.Provider>
   </DashboardExtensionsContext.Provider>
+  return import.meta.env?.DEV ? <DashboardInspector plan={extensionPlan}>{dashboard}</DashboardInspector> : dashboard
 }
 
 function LocalizedDashboard({ instance, resources, documentLanguage }: {
