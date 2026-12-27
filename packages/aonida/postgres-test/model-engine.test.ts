@@ -2,8 +2,9 @@ import { expect, test } from 'vite-plus/test'
 import { compileAppSchema, createAppServices } from '../src/application/app-services.js'
 import { compilePostgresSchema, postgres } from '../src/database/postgres/index.js'
 import { diffSchema, migrate } from '../src/database/postgres/migrations.js'
-import { Model, text, FieldType } from '../src/models/declarations.js'
-import { Module } from '../src/models/module-definition.js'
+import { Model, Module, FieldType } from 'aonida'
+import { text } from 'aonida/fields'
+import { createContentHTTPAPI } from '../src/api/content-api.js'
 import { generateContentTypes } from '../src/typegen/typegen.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
@@ -56,14 +57,36 @@ test('extract a populated CRM model, then add a package field without changing p
     try {
       const original = await source.api.create({ model, data: { title: 'First' } })
       const key = { model, id: original.id }
+      async function publicTitle(runtime: typeof source) {
+        const http = createContentHTTPAPI(
+          runtime,
+          {
+            actor: async () => {
+              throw new Error('Unexpected credential lookup')
+            },
+          },
+          (actor, source, work) =>
+            runtime.execution.run({ context: { source } }, () => work(actor)),
+        )
+        const response = await http.request('/api/content/v1/query', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ operation: 'findById', ...key, select: { title: true } }),
+        })
+        expect(response.status).toBe(200)
+        return response.json()
+      }
+      expect(await publicTitle(source)).toEqual({ title: 'First' })
       expect(await diffSchema({ url, schema: compilePostgresSchema(reusable) })).toEqual([])
       const moved = await createAppServices({ ...packaged, database: postgres({ url }) })
       try {
         expect(moved.permissions.get('model.prospect:read')).toEqual(
           source.permissions.get('model.prospect:read'),
         )
+        expect(await publicTitle(moved)).toEqual({ title: 'First' })
         expect(await moved.api.findById(key)).toMatchObject({ title: 'First' })
         await moved.api.update({ ...key, expectedVersion: 1, data: { title: 'Second' } })
+        expect(await publicTitle(source)).toEqual({ title: 'Second' })
         await expect(moved.api.publish({ ...key, expectedVersion: 2 })).rejects.toMatchObject({
           code: 'PUBLISHING_DISABLED',
         })
