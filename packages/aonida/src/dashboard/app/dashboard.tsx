@@ -7,7 +7,8 @@ import { CollectionView } from '../models/views/collection-view.js'
 import { DocumentView } from '../models/views/document-view.js'
 import { SingletonView } from '../models/views/singleton-view.js'
 import { CreateView } from '../models/views/create-view.js'
-import { InjectionZone, SlotAccess } from '../extensions/injection-zone.js'
+import { DashboardPlanContext, InjectionZone, SlotAccess } from '../extensions/injection-zone.js'
+import { compileDashboardPlan } from '../extensions/plan.js'
 import { DashboardExtensionProviders, DashboardPresentation, DashboardView, useDashboardView } from '../extensions/dashboard-views.js'
 import type { DashboardQuerySession } from '../extensions/dashboard-views.js'
 import { getDocumentTitle, translationFilter } from 'aonida/contracts/dashboard'
@@ -375,6 +376,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   const models = bootstrap.data?.models
   const moduleIds = bootstrap.data?.dashboardModules
   const allowed = useMemo(() => visibleExtensions(extensions, moduleIds), [extensions, moduleIds])
+  const extensionPlan = useMemo(() => compileDashboardPlan(allowed), [allowed])
   const pages = useMemo(() => [...configuration.pages, ...allowed.flatMap(extension =>
     (extension.pages ?? []).filter(page => !page.administratorOnly || bootstrap.data?.administrator !== false))],
   [configuration.pages, allowed, bootstrap.data?.administrator])
@@ -394,6 +396,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     : <BootstrapState error={bootstrap.error} />
   if (!bootstrap.data || unavailable) return <BootstrapState error={bootstrap.error} retrying={bootstrap.isFetching} />
   return <DashboardExtensionsContext.Provider value={allowed}>
+    <DashboardPlanContext.Provider value={extensionPlan}>
     <SlotAccess.Provider value={bootstrap.data}>
     <DashboardExtensionProviders>
     <InspectorExtensionsContext.Provider value={inspectors}>
@@ -403,6 +406,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     </InspectorExtensionsContext.Provider>
     </DashboardExtensionProviders>
     </SlotAccess.Provider>
+    </DashboardPlanContext.Provider>
   </DashboardExtensionsContext.Provider>
 }
 
