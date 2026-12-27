@@ -1,7 +1,7 @@
 import { Model } from 'aonida'
 import { reference, text } from 'aonida/fields'
 
-export const orderActivity = Model({
+export default Model({
   name: 'orderActivity',
   label: 'Order activity',
   localization: 'none',

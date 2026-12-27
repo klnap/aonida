@@ -1,7 +1,7 @@
 import { Model } from 'aonida'
 import { identifier, text } from 'aonida/fields'
 
-export const Categories = Model({
+export default Model({
   name: 'categories',
   content: { public: true },
   labels: { singular: 'Category', plural: 'Categories' },

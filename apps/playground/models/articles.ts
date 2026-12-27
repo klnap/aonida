@@ -2,7 +2,7 @@ import { Model } from 'aonida'
 import { array, blocks, boolean, group, link, media, reference, richText, text, textarea } from 'aonida/fields'
 import { Hero } from '@aonida/example-module'
 
-export const Articles = Model({
+export default Model({
   name: 'articles',
   allowExtensions: ['example'],
   content: { public: true },

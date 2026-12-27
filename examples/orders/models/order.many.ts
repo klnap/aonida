@@ -2,7 +2,7 @@ import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
-export const order = Model({
+export default Model({
   name: 'order',
   label: 'Orders',
   localization: 'none',

@@ -212,7 +212,7 @@ Use a matching application build and authoritative writable PostgreSQL primary f
 
 ```ts
 import { Config, memoryCache } from 'aonida'
-import { article } from './src/models/article.many.js'
+import article from './src/models/article.many.js'
 
 export default Config({
   database: { url: process.env.DATABASE_URL! },

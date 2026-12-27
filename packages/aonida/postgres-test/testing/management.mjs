@@ -5,7 +5,7 @@ import { DashboardClient } from '../../src/dashboard/api/client.js'
 import { expect } from 'vite-plus/test'
 import { createAppHost } from '../../src/application/instance.js'
 import { createAdminAPI } from '../../src/api/admin-api.js'
-import { Categories } from '../../../../apps/playground/models/categories.js'
+import Categories from '../../../../apps/playground/models/categories.js'
 import { migrate } from '../../src/database/postgres/migrations.js'
 import {
   aonidaRepositoryRoot,

@@ -4,7 +4,7 @@ import { media, reference, text } from 'aonida/fields'
 import { localStorage } from 'aonida/storage/local'
 import { smtpAdapter } from 'aonida/email/smtp'
 import { z } from 'zod'
-import { orders } from './orders.module.js'
+import orders from './orders.module.js'
 
 const asset = Model({ name: 'asset', upload: true, localization: 'none', schema: { alt: text({ required: false }) } })
 const author = Model({ name: 'author', localization: 'none', schema: { name: text({ required: false }) } })

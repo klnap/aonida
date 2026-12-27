@@ -1,7 +1,7 @@
 import { Model } from 'aonida'
 import { mediaFraming, reference, text } from 'aonida/fields'
 
-export const Assets = Model({
+export default Model({
   name: 'assets',
   labels: { singular: 'Asset', plural: 'Assets' },
   localization: 'none',

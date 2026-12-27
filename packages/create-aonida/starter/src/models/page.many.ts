@@ -1,7 +1,7 @@
 import { Model } from 'aonida'
 import { text, richText } from 'aonida/fields'
 
-export const page = Model({
+export default Model({
   name: 'page',
   labels: { singular: 'Page', plural: 'Pages' },
   lifecycle: { drafts: true, revisions: true },

@@ -1,7 +1,7 @@
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const Downloads = Model({
+export default Model({
   name: 'downloads',
   labels: { singular: 'Download', plural: 'Downloads' },
   localization: 'none',

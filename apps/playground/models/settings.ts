@@ -1,7 +1,7 @@
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const Settings = Model({
+export default Model({
   singleton: true,
   name: 'site-settings',
   content: { public: true },

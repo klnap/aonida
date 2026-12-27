@@ -44,8 +44,8 @@ The generated project has one primary configuration, `app.config.ts`:
 ```ts
 import { Config } from 'aonida'
 import { env } from './src/env.server.js'
-import { article } from './src/models/article.many.js'
-import { page } from './src/models/page.many.js'
+import article from './src/models/article.many.js'
+import page from './src/models/page.many.js'
 
 export default Config({
   database: { url: env.DATABASE_URL! },
@@ -60,7 +60,7 @@ import { Model } from 'aonida'
 import { text, textarea, richText } from 'aonida/fields'
 import { z } from 'zod'
 
-export const article = Model({
+export default Model({
   name: 'article',
   labels: { singular: 'Article', plural: 'Articles' },
   lifecycle: { drafts: true, revisions: true },

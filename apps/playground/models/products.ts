@@ -1,7 +1,7 @@
 import { Model } from 'aonida'
 import { array, blocks, group, identifier, media, number, reference, table, text } from 'aonida/fields'
 
-export const Products = Model({
+export default Model({
   name: 'products',
   labels: { singular: 'Product', plural: 'Products' },
   lifecycle: { drafts: true, revisions: true },

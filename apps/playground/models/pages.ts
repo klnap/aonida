@@ -1,7 +1,7 @@
 import { Model } from 'aonida'
 import { text, textarea } from 'aonida/fields'
 
-export const Pages = Model({
+export default Model({
   name: 'pages',
   content: { public: true },
   labels: { singular: 'Page', plural: 'Pages' },

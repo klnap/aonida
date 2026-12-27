@@ -18,7 +18,7 @@ export const Hero = {
   fields: { title: text({ required: false }), description: textarea({ required: false }) },
 } as const
 
-export const Example = Module({
+export default Module({
   name: 'example',
   dashboardTranslations: { en: { callout: { title: 'Callout', group: 'Custom' }, navigation: { reference: 'Module reference' } } },
   models: [ExampleRecord],
