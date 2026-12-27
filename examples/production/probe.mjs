@@ -86,7 +86,7 @@ if (mode === 'seed') {
 }
 const app = await createApp(config)
 try {
-  const identity = await app.auth.authenticate(new Request(origin, { headers: { cookie: data.cookie } }))
+  const identity = await app.run(({ auth }) => auth.authenticate(new Request(origin, { headers: { cookie: data.cookie } })))
   assert.equal(identity.status, 'ok')
   const access = { actor: identity.actor }
   const op = run => app.api.execute(Operation.mutation({
@@ -100,7 +100,7 @@ try {
     } }, access)
     data.article = doc.id
     save()
-    if (profile !== 'A') await app.locale.registerLocale({ code: 'pl' })
+    if (profile !== 'A') await app.run(({ locale }) => locale.registerLocale({ code: 'pl' }))
     await op(async docs => {
       const target = { model: 'article', id: doc.id }
       const last = profile === 'A' ? doc : await docs.createLocale({
@@ -143,7 +143,7 @@ try {
   if (mode === 'delete') {
     assert.ok(data.later && data.later !== data.asset)
     assert.deepEqual((await http(file(data.later), null, multi ? 'peer' : 'cms')).body, png)
-    await app.media.delete({ model: 'asset', id: data.later }, access)
+    await app.run(({ media }) => media.delete({ model: 'asset', id: data.later }, access))
     assert.equal((await http(file(data.later))).status, 404)
     delete data.later
     save()

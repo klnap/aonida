@@ -9,7 +9,7 @@ import { createAppHost } from '../src/application/instance.js'
 import { memoryCache } from '../src/providers/cache/memory.js'
 import { cache, importExport, modules } from '../src/application/facades.js'
 
-test('only successful hosts become defaults and draining scopes cannot cross hosts', async () => {
+test('no host becomes a default and draining scopes cannot cross hosts', async () => {
   await withDatabase(async (url) => {
     await migrate({ url, folder: playgroundMigrations })
     const config = {
@@ -32,7 +32,7 @@ test('only successful hosts become defaults and draining scopes cannot cross hos
         ],
       }),
     ).rejects.toThrow(/startup probe/)
-    expect(() => get('key')).toThrow(/No initialized/)
+    expect(() => get('key')).toThrow(/No active execution/)
     const first = await createAppHost(config)
     const started = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
@@ -52,13 +52,16 @@ test('only successful hosts become defaults and draining scopes cannot cross hos
     })
     try {
       await started.promise
-      expect(importExport.available).toBe(false)
-      expect(modules.has('second')).toBe(false)
-      await cache.set('key', 'first')
+      expect(() => get('key')).toThrow(/No active execution/)
+      await first.dispatch(async () => {
+        expect(importExport.available).toBe(false)
+        expect(modules.has('second')).toBe(false)
+        await cache.set('key', 'first')
+      })
       release.resolve()
       const second = await pending
       try {
-        expect(() => get('key')).toThrow(/Multiple/)
+        expect(() => get('key')).toThrow(/No active execution/)
         await second.dispatch(async () => {
           expect(importExport.available).toBe(true)
           const bytes = new TextEncoder().encode('title\nNews\n')
@@ -89,7 +92,8 @@ test('only successful hosts become defaults and draining scopes cannot cross hos
         const closing = second.close()
         finish.resolve()
         await Promise.all([work, closing])
-        expect(await get('key')).toBe('first')
+        expect(() => get('key')).toThrow(/No active execution/)
+        expect(await first.dispatch(() => get('key'))).toBe('first')
       } finally {
         await second.close()
       }
@@ -98,10 +102,10 @@ test('only successful hosts become defaults and draining scopes cannot cross hos
       await first.close()
       await (await pending).close()
     }
-    expect(() => get('key')).toThrow(/No initialized/)
+    expect(() => get('key')).toThrow(/No active execution/)
     const fresh = await createAppHost({ ...config, providers: { cache: memoryCache() } })
     try {
-      expect(await get('key')).toBeUndefined()
+      expect(await fresh.dispatch(() => get('key'))).toBeUndefined()
     } finally {
       await fresh.close()
     }
@@ -138,12 +142,12 @@ test('model validators and hooks restore their owning module during root writes'
       },
     ],
   })
-  await fixture(feature, async ({ actor }) => {
+  await fixture(feature, async ({ actor, host }) => host.dispatch(async () => {
     await api.create({ model: 'item', data: { title: 'Book' } }, { actor })
     expect(calls).toContain('validate')
     expect(calls).toContain('hook')
     expect(modules.has('catalog')).toBe(true)
-  })
+  }))
 })
 
 test('transaction entry preserves transport cancellation and verified correlation', async () => {
@@ -160,5 +164,37 @@ test('transaction entry preserves transport cancellation and verified correlatio
     await host.runRequest(actor, 'studio', async () => {
       expect(await api.execute(probe, 'ignored')).toBe(actor.id)
     }, 'trusted-id', request)
+  })
+})
+
+test('public instances expose only their own module services and explicit scopes', async () => {
+  const { createApp } = await import('../src/application/instance.js')
+  const atlas = Module({
+    name: 'atlas', extensionPoints: { labels: z.object({ name: z.string() }) },
+    api: ({ contributions }) => ({ names: () => contributions.labels.map(label => label.name) }),
+  })
+  const addition = atlas.extend({ labels: [{ name: 'museum' }] })
+  await withDatabase(async url => {
+    await migrate({ url, folder: playgroundMigrations })
+    const config = { models: [], modules: [atlas], database: { url, migrations: playgroundMigrations } }
+    const a = await createApp({ ...config, extensions: [addition] })
+    try {
+      const b = await createApp(config)
+      try {
+        expect(a).not.toHaveProperty('modules')
+        expect(a).not.toHaveProperty('auth')
+        expect(Object.isFrozen(a.services)).toBe(true)
+        expect(a.services.atlas.names()).toEqual(['museum'])
+        expect(b.services.atlas.names()).toEqual([])
+        expect(() => modules.get('atlas')).toThrow(/No active execution/)
+        await a.run(({ auth }) => {
+          expect(auth.actor).toBeUndefined()
+          expect(modules.has('atlas')).toBe(true)
+        })
+      } finally { await b.close() }
+      expect(() => b.services.atlas.names()).toThrow(/unavailable/)
+      expect(a.services.atlas.names()).toEqual(['museum'])
+    } finally { await a.close() }
+    await expect(a.run(() => false)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
   })
 })

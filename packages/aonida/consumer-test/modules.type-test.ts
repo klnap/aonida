@@ -23,9 +23,9 @@ const loans = Module<ModulePeers<typeof inventory> & {
 }>()({
   name: 'loans',
   modules: { required: ['inventory'], optional: ['calendar'] },
-  api: ({ modules, app }) => ({
+  api: ({ modules }) => ({
     available: () => modules.get('inventory').available(),
-    check: (id: string) => app.modules.optional('calendar', (peer) => peer.check(id)),
+    check: (id: string) => modules.optional('calendar', (peer) => peer.check(id)),
     denied() {
       // @ts-expect-error not a declared dependency
       modules.has('payments')
@@ -38,10 +38,10 @@ const config = Config({
   modules: [inventory, loans(), payments({ enabled: false })],
 })
 const app = await createApp(config)
-const count: number = app.modules.get('inventory').available()
-const length: number | undefined = app.modules.get('inventory').titleLength()
-const result: boolean | undefined = await app.modules.optional('loans', (api) => api.check('a'))
-const maybe: number | undefined = app.modules.optional('inventory', (api) => api.available())
+const count: number = app.services.inventory.available()
+const length: number | undefined = app.services.inventory.titleLength()
+const result: boolean | undefined = await app.services.loans.check('a')
+const maybe: number | undefined = app.services.inventory.available()
 void [count, length, result, maybe]
 const other = await createApp(
   Config({
@@ -49,12 +49,19 @@ const other = await createApp(
     modules: [inventory({ stock: 5, title: 'Book', enabled: Math.random() > 0.5 })],
   }),
 )
+// @ts-expect-error use explicit services
+app.modules
+// @ts-expect-error native providers belong to execution context
+app.auth
+// @ts-expect-error conditional registrations may be disabled
+other.services.inventory.available()
+other.services.inventory?.available()
 // @ts-expect-error separate registry
-other.modules.get('loans')
+other.services.loans
 // @ts-expect-error implementation not exposed
-app.modules.get('inventory').repository
+app.services.inventory.repository
 // @ts-expect-error result is not any
-app.modules.get('inventory').available().unknown()
+app.services.inventory.available().unknown()
 // @ts-expect-error unknown option
 inventory({ missing: true })
 // @ts-expect-error invalid option type
@@ -69,10 +76,10 @@ payments({ enabled: true })
 app.container
 const empty = await createApp(Config({ database }))
 // @ts-expect-error a concrete empty application has no registered modules
-empty.modules.has('inventory')
+empty.services.inventory
 // @ts-expect-error disabled facade is unavailable
-app.modules.get('payments').charge()
-const disabled: undefined = app.modules.optional('payments')
+app.services.payments.charge()
+const disabled: undefined = app.services.payments
 void disabled
 
 const approvals = Module({
@@ -81,12 +88,12 @@ const approvals = Module({
   api: { approve: (loanId: string) => ({ loanId }) },
 })
 const host = await createApp(Config({ database, modules: [approvals] }))
-const approved: string = host.modules.get('approvals').approve('a').loanId
+const approved: string = host.services.approvals.approve('a').loanId
 void approved
 // @ts-expect-error object APIs preserve parameter types
-host.modules.get('approvals').approve(123)
+host.services.approvals.approve(123)
 // @ts-expect-error object APIs preserve result types
-host.modules.get('approvals').approve('a').unknown()
+host.services.approvals.approve('a').unknown()
 
 import { Operation } from 'aonida'
 const availability = Operation.query({
@@ -95,7 +102,7 @@ const availability = Operation.query({
 })
 const stock = Module({ name: 'stock', api: { availability, label: () => 'Stock' } })
 const application = await createApp(Config({ database, modules: [stock] }))
-const stockApi = application.modules.get('stock')
+const stockApi = application.services.stock
 const answer: boolean = (await stockApi.availability({ id: 'book' })).available
 void answer
 // @ts-expect-error input keeps its Zod contract

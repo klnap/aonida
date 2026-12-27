@@ -50,7 +50,7 @@ aonida models:inspect product --storage
 Finish protected project setup and select a locale. In an authenticated server handler with permission to create and read both models, save some content.
 
 ```ts
-const identity = await app.auth.authenticate(request)
+const identity = await app.run(({ auth }) => auth.authenticate(request))
 if (identity.status !== 'ok') throw new Error('Sign in first')
 const options = { actor: identity.actor }
 await app.api.create({ model: 'category', data: { title: 'Kitchen' } }, options)

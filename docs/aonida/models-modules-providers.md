@@ -180,8 +180,8 @@ const config = Config({
 })
 const app = await createApp(config)
 try {
-  const available = await app.modules.get('loans').canLend(5)
-  console.log(available, app.modules.has('payments'))
+  const available = await app.services.loans.canLend(5)
+  console.log(available, app.services.payments !== undefined)
 } finally {
   await app.close()
 }
@@ -254,11 +254,11 @@ App composition accepts declarations and provider instances; importing module or
 
 The optional import/export module owns JSON, CSV and XLSX import and export, plus its background jobs. Register `importExportModule` in `modules`. Background operations require the native PostgreSQL job store and explicitly private, durable `providers.storage.private`; without it, bounded synchronous operations remain available and background operations are not advertised.
 
-Authentication is the native `auth` module. Configure [browser sessions and access](authorization-publication.md#authentication-and-session-management) through `authentication`. The module owns human and machine credentials. `app.auth` exposes the application authentication boundary, while IAM operations remain permission-checked through the Admin API and module operations.
+Authentication is the native `auth` module. Configure [browser sessions and access](authorization-publication.md#authentication-and-session-management) through `authentication`. The module owns human and machine credentials. Use `app.run(({ auth }) => auth.authenticate(request))` at the application boundary. IAM operations still require permission through the Admin API and module operations.
 
-`app.notifications` owns persistent in-app notifications. Notification email is not currently a registered delivery channel. `app.email.send(...)` performs synchronous provider delivery and resolves with the provider's acceptance result; it does not enqueue mail. Queue delivery must be explicitly scheduled by the calling feature, and a missing email adapter uses a development sink rather than blocking unrelated application startup.
+The scoped `notifications` service owns persistent in-app notifications. Notification email is not currently a registered delivery channel. `app.email.send(...)` performs synchronous provider delivery and resolves with the provider's acceptance result; it does not enqueue mail. Queue delivery must be explicitly scheduled by the calling feature, and a missing email adapter uses a development sink rather than blocking unrelated application startup.
 
-`app.locale` combines project locale management and optional translation suggestions. Localized content remains available without a translation provider; translation requests fail explicitly when no translation adapter is configured. A timeout or cancellation stops the local wait and signals the adapter. The provider may still process or bill the request. The framework does not retry or save suggestions automatically.
+The scoped `locale` service combines project locale management and optional translation suggestions. Localized content remains available without a translation provider; translation requests fail explicitly when no translation adapter is configured. A timeout or cancellation stops the local wait and signals the adapter. The provider may still process or bill the request. The framework does not retry or save suggestions automatically.
 
 Browser processing, media storage, upload transport, and optional server processing remain separate capabilities.
 
@@ -308,7 +308,7 @@ try {
 }
 ```
 
-The raw API supports byte arrays and streams. Use `get`, `stat`, `exists`, `delete` and asynchronous `list({ limit, after })` on the selected store. The default limit is 100 and the maximum is 1,000. Pass the last key from the previous page as `after`. Managed-only providers can reject unsupported raw operations. Unknown names fail explicitly. Providers must implement an isolated `raw` adapter to support raw operations. LocalStorage keeps managed objects inaccessible to raw keys, limits logical keys to 140 UTF-8 bytes and rejects empty or relative path segments. Use `app.media` for managed resources.
+The raw API supports byte arrays and streams. Use `get`, `stat`, `exists`, `delete` and asynchronous `list({ limit, after })` on the selected store. The default limit is 100 and the maximum is 1,000. Pass the last key from the previous page as `after`. Managed-only providers can reject unsupported raw operations. Unknown names fail explicitly. Providers must implement an isolated `raw` adapter to support raw operations. LocalStorage keeps managed objects inaccessible to raw keys, limits logical keys to 140 UTF-8 bytes and rejects empty or relative path segments. Use `media` for managed resources.
 
 ## Stable physical storage
 

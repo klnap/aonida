@@ -39,7 +39,7 @@ export function shutdown() {
 }
 ```
 
-Framework requests and operations already establish execution scopes. Resolution uses the current application view, then the only initialized application when outside execution. Missing or ambiguous applications, expired continuations and closing scopes fail with `INVALID_OPERATION`. Resolution can throw synchronously. A captured method such as `const { get } = cache` resolves on each invocation. Await all work, including iteration, before leaving its scope.
+Framework requests and operations already establish execution scopes. Resolution uses the current execution view. Use `app.run(() => ...)` for a background task or `app.withRequest(request, ...)` for a request. Unscoped calls, expired continuations and closing scopes fail with `INVALID_OPERATION`. Resolution can throw synchronously. A captured method such as `const { get } = cache` resolves on each invocation. Await all work, including iteration, before leaving its scope.
 
 | Import | Existing server contract |
 | --- | --- |
@@ -49,7 +49,7 @@ Framework requests and operations already establish execution scopes. Resolution
 | `notifications`, `email`, `logger`, `locale` | Notices, delivery, synchronous structured logging and project localization |
 | `modules`, `importExport` | Declared peer APIs and optional content transfer |
 
-Each call uses the corresponding App service. Existing Actor requirements, current grants, locale, correlation, cancellation and transaction rules still apply. The default supplies no identity. Pass a verified actor outside a request when required. An authenticated call cannot switch actors. Keep worker processing, draining, readiness and shutdown on the explicit host. Use the independent `@aonida/sdk` client in browsers. Keep one server package instance per Node.js or Bun runtime. Separate workers and serverless isolates bootstrap independently.
+Each call uses the corresponding App service. Existing Actor requirements, current grants, locale, correlation, cancellation and transaction rules still apply. An explicit scope supplies no identity on its own. Pass a verified actor outside a request when required. An authenticated call cannot switch actors. Keep worker processing, draining, readiness and shutdown on the explicit host. Use the independent `@aonida/sdk` client in browsers. Keep one server package instance per Node.js or Bun runtime. Separate workers and serverless isolates bootstrap independently.
 
 ### Example Usage — optional content transfer
 
@@ -64,7 +64,7 @@ export function preview(bytes: Uint8Array) {
 }
 ```
 
-Use `modules.has`, `modules.get` and `modules.optional` for third-party capabilities. A module must declare each direct peer as required or optional. Undeclared access throws `MODULE_DEPENDENCY_NOT_DECLARED` even for presence checks. A peer method executes as its owner and restores the caller's view on return. Use the typed module context for package-specific dependency contracts.
+Call registered services directly on `app.services`, for example `app.services.inventory.available()`. Use `modules.has`, `modules.get` and `modules.optional` for third-party capabilities. A module must declare each direct peer as required or optional. Undeclared access throws `MODULE_DEPENDENCY_NOT_DECLARED` even for presence checks. A peer method executes as its owner and restores the caller's view on return. Use the typed module context for package-specific dependency contracts.
 
 ### Transactions and background work
 
@@ -89,7 +89,7 @@ This reuses the configured App's models, projections, pagination, named operatio
 
 ### Example Usage — isolated integration tests
 
-With two live applications, use explicit calls or enter the intended request. Unscoped facade calls remain ambiguous until one host closes. Close every test host in cleanup and close the previous host before a development reload.
+With two live applications, use explicit calls or enter the intended request. Unscoped facade calls fail even with a single live host. Close every test host in cleanup and close the previous host before a development reload.
 
 ```ts
 import { api, createApp } from 'aonida'
@@ -281,7 +281,7 @@ The optional `createBullMQRunner` from `aonida/jobs/bullmq` wakes the same runne
 
 After a Redis reconnect the runner upserts its recurring wakeup under the original queue-scoped ID, even when Redis starts empty. Use the same polling interval across peers. Verify a due job by ID in PostgreSQL. If registration fails or keys disappear without a reconnect, check Redis permissions, persistence and eviction policy, then restart one runner on that queue. Never enqueue replacements for work already in PostgreSQL.
 
-For multiple writers, mount the same object namespace and use identical provider IDs. A local directory on each independent host will split the data. Keep temporary processing space separate. For background import/export also configure durable private storage. When replacing an asset, upload a new object and update the reference with the reviewed document version. Published and historical references can retain the original. If deletion reports an unavailable Media index, review storage and run `await app.media.reconcile({}, { actor })` as a verified Super Admin during maintenance. Inspect reported issues before deleting anything. Reconciliation can clean staged objects.
+For multiple writers, mount the same object namespace and use identical provider IDs. A local directory on each independent host will split the data. Keep temporary processing space separate. For background import/export also configure durable private storage. When replacing an asset, upload a new object and update the reference with the reviewed document version. Published and historical references can retain the original. If deletion reports an unavailable Media index, review storage and run `await media.reconcile({}, { actor })` as a verified Super Admin during maintenance. Inspect reported issues before deleting anything. Reconciliation can clean staged objects.
 
 In a serverless deployment, invoke `app.processJobs({ limit, signal })` from an authenticated scheduled trigger. Invoke `app.processOutbox({ limit, signal })` when delivery is configured. Await each batch before returning. Close an invocation-owned App in `finally`. A platform that reuses a process can reuse its App while it remains open.
 

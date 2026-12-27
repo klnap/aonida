@@ -12,7 +12,7 @@ Configure `authentication` in the App config. Use one stable secret per installa
 
 A successful login sets an opaque cookie. Only the browser receives the reusable secret. The production cookie has the `__Host-` prefix, Secure, HttpOnly, SameSite=Lax, path / and no Domain. Keep the Dashboard and its API on the same origin. Preserve Host, Origin and Fetch Metadata at ingress. Never log cookies, credential bodies or authorization headers. Browser account responses use no-store. A returned session handle identifies a row for management and cannot authenticate another browser.
 
-A fresh request checks the keyed digest, account status, deadlines and administrator grant on PostgreSQL. Reusing the same Request with unchanged credentials shares a successful lookup. Keep each Request within one incoming operation. An issued actor may need another live check at a service or transaction boundary. Use `app.auth.status()` for readiness and `app.auth.authenticate(request)` for the actor. A database outage can make identity unavailable. Retry a read after recovery. Reconcile a write with an unknown outcome before repeating it.
+A fresh request checks the keyed digest, account status, deadlines and administrator grant on PostgreSQL. Reusing the same Request with unchanged credentials shares a successful lookup. Keep each Request within one incoming operation. An issued actor may need another live check at a service or transaction boundary. Use `app.run(({ auth }) => auth.status())` for readiness and `app.run(({ auth }) => auth.authenticate(request))` for the actor. A database outage can make identity unavailable. Retry a read after recovery. Reconcile a write with an unknown outcome before repeating it.
 
 Only a visible Dashboard interaction reported by a same-origin session check renews idle time. The server coalesces activity within ten seconds. Ordinary reads, refetches and lease renewal do not extend a session. The earlier deadline wins, 60 minutes from accepted activity or 24 hours from authentication. A password change replaces the current cookie and retires other sessions, preserving the original absolute deadline. An idle tab can show old data until it checks again. A new request after committed revocation must resolve current database state. Revocation does not cancel every in-flight operation.
 
@@ -30,7 +30,7 @@ Password and code endpoints use PostgreSQL counters for the network and principa
 The following request boundary uses the built-in App. Pass the original actor directly to the operation and handle a denied operation independently of authentication.
 
 ```ts
-const identity = await app.auth.authenticate(request)
+const identity = await app.run(({ auth }) => auth.authenticate(request))
 if (identity.status !== 'ok') throw new Error('Authentication required')
 const result = await app.api.execute(findArticle, { id }, { actor: identity.actor })
 ```
@@ -191,11 +191,11 @@ existing article and its ID in `articleId`:
 
 ```ts
 const options = { actor }
-const editorial = await app.tags.create({
+const editorial = await app.run(({ tags }) => tags.create({
   data: { name: 'Editorial', color: '#4263eb' },
-}, options)
+}, options))
 const scope = { model: 'articles', documentIds: [articleId], locale: 'en' }
-await app.tags.assign({ ...scope, ids: [editorial.id] }, options)
+await app.run(({ tags }) => tags.assign({ ...scope, ids: [editorial.id] }, options))
 const page = await app.api.find({
   model: 'articles', locale: 'en',
   tags: { ids: [editorial.id], match: 'all', includeDescendants: true },
@@ -257,7 +257,7 @@ Structural writes serialize on the catalog. Merge also fences assignment
 writes during transfer. Ordinary assignments lock the affected resources
 and share-lock selected tags.
 
-The Local API uses `app.tags`. Assignment inspection, assignment, removal and replacement can join a writable document transaction, including an Operation. Other tag calls require an independent boundary. See [the campaign example](external-modules.md#authenticated-integrations-and-native-tags).
+Use `tags` within an execution scope. Assignment inspection, assignment, removal and replacement can join a writable document transaction, including an Operation. Other tag calls require an independent boundary. See [the campaign example](external-modules.md#authenticated-integrations-and-native-tags).
 Changed commands record one organizational operation summary. They leave
 content timestamps, versions, revisions, leases, hooks, publication and
 public caches alone. Management reads use PostgreSQL directly. Dashboard

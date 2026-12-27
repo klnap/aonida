@@ -1,5 +1,5 @@
 import { documentReads, guardEffects, inQuery, queryViolation, runQuery } from './query.js'
-import { executionView, activate, deactivate, withinApp } from './runtime.js'
+import { executionView, deactivate, withinApp } from './runtime.js'
 import { tagFacade, type Tags } from './tags.js'
 import { bindControlledWrite, businessActivity } from '../../../modules/content/controlled.js'
 import { rateLimiter, BudgetExceeded, type Budget } from './rate-limit.js'
@@ -296,11 +296,18 @@ type ConfiguredExecution<C, Call extends { name: string; input: unknown; output:
 type ModuleWorkflow<M> = M extends { readonly workflows: readonly (infer W extends AnyWorkflow)[] } ? W : never
 type RegisteredWorkflow<C> = C extends { readonly modules: readonly (infer M)[] } ? ModuleWorkflow<M> : never
 type ModuleAPIs<C> = C extends { readonly modules: readonly (infer M)[] }
-  ? { [D in M as D extends { readonly name: infer N extends string } ? N : never]:
+  ? { readonly [D in M as D extends { readonly name: infer N extends string } ? N : never]:
+      D extends { enabled: false } ? undefined :
+      D extends { enabled: boolean } ? import('../models/module-definition.js').ModuleAPIOf<D> | undefined :
       import('../models/module-definition.js').ModuleAPIOf<D> }
   : 'modules' extends keyof C ? Record<string, unknown> : Record<never, never>
-export type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' | 'workflows'> & {
-  readonly modules: ModuleResolver<ModuleAPIs<C> & { auth: { current(): AppAuth['actor'] }; rbac: { permissions(): readonly string[] | undefined } }>
+type NativeContext = Pick<App, 'auth' | 'tags' | 'media' | 'locale' | 'notifications' | 'email' | 'importExport'>
+export type AppInstance = Omit<App, keyof NativeContext | 'modules'> & {
+  readonly services: Readonly<Record<string, unknown>>
+  run<T>(work: (context: NativeContext) => T | Promise<T>): Promise<T>
+}
+export type ConfiguredApp<C> = Omit<AppInstance, 'services' | 'storage' | 'api' | 'jobs' | 'workflows'> & {
+  readonly services: ModuleAPIs<C> & { readonly auth: { current(): AppAuth['actor'] }; readonly rbac: { permissions(): readonly string[] | undefined } }
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
@@ -309,8 +316,22 @@ export type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' 
 }
 /** Compose a non-HTTP App. Authorized operations receive a transaction-bound context. */
 export function createApp<const C extends AppConfig>(config: C, options?: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean }): Promise<ConfiguredApp<C>>
-export async function createApp(config: AppConfig, options: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean } = {}): Promise<App> {
-  return (await createAppHost(config, options)).app
+export async function createApp(config: AppConfig, options: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean } = {}): Promise<AppInstance> {
+  const host = await createAppHost(config, options)
+  try {
+    const { modules, auth, tags, media, locale, notifications, email, importExport, ...instance } = host.app
+    const context = Object.freeze({ auth, tags, media, locale, notifications, email, ...(importExport && { importExport }) })
+    const services = Object.freeze(Object.fromEntries(
+      host.services.modules.ordered.map(owner => [owner.name, modules.get(owner.name)]),
+    ))
+    return Object.freeze({
+      ...instance, services,
+      run: <T>(work: (context: NativeContext) => T | Promise<T>) => host.dispatch(() => work(context)),
+    })
+  } catch (error) {
+    await host.close()
+    throw error
+  }
 }
 
 /** Internal server and worker entrypoints retain access to composed services without exposing them on public App. */
@@ -845,7 +866,6 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Application startup failed and resource cleanup also reported an error.') }
     throw error
   }
-  activate(publicApp)
   return { app: publicApp, services, authentication, origin: resources.origin, ready, close, dispatch: track, runRequest }
 }
 

@@ -79,7 +79,7 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
           import { createApp } from 'aonida'
           import { product } from '@sample/catalog'
           const app = await createApp({ models: [product], database: { url: process.env.DATABASE_URL, migrations: 'migrations' } }, { production: false })
-          try { await app.locale.initialize({ projectName: 'Inventory', locale: { code: 'en' } }) } finally { await app.close() }
+          try { await app.run(({ locale }) => locale.initialize({ projectName: 'Inventory', locale: { code: 'en' } })) } finally { await app.close() }
         `)
         execFileSync('bun', ['init.mjs'], { cwd, env: { ...process.env, DATABASE_URL: url } })
         await sql`INSERT INTO product(id,title) VALUES ('keep','Blue')`

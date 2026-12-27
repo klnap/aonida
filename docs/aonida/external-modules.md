@@ -92,7 +92,7 @@ export const warehouse = Config({ modules: [inventory({ limit: 100 }), orders, i
 export const stockOnly = Config({ modules: [inventory, orders({ enabled: false })] })
 ```
 
-Compose the host with named imports from your package. Calling `app.modules.get('inventoryOrders').eligible(id, 3)` within an authenticated scope uses the ordinary order read policy. Keep the `services` object private. Declare the APIs of direct peers in the type parameter and their names in `modules`. Startup rejects missing or disabled required peers, duplicates and dependency cycles. Optional calls skip an absent or disabled peer. Errors from an available callback propagate. Use an outbox subscriber or a job for external delivery after commit.
+Compose the host with named imports from your package. Calling `app.services.inventoryOrders.eligible(id, 3)` within an authenticated scope uses the ordinary order read policy. Keep the `services` object private. Declare the APIs of direct peers in the type parameter and their names in `modules`. Startup rejects missing or disabled required peers, duplicates and dependency cycles. Optional calls skip an absent or disabled peer. Errors from an available callback propagate. Use an outbox subscriber or a job for external delivery after commit.
 
 Only register the modules the host needs. Top-level imports execute JavaScript, so keep registration, service creation, subscriptions and scheduled work in framework declarations. A disabled declaration contributes no active handlers, permissions or UI. Close the App once during shutdown. Installed server code runs with process privileges. Review its source and migrations.
 
@@ -218,7 +218,7 @@ export function editorialPage(app: App, request: Request) {
 }
 ```
 
-Authentication establishes a scoped actor and correlation ID. Reusing the same request inside that scope shares its identity. Other requests authenticate independently. Invalid or expired credentials fail before the callback. Await the work before returning. Current permissions still apply to every protected call. Independent server calls can pass `{ actor: identity.actor }` after `app.auth.authenticate(request)` returns status `ok`.
+Authentication establishes a scoped actor and correlation ID. Reusing the same request inside that scope shares its identity. Other requests authenticate independently. Invalid or expired credentials fail before the callback. Await the work before returning. Current permissions still apply to every protected call. Independent server calls can pass `{ actor: identity.actor }` after `app.run(({ auth }) => auth.authenticate(request))` returns status `ok`.
 
 Dashboard and Management handlers already establish their own execution boundaries. Local API calls in services, hooks and nested operations can inherit a current actor. Only a writable document transaction joins related writes. Use `app.api.execute` for an atomic business action. Jobs, workflows and durable event handlers run at separate boundaries. Carry stable references and use their supported authorization mechanisms. Never serialize a request actor into payloads.
 
@@ -227,16 +227,16 @@ Dashboard and Management handlers already establish their own execution boundari
 A manager creates a campaign once, tags a group of articles, then uses the existing document filter. Creating the hierarchy and assigning documents are independent steps.
 
 ```ts
-import type { App } from 'aonida'
+import { tags, type App } from 'aonida'
 
 export function startCampaign(app: App, request: Request, documentIds: string[]) {
   return app.withRequest(request, async () => {
-    const root = await app.tags.create({ data: { name: 'Christmas 2027', color: '#dc2626' } })
-    const child = await app.tags.create({
+    const root = await tags.create({ data: { name: 'Christmas 2027', color: '#dc2626' } })
+    const child = await tags.create({
       data: { name: 'Products', color: '#16a34a', parentId: root.id },
     })
-    await app.tags.assign({ model: 'article', documentIds, locale: 'en', ids: [child.id] })
-    const catalog = await app.tags.find({ pagination: { mode: 'page', page: 1, limit: 50, total: true } })
+    await tags.assign({ model: 'article', documentIds, locale: 'en', ids: [child.id] })
+    const catalog = await tags.find({ pagination: { mode: 'page', page: 1, limit: 50, total: true } })
     const articles = await app.api.find({
       model: 'article', locale: 'en',
       tags: { ids: [root.id], match: 'all', includeDescendants: true },
@@ -246,7 +246,7 @@ export function startCampaign(app: App, request: Request, documentIds: string[])
 }
 ```
 
-Replace `app.api.tags({ action: 'list', pagination }, options)` with `app.tags.find({ pagination }, options)`. Both return a page. For assignments, replace `app.api.tags({ action: 'assign', ...input }, options)` with `app.tags.assign(input, options)`. Omit `options` inside an authenticated request to inherit its actor.
+Replace `app.api.tags({ action: 'list', pagination }, options)` with `tags.find({ pagination }, options)`. Both return a page. For assignments, replace `app.api.tags({ action: 'assign', ...input }, options)` with `tags.assign(input, options)`. Omit `options` inside an authenticated request to inherit its actor.
 
 `findById({ id })`, `create`, `update({ id, data })` and `move({ id, parentId })` return the tag directly. Supply name and color together for metadata updates and include the description to retain it. Use a null parent to move to the root. `merge({ ids, targetId })`, `delete({ id, mode: 'promote' })` or `mode: 'branch'` and assignment operations return command results. The [Management wire format and limits](authorization-publication.md#commands-and-filters) are unchanged.
 

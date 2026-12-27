@@ -59,6 +59,8 @@ export type ModuleAPIOf<D> = D extends { readonly enabled: false }
 type Callable<D, S extends Schema, A> = {
   readonly descriptor: Readonly<D>
   (options: { enabled: false }): Registered<D, A> & { readonly enabled: false }
+  (options: Input<S> & { enabled: true }): Registered<D, A>
+  (options: Input<S> & { enabled: boolean }): Registered<D, A> & { readonly enabled: boolean }
   (options: Input<S> & { enabled?: boolean }): Registered<D, A>
 } & (D extends { readonly extensionPoints: infer Q extends ExtensionPoints }
   ? { extend(values: Additions<Q>): ModuleAddition } : {}) & ({} extends Input<S>

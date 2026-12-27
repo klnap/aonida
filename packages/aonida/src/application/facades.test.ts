@@ -1,6 +1,6 @@
 import { inspect } from 'node:util'
 import { expect, test } from 'vite-plus/test'
-import { activate, deactivate, withinApp } from './runtime.js'
+import { deactivate, withinApp } from './runtime.js'
 import {
   api,
   cache,
@@ -45,15 +45,15 @@ test('evaluation, inspection and capture are inert, invocation requires a live h
   expect(Reflect.get(cache, Symbol.iterator)).toBeUndefined()
   expect(Object.isFrozen(cache)).toBe(true)
   expect('processBatch' in jobs).toBe(false)
-  expect(() => get('key')).toThrow(/Await createApp/)
-  expect(() => api.find({ model: 'article' })).toThrow(/No initialized/)
+  expect(() => get('key')).toThrow(/app.run/)
+  expect(() => api.find({ model: 'article' })).toThrow(/No active execution/)
 })
 
 test('captured methods resolve on use, preserve errors and isolate concurrent and nested executions', async () => {
   const a = fixture('a'),
     b = fixture('b')
-  activate(a)
-  try {
+  expect(() => get('key')).toThrow(/No active execution/)
+  await withinApp(a, async () => {
     expect(await get('key')).toBe('a')
     expect(importExport.available).toBe(false)
     expect(() => importExport.inspect({ bytes: new Uint8Array(), filename: 'test.csv' })).toThrow(
@@ -68,8 +68,7 @@ test('captured methods resolve on use, preserve errors and isolate concurrent an
     expect(() => logger({ level: 'info', event: 'test', component: 'test' })).toThrow(failure)
     const read = storage.use('files').get
     const peer = (modules.get('peer') as { read(): string }).read
-    activate(b)
-    expect(() => get('key')).toThrow(/Multiple/)
+    expect(await get('key')).toBe('a')
     const results = await Promise.all(
       [a, b].map((app) =>
         withinApp(app, async () => {
@@ -89,16 +88,15 @@ test('captured methods resolve on use, preserve errors and isolate concurrent an
       expect(() => get('key')).toThrow(/closing/)
     })
     expect(await get('key')).toBe('a')
-  } finally {
-    deactivate(a)
-    deactivate(b)
-  }
+  })
+  expect(() => get('key')).toThrow(/No active execution/)
+  deactivate(a)
+  deactivate(b)
 })
 
 test('detached continuations cannot fall through to another default', async () => {
   const a = fixture('a'),
     b = fixture('b')
-  activate(b)
   try {
     let release!: () => void
     const gate = new Promise<void>((resolve) => {
@@ -111,7 +109,7 @@ test('detached continuations cannot fall through to another default', async () =
     deactivate(a)
     release()
     await expect(detached).rejects.toThrow(/expired/)
-    expect(await get('key')).toBe('b')
+    expect(await withinApp(b, () => get('key'))).toBe('b')
   } finally {
     deactivate(b)
   }
@@ -120,7 +118,6 @@ test('detached continuations cannot fall through to another default', async () =
 test('peer methods recheck dependencies and restore the caller after nested synchronous calls', async () => {
   const lifecycle = createModuleLifecycle()
   const root = { ...fixture('root'), modules: lifecycle.resolver }
-  activate(root)
   let secret!: () => string
   try {
     await lifecycle.initialize(
@@ -152,9 +149,11 @@ test('peer methods recheck dependencies and restore the caller after nested sync
       root,
       new AbortController().signal,
     )
-    secret = (modules.get('private') as { secret(): string }).secret
-    expect((modules.get('feature') as { read(): string }).read()).toBe('base')
-    expect(secret()).toBe('secret')
+    withinApp(root, () => {
+      secret = (modules.get('private') as { secret(): string }).secret
+      expect((modules.get('feature') as { read(): string }).read()).toBe('base')
+      expect(secret()).toBe('secret')
+    })
   } finally {
     deactivate(root)
     await lifecycle.close()
@@ -181,7 +180,7 @@ test('captured optional methods cannot cross inactive or disabled application sc
       expect(modules.optional('inventory')).toBeUndefined()
       expect(available).toThrow(/disabled/)
     })
-    expect(available).toThrow(/No initialized/)
+    expect(available).toThrow(/No active execution/)
   } finally {
     await active.close()
     await disabled.close()

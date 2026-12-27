@@ -42,7 +42,7 @@ try {
       try {
         assert(await app.ready())
         await Promise.all(Array.from({ length: 4 }, async () => {
-          await app.locale.get()
+          await app.run(({ locale }) => locale.get())
           await assert.rejects(app.api.find({ model: 'missing' }))
           await app.jobs.enqueue('workflows.start.probe.roundTrip', {})
         }))

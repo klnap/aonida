@@ -60,7 +60,7 @@ export const inventory = Module({
 
 Export the module from the server entry of your package. Register it explicitly in the host's `Config({ modules: [inventory], encryption: { key: process.env.AONIDA_ENCRYPTION_KEY! } })`. Supply a persistent, independent, random 32-byte key encoded as canonical base64. See [key rotation](encryption.md) and [reviewed migrations](migrations.md). Apply current native migrations, including `native:operations`, before admitting traffic. Startup never applies DDL. Keep migration ownership and the server import separate from the UI entry. Disable a module with its `{ enabled: false }` configuration and omit its Dashboard import to exclude its browser code.
 
-Assign the employee `inventory:reserve`, `documents:read`, `model.unit:read`, `field.unit.sku:read` and `field.unit.state:read`. These grants permit reading and reserving. Registration never assigns a role. Authenticate with `app.auth.authenticate(request)` and pass the successful result's actor to `app.api.execute(reserve, input, { actor, idempotencyKey })`. The handler receives parsed Zod input. Keep input parsing synchronous and free of effects. Output validation runs before commit.
+Assign the employee `inventory:reserve`, `documents:read`, `model.unit:read`, `field.unit.sku:read` and `field.unit.state:read`. These grants permit reading and reserving. Registration never assigns a role. Authenticate with `app.run(({ auth }) => auth.authenticate(request))` and pass the successful result's actor to `app.api.execute(reserve, input, { actor, idempotencyKey })`. The handler receives parsed Zod input. Keep input parsing synchronous and free of effects. Output validation runs before commit.
 
 ## Example Usage — approving a request
 
@@ -187,7 +187,7 @@ export const loans = Module({
 })
 ```
 
-Register `loans` in Config. Inside a verified request use `await app.modules.get('loans').statistics({})` with the configured host, or `await api.execute('loans.statistics', {})` for dynamic dispatch. The first form infers the input and result from the module. A caller in another module must declare the dependency and use the provider's API. A role needs both the statistics grant and the relevant model and field access. Neither registration nor management exposure grants access.
+Register `loans` in Config. Inside a verified request use `await app.services.loans.statistics({})` with the configured host, or `await api.execute('loans.statistics', {})` for dynamic dispatch. The first form infers the input and result from the module. A caller in another module must declare the dependency and use the provider's API. A role needs both the statistics grant and the relevant model and field access. Neither registration nor management exposure grants access.
 
 Use `Operation.mutation` for writes, as in the reservation example. A descriptor without a name receives its identity from the API key. Use the bound method or compiled name to execute it. A supplied name must agree with the module and key. Keep explicit names for standalone operations and separately registered private workflow steps. Never register the same method twice. A plain function in the API remains an ordinary server helper with no privileged operation authority. Accessors are rejected without evaluation. The old callable Operation constructor has been removed.
 

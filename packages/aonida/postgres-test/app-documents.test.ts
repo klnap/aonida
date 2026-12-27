@@ -250,14 +250,15 @@ test('App document calls share a verified session and roll back with their opera
       const access = { actor: reader.actor }
       const readerRequest = new Request(baseURL, { headers: { cookie: session } })
       const proof = new Request(baseURL, { headers: { authorization: 'test-proof' } })
-      expect(auth.actor).toBeUndefined()
-      expect(auth.user).toBeUndefined()
+      expect(() => auth.actor).toThrow(/No active execution/)
+      expect(host.app.auth.actor).toBeUndefined()
+      expect(host.app.auth.user).toBeUndefined()
       mapped = request
-      expect((await auth.authenticate(proof, 'example')).status).toBe('forbidden')
+      expect((await host.dispatch(() => auth.authenticate(proof, 'example'))).status).toBe('forbidden')
       mapped = readerRequest
-      expect((await auth.authenticate(proof, 'other')).status).toBe('forbidden')
-      expect((await auth.authenticate(new Request(baseURL), 'example')).status).toBe('unauthenticated')
-      expect(await auth.authenticate(proof, 'example')).toMatchObject({ status: 'ok', actor: { id: reader.actor.id, superAdmin: false }, setCookies: [] })
+      expect((await host.dispatch(() => auth.authenticate(proof, 'other'))).status).toBe('forbidden')
+      expect((await host.dispatch(() => auth.authenticate(new Request(baseURL), 'example'))).status).toBe('unauthenticated')
+      expect(await host.dispatch(() => auth.authenticate(proof, 'example'))).toMatchObject({ status: 'ok', actor: { id: reader.actor.id, superAdmin: false }, setCookies: [] })
       await Promise.all([
         withRequest(request, async () => {
           expect((await tags.assigned(scope)).assignments[created.id]).toEqual([tag.id])
@@ -274,7 +275,7 @@ test('App document calls share a verified session and roll back with their opera
           await expect(tags.remove(change, options)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
         }),
       ])
-      const sequence = api.paginate({ model, pagination: { mode: 'cursor', limit: 1 } }, access)
+      const sequence = host.app.api.paginate({ model, pagination: { mode: 'cursor', limit: 1 } }, access)
       const seen = []
       for await (const row of sequence) seen.push(row.id)
       expect(seen).toEqual([created.id])
@@ -415,13 +416,13 @@ test('App document calls share a verified session and roll back with their opera
       expect(await host.app.processJobs()).toMatchObject({ failed: 1 })
       expect(await host.app.jobs.get(deferred.id)).toMatchObject({ status: 'failed', error: { code: 'INVALID_OPERATION' } })
       expect(ran).toEqual([created.id, 'authorized'])
-      await expect(media.stat(asset, access)).resolves.toMatchObject({ contentType: 'application/pdf' })
+      await expect(host.dispatch(() => media.stat(asset, access))).resolves.toMatchObject({ contentType: 'application/pdf' })
       await expect(host.app.media.delete(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await host.services.accessManagement.assignRoles({ userId, roleIds: [], actorId: owner!.id })
-      await expect(media.stat(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.dispatch(() => media.stat(asset, access))).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.execute(checkCatalog, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await sql`UPDATE public.session SET "expiresAt"=now()-interval '1 minute' WHERE "userId"=${userId}`
-      expect((await auth.authenticate(proof, 'example')).status).not.toBe('ok')
+      expect((await host.dispatch(() => auth.authenticate(proof, 'example'))).status).not.toBe('ok')
       await expect(withRequest(readerRequest, () => api.find({ model }))).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(sequence[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.search({ query: 'Blue' }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
@@ -430,12 +431,12 @@ test('App document calls share a verified session and roll back with their opera
       mapped = new Request(baseURL, { headers: {
         cookie: fresh.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; '),
       } })
-      expect((await auth.authenticate(proof, 'example')).status).toBe('ok')
+      expect((await host.dispatch(() => auth.authenticate(proof, 'example'))).status).toBe('ok')
       const [account] = await sql`SELECT version FROM public.cms_users WHERE user_id = ${userId}`
       await host.services.accessManagement.setUserStatus({
         userId, expectedVersion: Number(account!.version), status: 'inactive', actorId: owner!.id,
       })
-      expect((await auth.authenticate(proof, 'example')).status).not.toBe('ok')
+      expect((await host.dispatch(() => auth.authenticate(proof, 'example'))).status).not.toBe('ok')
       await expect(withRequest(mapped, () => auth.user)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     } finally { await host.close() }
   })
