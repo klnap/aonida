@@ -254,7 +254,7 @@ export interface DashboardModel {
   readonly contentPublic?: boolean
   readonly description?: string
   readonly labels?: { readonly singular: string; readonly plural: string }
-  readonly upload?: { readonly destinations?: readonly string[]; readonly mimeTypes: readonly string[]; readonly maxSizeBytes: number }
+  readonly upload?: { readonly defaultDestination?: string; readonly destinations?: readonly string[]; readonly mimeTypes: readonly string[]; readonly maxSizeBytes: number }
   readonly fields: readonly DashboardField[]
   readonly titleField?: string
   readonly searchable?: boolean

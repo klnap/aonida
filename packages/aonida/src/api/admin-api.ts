@@ -527,12 +527,19 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     for (const cookie of setCookies) context.header('Set-Cookie', cookie, { append: true })
     const schema = projectSchema(runtime.schema, project)
     const visibleModels = administrator ? schema.models : roleModels ?? []
-    const uploadChoices = new Map(runtime.schema.models.flatMap(model =>
-      model.upload?.destinations ? [[model.id, model.upload.destinations] as const] : []))
+    const storage = runtime.config.providers?.storage ?? {}
+    const transport = administrator ? runtime.config.providers?.upload : undefined
+    const uploads = new Map(runtime.schema.models.map(model => [model.id, model.upload]))
     const dashboardModels = visibleModels.map(model => {
       if (!model.upload || !administrator && !model.access?.mediaUpload) return model
-      const destinations = uploadChoices.get(model.id)
-      return destinations ? { ...model, upload: { ...model.upload, destinations } } : model
+      const upload = uploads.get(model.id)
+      if (!upload?.destinations) return model
+      const destinations = upload.destinations.filter(name => {
+        const adapter = storage[name]
+        return adapter && (!transport || adapter.id === transport.storage && adapter.capabilities.directUpload)
+      })
+      const defaultDestination = destinations.find(name => storage[name]?.id === upload.storage)
+      return { ...model, upload: { ...model.upload, destinations, ...(defaultDestination && { defaultDestination }) } }
     })
     return context.json({ ...schema, models: dashboardModels, project, projectInitialized: project.initialized,
       authentication: authenticationState, administrator, dashboardI18n,

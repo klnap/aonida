@@ -69,7 +69,7 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
         localization: 'none',
         upload: {
           mimeTypes: ['image/png'],
-          ...(transport ? { maxSizeBytes: transport.maxSizeBytes, destinations: ['images'] } : {}),
+          ...(transport ? { maxSizeBytes: transport.maxSizeBytes, destinations: ['archive', 'images'] } : {}),
         },
         schema: { title: text({ required: true }) },
       }),
@@ -111,7 +111,7 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
       },
     }
     if (!enumerate) delete adapter.listKeys
-    const providers = { storage: { default: adapter, ...(transport && { images: adapter }) }, ...(transport ? { upload: transport } : {}) }
+    const providers = { storage: { default: adapter, ...(transport && { images: adapter, archive: fakeStorage('archive').adapter }) }, ...(transport ? { upload: transport } : {}) }
     const schema = compilePostgresSchema(compileAppSchema({ models, providers }))
     const plan = await diffSchema({ url, schema })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
@@ -473,7 +473,7 @@ function directUploads(run, apiPath = '/api') {
     const signedOut = await (await api.request(bootstrap)).json()
     expect(signedOut.models).toBeUndefined()
     const editor = await (await fetch(bootstrap)).json()
-    expect(editor.models.find(model => model.id === 'asset').upload.destinations).toEqual(['images'])
+    expect(editor.models.find(model => model.id === 'asset').upload).toMatchObject({ destinations: ['images'], defaultDestination: 'images' })
     const base = origin + apiPath + '/admin/media/upload-intents'
     const post = async (path, data, status = 200) => {
       const response = await fetch(base + path, {
@@ -568,6 +568,7 @@ test(
         { subject: 'other' },
         { destination: 'private' },
         { destination: 'default' },
+        { destination: 'archive' },
       ])
         await post('', { ...input, ...invalid }, 400)
       const a = await reserve('images'),

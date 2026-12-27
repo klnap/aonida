@@ -99,7 +99,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
   const stop = useRef(false)
   const model = models.find(item => item.id === (collection ?? target)) ?? (models.length === 1 ? models[0] : undefined)
   const destinations = model?.upload?.destinations
-  const destination = destinations?.length === 1 ? destinations[0] : destinations?.includes(choice) ? choice : undefined
+  const destination = destinations?.length === 1 ? destinations[0] : destinations?.includes(choice) ? choice : model?.upload?.defaultDestination
   const needsDestination = destinations !== undefined && !destination
   const complete = uploads.filter(item => item.status === 'complete').length
 

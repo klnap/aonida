@@ -2558,7 +2558,7 @@ export function CreateDocumentForm(props: {
   const upload = props.model.upload
   const [choice, setChoice] = useState('')
   const destinations = upload?.destinations
-  const destination = destinations?.length === 1 ? destinations[0] : destinations?.includes(choice) ? choice : undefined
+  const destination = destinations?.length === 1 ? destinations[0] : destinations?.includes(choice) ? choice : upload?.defaultDestination
   const needsDestination = destinations !== undefined && !destination
   const description = upload
     ? t('editor.document.creatingThenUpload')
