@@ -4,7 +4,7 @@ import { mkdtempDisposableSync, mkdirSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
-import { createClaims } from './github-claim.mjs'
+import { createClaims, recoveryApproved } from './github-claim.mjs'
 
 function fixture(ctx) {
   const temporary = mkdtempDisposableSync(join(tmpdir(), 'aonida-claim-'))
@@ -36,7 +36,7 @@ function token() {
 }
 
 function contender(cwd, remote, key, value) {
-  const source = `import { createClaims } from ${JSON.stringify(new URL('./github-claim.mjs', import.meta.url).href)}; try { createClaims({ cwd: process.argv[1], remote: process.argv[2] }).acquire(process.argv[3], process.env.CLAIM_TOKEN); process.exit(0) } catch { process.exit(1) }`
+  const source = `import { createClaims, recoveryApproved } from ${JSON.stringify(new URL('./github-claim.mjs', import.meta.url).href)}; try { createClaims({ cwd: process.argv[1], remote: process.argv[2] }).acquire(process.argv[3], process.env.CLAIM_TOKEN); process.exit(0) } catch { process.exit(1) }`
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', source, cwd, remote, key], {
       env: { ...process.env, CLAIM_TOKEN: value },
@@ -79,6 +79,7 @@ test('simultaneous issue contenders produce one permanent fast-forward owner', a
     replacementToken,
     record.oid,
     'reviewed: previous owner abandoned this issue claim',
+    { previousToken: winnerToken },
   )
   expect(winner.claims.assertOwner('issue-150', replacementToken)).toBe(true)
   expect(() => winner.claims.assertOwner('issue-150', winnerToken)).toThrow(
@@ -145,7 +146,13 @@ test('abandoned claims need explicit recovery and disconnects fail closed', (ctx
   ).toThrow(/current held oid/)
 
   const next = token()
-  claims.recover('issue-151', next, held.oid, 'reviewed: the original worker was abandoned')
+  const reason = 'reviewed: the original worker was abandoned'
+  expect(() => claims.recover('issue-151', next, held.oid, reason)).toThrow('approval')
+  expect(() =>
+    claims.recover('issue-151', next, held.oid, reason, { previousToken: token() }),
+  ).toThrow('approval')
+  expect(claims.assertOwner('issue-151', owner)).toBe(true)
+  claims.recover('issue-151', next, held.oid, reason, { previousToken: owner })
   expect(claims.assertOwner('issue-151', next)).toBe(true)
 })
 
@@ -155,4 +162,22 @@ test('refuses to create a public commit with a non GitHub author address', (ctx)
   git(cwd, ['config', 'user.email', 'personal@example.invalid'])
   expect(() => claims.acquire('issue-152', token())).toThrow(/GitHub noreply addresses/)
   expect(claims.inspect('issue-152')).toBeNull()
+})
+
+test('lost tickets require explicit owner approval for this issue and exact claim revision', () => {
+  const oid = 'a'.repeat(40)
+  const comment = {
+    user: { login: 'klnap' },
+    issue_url: 'https://api.github.com/repos/klnap/aonida/issues/42',
+    body: 'Approve reservation recovery at ' + oid,
+  }
+  const check = (patch) =>
+    recoveryApproved('issue-42', oid, 7, (path) => {
+      expect(path).toBe('repos/klnap/aonida/issues/comments/7')
+      return { ...comment, ...patch }
+    })
+  expect(check({})).toBe(true)
+  expect(check({ user: { login: 'someone' } })).toBe(false)
+  expect(check({ issue_url: comment.issue_url + '0' })).toBe(false)
+  expect(check({ body: 'Approve reservation recovery at ' + 'b'.repeat(40) })).toBe(false)
 })

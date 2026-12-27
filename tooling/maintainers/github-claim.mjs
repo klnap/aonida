@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
+import { api, repo } from './github-api.mjs'
 
 const productionRemote = 'https://github.com/klnap/aonida.git'
 const tokenPrefix = 'aonida-coordination-v1\0'
@@ -17,6 +18,19 @@ const tokenHash = (key, token) => {
   return createHash('sha256')
     .update(tokenPrefix + key + '\0' + token)
     .digest('hex')
+}
+
+// Exceptional lost-ticket recovery requires an explicit owner decision tied
+// to this exact public revision. Never interpret arbitrary discussion as a command.
+export function recoveryApproved(key, oid, commentId, request = api) {
+  if (!/^issue-[1-9][0-9]*$/.test(key) || !Number.isSafeInteger(commentId) || commentId < 1)
+    return false
+  const comment = request(repo + '/issues/comments/' + commentId)
+  return (
+    comment?.user?.login === 'klnap' &&
+    comment.issue_url === 'https://api.github.com/' + repo + '/issues/' + key.slice(6) &&
+    comment.body === 'Approve reservation recovery at ' + oid
+  )
 }
 
 export function createClaims({ cwd, remote } = {}) {
@@ -147,7 +161,7 @@ export function createClaims({ cwd, remote } = {}) {
       }
       return publish(ref, oid, { version: 1, state: 'released', ownerHash: state.ownerHash })
     },
-    recover(key, token, expectedOid, reason) {
+    recover(key, token, expectedOid, reason, { previousToken, commentId } = {}) {
       const { ref, oid, state } = snapshot(key)
       if (
         !oid ||
@@ -159,6 +173,9 @@ export function createClaims({ cwd, remote } = {}) {
       ) {
         throw new Error('Recovery requires the current held oid and an explicit reviewed reason')
       }
+      const holder = previousToken && state.ownerHash === tokenHash(key, previousToken)
+      if (!holder && (remote || !recoveryApproved(key, oid, commentId)))
+        throw Error('Recovery requires the previous ticket or explicit repository owner approval')
       return publish(ref, oid, { version: 1, state: 'held', ownerHash: tokenHash(key, token) })
     },
     bind(key, token, number) {
