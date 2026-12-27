@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Job, JobError } from '../jobs/jobs.js'
 import type { JsonValue } from 'aonida/models'
 import type { DatabaseTransaction } from 'aonida/database'
+export { canDeliverCommentEmail } from './inbox-access.js'
 import type { NotificationEmailDelivery, NotificationEmailEnqueueInput, NotificationEmailJobInput, NotificationEmailRecipient } from './types.js'
 import { NotificationRegistry } from './registry.js'
 
@@ -15,7 +16,7 @@ const jobInput = z.object({
 
 /** Durable, one-recipient-at-a-time email delivery using the application's shared Email Service. */
 export function createNotificationEmailJob(registry: NotificationRegistry,
-  resolveRecipient: (userId: string, category: string) => Promise<NotificationEmailRecipient | null>) {
+  resolveRecipient: (userId: string, category: string, resource: NotificationEmailJobInput['resource']) => Promise<NotificationEmailRecipient | null>) {
   return Job({
     name: jobName,
     input: jobInput,
@@ -27,13 +28,14 @@ export function createNotificationEmailJob(registry: NotificationRegistry,
       if (!definition?.channels.includes('email') || !definition.email || !definition.validate(input.data)) {
         throw new JobError('The notification email definition is unavailable or invalid.', { retryable: false, code: 'NOTIFICATION_EMAIL_INVALID' })
       }
-      const recipient = await resolveRecipient(input.recipientId, definition.category)
+      const resource = input.resource as NotificationEmailJobInput['resource']
+      const recipient = await resolveRecipient(input.recipientId, definition.category, resource)
       if (!recipient || !recipient.emailEnabled) return { accepted: true, skipped: true }
       if (!/^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/.test(recipient.email) || recipient.email.length > 320) {
         throw new JobError('The active notification recipient has an invalid email address.', { retryable: false, code: 'NOTIFICATION_RECIPIENT_INVALID' })
       }
       const email = definition.email
-      const message = { data: input.data, resource: input.resource as NotificationEmailJobInput['resource'] }
+      const message = { data: input.data, resource }
       const result = await app.email.send({ to: recipient.email, subject: email.subject(message), react: email.render(message) })
       if (!result.accepted || result.rejectedRecipients?.some(address => address.toLowerCase() === recipient.email.toLowerCase())) {
         throw new JobError('The email provider did not accept the notification message.', { retryable: true, code: 'EMAIL_DELIVERY_FAILED' })
@@ -50,6 +52,11 @@ export function createNotificationEmailDelivery(): NotificationEmailDelivery {
   return {
     async enqueue(transaction: DatabaseTransaction, input: NotificationEmailEnqueueInput) {
       if (!transaction.jobs) throw new JobError('Notification email requires durable job storage.', { retryable: false, code: 'QUEUE_NOT_CONFIGURED' })
+      if (input.legacyKey && transaction.jobs.getByIdempotencyKey) {
+        const previous = await transaction.jobs.getByIdempotencyKey(jobName, await idempotencyIdentity(input.recipientId, input.legacyKey))
+        const prior = previous && jobInput.safeParse(previous.input)
+        if (prior?.success && prior.data.type === input.type && prior.data.recipientId === input.recipientId) return
+      }
       const identity = await idempotencyIdentity(input.recipientId, input.idempotencyKey)
       await transaction.jobs.enqueue({
         id: crypto.randomUUID(),

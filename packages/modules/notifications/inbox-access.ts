@@ -163,3 +163,14 @@ export function createInboxOperations(api: Pick<LocalAPI, 'transaction'>, models
     },
   }
 }
+
+export async function canDeliverCommentEmail(
+  comments: DatabaseTransaction['comments'], actor: HumanActor, model: CompiledModel, resource: NotificationResource,
+): Promise<boolean> {
+  const { threadId, commentId, anchor } = resource
+  if (!comments || !threadId || !commentId || !anchor || !canReadCommentAnchor(actor, model, anchor)) return false
+  if (anchor.scope === 'localized' && anchor.locale !== resource.locale) return false
+  const targets = await comments.findTargets([{ threadId, commentId }])
+  return targets.some(target => target.model === model.id && target.id === resource.id &&
+    commentAnchorKey(target.anchor) === commentAnchorKey(anchor))
+}
