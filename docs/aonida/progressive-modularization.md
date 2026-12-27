@@ -82,6 +82,8 @@ Run `aonida migration:create check_catalog`. Expect no file. Run `aonida models:
 
 Export the same module from a workspace or npm package with Aonida as a peer dependency. Replace the import with `import { catalog } from '@acme/catalog'`. Repeat the checks. Moving models back to the root or between modules works the same way. Update service dependencies and permissions where relevant. Register each model once. Add a field while the application owns it with `aonida migration:create add_sku` and review the application diff.
 
+The PostgreSQL package migration test exercises this transition with populated content. It creates a related article, publishes one version, keeps a newer draft and revisions, then reopens the database with a local module and the packed package import. The consumer logs in as an invited reader with explicit read and publication grants. It verifies the draft, published content, relation and revisions, plus a denied update, through the public App API. The test also checks application storage ownership and an empty migration diff at both module stages. Use the same evidence when moving a populated model.
+
 ### Distribute independent migrations
 
 For new private inventory storage, declare a separate module. Keep its explicit physical names stable. Only SQL and services within your package need to know about this entity.
