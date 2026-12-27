@@ -311,8 +311,8 @@ export type ConfiguredApp<C> = Omit<AppInstance, 'services' | 'storage' | 'api' 
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
-  readonly api: ConfiguredExecution<C> & Pick<AppAPI, 'count' | 'findById' | 'findOne'>
-    & ConfiguredActions<C, Omit<ModelActions, 'update' | 'delete'>> & DocumentMethods<C, Pick<AppAPI, 'paginate' | 'find' | 'create' | 'search' | 'update' | 'delete'>>
+  readonly api: ConfiguredExecution<C> & ConfiguredActions<C, Omit<ModelActions, 'update' | 'delete' | 'get'>>
+    & DocumentMethods<C, Pick<AppAPI, 'count' | 'findById' | 'findOne' | 'get' | 'paginate' | 'find' | 'create' | 'search' | 'update' | 'delete'>>
 }
 /** Compose a non-HTTP App. Authorized operations receive a transaction-bound context. */
 export function createApp<const C extends AppConfig>(config: C, options?: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean }): Promise<ConfiguredApp<C>>

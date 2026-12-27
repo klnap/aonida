@@ -6,7 +6,9 @@ import { OperationError } from '../errors.js'
 
 type Models<T> = T extends { readonly enabled: false } ? never : T extends { readonly models: readonly (infer M)[] } ? M : never
 type Registered<C> = Models<C> | (C extends { readonly modules: readonly (infer M)[] } ? Models<M> : never)
-type Names<C> = Registered<C> extends { readonly id: infer N extends string } ? N : never
+type ModelIndex<C> = { [M in Registered<C> as M extends { id: infer N extends string } ? N : never]: M }
+type Names<C> = keyof ModelIndex<C> & string
+type BaseModel<C, N> = ModelIndex<C>[N & keyof ModelIndex<C>]
 type Fields<M> = M extends { readonly fields: readonly (infer F)[] } ? F : never
 // Materialize interface-based Media values as JSON records, including framing and poster metadata.
 type JsonShape<T> = T extends object ? { [K in keyof T]: JsonShape<T[K]> } : T
@@ -29,6 +31,7 @@ type Value<C, F> =
   F extends { type: 'integer' | 'number' | 'percentage' | 'rating' | 'slider' | 'duration' } ? number :
   F extends { type: 'checkbox' } ? boolean :
   F extends { type: 'relationship'; hasMany: true } ? readonly string[] :
+  F extends { type: 'multiSelect' | 'checkboxGroup'; options: readonly { value: infer V extends string }[] } ? readonly V[] :
   F extends { type: 'multiSelect' | 'checkboxGroup' | 'tags' } ? readonly string[] :
   F extends { type: 'select' | 'radioGroup' | 'segmentedControl' | 'buttonGroup' | 'cardSelect'; options: readonly { value: infer V extends string }[] } ? V :
   F extends { type: 'telephone' | 'color' | 'icon' | 'code' | 'markdown' | 'link' | 'externalReference' | 'userReference' |
@@ -38,7 +41,7 @@ type Value<C, F> =
   F extends { type: 'array' } ? readonly (Data<C, F> & { readonly id?: string })[] :
   F extends { type: infer T } ? CustomValue<Extract<Contributions<C, 'fields'>, { type: T }>> : JsonValue
 type Data<C, M> = { readonly [F in Fields<M> as F extends { name: infer K extends string } ? K : never]?: Value<C, F> | null }
-type ModelOf<C, N> = Extract<Registered<C>, { id: N }> | Extract<Contributions<C, 'extensions'>, { model: N }>
+type ModelOf<C, N> = BaseModel<C, N> | Extract<Contributions<C, 'extensions'>, { model: N }>
 type Writable<F> = Exclude<F, { type: 'computed' | 'generated' }>
 type RequiredKey<F> = F extends { name: infer K extends string }
   ? F extends { defaultValue: unknown } | { defaultFrom: string } | { type: 'identifier' } ? never
@@ -56,8 +59,10 @@ type WriteData<C, M, F = Writable<Fields<M>>> = {
 type Enabled<T, K extends PropertyKey, Fallback> = T extends { lifecycle: infer L } ? K extends keyof L ? L[K] : Fallback : Fallback
 type Capability<C, M, K extends PropertyKey> = M extends { technical: true } | { upload: true | object } ? false :
   Enabled<M, K, C extends { defaults: { model: infer D } } ? Enabled<D, K, false> : false>
-type DraftInput<C, N> = Capability<C, Extract<Registered<C>, { id: N }>, 'drafts'> extends false
+type DraftInput<C, N> = Capability<C, BaseModel<C, N>, 'drafts'> extends false
   ? WriteData<C, ModelOf<C, N>> : Partial<WriteData<C, ModelOf<C, N>>>
+type Duplicate<C, M> = M extends { singleton: true } | { upload: true | object } ? never :
+  Allowed<C, M, 'duplicate'> extends false ? never : Capability<C, M, 'drafts'> extends false ? never : true
 type ActionSetting<T, K extends string, Fallback> =
   T extends { lifecycle: { actions: infer A } } ? K extends keyof A ? A[K] : Fallback : Fallback
 type Allowed<C, M, K extends string> = ActionSetting<M, K,
@@ -127,7 +132,25 @@ type Options = { readonly actor?: unknown }
 type GroupOptions = import('../../../modules/content/search.js').GroupOptions
 type GroupPage<Q, P> = Q extends { pagination: infer Override } ? Override : P
 type GroupFields<Q> = Q extends { select: infer Selection } ? Selection : {}
+type ReadFilter<C, N> = Omit<FindInput, 'context' | 'model' | 'pagination' | 'sort' | 'where' | 'perspective'> & {
+  readonly model: N
+  readonly where?: Filter<Queryable<C, ModelOf<C, NoInfer<N>>>>
+}
+type Perspective<D extends number> = { readonly perspective?: FindInput['perspective'] & { readonly depth?: D } }
+type UniqueRead<N, D extends number> = { readonly model: N } & Pick<FindInput, 'locale' | 'stage'> & Perspective<D>
 export type ConfiguredDocuments<C> = {
+  count<const N extends Names<C>>(input: ReadFilter<C, N> & Pick<FindInput, 'perspective'>, options?: Options): Promise<number>
+  findOne<const N extends Names<C>, const D extends number = 0>(
+    input: ReadFilter<C, N> & Perspective<D> & {
+      readonly sort?: Ordering<C, ModelOf<C, NoInfer<N>>> | readonly Ordering<C, ModelOf<C, NoInfer<N>>>[]
+    }, options?: Options,
+  ): Promise<QueryDocument<C, N, D> | null>
+  findById<const N extends Names<C>, const D extends number = 0>(
+    input: Omit<FindByIdInput, 'context' | 'model'> & UniqueRead<N, D>, options?: Options,
+  ): Promise<QueryDocument<C, N, D> | null>
+  get<const N extends SingletonNames<C>, const D extends number = 0>(
+    input: UniqueRead<N, D>, options?: Options,
+  ): Promise<QueryDocument<C, N, D> | null>
   search<const Groups extends Partial<Record<Names<C>, GroupOptions>>, const P extends PaginationInput | undefined = undefined>(
     input: Omit<import('../../../modules/content/search.js').GroupSearchInput, 'model' | 'pagination'> & {
       readonly model: Groups & Record<Exclude<keyof Groups, Names<C>>, never>
@@ -183,7 +206,8 @@ export type ConfiguredDocuments<C> = {
     readonly data: Partial<WriteData<C, ModelOf<C, NoInfer<N>>>>
   }, options?: Options): Promise<DocumentOf<C, N>>
   delete<const N extends OperationModels<C, 'delete'>>(input: Omit<FindByIdInput, 'context' | 'model'> & { readonly model: N }, options?: Options): Promise<boolean>
-  create<const N extends OperationModels<C, 'create'>>(input: Omit<CreateInput, 'context' | 'model' | 'data' | 'id'> & {
+  create<const N extends OperationModels<C, 'create'>>(input: Omit<CreateInput, 'context' | 'model' | 'data' | 'id' | 'duplicate'> & {
+    readonly duplicate?: Duplicate<C, BaseModel<C, NoInfer<N>>>
     readonly model: N
     readonly data: DraftInput<C, NoInfer<N>>
   }, options?: Options): Promise<DocumentOf<C, N>>

@@ -27,7 +27,7 @@ export type { ContentSearchInput, ContentSearchResult, ContentSearchHit, ModelSe
 export { searchFilename } from "../../modules/content/search.js"
 export { validateValue as validateContentFieldValue } from "../../modules/content/validation.js"
 export { Model, FieldType } from './models/declarations.js'
-export type { ModelDashboardConfig, Reference } from './models/declarations.js'
+export type { ModelDashboardConfig, ModelDeclaration, Reference } from './models/declarations.js'
 export type { LocalDocument as Document } from '../../modules/content/types.js'
 export type { TrustedActor as Actor } from './contracts/actor.js'
 export { Job, JobError } from "../../modules/jobs/jobs.js"

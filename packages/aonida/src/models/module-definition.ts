@@ -56,7 +56,7 @@ export type ModuleAPIOf<D> = D extends { readonly enabled: false }
   : D extends { readonly api?: (...args: never[]) => infer API }
     ? API
     : object
-type Callable<D, S extends Schema, A> = {
+export type ModuleDeclaration<D, S extends Schema, A> = {
   readonly descriptor: Readonly<D>
   (options: { enabled: false }): Registered<D, A> & { readonly enabled: false }
   (options: Input<S> & { enabled: true }): Registered<D, A>
@@ -86,7 +86,7 @@ type Author<P extends object> = <
       api?: ((context: Tools<Context<S, P, M, Q>, F>) => A) | (A & { [K in keyof A]: ((...args: never[]) => unknown) | DescriptorOperation })
       setup?: (context: Tools<Context<S, P, M, Q>, F>) => ReturnType<NonNullable<ModuleContract['setup']>>
     },
-) => Callable<Descriptor<D> & { readonly name: N }, S, PublicMethods<A>>
+) => ModuleDeclaration<Descriptor<D> & { readonly name: N }, S, PublicMethods<A>>
 
 export function validModuleName(name: unknown): name is string {
   return (

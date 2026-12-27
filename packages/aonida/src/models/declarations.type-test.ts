@@ -488,8 +488,23 @@ async function lifecycleContracts() {
   const post = Model({ name: 'post', lifecycle: { drafts: true, actions: { delete: false } }, schema: { body: text() } })
   const app = await createApp(Config({ models: [account, post, homepage] }))
   await app.api.get({ model: 'homepage' })
+  const record = await app.api.findById({ model: 'account', id: 'key' })
+  const name: string | null | undefined = record?.name
+  const postRecord = await app.api.findOne({ model: 'post', where: { body: { eq: 'text' } } })
+  void [name, postRecord?.body]
+  // @ts-expect-error a collection has no singleton read
+  await app.api.get({ model: 'post' })
+  // @ts-expect-error reads preserve model identity
+  await app.api.findById({ model: 'unknown', id: 'key' })
+  // @ts-expect-error fields are scoped to one model
+  postRecord?.name
+  // @ts-expect-error count uses the same filter as find
+  await app.api.count({ model: 'account', where: { body: { eq: 'text' } } })
   await app.api.findRevisions({ model: 'account', id: 'key' })
   await app.api.publish({ model: 'post', id: 'key' })
+  await app.api.create({ model: 'post', duplicate: true, data: {} })
+  // @ts-expect-error history-only models cannot duplicate drafts
+  await app.api.create({ model: 'account', duplicate: true, data: { name: 'copy' } })
   // @ts-expect-error editorial operations are unavailable on history-only models
   await app.api.publish({ model: 'account', id: 'key' })
   // @ts-expect-error no history for this model

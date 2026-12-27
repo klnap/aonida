@@ -278,7 +278,7 @@ type ModelOptions = Omit<BaseModel, 'id' | 'fields' | 'admin' | 'localization'> 
 }
 
 export type Model = Fields.Model
-type Declared<T extends ModelOptions> = Omit<T, 'schema' | 'dashboard' | 'singleton' | 'localization'> & {
+export type ModelDeclaration<T extends ModelOptions> = Omit<T, 'schema' | 'dashboard' | 'singleton' | 'localization'> & {
   extend<const F extends FieldMap>(addition: { readonly schema: F }): {
     readonly kind: 'model'
     readonly model: T['name']
@@ -295,7 +295,7 @@ export function Model<const T extends ModelOptions>(options: Exact<T, ModelOptio
   readonly indexes?: readonly (Fields.ModelIndex & {
     readonly fields: readonly (keyof T['schema'] | 'createdAt' | 'updatedAt' | `${string}.${string}`)[]
   })[]
-} & (T extends { singleton: true } ? { upload?: never; hierarchy?: never; orderable?: never } : unknown)): Declared<T>
+} & (T extends { singleton: true } ? { upload?: never; hierarchy?: never; orderable?: never } : unknown)): ModelDeclaration<T>
 export function Model(options: ModelOptions) {
   const { name, schema, dashboard, singleton = false, localization, ...rest } = options
   // Existing kebab-case identifiers must retain their stored paths and prefixes.
