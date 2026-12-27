@@ -7,6 +7,7 @@ test('native rules validate nested paths, normalize only writes and preserve nul
   const invoice = Model({ name: model, localization: false, schema: {
     title: text().trim().min(1).max(64).regex(/^[A-Z]/).transform(s => s + '!'),
     note: textarea().optional(),
+    code: text().min(3).transform(value => value.slice(0, 1)).refine(value => value.length === 1).optional(),
     subtitle: text().nullable(),
     price: decimal().optional(),
     paid: boolean().default(false),
@@ -20,11 +21,12 @@ test('native rules validate nested paths, normalize only writes and preserve nul
       validation: { path: 'document.lines[1].count' },
     })
     await expect(create({ note: null })).rejects.toMatchObject({ validation: { path: 'document.note' } })
-    const record = await create({})
-    expect(record).toMatchObject({ title: 'Example!', subtitle: null, paid: false })
+    await expect(create({ code: 'a' })).rejects.toMatchObject({ validation: { path: 'document.code' } })
+    const record = await create({ code: 'abc' })
+    expect(record).toMatchObject({ code: 'a', title: 'Example!', subtitle: null, paid: false })
     const key = { model, id: record.id }
     await api.update({ ...key, expectedVersion: 1, data: { paid: true } })
-    expect(await api.findById(key)).toMatchObject({ title: 'Example!', subtitle: null, paid: true })
+    expect(await api.findById(key)).toMatchObject({ code: 'a', title: 'Example!', subtitle: null, paid: true })
   })
 }, 30000)
 

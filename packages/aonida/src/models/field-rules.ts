@@ -42,14 +42,21 @@ export interface TextRules<K extends string> extends Rules<K, string> {
   transform(map: (value: string) => string): Rules<K, string>
 }
 
-export function stringRules<K extends string>(type: K, schema = z.string(), trim = false): TextRules<K> {
-  const normalize = trim ? (value: string) => value.trim() : undefined
+export function stringRules<K extends string>(
+  type: K, schema = z.string(), normalize?: (value: string) => string,
+): TextRules<K> {
+  // Predicates before a transform constrain the submitted input. Only the
+  // remaining output predicates may run again on a stored value.
+  function transform(map: (value: string) => string) {
+    const input = schema.transform(map).pipe(z.string())
+    return (value: string) => input.parse(normalize ? normalize(value) : value)
+  }
   return methods(rules(type, schema, normalize), {
-    trim: () => stringRules(type, schema, true),
-    min: (length: number) => stringRules(type, schema.min(length), trim),
-    max: (length: number) => stringRules(type, schema.max(length), trim),
-    regex: (pattern: RegExp) => stringRules(type, schema.regex(pattern), trim),
-    transform: (map: (value: string) => string) => rules(type, schema, value => map(normalize ? normalize(value) : value)),
+    trim: () => stringRules(type, z.string(), transform(value => value.trim())),
+    min: (length: number) => stringRules(type, schema.min(length), normalize),
+    max: (length: number) => stringRules(type, schema.max(length), normalize),
+    regex: (pattern: RegExp) => stringRules(type, schema.regex(pattern), normalize),
+    transform: (map: (value: string) => string) => rules(type, z.string(), transform(map)),
   })
 }
 
