@@ -233,7 +233,7 @@ test(
   60000,
 )
 
-test('a module grant takes effect and is revoked on the same Dashboard session', async () => {
+test('a Management mutation requires both a live session and a current module grant', async () => {
   let calls = 0
   const loans = Module({
     name: 'loans',
@@ -256,6 +256,7 @@ test('a module grant takes effect and is revoked on the same Dashboard session',
     const approver = await create(f.request, 'Approver', ['loans:approve'])
     const user = await member(f, reader)
     const session = await f.login(user.email)
+    const [original] = (await f.request(user.path + '/sessions')).sessions
     const attempt = status => session('operations/loans.approve', 'POST', { contractVersion: 1, input: {} }, status)
     const assign = roleIds => f.request(user.path + '/roles', 'PUT', { roleIds })
     await attempt(403)
@@ -269,6 +270,11 @@ test('a module grant takes effect and is revoked on the same Dashboard session',
     expect(forged.error.code).toBe('VALIDATION_FAILED')
     const fresh = await f.login(user.email)
     await fresh('operations/loans.approve', 'POST', { contractVersion: 1, input: {} }, 403)
+    await assign([reader.id, approver.id])
+    expect((await f.request(user.path + '/sessions/' + original.id, 'DELETE')).revoked).toBe(true)
+    await attempt(401)
     expect(calls).toBe(1)
+    expect((await fresh('operations/loans.approve', 'POST', { contractVersion: 1, input: {} }, 200)).result).toBe(true)
+    expect(calls).toBe(2)
   }, [loans])
 }, 45000)
