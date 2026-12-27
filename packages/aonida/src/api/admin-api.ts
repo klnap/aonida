@@ -4225,6 +4225,7 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
     } : {}),
     publishing: Boolean(model.publishing),
     lifecycle: model.lifecycle,
+    ...(model.system && { system: model.system }),
     contentPublic: model.contentPublic,
     searchable: Boolean(model.adminSearch),
     ...(model.hierarchy ? { hierarchy: true } : {}),

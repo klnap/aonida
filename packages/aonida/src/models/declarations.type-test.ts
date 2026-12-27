@@ -332,7 +332,7 @@ void sdkConsumer
 const homepage = Model({ singleton: true, name: 'homepage', schema: { featured: boolean({ required: false, defaultValue: false }) } })
 const editorial = [article] as const
 const registered = Config({ database: config.database, models: [...editorial, homepage] })
-const collectionKind: false = registered.models[0].singleton
+const collectionKind: false | undefined = registered.models[0].singleton
 const singletonKind: true = registered.models[1].singleton
 const fieldName: 'featured' = homepage.fields[0]!.name
 const initial: false = homepage.fields[0]!.defaultValue
@@ -487,7 +487,7 @@ async function strictWrites() {
   await app.api.create({ model: 'invoice', data: { ...data, lines: [{}] } })
   // @ts-expect-error required text is not nullable
   await app.api.create({ model: 'invoice', data: { ...data, title: null } })
-  const drafts = await createApp(Config({ defaults: { model: { lifecycle: { drafts: true } } }, models: [canonicalInvoice] }))
+  const drafts = await createApp(Config({ defaults: { models: { lifecycle: { drafts: true } } }, models: [canonicalInvoice] }))
   await drafts.api.create({ model: 'invoice', data: {} })
 }
 void strictWrites
@@ -525,6 +525,40 @@ async function lifecycleContracts() {
   // @ts-expect-error singleton is initialized by update
   await app.api.create({ model: 'homepage', data: {} })
 }
+
+async function inheritedDefaultsContracts() {
+  const article = Model({ name: 'defaultedArticle', schema: { title: text() } })
+  const isolated = Model({ name: 'isolatedArticle', inheritDefaults: false, localized: true, schema: { title: text() } })
+  const app = await createApp(Config({
+    defaults: { models: { singleton: true, localized: false, lifecycle: { revisions: true }, retention: { revisions: { limit: 100, maxAge: '180d' } } } },
+    models: [article, isolated],
+  }))
+  await app.api.get({ model: 'defaultedArticle' })
+  // @ts-expect-error a singleton inherited from defaults is initialized by update
+  await app.api.create({ model: 'defaultedArticle', data: { title: 'Draft' } })
+  await app.api.create({ model: 'isolatedArticle', data: { title: 'Article' } })
+  // @ts-expect-error unsupported retention duration units are rejected
+  Model({ name: 'invalidRetention', retention: { revisions: { limit: 2, maxAge: '2months' } }, schema: {} })
+  const legacy = await createApp(Config({
+    defaults: { model: { localization: 'field', lifecycle: { drafts: true } } },
+    models: [Model({ name: 'legacyDefaultArticle', schema: { title: text() } })],
+  }))
+  await legacy.api.create({ model: 'legacyDefaultArticle', data: { title: 'Field localized' } })
+  const moduleOnly = await createApp(Config({
+    defaults: { models: { singleton: true } },
+    modules: [
+      Module({ name: 'defaultsModule', inheritDefaults: true, models: [Model({ name: 'moduleSingleton', schema: { title: text() } })] }),
+      Module({ name: 'isolatedModule', models: [Model({ name: 'moduleCollection', schema: { title: text() } })] }),
+    ],
+  }))
+  await moduleOnly.api.get({ model: 'moduleSingleton' })
+  // @ts-expect-error opted-in module inherits singleton cardinality
+  await moduleOnly.api.create({ model: 'moduleSingleton', data: {} })
+  await moduleOnly.api.create({ model: 'moduleCollection', data: { title: 'Article' } })
+  // @ts-expect-error isolated modules keep collection cardinality
+  await moduleOnly.api.get({ model: 'moduleCollection' })
+}
+void inheritedDefaultsContracts
 void lifecycleContracts
 
 const formSchema = z.object({
@@ -563,7 +597,7 @@ async function nestedContracts() {
   await app.api.update({ model: 'page', id: 'key', data: { address: { city: 'Venice' } } })
   // @ts-expect-error a replacement block is a complete row
   await app.api.update({ model: 'page', id: 'key', data: { layout: [{ type: 'hero' }] } })
-  const drafts = await createApp(Config({ defaults: { model: { lifecycle: { drafts: true } } }, models: [page, canonicalInvoice] }))
+  const drafts = await createApp(Config({ defaults: { models: { lifecycle: { drafts: true } } }, models: [page, canonicalInvoice] }))
   await drafts.api.create({ model: 'page', data: { address: { city: 'Rome' }, layout: [{ type: 'hero' }] } })
   await drafts.api.update({ model: 'invoice', id: 'key', data: { lines: [{}] } })
   // @ts-expect-error draft rows still have known field types
@@ -575,7 +609,7 @@ async function localeContracts() {
   const local = Model({ name: 'local', localization: true, lifecycle: { actions: { delete: false } }, schema: { title: text() } })
   const shared = Model({ name: 'shared', lifecycle: { drafts: true }, schema: { title: text() } })
   const locked = Model({ name: 'locked', localization: 'field', lifecycle: { revisions: true, actions: { update: false } }, schema: { title: text() } })
-  const app = await createApp(Config({ models: [local, shared, locked], defaults: { model: { localization: false } } }))
+  const app = await createApp(Config({ models: [local, shared, locked], defaults: { models: { localized: false } } }))
   await app.api.createLocale({ model: 'local', id: 'key', locale: 'pl', data: { title: 'Książka' } })
   await app.api.getTranslations({ model: 'locked', id: 'key' })
   await app.api.publish({ model: 'shared', id: 'key' })

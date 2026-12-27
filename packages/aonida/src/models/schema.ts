@@ -129,6 +129,7 @@ export interface CompiledBlock {
 }
 
 export interface CompiledModel {
+  readonly system?: Model['system']
   readonly encrypted?: boolean
   readonly indexKeyId?: string
   readonly encryptedPaths?: readonly string[]
@@ -524,6 +525,7 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
       idPrefix: model.idPrefix ?? defaultDocumentIdPrefix(model.id),
       ...(model.access !== undefined ? { access: model.access } : {}),
       singleton: model.singleton === true,
+      ...(model.system && { system: Object.freeze({ ...model.system }) }),
       lifecycle, publishing: Boolean(lifecycle.drafts),
       contentPublic: model.content?.public === true,
       ...(policy ? { publicationCompleteness: policy } : {}),

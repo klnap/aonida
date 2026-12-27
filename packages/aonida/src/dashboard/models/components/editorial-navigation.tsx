@@ -318,8 +318,8 @@ function DocumentInspector({ client, model, document, locale, coverage, readOnly
     { id: 'locale', label: t('localization.locale'), value: locale },
     { id: 'publication', label: t('editor.document.publication'), value: model.publishing
       ? <DocumentStatus status={coverage?.status ?? document.status ?? (readOnly ? 'published' : 'draft')} /> : undefined },
-    { id: 'created', label: t('editor.document.created'), value: document.createdAt ? formatDate(document.createdAt, i18n.language) : undefined },
-    { id: 'updated', label: t('editor.document.updated'), value: document.updatedAt ? formatDate(document.updatedAt, i18n.language) : undefined },
+    { id: 'created', label: t('editor.document.created'), value: model.system?.createdAt !== false && document.createdAt ? formatDate(document.createdAt, i18n.language) : undefined },
+    { id: 'updated', label: t('editor.document.updated'), value: model.system?.updatedAt !== false && document.updatedAt ? formatDate(document.updatedAt, i18n.language) : undefined },
     { id: 'version', label: t('editor.document.version'), value: !readOnly ? document.version : undefined },
     { id: 'coverage', label: t('editor.document.inspector.translationCoverage'), value: coverage
       ? t('editor.document.requiredCoverage', { complete: coverage.complete, count: coverage.required }) : undefined },

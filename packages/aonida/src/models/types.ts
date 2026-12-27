@@ -527,6 +527,7 @@ export interface ModelIndex {
 
 export interface BaseModel {
   readonly technical?: boolean
+  readonly inheritDefaults?: boolean
   /** Only listed modules may contribute additive fields. The model owner manages their storage. */
   readonly allowExtensions?: readonly string[]
   readonly encrypted?: boolean
@@ -544,6 +545,9 @@ export interface BaseModel {
   /** Zod 4 cross-field rules for the current model data. Keep requiredness on fields. */
   readonly validate?: import('./validation.js').ModelValidation
   readonly localization?: LocalizationMode
+  readonly localized?: boolean
+  readonly system?: { readonly createdAt?: boolean; readonly updatedAt?: boolean; readonly createdBy?: boolean; readonly updatedBy?: boolean }
+  readonly retention?: import('./defaults.js').ModelRetention
   readonly hierarchy?: true
   /** Enables native runtime-managed ordering for this collection. Ordering sources and ranking scopes are configured in the Dashboard. */
   readonly orderable?: true
@@ -688,6 +692,7 @@ export interface Module {
   /** Per-app synchronous event subscriptions. Return a disposer when the module owns listener resources. */
   readonly subscriptions?: readonly ((app: import('../application/instance.js').App) => void | (() => void))[]
   readonly models?: readonly Model[]
+  readonly inheritDefaults?: boolean
   readonly fields?: readonly FieldTypeDefinition[]
   readonly blocks?: readonly Block[]
   readonly richTextFeatures?: readonly RichTextFeatureDefinition[]
@@ -807,7 +812,7 @@ export interface LocaleMetadata {
 
 export interface AppDefinition {
   readonly extensions?: readonly (ModelAddition | import('./module-extensions.js').ModuleAddition)[]
-  readonly defaults?: { readonly model?: import('./defaults.js').ModelDefaults }
+  readonly defaults?: { readonly models?: import('./defaults.js').ModelDefaults; readonly model?: import('./defaults.js').LegacyModelDefaults }
   readonly encryption?: import('../encryption.js').EncryptionConfig
   readonly inactiveModules?: readonly Module[]
   readonly providers?: {
