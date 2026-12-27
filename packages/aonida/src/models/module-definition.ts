@@ -151,7 +151,8 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
     throw new TypeError(
       'Use a non-reserved camelCase module name and modules.required or modules.optional.',
     )
-  const { options: schema, blocks, extensions, api, extensionPoints, ...definition } = source
+  const { options: schema, blocks, extensions, api, extensionPoints, inheritDefaults = false, ...definition } = source
+  if (typeof inheritDefaults !== 'boolean') throw new ConfigurationError('inheritDefaults must be boolean.')
   if (extensionPoints !== undefined && (!extensionPoints || Object.getPrototypeOf(extensionPoints) !== Object.prototype ||
       !Object.keys(extensionPoints).length || Object.entries(extensionPoints).some(([key, schema]) =>
         !validModuleName(key) || typeof schema?.safeParse !== 'function')))
@@ -179,7 +180,7 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
     bindings.set(key, name)
   }
   const rest = {
-    ...definition,
+    ...definition, inheritDefaults,
     ...(operations.length && { operations }),
     ...(api && { api: methods ? ({ app }: ModuleServiceContext) => {
       const bound = { ...methods } as Record<string, unknown>

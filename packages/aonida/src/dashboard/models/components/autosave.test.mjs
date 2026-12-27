@@ -27,3 +27,22 @@ test('only the last scheduled edit runs and disabling autosave cancels a queued 
   expect(cleared).toEqual([1, 3])
   expect(calls).toEqual(['latest'])
 })
+
+test('continuous typing respects maxWait and the next burst starts fresh', () => {
+  const timer = { current: undefined }
+  const callbacks = []
+  const clock = {
+    setTimeout(run, delay) { callbacks.push({ run, delay }); return callbacks.length },
+    clearTimeout() {},
+  }
+  const saves = []
+  for (const now of [0, 900, 1800, 2700, 3600, 4500]) {
+    scheduleAutosave(timer, 1200, () => saves.push(now), clock, 5000, now)
+  }
+  expect(callbacks.at(-1).delay).toBe(500)
+  callbacks.at(-1).run()
+  callbacks[0].run()
+  expect(saves).toEqual([4500])
+  scheduleAutosave(timer, 1200, () => {}, clock, 5000, 5400)
+  expect(callbacks.at(-1).delay).toBe(1200)
+})

@@ -592,7 +592,7 @@ export function DocumentEditor(props: {
   const latestDocument = useRef(props.document)
   const propsRef = useRef(props)
   propsRef.current = props
-  const timer = useRef<number | undefined>(undefined)
+  const timer = useRef({ current: undefined as number | undefined, deadline: undefined as number | undefined }).current
   const mounted = useRef(true)
 
   const editing = useRef(new Map<string, FieldEditing>())
@@ -986,13 +986,16 @@ export function DocumentEditor(props: {
       }
       setState(previous => previous === 'saving' || previous === 'failed' || previous === 'conflict' ? previous : 'dirty')
       if (!props.model.publishing || autosaveInterval === undefined) return
-      if (timer.current) window.clearTimeout(timer.current)
-      timer.current = undefined
       if (activeSave.current) {
+        scheduleAutosave(timer, undefined, () => {})
         pending.current = structuredClone(current)
         return
       }
-      scheduleAutosave(timer, autosaveInterval, () => { void save(form.getValues() as EditorData, true).catch(() => undefined) })
+      const drafts = props.model.lifecycle?.drafts
+      const maxWait = drafts && drafts.autosave ? drafts.autosave.maxWait : undefined
+      scheduleAutosave(timer, autosaveInterval, () => {
+        void save(form.getValues() as EditorData, true).catch(() => undefined)
+      }, window, maxWait)
     } })
     return () => {
       unsubscribe()

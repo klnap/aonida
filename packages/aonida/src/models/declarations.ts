@@ -1,6 +1,6 @@
 import { chainable, stringRules, numericRules, checkboxRules, decimalRules } from './field-rules.js'
 import { snapshot } from './snapshot.js'
-import { localizationMode } from './defaults.js'
+import { localizationMode, normalizeDashboard, type ModelDefaults } from './defaults.js'
 import { checkKeys } from '../declaration-checks.js'
 import type * as Fields from './types.js'
 import { OperationError } from '../errors.js'
@@ -251,36 +251,20 @@ type Declaration = {
   readonly restrict?: never
   readonly onDelete?: never
 }
-type Placement = string | readonly string[] | NonNullable<ModelAdminConfig['layout']>[number]
-export type ModelDashboardConfig = Omit<ModelAdminConfig, 'layout'> & {
-  readonly layout?: { readonly primary: readonly Placement[]; readonly aside?: readonly (string | readonly string[])[] }
-}
+export type { ModelDashboardConfig } from './defaults.js'
 
-function normalizeDashboard({ layout, ...rest }: ModelDashboardConfig): ModelAdminConfig {
-  if (!layout) return rest
-  if (!Array.isArray(layout.primary) || (layout.aside !== undefined && !Array.isArray(layout.aside)) ||
-      Object.keys(layout).some(key => key !== 'primary' && key !== 'aside'))
-    throw new OperationError('INVALID_MODEL', 'Use dashboard.layout.primary and optional aside arrays.')
-  return { ...rest, layout: [
-    ...layout.primary.map(item => typeof item === 'string' || Array.isArray(item)
-      ? { type: 'row' as const, fields: typeof item === 'string' ? [item] : item } : item),
-    ...(layout.aside ?? []).map(item => ({ type: 'row' as const, aside: true as const, fields: typeof item === 'string' ? [item] : item })),
-  ] }
-}
-
-type ModelOptions = Omit<BaseModel, 'id' | 'fields' | 'admin' | 'localization'> & {
+type ModelOptions = ModelDefaults & Pick<BaseModel,
+  'technical' | 'tableName' | 'idPrefix' | 'migrations' | 'indexes' | 'validate' | 'inheritDefaults'
+> & {
   readonly name: string
-  readonly singleton?: boolean
-  readonly localization?: boolean | Fields.LocalizationMode
-  readonly upload?: boolean | Fields.UploadOptions
-  readonly dashboard?: ModelDashboardConfig
   readonly schema: FieldMap
 }
 
 export type Model = Fields.Model
 type Localization<T> = T extends true ? 'document' : T extends false ? 'none' : T
 type LocalScope<T> = T extends { localization: infer L extends NonNullable<ModelOptions['localization']> }
-  ? { readonly localization: Localization<L> } : { readonly localization?: Fields.LocalizationMode }
+  ? { readonly localization: Localization<L> } : T extends { localized: infer L extends boolean }
+    ? { readonly localization: L extends true ? 'document' : 'none' } : { readonly localization?: Fields.LocalizationMode }
 export type ModelDeclaration<T extends ModelOptions> = Omit<T, 'schema' | 'dashboard' | 'singleton' | 'localization'> & LocalScope<T> & {
   extend<const F extends FieldMap>(addition: { readonly schema: F }): {
     readonly kind: 'model'
@@ -288,28 +272,29 @@ export type ModelDeclaration<T extends ModelOptions> = Omit<T, 'schema' | 'dashb
     readonly fields: NamedFields<F>
   }
   readonly id: T['name']
-  readonly singleton: T extends { singleton: infer S extends boolean } ? S : false
   readonly fields: NamedFields<T['schema']>
   readonly admin?: ModelAdminConfig
-}
+} & (T extends { singleton: infer S extends boolean } ? { readonly singleton: S } : { readonly singleton?: false })
 
 export function Model<const T extends ModelOptions>(options: Exact<T, ModelOptions> & {
   readonly indexes?: readonly (Fields.ModelIndex & {
     readonly fields: readonly (keyof T['schema'] | 'createdAt' | 'updatedAt' | `${string}.${string}`)[]
   })[]
 } & (T extends { singleton: true } ? { upload?: never; hierarchy?: never; orderable?: never } : unknown)): ModelDeclaration<T>
-export function Model(options: ModelOptions) {
-  const { name, schema, dashboard, singleton = false, localization, ...rest } = options
+export function Model(options: ModelOptions): ModelDeclaration<ModelOptions> {
+  const { name, schema, dashboard, singleton, localization, localized, inheritDefaults, ...rest } = options
   // Existing kebab-case identifiers must retain their stored paths and prefixes.
   if (typeof name !== 'string' || !/^(?:[a-z][a-zA-Z0-9]*|[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+)$/.test(name))
     throw new OperationError('INVALID_MODEL', 'Use a camelCase model name.')
-  if (typeof singleton !== 'boolean') throw new OperationError('INVALID_MODEL', 'Use a boolean singleton flag.')
+  if (singleton !== undefined && typeof singleton !== 'boolean') throw new OperationError('INVALID_MODEL', 'Use a boolean singleton flag.')
   if (singleton && ['upload', 'hierarchy', 'orderable'].some(key => key in options))
     throw new OperationError('INVALID_MODEL', 'Only collections support uploads, hierarchy and ordering.')
   if (['id', 'admin', 'fields'].some(key => key in options))
     throw new OperationError('INVALID_MODEL', 'Use name, schema and dashboard in model declarations.')
   if ('rules' in options) throw new OperationError('INVALID_MODEL', 'Replace model rules with validate.')
-  checkKeys<ModelOptions>(options, 'model.' + name, { technical: true, allowExtensions: true, encrypted: true, name: true, upload: true, dashboard: true, schema: true, singleton: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+  checkKeys<ModelOptions>(options, 'model.' + name, { technical: true, allowExtensions: true, encrypted: true, name: true, upload: true, dashboard: true, schema: true, singleton: true, migrations: true, tableName: true, idPrefix: true, access: true, search: true, indexes: true, validate: true, localization: true, localized: true, system: true, retention: true, inheritDefaults: true, hierarchy: true, orderable: true, path: true, lifecycle: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+  if (localized !== undefined && (typeof localized !== 'boolean' || localization !== undefined))
+    throw new OperationError('INVALID_MODEL', 'Use either boolean localized or localization.')
   const mode = localizationMode(localization)
   function extend<const F extends FieldMap>(addition: { readonly schema: F }) {
     checkKeys(addition, 'model.' + name + '.extend', { schema: true })
@@ -318,11 +303,11 @@ export function Model(options: ModelOptions) {
     return snapshot({ kind: 'model' as const, model: name, fields })
   }
   return Object.defineProperty({
-    ...rest, name, id: name, singleton, extend,
+    ...rest, name, id: name, ...(singleton !== undefined && { singleton }), ...(localized !== undefined && { localization: localized ? 'document' : 'none' }), ...(inheritDefaults !== undefined && { inheritDefaults }), extend,
     ...(mode !== undefined && { localization: mode }),
     ...(dashboard && { admin: normalizeDashboard(dashboard) }),
     fields: normalizeFields(schema, name),
-  }, 'extend', { enumerable: false, writable: false, configurable: false })
+  }, 'extend', { enumerable: false, writable: false, configurable: false }) as ModelDeclaration<ModelOptions>
 }
 
 export function FieldType<const T extends FieldTypeDefinition>(definition: Exact<T, FieldTypeDefinition>): T {

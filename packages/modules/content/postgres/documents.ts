@@ -701,11 +701,16 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
             ${input.operationId ?? null}, ${input.version}, ${snapshot}::jsonb, ${input.createdAt},
             CASE WHEN ${status === 'draft'} THEN coalesce((SELECT base_version FROM retired),
               (SELECT max(version) FROM ${table} WHERE ${identity} AND operation = 'publish'), 0) END`)
-        if (history.max > 0) {
+        if (history.max > 0 || history.maxAge) {
           // Protected rows may exceed the limit. Reconsider them on the next save.
+          const candidates = sql`SELECT id FROM ${table} WHERE ${identity} AND status = 'historical'`
+          const excess: SQL[] = []
+          if (history.max > 0) excess.push(sql`(${candidates}
+            ORDER BY version DESC, created_at DESC, id DESC OFFSET ${history.max})`)
+          if (history.maxAge) excess.push(sql`(${candidates} AND
+            created_at < CURRENT_TIMESTAMP - ${Number(history.maxAge.slice(0, -1))} * INTERVAL '24 hours')`)
           const removed = rowsOf(await transaction.execute(sql`WITH excess AS (
-            SELECT id FROM ${table} WHERE ${identity} AND status = 'historical'
-            ORDER BY version DESC, created_at DESC, id DESC OFFSET ${history.max}
+            ${sql.join(excess, sql` UNION `)}
           ) DELETE FROM ${table} old USING excess WHERE old.id = excess.id
             AND NOT (old.operation = 'publish' AND (old.version = (
               SELECT max(version) FROM ${table} WHERE ${identity} AND operation = 'publish'

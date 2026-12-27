@@ -9,7 +9,7 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
     await withDatabase(async (url, sql) => {
       const model = 'editorial'
       const models = [{ id: model, localization: 'field' as const,
-        lifecycle: { drafts, revisions: history ? { max: 2 } : false },
+        lifecycle: { drafts, revisions: history ? { max: 2, maxAge: '180d' as const } : false },
         fields: [{ name: 'title', type: 'text' as const, localized: true },
           { name: 'slug', type: 'text' as const, localized: false }] }]
       await migrate({ url, folder: playgroundMigrations })
@@ -104,8 +104,13 @@ for (const drafts of [false, true]) for (const history of [false, true]) {
             expect((await api.findRevision({ ...key, revisionId: bound }))?.snapshot).toMatchObject({ title: 'Change 0' })
             await sql`UPDATE public.cms_content_release SET status='completed' WHERE name='Review'`
           }
+          // An age cutoff can prune within the count limit, never a named checkpoint or publication base.
+          await sql`UPDATE editorial_revisions SET created_at = NOW() - INTERVAL '181 days' WHERE locale='en'`
           await api.restoreRevision({ ...key, revisionId: protectedId!, expectedVersion: version! })
           expect((await api.findById(key))?.title).toBe('First')
+          expect(await sql`SELECT id FROM editorial_revisions WHERE id=${protectedId}`).toHaveLength(1)
+          expect(await sql`SELECT id FROM editorial_revisions WHERE locale='en' AND status='historical'
+            AND created_at < NOW() - INTERVAL '180 days' AND operation <> 'publish' AND id <> ${protectedId}`).toHaveLength(0)
           if (bound) expect(await sql`SELECT id FROM editorial_revisions WHERE id=${bound}`).toHaveLength(0)
         } else if (drafts) expect(await sql`SELECT id FROM editorial_revisions WHERE status='historical'`).toHaveLength(0)
         if (drafts) {
