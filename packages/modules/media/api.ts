@@ -679,7 +679,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const adapter = uploadAdapter(model, fallback, input.destination)
       requireLifecycleAction(model, 'create')
       const filename = sanitizeFilename(input.filename)
-      const declared = input.contentType.split(';', 1)[0]?.trim().toLowerCase()
+      const declared = input.contentType?.split(';', 1)[0]?.trim().toLowerCase()
       if (model.upload!.destinations && declared && declared !== 'application/octet-stream' && !isMimeAllowed(model.upload!.mimeTypes, declared)) {
         throw new OperationError('INVALID_OPERATION', 'The declared file type is not allowed.', { errorReason: 'mediaTypeNotAllowed', params: { mime: declared } })
       }
