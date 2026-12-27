@@ -12,7 +12,7 @@ test('composed headers use the active resource and allow explicit titles', () =>
   const page = h(Page.Root, null, h(Page.Header, null, h(Page.Header.Title),
     h(Page.Header.Description, null, 'Description'),
     h(Page.Header.Actions, null, h(Toolbar.Start, null, 'Start'), h(Toolbar.End, null, 'End'))),
-    h(Page.Footer, null, 'Footer'))
+    h('footer', null, 'Footer'))
   const list = render(h(ListState.Provider, { value: { model: { labels: { plural: 'Articles' } } } }, page))
   expect(list).toMatch(/Articles.*Description.*Start.*End.*Footer/)
   expect(render(h(DetailState.Provider, { value: { title: 'Book' } }, page))).toContain('Book')
