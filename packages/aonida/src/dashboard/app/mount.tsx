@@ -6,10 +6,12 @@ import type { ComponentProps } from 'react'
 import { bindDashboardModules } from '../extensions/slots.js'
 import type { DashboardSlots, SlotOverrides } from '../extensions/slots.js'
 import type { DashboardExtension } from '../extensions/dashboard-actions.js'
+import { normalizeDashboardPlanDeclarations } from './dashboard-config.js'
+import type { DashboardPlanShorthand } from './dashboard-config.js'
 import { DashboardApp } from './dashboard.js'
 
 export type DashboardConfig = Omit<ComponentProps<typeof DashboardApp>, 'apiBaseUrl' | 'documentLanguage' | 'extensions' | 'overrides'> & {
-  readonly extensions?: readonly DashboardExtension[] | SlotOverrides
+  readonly extensions?: readonly (DashboardExtension | DashboardPlanShorthand)[] | SlotOverrides
   readonly slots?: DashboardSlots
   readonly modules?: readonly DashboardExtension[]
 }
@@ -18,7 +20,12 @@ type OverlayWindow = Window & { __visulima_overlay__?: { sendError(error: Error)
 
 export function mountDashboard(root: HTMLElement, config: DashboardConfig = {}, defaults: readonly DashboardExtension[] = [], registry: Readonly<Record<string, readonly string[]>> = {}): void {
   const { extensions, slots, modules = [], ...props } = config
-  const registered = [...defaults, collaboration, ...bindDashboardModules(modules, registry), ...(slots ? [{ id: 'app', slots }] : []), ...(Array.isArray(extensions) ? extensions : [])]
+  const declared = Array.isArray(extensions) ? extensions : []
+  const legacy = declared.filter((item): item is DashboardExtension => 'id' in item && !('name' in item))
+  const shorthand = declared.filter((item): item is DashboardPlanShorthand => 'name' in item)
+  const shorthandPlan = normalizeDashboardPlanDeclarations(shorthand)
+  const applicationExtension = slots || shorthandPlan.length ? [{ id: 'app', ...(slots ? { slots } : {}), ...(shorthandPlan.length ? { plan: shorthandPlan } : {}) }] : []
+  const registered = [...defaults, collaboration, ...bindDashboardModules(modules, registry), ...applicationExtension, ...legacy]
   const overrides = extensions && !Array.isArray(extensions) ? extensions as SlotOverrides : {}
   createRoot(root, {
     onCaughtError(error) {
