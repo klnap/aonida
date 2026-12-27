@@ -11,7 +11,7 @@ const active = new WeakMap<readonly CompiledField[], readonly CompiledField[]>()
 function normalizers(fields: readonly CompiledField[]): readonly CompiledField[] {
   const cached = active.get(fields)
   if (cached) return cached
-  const result = fields.filter(field => field.normalize ||
+  const result = fields.filter(field => field.nullable === false || field.normalize ||
     field.fields && normalizers(field.fields).length ||
     field.blocks?.some(block => normalizers(block.fields).length))
   active.set(fields, result)
@@ -27,6 +27,8 @@ export function normalizePatch(fields: readonly CompiledField[], input: Data, pa
     if (!Object.hasOwn(input, field.name)) continue
     const value = input[field.name]
     const key = path + '.' + field.name
+    if (value === null && field.nullable === false)
+      throw new ValidationError('Omit this field or supply a non-null value.', { validation: { path: key, reason: 'invalid' } })
     if (field.normalize && typeof value === 'string') {
       try {
         const normalized = field.normalize(value)

@@ -103,7 +103,7 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
       if (fieldOptions.complete && field.required) throw invalid(`${path}.${field.name}`, 'required value is missing', { reason: 'required' })
       continue
     }
-    if (value === null && field.required && fieldOptions.complete) throw invalid(`${path}.${field.name}`, 'required value cannot be null', { reason: 'required' })
+    if (value === null && !field.nullable && field.required && fieldOptions.complete) throw invalid(`${path}.${field.name}`, 'required value cannot be null', { reason: 'required' })
     if (fieldOptions.publication && fieldOptions.complete && field.required) {
       if ((field.type === 'relationship' || field.type === 'polymorphicRelationship') && Array.isArray(value) && !value.length) {
         throw invalid(`${path}.${field.name}`, 'required relationship cannot be empty', { reason: 'required' })

@@ -204,6 +204,9 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
         if (!accepted) throw new ValidationError('Unavailable selection.', { validation: { path, reason: 'invalid' },
           validationIssues: [{ path, code: 'custom', message: 'Select an available option.' }] })
       }
+      // An omitted optional scalar round-trips through SQL NULL. Explicit input
+      // nulls were already rejected in the submitted patch, before the merge.
+      if (value === null && field.nullable === false && !field.required) continue
       const validate = field.validate
       if (validate && (value !== undefined || typeof validate === 'function' && (!draft || !model.publishing))) {
         await runFor(field.path, async () => {

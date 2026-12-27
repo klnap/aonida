@@ -531,7 +531,7 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 }
 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
-  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'access', 'trackChanges', 'encrypted', 'sensitive', 'content', 'admin']
+  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'nullable', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'access', 'trackChanges', 'encrypted', 'sensitive', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength'],
     textarea: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength', 'minRows', 'maxRows'],
@@ -556,6 +556,9 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     assetUsage: ['relationTo', 'usage'],
     richText: ['editor', 'minLength', 'maxLength', 'minWords', 'maxWords', 'allowedNodes', 'allowedMarks', 'headingLevels', 'linkProtocols'],
   }
+  if (field.nullable !== undefined && (typeof field.nullable !== 'boolean' ||
+      !['text', 'textarea', 'number', 'integer', 'checkbox', 'decimal'].includes(field.type)))
+    fail('INVALID_FIELD', 'Unsupported nullable field at ' + path + '.' + field.name)
   if (isTextField(field)) {
     if (field.trim !== undefined && typeof field.trim !== 'boolean' ||
         field.case !== undefined && !['upper', 'lower', 'preserve'].includes(field.case) ||

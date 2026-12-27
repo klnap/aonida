@@ -1,3 +1,4 @@
+import { chainable, stringRules, numericRules, checkboxRules, decimalRules } from './field-rules.js'
 import { snapshot } from './snapshot.js'
 import { localizationMode } from './defaults.js'
 import { checkKeys } from '../declaration-checks.js'
@@ -16,9 +17,9 @@ function scalar<F extends Field>() {
       ({ ...options, type } as T & { readonly type: K })
 }
 
-export const text = scalar<TextField>()('text')
-export const textarea = scalar<TextField>()('textarea')
-export const integer = scalar<IntegerField>()('integer')
+export const text = chainable(scalar<TextField>()('text'), () => stringRules('text'))
+export const textarea = chainable(scalar<TextField>()('textarea'), () => stringRules('textarea'))
+export const integer = chainable(scalar<IntegerField>()('integer'), () => numericRules('integer'))
 export const richText = scalar<RichTextField>()('richText')
 
 export const email = scalar<Fields.EmailField>()('email')
@@ -28,7 +29,7 @@ export const color = scalar<Fields.ColorField>()('color')
 export const icon = scalar<Fields.IconField>()('icon')
 export const code = scalar<Fields.CodeField>()('code')
 export const markdown = scalar<Fields.MarkdownField>()('markdown')
-export const number = scalar<Fields.NumberField>()('number')
+export const number = chainable(scalar<Fields.NumberField>()('number'), () => numericRules('number'))
 export const percentage = scalar<Fields.PercentageField>()('percentage')
 function configured<F extends Field>() {
   return <const K extends F['type']>(type: K) =>
@@ -47,7 +48,7 @@ export const generated = configured<Fields.ComputedField>()('generated')
 export const externalReference = scalar<Fields.ExternalReferenceField>()('externalReference')
 export const userReference = scalar<Omit<Fields.UserReferenceField, 'relationTo' | 'weak' | 'hasMany'>>()('userReference')
 export const rating = scalar<Fields.RatingField>()('rating')
-export const boolean = scalar<Fields.CheckboxField>()('checkbox')
+export const boolean = chainable(scalar<Fields.CheckboxField>()('checkbox'), checkboxRules)
 type SelectInput = Omit<Options<Fields.SelectField>, 'validate' | 'resolveOptions' | 'dependsOn' | 'options' | 'optionsFrom'>
 type LiteralChoice = string | Fields.SelectOption
 type StaticSelect = SelectInput & { readonly options?: readonly LiteralChoice[]; readonly optionsFrom?: Fields.DynamicOptionsSource }
@@ -93,7 +94,7 @@ export const timeRange = scalar<Fields.TimeRangeField>()('timeRange')
 export const geolocation = scalar<Fields.GeolocationField>()('geolocation')
 export const address = scalar<Fields.AddressField>()('address')
 export const bigInteger = scalar<Fields.BigIntegerField>()('bigInteger')
-export const decimal = scalar<Fields.DecimalField>()('decimal')
+export const decimal = chainable(scalar<Fields.DecimalField>()('decimal'), decimalRules)
 export const money = scalar<Fields.MoneyField>()('money')
 export const numberRange = scalar<Fields.NumberRangeField>()('numberRange')
 export const decimalRange = scalar<Fields.DecimalRangeField>()('decimalRange')
@@ -179,8 +180,11 @@ export function reference(to: Reference['to'], options: ReferenceOptions | Assoc
 
 export type FieldMap = Readonly<Record<string, Declaration>>
 type NamedField<F> = F extends Field ? F : F & Field
+type DataKeys<F> = F extends { optional(): unknown }
+  ? 'optional' | 'nullable' | 'nullish' | 'default' | 'refine' | 'transform' | 'trim' | 'min' | 'max' | 'regex'
+  : never
 export type NamedFields<F extends FieldMap> = readonly {
-  [K in keyof F]: NamedField<Omit<F[K], 'dashboard' | 'name'> & { readonly name: K }>
+  [K in keyof F]: NamedField<Omit<F[K], 'dashboard' | 'name' | DataKeys<F[K]>> & { readonly name: K }>
 }[keyof F][]
 
 export function normalizeFields<F extends FieldMap>(fields: F, owner: string): NamedFields<F> {

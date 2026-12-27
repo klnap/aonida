@@ -95,3 +95,14 @@ test('one Model declaration compiles required fields and preserves singleton car
   expect(schema.models[1]).toMatchObject({ id: 'settings', singleton: true, localization: 'none' })
   expect(() => Model({ name: 'bad', fields: {} } as never)).toThrow(/schema/)
 })
+
+test('chained validation stays local and leaves only schema metadata on named fields', () => {
+  const title = text().trim().min(3)
+  const article = Model({ name: 'article', schema: { title: title.max(4), subtitle: title.nullish() } })
+  const fields = compileAppSchema({ models: [article] }).models[0]!.fields
+  expect(fields).toMatchObject([{ required: true }, { required: false, nullable: true }])
+  expect(fields[0]!.normalize?.(' abc ')).toBe('abc')
+  expect(Object.keys(article.fields[0]!)).not.toContain('min')
+  expect(JSON.stringify(fields)).not.toContain('safeParse')
+  expect(title.validate?.safeParse('long title').success).toBe(true)
+})

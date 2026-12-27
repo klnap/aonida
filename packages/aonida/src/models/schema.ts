@@ -42,6 +42,7 @@ export interface CompiledField {
   /** Module that owns a safe custom Dashboard renderer for this explicitly reference-free scalar field. */
   readonly rendererModule?: string
   readonly localized: boolean
+  readonly nullable?: boolean
   readonly required: boolean
   readonly requiredWhen?: import('./types.js').FieldRequirement
   /** Server-only Zod rules. Kept non-enumerable in compiled models and never sent to clients. */
@@ -635,6 +636,7 @@ function compileField(
     ...(fieldTypes.hasOpaqueReferences(field.type) ? { opaqueReferences: true } : {}),
     ...(rendererModule ? { rendererModule } : {}),
     localized,
+    ...(field.nullable !== undefined && { nullable: field.nullable }),
     required: field.type === 'identifier' || field.required === true,
     ...(field.index ? { index: true as const } : {}),
     unique: field.type === 'identifier' || field.unique === true,

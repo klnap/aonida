@@ -794,7 +794,7 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     ...(field.pattern === undefined ? {} : { pattern: field.pattern }),
     ...(field.defaultFrom === undefined ? {} : { defaultFrom: field.defaultFrom }),
     localized: field.localized,
-    required: field.required,
+    required: field.required, ...(field.nullable !== undefined && { nullable: field.nullable }),
     unique: field.unique,
     ...(field.readOnly ? { readOnly: true } : {}),
     ...(field.min === undefined ? {} : { min: field.min }),

@@ -111,6 +111,7 @@ export interface FieldBase<TType extends string = string> {
   readonly pattern?: string
   readonly prefix?: LocalizedDashboardText
   readonly suffix?: LocalizedDashboardText
+  readonly nullable?: boolean
   readonly required?: boolean | FieldRequirement
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'

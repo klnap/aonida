@@ -4360,7 +4360,7 @@ function projectField(field: CompiledField): DashboardField {
     ...(field.expression ? { expression: field.expression } : {}),
     ...(field.rendererModule ? { rendererModule: field.rendererModule } : {}),
     localized: field.localized,
-    required: field.required,
+    required: field.required, ...(field.nullable !== undefined && { nullable: field.nullable }),
     ...(typeof field.requiredWhen === 'object' && { requiredWhen: field.requiredWhen }),
     trackChanges: field.trackChanges,
     ...(field.encrypted && { encrypted: true as const }),

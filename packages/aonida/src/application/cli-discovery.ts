@@ -17,7 +17,7 @@ export async function installedVersion() {
 
 export function fieldCatalog(fields: readonly CompiledField[]): object[] {
   return fields.map(field => ({
-    name: field.name, type: field.type, required: field.required, localized: field.localized,
+    name: field.name, type: field.type, required: field.required, ...(field.nullable !== undefined && { nullable: field.nullable }), localized: field.localized,
     ...(field.relationTo ? { relationTo: field.relationTo } : {}),
     ...(field.targets ? { targets: field.targets } : {}),
     ...(field.hasMany ? { hasMany: true } : {}),

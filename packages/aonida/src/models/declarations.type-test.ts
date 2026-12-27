@@ -447,3 +447,21 @@ async function independentApps() {
   await packaged.api.create({ model: 'exhibit', data: { title: 'Vase', inventoryNumber: 23 } })
 }
 void independentApps
+
+const canonicalInvoice = Model({
+  name: 'invoice',
+  schema: {
+    title: text().trim().min(1).max(200).regex(/^[A-Z]/).refine(async value => value !== 'Duplicate'),
+    subtitle: text().nullable(),
+    price: decimal().optional(),
+    paid: boolean().default(false),
+    lines: array({ fields: { count: integer().min(1), notes: text().nullish() } }),
+  },
+})
+Config({ models: [canonicalInvoice] })
+// @ts-expect-error a decimal is a precision-preserving string
+decimal().default(2.5)
+// @ts-expect-error text normalization must return a string
+text().transform(value => value.length)
+// @ts-expect-error numeric fields do not have string validators
+integer().regex(/a/)
