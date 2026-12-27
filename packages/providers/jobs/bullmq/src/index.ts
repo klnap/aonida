@@ -107,3 +107,31 @@ export async function migrateBullMQPostgres(connection: string | PostgresPoolCon
     finally { client.release() }
   } finally { await pool.end() }
 }
+
+/** Configure Redis wakeups without opening a connection until jobs:worker starts. */
+export function bullmq(options: { readonly url: string; readonly namespace?: string; readonly pollIntervalMs?: number }) {
+  const { url, namespace = 'aonida-native-jobs', pollIntervalMs = 1000 } = options
+  if (!URL.canParse(url) || !['redis:', 'rediss:'].includes(new URL(url).protocol) || !new URL(url).hostname)
+    throw new Error('Queue requires a redis:// or rediss:// URL.')
+  if (!/^[\w-]{1,100}$/.test(namespace)) throw new Error('Invalid queue namespace.')
+  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 250 || pollIntervalMs > 60_000)
+    throw new RangeError('BullMQ poll interval must be between 250 and 60000 milliseconds.')
+  return {
+    async start(jobs: Pick<JobsAPI, 'processBatch'>): Promise<BullMQRunner> {
+      const { Redis } = await import('ioredis')
+      const connection = new Redis(url, { maxRetriesPerRequest: null, lazyConnect: true, connectTimeout: 5000 })
+      try {
+        await connection.connect()
+        const memory = await connection.info('memory')
+        if (!/^maxmemory_policy:noeviction\s*$/m.test(memory))
+          throw new Error('Queue requires verified Redis noeviction. Use a separate queue URL if cache eviction is enabled.')
+        const runner = await createBullMQRunner({ connection, jobs, queueName: namespace, pollIntervalMs })
+        let closing: Promise<void> | undefined
+        return { close: () => closing ??= runner.close().finally(() => connection.disconnect()) }
+      } catch (error) {
+        connection.disconnect()
+        throw error
+      }
+    },
+  }
+}
