@@ -77,6 +77,6 @@ The original baseline recorded 13 build tasks, 207 focused checks and 17 Postgre
 | Instances and services | 18 tests across application lifecycle, authenticated documents, module runtime and facades. Six further presence and conditional management tests passed after changing example imports. |
 | Public package | Packed Bun and pnpm consumers verified strict NodeNext and Bundler declarations. TypeScript 5.9.3 resolved completions, literal hovers and typo diagnostics in an installed fixture. A browser bundle and a TanStack Form Core 1.33.6 submission probe exercised a shared Zod 4 input schema. |
 | Playground | A disposable administrator session loaded a document, saved an edit and read it back after reload. The two base-reproduced browser failures are tracked under DASH-2 and DASH-3. |
-| Dependency audit | The inherited React Email chain remains blocked under DEP-1. No forced major upgrade or advisory suppression was applied. |
+| Dependency audit | The inherited React Email chain blocks release. See [DEP-1](outstanding-qualification.md#engineering-limitations) for the time-limited development decision. Both advisories remain visible. |
 
 These observations cover the development scope on isolated fixtures. They do not establish deployment readiness, throughput, complete browser behavior or the compatibility of arbitrary modules.
