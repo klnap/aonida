@@ -54,7 +54,7 @@
   "modules/localization/glossary-query.ts": ["content/localization.ts"],
   "modules/localization/postgres/localization.ts": ["comments/public/locale-queries.ts", "media/public/locale-queries.ts"],
   "modules/localization/translation.ts": ["content/validation.ts"],
-  "modules/media/api.ts": ["auth/record-access.ts", "content/pagination.ts", "content/public/media-delivery.ts", "content/public/outbox.ts", "content/query.ts", "content/search.ts", "content/tags.ts"],
+  "modules/media/api.ts": ["content/pagination.ts", "content/public/media-delivery.ts", "content/public/outbox.ts", "content/query.ts", "content/search.ts", "content/tags.ts"],
   "modules/media/dashboard/index.tsx": ["media/ui/index.ts"],
   "modules/media/dashboard/media/media-editor.tsx": ["media/image-processing.ts", "media/ui/index.ts"],
   "modules/media/dashboard/media/media-inspector.tsx": ["content/dashboard/dependency-graph.tsx", "media/ui/index.ts"],

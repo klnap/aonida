@@ -15,15 +15,14 @@ import { allowsPublicMedia, resolvePublicMediaUrl } from '../content/public/medi
 import { enqueuePublicMediaChange } from '../content/public/outbox.js'
 import { OperationError } from "aonida/errors"
 import { createDocumentId, isDocumentId, searchModels } from 'aonida/models/identity'
-import type { CompiledSchema } from "aonida/models/schema"
+import type { CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { JsonValue } from 'aonida/models'
 import type { ContentAPIOptions } from '../content/public/types.js'
 import type { DatabaseAdapter, DatabaseTransaction } from "aonida/database"
 import type { MediaObjectRecord } from './persistence.js'
-import type { LocalAPI, LocalDocument } from '../content/types.js'
+import type { LocalAPI, LocalDocument, OperationContext, Where } from '../content/types.js'
 import { compileWhere } from '../content/query.js'
 import { normalizePagination, pageMetadata } from '../content/pagination.js'
-import { resolveRecordAccessRule, recordAccessContext } from "../auth/record-access.js"
 import type { StorageAdapter, StorageObjectMetadata } from "aonida/storage"
 import { SANITY_UPLOAD_PROTOCOL_VERSION, signSanityUploadTicket, verifyFinalizableSanityUploadContext, verifySanityUploadTicket } from './protocol/sanity-upload.js'
 
@@ -69,6 +68,7 @@ export interface MediaAPI {
 }
 
 export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: Readonly<Record<string, StorageAdapter>>, transaction: LocalAPI['transaction'],
+  readAccess: (model: CompiledModel, context: OperationContext | undefined) => boolean | Where,
   database?: DatabaseAdapter, contentOptions?: ContentAPIOptions, serverProcessor?: import('./processor.js').ServerMediaProcessor,
   uploadTransport?: UploadTransport) {
   const models = new Map(schema.models.map(model => [model.id, model]))
@@ -325,7 +325,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const modelsToQuery = requestedModels.filter(id => {
         const model = models.get(id)
         if (!model) return false
-        const result = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: id, context: input.context }))
+        const result = readAccess(model, input.context)
         if (result === false) return false
         const where = typeof result === 'boolean' ? undefined : compileWhere(model, result)
         recordWhereByModel.push({ model: id, ...(where ? { where } : {}) })
@@ -363,7 +363,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const page = mediaInteger(input.page ?? 1, 1, 10000)
       const recordWhereByModel: { model: string; where?: import("../../aonida/src/database/types.js").DatabasePredicate; deny?: boolean }[] = []
       for (const source of schema.models) {
-        const access = resolveRecordAccessRule(source.access?.read, recordAccessContext({ operation: 'read', model: source.id, context: input.context }))
+        const access = readAccess(source, input.context)
         if (access === false) recordWhereByModel.push({ model: source.id, deny: true })
         else if (typeof access === 'object') {
           const where = compileWhere(source, access)
@@ -503,7 +503,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       if (plan.page > 10000 || (input.search?.length ?? 0) > 200) {
         throw new OperationError('INVALID_OPERATION', 'Invalid asset search.', { errorReason: 'mediaSearchInvalid' })
       }
-      const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context }))
+      const access = readAccess(model, input.context)
       if (access === false) return { results: [], pagination: pageMetadata(plan, 0, { total: 0, prev: false, next: false }) }
       const where = typeof access === 'boolean' ? undefined : compileWhere(model, access)
       const searchFields = metadataFields(model.id, input.context)
