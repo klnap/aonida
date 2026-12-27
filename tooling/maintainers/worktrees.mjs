@@ -5,6 +5,7 @@ import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
 
 const stat = (path) => lstatSync(path, { throwIfNoEntry: false })
+export const isAonida = (name) => name === 'klnap/aonida' || name === 'klnap/tbd-cms'
 const run = (cwd, command, args) =>
   execFileSync(command, args, {
     cwd,
@@ -21,7 +22,11 @@ function requireSafe(condition, reason) {
 
 // Batch recent history. Older tasks fall back to their exact PR and run IDs.
 export function github(cwd, execute = run) {
-  const gh = (...args) => JSON.parse(execute(cwd, 'gh', [...args, '--repo', 'klnap/tbd-cms']))
+  const gh = (...args) => JSON.parse(execute(cwd, 'gh', [...args, '--repo', 'klnap/aonida']))
+  requireSafe(
+    Number(execute(cwd, 'gh', ['api', 'repos/klnap/aonida', '--jq', '.id'])) === 1486042044,
+    'Unexpected GitHub repository identity',
+  )
   const prFields = 'number,headRefName,headRefOid,mergeCommit,state,baseRefName,mergedAt'
   const runFields = 'databaseId,workflowName,event,headBranch,headSha,status,conclusion,updatedAt'
   const open = gh(
@@ -39,7 +44,7 @@ export function github(cwd, execute = run) {
   const branches = execute(cwd, 'gh', [
     'api',
     '--paginate',
-    'repos/klnap/tbd-cms/branches?per_page=100',
+    'repos/klnap/aonida/branches?per_page=100',
     '--jq',
     '.[] | {name,protected,sha:.commit.sha} | @json',
   ])
@@ -286,7 +291,7 @@ export function evaluate({
   const result = { id, status: 'pending' }
   try {
     requireSafe(
-      n.repository === 'klnap/tbd-cms' &&
+      isAonida(n.repository) &&
         ['feat', 'fix', 'refactor', 'perf', 'test', 'docs', 'chore'].some(
           (kind) => branch === kind + '/' + id,
         ) &&

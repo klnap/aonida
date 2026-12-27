@@ -229,7 +229,7 @@ test('queued tasks preserve insertion order, priority and dependencies across pa
   expect(next()).toBeNull()
 })
 
-test('admission reserves isolated work, one heavy check and one integration through main CI', (ctx) => {
+test('admission reserves isolated work, heavy verification and one integration through main CI', (ctx) => {
   const { main, add, task } = fixture(ctx)
   const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((name) => add(name))
   const head = git(a, 'rev-parse', 'HEAD')
@@ -242,12 +242,13 @@ test('admission reserves isolated work, one heavy check and one integration thro
   expect(() => save(b, 'b', 0, { ...start, areas: ['packages/aonida'] })).toThrow(/Overlapping/)
   save(b, 'b', 0, start)
   save(c, 'c', 0, start)
-  expect(() => save(d, 'd', 0, start)).toThrow(/capacity/)
+  save(d, 'd', 0, start)
+  expect(overview(main).selection.implementing).toBe(4)
   save(a, 'a', 1, {
     status: 'verifying',
     verification: [{ name: 'model tests', head, result: 'passed', at: 1 }],
   })
-  expect(() => save(b, 'b', 1, { status: 'verifying' })).toThrow(/verification is active/)
+  expect(overview(main).selection.verifying).toBe(1)
   expect(task('a')).toMatchObject({
     criteriaCount: 1,
     verificationCount: 1,

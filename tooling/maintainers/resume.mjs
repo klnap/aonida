@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { checkoutId, evaluate, github, outputs } from './worktrees.mjs'
+import { checkoutId, evaluate, github, outputs, isAonida } from './worktrees.mjs'
 import { admit, integrating, pressure, select } from './task-selection.mjs'
 
 // Only inspect a trusted checkout. Use validated identities and registered paths. Never execute note contents.
@@ -34,6 +34,7 @@ function repository(git) {
     origin,
   )?.[1]
 }
+const sameRepository = (left, right) => left === right || (isAonida(left) && isAonida(right))
 
 export function inspect(cwd) {
   const git = gitAt(cwd)
@@ -63,7 +64,7 @@ export function inspect(cwd) {
     throw Error('Invalid resume fields')
   const identity = repository(git)
   const conflicts = []
-  if (!identity || identity !== note.repository) conflicts.push('repository')
+  if (!identity || !sameRepository(identity, note.repository)) conflicts.push('repository')
   if (note.branch !== branch) conflicts.push('branch')
   if (note.head !== head) conflicts.push('head')
   if (note.base !== main) conflicts.push('base')
@@ -185,7 +186,7 @@ function saveUnlocked(cwd, id, version, patch) {
     const identity = repository(git)
     if (
       old &&
-      (old.repository !== identity ||
+      (!sameRepository(old.repository, identity) ||
         ((old.worktree !== worktree || old.branch !== branch) && !waiting(old.status)))
     )
       throw Error('Different repository or worktree')
@@ -228,7 +229,7 @@ function saveUnlocked(cwd, id, version, patch) {
       // IDs are validated path components. Archived parent records survive worktree removal.
       for (const dep of note.dependencies) {
         const parent = validate(dep, readNote(join(dir, dep + '.json')))
-        if (parent.repository !== identity || parent.status !== 'completed')
+        if (!sameRepository(parent.repository, identity) || parent.status !== 'completed')
           throw Error('Pending prerequisite')
       }
     }
@@ -323,7 +324,7 @@ function records(dir, identity) {
     const id = name.slice(0, -5)
     try {
       const note = validate(id, readNote(join(dir, name)))
-      if (note.repository !== identity) throw Error()
+      if (!sameRepository(note.repository, identity)) throw Error()
       notes.set(id, note)
     } catch {
       tasks.push({
@@ -338,7 +339,7 @@ function records(dir, identity) {
   return { notes, locks, tasks }
 }
 
-export function overview(cwd, capacity, constrained = pressure(cwd), prCapacity = 3) {
+export function overview(cwd, capacity, constrained = pressure(cwd), prCapacity) {
   const { worktrees, notes, locks, tasks, main } = inventory(cwd)
   const cleanup = []
   for (const n of notes.values()) {
@@ -494,7 +495,7 @@ export function cleanup(cwd, { apply = false, only, outputs = {}, host = github,
       locks.length ||
       tasks.length ||
       worktrees[0].unavailable ||
-      completed.some((n) => n.repository !== 'klnap/tbd-cms')
+      completed.some((n) => !isAonida(n.repository))
     )
       return completed.map(({ id }) => ({
         id,
@@ -586,7 +587,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   let result
   if (!command) result = inspect(cwd)
   else if (command === '--all' && extra.length === 0) {
-    result = overview(cwd, Number(id ?? 2), pressure(cwd), Number(version ?? 3))
+    result = overview(
+      cwd,
+      id === undefined ? undefined : Number(id),
+      pressure(cwd),
+      version === undefined ? undefined : Number(version),
+    )
   } else if (command === '--outputs' && validId(id) && version === undefined) {
     const { worktrees, notes } = inventory(cwd)
     const n = notes.get(id)

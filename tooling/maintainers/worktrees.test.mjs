@@ -275,6 +275,7 @@ test('finish from primary archives completion and removes only the reviewed inst
 case "$*" in
   "pr list --state open "*) echo '[]' ;;
   "pr list --state merged "*) echo '${JSON.stringify([pr])}' ;;
+  "api repos/klnap/aonida --jq .id") echo '1486042044' ;;
   "api "*) echo '${JSON.stringify({ name: 'main', protected: false, sha: remote.main })}' ;;
   "run list "*) echo '${JSON.stringify([remote.run(11), remote.run(12)])}' ;;
   *) exit 1 ;;
@@ -333,6 +334,7 @@ test('GitHub recovery protects branches across pages and rejects incomplete meta
     github('/fixture', (_cwd, command, args) => {
       expect(command).toBe('gh')
       if (args[0] === 'api') {
+        if (args[1] === 'repos/klnap/aonida') return '1486042044'
         expect(args).toContain('--paginate')
         expect(args).toContain('--jq')
         expect(args).not.toContain('--slurp')
@@ -359,3 +361,7 @@ test.for(['tbd-cms-worktrees', 'other-worktrees'])(
     expect(existsSync(tree)).toBe(true)
   },
 )
+
+test('cleanup refuses a different repository using the same GitHub name', () => {
+  expect(() => github('/fixture', () => '42')).toThrow(/repository identity/)
+})

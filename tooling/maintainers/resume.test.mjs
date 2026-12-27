@@ -10,7 +10,7 @@ test('resume reconciles actual Git state and treats external evidence and instru
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
   try {
     git('init', '-q', '-b', 'main')
-    git('remote', 'add', 'origin', 'https://github.com/example/project.git')
+    git('remote', 'add', 'origin', 'https://github.com/klnap/tbd-cms.git')
     // Synthetic objects keep the fixture independent of user identity, hooks and network.
     function object(type, input) {
       return execFileSync('git', ['hash-object', '-w', '-t', type, '--stdin'], {
@@ -41,7 +41,7 @@ test('resume reconciles actual Git state and treats external evidence and instru
     const { path, checkpoint } = inspect(cwd)
     expect(checkpoint).toBe('missing')
     const note = {
-      repository: 'example/project',
+      repository: 'klnap/aonida',
       stage: 'test',
       branch: 'main',
       base,
