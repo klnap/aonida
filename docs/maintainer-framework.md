@@ -55,7 +55,7 @@ Preserve installed model IDs, full TypeIDs, legacy links and migration history. 
 
 ## Durable execution
 
-Read the [workflow contract](aonida/workflows.md). Keep replay deterministic and labels stable. Classify transactional Operations only after checking nested effects and hooks. Preserve Job lease fencing, original grant ceilings and atomic checkpoint writes. Test interruption using the packaged worker against disposable PostgreSQL.
+Read the [workflow contract](aonida/workflows.md). Keep replay deterministic and labels stable. Classify transactional Operations only after checking nested effects and hooks. Preserve Job lease fencing, original grant ceilings and atomic checkpoint writes. Lock the workflow run before mutating an existing wait signal in delivery, timeout and cancellation. After a conflicting early insert, read the owner in a fresh Read Committed statement. Test interruption using the packaged worker against disposable PostgreSQL.
 
 ## Playground reference migration rehearsal
 

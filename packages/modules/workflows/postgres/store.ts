@@ -36,10 +36,20 @@ export function postgresWorkflows(execute: Execute, terminal: (id: SQL) => SQL) 
       return row.event_id ? { kind: 'event', payload: row.payload } : { kind: 'timeout' }
     },
     async deliver(token: string, eventId: string, payload: unknown) {
-      const [row] = await execute(sql`INSERT INTO public.workflow_signal AS s(token,event_id,payload)
-        VALUES (${token},${eventId},${encode(payload)}::jsonb)
-        ON CONFLICT (token) DO UPDATE SET event_id=excluded.event_id,payload=excluded.payload,updated_at=clock_timestamp()
-        WHERE NOT s.closed AND s.event_id IS NULL RETURNING run_id`)
+      // Preserve early delivery without locking an existing signal before its run.
+      // A concurrent arm can win the insert, so look up its owner in a fresh statement.
+      const body = encode(payload)
+      const [early] = await execute(sql`INSERT INTO public.workflow_signal(token,event_id,payload)
+        VALUES (${token},${eventId},${body}::jsonb) ON CONFLICT (token) DO NOTHING RETURNING token`)
+      if (early) return
+      // Cancellation and timeout also take the run lock before changing the signal.
+      const [row] = await execute(sql`WITH owner AS MATERIALIZED (
+          SELECT r.id FROM public.workflow_run r JOIN public.workflow_signal s ON s.run_id=r.id
+          WHERE s.token=${token} AND NOT s.closed AND s.event_id IS NULL FOR UPDATE OF r
+        )
+        UPDATE public.workflow_signal s SET event_id=${eventId},payload=${body}::jsonb,updated_at=clock_timestamp()
+        FROM owner WHERE s.token=${token} AND s.run_id=owner.id AND NOT s.closed AND s.event_id IS NULL
+        RETURNING s.run_id`)
       return row?.run_id as string | undefined
     },
     async closeSignals(id: string) {
