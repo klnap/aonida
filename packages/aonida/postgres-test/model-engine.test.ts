@@ -9,7 +9,7 @@ import { playgroundMigrations, withDatabase } from '../../../tooling/testing/pos
 
 test('extract a populated CRM model, then add a package field without changing prior history', async () => {
   const model = 'prospect'
-  const prospect = Model({ name: model, content: { public: true }, schema: {
+  const prospect = Model({ name: model, allowExtensions: ['zones'], content: { public: true }, schema: {
     title: text({ unique: true, content: { public: true } }),
   } })
   const defaults = { model: { localization: false, lifecycle: { revisions: true } } }
@@ -25,7 +25,7 @@ test('extract a populated CRM model, then add a package field without changing p
     validateValue: value => typeof value === 'string' && /^[A-Z]{2}$/.test(value)
       ? undefined : { key: 'modules.zones.invalid' },
   })
-  const zones = Module({ name: 'zones', fields: [field], extensions: [
+  const zones = Module({ name: 'zones', modules: { required: ['crm'] }, fields: [field], extensions: [
     prospect.extend({ schema: { region: { type: field.type, required: false } } }),
   ] })
   const extended = { ...packaged, modules: [zones, crm] }

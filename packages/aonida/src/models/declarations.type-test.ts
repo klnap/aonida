@@ -431,10 +431,10 @@ Config({ models: [customer], encryption: {
 } })
 
 async function independentApps() {
-  const exhibit = Model({ name: 'exhibit', schema: { title: text() } })
+  const exhibit = Model({ name: 'exhibit', allowExtensions: ['museum', 'loans'], schema: { title: text() } })
   const inventory = exhibit.extend({ schema: { inventoryNumber: text({ required: false }) } })
   const atlas = Module({ name: 'atlas', models: [exhibit] })
-  const museum = Module({ name: 'museum', extensions: [inventory] })
+  const museum = Module({ name: 'museum', modules: { required: ['atlas'] }, extensions: [inventory] })
   const base = await createApp(Config({ modules: [atlas] }))
   const local = await createApp(Config({ modules: [atlas], extensions: [inventory] }))
   const packaged = await createApp(Config({ modules: [museum, atlas] }))

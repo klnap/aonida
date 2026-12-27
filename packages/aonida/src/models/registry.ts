@@ -255,12 +255,10 @@ export class ModelRegistry {
       if (!target) fail('UNKNOWN_EXTENSION_TARGET', `"${source}" extends unknown model "${extension.model}".`)
       const owner = owners.get(extension.model)!
       const consent = target.model.allowExtensions
-      // An imported model declares a structural dependency. String-based contributions
-      // still require explicit consent and an outgoing runtime dependency.
-      if (module && (consent !== undefined || extension.kind !== 'model') &&
-          (!Array.isArray(consent) || !consent.includes(module.name)))
+      // A declaration is portable data, never proof of a module's authority.
+      if (module && (!Array.isArray(consent) || !consent.includes(module.name)))
         fail('FIELD_EXTENSION_CONFLICT', `Model "${extension.model}" must allow extensions from "${module.name}" in allowExtensions.`)
-      if (module && extension.kind !== 'model' && owner !== 'Config.models' && owner !== module.name &&
+      if (module && owner !== 'Config.models' && owner !== module.name &&
           !module.modules?.required?.includes(owner))
         fail('FIELD_EXTENSION_CONFLICT', `Module "${module.name}" must require "${owner}" to extend "${extension.model}".`)
       const existing = new Map(target.model.fields.map(field => [field.name, owner]))
