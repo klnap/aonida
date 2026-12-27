@@ -20,8 +20,8 @@ function requireSafe(condition, reason) {
 }
 
 // Batch recent history. Older tasks fall back to their exact PR and run IDs.
-export function github(cwd) {
-  const gh = (...args) => JSON.parse(run(cwd, 'gh', [...args, '--repo', 'klnap/tbd-cms']))
+export function github(cwd, execute = run) {
+  const gh = (...args) => JSON.parse(execute(cwd, 'gh', [...args, '--repo', 'klnap/tbd-cms']))
   const prFields = 'number,headRefName,headRefOid,mergeCommit,state,baseRefName,mergedAt'
   const runFields = 'databaseId,workflowName,event,headBranch,headSha,status,conclusion,updatedAt'
   const open = gh(
@@ -35,13 +35,31 @@ export function github(cwd) {
     'baseRefName,headRefName',
   )
   requireSafe(open.length < 1000, 'Incomplete open PR list')
-  const branches = JSON.parse(
-    run(cwd, 'gh', ['api', '--paginate', '--slurp', 'repos/klnap/tbd-cms/branches?per_page=100']),
-  ).flat()
+  // Emit one compact record per branch across every page, including on gh 2.46.
+  const branches = execute(cwd, 'gh', [
+    'api',
+    '--paginate',
+    'repos/klnap/tbd-cms/branches?per_page=100',
+    '--jq',
+    '.[] | {name,protected,sha:.commit.sha} | @json',
+  ])
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  requireSafe(
+    branches.every(
+      (b) =>
+        typeof b.name === 'string' &&
+        b.name &&
+        typeof b.protected === 'boolean' &&
+        /^[0-9a-f]{40}$/.test(b.sha),
+    ) && branches.filter((b) => b.name === 'main').length === 1,
+    'Incomplete branch metadata',
+  )
   const prs = gh('pr', 'list', '--state', 'merged', '--limit', '100', '--json', prFields)
   const runs = gh('run', 'list', '--workflow', 'quality.yml', '--limit', '100', '--json', runFields)
   return {
-    main: branches.find((b) => b.name === 'main')?.commit.sha,
+    main: branches.find((b) => b.name === 'main').sha,
     protected: new Set([
       ...branches.filter((b) => b.protected).map((b) => b.name),
       ...open.flatMap((p) => [p.baseRefName, p.headRefName]),
@@ -269,8 +287,12 @@ export function evaluate({
   try {
     requireSafe(
       n.repository === 'klnap/tbd-cms' &&
-        ['feat', 'fix', 'refactor', 'perf', 'test', 'docs', 'chore'].some((kind) => branch === kind + '/' + id) &&
-        n.worktree === primary.worktree + '-worktrees/' + id &&
+        ['feat', 'fix', 'refactor', 'perf', 'test', 'docs', 'chore'].some(
+          (kind) => branch === kind + '/' + id,
+        ) &&
+        (n.worktree === primary.worktree + '-worktrees/' + id ||
+          (primary.worktree === join(home, 'code', 'aonida') &&
+            n.worktree === join(home, 'code', 'tbd-cms-worktrees', id))) &&
         !n.retain,
       'Unmanaged or retained',
     )
