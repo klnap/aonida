@@ -85,9 +85,61 @@ const TabsContent = React.forwardRef<HTMLDivElement, TabsPrimitive.Panel.Props &
   )
 })
 
-const Tabs = Object.assign(TabsRoot, {
+type TabDeclaration = {
+  name: string
+  label: React.ReactNode
+  children?: React.ReactNode
+  disabled?: boolean
+}
+type TabsProps = Omit<TabsPrimitive.Root.Props, "onChange" | "default"> & {
+  default?: string
+  onChange?: (value: string) => void
+  activationMode?: "automatic" | "manual"
+}
+function TabsRootPublic({ default: initial, onChange, onValueChange, children, ...props }: TabsProps) {
+  const entries = React.Children.toArray(children)
+  const declarations = entries.filter(
+    (child): child is React.ReactElement<TabDeclaration> =>
+      React.isValidElement<TabDeclaration>(child) && child.type === TabsTab && "label" in child.props && "name" in child.props,
+  )
+  const shorthand = declarations.length > 0
+  if (shorthand && declarations.length !== entries.length)
+    throw new Error("Use either named Tabs.Tab panels or explicit Tabs.List and Tabs.Panel children.")
+  if (new Set(declarations.map(item => item.props.name)).size !== declarations.length)
+    throw new Error("Tabs.Tab names must be unique.")
+  const first = declarations.find((item) => !item.props.disabled)?.props.name
+  const valueProps = props.value !== undefined ? { value: props.value } :
+    props.defaultValue !== undefined ? { defaultValue: props.defaultValue } :
+    (initial ?? first) !== undefined ? { defaultValue: initial ?? first } : {}
+  return (
+    <TabsRoot
+      {...props}
+      {...valueProps}
+      onValueChange={(value, details) => {
+        onValueChange?.(value, details)
+        if (typeof value === "string" && !details.isCanceled) onChange?.(value)
+      }}
+    >
+      {shorthand ? <>
+        <TabsList>
+          {declarations.map((item) => <TabsTrigger key={item.props.name} value={item.props.name} disabled={item.props.disabled}>{item.props.label}</TabsTrigger>)}
+        </TabsList>
+        {declarations.map((item) => <TabsContent key={item.props.name} value={item.props.name}>{item.props.children}</TabsContent>)}
+      </> : children}
+    </TabsRoot>
+  )
+}
+function TabsTab(props: TabDeclaration | React.ComponentProps<typeof TabsTrigger>) {
+  if ("label" in props) throw new Error("Named panels must be direct children of Tabs.")
+  return <TabsTrigger {...props} />
+}
+
+const Tabs = Object.assign(TabsRootPublic, {
+  Root: TabsRootPublic,
   List: TabsList,
+  Tab: TabsTab,
   Trigger: TabsTrigger,
+  Panel: TabsContent,
   Content: TabsContent,
 })
 
