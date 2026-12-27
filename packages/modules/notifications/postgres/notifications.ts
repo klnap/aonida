@@ -41,7 +41,10 @@ export function postgresNotifications(db: Executor, activeUser: (id: string, loc
         select ${crypto.randomUUID()}, user_id, ${input.type}, ${input.category}, ${JSON.stringify(input.data)}::jsonb,
           ${input.actorId ?? null}, ${input.resource ? JSON.stringify(input.resource) : null}::jsonb,
           ${input.groupKey ?? null}, ${input.idempotencyKey}, now()
-        from eligible on conflict (recipient_id, idempotency_key) do nothing returning id
+        from eligible where not exists (
+          select 1 from public.cms_notifications
+          where recipient_id = ${input.recipientId} and type = ${input.type} and idempotency_key = ${input.legacyKey ?? null}
+        ) on conflict (recipient_id, idempotency_key) do nothing returning id
       ) select exists(select 1 from inserted) as created, exists(select 1 from eligible) as eligible`)
       if (result[0]?.created === true) return 'created'
       return result[0]?.eligible === true ? 'duplicate' : 'ineligible'

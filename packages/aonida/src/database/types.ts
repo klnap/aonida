@@ -50,7 +50,7 @@ export interface DatabaseTransaction extends DatabaseConnectionContext {
   readonly tags?: ReturnType<typeof import('../../../modules/content/postgres/tags.js').postgresTags>
   readonly receipts?: ReturnType<typeof import('./postgres/receipts.js').postgresReceipts>
   readonly workflows?: import('../../../modules/workflows/postgres/store.js').WorkflowStore
-  readonly jobs?: Pick<JobsDatabaseOperations, 'enqueue' | 'requestCancel' | 'fence'>
+  readonly jobs?: Pick<JobsDatabaseOperations, 'enqueue' | 'requestCancel' | 'fence' | 'getByIdempotencyKey'>
   readonly importExportArtifacts?: ImportExportArtifactDatabaseOperations
   readonly contentReleases?: ContentReleaseDatabaseOperations
   /** Transaction-bound publication schedule writes used to atomically coordinate intent and job enqueueing. */
