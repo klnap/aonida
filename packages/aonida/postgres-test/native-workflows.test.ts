@@ -14,9 +14,9 @@ test('idempotent admission, fenced Job continuations, validated replay and defin
       return step.run('draft',draft,input)
     } })
   const feature = Module({ name: 'articles',operations: [draft],workflows: [flow] })
-  await fixture(feature,async ({ app,actor,sql,reopen }) => {
+  await fixture(feature,async ({ app,host,actor,sql,reopen }) => {
     const options = { actor,idempotencyKey: 'news' }
-    const [id,duplicate] = await Promise.all([workflows.start(flow,' news ',options),app.workflows.start(flow.name,' news ',options)])
+    const [id,duplicate] = await Promise.all([host.dispatch(() => workflows.start(flow,' news ',options)),app.workflows.start(flow.name,' news ',options)])
     expect(id).toBe(duplicate)
     await expect(app.workflows.start(flow,'other',options)).rejects.toThrow()
     await expect(app.workflows.start(flow,'forged',{ actor: { ...actor } })).rejects.toThrow()
