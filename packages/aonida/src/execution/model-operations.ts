@@ -812,7 +812,7 @@ export function createModelOperations(schema: CompiledSchema, modules: readonly 
     const generatedSource = await withGenerated(model, mergeFieldInput(model.fields, currentData, hooked), locale, connection, scope === 'shared' ? 'document' : scope === 'localized' ? 'localized' : undefined, input.context)
     const materialized: Record<string, JsonValue> = { ...hooked }
     mergeGenerated(model.fields, materialized, generatedSource, scope === 'shared' ? 'document' : scope === 'localized' ? 'localized' : undefined)
-    const split = splitAndValidateDocument(model.fields, materialized, { complete: false, defaults: false, allowGenerated: true, richText, validateCustomField })
+    const split = splitAndValidateDocument(model.fields, materialized, { complete: !model.publishing, partial: true, defaults: false, allowGenerated: true, richText, validateCustomField })
     const candidate = mergeFieldInput(model.fields, currentData, mergeFieldData(model.fields, split.document, split.locale))
     assertImmutable(model.fields, currentData, candidate)
     await validateCandidate(model, candidate, 'update', locale, currentData, { ...validationRuntime(input.context), patch: materialized })

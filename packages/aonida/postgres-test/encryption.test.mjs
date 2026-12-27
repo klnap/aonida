@@ -292,3 +292,24 @@ test('moving an indexed encrypted model preserves ciphertext, revision identity 
     expect(await sql`select indexrelid from pg_index where indrelid='memo'::regclass order by indexrelid`).toEqual(indexes)
   }
 }), 60000)
+
+test('draft presence survives encrypted projections, publication and clearing', () => withDatabase(async (url, sql) => {
+  const model = 'protectedNote'
+  const note = Model({ name: model, encrypted: true, localization: false, lifecycle: { drafts: true, revisions: true },
+    schema: { label: text().optional(), detail: text().nullable() } })
+  const app = await fixture(url, { models: [note], encryption: { key } })
+  try {
+    const { api } = app
+    const { id } = await api.create({ model, data: {} })
+    const record = { model, id }
+    await expect(api.publish({ ...record, expectedVersion: 1 })).rejects.toMatchObject({ code: 'PUBLICATION_VALIDATION_ERROR' })
+    const draft = await api.update({ ...record, expectedVersion: 1, data: { label: secret, detail: secret } })
+    const published = await api.publish({ ...record, expectedVersion: draft.version })
+    const cleared = await api.update({ ...record, expectedVersion: published.version, data: { detail: null } })
+    expect(await api.findById(record)).toMatchObject({ label: secret, detail: null })
+    expect(await api.findById({ ...record, stage: 'published' })).toMatchObject({ label: secret, detail: secret })
+    await api.publish({ ...record, expectedVersion: cleared.version })
+    expect(await api.findById({ ...record, stage: 'published' })).toMatchObject({ label: secret, detail: null })
+    expect(JSON.stringify(await sql`select * from protected_note_revisions`)).not.toContain(secret)
+  } finally { await app.close() }
+}), 60000)

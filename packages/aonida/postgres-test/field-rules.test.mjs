@@ -7,6 +7,8 @@ import {
   decimal,
   integer,
   array,
+  group,
+  blocks,
 } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 
@@ -94,5 +96,118 @@ test('omitted drafts and validated optional SQL columns stay editable after a ro
     await expect(
       api.update({ ...key, expectedVersion: 2, data: { title: 'Ready' } }),
     ).resolves.toMatchObject({ title: 'Ready' })
+  })
+}, 30000)
+
+test('complete records reject nulls and incomplete replacement rows on partial updates', async () => {
+  const model = 'shipment'
+  const shipment = Model({
+    name: model,
+    localization: false,
+    schema: {
+      code: text({ maxLength: 10 }),
+      address: group({ fields: { city: text(), street: text() } }),
+      lines: array({ fields: { count: integer() } }),
+      notes: blocks({ blocks: [{ id: 'notice', fields: { label: text() } }] }),
+    },
+  })
+  await customScenario([shipment], async ({ services: { api } }) => {
+    const data = { code: 'A', address: { city: 'Paris', street: 'Main' }, lines: [], notes: [] }
+    const { id } = await api.create({ model, data })
+    const key = { model, id, expectedVersion: 1 }
+    for (const [patch, path] of [
+      [{ code: null }, 'document.code'],
+      [{ lines: [{}] }, 'document.lines[0].count'],
+      [{ notes: [{ type: 'notice' }] }, 'document.notes[0].label'],
+    ]) {
+      await expect(api.update({ ...key, data: patch })).rejects.toMatchObject({
+        validation: { path, reason: 'required' },
+      })
+    }
+    await expect(api.findById({ model, id })).resolves.toMatchObject(data)
+    await expect(
+      api.update({ ...key, data: { address: { city: 'Warsaw' } } }),
+    ).resolves.toMatchObject({
+      address: { city: 'Warsaw', street: 'Main' },
+    })
+  })
+}, 30000)
+
+test('model validation requires missing inputs on writes without drafts', async () => {
+  const { z } = await import('zod')
+  const model = 'receipt'
+  const receipt = Model({
+    name: model,
+    localization: false,
+    schema: { code: text().optional() },
+    validate: z.object({ code: z.string() }),
+  })
+  await customScenario([receipt], async ({ services: { api } }) => {
+    await expect(api.create({ model, data: {} })).rejects.toMatchObject({
+      validation: { path: 'document.code' },
+    })
+  })
+}, 30000)
+
+test('required group children retain their own presence contract', async () => {
+  const model = 'packageLabel'
+  const label = Model({
+    name: model,
+    localization: false,
+    schema: {
+      code: text(),
+      address: group({ required: false, fields: { street: text(), city: text() } }),
+    },
+  })
+  await customScenario([label], async ({ services: { api } }) => {
+    for (const data of [{ code: 'A' }, { code: 'B', address: { city: 'Rome' } }]) {
+      await expect(api.create({ model, data })).rejects.toMatchObject({
+        validation: { path: 'document.address.street' },
+      })
+    }
+  })
+}, 30000)
+
+test('publication distinguishes an omitted required nullable value from a supplied null', async () => {
+  const model = 'catalogEntry'
+  const entry = Model({
+    name: model,
+    localization: false,
+    lifecycle: { drafts: true },
+    schema: { code: text(), note: text().nullable(), comment: text().optional() },
+  })
+  await customScenario([entry], async ({ services: { api } }) => {
+    const { id } = await api.create({ model, data: { code: 'A' } })
+    const key = { model, id, expectedVersion: 1 }
+    await expect(api.publish(key)).rejects.toMatchObject({ code: 'PUBLICATION_VALIDATION_ERROR' })
+    await api.update({ ...key, data: { note: null } })
+    await expect(api.publish({ ...key, expectedVersion: 2 })).resolves.toMatchObject({ note: null })
+  })
+}, 30000)
+
+test('localized presence survives unrelated edits inside a required group', async () => {
+  const model = 'productSheet'
+  const sheet = Model({
+    name: model,
+    lifecycle: { drafts: true, revisions: true },
+    schema: { name: text(), details: group({ fields: { note: text().nullable() } }) },
+  })
+  await customScenario([sheet], async ({ services: { api } }) => {
+    const { id } = await api.create({ model, locale: 'en', data: { name: 'Initial' } })
+    const key = { model, id, locale: 'en' }
+    const updated = await api.update({ ...key, expectedVersion: 1, data: { name: 'Edited' } })
+    await expect(api.publish({ ...key, expectedVersion: updated.version })).rejects.toMatchObject({
+      code: 'PUBLICATION_VALIDATION_ERROR',
+    })
+    const supplied = await api.update({
+      ...key,
+      expectedVersion: updated.version,
+      data: { details: { note: null } },
+    })
+    await expect(api.publish({ ...key, expectedVersion: supplied.version })).resolves.toMatchObject(
+      {
+        details: { note: null },
+      },
+    )
   })
 }, 30000)

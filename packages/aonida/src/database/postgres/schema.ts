@@ -11,6 +11,8 @@ export interface PhysicalColumn {
   readonly measurementBase?: import('../../models/measurement.js').MeasurementConfig
   readonly name: string
   readonly fieldPath?: readonly string[]
+  /** Keep missing keys distinct from JSON null in draft snapshots. */
+  readonly preservePresence?: true
   readonly dataType: PhysicalDataType
   readonly precision?: number
   readonly scale?: number
@@ -153,6 +155,7 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
   if (names.has(columnName)) throw new OperationError('PHYSICAL_NAME_COLLISION', `Fields in model "${modelId}" map to duplicate column "${columnName}".`)
   names.add(columnName)
   const type = field.type === 'relationship' ? 'text' : physicalDataType(field, modelId)
+  const preservePresence = field.nullable !== undefined || !field.required && typeof field.validate === 'object'
   const initial = field.defaultValue !== undefined ? field.defaultValue : inheritedDefault?.[field.name]
   if (field.encrypted) {
     const add = (suffix: string, lookup: boolean) => {
@@ -160,6 +163,7 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
       if (names.has(name)) throw new OperationError('PHYSICAL_NAME_COLLISION', 'Duplicate encrypted column.')
       names.add(name)
       columns.push({ name, fieldPath: path, dataType: 'bytea', unique: lookup && field.unique,
+        ...(preservePresence && { preservePresence: true }),
         ...(lookup ? { lookup: true as const } : { encrypted: true as const }),
         ...(field.exact && { indexed: true as const }) })
     }
@@ -178,6 +182,7 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
   columns.push({
     name: columnName,
     fieldPath: path,
+    ...(preservePresence && { preservePresence: true }),
     dataType: type,
     ...(field.dataType === 'bigInteger' || field.dataType === 'decimal' ? { precision: field.precision ?? (field.dataType === 'bigInteger' ? 1000 : 38), scale: field.dataType === 'bigInteger' ? 0 : field.scale ?? 18 } : {}),
     unique: !field.measurement && field.unique,

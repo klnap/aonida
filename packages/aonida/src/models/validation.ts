@@ -130,7 +130,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
   locale?: string, previousDocument?: DocumentData, runtime: ValidationRuntime = {}): Promise<void> {
   const fields = validators(model.fields)
   if (!fields.length && !model.validate) return
-  const draft = operation !== 'publish'
+  const draft = model.publishing && operation !== 'publish'
   runtime.signal?.throwIfAborted()
   const redact = model.fields.some(field => field.sensitive)
   let reported = 0
@@ -151,7 +151,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
   }
   let context: ValidationContext | undefined
   const snapshot = () => context ??= { z, model: model.id, operation, locale, app: undefined, signal: runtime.signal,
-    stage: draft && model.publishing ? 'draft' : 'published', ...feedback('document'),
+    stage: draft ? 'draft' : 'published', ...feedback('document'),
     actor: Object.freeze({ type: runtime.actor?.type ?? 'unknown', id: runtime.actor?.id ?? null }),
     document: immutableSnapshot(data), previousDocument: previousDocument && immutableSnapshot(previousDocument) }
 
@@ -173,7 +173,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
       const path = prefix + '.' + field.name
       const value = Object.hasOwn(parent, field.name) ? parent[field.name] : undefined
       const requirement = field.requiredWhen
-      if (requirement && (!draft || !model.publishing)) {
+      if (requirement && !draft) {
         let required: boolean
         try {
           required = typeof requirement === 'function'
@@ -212,7 +212,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
       if (value === null && !field.nullable && typeof validate !== 'function' &&
         operation === 'update' && runtime.patch && (!submitted || !Object.hasOwn(submitted, field.name)) &&
         (!field.required || model.publishing)) continue
-      if (validate && (value !== undefined || typeof validate === 'function' && (!draft || !model.publishing))) {
+      if (validate && (value !== undefined || typeof validate === 'function' && !draft)) {
         await runFor(field.path, async () => {
           const schema = typeof validate === 'function'
             ? resolveSchema(() => validate({ ...snapshot(), app: appFor(field.path), ...feedback(path), schema: nativeSchema(field), path,
