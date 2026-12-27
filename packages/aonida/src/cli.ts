@@ -450,6 +450,7 @@ async function run(): Promise<number> {
       let heartbeatWork: Promise<void> | undefined
       const workerId = randomUUID()
       let workerRegistered = false
+      let transport: { close(): Promise<void> } | undefined
       try {
         const jobs = host.services.database?.jobs
         if (!jobs) throw commandFailure('The configured database does not provide persistent Jobs storage.')
@@ -463,14 +464,20 @@ async function run(): Promise<number> {
             }).finally(() => { heartbeatWork = undefined })
           }, 10_000)
           heartbeat.unref?.()
+          if (config.providers?.queue) {
+            transport = await config.providers.queue.start({ processBatch: application.processJobs })
+          }
         }
         do {
           const batch = await application.processJobs({ limit, signal: controller.signal })
           if (command === 'jobs:process') { present(batch, 'Job batch'); break }
           if (controller.signal.aborted) break
-          if (batch.claimed === 0 && batch.schedules === 0) await new Promise(done => setTimeout(done, 1000))
+          if (batch.claimed === 0 && batch.schedules === 0) await new Promise(done => setTimeout(done, transport ? 5000 : 1000))
         } while (!controller.signal.aborted)
       } finally {
+        await transport?.close().catch(() => {
+          host.services.logger({ level: 'error', component: 'jobs', event: 'worker.transport_close_failed' })
+        })
         if (heartbeat) clearInterval(heartbeat)
         await heartbeatWork
         if (workerRegistered) await host.services.database?.jobs?.unregisterWorker(workerId).catch(() => undefined)
