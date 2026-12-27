@@ -230,8 +230,16 @@ try {
         `import {createClient} from '@aonida/sdk'; import * as root from 'aonida'
         import * as fields from 'aonida/fields'
         import assert from 'node:assert/strict'
-        for (const key of ['defineConfig','defineModule','defineModel','defineField','defineJob','defineEvent','defineOperation','defineNotification','defineStep','defineWorkflow','checkbox',...Object.keys(fields)])
+        for (const key of ['defineConfig','defineModule','defineModel','defineField','defineJob','defineEvent','defineOperation','defineNotification','defineStep','defineWorkflow','checkbox'])
           assert.equal(key in root, false, key)
+        const facades = { email: 'send', locale: 'get', media: 'upload', tags: 'find' }
+        assert.deepEqual(Object.keys(fields).filter(key => key in root).sort(), Object.keys(facades))
+        for (const [key, method] of Object.entries(facades)) {
+          assert.equal(typeof root[key], 'object')
+          assert.equal(typeof root[key][method], 'function')
+          assert.equal(typeof fields[key], 'function')
+          assert.notEqual(root[key], fields[key])
+        }
         assert.equal('checkbox' in fields, false)
         assert.equal(fields.boolean().type, 'checkbox')
         assert.deepEqual(Object.keys(root.Model).sort(), ['collection','singleton'])
@@ -353,6 +361,7 @@ createClient({})
           '--strict',
           '--declaration',
           '--emitDeclarationOnly',
+          '--rootDir', '.',
           '--declarationDir',
           declarations,
           '--skipLibCheck', 'false',
