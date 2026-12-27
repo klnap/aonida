@@ -118,18 +118,27 @@ test('two instances distinguish draft, published and related state without deliv
   })
 }, 30000)
 
-test('commit between reading and filling cannot populate the next generation', async () => {
+test.each(['direct', 'related'])('late %s cache fills cannot cross a commit from another app', async projection => {
   await withDatabase(async (url, sql) => {
     await install(url)
     const plan = await diffSchema({ url, schema: physical })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
     await provisionCache(url, schema)
-    const app = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache() } })
+    const reader = await createAppServices({ models, database: postgres({ url }), providers: { cache: memoryCache() } })
+    const writer = await createAppServices({ models, database: postgres({ url }) })
     const release = Promise.withResolvers<void>()
     try {
-      const row = await app.api.create({ model: 'authors', data: { name: 'Before' } })
-      const query = () => app.content.query({ model: 'authors', select: { name: true } })
-      const db = app.database!.content!
+      const author = await writer.api.create({ model: 'authors', data: { name: 'Before' } })
+      const key = { model: 'briefs', locale: 'en' }
+      if (projection === 'related') {
+        const brief = await writer.api.create({ ...key, data: { title: 'Release', author: author.id } })
+        await writer.api.publish({ ...key, id: brief.id, expectedVersion: 1 })
+      }
+      const request = projection === 'related'
+        ? { ...key, select: { title: true, author: { name: true } } } as const
+        : { model: 'authors', select: { name: true } } as const
+      const result = (name: string) => ({ results: [projection === 'related' ? { author: { name } } : { name }] })
+      const db = reader.database!.content!
       const version = db.version!.bind(db)
       const loaded = Promise.withResolvers<void>()
       vi.spyOn(db, 'version').mockImplementationOnce(version).mockImplementationOnce(async ids => {
@@ -137,15 +146,18 @@ test('commit between reading and filling cannot populate the next generation', a
         await release.promise
         return version(ids)
       })
-      const first = query()
+      const first = reader.content.query(request)
       await Promise.race([loaded.promise, first.then(() => { throw Error('missing validation') })])
-      await app.api.update({ atomic: true, model: 'authors', id: row.id, data: { name: 'After' } })
+      await writer.api.update({ atomic: true, model: 'authors', id: author.id, data: { name: 'After' } })
       release.resolve()
-      expect(await first).toMatchObject({ results: [{ name: 'Before' }] })
-      expect((await app.diagnostics()).cache!.fills).toBe(0)
-      for (let i = 0; i < 2; i++) expect(await query()).toMatchObject({ results: [{ name: 'After' }] })
-      expect((await app.diagnostics()).cache).toMatchObject({ hits: 1, fills: 1 })
-    } finally { release.resolve(); await app.close() }
+      expect(await first).toMatchObject(result('Before'))
+      expect((await reader.diagnostics()).cache!.fills).toBe(0)
+      const current = await writer.content.query(request)
+      expect(current).toMatchObject(result('After'))
+      expect(await reader.content.query(request)).toEqual(current)
+      expect(await reader.content.query(request)).toEqual(current)
+      expect((await reader.diagnostics()).cache).toMatchObject({ hits: 1, fills: 1 })
+    } finally { release.resolve(); await reader.close(); await writer.close() }
   })
 }, 30000)
 
