@@ -1,12 +1,12 @@
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vite-plus/test'
-import { normalizeDashboardPlanDeclarations } from '../app/dashboard-config.js'
+import { normalizeDashboardPlanDeclarations } from './dashboard-config.js'
 import { compileDashboardPlan } from '../extensions/plan.js'
 import { DashboardPlanContext, Slot } from '../extensions/injection-zone.js'
 import { ExtensionScope, TargetRendererContext } from '../extensions/scope.js'
-import { Page, Section } from './page.js'
-import { Field } from './field.js'
+import { Page, Section } from '../layouts/page.js'
+import { Field } from '../layouts/field.js'
 
 function render(declarations, children, model = 'articles', renderTarget) {
   const plan = compileDashboardPlan([{ id: 'app', plan: normalizeDashboardPlanDeclarations(declarations) }])
