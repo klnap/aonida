@@ -14,7 +14,7 @@ Include a concise English “Use Cases” section for each significant feature. 
 
 ## Parallel development
 
-Use this workflow for every [privately integrated change](#private-integration). Keep [verification levels and test obligations](quality-gates.md) independent per task. Multiple branches and private PRs may progress together. Serialize merges through successful integrated CI.
+Use this workflow for every [development change](#private-integration). Keep [verification levels and test obligations](quality-gates.md) independent per task. Multiple branches and open PRs may progress together. Serialize merges through successful integrated CI.
 
 | Resource | Default | Adaptation |
 | --- | --- | --- |
@@ -143,6 +143,8 @@ The original `node tooling/maintainers/resume.mjs` still checks the current chec
 Keep the ledger and checkpoint concise. Summarize the change, relevant verification and corrected failures, PR and integrated revision, CI and checkout status, then material limitations. Distinguish engineering completion from production readiness. Reserve detailed reports for significant architecture, security and release work.
 
 ## Private integration
+
+This procedure covers development PRs in the public repository. Keep sensitive recovery evidence outside Git and public discussion. The separate release approval still applies.
 
 Follow the [three verification levels](quality-gates.md#engineering-verification-policy). Require independent security review and owner authorization for policy and acceptance changes. After review, a maintainer verifies the exact files and sets the repository Actions variable `APPROVED_POLICY_SHA256` to the reviewed output of `node tooling/maintainers/dependency-policy.ts digest`. Never grant PR jobs variable write access, approve from job output or copy a candidate digest automatically. Missing or mismatched approval blocks integration.
 
