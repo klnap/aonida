@@ -6,9 +6,12 @@ The following snippets form one application. Keep them together or move each pri
 
 ```ts
 import { Config, Model, Module, createApp } from 'aonida'
+import { z } from 'zod'
 import { boolean, decimal, reference, text, textarea } from 'aonida/fields'
 
-const Article = Model({ name: 'articles', schema: { title: text() } })
+const title = text().trim().min(1)
+const articleForm = z.object({ title: title.inputSchema })
+const Article = Model({ name: 'articles', schema: { title } })
 const minimal = Config({ models: [Article] })
 ```
 
@@ -67,8 +70,6 @@ A singleton has one logical identity across translations. A read may return null
 ## Module Services
 
 ```ts
-import { z } from 'zod'
-
 const Reporting = Module({
   name: 'reporting',
   version: '1',
@@ -96,6 +97,14 @@ Register cleanup with onDispose as resources are acquired. The host unwinds fail
 ## Validation and data
 
 Fields are required by default. The zero-argument text, textarea, number, integer, decimal and boolean builders support optional, nullable, nullish, default and refine. Finish with one presence or default modifier. Nullable requires a key and accepts null. Optional permits omission and rejects explicit null. Legacy option objects with required set to false retain their previous null behavior. Decimal values use exact strings. Numeric bounds apply to number and integer. String trim and synchronous string transformations normalize submitted values once. String constraints preceding a transformation check the input. Later constraints and asynchronous refinements check the resulting candidate. A field's validate schema checks values without replacing persisted data. Use model validate for cross-field checks. Run server checks even when Dashboard form validation succeeds.
+
+### TanStack Form and Standard Schema
+
+Use a shared, browser-safe field declaration for client validation. The six chainable builders expose a native Zod 4 `inputSchema` for submitted values. In TanStack Form, use `defaultValues: { title: '' }` and `validators: { onChange: articleForm }` with the first example. Choose `onChangeAsync` for asynchronous refinements. Form validation does not replace the submitted values. Send the original input to the server so a transform runs only once on the write path. Keep transformations pure. Defaults are assigned by the server, so a field with a default accepts omission in the form.
+
+Keep contextual validation, secrets and database access on the server. Never import an application configuration into a form. For an option-object field, share a standalone Zod schema through `validate` when its checks are safe for the browser. The form covers only shared input rules. Authorization, relationship integrity, uniqueness and publication checks still run on the server.
+
+### Inference and scale
 
 Read shapes permit omitted and redacted values. Write types distinguish required keys, defaults and explicit nulls. Keep literal declarations through Config to infer model names, extension fields, select values and available actions. At large scale export models individually and compose the configuration inside the application. TypeScript can exceed its declaration serialization limit for a single exported configuration containing hundreds of inline declarations.
 

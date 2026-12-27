@@ -517,3 +517,15 @@ async function lifecycleContracts() {
   await app.api.create({ model: 'homepage', data: {} })
 }
 void lifecycleContracts
+
+const formSchema = z.object({
+  title: text().trim().min(1).inputSchema,
+  amount: decimal().nullable().inputSchema,
+  paid: boolean().default(false).inputSchema,
+})
+const formData: z.input<typeof formSchema> = { title: 'Book', amount: null }
+// @ts-expect-error a nullable input is still required
+const missingAmount: z.input<typeof formSchema> = { title: 'Book' }
+// @ts-expect-error exact decimals accept strings, never floating point amounts
+const floatingAmount: z.input<typeof formSchema> = { title: 'Book', amount: 0.1 }
+void [formData, missingAmount, floatingAmount]

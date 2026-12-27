@@ -184,7 +184,7 @@ type DataKeys<F> = F extends { optional(): unknown }
   ? 'optional' | 'nullable' | 'nullish' | 'default' | 'refine' | 'transform' | 'trim' | 'min' | 'max' | 'regex'
   : never
 export type NamedFields<F extends FieldMap> = readonly {
-  [K in keyof F]: NamedField<Omit<F[K], 'dashboard' | 'name' | DataKeys<F[K]>> & { readonly name: K }>
+  [K in keyof F]: NamedField<Omit<F[K], 'dashboard' | 'name' | 'inputSchema' | DataKeys<F[K]>> & { readonly name: K }>
 }[keyof F][]
 
 export function normalizeFields<F extends FieldMap>(fields: F, owner: string): NamedFields<F> {

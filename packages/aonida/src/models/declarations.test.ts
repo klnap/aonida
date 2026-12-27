@@ -1,7 +1,9 @@
+import { z } from 'zod'
+import { Module } from './module-definition.js'
 import { expect, test } from 'vite-plus/test'
 import { normalizeAssetUsage } from '../../../modules/media/usage.js'
 import { compileAppSchema } from '../application/app-services.js'
-import { array, decimal, Model, group, media, reference, richText, table, text } from './declarations.js'
+import { array, decimal, integer, Model, group, media, reference, richText, table, text } from './declarations.js'
 
 test('normalizes keyed fields and regions through the model compiler', () => {
   const page = Model({
@@ -105,4 +107,31 @@ test('chained validation stays local and leaves only schema metadata on named fi
   expect(Object.keys(article.fields[0]!)).not.toContain('min')
   expect(JSON.stringify(fields)).not.toContain('safeParse')
   expect(title.validate?.safeParse('long title').success).toBe(true)
+})
+
+test('Standard Schema validates submitted values and keeps candidate rules separate', async () => {
+  const code = text().trim().min(3).transform(value => value.slice(0, 1)).refine(async value => value !== 'X').optional()
+  const validate = code.inputSchema['~standard'].validate
+  expect(await validate('  ABC ')).toEqual({ value: 'A' })
+  expect(await validate(undefined)).toEqual({ value: undefined })
+  for (const invalid of ['  A ', 'XYZ', null]) expect((await validate(invalid)).issues).toBeDefined()
+  expect(await code.validate.parseAsync('A')).toBe('A')
+  expect(decimal().inputSchema.safeParse('3e5').success).toBe(false)
+  expect(integer().inputSchema.safeParse(1.25).success).toBe(false)
+  expect(Object.keys(code)).not.toContain('inputSchema')
+  const model = Model({ name: 'invoice', schema: { code } })
+  expect(model.fields[0]).not.toHaveProperty('inputSchema')
+})
+
+test('schema identity and native metadata survive module and extension composition', () => {
+  const schema = z.string().meta({ description: 'Public identifier' })
+  const item = Model({ name: 'item', schema: { code: text({ validate: schema }) } })
+  const owner = Module({ name: 'inventory', models: [item] })
+  const addition = item.extend({ schema: { alias: text({ validate: schema }) } })
+  const compiled = compileAppSchema({ models: [], modules: [owner], extensions: [addition] })
+  for (const field of compiled.models[0]!.fields) {
+    expect(field.validate).toBe(schema)
+    expect(schema.meta()?.description).toBe('Public identifier')
+  }
+  expect(JSON.stringify(compiled)).not.toContain('Public identifier')
 })
