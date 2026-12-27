@@ -6,4 +6,4 @@ Open the **Inspector** button at the bottom right of the Dashboard. The panel li
 
 Target highlighting does not add a DOM wrapper. It annotates a direct host element rendered by an `ExtensionPoint`; targets whose rendered result is a component or fragment remain discoverable in the panel but cannot be outlined by this tool.
 
-The inspector is private Dashboard tooling. It is not part of the public extension API and does not change extension registration or rendering behavior.
+The inspector is a development tool outside the public extension API. Production bundles omit its interface and messages. It leaves extension registration and rendering behavior unchanged.
