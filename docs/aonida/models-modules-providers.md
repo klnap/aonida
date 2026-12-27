@@ -38,7 +38,7 @@ const editorial = [author, article] as const
 export const review = Module({
   name: 'review',
   blocks: [{ id: 'notice', fields: { message: text() } }],
-  extensions: [{ model: 'article', fields: { reviewed: boolean() } }],
+  extensions: [article.extend({ schema: { reviewed: boolean().optional() } })],
 })
 export default Config({
   database: { url: process.env.DATABASE_URL! },

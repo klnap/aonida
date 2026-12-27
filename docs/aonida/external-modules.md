@@ -154,14 +154,14 @@ const product = Model({
 const catalog = Module({ name: 'catalog', models: [product] })
 const review = Module({
   name: 'review', modules: { required: ['catalog'] },
-  extensions: [{ model: 'product', fields: {
-    reviewed: boolean(), reviewerNotes: text({ localized: true }),
-  } }],
+  extensions: [product.extend({ schema: {
+    reviewed: boolean().optional(), reviewerNotes: text({ localized: true, required: false }),
+  } })],
 })
 export default Config({ modules: [catalog, review] })
 ```
 
-An application-owned declaration also needs consent. A module-owned target additionally requires a direct required dependency. Existing paths cannot be replaced. The compiled schema checks new fields against ordinary access, localization, encryption and lifecycle rules. Check Dashboard layouts and permissions explicitly. Extension fields do not retroactively change the TypeScript definition of a separately exported base model.
+A package adding fields to an application-owned model also needs consent. A host composing its own Config.extensions is trusted. A module-owned target additionally requires a direct required dependency. Existing paths cannot be replaced. The compiled schema checks new fields against ordinary access, localization, encryption and lifecycle rules. Check Dashboard layouts and permissions explicitly. Extension fields do not retroactively change the TypeScript definition of a separately exported base model.
 
 The model's migration owner generates and reviews the combined schema. A distributed owner must ship the compatible upgrade. Keep new fields optional for old rows and revisions or supply a reviewed backfill. Rebuild search projections when indexed paths change. A disabled plain extension retains its columns. Keep extensions enabled with versioned or draft targets so snapshots preserve all fields. Disable both together or choose a separate related model for independent deployment, protected data or separate histories.
 

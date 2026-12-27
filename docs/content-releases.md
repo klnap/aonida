@@ -34,7 +34,7 @@ Open **Content Releases**, choose the campaign and select **Preview release**. S
 A trusted server can query the same future state with an authenticated user. Pass the selected version to reject a changed release.
 
 ```ts
-const identity = await app.auth.authenticate(request)
+const identity = await app.run(({ auth }) => auth.authenticate(request))
 if (identity.status !== 'ok') throw new Error('Authentication required')
 const { actor } = identity
 const perspective = { release: releaseId, version: reviewedVersion }

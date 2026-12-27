@@ -78,13 +78,12 @@ Protected diagnostics include shared codec totals under `content-cache`. Check `
 For a store-wide, non-sensitive summary, calculate totals once and invalidate after a successful order commit. Handle unsuccessful invalidation according to the acceptable stale window. Keep user-specific reports outside this cache.
 
 ```ts
-import { cache } from 'aonida'
 
 declare function totals(): Promise<{ orders: number, revenue: number, recentCustomers: number }>
-const summary = () => cache.remember('dashboard:v1', { ttl: 60, tags: ['orders'] }, totals)
+const summary = () => app.cache.remember('dashboard:v1', { ttl: 60, tags: ['orders'] }, totals)
 const revenue: number = (await summary()).revenue
-const afterOrderCommit = () => cache.invalidate({ tags: ['orders'] })
-const live = await cache.remember('dashboard:v1', { bypass: true }, totals)
+const afterOrderCommit = () => app.cache.invalidate({ tags: ['orders'] })
+const live = await app.cache.remember('dashboard:v1', { bypass: true }, totals)
 ```
 
 ## Example Usage — Product catalog
@@ -92,17 +91,16 @@ const live = await cache.remember('dashboard:v1', { bypass: true }, totals)
 Use only public, published English data shared by every caller. Tag both the featured list and count, including empty results. A merchandising change can affect either one.
 
 ```ts
-import { cache } from 'aonida'
 
 type Product = { id: string, title: string }
 declare function featured(): Promise<Product[]>
 declare function countProducts(): Promise<number>
-await cache.set('featured:en', await featured(), { ttl: 600, tags: ['products', 'featured'] })
-await cache.set('count', await countProducts(), { ttl: 600, tags: ['products'] })
-const products = await cache.get<Product[]>('featured:en')
-const known = await cache.has('count')
-const afterCatalogCommit = () => cache.invalidate({ tags: ['products'] })
-await cache.delete('count')
+await app.cache.set('featured:en', await featured(), { ttl: 600, tags: ['products', 'featured'] })
+await app.cache.set('count', await countProducts(), { ttl: 600, tags: ['products'] })
+const products = await app.cache.get<Product[]>('featured:en')
+const known = await app.cache.has('count')
+const afterCatalogCommit = () => app.cache.invalidate({ tags: ['products'] })
+await app.cache.delete('count')
 ```
 
 ## SQLite on one host
@@ -171,7 +169,7 @@ const inventory = Module({
   }),
 })
 const shop = await createApp(Config({ database, modules: [inventory], providers: { cache: memoryCache() } }))
-const units: number = await shop.modules.get('inventory').summary()
+const units: number = await shop.services.inventory.summary()
 await shop.close()
 ```
 
@@ -180,10 +178,9 @@ await shop.close()
 Cache a validated public response across callers. Exclude credentials, headers, session data and personal information from keys, values and tags.
 
 ```ts
-import { cache } from 'aonida'
 
 declare function fetchPublicRates(): Promise<Record<string, number>>
-const rates = await cache.remember('public-rates:EUR:v1', fetchPublicRates)
+const rates = await app.cache.remember('public-rates:EUR:v1', fetchPublicRates)
 ```
 
 ## Example Usage — Cache disabled
