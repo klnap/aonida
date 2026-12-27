@@ -946,8 +946,8 @@ export function validateConfig(config: AppDefinition): void {
   const misplacedProvider = ['cache', 'email', 'storage', 'defaultStorage', 'uploadTransport', 'serverMediaProcessor'].find(key => Object.hasOwn(config, key))
   if (misplacedProvider) fail('INVALID_CONFIG', 'Configure provider selections under AppConfig.providers.')
   if (config.providers !== undefined && (!isObject(config.providers) ||
-      Object.keys(config.providers).some(key => !['email', 'storage', 'translation', 'upload', 'cache'].includes(key)))) {
-    fail('INVALID_CONFIG', 'AppConfig.providers accepts email, storage, translation, upload, and cache.')
+      Object.keys(config.providers).some(key => !['email', 'storage', 'translation', 'upload', 'cache', 'queue'].includes(key)))) {
+    fail('INVALID_CONFIG', 'AppConfig.providers accepts email, storage, translation, upload, cache, and queue.')
   }
   if (config.translation && (Object.hasOwn(config.translation, 'provider') || Object.hasOwn(config.translation, 'adapter'))) {
     fail('INVALID_CONFIG', 'Select the translation adapter through AppConfig.providers.translation.')
