@@ -1676,6 +1676,8 @@ function isDashboardModel(value: unknown): boolean {
     (value.localePolicy === undefined || isModelLocalePolicy(value.localePolicy)) &&
     (value.upload === undefined || isRecord(value.upload) && Array.isArray(value.upload.mimeTypes) && value.upload.mimeTypes.every(isString) &&
       (value.upload.destinations === undefined || Array.isArray(value.upload.destinations) && value.upload.destinations.every(isString)) &&
+      (value.upload.defaultDestination === undefined || isString(value.upload.defaultDestination) &&
+        Array.isArray(value.upload.destinations) && value.upload.destinations.includes(value.upload.defaultDestination)) &&
       isNumber(value.upload.maxSizeBytes)) &&
     Array.isArray(value.fields) && value.fields.every(isDashboardField)
 }

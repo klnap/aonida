@@ -1207,8 +1207,10 @@ test('named uploads reject private and ambiguous targets and read by persisted s
       const { close, ...store } = adapter
       return { ...store, put: input => adapter.put({ ...input, key: 'shared-key' }) }
     }
-    const stores = { images: client(images), documents: client(documents), private: transfer.adapter }
-    const models = [asset(['images', 'documents'])]
+    const publicStore = fakeStorage('public-images')
+    const exposed = { ...publicStore.adapter, capabilities: { ...publicStore.adapter.capabilities, publiclyReadable: true } }
+    const stores = { images: client(images), documents: client(documents), private: transfer.adapter, exposed }
+    const models = [asset(['images', 'documents', 'exposed'])]
     for (const purpose of ['private', 'unknown']) {
       expect(() => compileAppSchema({ models: [asset([purpose])], providers: { storage: stores } })).toThrow('non-private')
     }
@@ -1229,9 +1231,13 @@ test('named uploads reject private and ambiguous targets and read by persisted s
       const forbidden = image('blocked.png')
       forbidden.stream = () => { throw new Error('Rejected uploads must not open the stream') }
       await expect(first.app.media.upload({ file: forbidden, destination: 'unknown' }, options)).rejects.toThrow('allowed upload destination')
+      await expect(first.app.media.upload({ file: forbidden, destination: 'exposed' }, options)).rejects.toThrow('allowed upload destination')
+      const pdf = new File([bytes], 'private.pdf', { type: 'application/pdf' })
+      pdf.stream = forbidden.stream
+      await expect(first.app.media.upload({ file: pdf, destination: 'images' }, options)).rejects.toThrow('declared file type')
       await expect(upload('private')).rejects.toThrow('allowed upload destination')
       await expect(upload(undefined)).rejects.toThrow('allowed upload destination')
-      expect([images, documents, transfer].flatMap(store => store.calls.all.filter(call => call.method === 'put'))).toEqual([])
+      expect([images, documents, transfer, publicStore].flatMap(store => store.calls.all.filter(call => call.method === 'put'))).toEqual([])
       id = (await upload('images')).document.id
     } finally { await first.close() }
     const offline = await open({ media: stores.documents }, [asset([])])

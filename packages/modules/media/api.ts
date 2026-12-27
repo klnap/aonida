@@ -82,15 +82,23 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
   }
   const storageAdapters = [...new Set(Object.values(storage))]
   const storageFor = (id: string) => storageAdapters.find(adapter => adapter.id === id)
-  function uploadAdapter(model: CompiledModel, fallback: StorageAdapter, choice?: string) {
+  function uploadAdapter(model: CompiledModel, fallback: StorageAdapter, choice?: string, directStorage?: string) {
     const allowed = model.upload!.destinations
     if (choice === undefined && !allowed) return fallback
-    const names = allowed ?? []
+    const names = (allowed ?? []).filter(name => !directStorage || storage[name]?.id === directStorage)
     const selected = choice ?? names.find(name => storage[name] === fallback) ?? (names.length === 1 ? names[0] : undefined)
     if (!selected || !names.includes(selected) || !storage[selected] || storage[selected] === storage.private) {
       throw new OperationError('INVALID_OPERATION', 'Choose an allowed upload destination.')
     }
     return storage[selected]
+  }
+  function checkPendingUpload(model: CompiledModel, adapter: StorageAdapter, intent: NonNullable<MediaObjectRecord['uploadIntent']>) {
+    const upload = model.upload!
+    if ((upload.destinations && !upload.destinations.some(name => storage[name] === adapter)) ||
+        !isMimeAllowed(upload.mimeTypes, intent.contentType) ||
+        intent.size > Math.min(upload.maxSizeBytes, uploadTransport?.maxSizeBytes ?? 90_000_000)) {
+      throw new OperationError('INVALID_OPERATION', 'The pending upload no longer meets the collection policy.', { errorReason: 'mediaUploadIntentUnavailable' })
+    }
   }
   const uploadEndpoint = () => `${uploadTransport?.endpoint.replace(/\/$/, '')}/sanity-storage/upload`
   const modelFor = (id: string) => {
@@ -163,7 +171,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
   const createUploadTransfer: MediaAPI['createUploadTransfer'] = async input => {
     if (!uploadTransport) throw new OperationError('INVALID_OPERATION', 'An external upload transport is not configured.', { errorReason: 'mediaUploadTransportUnavailable' })
     const { model, adapter: fallback } = modelFor(input.model)
-    const adapter = uploadAdapter(model, fallback, input.destination)
+    const adapter = uploadAdapter(model, fallback, input.destination, uploadTransport.storage)
     requireLifecycleAction(model, 'create')
     if (adapter.id !== uploadTransport.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', `Storage provider "${adapter.id}" does not support configured external uploads.`, { errorReason: 'mediaUploadTransportUnavailable' })
     const filename = sanitizeFilename(input.filename)
@@ -210,6 +218,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
     const adapter = storageFor(object.storage)
     if (activeIntent) requireLifecycleAction(model, 'create')
     if (!adapter || adapter.id !== uploadTransport.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', 'The upload destination no longer matches the authorized provider.', { errorReason: 'mediaUploadTransportUnavailable' })
+    if (activeIntent) checkPendingUpload(model, adapter, intent)
     await transaction(async (_tx, db) => {
       const journal = dbMedia(db)
       const current = await journal.lockObject(input)
@@ -258,6 +267,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       if (document && metadata) return { document, file: enrich(metadata) }
       throw new OperationError('UPLOAD_FAILED', 'The completed upload is not available for recovery.', { errorReason: 'mediaUploadOutcomeUnknown' })
     }
+    checkPendingUpload(model, adapter, intent)
     if (intent.status !== 'claimed' || Date.parse(intent.expiresAt) + 15 * 60_000 <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is not claimed or its receipt has expired.', { errorReason: 'mediaUploadIntentUnavailable' })
     if (context.receipt.size !== intent.size || context.receipt.filename !== intent.filename || context.receipt.mimeType !== intent.contentType || context.receipt.dataset !== context.ticket.dataset || context.receipt.projectId !== context.ticket.projectId) throw new OperationError('INVALID_OPERATION', 'The signed upload receipt does not match the persisted intent.', { errorReason: 'mediaUploadCompletionInvalid' })
     const metadata = await adapter.stat(objectKey)
@@ -669,6 +679,10 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
       const adapter = uploadAdapter(model, fallback, input.destination)
       requireLifecycleAction(model, 'create')
       const filename = sanitizeFilename(input.filename)
+      const declared = input.contentType.split(';', 1)[0]?.trim().toLowerCase()
+      if (model.upload!.destinations && declared && declared !== 'application/octet-stream' && !isMimeAllowed(model.upload!.mimeTypes, declared)) {
+        throw new OperationError('INVALID_OPERATION', 'The declared file type is not allowed.', { errorReason: 'mediaTypeNotAllowed', params: { mime: declared } })
+      }
       const { stream, sample } = await prefix(input.body, 256 * 1024)
       const id = createDocumentId(model.idPrefix)
       activeUploads.add(id)

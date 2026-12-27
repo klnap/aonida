@@ -343,12 +343,15 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
           stores[name] === stores.private))) {
       fail('INVALID_CONFIG', `Upload model "${model.id}" requires distinct, registered non-private storage destinations.`)
     }
+    // Named destinations for restricted collections must attest that direct URLs are private.
+    const publicDelivery = config.contentAPI?.publicMediaCollections?.includes(model.id) ?? model.contentPublic
+    const eligible = destinations?.filter(name => publicDelivery || stores[name]?.capabilities.publiclyReadable === false)
     const storage = mediaStorage?.id ?? 'local'
     const maxSizeBytes = options.maxSizeBytes ?? 100 * 1024 * 1024
     if (!Number.isSafeInteger(maxSizeBytes) || maxSizeBytes < 1) fail('INVALID_CONFIG', `Upload model "${model.id}" maxSizeBytes must be a positive safe integer.`)
     const mimeTypes = options.mimeTypes ?? ['image/*', 'video/*', 'audio/*', 'application/pdf', 'application/octet-stream']
     if (!mimeTypes.length || mimeTypes.some(value => typeof value !== 'string' || !/^[\w.+-]+\/(?:[\w.+*-]+)$/.test(value))) fail('INVALID_CONFIG', `Upload model "${model.id}" must define valid MIME types.`)
-    Object.assign(model, { upload: { storage, ...(destinations && { destinations: [...destinations] }), mimeTypes: [...mimeTypes], maxSizeBytes } })
+    Object.assign(model, { upload: { storage, ...(eligible && { destinations: eligible }), mimeTypes: [...mimeTypes], maxSizeBytes } })
   }
   const knownRichTextFeatures = new Set(['table', 'taskList', 'media', ...richTextFeatureNames])
   for (const model of compiledModels) for (const field of flattenFields(model.fields)) if (field.type === 'richText') {
