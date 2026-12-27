@@ -91,7 +91,7 @@ Every enabled warm series skipped all 50 callbacks. Cold misses used three provi
 
 PostgreSQL reserves a free version stripe without waiting for another cache writer. The transaction advances each affected resource once. A single validation statement checks primary status, layout, trigger coverage, epoch and ordered sums of counters. The [operator procedure](../aonida/caching.md) covers recovery and provider configuration.
 
-Core coordinates bounded provider access, admission, flights and signed envelopes. Content supplies the canonical query identity, authorization boundary and dependency closure. The physical key stays stable across writes within an epoch. Flights include the exact vector. Live equal entries are reused without refreshing expiry. A stale fill compares the exact prior envelope atomically before replacing it. Unsupported dependencies bypass storage. HTTP validators are generated after authorization and validation. Management edits use a separate locked document revision.
+Framework coordinates bounded provider access, admission, flights and signed envelopes. Content supplies the canonical query identity, authorization boundary and dependency closure. The physical key stays stable across writes within an epoch. Flights include the exact vector. Live equal entries are reused without refreshing expiry. A stale fill compares the exact prior envelope atomically before replacing it. Unsupported dependencies bypass storage. HTTP validators are generated after authorization and validation. Management edits use a separate locked document revision.
 
 ## Historical baseline
 

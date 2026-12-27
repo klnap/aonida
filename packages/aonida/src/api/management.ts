@@ -536,7 +536,7 @@ export type ManagementInputName = keyof ManagementInputMap
 const _schemasCoverEveryInput: Readonly<Record<ManagementInputName, unknown>> = managementInputSchemas
 void _schemasCoverEveryInput
 
-/** Validate request wrappers shared by HTTP and developer clients; model field validation stays in Core. */
+/** Validate request wrappers shared by HTTP and developer clients; model field validation stays in Framework. */
 export function validateManagementInput<K extends ManagementInputName>(name: K, input: unknown): ManagementInputMap[K] {
   const issues: string[] = []
   validateContractValue(managementInputSchemas[name], input, '$', 0, { issues, visited: 0 })
@@ -667,7 +667,7 @@ export interface ManagementMediaDeleteResponse {
 }
 
 export interface ManagementConfigurationPlanInput {
-  /** Portable configuration (format version 1). Core validates its structure and meaning. */
+  /** Portable configuration (format version 1). Framework validates its structure and meaning. */
   readonly configuration: Readonly<Record<string, JsonValue>>
 }
 
@@ -692,7 +692,7 @@ export interface ManagementTranslationInput {
 }
 
 export interface ManagementCollectionChangeInput {
-  /** Distinct logical document IDs. Core enforces the batch limit and validates the change. */
+  /** Distinct logical document IDs. Framework enforces the batch limit and validates the change. */
   readonly ids: readonly string[]
   readonly change: Readonly<Record<string, JsonValue>>
   readonly token?: string

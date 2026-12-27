@@ -975,7 +975,7 @@
     "/api/admin/management/v1/access/permissions": {
       "get": {
         "operationId": "listAccessPermissions",
-        "summary": "Registered Core, model, field and module permission metadata.",
+        "summary": "Registered Framework, model, field and module permission metadata.",
         "description": "Credential or grant permission: schema:read.",
         "security": [
           {
@@ -7225,7 +7225,7 @@
       "put": {
         "operationId": "setDefaultLocale",
         "summary": "Change the global default locale.",
-        "description": "Changes which locale Core resolves when a request omits one. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Changes which locale Framework resolves when a request omits one. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -8618,7 +8618,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Explicit registered locale. Omitted: Core resolves the global default, which must be available for the model."
+            "description": "Explicit registered locale. Omitted: Framework resolves the global default, which must be available for the model."
           },
           {
             "name": "stage",
@@ -9587,7 +9587,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Explicit registered locale. Omitted: Core resolves the global default, which must be available for the model."
+            "description": "Explicit registered locale. Omitted: Framework resolves the global default, which must be available for the model."
           },
           {
             "name": "stage",
@@ -9793,7 +9793,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Explicit registered locale. Omitted: Core resolves the global default, which must be available for the model."
+            "description": "Explicit registered locale. Omitted: Framework resolves the global default, which must be available for the model."
           },
           {
             "name": "stage",
@@ -10088,7 +10088,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Explicit registered locale. Omitted: Core resolves the global default, which must be available for the model."
+            "description": "Explicit registered locale. Omitted: Framework resolves the global default, which must be available for the model."
           },
           {
             "name": "stage",
@@ -10185,7 +10185,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Explicit registered locale. Omitted: Core resolves the global default, which must be available for the model."
+            "description": "Explicit registered locale. Omitted: Framework resolves the global default, which must be available for the model."
           }
         ],
         "responses": {
@@ -10293,7 +10293,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Explicit registered locale. Omitted: Core resolves the global default, which must be available for the model."
+            "description": "Explicit registered locale. Omitted: Framework resolves the global default, which must be available for the model."
           },
           {
             "name": "page",
@@ -10403,7 +10403,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Explicit registered locale. Omitted: Core resolves the global default, which must be available for the model."
+            "description": "Explicit registered locale. Omitted: Framework resolves the global default, which must be available for the model."
           },
           {
             "name": "includeShared",
@@ -10499,7 +10499,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Explicit registered locale. Omitted: Core resolves the global default, which must be available for the model."
+            "description": "Explicit registered locale. Omitted: Framework resolves the global default, which must be available for the model."
           },
           {
             "name": "pagination",
@@ -10830,7 +10830,7 @@
       "delete": {
         "operationId": "deleteDocumentLocale",
         "summary": "Delete a locale variant.",
-        "description": "Core refuses published, referenced or protected variants. Credential or grant permission: documents:delete; the model must be included; the locale must be named and included.",
+        "description": "Framework refuses published, referenced or protected variants. Credential or grant permission: documents:delete; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -11382,7 +11382,7 @@
       "post": {
         "operationId": "trashDocument",
         "summary": "Move an unpublished document to Trash.",
-        "description": "This transport requires the impactToken from previewDocumentImpact(operation=trash); Core rejects a blocked or changed impact. Permanent deletion is not available here. Credential or grant permission: trash:write; the model must be included; needs a credential with all locales.",
+        "description": "This transport requires the impactToken from previewDocumentImpact(operation=trash); Framework rejects a blocked or changed impact. Permanent deletion is not available here. Credential or grant permission: trash:write; the model must be included; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []

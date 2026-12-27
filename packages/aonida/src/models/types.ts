@@ -699,7 +699,7 @@ export interface Module {
   readonly searchableFields?: readonly SearchableFieldContribution[]
   readonly qualityRules?: readonly QualityRule[]
   /**
-   * Capabilities owned by this module. The runtime validates these alongside Core permissions and exposes
+   * Capabilities owned by this module. The runtime validates these alongside Framework permissions and exposes
    * the resulting canonical registry to trusted server integrations. Registration never grants a capability.
    */
   readonly permissions?: Readonly<Record<string, LocalizedDashboardText>>
@@ -744,7 +744,7 @@ export interface ModuleSetupContext extends ModuleServiceContext {
   readonly signal: AbortSignal
 }
 
-/** A stable, server-enforced capability contributed by Core or a registered module. */
+/** A stable, server-enforced capability contributed by Framework or a registered module. */
 export interface PermissionDefinition {
   /** Stable machine identity in `resource:action` form. */
   readonly id: string

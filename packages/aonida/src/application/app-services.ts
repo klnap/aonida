@@ -176,7 +176,7 @@ export interface AppServices {
   readonly fields: FieldRegistry
   readonly models: ModelRegistry
   readonly modules: ModuleRegistry
-  /** Canonical capability metadata contributed by Core and registered modules. */
+  /** Canonical capability metadata contributed by Framework and registered modules. */
   readonly permissions: PermissionRegistry
   readonly accessManagement: AccessManagementAPI
   /** Provider-independent service for direct transactional messages. */

@@ -34,7 +34,7 @@ const groups: Readonly<Record<string, string>> = {
   trash: 'content', media: 'media', translation: 'content', configuration: 'system', teams: 'access', content: 'content', 'scheduling-settings': 'system',
 }
 
-/** Metadata for the existing stable Core permission identities. */
+/** Metadata for the existing stable Framework permission identities. */
 const moduleOwnedPermissions = new Set(['transfer:import', 'transfer:export', 'redirects:read', 'redirects:create', 'redirects:update', 'redirects:delete', 'redirects:resolve', 'redirects:scopes-read', 'redirects:scopes-create', 'redirects:scopes-update', 'redirects:scopes-delete'])
 export const corePermissions: readonly PermissionDefinition[] = permissions.filter(id => !moduleOwnedPermissions.has(id)).map(id => {
   const [resource, action] = id.split(':') as [string, string]
@@ -102,7 +102,7 @@ export class PermissionRegistry {
 }
 
 /** Enforce that a module operation uses a permission registered by that same module.
- * Core permissions remain available through authorizeAccess for operations that compose module and Core grants.
+ * Framework permissions remain available through authorizeAccess for operations that compose module and Framework grants.
  */
 export function authorizeModuleAccess(
   actor: TrustedActor,

@@ -155,7 +155,7 @@ For a disposable reset, stop **every** process using the file, verify ownership,
 
 ## Example Usage — Custom inventory module
 
-Core supplies an owner-bound App view in module setup, services and API factories. Another module using the same key has a different journal. Keep reservations inside an authoritative database transaction.
+Framework supplies an owner-bound App view in module setup, services and API factories. Another module using the same key has a different journal. Keep reservations inside an authoritative database transaction.
 
 ```ts
 import { cache } from 'aonida'

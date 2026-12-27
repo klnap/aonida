@@ -10,7 +10,7 @@ Reviewed from `cbbbd7c` on 2026-12-15. **PARTIAL** for future orchestration. The
 | --- | --- | --- |
 | Models, Fields, Modules | Domain data, reusable contracts, dependency order and instance-local registration | `models/registry.ts`, `application/app-services.ts` under `packages/aonida/src`. Module setup follows dependency order and teardown reverses it. |
 | Operations | Registered business action, validation, current actor, access and transaction participation | `application/instance.ts` (`execute`, `runAuthorized`, `invokeOperation`), `models/declarations.type-test.ts` |
-| Content hooks | Extend an existing mutation. Before hooks can replace data. Both phases can reject. | `packages/modules/content/local-api.ts` (`runAfterHooks`, `queuePublicChange`, `makeAPI`) |
+| Content hooks | Extend an existing mutation. Before hooks can replace data. Both phases can reject. | `packages/aonida/src/execution/model-operations.ts` (`runAfterHooks`, `queuePublicChange`, `makeAPI`) |
 | Events and subscribers | Declare a fact and register independent reactions per App | `instance.ts` (`emit`, `on`, `deliverEvent`). No implicit process participation or authority. |
 | Outbox | Store event and per-target deliveries, claim, dispatch, retry and settle | `packages/modules/content/postgres/outbox.ts` (`appendCustom`, `dispatch`, `process`) |
 | Jobs and queue | Definitions supply trusted code. PostgreSQL executions are the queue. Attempts record individual ownership periods. | `packages/modules/jobs/{jobs,jobs-runtime,postgres/jobs}.ts`, `cms_job_execution`, `cms_job_attempt` |

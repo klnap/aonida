@@ -6,7 +6,7 @@ See the [Stage 06 execution review](unified-execution.md) for transaction paths,
 
 ## Composition and ownership
 
-Models own document data. Modules register behavior, Operations run business logic, Events describe outcomes and Jobs defer work. Providers supply infrastructure. Core enforces shared guarantees. Each App resolves its own registrations, initializes required dependencies first, allows optional edges only after startup, and disposes resources in reverse order. Public names map to stable persistence identities independently of presentation and file paths.
+Models own document data. Modules register behavior, Operations run business logic, Events describe outcomes and Jobs defer work. Providers supply infrastructure. Framework enforces shared guarantees. Each App resolves its own registrations, initializes required dependencies first, allows optional edges only after startup, and disposes resources in reverse order. Public names map to stable persistence identities independently of presentation and file paths.
 
 - createApp(config) composes one instance per application lifecycle. It owns PostgreSQL, MikroORM metadata, Kysely operations, authentication, configured providers, module event listeners, readiness, and orderly shutdown. startApp() is the HTTP host adapter over the same private application host; it is not another application factory.
 - AppConfig is defined in app.config.ts and contains database, models, modules, and providers, with explicit authentication, Dashboard, media, and delivery policy only where those integrations need it.
@@ -90,7 +90,7 @@ The host coordinates cancellation, draining and reverse owner cleanup, including
 
 ## Stage 16 modular framework roadmap
 
-Wave 1 covers module composition and extraction (16.1), trusted execution (16.2), authentication (16.3) and RBAC enforcement (16.4). Core owns compilation, lifecycle and transaction coordination. Infrastructure supplies persistence and transports. Domain features use the [public module contract](../aonida/external-modules.md). Only the host can select trusted identity and enforcement implementations. Missing mandatory security capabilities must prevent startup.
+Wave 1 covers module composition and extraction (16.1), trusted execution (16.2), authentication (16.3) and RBAC enforcement (16.4). Framework owns compilation, lifecycle and transaction coordination. Infrastructure supplies persistence and transports. Domain features use the [public module contract](../aonida/external-modules.md). Only the host can select trusted identity and enforcement implementations. Missing mandatory security capabilities must prevent startup.
 
 ### 16.5 — Operations, automatic CRUD and unified module API
 
@@ -142,7 +142,7 @@ await approve.mutateAsync({ id: loanId, expectedVersion: 4 })
 
 Expose only browser-authorized operations. Generate typed reactive hooks by explicit kind. Preserve native TanStack Query results and advanced queryOptions() and mutationOptions() access, plus infiniteQueryOptions() for compatible paginated operations. No redundant public useQuery, useMutation or useInfiniteQuery wrappers. Keep credentials, private services, database and server code out of browser bundles.
 
-Auth owns the public RBAC domain and contributes its browser features through the same mechanisms as external modules. Keep trusted enforcement internal. No separate RBAC facade, Core useAuth hook, domain authentication in Dashboard Core, generic Action component or parallel action execution. Administrators manage roles and grants. Modules declare permissions only.
+Auth owns the public RBAC domain and contributes its browser features through the same mechanisms as external modules. Keep trusted enforcement internal. No separate RBAC facade, Framework useAuth hook, domain authentication in the Dashboard host, generic Action component or parallel action execution. Administrators manage roles and grants. Modules declare permissions only.
 
 #### B. Headless view state
 
@@ -228,7 +228,7 @@ Isolate browser entrypoints. Support navigation, pages, widgets, tabs, settings,
 
 Use Medusa UI as the visual foundation behind replaceable aonida/ui and aonida/icons exports. Retain the existing ColorPicker. Shell and Sidebar offer defaults and compound parts. Routing, session isolation, shared queries and unsaved navigation protection survive layout replacement. Delay global progress until navigation blocks and respect reduced motion.
 
-Auth contributes its account menu to sidebar.footer. Collaboration independently contributes team activity. Core owns locations. Modules own stable qualified identities and typed custom slots. Validate direct dependencies, duplicate IDs, mandatory references and cycles at registration. Apply host replacements, disables and position changes before compiling relative before/after constraints. Break ties among available nodes by ascending order (default 100, examples in tens) then stable ID. Ignore missing optional targets. Empty slots render nothing. Isolate optional widget failures without masking authorization or critical errors.
+Auth contributes its account menu to sidebar.footer. Collaboration independently contributes team activity. Framework owns locations. Modules own stable qualified identities and typed custom slots. Validate direct dependencies, duplicate IDs, mandatory references and cycles at registration. Apply host replacements, disables and position changes before compiling relative before/after constraints. Break ties among available nodes by ascending order (default 100, examples in tens) then stable ID. Ignore missing optional targets. Empty slots render nothing. Isolate optional widget failures without masking authorization or critical errors.
 
 Branding name and logo are optional. Default localized titles use `{title} | {name}`. Resolve explicit page overrides before templates. Use only authorized display data for model view metadata and clear it on identity changes. Set language, direction, favicon, theme colors and private noindex/nofollow without extra requests. Public SEO remains deferred.
 
@@ -252,9 +252,9 @@ See the [ownership matrix and migration boundaries](native-module-boundaries.md)
 
 Move Auth with RBAC, Content, Localization, Media, Tags, Search, Revisions, Activity and Audit, Comments, Collaborative Editing, Scheduling, Releases, Workflows, Content Health and Content Dependencies onto public contracts. Generated Dashboard views use the same public facades and components. Add general extension points for missing capabilities. Never grant undocumented first-party privileges. Exclude Redirects.
 
-### 16.10 — Core Cleanup and Simplification
+### 16.10 — Framework Cleanup and Simplification
 
-Eliminate obsolete contracts, redundant wrappers and registration mechanisms, parallel execution paths, unnecessary compatibility layers and domain dependencies in Core, and competing component implementations. Consolidate documentation, exports and architecture enforcement.
+Eliminate obsolete contracts, redundant wrappers and registration mechanisms, parallel execution paths, unnecessary compatibility layers and domain dependencies in Framework, and competing component implementations. Consolidate documentation, exports and architecture enforcement.
 
 ### 16.11 — External Module Qualification
 

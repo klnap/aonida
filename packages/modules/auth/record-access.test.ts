@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { compileWhere } from '../content/query.js'
 import { matchesRecordCondition, mergeRecordPatch, resolveRecordAccessRule } from './record-access.js'
-import { createModelOperations as createLocalAPI } from '../../aonida/src/execution/model-operations.js'
+import { createModelOperations } from '../../aonida/src/execution/model-operations.js'
 import type { CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { DatabaseAdapter, DatabaseFindResult, DatabaseOperations } from "aonida/database"
 import type { HumanActor } from 'aonida/contracts/actor'
@@ -64,7 +64,7 @@ describe('native record access', () => {
     const localization = { read: async () => ({ initialized: true, defaultLocale: 'en', locales: [{ code: 'en', label: 'English', direction: 'ltr' as const }] }) }
     const connection = { ...operations, localization, integrity: { lock: async () => {}, lockModelReferences: async () => {}, replaceReferences: async () => {} } }
     const database = { documents: connection, localization, transaction: async (run: (connection: typeof operations) => Promise<unknown>) => run(connection) } as unknown as DatabaseAdapter
-    const api = createLocalAPI(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const api = createModelOperations(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     const denied = await api.update({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { owner: 'bob' }, context }).catch(error => error)
     expect(denied).toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect(data.owner).toBe('alice')
@@ -72,7 +72,7 @@ describe('native record access', () => {
     expect(data).toEqual({ owner: 'alice', status: 'review' })
     const deleteDeniedSchema = { version: 1, models: [{ ...model, access: { ...model.access, delete: false } }] } as CompiledSchema
     expect(deleteDeniedSchema.models[0]!.access?.delete).toBe(false)
-    const deleteApi = createLocalAPI(deleteDeniedSchema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const deleteApi = createModelOperations(deleteDeniedSchema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     await expect(deleteApi.delete({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect(data).toEqual({ owner: 'alice', status: 'review' })
 
@@ -85,7 +85,7 @@ describe('native record access', () => {
       async readTrashed() { return { id: 'doc_01arz3ndektsv4rrffq69g5fav', working: { ...stored(), data }, locales: [] } },
     } }
     const restoreDatabase = { documents: restoreConnection, transaction: async (run: (connection: typeof restoreConnection) => Promise<unknown>) => run(restoreConnection) } as unknown as DatabaseAdapter
-    const restoreApi = createLocalAPI({ version: 1, models: [restoreModel] }, [], restoreDatabase, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const restoreApi = createModelOperations({ version: 1, models: [restoreModel] }, [], restoreDatabase, undefined, undefined, fields(), undefined, {} as EmailService).api
     await expect(restoreApi.restoreTrash({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', trashedAt, context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
   })
 
@@ -94,7 +94,7 @@ describe('native record access', () => {
     const result: DatabaseFindResult = { records: [], totalDocs: 0 }
     const documents = { findDocuments: async (query: Parameters<DatabaseOperations['findDocuments']>[0]) => { queries.push(query); return result } }
     const database = { documents } as unknown as DatabaseAdapter
-    const api = createLocalAPI(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const api = createModelOperations(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     const list = await api.find({ model: 'articles', context, where: { status: { eq: 'draft' } }, pagination: { page: 2, limit: 1, total: true } })
     expect(list.pagination && list.pagination.total?.items).toBe(0)
     expect(queries[0]).toMatchObject({ offset: 1, limit: 1, where: { kind: 'and' } })
@@ -114,11 +114,11 @@ describe('native record access', () => {
     const deniedModel = { ...model, access: { read: false } }
     let queries = 0
     const database = { documents: { findDocuments: async () => { queries++; return { records: [], totalDocs: 0 } } } } as unknown as DatabaseAdapter
-    const denied = createLocalAPI({ version: 1, models: [deniedModel] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const denied = createModelOperations({ version: 1, models: [deniedModel] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     expect(await denied.count({ model: 'articles', context })).toBe(0)
     expect(queries).toBe(0)
     const unrestricted = { ...model, access: undefined }
-    const open = createLocalAPI({ version: 1, models: [unrestricted] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const open = createModelOperations({ version: 1, models: [unrestricted] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     await open.count({ model: 'articles', context })
     expect(queries).toBe(1)
   })
@@ -144,7 +144,7 @@ describe('native record access', () => {
       },
     }
     const database = { documents: connection } as unknown as DatabaseAdapter
-    const api = createLocalAPI({ version: 1, models: [localizedModel] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const api = createModelOperations({ version: 1, models: [localizedModel] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     await api.listTrash({ model: 'articles', context })
     expect(captured?.recordWhereByModel).toEqual([{ model: 'articles', where: { kind: 'condition', path: ['owner'], localized: true, operator: 'eq', value: 'alice' } }])
 
@@ -158,7 +158,7 @@ describe('native record access', () => {
         },
       },
     }
-    const restoreApi = createLocalAPI({ version: 1, models: [localizedModel] }, [], {
+    const restoreApi = createModelOperations({ version: 1, models: [localizedModel] }, [], {
       documents: restoreConnection, transaction: async (run: (tx: typeof restoreConnection) => Promise<unknown>) => run(restoreConnection),
     } as unknown as DatabaseAdapter,
       undefined, undefined, fields(), undefined, {} as EmailService).api
@@ -167,7 +167,7 @@ describe('native record access', () => {
 
   it('blocks activity and document diagnostics for records outside the read condition', async () => {
     const database = { documents: { findDocuments: async () => ({ records: [], totalDocs: 0 }) } } as unknown as DatabaseAdapter
-    const api = createLocalAPI(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const api = createModelOperations(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     const deniedContext = { actor: { type: 'user' as const, id: 'user:bob' }, authorization: { superAdmin: false, roles: [], permissions: [] } }
     const target = { model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', context: deniedContext }
     await expect(api.findActivity({ resourceType: 'document', resourceModel: target.model, resourceId: target.id, context: deniedContext })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
@@ -194,7 +194,7 @@ describe('native record access', () => {
       const before = data
       try { return await run(connection) } catch (error) { data = before; throw error }
     } } as unknown as DatabaseAdapter
-    const api = createLocalAPI(relatedSchema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const api = createModelOperations(relatedSchema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     const withoutTargetGrant = { ...context, authorization: { ...context.authorization, permissions: ['model.articles:update'] } }
     await expect(api.update({ expectedVersion: 1, model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { assignee: targetId }, context: withoutTargetGrant })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect(data.assignee).toBeNull()
