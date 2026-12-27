@@ -1,7 +1,11 @@
 import { lazy } from 'react'
 import { ArrowDownTray, BookOpen, CogSixTooth, DocumentText, Photo as Images, Newspaper, SquaresPlus, Tag, CubeSolid as Package } from 'aonida/icons'
-import type { DashboardConfig, DashboardExtension, DashboardNavigation, DashboardPage } from 'aonida/dashboard'
+import type { DashboardConfig, DashboardExtension, DashboardNavigation, DashboardPage, DashboardPlanShorthand } from 'aonida/dashboard'
 import { redirectsDashboardExtension } from 'aonida/dashboard'
+import { dashboardExampleDeclarations, exampleDashboardModule } from './examples.js'
+
+const env = (import.meta as ImportMeta & { env: Record<string, string | undefined> }).env
+function envFlag(name: string) { return env[name] === '1' }
 
 const modelIcons = {
   articles: Newspaper,
@@ -28,7 +32,7 @@ const extensions = [redirectsDashboardExtension, {
   id: 'example',
   module: 'example',
   routes: [{ id: 'reference', label: 'modules.example.navigation.reference', component: ModuleReference }],
-}] satisfies readonly DashboardExtension[]
+}, ...(envFlag('PUBLIC_DASHBOARD_EXAMPLES') ? [...dashboardExampleDeclarations, exampleDashboardModule] : [])] satisfies readonly (DashboardExtension | DashboardPlanShorthand)[]
 
 const singleSidebar = {
   items: [
@@ -64,7 +68,6 @@ const sectionSidebar = {
   ],
 } satisfies DashboardNavigation
 
-const env = (import.meta as ImportMeta & { env: Record<string, string | undefined> }).env
 const layout = env.PUBLIC_DASHBOARD_NAVIGATION
 const custom = layout !== 'automatic'
 const navigation = layout === 'sections' ? sectionSidebar : custom ? singleSidebar : undefined

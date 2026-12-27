@@ -4,6 +4,7 @@ import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 import type { WebhookDispatchInput } from '@klnap/cache-invalidation/webhooks'
 import type { PostgresOutboxOptions } from 'aonida/database/postgres'
 import { config } from './config.js'
+import { withPlaygroundModelDefaults } from './examples/model-defaults.js'
 import migration from './migrations.config.js'
 
 export { config } from './config.js'
@@ -53,8 +54,11 @@ for (const name of ['DASHBOARD_NAVIGATION', 'DASHBOARD_HOME']) {
   if (value !== undefined) process.env[`PUBLIC_${name}`] ??= value
 }
 
+const modelDefaultsExample = process.env.PLAYGROUND_MODEL_DEFAULTS === '1'
+const appConfig = modelDefaultsExample ? withPlaygroundModelDefaults(config) : config
+
 export default Config({
-  ...config,
+  ...appConfig,
   database: { url: migration.url },
   ...(verificationMailpit ? { providers: {
     ...config.providers,
