@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { watchQuality } from './watch-quality.mjs'
+import { qualityRun, watchQuality } from './watch-quality.mjs'
 
 const sha = 'a'.repeat(40)
 const run = {
@@ -80,4 +80,41 @@ test('keeps watching a long matrix without repeating unchanged status or waiting
     ),
   ).rejects.toThrow('timeout')
   expect(waits).toBe(120)
+})
+
+test('uses one workflow lookup per poll and rejects unrelated repository responses', () => {
+  const branch = 'feat/one&two'
+  let requests = 0
+  const lookup = (id) =>
+    qualityRun(branch, sha, 'pull_request', (program, [action, endpoint]) => {
+      requests++
+      expect([program, action]).toEqual(['gh', 'api'])
+      const [path, query] = endpoint.split('?')
+      expect(path).toBe('repos/klnap/aonida/actions/workflows/quality.yml/runs')
+      expect(Object.fromEntries(new URLSearchParams(query))).toEqual({
+        branch,
+        event: 'pull_request',
+        head_sha: sha,
+        per_page: '1',
+      })
+      return JSON.stringify({
+        workflow_runs: [
+          {
+            repository: { id },
+            id: 7,
+            name: run.workflowName,
+            head_sha: sha,
+            head_branch: branch,
+            event: 'pull_request',
+            status: 'completed',
+            conclusion: 'success',
+          },
+        ],
+      })
+    })
+  expect(lookup(1486042044)).toEqual({ ...run, headBranch: branch, event: 'pull_request' })
+  expect(requests).toBe(1)
+  expect(() => lookup(123)).toThrow('repository')
+  expect(qualityRun(branch, sha, 'pull_request', () => '{"workflow_runs":[]}')).toBeUndefined()
+  expect(() => qualityRun(branch, sha, 'pull_request', () => '{}')).toThrow('response')
 })
