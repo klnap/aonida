@@ -46,6 +46,8 @@ export interface AuthenticationOptions {
   readonly production: boolean
   /** Path where the Dashboard is served, used to build password-reset links. */
   readonly dashboardPath?: string
+  /** Public API prefix. Internal browser authentication routes remain canonical. */
+  readonly apiPath?: string
   /** May shorten the human session deadline, never extend it beyond one day. */
   readonly sessionDays?: number
   /** Authentication-owned message service. Password recovery is disabled when its delivery adapter does not deliver. */
@@ -292,6 +294,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     event: 'database.connection_lost', code: 'DATABASE_CONNECTION_LOST' } as const)
   for (const database of [pool, decisions]) database?.on('error', connectionLost)
   const dashboardPath = options.dashboardPath ?? '/dashboard'
+  const authPath = (options.apiPath ?? '/api') + '/auth'
   const recoveryEnabled = !requireEmailCode && options.email?.deliveryAvailable === true && options.passwordRecovery !== false
   const otpEnabled = options.email?.deliveryAvailable === true && options.emailOtp === true
   const browser = browserSessions({ options, pool, secret, lifetime, password: passwordCodec, blocked: blockedPassword, minLength: minPasswordLength,
@@ -304,12 +307,13 @@ export function createAuthentication(options: AuthenticationOptions, application
       const prompts = params.getAll('prompt')
       if (prompts.length > 1 || prompts[0]?.split(' ').includes('none')) return
       params.set('prompt', (prompts[0] ?? '').split(' ').filter(value => value && value !== 'login').join(' '))
-      return base.origin + '/api/auth/oauth2/authorize?' + params
+      return base.origin + authPath + '/oauth2/authorize?' + params
     } : undefined,
   })
   const shared = {
     appName: 'aonida.',
     baseURL: base.origin,
+    basePath: authPath,
     secret,
     database: pool,
     trustedOrigins: [...options.trustedOrigins],
@@ -489,7 +493,7 @@ export function createAuthentication(options: AuthenticationOptions, application
     return forwarded || socketAddress
   }
 
-  const remoteMcp = remote && decisions && oauth ? createRemote({ oauth, auth, pool, decisions, providerHeaders, secret, remote, logger: options.logger, base, registerActor }) : undefined
+  const remoteMcp = remote && decisions && oauth ? createRemote({ authPath, oauth, auth, pool, decisions, providerHeaders, secret, remote, logger: options.logger, base, registerActor }) : undefined
   async function withCredentialMutationLock<T>(id: string, operation: (client: PoolClient) => Promise<T>): Promise<T | 'busy'> {
     const client = await pool.connect()
     try {
@@ -701,6 +705,14 @@ export function createAuthentication(options: AuthenticationOptions, application
         requested.add('consent')
         url.searchParams.set('prompt', [...requested].join(' '))
         request = new Request(url, { headers, signal: request.signal })
+      }
+      // The OAuth provider validates its configured public issuer path.
+      if (authPath !== '/api/auth') {
+        const external = new URL(request.url)
+        external.pathname = authPath + path
+        const { method, body, signal } = request
+        const init = { method, headers, body, signal, duplex: 'half' as const }
+        request = new Request(external, init)
       }
       const response = await auth.handler(new Request(request, { headers: await providerHeaders(headers) }))
       response.headers.delete('set-cookie')
@@ -1011,15 +1023,14 @@ type RemoteAuth = Parameters<OAuth['requireMcpAuth']>[0] & { handler(request: Re
 
 const mcpLimiter = attemptLimiter(600, 60_000)
 
-function createRemote(context: { oauth: OAuth; providerHeaders(input: Headers): Promise<Headers>; auth: unknown; pool: Pool; decisions: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerActor<T extends TrustedActor>(actor: T): T }) {
+function createRemote(context: { authPath: string; oauth: OAuth; providerHeaders(input: Headers): Promise<Headers>; auth: unknown; pool: Pool; decisions: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerActor<T extends TrustedActor>(actor: T): T }) {
   const { pool, remote, secret, logger } = context
   const { APIError, verifyOAuthQueryParams, requireMcpAuth } = context.oauth
   const auth = context.auth as RemoteAuth
   const resourcePath = remote.url.pathname.replace(/\/$/, '')
   const protectedResourcePath = `/.well-known/oauth-protected-resource${resourcePath}`
   const metadataUrl = `${remote.url.origin}${protectedResourcePath}`
-  // Authorization server issuer is the Better Auth base (origin plus /api/auth): its metadata sits at the path-inserted URL.
-  const authorizationServerPath = '/.well-known/oauth-authorization-server/api/auth'
+  const authorizationServerPath = '/.well-known/oauth-authorization-server' + context.authPath
   const jsonRpcError = (status: number, message: string, headers: Record<string, string> = {}) => Response.json({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }, { status, headers: { 'cache-control': 'no-store', ...headers } })
 
   async function resolveGrant(claims: { sub?: unknown; azp?: unknown; scope?: unknown }): Promise<{ status: 'ok'; actor: DelegatedActor } | { status: 'revoked' } | { status: 'forbidden' } | { status: 'unavailable' }> {

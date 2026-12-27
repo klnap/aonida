@@ -214,8 +214,9 @@ const errorStatuses: Readonly<Record<string, string>> = {
 }
 
 /** OpenAPI 3.1 description of the local Playground Management HTTP API, built from the shared contracts. */
-export function managementOpenApi(business?: import('../models/registry.js').ModuleRegistry['management']): Record<string, unknown> {
+export function managementOpenApi(business?: import('../models/registry.js').ModuleRegistry['management'], apiPath = '/api'): Record<string, unknown> {
   const inputs = Object.fromEntries(Object.entries(managementInputSchemas).map(([name, schema]) => [`${name[0]!.toUpperCase()}${name.slice(1)}Input`, schema]))
+  const apiBase = apiPath === '/' ? '' : apiPath.replace(/\/$/, '')
   const paths: Record<string, Record<string, unknown>> = {}
   for (const operation of managementOperations) {
     const parameters: unknown[] = [...operation.path.matchAll(/\{(\w+)\}/g)].map(match => {
@@ -238,8 +239,8 @@ export function managementOpenApi(business?: import('../models/registry.js').Mod
       : { 'application/json': { schema: ref(operation.response) },
           ...(operation.path.startsWith('/configuration') && { [routingMediaType]: { schema: ref('Localized' + operation.response) } }) }
     const mutates = operation.method !== 'get' && operation.method !== 'head'
-    paths[`/api/admin/management/v1${operation.path}`] = {
-      ...paths[`/api/admin/management/v1${operation.path}`],
+    paths[`${apiBase}/admin/management/v1${operation.path}`] = {
+      ...paths[`${apiBase}/admin/management/v1${operation.path}`],
       [operation.method]: {
         operationId: operation.id,
         summary: operation.summary,
@@ -272,7 +273,7 @@ export function managementOpenApi(business?: import('../models/registry.js').Mod
   for (const [name, { input, output, operation }] of business ?? []) {
     const access = operation.access
     const pagination = operation.kind === 'query' && operationPagination(input, output)
-    paths['/api/admin/management/v1/operations/' + name] = { post: {
+    paths[`${apiBase}/admin/management/v1/operations/` + name] = { post: {
       operationId: name, summary: name, 'x-mutates': operation.kind === 'mutation', 'x-operation-kind': operation.kind,
       ...(pagination && { 'x-pagination': pagination }),
       security: access.humanOnly || access.permission === 'human' ? [{ sessionCookie: [] }] : [{ sessionCookie: [] }, { apiKey: [] }],
@@ -291,16 +292,14 @@ export function managementOpenApi(business?: import('../models/registry.js').Mod
     } }
   }
   // HEAD mirrors the file download headers without a body.
-  const file = paths['/api/admin/management/v1/media/{model}/{id}/file']!
+  const file = paths[`${apiBase}/admin/management/v1/media/{model}/{id}/file`]!
   file.head = { operationId: 'headMediaFile', summary: 'Headers of downloadMediaFile.', parameters: (file.get as { parameters: unknown[] }).parameters, responses: { 200: { description: 'Headers only.' }, 206: { description: 'Headers for a Range request.' }, 404: { description: 'Unknown asset.' } } }
   return {
     openapi: '3.1.0',
     info: {
       title: 'aonida. Management API',
       version: '1',
-      description: 'Management transport of an aonida application. Callers are signed-in administrators (cookie issued by Aonida at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own actor with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP clients act through an OAuth grant (separate, documented by the OAuth metadata and the MCP endpoint, not by this API) and are bound by the same permissions, models and locales. Operations marked human-only refuse credentials and OAuth applications. '
-        + 'The server verifies the configured application Host. Mutations require the matching Origin and application/json except for uploads, and respect the installation’s read-only setting. Sending both a session cookie and a key is rejected as ambiguous. '
-        + 'Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying.',
+      description: `Management transport of an aonida application. Callers are signed-in administrators (cookie issued by Aonida at ${apiBase}/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own actor with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP clients act through an OAuth grant (separate, documented by the OAuth metadata and the MCP endpoint, not by this API) and are bound by the same permissions, models and locales. Operations marked human-only refuse credentials and OAuth applications. The server verifies the configured application Host. Mutations require the matching Origin and application/json except for uploads, and respect the installation’s read-only setting. Sending both a session cookie and a key is rejected as ambiguous. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying.`,
     },
     servers: [{ url: 'http://127.0.0.1:{port}', variables: { port: { default: '4173' } } }],
     paths,

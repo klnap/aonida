@@ -17,7 +17,11 @@ export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' 
     /** Application-owned migration directory, relative to the project root. */
     readonly migrations?: string
   }
+  /** Absolute application-relative prefix for HTTP APIs. Defaults to /api. */
+  readonly api?: { readonly path?: string }
   readonly dashboard?: AppDefinition['dashboard'] & {
+    /** Browser routes and static assets. Defaults to /dashboard. */
+    readonly path?: string
     /** Path to the browser module that exports the Dashboard extension configuration. */
     readonly entry?: string
     /** Application stylesheet importing aonida/dashboard.css. */
@@ -61,6 +65,35 @@ export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' 
   }
 }
 
+function deploymentPath(option: string, value: string | undefined, fallback: string): string {
+  if (value === undefined) return fallback
+  if (typeof value !== 'string' || !/^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?$/.test(value) ||
+      /^\/health(?:\/|$)/i.test(value)) {
+    const received = typeof value !== 'string' ? typeof value
+      : value.includes('@') ? '[redacted]' : JSON.stringify(value.split(/[?#]/, 1)[0])
+    throw new ConfigurationError(`${option} must be an absolute path of unambiguous segments outside /health. Received ${received}.`)
+  }
+  return value.replace(/\/$/, '')
+}
+
+export function deploymentPaths(input: Pick<AppConfig, 'dashboard' | 'api'>) {
+  const apiPath = deploymentPath('api.path', input.api?.path, '/api')
+  const dashboardPath = deploymentPath('dashboard.path', input.dashboard?.path, '/dashboard')
+  const apiPrefix = apiPath.toLowerCase() + '/'
+  const dashboardPrefix = dashboardPath.toLowerCase() + '/'
+  if (apiPrefix.startsWith(dashboardPrefix) || dashboardPrefix.startsWith(apiPrefix)) {
+    throw new ConfigurationError(`api.path "${apiPath}" and dashboard.path "${dashboardPath}" must not overlap.`)
+  }
+  if (dashboardPrefix.startsWith('/api/')) {
+    throw new ConfigurationError(`dashboard.path "${dashboardPath}" conflicts with the reserved /api namespace.`)
+  }
+  return { apiPath, dashboardPath }
+}
+
+// A CLI import may pass a Config result through normalization again. Preserve
+// the difference between an omitted database and an explicitly empty URL.
+const offlineDatabase = Object.freeze({ url: '' })
+
 type Adapter = import('../providers/storage/types.js').StorageAdapter
 type Providers = NonNullable<AppConfig['providers']>
 type ConfigInput = Omit<AppConfig, 'models' | 'providers' | 'database'> & {
@@ -72,14 +105,23 @@ type ConfiguredModules<C> = C extends { readonly modules: infer T extends readon
   ? Omit<C, 'modules'> & { readonly modules: { [K in keyof T]: T[K] extends () => infer R ? R : T[K] } } : C
 type Normalized<C> = C extends { providers: infer P extends { storage: infer S extends Adapter } }
   ? Omit<C, 'providers'> & { providers: Omit<P, 'storage'> & { storage: { default: S } } } : C
+type Mount<T, Default extends string> = T extends { readonly path: infer Path extends string }
+  ? Omit<T, 'path'> & { readonly path: Path extends `${infer Base}/` ? Base : Path }
+  : T extends object ? T & { readonly path: 'path' extends keyof T ? string : Default } : { readonly path: Default }
+type ResolvedConfig<C extends ConfigInput> = Omit<Normalized<ConfiguredModules<C>>, 'api' | 'dashboard'> & {
+  readonly api: Mount<C['api'], '/api'> & NonNullable<AppConfig['api']>
+  readonly dashboard: Mount<C['dashboard'], '/dashboard'> & NonNullable<AppConfig['dashboard']>
+  readonly database: AppConfig['database']
+  readonly models: C extends { readonly models: infer Models } ? Models : readonly []
+}
 export function Config<const Config extends ConfigInput>(
   input: Config & Record<Exclude<keyof Config, keyof ConfigInput>, never>,
-): Normalized<ConfiguredModules<Config>> & { readonly database: AppConfig['database']; readonly models: Config extends { readonly models: infer Models } ? Models : readonly [] }
-export function Config(input: ConfigInput): AppConfig {
+): ResolvedConfig<Config>
+export function Config(input: ConfigInput) {
   if (!input || typeof input !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
   checkKeys(input, 'config', {
     defaults: true, extensions: true, encryption: true, models: true, modules: true, database: true, providers: true,
-    media: true, dashboard: true, accessManagement: true, initialization: true,
+    media: true, dashboard: true, api: true, accessManagement: true, initialization: true,
     translationDrift: true, localization: true, pagination: true, contentAPI: true, translation: true,
     logger: true, administration: true, delivery: true, authentication: true,
     remoteMcp: true,
@@ -91,7 +133,8 @@ export function Config(input: ConfigInput): AppConfig {
     identityProviders: true, emailOtp: true, requireEmailCode: true, authorizePasswordRecovery: true, trustedProxyHeader: true,
   })
   if (input.providers !== undefined) checkKeys(input.providers, 'providers', { cache: true, storage: true, translation: true, email: true, upload: true })
-  if (input.dashboard !== undefined) checkKeys(input.dashboard, 'dashboard', { i18n: true, entry: true, styles: true, favicon: true, developerTools: true })
+  if (input.api !== undefined) checkKeys(input.api, 'api', { path: true })
+  if (input.dashboard !== undefined) checkKeys(input.dashboard, 'dashboard', { path: true, i18n: true, entry: true, styles: true, favicon: true, developerTools: true })
   if (input.dashboard?.developerTools !== undefined) checkKeys(input.dashboard.developerTools, 'dashboard.developerTools', {
     search: true, queryPlayground: true, editorialFeed: true,
   })
@@ -122,6 +165,7 @@ export function Config(input: ConfigInput): AppConfig {
   }
   checkFlags(input.administration, 'administration', ['readOnly'])
   checkFlags(input.dashboard?.developerTools, 'dashboard.developerTools', ['search', 'queryPlayground', 'editorialFeed'])
+  const { apiPath, dashboardPath } = deploymentPaths(input)
   const { providers, ...rest } = input
   const email = validateEmailAdapter(providers?.email)
   if (input.authentication?.requireEmailCode && (!email?.adapter?.delivers || typeof input.authentication.authorizePasswordRecovery !== 'function' ||
@@ -133,8 +177,11 @@ export function Config(input: ConfigInput): AppConfig {
   const normalized = stores && 'put' in stores && typeof stores.put === 'function'
     ? { default: stores as Adapter } : stores as Providers['storage']
   if (input.modules !== undefined && !Array.isArray(input.modules)) throw new ConfigurationError('AppConfig.modules must be an array.')
-  const config: AppConfig = { ...rest, database: input.database === undefined ? { url: process.env.DATABASE_URL ?? '' } : input.database, ...(input.modules && { modules: input.modules.map(normalizeModule) }), models: input.models === undefined ? [] : input.models,
-    ...(providers && { providers: { ...providers, storage: normalized } as Providers }) }
+  const config = { ...rest,
+    api: { path: apiPath }, dashboard: { ...input.dashboard, path: dashboardPath },
+    database: input.database ?? (process.env.DATABASE_URL ? { url: process.env.DATABASE_URL } : offlineDatabase),
+    ...(input.modules && { modules: input.modules.map(normalizeModule) }), models: input.models === undefined ? [] : input.models,
+    ...(providers && { providers: { ...providers, storage: normalized } as Providers }) } satisfies AppConfig
   if (!config || typeof config !== 'object' || !Array.isArray(config.models)) throw new ConfigurationError('app.config.ts must define a models array.')
   for (const adapter of Object.values(config.providers?.storage ?? {})) {
     if (!adapter || typeof adapter.id !== 'string' || !adapter.id || typeof adapter.put !== 'function' ||
@@ -142,7 +189,7 @@ export function Config(input: ConfigInput): AppConfig {
       throw new ConfigurationError('Invalid storage provider configuration.')
     }
   }
-  if (input.database !== undefined || config.database.url) migrationOptions(config, process.cwd())
+  if (config.database !== offlineDatabase) migrationOptions(config, process.cwd())
   compileAppSchema(config)
   return config
 }

@@ -1,3 +1,4 @@
+import { dashboardPagePath } from 'aonida/dashboard/navigation/dashboard-routes.js'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -170,7 +171,7 @@ function TeamDrawer({ open, team, canWrite, onOpenChange, onSaved, onDeleted }: 
           <div><h3 className="text-sm font-semibold text-ui-fg-base">{t('settings.teams.roles')}</h3><p className="mt-1 text-xs text-ui-fg-subtle">{t('settings.teams.rolesDescription')}</p></div>
           {teamRoles.isError || assignableRoles.isError ? <Alert variant="destructive">{t('settings.teams.loadFailed')}</Alert> : <>
             <div className="grid gap-2">{(teamRoles.data ?? []).map(role => <div key={role.id} className="flex items-center gap-2 rounded-md border border-ui-border-base px-3 py-2">
-              <div className="min-w-0 flex-1"><a className="text-sm font-medium text-ui-fg-base underline-offset-4 hover:underline" href="/dashboard/access-management">{role.name}</a><p className="text-xs text-ui-fg-subtle">{t('access.permissionCount', { count: role.permissions.length })}</p></div>
+              <div className="min-w-0 flex-1"><a className="text-sm font-medium text-ui-fg-base underline-offset-4 hover:underline" href={dashboardPagePath('/access-management')}>{role.name}</a><p className="text-xs text-ui-fg-subtle">{t('access.permissionCount', { count: role.permissions.length })}</p></div>
               {canWrite && <label className="flex items-center gap-1 text-xs text-ui-fg-subtle"><input type="checkbox" disabled={busy} checked={selectedRoleRemoves.has(role.id)} onChange={event => setSelectedRoleRemoves(current => { const next = new Set(current); if (event.target.checked) next.add(role.id); else next.delete(role.id); return next })} />{t('settings.teams.remove')}</label>}
             </div>)}{!teamRoles.data?.length && !teamRoles.isLoading && <p className="text-xs text-ui-fg-subtle">{t('settings.teams.noRoles')}</p>}</div>
             {canWrite && <div className="grid gap-2 rounded-md border border-ui-border-base p-3">

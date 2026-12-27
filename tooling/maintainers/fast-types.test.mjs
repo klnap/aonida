@@ -9,7 +9,7 @@ afterEach(() => {
   for (const directory of temporary.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
-test('typechecks only supplied roots and resolves their direct source importers', () => {
+test('typechecks only supplied roots', () => {
   const directory = mkdtempSync(join(tmpdir(), 'aonida-fast-types-'))
   temporary.push(directory)
   const valid = join(directory, 'valid.ts')
@@ -19,7 +19,9 @@ test('typechecks only supplied roots and resolves their direct source importers'
 
   const diagnostics = checkFiles([valid, invalid])
   expect(diagnostics.map(({ code, file }) => [code, file?.fileName])).toEqual([[2322, invalid]])
+})
 
+test('resolves direct source importers', () => {
   const importers = directImporters([
     'packages/aonida/src/contracts/management/management-contracts.ts',
   ])

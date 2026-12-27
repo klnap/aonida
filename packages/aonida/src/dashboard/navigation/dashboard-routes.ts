@@ -13,7 +13,7 @@ declare module '@tanstack/history' {
   }
 }
 
-/** TanStack route patterns relative to the Dashboard's `/dashboard` base path. */
+/** TanStack route patterns relative to the configured Dashboard base path. */
 export const dashboardRoutes = {
   home: '/',
   model: '/$model',
@@ -32,7 +32,8 @@ export const dashboardRoutes = {
   extension: '/extensions/$extension/$contribution',
 } as const
 
-export const dashboardBasePath = '/dashboard'
+declare const __AONIDA_DASHBOARD_PATH__: string
+export const dashboardBasePath = typeof __AONIDA_DASHBOARD_PATH__ === 'string' ? __AONIDA_DASHBOARD_PATH__ : '/dashboard'
 export const dashboardSegmentPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
 /** Static first path segments owned by built-in Dashboard routes. */

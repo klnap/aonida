@@ -4,7 +4,7 @@ import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
 import type { InlineConfig, PluginOption } from 'vite'
-import { dashboardRedirect } from './dashboard-redirect.js'
+import { dashboardRedirect, developmentRoute } from './dashboard-redirect.js'
 import { createDashboardOverlay } from './vite-overlay.js'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -156,7 +156,11 @@ mountDashboard(document.getElementById('root'), { ...config, pages: [diagnostics
       ],
     },
     root: host,
-    base: '/dashboard/',
+    base: (project.dashboard?.path ?? '/dashboard') + '/',
+    define: {
+      __AONIDA_DASHBOARD_PATH__: JSON.stringify(project.dashboard?.path ?? '/dashboard'),
+      __AONIDA_API_PATH__: JSON.stringify(project.api?.path ?? '/api'),
+    },
     plugins: [browserBoundary(), react(), stylesheet || sourceDirectory ? tailwindcss() : false],
     resolve: {
       dedupe: ['react', 'react-dom'],
@@ -190,7 +194,8 @@ export async function developDashboard(project: AppConfig, root: string, port: n
   const sourceDirectory = await Bun.file(resolve(workspaceSource, 'index.ts')).exists() ? workspaceSource : undefined
   const config = await dashboardConfig(project, root, sourceDirectory, features)
   const proxy = { target: api.origin, changeOrigin: false }
-  const proxyPaths = ['/api', '/health', '/.well-known']
+  const dashboardPath = project.dashboard?.path ?? '/dashboard'
+  const proxyPaths = [project.api?.path ?? '/api', '/health', '/.well-known']
   if (project.remoteMcp) proxyPaths.push(new URL(project.remoteMcp.resource).pathname)
   // The CLI owns shutdown for both servers. Vite middleware mode leaves process signals with the caller.
   const http = createHttpServer()
@@ -211,13 +216,17 @@ export async function developDashboard(project: AppConfig, root: string, port: n
         deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
           '**/*.server.*', '**/app.config.*', '**/services/**', '**/notifications/{emails,sms}/**', '**/{.aonida,.tbd}/{build,build-*}/**'],
       },
-      proxy: Object.fromEntries(proxyPaths.map(path => [path, proxy])),
+      proxy: Object.fromEntries(proxyPaths.map(path => ['^' + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:/|[?]|$)', proxy])),
     },
   })
   http.on('request', (request, response) => {
+    const match = /^(\/[^?]*)(\?.*)?$/.exec(request.url ?? '')
+    if (!match?.[1] || !developmentRoute(match[1], dashboardPath, proxyPaths)) {
+      response.writeHead(404).end()
+      return
+    }
     if (request.method === 'GET' || request.method === 'HEAD') {
-      const match = /^(\/[^?]*)(\?.*)?$/.exec(request.url ?? '')
-      const redirect = match?.[1] && dashboardRedirect(match[1], match[2] ?? '')
+      const redirect = dashboardRedirect(match[1], match[2] ?? '', dashboardPath)
       if (redirect) {
         response.writeHead(redirect.status, { Location: redirect.location }).end()
         return
