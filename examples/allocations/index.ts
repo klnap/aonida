@@ -80,7 +80,7 @@ export const reserve = Operation.mutation({
 })
 export const rentals = Module({
   name: 'rentals', modules: { required: ['fleet'] }, models: [order],
-  extensions: [{ model: 'rentalUnit', fields: { pickupPoint: text() } }],
+  extensions: [unit.extend({ schema: { pickupPoint: text().optional() } })],
   permissions: { 'reserve': 'Reserve a unit' },
   api: { reserve }, jobs: [prepare], events: [reserved],
   subscriptions: [() => events.on(reserved, ({ eventId }) => {
