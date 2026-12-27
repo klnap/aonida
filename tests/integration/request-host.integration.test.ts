@@ -1,3 +1,4 @@
+import { hostJob } from '../../packages/aonida/postgres-test/testing/host-job.js'
 import { randomUUID } from 'node:crypto'
 import { expect, test } from 'vite-plus/test'
 import { Config, Module, createRequestHost } from '../../packages/aonida/src/index.js'
@@ -23,7 +24,9 @@ test('one host shares startup, retries a failed boot and drains admitted request
       cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
     } finally { await seed.close() }
     let starts = 0, stops = 0, workers = 0
-    const base = Module({ name: 'base', setup: () => {
+    const receipts: string[] = []
+    const delivery = hostJob(receipts)
+    const base = Module({ name: 'base', jobs: [delivery], setup: () => {
       starts++
       return () => { stops++ }
     } })
@@ -49,6 +52,7 @@ test('one host shares startup, retries a failed boot and drains admitted request
       const abort = new AbortController()
       abort.abort()
       await expect(host.withRequest(new Request(request(), { signal: abort.signal }), () => 1)).rejects.toMatchObject({ name: 'AbortError' })
+      const queued = await host.withRequest(request(), app => app.jobs.enqueue(delivery.name, { message: 'after exit' }))
       const entered = Promise.withResolvers<void>()
       const release = Promise.withResolvers<void>()
       const pending = host.withRequest(request(), async () => {
@@ -63,6 +67,13 @@ test('one host shares startup, retries a failed boot and drains admitted request
       expect(await pending).toBe('finished')
       await closing
       expect(stops).toBe(2)
+      expect(receipts).toEqual([])
+      const worker = await createAppHost({ database, authentication, models: [], modules: [base] }, { production: false })
+      try {
+        expect(await worker.app.jobs.get(queued.id)).toMatchObject({ status: 'queued' })
+        expect(await worker.app.processJobs({ limit: 1 })).toMatchObject({ completed: 1 })
+        expect(receipts).toEqual(['after exit'])
+      } finally { await worker.close() }
       await expect(host.withRequest(request(), () => 1)).rejects.toThrow('closed')
     } finally { await host.close() }
   })
