@@ -11,8 +11,8 @@ test('rejects duplicate axes, non-length dimensions and ambiguous packaging', ()
 
 test('custom axes use exact measurements and stock retains its own packaging', () => {
   const model = 'part'
-  const schema = Model.collection({ name: model, localization: 'none', lifecycle: { drafts: false, revisions: false },
-    fields: {
+  const schema = Model({ name: model, localization: 'none', lifecycle: { drafts: false, revisions: false },
+    schema: {
       size: dimensions({ unit: 'mm', units: ['cm', 'mm'], axes: ['diameter', 'thickness'] }),
       stock: quantity({ units: ['piece', 'box'], defaultUnit: 'piece', min: 0 }),
     },

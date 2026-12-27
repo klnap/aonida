@@ -1,8 +1,8 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
+import { useEditorInstance } from 'aonida/dashboard/models/editor-form.js'
 import { Icon, Button, Label, Checkbox, Select, Heading, Text, FocusModal } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { useEffect, useRef, useState } from 'react'
-import { useFormContext } from 'react-hook-form'
-import type { FieldValues } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import type { TranslationSuggestion } from '@aonida/modules/browser'
 import type { LocalizationWorkspace } from '@aonida/modules/browser'
@@ -28,7 +28,8 @@ function previewText(value: unknown): string {
  * Document-level translation. It requests a suggestion for saved content, lets the editor choose fields, and
  * applies the choice to unsaved form state only. Saving and publication remain the editor's separate actions.
  */
-export function TranslateDocumentControl({ workspace, model, client, metadata, singleLocale, readOnly, prepareValue, excludedTarget, preferredSource, fieldRequest }: {
+export function TranslateDocumentControl({ translationRequest, workspace, model, client, metadata, singleLocale, readOnly, prepareValue, excludedTarget, preferredSource, fieldRequest }: {
+  translationRequest?: number | undefined
   workspace: LocalizationWorkspace
   model: DashboardModel
   client: DashboardClient
@@ -41,24 +42,28 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
   prepareValue: (field: DashboardField, value: unknown) => Promise<unknown>
 }) {
   const { t } = useTranslation('dashboard')
-  const form = useFormContext<FieldValues>()
+  const form = useEditorInstance()
   const toast = useDashboardToast()
   const available = useBootstrap().data?.translationAvailable === true
   const started = workspace.locales.filter(variant => variant.values !== null).map(variant => variant.locale)
   const eligible = model.fields.filter(field => field.localized && field.admin?.translate !== false && !field.unique && field.name !== 'slug' && field.type !== 'select' &&
     (['text', 'textarea', 'richText', 'group', 'array', 'blocks', 'table'].includes(field.type) || field.dataType === 'string' && field.admin?.translate === true))
   const [open, setOpen] = useState(false)
-  const [source, setSource] = useState('')
-  const [targets, setTargets] = useState<ReadonlySet<string>>(() => {
-    const sourceLocale = preferredSource && started.includes(preferredSource) ? preferredSource : started[0]
-    const firstTarget = workspace.locales.find(variant => variant.locale !== sourceLocale && variant.locale !== excludedTarget)?.locale
-    return new Set(singleLocale ? [singleLocale] : firstTarget ? [firstTarget] : [])
-  })
-  const [replace, setReplace] = useState(false)
+  const sourceLocale = preferredSource && started.includes(preferredSource) ? preferredSource : started[0]
+  const firstTarget = workspace.locales.find(variant => variant.locale !== sourceLocale && variant.locale !== excludedTarget)?.locale
+  const options = useAppForm({ defaultValues: {
+    source: '', replace: false,
+    targets: new Set(singleLocale ? [singleLocale] : firstTarget ? [firstTarget] : []),
+    requestedFields: new Set(eligible.map(field => field.name)),
+    selected: new Set<string>(),
+  } })
+  const { state: { value: source }, handleChange: setSource } = useField({ form: options, name: 'source' })
+  const { state: { value: replace }, handleChange: setReplace } = useField({ form: options, name: 'replace' })
+  const { state: { value: targets }, handleChange: setTargets } = useField({ form: options, name: 'targets' })
+  const { state: { value: requestedFields }, handleChange: setRequestedFields } = useField({ form: options, name: 'requestedFields' })
+  const { state: { value: selected }, handleChange: setSelected } = useField({ form: options, name: 'selected' })
   const [busy, setBusy] = useState(false)
   const [results, setResults] = useState<readonly { readonly locale: string; readonly suggestion?: TranslationSuggestion; readonly error?: string }[]>([])
-  const [requestedFields, setRequestedFields] = useState<ReadonlySet<string>>(() => new Set(eligible.map(field => field.name)))
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const request = useRef(0)
   const controller = useRef<AbortController | null>(null)
   const effectiveTargets = [...targets].filter(locale => locale !== excludedTarget && locale !== source)
@@ -76,13 +81,16 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
     setReplace(false)
     setOpen(true)
   }, [fieldRequest?.id])
+  useEffect(() => {
+    if (translationRequest) setOpen(true)
+  }, [translationRequest])
   if (!available || readOnly || workspace.locales.length < 2) return null
   const close = () => { reset(); setOpen(false) }
   const outcomes = results.flatMap(result => result.suggestion ? result.suggestion.fields.filter(item => item.status === 'proposed').map(item => ({ locale: result.locale, suggestion: result.suggestion!, item })) : [])
   const selectionKey = (locale: string, field: string) => `${locale}:${field}`
 
   const run = async () => {
-    if (form.formState.isDirty) { toast.info(uiMessage('localization.translateSaveFirst')); return }
+    if (!form.control.state.isDefaultValue) { toast.info(uiMessage('localization.translateSaveFirst')); return }
     if (requestedFields.size === 0 || effectiveTargets.length === 0) return
     const token = ++request.current
     const active = new AbortController()
@@ -117,7 +125,7 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
   const apply = async () => {
     if (!outcomes.length) return
     // A changed source invalidates the batch as a whole; no target values are partially applied.
-    if (form.formState.isDirty || results.some(({ locale, suggestion }) => !workspace.locales.some(variant => variant.locale === locale) ||
+    if (!form.control.state.isDefaultValue || results.some(({ locale, suggestion }) => !workspace.locales.some(variant => variant.locale === locale) ||
       suggestion && workspace.version !== undefined && suggestion.version !== undefined && suggestion.version !== workspace.version)) {
       toast.info(uiMessage('localization.translateStale')); reset(); return
     }
@@ -127,7 +135,7 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
       const field = model.fields.find(candidate => candidate.name === item.field)
       if (index < 0 || !field || !selected.has(selectionKey(locale, item.field))) continue
       const value = await prepareValue(field, suggestion.values[item.field])
-      form.setValue(`translations.l${index}.${item.field}`, value, { shouldDirty: true, shouldValidate: true })
+      form.write(`translations.l${index}.${item.field}`, value)
       count++
     }
     if (count === 0) return
@@ -140,7 +148,6 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
   </Select.Item>
 
   return <>
-    <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(true)}><Icon icon={icons.localization.translation} />{t('localization.translateDocument')}</Button>
     <FocusModal open={open} onOpenChange={next => { if (!next) close() }}>
       <FocusModal.Content>
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('localization.translateDialogTitle')}</Heading></FocusModal.Title></FocusModal.Header>

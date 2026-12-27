@@ -1175,8 +1175,25 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/singleton`, 'POST', input, documentFor(undefined, input.locale))
   }
 
-  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized'; edit?: DocumentEditProof }): Promise<DashboardDocumentResult> {
-    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'PATCH', input, documentFor(id, input.locale))
+  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; regenerateSlugs?: readonly string[]; scope?: 'shared' | 'localized'; edit?: DocumentEditProof }): Promise<DashboardDocumentResult> {
+    const path = `/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`
+    const validate = documentFor(id, input.locale)
+    if (input.mode !== 'autosave' || !input.expectedVersion) return this.#mutation(path, 'PATCH', input, validate)
+    const intent = crypto.randomUUID()
+    const snapshot = JSON.stringify(input)
+    const attempt = async (retry: number): Promise<DashboardDocumentResult> => {
+      try {
+        return await this.#request(path, undefined, validate, { method: 'PATCH', body: snapshot,
+          headers: { 'content-type': 'application/json', 'Idempotency-Key': intent } })
+      } catch (error) {
+        if (retry >= 3 || !(error instanceof DashboardRequestError) ||
+          !['OUTCOME_UNKNOWN', 'OPERATION_IN_PROGRESS'].includes(error.code) &&
+          ![0, 429, 503].includes(error.status)) throw error
+        await new Promise(resolve => setTimeout(resolve, 250 * 2 ** retry))
+        return attempt(retry + 1)
+      }
+    }
+    return attempt(0)
   }
 
   createLocale(model: string, id: string, input: { locale: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; explicitOnly?: boolean }): Promise<DashboardDocumentResult> {
@@ -1513,7 +1530,8 @@ function isDiagnosticCheck(value: unknown): value is DiagnosticCheck {
 function optionalNumber(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isNumber(value[key])) }
 function optionalString(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isString(value[key])) }
 function isTranslation(value: unknown): value is { readonly locale: string; readonly localeId: string } { return isRecord(value) && isString(value.locale) && isString(value.localeId) }
-function isDocument(value: unknown): boolean { return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.updatedAt) &&
+function isDocument(value: unknown): boolean { return isRecord(value) && isString(value.id) &&
+  optionalString(value, ['createdAt', 'updatedAt']) &&
   (value.recordCapabilities === undefined || isRecordCapabilities(value.recordCapabilities)) }
 function isRecordCapabilities(value: unknown): boolean { return isRecord(value) && ['update', 'delete', 'restore', 'publish', 'unpublish'].every(key => typeof value[key] === 'boolean') }
 function isMediaMetadata(value: unknown): value is DashboardMediaMetadata { return isRecord(value) && isString(value.contentType) && isString(value.filename) && isNumber(value.size) && isString(value.createdAt) && ['image', 'video', 'audio', 'file'].includes(String(value.kind)) && optionalNumber(value, ['width', 'height', 'duration', 'orientation', 'rotation', 'trackCount']) && optionalString(value, ['format', 'videoCodec', 'audioCodec']) }
@@ -1586,7 +1604,6 @@ function isDashboardField(value: unknown): boolean {
   return isRecord(value) && isString(value.name) && isString(value.path) && isString(value.type) && isString(value.dataType) &&
     (value.previousName === undefined || value.type === 'identifier' && isString(value.previousName) && /^[A-Za-z][A-Za-z0-9]*$/.test(value.previousName)) &&
     (value.rendererModule === undefined || isString(value.rendererModule)) && typeof value.localized === 'boolean' && typeof value.required === 'boolean' &&
-    (value.requiredWhen === undefined || isFieldCondition(value.requiredWhen)) &&
     (value.trackChanges === undefined || typeof value.trackChanges === 'boolean') &&
     (value.defaultFrom === undefined || isString(value.defaultFrom)) &&
     (value.filter === undefined || isRecord(value.filter) && isString(value.filter.sourceField) && isString(value.filter.targetField)) &&

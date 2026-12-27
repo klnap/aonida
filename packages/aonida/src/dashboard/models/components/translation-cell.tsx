@@ -1,7 +1,7 @@
+import { useEditorInstance, useSelection } from '../editor-form.js'
 import { IconButton } from "../../components/ui/button.js"
 import { Icon } from '../../components/ui/icon.js'
 import { useTranslation } from 'react-i18next'
-import { useFormContext, useWatch } from 'react-hook-form'
 import { useCallback, useRef, useState } from 'react'
 import type { ReactNode, KeyboardEvent } from 'react'
 import { EditorialGridCell, type EditorialGridCellPosition } from '../../components/editorial-grid.js'
@@ -29,8 +29,8 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
 }) {
   const { t } = useTranslation('dashboard')
   const dashboardToast = useDashboardToast()
-  const { getValues, setValue } = useFormContext()
-  const value = useWatch({ name })
+  const { read, write } = useEditorInstance()
+  const value = useSelection({ name })
   const [editing, setEditing] = useState(false)
   const actionsTrigger = useRef<HTMLButtonElement>(null)
   const information = useFieldInformation(label, field.description, actionsTrigger)
@@ -45,7 +45,7 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
     if (complex) onFocus()
     else setEditing(true)
   }
-  const clear = () => setValue(name, field.type === 'checkbox' ? false : currency ? null : '', { shouldDirty: true, shouldValidate: true })
+  const clear = () => write(name, field.type === 'checkbox' ? false : currency ? null : '')
   const keys = (event: KeyboardEvent<HTMLTableCellElement>) => {
     if (readOnly || event.nativeEvent.isComposing) return
     if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === 'F2')) {
@@ -59,7 +59,7 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
       setEditing(false)
     }
   }
-  const update = (next: string | number | boolean | null) => setValue(name, next, { shouldDirty: true, shouldValidate: true })
+  const update = (next: string | number | boolean | null) => write(name, next)
   const paste = () => void navigator.clipboard?.readText().then(text => {
     if (!currency) return update(text)
     const amount = text.trim() === '' ? null : Number(text)
@@ -94,7 +94,7 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
         {!readOnly && <>
           <DropdownMenu.Item onSelect={onFocus}><Icon icon={icons.control.expand} />{t('editor.fields.focus')}</DropdownMenu.Item>
           {onCopySource&&<DropdownMenu.Item onSelect={onCopySource}><Icon icon={icons.action.copy} />{t('localization.grid.copySource')}</DropdownMenu.Item>}
-          <DropdownMenu.Item onSelect={()=>{const text=String(getValues(name)??'');void navigator.clipboard?.writeText(text)}}><Icon icon={icons.action.copy} />{t('editor.fields.copyValue')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={()=>{const text=String(read(name)??'');void navigator.clipboard?.writeText(text)}}><Icon icon={icons.action.copy} />{t('editor.fields.copyValue')}</DropdownMenu.Item>
           <DropdownMenu.Item onSelect={paste}><Icon icon={icons.action.paste} />{t('editor.fields.pasteValue')}</DropdownMenu.Item>
           <DropdownMenu.Item className="text-ui-fg-error" onSelect={clear}><Icon icon={icons.action.clear} />{t('localization.grid.clearValue')}</DropdownMenu.Item>
         </>}

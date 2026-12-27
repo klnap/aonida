@@ -5,3 +5,5 @@ type Declaration = Omit<DashboardExtension, 'id'> & { readonly id?: string }
 export function Dashboard<const T extends Declaration | DashboardConfig>(config: T): T {
   return config
 }
+
+export { DashboardConfigurationContext, type BrowserRule, type BrowserRules } from '../hooks/dashboard-configuration.js'

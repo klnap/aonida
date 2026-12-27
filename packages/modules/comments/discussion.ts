@@ -4,9 +4,10 @@ import { resolveDashboardText } from 'aonida/models/i18n'
 import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { HumanActor } from 'aonida/contracts/actor'
 import type { DatabaseAdapter, DatabaseTransaction, DocumentReference } from "aonida/database"
-import { authorizeHumanPermissions, canReadEditorialDocument } from "../auth/authorization.js"
-import { permissionSegment } from "../auth/field-access.js"
-import { fieldPermissionId } from "../auth/permissions.js"
+import {
+  authorizeHumanPermissions, canReadEditorialDocument, permissionSegment,
+  fieldPermissionId,
+} from '../auth/index.js'
 import { effectiveModelLocales } from "../localization/localization.js"
 import type { LocalAPI, OperationContext } from "../content/types.js"
 import type { NotificationAPI } from "../notifications/registry.js"

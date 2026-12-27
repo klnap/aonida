@@ -8,7 +8,7 @@ const reject = Operation.mutation({
   access: { permission: 'loans:reject' }, management: true,
   run: async ({ input }) => input.id,
 })
-const provider = Module({ name: 'loans', permissions: { reject: 'Reject' }, api: { reject } })()
+const provider = Module({ name: 'loans', permissions: { reject: 'Reject' }, services: { reject } })()
 export { provider as loans }
 const captured = loans.reject
 const reviewOutput = z.string().transform(value => value.length)
@@ -23,7 +23,7 @@ export default Config({
     provider,
     Module({
       name: 'feature', modules: { required: ['loans'] },
-      permissions: { review: 'Review' }, api: { review },
+      permissions: { review: 'Review' }, services: { review },
     }),
   ],
 })

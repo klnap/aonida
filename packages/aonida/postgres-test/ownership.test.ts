@@ -4,13 +4,13 @@ import { compileAppSchema } from '../src/application/app-services.js'
 import { buildEntitySchemas } from '../src/database/postgres/entities.js'
 import { diffSchema } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
-import { Model, reference } from '../src/models/declarations.js'
+import { Model, relationship } from '../src/models/declarations.js'
 import { withDatabase } from '../../../tooling/testing/postgres/support.js'
 
-const articles = Model.collection({
-  name: 'articles', lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: {
-    author: reference('authors'),
-    topics: reference('topics', { many: true }),
+const articles = Model({
+  name: 'articles', lifecycle: { drafts: true, revisions: true }, localization: 'field', schema: {
+    author: relationship({ model: 'authors' }),
+    topics: relationship({ model: 'topics', multiple: true }),
   },
 })
 const authors = { id: 'authors', fields: [{ name: 'name', type: 'text' }] } as const

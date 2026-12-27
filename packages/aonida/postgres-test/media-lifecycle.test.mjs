@@ -62,14 +62,14 @@ async function library(run, transport, owners = [], contentAPI, enumerate = true
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
-      Model.collection({
+      Model({
         name: 'asset',
         localization: 'none',
         upload: {
           mimeTypes: ['image/png'],
           ...(transport ? { maxSizeBytes: transport.maxSizeBytes } : {}),
         },
-        fields: { title: text({ required: true }) },
+        schema: { title: text() },
       }),
       ...owners,
     ]
@@ -841,21 +841,21 @@ test(
 )
 
 test('asset usage redacts restricted paths and counts only authorized owners before pagination', () => {
-  const gallery = Model.collection({
+  const gallery = Model({
     name: 'gallery',
     localization: 'none',
     access: { read: { title: { eq: 'Visible' } } },
-    fields: {
+    schema: {
       title: text(),
       cover: mediaField(),
-      info: group({ fields: { internal: mediaField({ trackChanges: false }) } }),
+      info: group({ schema: { internal: mediaField({ trackChanges: false }) } }),
     },
   })
-  const localized = Model.collection({
+  const localized = Model({
     name: 'localizedGallery',
     localization: 'field',
     access: { read: { title: { eq: 'Visible' } } },
-    fields: { title: text({ localized: true }), cover: mediaField({ localized: true }) },
+    schema: { title: text({ localized: true }), cover: mediaField({ localized: true }) },
   })
   return library(
     async ({ host, media, options, upload }) => {
@@ -907,11 +907,11 @@ test('public delivery requires a ready asset and approved URL without exposing s
     to: 'asset',
     content: { public: true, media: ['id', 'url', 'width', 'height', 'alt'] },
   })
-  const catalog = Model.collection({
+  const catalog = Model({
     name: model,
     localization: 'none',
     content: { public: true },
-    fields: {
+    schema: {
       cover,
       thumbnail: mediaField({ to: 'asset', content: { public: true, media: ['alt'] } }),
     },
@@ -982,10 +982,10 @@ test('public delivery requires a ready asset and approved URL without exposing s
 }, 60000)
 
 test('Management pages media and redacted references consistently with the authenticated Dashboard', () => {
-  const gallery = Model.collection({
+  const gallery = Model({
     name: 'gallery',
     localization: 'none',
-    fields: { title: text(), photo: mediaField(), internal: mediaField({ trackChanges: false }) },
+    schema: { title: text(), photo: mediaField(), internal: mediaField({ trackChanges: false }) },
   })
   return library(
     async ({ host, credentials, upload }) => {
@@ -1142,11 +1142,11 @@ test(
 )
 
 test('withdrawal retains rich content and media identifiers independently of newer draft links', () => {
-  const story = Model.collection({
+  const story = Model({
     name: 'story',
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
-    fields: { cover: mediaField({ localized: false }), body: richText({ localized: true }) },
+    schema: { cover: mediaField({ localized: false }), body: richText({ localized: true }) },
   })
   return library(async ({ host, upload, media, options }) => {
     const api = host.services.api

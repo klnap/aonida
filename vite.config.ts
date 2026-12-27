@@ -20,8 +20,8 @@ export default defineConfig({
       ],
       thresholds: {
         // These budgets come from the offline baseline. Negative values cap missed branches.
-        'packages/modules/auth/password-policy.ts': { lines: 100, functions: 100 },
-        'packages/modules/auth/authorization.ts': { branches: -25 },
+        'packages/modules/auth/services/authentication/password-policy.ts': { lines: 100, functions: 100 },
+        'packages/modules/auth/services/authorization/index.ts': { branches: -25 },
         'packages/modules/content/query.ts': { branches: -132 },
         'packages/aonida/src/models/exact-number.ts': { branches: -34 },
         'packages/aonida/src/contracts/filter-expression.ts': { branches: -29 },

@@ -153,13 +153,14 @@ test('checks condition operators, paths, cycles and depth before activation', ()
   const required = condition => ({ type: 'text', name: 'reason', required: condition })
   for (const condition of [
     { field: 'unknown', exists: true }, { field: 'region', greaterThan: 2 },
-    { and: [] }, { not: { field: 'reason', exists: false } }, { field: 'region', exists: 1 },
+    { and: [] }, { field: 'region', exists: 1 },
   ]) expect(() => compile(required(condition))).toThrow(invalid)
   const tree = {}
   tree.not = tree
   expect(() => compile(required(tree))).toThrow(invalid)
   expect(() => compile(required({ field: 'other', exists: true }),
-    { name: 'other', type: 'text', admin: { readOnly: { field: 'reason', exists: true } } })).toThrow(invalid)
+    { name: 'other', type: 'text', admin: { readOnly: { field: 'reason', exists: true } } })).not.toThrow()
+  expect(() => compile(required({ field: 'reason', exists: false }))).not.toThrow()
 })
 
 test('composes sibling and root comparisons without treating zero or false as missing', async () => {

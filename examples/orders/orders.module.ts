@@ -10,7 +10,7 @@ export const orders = Module({
   migrations: 'owners/orders',
   models: [order, orderActivity],
   permissions: { 'ship': 'Ship orders' },
-  api: { shipOrder },
+  services: { shipOrder },
   jobs: [prepareDispatch],
   events: [orderShipped],
   subscriptions: [() => events.on(orderShipped, ({ payload, eventId }) => {

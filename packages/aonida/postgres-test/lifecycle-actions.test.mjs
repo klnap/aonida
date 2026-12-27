@@ -5,8 +5,8 @@ import { Model, text } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 
 const disabled = action => ({ code: 'LIFECYCLE_ACTION_DISABLED', params: { action } })
-const model = (name, actions, { single, ...options } = {}) => (single ? Model.singleton : Model.collection)({
-  name, localization: 'none', fields: { title: text() },
+const model = (name, actions, { single, ...options } = {}) => Model({ singleton: Boolean(single),
+  name, localization: 'none', schema: { title: text() },
   lifecycle: { drafts: true, revisions: true, actions }, ...options,
 })
 const data = { title: 'Initial' }
@@ -15,7 +15,7 @@ test('disabled mutations roll back the enclosing transaction and leave an indepe
   let hooks = 0
   const hook = { model: 'proof', beforeUpdate() { hooks++ }, beforeDelete() { hooks++ } }
   await customScenario([model('proof', { update: false, delete: false, duplicate: false, unpublish: false, discardDraft: false, restore: false }),
-    model('locked', { create: false, duplicate: true })], async ({ services: { api } }) => {
+    model('locked', { create: false })], async ({ services: { api } }) => {
     const input = { model: 'proof', data }
     const { id, version } = await api.create(input)
     const key = { model: input.model, id, expectedVersion: version }

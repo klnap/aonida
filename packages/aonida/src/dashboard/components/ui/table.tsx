@@ -10,7 +10,7 @@ function Table({ className, appearance = "table", containerProps, ...props }: Re
     <div
       {...containerAttributes}
       data-slot="table-container"
-      className={cn("relative w-full overflow-x-auto", containerClassName)}
+      className={cn("relative isolate min-w-0 w-full max-w-full overflow-x-auto", containerClassName)}
     >
       <TableAppearanceContext.Provider value={appearance}>
         <table
@@ -34,7 +34,7 @@ function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
   return (
     <thead
       data-slot="table-header"
-      className={cn("bg-ui-bg-subtle [&_tr]:bg-ui-bg-subtle [&_tr:hover]:bg-ui-bg-subtle", grid ? "[&_tr]:border-b" : "border-y border-ui-border-base", className)}
+      className={cn("txt-compact-small-plus bg-ui-bg-subtle [&_tr]:bg-ui-bg-subtle [&_tr:hover]:bg-ui-bg-subtle", grid ? "[&_tr]:border-b" : "border-y border-ui-border-base", className)}
       {...props}
     />
   )
@@ -78,7 +78,7 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   )
 }
 
-const cellSpacing = "h-12 bg-inherit ps-0 pe-6 py-0 align-middle whitespace-nowrap first:ps-6"
+const cellSpacing = "h-11 bg-inherit ps-0 pe-4 py-1 align-middle whitespace-nowrap last:pe-0"
 
 function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   const grid = React.useContext(TableAppearanceContext) === "grid"
@@ -86,9 +86,9 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
     <th
       data-slot="table-head"
       className={cn(
-        "font-normal",
+        "txt-compact-small-plus",
         grid ? "h-10 px-2 text-left align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0"
-          : cn(cellSpacing, "text-start"),
+          : cn(cellSpacing, "h-10 text-start"),
         className
       )}
       {...props}

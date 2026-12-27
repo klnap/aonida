@@ -1,3 +1,4 @@
+import { useEditorInstance, useFieldBinding } from '../editor-form.js'
 import { IconButton } from "../../components/ui/button.js"
 import { basicSetup } from 'codemirror'
 import { historyField } from '@codemirror/commands'
@@ -7,8 +8,6 @@ import { classHighlighter } from '@lezer/highlight'
 import { EditorState, Compartment } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { setDiagnostics } from '@codemirror/lint'
-import { useController, useFormContext } from 'react-hook-form'
-import type { FieldValues, Path } from 'react-hook-form'
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -45,7 +44,7 @@ function diagnosticMessage(diagnostic: JsonEditorDiagnostic | undefined, t: TFun
 }
 
 export function JsonFieldEditor({ name, label, disabled, expanded, inputProps, session, onExpand }: {
-  name: Path<FieldValues>
+  name: string
   label: string
   disabled: boolean
   expanded: boolean
@@ -55,8 +54,8 @@ export function JsonFieldEditor({ name, label, disabled, expanded, inputProps, s
 }) {
   const { t } = useTranslation('dashboard')
   const toast = useDashboardToast()
-  const { control, getFieldState, setError, clearErrors } = useFormContext<FieldValues>()
-  const { field } = useController({ control, name })
+  const { control, inspect, report, clearIssues } = useEditorInstance()
+  const { field } = useFieldBinding({ control, name })
   const identity = valueIdentity(field.value)
   const reusePending = session.baseline === identity && session.text !== undefined
   const startingText = reusePending ? session.text! : initialText(field.value)
@@ -79,12 +78,12 @@ export function JsonFieldEditor({ name, label, disabled, expanded, inputProps, s
       setText(source)
       setParsed(result)
       if (!result.ok) {
-        setError(name, { type: 'parse', message: t('validation.invalidJson') })
+        report(name, { type: 'parse', message: t('validation.invalidJson') })
         return
       }
       sessionRef.current.baseline = valueIdentity(result.value)
       field.onChange(result.value)
-      if (getFieldState(name).error?.type === 'parse') clearErrors(name)
+      if (inspect(name).error?.type === 'parse') clearIssues(name)
     },
     diagnostic,
     disabled,

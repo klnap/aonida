@@ -7,7 +7,7 @@ import config from './.aonida/build/app.config.js'
 const { cookie } = JSON.parse(readFileSync('/tmp/state'))
 const app = await createApp(config)
 try {
-  const identity = await app.auth.authenticate(new Request(process.env.AUTH_BASE_URL, { headers: { cookie } }))
+  const identity = await app.module.get('auth').authenticate(new Request(process.env.AUTH_BASE_URL, { headers: { cookie } }))
   assert.equal(identity.status, 'ok')
   const access = { actor: identity.actor }
   if (process.argv[2] === 'failed-upload') {

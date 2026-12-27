@@ -1,3 +1,5 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
+import { DataView } from 'aonida/dashboard/layouts/data-view.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
@@ -21,7 +23,9 @@ export function AccessManagement() {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
-  const [query, setQuery] = useState('')
+  const queryForm = useAppForm({ defaultValues: { query: '' } })
+  const queryField = useField({ form: queryForm, name: 'query' })
+  const query = queryField.state.value
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('all')
   const [roleFilter, setRoleFilter] = useState('')
@@ -98,8 +102,8 @@ export function AccessManagement() {
 
   return <div className="mx-auto w-full max-w-[1400px]">
     <Page>
-      <Page.Header title={t('access.title')} subtitle={t('access.description')} />
-      <Page.Body>
+      <Page.Header><div className="min-w-0"><Page.Title>{t('access.title')}</Page.Title><Page.Description>{t('access.description')}</Page.Description></div></Page.Header>
+      <Page.Main>
         {error && <Alert variant="destructive">{error}</Alert>}
         <div className="flex gap-2" aria-label={t('access.title')}>
           <Button type="button" variant={view === 'users' ? "default" : "ghost"} onClick={() => setView('users')}>{t('access.users')}</Button>
@@ -111,7 +115,7 @@ export function AccessManagement() {
           <Section.Header><div className="min-w-0"><h2 className="text-sm font-semibold text-ui-fg-base">{t('access.users')}</h2><p className="mt-1 text-xs text-ui-fg-subtle">{t('access.usersDescription')}</p></div></Section.Header>
           <Section.Body>
             <form className="mb-4 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(query.trim()); setSelectedUsers({}) }}>
-              <label className="grid min-w-56 flex-1 gap-1 text-xs text-ui-fg-subtle">{t('access.search')}<Input value={query} maxLength={120} onChange={event => setQuery(event.target.value)} /></label>
+              <label className="grid min-w-56 flex-1 gap-1 text-xs text-ui-fg-subtle">{t('access.search')}<Input value={query} maxLength={120} onChange={event => queryField.handleChange(event.target.value)} /></label>
               <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.status')}<select className="h-8 rounded-md border border-ui-border-base bg-ui-bg-base px-2 text-sm text-ui-fg-base" value={status} onChange={event => { setStatus(event.target.value as typeof status); setPage(1); setSelectedUsers({}) }}>
                 <option value="all">{t('access.allStatuses')}</option><option value="active">{t('access.active')}</option><option value="inactive">{t('access.inactive')}</option>
               </select></label>
@@ -127,12 +131,12 @@ export function AccessManagement() {
               <div className="flex flex-wrap items-end gap-2"><label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.directRoles')}<select multiple size={3} className="min-w-48 rounded-md border border-ui-border-base bg-ui-bg-base px-2 py-1 text-sm text-ui-fg-base" value={bulkRoleIds} onChange={event => setBulkRoleIds(Array.from(event.currentTarget.selectedOptions, option => option.value))}>{(roles.data ?? []).map(role => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label><Button type="button" size="sm" disabled={!bulkRoleIds.length || selectedIds.length * bulkRoleIds.length > 1000 || pending !== undefined} onClick={() => void bulkRun(() => client.changeUsersDirectRoles({ userIds: selectedIds, addRoleIds: bulkRoleIds, removeRoleIds: [] }))}>{t('access.addDirectRole')}</Button><Button type="button" size="sm" variant="secondary" disabled={!bulkRoleIds.length || selectedIds.length * bulkRoleIds.length > 1000 || pending !== undefined} onClick={() => void bulkRun(() => client.changeUsersDirectRoles({ userIds: selectedIds, addRoleIds: [], removeRoleIds: bulkRoleIds }))}>{t('access.removeDirectRole')}</Button></div>
               <div className="flex flex-wrap items-end gap-2"><label className="grid gap-1 text-xs text-ui-fg-subtle">{t('settings.teams.title')}<select multiple size={3} className="min-w-48 rounded-md border border-ui-border-base bg-ui-bg-base px-2 py-1 text-sm text-ui-fg-base" value={bulkTeamIds} onChange={event => setBulkTeamIds(Array.from(event.currentTarget.selectedOptions, option => option.value))}>{(teams.data?.results ?? []).map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label><Button type="button" size="sm" disabled={!bulkTeamIds.length || selectedIds.length * bulkTeamIds.length > 100 || pending !== undefined} onClick={() => void bulkRun(() => client.changeUserMemberships({ add: selectedIds.flatMap(userId => bulkTeamIds.map(teamId => ({ userId, teamId }))), remove: [] }))}>{t('access.addToTeam')}</Button><Button type="button" size="sm" variant="secondary" disabled={!bulkTeamIds.length || selectedIds.length * bulkTeamIds.length > 100 || pending !== undefined} onClick={() => void bulkRun(() => client.changeUserMemberships({ add: [], remove: selectedIds.flatMap(userId => bulkTeamIds.map(teamId => ({ userId, teamId }))) }))}>{t('access.removeFromTeam')}</Button></div>
             </div>}
-            {users.isError || roles.isError ? <Alert variant="destructive">{t('access.loadFailed')}</Alert> : <DataTable.Surface><DataTable instance={userTable}><DataTable.Table emptyState={{ empty: { heading: t('access.noUsers') }, filtered: { heading: t('access.noUsers') } }} /></DataTable></DataTable.Surface>}
+            {users.isError || roles.isError ? <Alert variant="destructive">{t('access.loadFailed')}</Alert> : <DataView><DataView.Content><DataTable instance={userTable}><DataTable.Table emptyState={{ empty: { heading: t('access.noUsers') }, filtered: { heading: t('access.noUsers') } }} /></DataTable></DataView.Content></DataView>}
             <div className="mt-4 flex items-center justify-between gap-3 text-xs text-ui-fg-subtle"><span>{t('access.results', { count: users.data?.pagination.total.items ?? 0, page, pages: totalPages })}</span><div className="flex gap-2"><Button type="button" size="sm" variant="secondary" disabled={page <= 1 || users.isFetching} onClick={() => setPage(current => current - 1)}>{t('access.previous')}</Button><Button type="button" size="sm" variant="secondary" disabled={page >= totalPages || users.isFetching} onClick={() => setPage(current => current + 1)}>{t('access.next')}</Button></div></div>
           </Section.Body>
         </Section>
         </>}
-      </Page.Body>
+      </Page.Main>
     </Page>
   </div>
 }
@@ -145,7 +149,9 @@ function UserTeams({ userId }: { userId: string }) {
   const canRead = bootstrap?.permissions?.includes('teams:read') === true
   const canWrite = bootstrap?.permissions?.includes('teams:write') === true
   const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
+  const queryForm = useAppForm({ defaultValues: { query: '' } })
+  const queryField = useField({ form: queryForm, name: 'query' })
+  const query = queryField.state.value
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const [selectedAdds, setSelectedAdds] = useState<Set<string>>(new Set())
@@ -175,7 +181,7 @@ function UserTeams({ userId }: { userId: string }) {
       <Drawer.Content className="w-full sm:w-[min(90vw,36rem)]">
         <Drawer.Header><Drawer.Title>{t('settings.teams.userTitle')}</Drawer.Title><Drawer.Description>{t('settings.teams.userDescription')}</Drawer.Description></Drawer.Header>
         <Drawer.Body className="grid content-start gap-4">
-          <form className="flex gap-2" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(query.trim()) }}><Input aria-label={t('settings.teams.search')} value={query} maxLength={120} onChange={event => setQuery(event.target.value)} /><Button size="sm" type="submit" variant="secondary">{t('access.searchAction')}</Button></form>
+          <form className="flex gap-2" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(query.trim()) }}><Input aria-label={t('settings.teams.search')} value={query} maxLength={120} onChange={event => queryField.handleChange(event.target.value)} /><Button size="sm" type="submit" variant="secondary">{t('access.searchAction')}</Button></form>
           {teams.isError || candidates.isError ? <Alert variant="destructive">{t('settings.teams.loadFailed')}</Alert> : <>
             <section className="grid gap-2"><h3 className="text-xs font-semibold text-ui-fg-base">{t('settings.teams.assigned')}</h3>
               <ul className="grid gap-1">{(teams.data?.results ?? []).map(team => <li key={team.id} className="flex items-center gap-2 rounded border border-ui-border-base px-2 py-1.5 text-xs"><span className="min-w-0 flex-1 truncate">{team.name}</span><span className="text-ui-fg-subtle">{t('settings.teams.memberCount', { count: team.memberCount })}</span>{canWrite && <label className="flex items-center gap-1"><input type="checkbox" disabled={busy} checked={selectedRemoves.has(team.id)} onChange={event => setSelectedRemoves(current => { const next = new Set(current); if (event.target.checked) next.add(team.id); else next.delete(team.id); return next })} />{t('settings.teams.remove')}</label>}</li>)}</ul>
@@ -198,9 +204,11 @@ function UserDetails({ user, fields }: { user: { userId: string; email: string; 
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
-  const [draft, setDraft] = useState<typeof user>()
+  const profileForm = useAppForm({ defaultValues: { draft: undefined as typeof user | undefined } })
+  const profileField = useField({ form: profileForm, name: 'draft' })
+  const draft = profileField.state.value
   const [reset, setReset] = useState(0)
-  const discard = () => { setDraft(undefined); setError(false); setReset(value => value + 1) }
+  const discard = () => { profileForm.reset(); setError(false); setReset(value => value + 1) }
   const current = draft ?? user
   const { firstName, lastName, profile } = current
   const [busy, setBusy] = useState(false)
@@ -218,9 +226,9 @@ function UserDetails({ user, fields }: { user: { userId: string; email: string; 
       } catch { setError(true) } finally { setBusy(false) }
     }}>
       <p className="truncate text-xs text-ui-fg-subtle">{user.email}</p>
-      <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('auth.firstName')}<Input value={firstName} maxLength={120} disabled={busy || user.superAdmin} onChange={event => setDraft({ ...current, firstName: event.target.value })} /></label>
-      <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('auth.lastName')}<Input value={lastName} maxLength={120} disabled={busy || user.superAdmin} onChange={event => setDraft({ ...current, lastName: event.target.value })} /></label>
-      {fields.length > 0 && <fieldset className="grid gap-2 border-t border-ui-border-base pt-2"><legend className="text-xs font-medium text-ui-fg-base">{t('access.profileFields')}</legend><ProfileFieldList key={`${current.version}:${reset}`} fields={fields} value={profile} disabled={busy || user.superAdmin} onChange={profile => setDraft({ ...current, profile })} /></fieldset>}
+      <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('auth.firstName')}<Input value={firstName} maxLength={120} disabled={busy || user.superAdmin} onChange={event => profileField.handleChange({ ...current, firstName: event.target.value })} /></label>
+      <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('auth.lastName')}<Input value={lastName} maxLength={120} disabled={busy || user.superAdmin} onChange={event => profileField.handleChange({ ...current, lastName: event.target.value })} /></label>
+      {fields.length > 0 && <fieldset className="grid gap-2 border-t border-ui-border-base pt-2"><legend className="text-xs font-medium text-ui-fg-base">{t('access.profileFields')}</legend><ProfileFieldList key={`${current.version}:${reset}`} fields={fields} value={profile} disabled={busy || user.superAdmin} onChange={profile => profileField.handleChange({ ...current, profile })} /></fieldset>}
       {error && <p role="alert" className="text-xs text-ui-fg-error">{t('access.saveFailed')}</p>}
       {draft && <Button size="sm" type="button" disabled={busy} onClick={discard}>{t('common.actions.cancel')}</Button>}
       {!user.superAdmin && <Button size="sm" type="submit" loading={busy} disabled={busy || !firstName.trim() || !lastName.trim()}>{t('common.actions.save')}</Button>}
@@ -258,27 +266,26 @@ function ProfileFieldList({ fields, value, disabled, onChange }: { fields: reado
 
 function JsonProfileField({ field, value, disabled, onChange }: { field: DashboardField; value: unknown; disabled: boolean; onChange: (value: unknown) => void }) {
   const { t } = useTranslation('dashboard')
-  const [draft, setDraft] = useState(() => field.type === 'textarea' ? (typeof value === 'string' ? value : '') : value === undefined ? '' : JSON.stringify(value, null, 2))
-  const [invalid, setInvalid] = useState(false)
+  const form = useAppForm({ defaultValues: {
+    source: field.type === 'textarea' ? (typeof value === 'string' ? value : '') : value === undefined ? '' : JSON.stringify(value, null, 2),
+  } })
+  const source = useField({ form, name: 'source', validators: {
+    onChange: ({ value }) => {
+      if (field.type === 'textarea') return
+      try { JSON.parse(value) } catch { return t('access.invalidJson') }
+    },
+  } })
   const label = field.label ?? field.name
   return <label className="grid gap-1 text-xs text-ui-fg-subtle">{label}
-    <Textarea value={draft} disabled={disabled} aria-invalid={invalid || undefined} rows={field.minRows ?? 3}
-      onChange={event => {
+    <Textarea value={source.state.value} disabled={disabled} aria-invalid={!source.state.meta.isValid || undefined} rows={field.minRows ?? 3}
+      onBlur={source.handleBlur} onChange={event => {
         const next = event.target.value
-        setDraft(next)
-        if (field.type === 'textarea') { setInvalid(false); onChange(next); return }
-        try {
-          const parsed = JSON.parse(next) as unknown
-          event.currentTarget.setCustomValidity('')
-          setInvalid(false)
-          onChange(parsed)
-        } catch {
-          event.currentTarget.setCustomValidity(t('access.invalidJson'))
-          setInvalid(true)
-          onChange(value)
-        }
+        source.handleChange(next)
+        const error = source.state.meta.errors[0]
+        event.currentTarget.setCustomValidity(error ?? '')
+        onChange(error ? value : field.type === 'textarea' ? next : JSON.parse(next))
       }} />
-    {invalid && <span className="text-ui-fg-error">{t('access.invalidJson')}</span>}
+    {!source.state.meta.isValid && <span className="text-ui-fg-error">{t('access.invalidJson')}</span>}
   </label>
 }
 
@@ -324,10 +331,16 @@ function InvitationManagement() {
   const [invitationPage, setInvitationPage] = useState(1)
   const invitationQuery = useQuery({ queryKey: ['dashboard', 'access', 'invitations', invitationPage],
     queryFn: ({ signal }) => client.listAccessInvitations('pending', signal, invitationPage) })
-  const [email, setEmail] = useState('')
-  const [roleIds, setRoleIds] = useState<string[]>([])
-  const [teamIds, setTeamIds] = useState<string[]>([])
-  const [expiresInDays, setExpiresInDays] = useState(7)
+  const formDefaults: { roleIds: string[]; teamIds: string[] } = { roleIds: [], teamIds: [] }
+  const form = useAppForm({ defaultValues: { email: '', expiresInDays: 7, ...formDefaults } })
+  const roleIdsField = useField({ form, name: 'roleIds' })
+  const roleIds = roleIdsField.state.value
+  const teamIdsField = useField({ form, name: 'teamIds' })
+  const teamIds = teamIdsField.state.value
+  const expiresInDaysField = useField({ form, name: 'expiresInDays' })
+  const expiresInDays = expiresInDaysField.state.value
+  const emailField = useField({ form, name: 'email' })
+  const email = emailField.state.value
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const send = async (event: FormEvent) => {
@@ -336,7 +349,7 @@ function InvitationManagement() {
     setBusy(true); setError(undefined)
     try {
       await client.createAccessInvitation({ email: email.trim(), roleIds, teamIds, expiresInDays })
-      setEmail(''); setRoleIds([]); setTeamIds([])
+      emailField.handleChange(''); roleIdsField.handleChange([]); teamIdsField.handleChange([])
       await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'invitations'] })
     } catch { setError(t('access.invitationFailed')) }
     finally { setBusy(false) }
@@ -356,10 +369,10 @@ function InvitationManagement() {
         {error && <Alert variant="destructive">{error}</Alert>}
         {invitationQuery.isError && <Alert variant="destructive">{t('access.loadFailed')}</Alert>}
         <form className="grid gap-3 sm:grid-cols-[minmax(14rem,1fr)_auto]" onSubmit={event => void send(event)}>
-          <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.invitationEmail')}<Input type="email" required maxLength={254} value={email} disabled={busy} onChange={event => setEmail(event.target.value)} /></label>
-          <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.invitationExpiry')}<select className="h-8 rounded-md border border-ui-border-base bg-ui-bg-base px-2 text-sm text-ui-fg-base" value={expiresInDays} disabled={busy} onChange={event => setExpiresInDays(Number(event.target.value))}><option value={1}>1</option><option value={7}>7</option><option value={14}>14</option><option value={30}>30</option></select></label>
-          <fieldset className="grid gap-2 sm:col-span-2"><legend className="mb-1 text-xs text-ui-fg-subtle">{t('access.invitationRoles')}</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{roles.map(role => <label key={role.id} className="flex items-center gap-2 text-sm text-ui-fg-base"><input type="checkbox" checked={roleIds.includes(role.id)} disabled={busy} onChange={event => setRoleIds(current => event.target.checked ? [...current, role.id] : current.filter(id => id !== role.id))} />{role.name}</label>)}</div></fieldset>
-          <fieldset className="grid gap-2 sm:col-span-2"><legend className="mb-1 text-xs text-ui-fg-subtle">{t('settings.teams.title')}</legend><Input aria-label={t('access.invitationTeamSearch')} placeholder={t('access.invitationTeamSearch')} value={teamSearch} maxLength={120} disabled={busy} onChange={event => setTeamSearch(event.target.value)} /><div className="flex flex-wrap gap-x-4 gap-y-2">{(teamsQuery.data?.results ?? []).map(team => <label key={team.id} className="flex items-center gap-2 text-sm text-ui-fg-base"><input type="checkbox" checked={teamIds.includes(team.id)} disabled={busy} onChange={event => setTeamIds(current => event.target.checked ? [...current, team.id] : current.filter(id => id !== team.id))} />{team.name}</label>)}</div>{teamsQuery.data?.pagination.total.items === 100 && <p className="text-xs text-ui-fg-subtle">{t('access.invitationTeamSearch')}</p>}</fieldset>
+          <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.invitationEmail')}<Input type="email" required maxLength={254} value={email} disabled={busy} onChange={event => emailField.handleChange(event.target.value)} /></label>
+          <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.invitationExpiry')}<select className="h-8 rounded-md border border-ui-border-base bg-ui-bg-base px-2 text-sm text-ui-fg-base" value={expiresInDays} disabled={busy} onChange={event => expiresInDaysField.handleChange(Number(event.target.value))}><option value={1}>1</option><option value={7}>7</option><option value={14}>14</option><option value={30}>30</option></select></label>
+          <fieldset className="grid gap-2 sm:col-span-2"><legend className="mb-1 text-xs text-ui-fg-subtle">{t('access.invitationRoles')}</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{roles.map(role => <label key={role.id} className="flex items-center gap-2 text-sm text-ui-fg-base"><input type="checkbox" checked={roleIds.includes(role.id)} disabled={busy} onChange={event => roleIdsField.handleChange(current => event.target.checked ? [...current, role.id] : current.filter(id => id !== role.id))} />{role.name}</label>)}</div></fieldset>
+          <fieldset className="grid gap-2 sm:col-span-2"><legend className="mb-1 text-xs text-ui-fg-subtle">{t('settings.teams.title')}</legend><Input aria-label={t('access.invitationTeamSearch')} placeholder={t('access.invitationTeamSearch')} value={teamSearch} maxLength={120} disabled={busy} onChange={event => setTeamSearch(event.target.value)} /><div className="flex flex-wrap gap-x-4 gap-y-2">{(teamsQuery.data?.results ?? []).map(team => <label key={team.id} className="flex items-center gap-2 text-sm text-ui-fg-base"><input type="checkbox" checked={teamIds.includes(team.id)} disabled={busy} onChange={event => teamIdsField.handleChange(current => event.target.checked ? [...current, team.id] : current.filter(id => id !== team.id))} />{team.name}</label>)}</div>{teamsQuery.data?.pagination.total.items === 100 && <p className="text-xs text-ui-fg-subtle">{t('access.invitationTeamSearch')}</p>}</fieldset>
           <div className="sm:col-span-2"><Button type="submit" disabled={busy || !email} loading={busy}>{t('access.sendInvitation')}</Button></div>
         </form>
       </Section.Body>
@@ -383,9 +396,14 @@ function RoleManagement() {
   const roleQuery = useQuery({ queryKey: ['dashboard', 'access', 'roles'], queryFn: () => client.listAccessRoles(), staleTime: 0 })
   const permissionQuery = useQuery({ queryKey: ['dashboard', 'access', 'permissions'], queryFn: () => client.listAccessPermissions(), staleTime: 60_000 })
   const [editing, setEditing] = useState<{ id: string; version: number } | null>()
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [selected, setSelected] = useState<string[]>([])
+  const roleFormDefaults: { selected: string[] } = { selected: [] }
+  const roleForm = useAppForm({ defaultValues: { name: '', description: '', ...roleFormDefaults } })
+  const nameField = useField({ form: roleForm, name: 'name' })
+  const name = nameField.state.value
+  const descriptionField = useField({ form: roleForm, name: 'description' })
+  const description = descriptionField.state.value
+  const selectedField = useField({ form: roleForm, name: 'selected' })
+  const selected = selectedField.state.value
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -400,12 +418,12 @@ function RoleManagement() {
   }, [permissions, search])
   const begin = (role?: typeof roles[number]) => {
     setEditing(role ? { id: role.id, version: role.version } : null)
-    setName(role?.name ?? '')
-    setDescription(role?.description ?? '')
-    setSelected(role ? [...role.permissions] : [])
+    nameField.handleChange(role?.name ?? '')
+    descriptionField.handleChange(role?.description ?? '')
+    selectedField.handleChange(role ? [...role.permissions] : [])
     setError(undefined)
   }
-  const toggleGroup = (ids: readonly string[], checked: boolean) => setSelected(current => checked ? [...new Set([...current, ...ids])] : current.filter(id => !ids.includes(id)))
+  const toggleGroup = (ids: readonly string[], checked: boolean) => selectedField.handleChange(current => checked ? [...new Set([...current, ...ids])] : current.filter(id => !ids.includes(id)))
   const save = async () => {
     if (!name.trim() || busy) return
     setBusy(true); setError(undefined)
@@ -444,8 +462,8 @@ function RoleManagement() {
       <Section.Header><div><h2 className="text-sm font-semibold text-ui-fg-base">{editing ? t('access.editRole') : t('access.createRole')}</h2><p className="mt-1 text-xs text-ui-fg-subtle">{t('access.matrixDescription')}</p></div></Section.Header>
       <Section.Body className="grid gap-4">
         {error && <Alert variant="destructive">{error}</Alert>}
-        <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.roleName')}<Input value={name} maxLength={120} onChange={event => setName(event.target.value)} /></label>
-        <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.roleDescription')}<Textarea value={description} maxLength={1000} rows={2} onChange={event => setDescription(event.target.value)} /></label>
+        <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.roleName')}<Input value={name} maxLength={120} onChange={event => nameField.handleChange(event.target.value)} /></label>
+        <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.roleDescription')}<Textarea value={description} maxLength={1000} rows={2} onChange={event => descriptionField.handleChange(event.target.value)} /></label>
         <label className="grid gap-1 text-xs text-ui-fg-subtle">{t('access.permissionSearch')}<Input value={search} onChange={event => setSearch(event.target.value)} /></label>
         {permissionQuery.isError && <Alert variant="destructive">{t('access.loadFailed')}</Alert>}
         <div className="grid max-h-[55vh] gap-3 overflow-y-auto pe-1">

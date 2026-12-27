@@ -1,15 +1,15 @@
 import { expect, test } from 'vite-plus/test'
-import { Model, text, array, group, reference } from '../src/models/declarations.js'
+import { Model, text, array, group, relationship } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 const context = {
   actor: { type: 'user', id: 'reviewer' },
   authorization: { superAdmin: true, roles: [], permissions: [] },
 }
-const journals = Model.collection({
+const journals = Model({
   name: 'journals',
   localization: 'field',
   lifecycle: { drafts: true, revisions: true },
-  fields: { series: text(), title: text({ localized: true }), owner: text({ localized: true }) },
+  schema: { series: text(), title: text({ localized: true }), owner: text({ localized: true }) },
   access: {
     revision: ({ user, locale }) =>
       user?.id === 'translator' ? locale === 'en' : { owner: { eq: 'alice' } },
@@ -98,14 +98,14 @@ test(
 )
 
 test('history omits removed and untracked nested values while reporting obsolete fields by stable row identity', () => {
-  const reviews = Model.collection({
+  const reviews = Model({
     name: 'reviews',
     lifecycle: { drafts: true, revisions: true },
     localization: 'none',
-    fields: {
+    schema: {
       internalCode: text({ sensitive: true }),
-      info: group({ fields: { label: text(), hidden: text({ trackChanges: false }) } }),
-      rows: array({ fields: { title: text(), privateNote: text({ trackChanges: false }) } }),
+      info: group({ schema: { label: text(), hidden: text({ trackChanges: false }) } }),
+      rows: array({ schema: { title: text(), privateNote: text({ trackChanges: false }) } }),
     },
   })
   return customScenario([reviews], async ({ services: { api }, sql }) => {
@@ -138,7 +138,7 @@ test('history omits removed and untracked nested values while reporting obsolete
 test('historical comparison requires current record access after permission changes', () => {
   let readable = true
   const model = 'brief'
-  const brief = Model.collection({ name: model, fields: { title: text() },
+  const brief = Model({ name: model, schema: { title: text() },
     lifecycle: { drafts: true, revisions: true }, access: { read: () => readable } })
   return customScenario([brief], async ({ services: { api }, login, request, anonymous, deliveries, password }) => {
     const email = 'historian@example.test'
@@ -160,9 +160,9 @@ test('historical comparison requires current record access after permission chan
 }, 30000)
 
 test('a removed reference is omitted from both comparison snapshots and their change set', () => {
-  const author = Model.collection({ name: 'writer', localization: 'none', fields: { title: text() } })
-  const post = Model.collection({ name: 'bulletin', localization: 'none', lifecycle: { drafts: true, revisions: true },
-    fields: { title: text(), writer: reference('writer') } })
+  const author = Model({ name: 'writer', localization: 'none', schema: { title: text() } })
+  const post = Model({ name: 'bulletin', localization: 'none', lifecycle: { drafts: true, revisions: true },
+    schema: { title: text(), writer: relationship({ model: 'writer' }).nullable() } })
   return customScenario([author, post], async ({ services: { api }, dashboard }) => {
     const client = await dashboard()
     const writer = await api.create({ model: 'writer', data: { title: 'Former author' } })
@@ -182,11 +182,11 @@ test('a removed reference is omitted from both comparison snapshots and their ch
 }, 30000)
 
 test('editor compares safe group siblings in both directions without a target model grant', () => {
-  const writer = Model.collection({ name: 'writer', localization: 'none', fields: { title: text() } })
+  const writer = Model({ name: 'writer', localization: 'none', schema: { title: text() } })
   const model = 'brief'
-  const brief = Model.collection({ name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
-    fields: { title: text(), details: group({ fields: { label: text(), supplier: reference('writer') } }),
-      rows: array({ fields: { owner: reference('writer') } }) } })
+  const brief = Model({ name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
+    schema: { title: text(), details: group({ schema: { label: text(), supplier: relationship({ model: 'writer' }).nullable() } }),
+      rows: array({ schema: { owner: relationship({ model: 'writer' }).nullable() } }) } })
   return customScenario([writer, brief], async ({ services: { api }, dashboard, login, request, anonymous, deliveries, password }) => {
     const email = 'reader@example.test'
     const { role } = await request('access/roles', 'POST', { name: 'Reader',

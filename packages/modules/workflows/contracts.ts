@@ -1,5 +1,5 @@
 import type { TrustedActor, AppEvent, InputParser, Operation } from 'aonida/internal'
-import type { MachineAccess } from '../auth/authorization.js'
+import type { MachineAccess } from '../auth/index.js'
 
 export interface Step<I, O> {
   readonly name: string

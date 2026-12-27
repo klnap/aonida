@@ -1,14 +1,15 @@
-import { authorizeAccess, authorizeHumanPermissions } from '../auth/authorization.js'
-import { authorizeRoleFieldWrite, fieldPermissionId, roleHasEveryFieldGrant } from '../auth/permissions.js'
+import {
+  authorizeAccess, authorizeHumanPermissions, authorizeRoleFieldWrite,
+  fieldPermissionId, roleHasEveryFieldGrant, type AccessManagementAPI,
+  type PermissionRegistry, activeUserOperationContext, allSecretFieldPermissions,
+  containsReadableRelationship, permissionSegment, actorFieldPermissions,
+  roleCanReadRelationshipTargets, roleReadPermission,
+} from '../auth/index.js'
 import { OperationError } from 'aonida/errors'
-import type { AccessManagementAPI } from '../auth/access-management.js'
 import type { CompiledField, CompiledSchema } from 'aonida/models/schema'
 import type { LocalAPI, OperationContext } from '../content/types.js'
-import type { PermissionRegistry } from '../auth/permissions.js'
 import type { ImportExportAuthorization } from './contracts.js'
 import type { TrustedActor } from 'aonida/contracts/actor'
-import { activeUserOperationContext } from '../auth/access-management.js'
-import { allSecretFieldPermissions, containsReadableRelationship, permissionSegment, actorFieldPermissions, roleCanReadRelationshipTargets, roleReadPermission } from '../auth/field-access.js'
 
 export async function currentImportExportAuthorization(
   access: Pick<AccessManagementAPI, 'resolveUser'>,

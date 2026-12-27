@@ -5,7 +5,7 @@ import { reserve } from './index.js'
 
 export async function verifyAllocation(app, ownerRequest, employeeRequest) {
   async function actor(request) {
-    const identity = await app.auth.authenticate(request)
+    const identity = await app.module.get('auth').authenticate(request)
     assert.equal(identity.status, 'ok')
     return identity.actor
   }

@@ -77,10 +77,10 @@ function NavigationTreeItem({ row, depth, expanded, onToggle }: {
   const isExpanded = canCollapse ? (expanded[row.id] ?? row.activeDescendant ?? false) : hasChildren
   const childrenId = `${useId()}-children`
   const label = <>
-    {Glyph && <Icon icon={Glyph} />}
+    {Glyph ? <Icon icon={Glyph} /> : depth === 0 && <Icon icon={icons.navigation.dashboard} className="hidden group-data-[collapsible=icon]:block" />}
     <span>{row.label}</span>
   </>
-  const buttonClass = depth === 0 ? undefined : 'ps-3'
+  const buttonClass = depth === 0 ? undefined : 'ps-2'
   const click = (event: MouseEvent<HTMLAnchorElement>) => navigateOnPlainClick(event, row.onNavigate)
   const toggle = () => onToggle(row.id, !isExpanded)
   const expandableButton = <button type="button" aria-expanded={isExpanded} aria-controls={childrenId} onClick={toggle}>

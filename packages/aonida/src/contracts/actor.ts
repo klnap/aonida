@@ -1,4 +1,4 @@
-import type { MachineAccess } from "../../../modules/auth/authorization.js"
+import type { MachineAccess } from "../../../modules/auth/index.js"
 
 /**
  * The only identities the application domain sees. Authentication establishes

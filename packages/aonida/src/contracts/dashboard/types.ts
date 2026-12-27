@@ -141,6 +141,8 @@ export interface DashboardDisplayText {
 }
 
 export interface DashboardField {
+  readonly persistedComputed?: true
+  readonly serverValidation?: true
   readonly dashboardText?: DashboardDisplayText
   readonly name: string
   readonly path: string
@@ -152,7 +154,6 @@ export interface DashboardField {
   readonly rendererModule?: string
   readonly localized: boolean
   readonly required: boolean
-  readonly requiredWhen?: import('../../models/types.js').FieldCondition
   readonly trackChanges?: boolean
   readonly encrypted?: true
   readonly sensitive?: true
@@ -189,6 +190,7 @@ export interface DashboardField {
   readonly max?: number
   readonly step?: number
   readonly precision?: number
+  readonly nullable?: boolean
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
@@ -236,6 +238,7 @@ export interface DashboardModelAdmin {
 }
 
 export interface DashboardModel {
+  readonly timestamps?: { readonly createdAt?: boolean; readonly updatedAt?: boolean }
   readonly coverageSource?: string
   readonly dashboardText?: DashboardDisplayText
   readonly admin?: DashboardModelAdmin
@@ -325,8 +328,8 @@ export interface DashboardDocument {
   readonly id: string
   readonly localeId?: string
   readonly locale?: string
-  readonly createdAt: string
-  readonly updatedAt: string
+  readonly createdAt?: string
+  readonly updatedAt?: string
   readonly version?: number
   readonly status?: 'draft' | 'published' | 'modified'
   readonly publishedAt?: string
@@ -408,6 +411,7 @@ export interface DashboardTranslationDetails {
 }
 
 export interface DashboardDocumentResult {
+  readonly automaticSlugs?: Readonly<Record<string, readonly string[]>>
   readonly mutationVersion?: number
   readonly workspace?: import("../../../../modules/content/types.js").LocalizationWorkspace
   readonly document: DashboardDocument | null

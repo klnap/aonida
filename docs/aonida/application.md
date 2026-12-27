@@ -43,11 +43,11 @@ Framework requests and operations already establish execution scopes. Resolution
 
 | Import | Existing server contract |
 | --- | --- |
-| `api`, `auth`, `tags`, `media` | Local documents, search, Operations, authentication, tag grants and managed uploads |
+| `api`, `tags`, `media` | Local documents, search, Operations, tag grants and managed uploads |
 | `cache`, `rateLimit`, `storage` | Scoped JSON cache, request budgets and named raw object stores |
 | `events`, `jobs`, `workflows` | Event delivery, queue and schedule calls, durable workflow control |
 | `notifications`, `email`, `logger`, `locale` | Notices, delivery, synchronous structured logging and project localization |
-| `modules`, `importExport` | Declared peer APIs and optional content transfer |
+| `module`, `importExport` | Declared peer APIs and optional content transfer |
 
 Each call uses the corresponding App service. Existing Actor requirements, current grants, locale, correlation, cancellation and transaction rules still apply. The default supplies no identity. Pass a verified actor outside a request when required. An authenticated call cannot switch actors. Keep worker processing, draining, readiness and shutdown on the explicit host. Use the independent `@aonida/sdk` client in browsers. Keep one server package instance per Node.js or Bun runtime. Separate workers and serverless isolates bootstrap independently.
 
@@ -64,7 +64,19 @@ export function preview(bytes: Uint8Array) {
 }
 ```
 
-Use `modules.has`, `modules.get` and `modules.optional` for third-party capabilities. A module must declare each direct peer as required or optional. Undeclared access throws `MODULE_DEPENDENCY_NOT_DECLARED` even for presence checks. A peer method executes as its owner and restores the caller's view on return. Use the typed module context for package-specific dependency contracts.
+The built-in Auth module is available by default. Application modules calling it declare `modules: { required: ['auth'] }`. In a server request, resolve the current profile and session as follows.
+
+```ts
+import { module } from 'aonida'
+
+const auth = module.get('auth')
+const user = await auth.getUser()
+const session = await auth.getSession()
+```
+
+Both values can be absent. The session contains its ID and the actor's user ID. Browser tokens remain private. `await auth.login({ email, password })` and `await auth.logout()` return a Fetch Response. Forward that response including its Set-Cookie headers. A successful login affects subsequent requests. Use `app.withRequest(request, work)` for cookie-backed logout and preserve the browser Origin header. Outside a request, login is a trusted server call. Use the existing HTTP Auth routes for public sign-in so origin and client address checks see the incoming request. Auth tables use dedicated PostgreSQL migrations and stay outside document APIs. Administrative credentials remain managed through the Management API.
+
+Use `module.has`, `module.get` and `module.optional` for third-party capabilities. A module must declare each direct peer as required or optional. Undeclared access throws `MODULE_DEPENDENCY_NOT_DECLARED` even for presence checks. A peer method executes as its owner and restores the caller's view on return. Use the typed module context for package-specific dependency contracts.
 
 ### Transactions and background work
 
@@ -122,7 +134,7 @@ The starter includes this package.json mapping. Existing ESM projects can add it
 
 Use named imports in local application code. For a cold start the CLI follows local relative and package-internal imports from app.config.ts and temporarily links the requested facade names before configuration loads. Discovery is limited to 4,096 files and 32 MiB. Keep configuration imports static. Standalone packages must use their portable module dependencies. Never call a facade at module evaluation time.
 
-Object APIs export their declared methods. Factory APIs resolve methods lazily because running factories requires a live host. Empty declarative APIs and disabled modules contribute no exports. Built-in service names such as `auth` and `api`, `rbac`, `modules`, and reserved JavaScript identifiers are unavailable for custom facade names. Authentication includes actor and user getters. Roles and grants remain server-managed.
+Generated facades expose declared services. Empty and disabled modules contribute no exports. Use `module.get('auth')` for the built-in Auth module.
 
 #### Use Cases
 
@@ -133,12 +145,12 @@ A warehouse app can expose inventory checks alongside loans while a separate len
 In a host with generated bindings and the loans module enabled:
 
 ```ts
-import { auth, loans } from '#aonida/facades'
+import { module, loans } from '#aonida/facades'
 
 const approve = loans.approve
 
 export async function approveLoan(id: string, expectedVersion: number) {
-  if (!auth.user) throw new Error('Sign in first')
+  if (!module.get('auth').getUser()) throw new Error('Sign in first')
   return approve({ id, expectedVersion })
 }
 ```
@@ -167,9 +179,9 @@ Use [app.withRequest](external-modules.md#authenticated-integrations-and-native-
 Use the Actor returned by authentication at the request boundary. Inside an operation, omit the second argument to share its Actor and transaction. The document service checks grants and field access. It assigns new IDs using the registered model prefix.
 
 ```ts
-import { api, auth } from 'aonida'
+import { api, module } from 'aonida'
 
-const identity = await auth.authenticate(request)
+const identity = await module.get('auth').authenticate(request)
 if (identity.status !== 'ok') throw new Error('Authentication required')
 const options = { actor: identity.actor }
 const results = await api.find({ model: 'article', where: {}, select: { title: true }, sort: ['-updatedAt'], limit: 10 }, options)
@@ -212,7 +224,7 @@ export async function readArticle(request: Request, id: string) {
 
 Every Operation declares a Zod input schema and an access rule. For a registered name, pass the original declaration or its name. A different object with that name is rejected. Standalone declarations can use unregistered names. An optional output schema validates the result before commit. With a concrete module registry, a literal registered name infers its input and result just like the Operation object. A dynamic string returns `Promise<unknown>`. `api.execute()` requires an actor, parses input, resolves current authority, enters the transaction, checks access, and supplies `{ input, app, ctx }`. Nested calls use the active actor and transaction; they cannot switch identity. `ctx.documents` is transaction-bound and checks document permissions. Context services become invalid when execution ends. An output mismatch rejects the operation before commit and does not include the returned value in the error.
 
-The app exposes domain capabilities directly: `api`, `auth`, `rateLimit`, `notifications`, `email`, `media`, `storage`, `locale`, `events`, `jobs`, `workflows`, and `logger`. Optional providers remain optional; the local storage adapter is selected by default where storage is needed. The public `App` contains no raw service container, authentication administrator methods, or transport host internals.
+The app exposes domain capabilities directly: `api`, `rateLimit`, `notifications`, `email`, `media`, `storage`, `locale`, `events`, `jobs`, `workflows`, and `logger`. Optional providers remain optional; the local storage adapter is selected by default where storage is needed. The public `App` contains no raw service container, authentication administrator methods, or transport host internals.
 
 Events run in process by default. Define an event with `Event()`, register listeners from a module's per-App `subscriptions`, and dispose listeners when the app closes.
 
@@ -306,12 +318,13 @@ Operators own backups and restore testing. Quiesce writes and workers or use coo
 Show the person who submitted a request without passing session objects into business code. Read the properties inside the handler so a later request cannot reuse the previous identity.
 
 ```ts
-import { auth } from 'aonida'
+import { module } from 'aonida'
 
 export function submittedBy() {
-  const actor = auth.actor
+  const auth = module.get('auth')
+  const actor = auth.current()
   if (!actor) return 'Anonymous'
-  return auth.user?.name ?? actor.id
+  return auth.getUser()?.name ?? actor.id
 }
 ```
 
@@ -339,7 +352,7 @@ export default Config({
 })
 ```
 
-Call `await auth.authenticate(request, 'partner')` with a dedicated proof request. The verifier returns a stable subject or undefined. The host maps that subject to a Request carrying an existing signed local session or undefined. Bind this mapping to the verified subject and issuer. Credentials must remain server-side. The adapter rejects mixed cookie or API-key input and administrator sessions. A valid result can supply an actor to an explicit local operation. It does not sign in the browser or install an automatic fallback for other endpoints. Full external login, enrollment and enterprise SSO are outside this contract.
+Call `await module.get('auth').authenticate(request, 'partner')` with a dedicated proof request. The verifier returns a stable subject or undefined. The host maps that subject to a Request carrying an existing signed local session or undefined. Bind this mapping to the verified subject and issuer. Credentials must remain server-side. The adapter rejects mixed cookie or API-key input and administrator sessions. A valid result can supply an actor to an explicit local operation. It does not sign in the browser or install an automatic fallback for other endpoints. Full external login, enrollment and enterprise SSO are outside this contract.
 
 ## Automatic model actions
 

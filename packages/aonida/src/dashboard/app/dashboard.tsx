@@ -19,13 +19,14 @@ import { Shortcut } from '../components/shortcut.js'
 import { DashboardPrompts } from '../components/dashboard-prompt.js'
 import { isUnavailableResource, modelInPerspective } from '../workspace/workspace-access.js'
 import { I18nextProvider, useTranslation } from 'react-i18next'
+import { motion, useReducedMotion } from 'motion/react'
 import { createDashboardI18n, registerDashboardResources } from '../i18n/runtime.js'
 import type { i18n } from 'i18next'
 import type { DashboardI18nResources } from '../i18n/types.js'
 import { allLocaleOption, isContentLocale, readLocaleSearch, resolveLocaleScope, saveLocalePreference } from '../workspace/locale-scope.js'
 import { creationTitle, isRecord } from '../components/dashboard-format.js'
 import { ErrorPanel, NotFound } from '../components/dashboard-states.js'
-import { DashboardClientContext, bootstrapKey, bootstrapOptions, createDashboardQueryClient, dashboardAccessScope, retireDashboardQueries, collectionTranslation, documentKey, documentOptions, prefetchCollection, prefetchDocument, prefetchMedia, useBootstrap, useDashboardClient } from '../api/dashboard-queries.js'
+import { DashboardClientContext, bootstrapOptions, createDashboardQueryClient, dashboardAccessScope, retireDashboardQueries, collectionTranslation, documentKey, documentOptions, prefetchCollection, prefetchDocument, prefetchMedia, useBootstrap, useDashboardClient } from '../api/dashboard-queries.js'
 import type { CollectionNavigation, DashboardRouteContext, SearchState } from '../api/dashboard-queries.js'
 import { createContext, Fragment, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, ReactNode, RefObject } from 'react'
@@ -50,7 +51,7 @@ import { groupedLocales, localeName } from '../components/locale-label.js'
 import { PendingPage } from '../layouts/navigation-progress.js'
 import { InterfaceLanguages, ShellControlsContext } from '../layouts/shell-controls.js'
 import type { ThemePreference } from '../layouts/shell-controls.js'
-import { ShellHost, Sidebar as PublicSidebar, Topbar } from '../layouts/shell.js'
+import { ShellHost, Shell, Topbar } from '../layouts/shell.js'
 import { DashboardBrandingProvider, useDashboardBranding } from '../layouts/branding.js'
 import type { DashboardBranding } from '../layouts/branding.js'
 import { parseFilterExpression, supportsTrash } from 'aonida/contracts/dashboard'
@@ -250,12 +251,7 @@ const noExtensions: readonly DashboardExtension[] = []
 const noModelIcons: Readonly<Record<string, DashboardActionIcon>> = {}
 const settingsPath = '/settings'
 const noPages: readonly DashboardPage[] = []
-const DashboardConfigurationContext = createContext<{
-  shell?: ComponentType | undefined
-  home?: ComponentType | undefined
-  navigation?: DashboardNavigation | undefined
-  pages: readonly DashboardPage[]
-}>({ pages: noPages })
+import { DashboardConfigurationContext, type BrowserRules } from './dashboard-config.js'
 const DashboardNavigationContext = createContext<ReturnType<typeof compileDashboardNavigation> | null>(null)
 const DashboardHomeContext = createContext<{
   bootstrap: DashboardBootstrap
@@ -263,7 +259,8 @@ const DashboardHomeContext = createContext<{
   destinations: ReadonlyMap<string, WorkspaceNavigationEntry>
 } | null>(null)
 
-export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatureLoader, uiPlayground = false, documentLanguage = false, extensions = noExtensions, overrides, modelIcons, pages = noPages, home, navigation, branding, shell, metadata }: {
+export function DashboardApp({ modelRules, apiBaseUrl, richTextFeatures = [], richTextFeatureLoader, uiPlayground = false, documentLanguage = false, extensions = noExtensions, overrides, modelIcons, pages = noPages, home, navigation, branding, shell, metadata }: {
+  readonly modelRules?: BrowserRules
   readonly apiBaseUrl?: string | undefined
   readonly richTextFeatures?: readonly RichTextFeatureDefinition[]
   readonly richTextFeatureLoader?: (() => Promise<readonly RichTextFeatureDefinition[]>) | undefined
@@ -293,7 +290,7 @@ export function DashboardApp({ apiBaseUrl, richTextFeatures = [], richTextFeatur
     }
   }, [queryClient])
   const [instance] = useState(createDashboardI18n)
-  const configuration = useMemo(() => ({ home, navigation, pages, shell }), [home, navigation, pages, shell])
+  const configuration = useMemo(() => ({ home, navigation, pages, shell, modelRules }), [home, navigation, pages, shell, modelRules])
   return <DashboardBrandingProvider branding={branding}><I18nextProvider i18n={instance}>
     <MetadataProvider enabled={documentLanguage} metadata={metadata}>
     <DashboardErrorBoundary>
@@ -316,8 +313,16 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   const extensions = useContext(DashboardExtensionsContext)
   const uiPlayground = useContext(UIPlaygroundContext)
   const AuthenticationView = useDashboardView('AuthenticationFlow')
-  const queryClient = useQueryClient()
   const bootstrap = useQuery({ ...bootstrapOptions(client), retry: (count, error) => !(error instanceof DashboardAuthRequiredError) && count < 3 })
+  const reducedMotion = useReducedMotion()
+  const setupSeen = useRef(false)
+  useEffect(() => {
+    if (bootstrap.error instanceof DashboardAuthRequiredError && bootstrap.error.state.status === 'setup-required') {
+      setupSeen.current = true
+    } else if (bootstrap.data && !bootstrap.error) {
+      setupSeen.current = false
+    }
+  }, [bootstrap.data, bootstrap.error])
   const scope = bootstrap.data && dashboardAccessScope(bootstrap.data)
   const previous = useRef<string | undefined>(undefined)
   const changed = previous.current !== undefined && (scope !== previous.current || bootstrap.error instanceof DashboardAuthRequiredError)
@@ -325,50 +330,6 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     if (changed) window.dispatchEvent(new Event('aonida-auth-required'))
     else previous.current = scope
   }, [scope, changed])
-  const signedIn = Boolean(bootstrap.data && !bootstrap.error && !changed)
-  useEffect(() => {
-    if (!signedIn) return
-    const endpoint = client.recoveryEndpoint.replace(/\/admin$/, '/auth/get-session')
-    const controller = new AbortController()
-    let lastActivity = -Infinity
-    let sessionId = bootstrap.data?.sessionRow
-    let checking = false
-    const refresh = () => { void queryClient.invalidateQueries({ queryKey: bootstrapKey }) }
-    window.addEventListener('focus', refresh, { signal: controller.signal })
-    const check = async (activity: boolean) => {
-      if (checking) return
-      checking = true
-      try {
-        const response = await fetch(endpoint, {
-          cache: 'no-store', signal: controller.signal,
-          headers: activity ? { 'x-aonida-activity': '1' } : {},
-        })
-        if (!response.ok) return
-        const current = await response.json()
-        if (controller.signal.aborted) return
-        const id = current?.session?.id
-        if (current === null || (sessionId !== undefined && id !== sessionId) ||
-            (bootstrap.data?.workspaceIdentity && current?.user?.id && bootstrap.data.workspaceIdentity !== 'user:' + current.user.id)) {
-          window.dispatchEvent(new Event('aonida-auth-required'))
-        } else if (typeof id === 'string') sessionId = id
-      } catch {
-        // Loss of connectivity is not evidence of logout. Never replay a mutation.
-      } finally { checking = false }
-    }
-    const activity = (event: Event) => {
-      if (!event.isTrusted || document.visibilityState !== 'visible') return
-      const now = performance.now()
-      if (now - lastActivity < 10_000) return
-      lastActivity = now
-      void check(true)
-    }
-    for (const type of ['pointerdown', 'keydown', 'input', 'wheel']) {
-      document.addEventListener(type, activity, { capture: true, passive: true, signal: controller.signal })
-    }
-    // Passive reads detect expiry in an open editor without extending it.
-    const timer = window.setInterval(() => { void check(false) }, 60_000)
-    return () => { controller.abort(); window.clearInterval(timer) }
-  }, [client, signedIn, queryClient, bootstrap.data?.workspaceIdentity, bootstrap.data?.sessionRow])
   const unavailable = !bootstrap.data || isUnavailableResource(bootstrap.error)
   useDashboardTitle(undefined, documentLanguage && (unavailable || bootstrap.error instanceof DashboardAuthRequiredError))
   const configuration = useContext(DashboardConfigurationContext)
@@ -398,7 +359,13 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     <DashboardExtensionProviders>
     <InspectorExtensionsContext.Provider value={inspectors}>
       <DashboardNavigationContext.Provider value={registry}>
-        <LocalizedDashboard instance={instance} resources={bootstrap.data.dashboardI18n} documentLanguage={documentLanguage} />
+        <motion.div
+          initial={setupSeen.current && !reducedMotion ? { opacity: 0 } : false}
+          animate={{ opacity: 1 }}
+          transition={{ duration: reducedMotion ? 0 : 0.18 }}
+        >
+          <LocalizedDashboard instance={instance} resources={bootstrap.data.dashboardI18n} documentLanguage={documentLanguage} />
+        </motion.div>
       </DashboardNavigationContext.Provider>
     </InspectorExtensionsContext.Provider>
     </DashboardExtensionProviders>
@@ -413,8 +380,8 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
   const [initialResources] = useState(resources)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<Error>()
-  const consent = ready && window.location.pathname.replace(/\/+$/, '').endsWith('/oauth/consent')
-  useDashboardTitle(undefined, documentLanguage && (!ready || consent))
+  const Shell = useDashboardView('Shell')
+  useDashboardTitle(undefined, documentLanguage && !ready)
   useEffect(() => {
     let active = true
     void registerDashboardResources(instance, client.recoveryEndpoint, initialResources).then(
@@ -425,11 +392,10 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
   }, [client, instance, initialResources, registerDashboardResources])
   if (error) throw error
   if (!ready) return <BootstrapState error={null} />
-  // A Remote MCP connection request opens the consent screen instead of the application shell.
-  if (consent) return <DashboardView name="OAuthConsent" />
-  return <InterfaceLanguages.Provider value={initialResources?.languages ?? { en: {} }}>
+  const content = <InterfaceLanguages.Provider value={initialResources?.languages ?? { en: {} }}>
     <DashboardLanguageRegion documentLanguage={documentLanguage} />
   </InterfaceLanguages.Provider>
+  return Shell ? <Shell documentLanguage={documentLanguage}>{content}</Shell> : content
 }
 
 function DashboardLanguageRegion({ documentLanguage }: { documentLanguage: boolean }) {
@@ -859,10 +825,10 @@ function RootRoute(): UI {
       } : undefined}
       mobileRail={mobileRail} search={productivity.palette} shortcuts={productivity.shortcuts} launch={launch} />}
       published={!inSettings && scope.stage === 'published'}
-      breadcrumbs={<Breadcrumb aria-label={t('navigation.breadcrumb')} className="min-w-0 overflow-hidden max-[479px]:sr-only"><BreadcrumbList className="min-w-0 flex-nowrap gap-1.5 overflow-hidden">
-        <BreadcrumbItem className={locationName || inSettings ? 'max-[479px]:sr-only' : 'min-w-0'}><BreadcrumbLink className="min-w-0 truncate" render={<Link to={dashboardRoutes.home} activeOptions={{ exact: true }} />}>{t('navigation.dashboard')}</BreadcrumbLink></BreadcrumbItem>
+      breadcrumbs={<Breadcrumb aria-label={t('navigation.breadcrumb')} className="min-w-0 overflow-hidden max-[479px]:sr-only"><BreadcrumbList className="min-w-0 flex-nowrap gap-2 overflow-hidden select-none sm:gap-2">
+        <BreadcrumbItem className="min-w-0"><BreadcrumbLink className="min-w-0 truncate" render={<Link to={dashboardRoutes.home} activeOptions={{ exact: true }} />}>{t('navigation.dashboard')}</BreadcrumbLink></BreadcrumbItem>
+        {(locationName || inSettings) && <BreadcrumbSeparator className="max-[479px]:hidden" />}
         {inSettings && <>
-          <BreadcrumbSeparator className="max-[479px]:hidden" />
           <BreadcrumbItem className="max-[479px]:sr-only"><BreadcrumbLink render={<a href={router.buildLocation(settingsTarget).publicHref}
             onClick={event => navigateOnPlainClick(event, () => { void router.navigate(settingsTarget) })} />}>{t('navigation.settings')}</BreadcrumbLink></BreadcrumbItem>
           {settingsParents.map(entry => <Fragment key={entry.id}>
@@ -871,7 +837,7 @@ function RootRoute(): UI {
           </Fragment>)}
         </>}
         {(locationName || inSettings) && <>
-          <BreadcrumbSeparator className="max-[479px]:hidden" />
+          {inSettings && <BreadcrumbSeparator className="max-[479px]:hidden" />}
           <BreadcrumbItem className="min-w-0 truncate">{routeId === mediaDetailRoute.id
             ? <BreadcrumbLink className="min-w-0 truncate" render={<Link to={dashboardRoutes.media} search={normalizeMediaView(rawSearch)} />}>{locationName}</BreadcrumbLink>
             : routeId === extensionRecordRoute.id && current
@@ -891,7 +857,7 @@ function RootRoute(): UI {
       </BreadcrumbList></Breadcrumb>}>
       <InjectionZone name="application.header" context={{ stage: scope.stage, model: scope.model?.id, locale: selection }} />
       <InjectionZone name="shell.header.end" />
-      <DashboardView name="NotificationBell" />
+      <div data-shell-notifications className="empty:hidden"><DashboardView name="NotificationBell" /></div>
       <InjectionZone name="application.utilities" context={{ stage: scope.stage, model: scope.model?.id, locale: selection }} />
       {!inSettings && <div hidden data-dashboard-perspective><PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
           if (routeId === contentHealthRoute.id) void navigate({ to: dashboardRoutes.health, search: { ...rawSearch, stage, page: 1 } })
@@ -1014,12 +980,12 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
     </SidebarMenu> : null
     return null
   })
-  return <><DashboardSidebar variant="inset" collapsible="offcanvas" rail={Boolean(rail)} mobileTriggerRef={mobileTriggerRef} side={i18n.dir() === 'rtl' ? 'right' : 'left'} dir={i18n.dir()}
+  return <><DashboardSidebar variant="sidebar" collapsible="icon" rail={Boolean(rail)} mobileTriggerRef={mobileTriggerRef} side={i18n.dir() === 'rtl' ? 'right' : 'left'} dir={i18n.dir()}
     mobileLabel={settings ? t('settings.navigation') : t('navigation.primary')} mobileDescription={settings ? t('settings.navigationDescription') : t('navigation.navigationDescription')}
     onMobileOpenChangeComplete={onMobileOpenChangeComplete}>
     {settings ? <>
-      <SidebarHeader role="region" aria-label={t('settings.returnToWorkspace')} className="shrink-0 gap-3 p-3 pb-0">
-        <SidebarMenuButton className="cursor-pointer gap-2.5 text-base leading-6"
+      <SidebarHeader role="region" aria-label={t('settings.returnToWorkspace')} className="shrink-0 gap-2 px-3 pt-2 pb-0 group-data-[collapsible=icon]:px-2">
+        <SidebarMenuButton tooltip={t('settings.returnToWorkspace')} className="cursor-pointer gap-2.5"
           render={<a href={settings.href} aria-label={t('settings.returnToWorkspace')}
             onClick={event => navigateOnPlainClick(event, settings.back)} />}>
           <Icon icon={dashboardIcons.navigation.back} size={18} className="text-ui-fg-subtle rtl:-scale-x-100" />
@@ -1038,14 +1004,13 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
         </ScrollArea>
       </SidebarContent>
     </> : <>
-      <SidebarHeader role="region" aria-label={branding.name} className="shrink-0 gap-3 p-3 pb-0 group-data-[collapsible=icon]:gap-2 group-data-[collapsible=icon]:px-2">
-        <PublicSidebar.Brand />
-        <InjectionZone name="sidebar.header" />
-        <div className="flex flex-col gap-1.5">
-          <SidebarSeparator className={dividerClass} />
-          <SidebarSearch search={search} launch={launch} />
-          <SidebarSeparator className={dividerClass} />
+      <SidebarHeader role="region" aria-label={branding.name} className="shrink-0 gap-3 px-3 py-0 group-data-[collapsible=icon]:px-2">
+        <div className="relative">
+          <Shell.Sidebar.Brand />
+          <SidebarSeparator className={`${dividerClass} absolute inset-x-0 bottom-0`} />
         </div>
+        <InjectionZone name="sidebar.header" />
+        <SidebarSearch search={search} launch={launch} />
         {mobileRail && <div className="md:hidden">{mobileRail}</div>}
       </SidebarHeader>
       <SidebarContent>
@@ -1053,7 +1018,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
         <div className="flex min-h-0 min-w-0 flex-1">
           {rail && <div className="hidden h-full shrink-0 md:flex group-data-[collapsible=icon]:hidden">{rail}</div>}
           <ScrollArea className="flex-1" viewportProps={{ render: <nav aria-label={t('navigation.primary')} /> }}
-            contentClassName="flex min-w-0 flex-col gap-1.5 p-3 group-data-[collapsible=icon]:px-2">
+            contentClassName="flex min-w-0 flex-col gap-0.5 px-3 pt-1 pb-3 group-data-[collapsible=icon]:px-2">
             <TagNavigation expanded={expanded} onToggle={onToggle}>
               <InjectionZone name="navigation.before" />
               {orderedNavigation}
@@ -1064,13 +1029,10 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
       </SidebarContent>
     </>}
     <InjectionZone name="navigation.after" />
-    <SidebarFooter className="shrink-0 gap-1.5 px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-0">
+    <SidebarFooter className="shrink-0 gap-3 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] group-data-[collapsible=icon]:px-2">
       {!settings && <InjectionZone name="navigation.utilities" />}
       {!settings && utilities.length > 0 && <nav aria-label={t('navigation.utilities')} className="grid gap-1.5">
-        {utilities.map(row => <div key={row.id} className="grid gap-1.5">
-          <SidebarSeparator className={dividerClass} />
-          <NavigationTree rows={[row]} expanded={expanded} onToggle={onToggle} />
-        </div>)}
+        <NavigationTree rows={utilities} expanded={expanded} onToggle={onToggle} />
       </nav>}
       <SidebarSeparator className={dividerClass} />
       <ShellControlsContext.Provider value={{ developerUI, openQueries, openLayout, theme, onThemeChange, shortcuts, launch }}>
@@ -1270,7 +1232,7 @@ function LocaleSwitcher({ bootstrap, selection, document, onPick }: { bootstrap:
   const itemClass = 'min-h-9 py-1.5 ps-3 focus:bg-ui-fg-base/5 data-highlighted:bg-ui-fg-base/5 data-selected:bg-ui-fg-base/5 data-selected:text-ui-fg-base [&>span:first-child]:min-w-0 [&>span:first-child]:shrink'
   return <Select value={selected} onValueChange={pick}>
     <Tooltip content={<span className="wrap-anywhere">{selectedLabel}</span>}>
-      <Select.Trigger className="w-22 min-w-20 gap-1.5 px-2 text-xs data-[size=default]:h-9 min-[360px]:w-28 min-[400px]:w-32 sm:w-52 sm:gap-2 sm:px-3 sm:text-sm"
+      <Select.Trigger className="min-w-0 max-w-24 gap-1.5 px-1.5 py-1 text-ui-fg-muted hover:bg-ui-bg-subtle-hover hover:text-ui-fg-subtle data-[size=default]:h-7 min-[400px]:max-w-32 sm:max-w-48"
         aria-label={t('localization.contentLocale', { locale: selectedLabel })}>
         <Select.Value className="min-w-0 overflow-hidden text-start">
           {label(selectedLabel, selected !== allLocaleOption && current ? metadata?.[current]?.flagUrl : undefined)}

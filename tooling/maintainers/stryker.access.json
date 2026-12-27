@@ -1,13 +1,13 @@
 {
   "testRunner": "command",
   "commandRunner": {
-    "command": "node_modules/.bin/vp test --config coverage.config.ts packages/modules/auth/projection.property.test.mjs packages/modules/auth/management-policy.test.mjs --maxWorkers=1"
+    "command": "node_modules/.bin/vp test --config coverage.config.ts packages/modules/auth/tests/projection.property.test.mjs packages/modules/auth/tests/management-policy.test.mjs --maxWorkers=1"
   },
   "coverageAnalysis": "off",
   "mutate": [
-    "packages/modules/auth/management-policy.ts:188-195",
-    "packages/modules/auth/field-access.ts:320-324",
-    "packages/modules/auth/record-access.ts:54-61"
+    "packages/modules/auth/services/authorization/management-policy.ts:188-195",
+    "packages/modules/auth/services/authorization/field-access.ts:320-324",
+    "packages/modules/auth/services/authorization/record-access.ts:54-61"
   ],
   "reporters": ["clear-text", "json"],
   "concurrency": 2,

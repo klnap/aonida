@@ -42,8 +42,11 @@ export interface CompiledField {
   /** Module that owns a safe custom Dashboard renderer for this explicitly reference-free scalar field. */
   readonly rendererModule?: string
   readonly localized: boolean
+  readonly slugResolver?: import('./field-dependencies.js').Compute
+  readonly compute?: import('./field-dependencies.js').Compute
+  readonly nullable?: boolean
   readonly required: boolean
-  readonly requiredWhen?: import('./types.js').FieldRequirement
+  readonly requiredWhen?: import("./types.js").FieldRequirement
   /** Server-only Zod rules. Kept non-enumerable in compiled models and never sent to clients. */
   readonly validate?: import('./validation.js').FieldValidation
   readonly index?: true
@@ -128,12 +131,17 @@ export interface CompiledBlock {
 }
 
 export interface CompiledModel {
+  readonly internal?: boolean
+  readonly provenance?: Readonly<Record<string, 'framework' | 'app' | 'model' | 'capability'>>
+  readonly dashboardDisabled?: boolean
+  readonly timestamps?: import('./defaults.js').Clocks
+  readonly useAsTitle?: string
   readonly encrypted?: boolean
   readonly indexKeyId?: string
   readonly encryptedPaths?: readonly string[]
   readonly tableName?: string
   readonly indexes?: readonly CompiledIndex[]
-  readonly access?: import("../../../modules/auth/record-access.js").ModelRecordAccess
+  readonly access?: import("../../../modules/auth/index.js").ModelRecordAccess
   readonly adminSearch?: CompiledModelSearch
   readonly search?: CompiledModelSearch
   readonly manualOrderField?: string
@@ -163,6 +171,7 @@ export interface CompiledSchema {
   /** Migration owners retained for disabled modules; never scheduled for runtime migration. */
   readonly retainedOwners?: readonly { readonly owner: string; readonly directory: string; readonly models?: readonly string[] }[]
   /** Persistence-only models for inactive modules, excluded from AppServices runtime registration. */
+  readonly internalModels?: readonly CompiledModel[]
   readonly retainedModels?: readonly CompiledModel[]
   readonly version: 1
   /** Optional package-owned persistence capabilities requested by registered native modules. */
@@ -276,7 +285,7 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     }
     const persistenceBlocks = new BlockRegistry()
     for (const module of allModules) for (const block of module.blocks ?? []) persistenceBlocks.register(block, module.name, persistenceFields)
-    const persistenceModels = new ModelRegistry(config.models, allModules, persistenceFields)
+    const persistenceModels = new ModelRegistry(config.models, allModules, persistenceFields, config.defaults)
     const retainedIds = new Set<string>([
       ...inactiveModules.flatMap(module => module.models?.map(model => model.id) ?? []),
       ...inactiveModules.flatMap(module => module.extensions?.map(extension => extension.model) ?? []),
@@ -369,6 +378,8 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
       fail('INVALID_FIELD', `Asset usage "${model.id}.${field.path}" must target an upload collection.`)
     }
     for (const target of field.targets ?? (field.relationTo ? [field.relationTo] : [])) {
+      if (!model.internal && compiledModels.some(candidate => candidate.id === target && candidate.internal))
+        fail('INVALID_FIELD', 'Internal models cannot be relationship targets of public models.')
       if (!compiledModels.some(candidate => candidate.id === target)) {
         if (retainedModels.some(candidate => candidate.id === target))
           fail('INVALID_CONFIG', `Field "${model.id}.${field.path}" needs disabled model "${target}". Enable its module or reconcile the relationship before deactivation.`)
@@ -430,7 +441,8 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     version: 1,
     ...(config.modules?.some(module => module.name === 'redirects' && module.redirects !== undefined) ? { redirects: true as const } : {}),
     ...(translationDrift ? { translationDrift: { sourceLocale: canonicalLocaleCode(translationDrift.sourceLocale) } } : {}),
-    models: compiledModels,
+    ...(compiledModels.some(m => m.internal) && { internalModels: compiledModels.filter(m => m.internal) }),
+    models: compiledModels.filter(m => !m.internal),
   }
 }
 
@@ -499,7 +511,7 @@ function referencedBlocks(fields: readonly Field[]): (string | Block)[] {
 function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, blocks: BlockRegistry): CompiledModel[] {
   return models.getAll().map(model => {
     const mode = model.localization ?? 'document'
-    const inherited = mode === 'document'
+    const inherited = mode === 'document' || !!model.localizeFields
     const lifecycle = compileLifecycle(model.lifecycle, { singleton: Boolean(model.singleton), localization: mode, upload: 'upload' in model && model.upload })
     const policy = model.publicationCompleteness
     if (policy !== undefined && (!lifecycle.drafts || mode === 'none' || (policy !== 'all-locales' && policy !== 'started-locales'))) {
@@ -507,14 +519,25 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
     }
     const compiledFields = model.fields.map(field => compileField(field, model.id, '', inherited, mode, fields, blocks, new Set(), new Set()))
     const encryptedPaths = resolveEncryption(model, compiledFields)
+    if (model.useAsTitle !== undefined && !compiledFields.some(field =>
+      field.name === model.useAsTitle && ['text', 'textarea', 'slug'].includes(field.type) &&
+      !field.sensitive && !field.encrypted && !field.hasMany && !field.admin?.hidden && !field.admin?.condition)) {
+      fail('INVALID_MODEL', `Model "${model.id}" requires a readable root text field for useAsTitle.`)
+    }
     validateFieldConditions(compiledFields, compiledFields, model.id)
     const manualOrderField = 'manualOrderField' in model ? model.manualOrderField : undefined
     if (manualOrderField !== undefined && (!lifecycle.drafts || model.singleton ||
         !compiledFields.some(field => field.name === manualOrderField && field.type === 'number' && !field.localized && !field.unique))) {
       fail('INVALID_FIELD', `Manual ordering for "${model.id}" requires a shared, non-unique number field on a publishing collection.`)
     }
-    const indexes = compileIndexes(model.id, compiledFields, model.indexes)
+    const timestamps = typeof model.timestamps === 'object' ? model.timestamps : undefined
+    const indexes = compileIndexes(model.id, compiledFields, model.indexes, timestamps)
     const compiled: CompiledModel = {
+      ...(model.internal && { internal: true }),
+      ...(model.provenance && { provenance: model.provenance }),
+      ...(model.dashboardDisabled && { dashboardDisabled: true }),
+      ...(timestamps && { timestamps }),
+      ...(model.useAsTitle && { useAsTitle: model.useAsTitle }),
       ...(model.encrypted !== undefined && { encrypted: model.encrypted }),
       ...(encryptedPaths.length && { encryptedPaths }),
       ...(indexes.length ? { indexes } : {}),
@@ -636,12 +659,13 @@ function compileField(
     ...(rendererModule ? { rendererModule } : {}),
     localized,
     required: field.type === 'identifier' || field.required === true,
+    nullable: field.allowsNull ?? field.required === undefined,
     ...(field.index ? { index: true as const } : {}),
     unique: field.type === 'identifier' || field.unique === true,
     ...(field.type === 'identifier' && 'from' in field && typeof field.from === 'string' ? { identifierFrom: field.from } : {}),
     ...(field.type === 'identifier' && 'previousName' in field && typeof field.previousName === 'string' ? { previousName: field.previousName } : {}),
     ...(field.access ? { writeOperations: Object.freeze([...field.access.write.operations]) } : {}),
-    ...(field.access || field.admin?.readOnly === true ? { readOnly: true } : {}),
+    ...(field.compute || field.access || field.admin?.readOnly === true ? { readOnly: true } : {}),
     ...(isGroupField(field) && imageMapConfig in field ? { imageMap: (field as GroupField & { [imageMapConfig]: ImageMapConfig })[imageMapConfig] } : {}),
     ...(field.encrypted !== undefined && { encrypted: field.encrypted }),
     ...(field.sensitive && { sensitive: true as const }),
@@ -733,14 +757,16 @@ function compileField(
       return normalize ? normalize(value) : value
     } })
   }
-  if (typeof field.required === 'function' || typeof field.required === 'object')
-    Object.defineProperty(compiled, 'requiredWhen', { value: typeof field.required === 'function' ? field.required : structuredClone(field.required) })
   if ('resolveOptions' in field && field.resolveOptions) {
     Object.defineProperty(compiled, 'resolveOptions', { value: field.resolveOptions })
     Object.assign(compiled, { dependsOn: [...(field.dependsOn ?? [])] })
   }
   if (typeof field.defaultValue === 'function') Object.defineProperty(compiled, 'initialize', { value: field.defaultValue })
-  if (field.validate) Object.defineProperty(compiled, 'validate', { value: field.validate, enumerable: false })
+  if (typeof field.required === 'function' || typeof field.required === 'object')
+    Object.defineProperty(compiled, 'requiredWhen', { value: typeof field.required === 'function' ? field.required : structuredClone(field.required) })
+  if (field.compute) Object.defineProperty(compiled, 'compute', { value: field.compute })
+  if (field.type === 'slug' && 'slugResolver' in field && field.slugResolver) Object.defineProperty(compiled, 'slugResolver', { value: field.slugResolver })
+  if (field.validate) Object.defineProperty(compiled, 'validate', { value: field.validate })
   return compiled
 }
 
@@ -788,14 +814,14 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       views[view] = { metadata: { title } }
     }
   }
+  const assigned = new Set<string>()
   if (admin.layout !== undefined) {
-    if (admin.tabs?.length) fail('INVALID_MODEL', `Model "${model.id}" cannot combine admin.layout with admin.tabs.`)
     if (!Array.isArray(admin.layout) || admin.layout.length > 200) fail('INVALID_MODEL', `Model "${model.id}" admin.layout must contain at most 200 elements.`)
     const elementIds = new Set<string>()
-    const assigned = new Set<string>()
     for (const [index, element] of admin.layout.entries()) {
       const path = `${model.id}.admin.layout[${index}]`
       if (!element || typeof element !== 'object' || Array.isArray(element) || !['row', 'heading', 'divider', 'notice', 'extension', 'preview', 'statistic', 'badge', 'progress'].includes(element.type)) fail('INVALID_MODEL', `${path}.type is unsupported.`)
+      if (admin.tabs?.length && (element.type !== 'row' || !element.aside)) fail('INVALID_MODEL', `${path} must be an aside row when tabs are configured.`)
       if (element.type === 'row') {
         if (element.legend !== undefined) normalizeDashboardText(element.legend, path + '.legend')
         if (element.collapsible !== undefined && (typeof element.collapsible !== 'boolean' || element.legend === undefined))
@@ -834,7 +860,6 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       fail('INVALID_MODEL', `Model "${model.id}" admin.tabs must contain at least two tabs.`)
     }
     const ids = new Set<string>()
-    const assigned = new Set<string>()
     for (const [index, tab] of admin.tabs.entries()) {
       const path = `${model.id}.admin.tabs[${index}]`
       if (!tab || typeof tab !== 'object' || Array.isArray(tab) || typeof tab.id !== 'string' ||
@@ -935,7 +960,11 @@ function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
 
 function validateFieldDefaults(fields: readonly CompiledField[], modelId: string): void {
   const byName = new Map(fields.map(field => [field.name, field]))
-  for (const field of fields) if (field.source && byName.get(field.source)?.sensitive) fail('INVALID_FIELD', 'Sensitive fields cannot supply slugs.')
+  for (const field of fields) if (field.type === 'slug' && !field.compute && !field.slugResolver) {
+    const source = field.source && byName.get(field.source)
+    if (!source || source.sensitive || source.encrypted || source.localized !== field.localized ||
+        !['text', 'textarea'].includes(source.type)) fail('INVALID_FIELD', 'Slugs require a readable sibling text field in the same scope.')
+  }
   for (const field of fields) if (field.defaultFrom) {
     const source = byName.get(field.defaultFrom)
     if (!source || source.sensitive || source.encrypted || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
@@ -982,11 +1011,11 @@ function validateFieldConditions(fields: readonly CompiledField[], rootFields: r
           const siblings = parts.length ? resolveConditionDefinition(scope, parts)?.fields ?? [] : scope
           unknownDeclaration('INVALID_FIELD', `Condition at "${modelId}.${field.path}.admin.condition.field" references an unknown field or traverses a non-group field: "${condition.field}".`, `${modelId}.${field.path}.dashboard.condition.field`, leaf, siblings.map(item => item.name))
         }
-        if (source.sensitive) fail('INVALID_FIELD', 'Sensitive fields cannot control declarative conditions.')
+        if (source.sensitive || source.encrypted) fail('INVALID_FIELD', 'Sensitive fields cannot control declarative conditions.')
         if (condition.contains !== undefined && source.dataType !== 'string' ||
             [condition.greaterThan, condition.greaterThanOrEqual, condition.lessThan, condition.lessThanOrEqual].some(item => item !== undefined) && source.dataType !== 'number')
           fail('INVALID_FIELD', `Condition on "${modelId}.${field.path}" is incompatible with "${source.path}".`)
-        dependencies.add(source)
+        // A presentation predicate reads a value and never writes it.
       }
     }
     if (field.fields) validateFieldConditions(field.fields, rootFields, modelId, edges)

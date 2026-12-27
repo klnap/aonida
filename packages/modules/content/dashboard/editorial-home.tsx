@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { icons as dashboardIcons } from 'aonida/dashboard/components/icons.js'
 import { Page } from 'aonida/dashboard/layouts/page.js'
-import { DocumentStatus, PageHeading } from 'aonida/dashboard/models/components/editorial-components.js'
+import { DocumentStatus } from 'aonida/dashboard/models/components/editorial-components.js'
 import { InlineError } from 'aonida/dashboard/components/dashboard-states.js'
 import { useDashboardPrompt } from 'aonida/dashboard/components/dashboard-prompt.js'
 import { bootstrapKey, editorialFeedKey, useDashboardClient } from 'aonida/dashboard/api/dashboard-queries.js'
@@ -55,15 +55,17 @@ export function EditorialHome({ bootstrap, preferences, destinations, stage, loc
   const collections = models.filter(model => !model.singleton)
   const writable = stage === 'draft' && bootstrap.mutationsAllowed === true
   return <Page>
-    <PageHeading title={t('navigation.dashboard')} actions={<>
+    <Page.Header><Page.Title>{t('navigation.dashboard')}</Page.Title><Page.Controls><>
       <MediaUploadAction client={client} models={collections.filter(model => model.upload && dashboardActions(model).create)} enabled={writable}
         label={t('navigation.home.upload')} variant="secondary" />
       {writable && <CreatePicker models={collections.filter(model => !model.upload && dashboardActions(model).create)} destinations={destinations} onSelect={onCreate} />}
-    </>} />
-    {writable && bootstrap.recoveryIdentity && <RecoveryNotice bootstrap={bootstrap} recents={preferences.recents} locale={locale}
-      actor={bootstrap.recoveryIdentity} />}
-    <HomeLayout bootstrap={bootstrap} stage={stage} locale={locale} preferences={preferences} destinations={destinations}
-      widgets={widgets} models={models} onSavedView={onSavedView} onEditorialEntry={onEditorialEntry} />
+    </></Page.Controls></Page.Header>
+    <Page.Main>
+      {writable && bootstrap.recoveryIdentity && <RecoveryNotice bootstrap={bootstrap} recents={preferences.recents} locale={locale}
+        actor={bootstrap.recoveryIdentity} />}
+      <HomeLayout bootstrap={bootstrap} stage={stage} locale={locale} preferences={preferences} destinations={destinations}
+        widgets={widgets} models={models} onSavedView={onSavedView} onEditorialEntry={onEditorialEntry} />
+    </Page.Main>
   </Page>
 }
 

@@ -152,6 +152,8 @@ export const en = {
     credentialHelp: 'The credential is sent only in the authorization header and is not saved in the browser. It stops working once the Super Admin exists.',
     initialize: 'Create project and Super Admin',
     createAdministrator: 'Create Super Admin',
+    openingDashboard: 'Administrator created. Continuing…',
+    dashboardPending: 'Administrator created. Dashboard could not open yet.',
     unavailable: 'Protected setup is unavailable. An operator must configure the server-side AONIDA_SETUP_TOKEN.',
     authNote: 'Public sign-up is disabled. The account you create here is the only one that can manage this application.',
     failed: 'Setup could not be completed. Check the server and database, then reload its current status.',
@@ -1421,6 +1423,7 @@ export const en = {
       created: 'Document created.',
     },
     relationships: {
+      outsideFilter: 'The current selection no longer matches the filter. Choose another record or clear the field.',
       link: {
         invalidFragment: 'Enter a fragment that starts with #.',
         invalidUrl: 'Enter an HTTP, HTTPS, email, telephone or relative URL.',
@@ -1481,8 +1484,9 @@ export const en = {
       noMatchingOptions: 'No matching options.',
       retryOptions: 'Options could not be loaded. Retry',
       staleOption: 'This choice is unavailable. Select another value.',
-      generateSlug: 'Generate slug',
-      regenerateSlug: 'Regenerate slug',
+      generateSlug: 'Generate from title',
+      slugAddressWarning: 'Changing the slug changes the published address.',
+      regenerateSlug: 'Generate from title',
       markdownPreview: 'Preview',
       invalidListValue: 'Enter one valid {{type}} value per line.',
       rangeStart: 'Start',
@@ -1647,6 +1651,7 @@ export const en = {
       emptyText: 'Empty text',
     },
     document: {
+      untitled: 'Untitled',
       presence: {
         editing: '{{name}} is editing this document{{locale}}',
       },

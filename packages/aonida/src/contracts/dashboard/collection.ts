@@ -5,6 +5,11 @@ import type { DashboardField, DashboardModel } from './types.js'
 
 export function humanize(value: string): string { return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase()) }
 
+export function defaultCollectionSort(model: Pick<DashboardModel, 'timestamps'>) {
+  if (model.timestamps?.updatedAt !== false) return '-updatedAt'
+  return model.timestamps.createdAt !== false ? '-createdAt' : 'id'
+}
+
 export const collectionBatchLimit = 50
 const numericFieldTypes = ['number', 'integer', 'percentage', 'slider', 'rating', 'duration']
 

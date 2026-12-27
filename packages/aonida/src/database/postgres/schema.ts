@@ -10,6 +10,8 @@ export interface PhysicalColumn {
   readonly indexed?: true
   readonly measurementBase?: import('../../models/measurement.js').MeasurementConfig
   readonly name: string
+  /** A SQL NULL is absence when the declaration forbids explicit null. */
+  readonly omitNull?: true
   readonly fieldPath?: readonly string[]
   readonly dataType: PhysicalDataType
   readonly precision?: number
@@ -59,9 +61,10 @@ export interface PostgresSchema {
 }
 
 export function compilePostgresSchema(schema: CompiledSchema, options: { readonly includeRetainedModels?: boolean } = {}): PostgresSchema {
-  const logicalModels = options.includeRetainedModels && schema.retainedModels?.length
+  const visibleModels = options.includeRetainedModels && schema.retainedModels?.length
     ? [...schema.models.filter(model => !schema.retainedModels!.some(retained => retained.id === model.id)), ...schema.retainedModels]
     : schema.models
+  const logicalModels = [...visibleModels, ...(schema.internalModels ?? [])]
   const tableNames = new Set<string>(['editorial_comment_threads', 'editorial_comments', 'cms_editor_presence', 'content_trash', 'tbd_search', 'cms_hierarchy_settings', 'cms_hierarchy_nodes', 'cms_ordering_rankings', 'cms_ordering_positions', 'cms_ordering_scope_versions', 'cms_ordering_sources', 'cms_notifications', 'cms_notification_preferences'])
   if (schema.redirects) { tableNames.add('cms_redirect_scope'); tableNames.add('cms_redirect_rule') }
   for (const table of ['media', 'media_reference', 'media_references', 'media_objects', 'media_renditions', 'media_index_state',
@@ -160,6 +163,7 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
       if (names.has(name)) throw new OperationError('PHYSICAL_NAME_COLLISION', 'Duplicate encrypted column.')
       names.add(name)
       columns.push({ name, fieldPath: path, dataType: 'bytea', unique: lookup && field.unique,
+        ...(field.nullable === false && { omitNull: true }),
         ...(lookup ? { lookup: true as const } : { encrypted: true as const }),
         ...(field.exact && { indexed: true as const }) })
     }
@@ -178,6 +182,7 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
   columns.push({
     name: columnName,
     fieldPath: path,
+    ...(field.nullable === false && { omitNull: true }),
     dataType: type,
     ...(field.dataType === 'bigInteger' || field.dataType === 'decimal' ? { precision: field.precision ?? (field.dataType === 'bigInteger' ? 1000 : 38), scale: field.dataType === 'bigInteger' ? 0 : field.scale ?? 18 } : {}),
     unique: !field.measurement && field.unique,

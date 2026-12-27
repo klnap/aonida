@@ -20,8 +20,8 @@ test('asset usage constraints read authoritative metadata and roll back invalid 
     attachment: file({ accept: ['application/pdf'], maxSize: 1024 }),
   }
   return customScenario([
-    Model.collection({ name: 'catalogAsset', localization: 'none', upload: true, fields: { title: text() } }),
-    Model.collection({ name: model, localization: 'none', lifecycle: { drafts: false, revisions: false }, fields }),
+    Model({ name: 'catalogAsset', localization: 'none', upload: true, schema: { title: text() } }),
+    Model({ name: model, localization: 'none', lifecycle: { drafts: false, revisions: false }, schema: fields }),
   ], async ({ services: { api }, sql }) => {
     const assetId = 'catalog_asset_01m9qxh9chen8t6p536wzprsvs'
     const usage = { model: 'catalogAsset', assetId, alt: 'Product' }

@@ -142,6 +142,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
         return
       }
       const fields = new Set(model.fields?.map(field => field.name))
+      if (!document.updatedAt) { setError(message('media.errors.saveAsset')); return }
       const saved = await client.updateDocument(model.id, document.id, {
         expectedUpdatedAt: document.updatedAt,
         data: {

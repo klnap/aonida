@@ -1,4 +1,4 @@
-import { auth, api, modules, media, jobs } from '../src/application/facades.js'
+import { api, module, media, jobs } from '../src/application/facades.js'
 import { applicationPool } from '../src/database/postgres/owned-pool.js'
 import { expect, test } from 'vite-plus/test'
 import { Job } from '../../modules/jobs/jobs.js'
@@ -18,10 +18,10 @@ test('App document calls share a verified session and roll back with their opera
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const models = [
-      Model.collection({ name: 'productVariant', localization: 'none', fields: { title: text() } }),
-      Model.collection({ name: 'bulletin', localization: 'field', lifecycle: { drafts: true, revisions: true }, fields: { title: text({ localized: true }) } }),
-      Model.collection({ name: 'notice', localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() } }),
-      Model.collection({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } }),
+      Model({ name: 'productVariant', localization: 'none', schema: { title: text() } }),
+      Model({ name: 'bulletin', localization: 'field', lifecycle: { drafts: true, revisions: true }, schema: { title: text({ localized: true }) } }),
+      Model({ name: 'notice', localization: 'none', lifecycle: { drafts: true, revisions: true }, schema: { title: text() } }),
+      Model({ name: 'asset', localization: 'none', upload: true, schema: { title: text() } }),
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
     const plan = await diffSchema({ url, schema })
@@ -43,15 +43,15 @@ test('App document calls share a verified session and roll back with their opera
         return host.services.accessManagement.canUser(actor.id, 'catalog:checkAccess')
       },
       async run({ input }) {
-        expect(() => modules.has('catalog')).toThrow(/must declare/)
-        expect(auth.actor?.type).toBe('worker')
-        expect(auth.user).toBeUndefined()
+        expect(() => module.has('catalog')).toThrow(/must declare/)
+        expect(module.get('auth').current()?.type).toBe('worker')
+        expect(module.get('auth').getUser()).toBeUndefined()
         ran.push(input.id)
       },
     })
     let mapped: Request | undefined
     const host = await createAppHost({
-      modules: [{ name: 'catalog', operations: [checkCatalog], jobs: [audit],
+      modules: [{ name: 'catalog', modules: { required: ['auth'] }, operations: [checkCatalog], jobs: [audit],
         permissions: { 'checkAccess': 'Check catalog' },
         events: [updated], subscriptions: [app => app.events.on(updated, async ({ payload, eventId, actor }) => {
         expect(actor).toBeUndefined()
@@ -94,7 +94,7 @@ test('App document calls share a verified session and roll back with their opera
         method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' }, body: JSON.stringify(credentials),
       }), '127.0.0.1')
       const cookie = response.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
-      const identity = await host.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie } }))
+      const identity = await host.app.module.get('auth').authenticate(new Request(baseURL + '/', { headers: { cookie } }))
       if (identity.status !== 'ok') throw new Error(identity.status)
       const options = { actor: identity.actor }
       await preparePostgresSearch({ url, schema: host.services.schema })
@@ -229,8 +229,8 @@ test('App document calls share a verified session and roll back with their opera
       })
       const keyRequest = new Request(baseURL, { headers: { 'x-api-key': key.secret } })
       await withRequest(keyRequest, async () => {
-        expect(auth.actor).toMatchObject({ type: 'machine', id: 'key:' + key.id })
-        expect(auth.user).toBeUndefined()
+        expect(module.get('auth').current()).toMatchObject({ type: 'machine', id: 'key:' + key.id })
+        expect(module.get('auth').getUser()).toBeUndefined()
         await expect(api.execute(checkCatalog, {})).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       })
       const role = await host.services.accessManagement.createRole({ name: 'Reader', actorId: owner!.id,
@@ -245,31 +245,31 @@ test('App document calls share a verified session and roll back with their opera
       }), '127.0.0.1')
       const login = await signIn()
       const session = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
-      const reader = await host.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: session } }))
+      const reader = await host.app.module.get('auth').authenticate(new Request(baseURL + '/', { headers: { cookie: session } }))
       if (reader.status !== 'ok') throw new Error(reader.status)
       const access = { actor: reader.actor }
       const readerRequest = new Request(baseURL, { headers: { cookie: session } })
       const proof = new Request(baseURL, { headers: { authorization: 'test-proof' } })
-      expect(auth.actor).toBeUndefined()
-      expect(auth.user).toBeUndefined()
+      expect(module.get('auth').current()).toBeUndefined()
+      expect(module.get('auth').getUser()).toBeUndefined()
       mapped = request
-      expect((await auth.authenticate(proof, 'example')).status).toBe('forbidden')
+      expect((await module.get('auth').authenticate(proof, 'example')).status).toBe('forbidden')
       mapped = readerRequest
-      expect((await auth.authenticate(proof, 'other')).status).toBe('forbidden')
-      expect((await auth.authenticate(new Request(baseURL), 'example')).status).toBe('unauthenticated')
-      expect(await auth.authenticate(proof, 'example')).toMatchObject({ status: 'ok', actor: { id: reader.actor.id, superAdmin: false }, setCookies: [] })
+      expect((await module.get('auth').authenticate(proof, 'other')).status).toBe('forbidden')
+      expect((await module.get('auth').authenticate(new Request(baseURL), 'example')).status).toBe('unauthenticated')
+      expect(await module.get('auth').authenticate(proof, 'example')).toMatchObject({ status: 'ok', actor: { id: reader.actor.id, superAdmin: false }, setCookies: [] })
       await Promise.all([
         withRequest(request, async () => {
           expect((await tags.assigned(scope)).assignments[created.id]).toEqual([tag.id])
-          expect(auth.actor?.id).toBe(identity.actor.id)
+          expect(module.get('auth').current()?.id).toBe(identity.actor.id)
         }),
         withRequest(readerRequest, async () => {
           await expect(api.find({ model }, options)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
           expect((await api.find({ model })).results[0]?.id).toBe(created.id)
-          expect(auth.actor?.id).toBe(reader.actor.id)
-          expect(auth.user?.email).toBe(email)
-          expect(auth.user).toBe(auth.user)
-          expect(auth.user).toEqual({ email, id: reader.actor.id, name: 'Read Only', firstName: 'Read', lastName: 'Only' })
+          expect(module.get('auth').current()?.id).toBe(reader.actor.id)
+          expect(module.get('auth').getUser()?.email).toBe(email)
+          expect(module.get('auth').getUser()).toBe(module.get('auth').getUser())
+          expect(module.get('auth').getUser()).toEqual({ email, id: reader.actor.id, name: 'Read Only', firstName: 'Read', lastName: 'Only' })
           await expect(tags.remove(change)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
           await expect(tags.remove(change, options)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
         }),
@@ -421,7 +421,7 @@ test('App document calls share a verified session and roll back with their opera
       await expect(media.stat(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.execute(checkCatalog, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await sql`UPDATE public.session SET "expiresAt"=now()-interval '1 minute' WHERE "userId"=${userId}`
-      expect((await auth.authenticate(proof, 'example')).status).not.toBe('ok')
+      expect((await module.get('auth').authenticate(proof, 'example')).status).not.toBe('ok')
       await expect(withRequest(readerRequest, () => api.find({ model }))).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(sequence[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.search({ query: 'Blue' }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
@@ -430,13 +430,13 @@ test('App document calls share a verified session and roll back with their opera
       mapped = new Request(baseURL, { headers: {
         cookie: fresh.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; '),
       } })
-      expect((await auth.authenticate(proof, 'example')).status).toBe('ok')
+      expect((await module.get('auth').authenticate(proof, 'example')).status).toBe('ok')
       const [account] = await sql`SELECT version FROM public.cms_users WHERE user_id = ${userId}`
       await host.services.accessManagement.setUserStatus({
         userId, expectedVersion: Number(account!.version), status: 'inactive', actorId: owner!.id,
       })
-      expect((await auth.authenticate(proof, 'example')).status).not.toBe('ok')
-      await expect(withRequest(mapped, () => auth.user)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      expect((await module.get('auth').authenticate(proof, 'example')).status).not.toBe('ok')
+      await expect(withRequest(mapped, () => module.get('auth').getUser())).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     } finally { await host.close() }
   })
 }, 30000)
@@ -444,7 +444,7 @@ test('App document calls share a verified session and roll back with their opera
 test('failed or cancelled server processing preserves the original and creates no rendition', async () => {
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
-    const models = [Model.collection({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } })]
+    const models = [Model({ name: 'asset', localization: 'none', upload: true, schema: { title: text() } })]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
     const plan = await diffSchema({ url, schema })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })

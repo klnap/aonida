@@ -15,16 +15,16 @@ An author directory and articles can start in one file. Omitted localization mea
 
 ```ts
 import { Config, Model } from 'aonida'
-import { boolean, reference, text } from 'aonida/fields'
+import { boolean, relationship, text } from 'aonida/fields'
 
-export const author = Model.collection({ name: 'author', fields: { name: text() } })
-export const article = Model.collection({
+export const author = Model({ name: 'author', schema: { name: text() } })
+export const article = Model({
   name: 'article',
-  fields: {
+  schema: {
     title: text(),
     description: text(),
     featured: boolean({ localized: false }),
-    author: reference('author'),
+    author: relationship({ model: 'author' }),
   },
 })
 export default Config({ models: [author, article] })
@@ -53,46 +53,44 @@ A transfer to a different migration owner requires [reviewed adoption and replay
 Put these exports in `src/index.ts` of an ESM package. A warehouse limit belongs to inventory. Only the integration needs to know whether an order exists and fits the limit. This check is advisory. For a reservation, recheck the stock and document version inside an [authorized Operation](business-operations.md).
 
 ```ts
-import { api, Config, Model, Module, type ModulePeers } from 'aonida'
+import { api, Config, Model, Module, type ModulePeers, type ModuleServiceContext } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
 export const inventory = Module({
   name: 'inventory',
   options: z.strictObject({ limit: z.number().int().positive().default(5) }),
-  services: { limit: ({ options }) => options.limit },
-  api: ({ services }) => ({
-    fits: (units: number) => Number.isSafeInteger(units) && units > 0 && units <= services.limit,
-  }),
+  services: {
+    fits(units: number) { return Number.isSafeInteger(units) && units > 0 && units <= this.options.limit },
+  },
 })
 export const orders = Module({
   name: 'orders',
-  models: [Model.collection({ name: 'order', fields: { number: text() } })],
-  api: () => ({
+  models: [Model({ name: 'order', schema: { number: text() } })],
+  services: {
     exists: async (id: string) => !!await api.findById({ model: 'order', id }),
-  }),
+  },
 })
 
 type Peers = ModulePeers<typeof inventory | typeof orders> & {
   notifications: { send(id: string): Promise<void> }
 }
 
-export const inventoryOrders = Module<Peers>()({
+export const inventoryOrders = Module({
   name: 'inventoryOrders',
   modules: { required: ['inventory', 'orders'], optional: ['notifications'] },
-  api: ({ modules }) => ({
-    eligible: async (id: string, units: number) =>
-      modules.get('inventory').fits(units) && await modules.get('orders').exists(id),
-    hasNotifications: () => !!modules.optional('notifications'),
-    notify: (id: string) => modules.optional('notifications', service => service.send(id)),
-  }),
+  services: {
+    async eligible(this: ModuleServiceContext<unknown, Peers>, id: string, units: number) { return this.module.get('inventory').fits(units) && await this.module.get('orders').exists(id) },
+    hasNotifications(this: ModuleServiceContext<unknown, Peers>) { return this.module.has('notifications') },
+    notify(this: ModuleServiceContext<unknown, Peers>, id: string) { return this.module.optional('notifications', service => service.send(id)) },
+  },
 })
 
 export const warehouse = Config({ modules: [inventory({ limit: 100 }), orders, inventoryOrders] })
 export const stockOnly = Config({ modules: [inventory, orders({ enabled: false })] })
 ```
 
-Compose the host with named imports from your package. Calling `app.modules.get('inventoryOrders').eligible(id, 3)` within an authenticated scope uses the ordinary order read policy. Keep the `services` object private. Declare the APIs of direct peers in the type parameter and their names in `modules`. Startup rejects missing or disabled required peers, duplicates and dependency cycles. Optional calls skip an absent or disabled peer. Errors from an available callback propagate. Use an outbox subscriber or a job for external delivery after commit.
+Compose the host with named imports from your package. Calling `app.module.get('inventoryOrders').eligible(id, 3)` within an authenticated scope uses the ordinary order read policy. Declare the APIs of direct peers in the receiver type and their names in `modules`. Startup rejects missing or disabled required peers, duplicates and dependency cycles. Optional calls skip an absent or disabled peer. Errors from an available callback propagate. Use an outbox subscriber or a job for external delivery after commit.
 
 Only register the modules the host needs. Top-level imports execute JavaScript, so keep registration, service creation, subscriptions and scheduled work in framework declarations. A disabled declaration contributes no active handlers, permissions or UI. Close the App once during shutdown. Installed server code runs with process privileges. Review its source and migrations.
 
@@ -101,19 +99,19 @@ Only register the modules the host needs. Top-level imports execute JavaScript, 
 A shipping package needs a stock check even when its host has no delivery calendar. Import provider declarations as types so the package can compile independently of any host, including one that omits the optional integration. Use the actual peer packages as development dependencies.
 
 ```ts
-import { Module, type ModulePeers } from 'aonida'
+import { Module, type ModulePeers, type ModuleServiceContext } from 'aonida'
 import type { inventory } from '@warehouse/inventory'
 import type { calendar } from '@warehouse/calendar'
 
 type Peers = ModulePeers<typeof inventory | typeof calendar>
 
-export const shipping = Module<Peers>()({
+export const shipping = Module({
   name: 'shipping',
   modules: { required: ['inventory'], optional: ['calendar'] },
-  api: ({ modules }) => ({
-    available: (sku: string) => modules.get('inventory').availability({ sku }),
-    nextDelivery: () => modules.optional('calendar', peer => peer.nextDelivery()),
-  }),
+  services: {
+    available(this: ModuleServiceContext<unknown, Peers>, sku: string) { return this.module.get('inventory').availability({ sku }) },
+    nextDelivery(this: ModuleServiceContext<unknown, Peers>) { return this.module.optional('calendar', peer => peer.nextDelivery()) },
+  },
 })
 ```
 
@@ -147,9 +145,9 @@ The catalog owner explicitly accepts fields from review. This is required when u
 import { Config, Model, Module } from 'aonida'
 import { boolean, text } from 'aonida/fields'
 
-const product = Model.collection({
+const product = Model({
   name: 'product', localization: 'field', allowExtensions: ['review'],
-  fields: { sku: text({ unique: true }), name: text({ localized: true }) },
+  schema: { sku: text({ unique: true }), name: text({ localized: true }) },
 })
 const catalog = Module({ name: 'catalog', models: [product] })
 const review = Module({
@@ -175,9 +173,9 @@ import { text } from 'aonida/fields'
 
 export const inventory = Module({
   name: 'inventory', migrations: new URL('../migrations/owners/inventory/', import.meta.url),
-  models: [Model.collection({
+  models: [Model({
     name: 'stock', localization: 'field',
-    fields: {
+    schema: {
       serial: text({ encrypted: true, unique: true }),
       caption: text({ encrypted: true, localized: true, unique: true }),
     },
@@ -218,7 +216,7 @@ export function editorialPage(app: App, request: Request) {
 }
 ```
 
-Authentication establishes a scoped actor and correlation ID. Reusing the same request inside that scope shares its identity. Other requests authenticate independently. Invalid or expired credentials fail before the callback. Await the work before returning. Current permissions still apply to every protected call. Independent server calls can pass `{ actor: identity.actor }` after `app.auth.authenticate(request)` returns status `ok`.
+Authentication establishes a scoped actor and correlation ID. Reusing the same request inside that scope shares its identity. Other requests authenticate independently. Invalid or expired credentials fail before the callback. Await the work before returning. Current permissions still apply to every protected call. Independent server calls can pass `{ actor: identity.actor }` after `app.module.get('auth').authenticate(request)` returns status `ok`.
 
 Dashboard and Management handlers already establish their own execution boundaries. Local API calls in services, hooks and nested operations can inherit a current actor. Only a writable document transaction joins related writes. Use `app.api.execute` for an atomic business action. Jobs, workflows and durable event handlers run at separate boundaries. Carry stable references and use their supported authorization mechanisms. Never serialize a request actor into payloads.
 
@@ -325,14 +323,14 @@ const loans = Module({
   name: 'loans',
   modules: { required: ['inventory'], optional: ['notifications'] },
   permissions: { approve: { en: 'Approve loans', pl: 'Zatwierdzaj wypożyczenia' } },
-  api: { overdue: (due: number, now: number) => due < now },
+  services: { overdue: (due: number, now: number) => due < now },
 })
 export default Config({ modules: [inventory, loans] })
 ```
 
-Only functions on the API are public. Use the API factory when a method needs private application services. Keep helper functions local. Avoid callable properties and promise methods such as `then`. An approval operation must check `loans:approve` explicitly. Declaring a permission grants nothing. Preserve the action key when translating its label and never recycle a retired key for a different privilege.
+Only functions on the API are public. Access App services through `this.app` in a method. Keep helper functions local. Avoid callable properties and promise methods such as `then`. An approval operation must check `loans:approve` explicitly. Declaring a permission grants nothing. Preserve the action key when translating its label and never recycle a retired key for a different privilege.
 
-Declare direct required dependencies for static references, including nested relationship targets and permissions. Optional integrations can use `modules.optional('notifications', peer => peer.send(message))` with a typed peer. An absent provider skips the callback. A failing provider propagates its error. Never make a mandatory access check optional.
+Declare direct required dependencies for static references, including nested relationship targets and permissions. Optional integrations can use `module.optional('notifications', peer => peer.send(message))` with a typed peer. An absent provider skips the callback. A failing provider propagates its error. Never make a mandatory access check optional.
 
 To suspend lending, register `loans({ enabled: false })` and disable its mandatory dependents. Keep the declaration available to migration planning. When moving a model, remove its old registration in the same change, preserve model and field IDs, encryption settings and physical storage, and leave historical migrations with their original owner. Review the schema diff before applying anything. Moving a declaration alone should generate no DDL.
 

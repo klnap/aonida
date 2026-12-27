@@ -11,7 +11,7 @@ Models own document data. Modules register behavior, Operations run business log
 - createApp(config) composes one instance per application lifecycle. It owns PostgreSQL, MikroORM metadata, Kysely operations, authentication, configured providers, module event listeners, readiness, and orderly shutdown. startApp() is the HTTP host adapter over the same private application host; it is not another application factory.
 - AppConfig is defined in app.config.ts and contains database, models, modules, and providers, with explicit authentication, Dashboard, media, and delivery policy only where those integrations need it.
 - packages/aonida/src/application/ owns composition and lifecycle. packages/modules/ owns native domain models, operations, validation, business rules, and PostgreSQL query integrations. packages/providers/ owns replaceable technical adapters. The application composition boundary resolves dependencies once and validates deterministic module order and unique contributions.
-- `Config()` accepts explicit imports. `Model.collection()` and `Model.singleton()` share the keyed field normalizer with `Module()` block and extension declarations. Factories in `aonida/fields` retain the storage discriminators, including `checkbox` for `boolean()`. Root and module models enter one model registry. The compiled logical schema drives persistence metadata, validation, API projections, Dashboard metadata, and TypeGen. PostgreSQL is the supported database; MikroORM owns metadata and the connection lifecycle, while Kysely-backed SQL remains the runtime query path.
+- `Config()` accepts explicit imports. `Model()` and `Model({ singleton: true, … })` share the keyed field normalizer with `Module()` block and extension declarations. Factories in `aonida/fields` retain the storage discriminators, including `checkbox` for `boolean()`. Root and module models enter one model registry. The compiled logical schema drives persistence metadata, validation, API projections, Dashboard metadata, and TypeGen. PostgreSQL is the supported database; MikroORM owns metadata and the connection lifecycle, while Kysely-backed SQL remains the runtime query path.
 - Declared migration owners have independent histories in public. Model-owned storage overrides module ownership. Native Redirects can opt in. Required native services use the owner histories below. The application retains the immutable history of their original creation.
 - Model relationships are logical references expressed with `reference(to, { many })`. Target IDs and source-owned many-reference storage are ordinary indexed values, not PostgreSQL dependencies on target tables. Content checks all live references inside the transaction, including links carrying legacy weak metadata. Locale rows, revision rows, and relation source rows may retain only the exact foreign-key edges required by their owning model's storage lifecycle. Schema generation never drops a model's tables just because it is absent from the current configuration.
 - The Content module maintains a scalar `content_reference_index` as a transactional reverse-reference projection. It has no foreign keys into model or module tables. The same schema-aware extractor feeds this projection and integrity checks; source writes, publication changes, Trash, restoration, and permanent purge update it in their owning transaction. Model-level transaction advisory locks coordinate reindexing with document mutations. New and changed documents are indexed immediately; an existing model is not trusted to use the index until its schema fingerprint has been explicitly reindexed. Before that, integrity checks keep using the authoritative bounded scan. Unregistered source owners in the index make destructive impact analysis unavailable and block deletion without disclosing their document contents.
@@ -20,7 +20,7 @@ Models own document data. Modules register behavior, Operations run business log
 
 ## Capabilities and providers
 
-The public application exposes app.api, app.auth, app.notifications, app.email, app.media, app.storage, app.locale, app.events, app.jobs, and app.logger. Each capability belongs to its native module or the application foundation; technical providers are replaceable and optional where unrelated application work can proceed without them.
+The public application exposes app.api, app.module.get('auth'), app.notifications, app.email, app.media, app.storage, app.locale, app.events, app.jobs, and app.logger. Each capability belongs to its native module or the application foundation; technical providers are replaceable and optional where unrelated application work can proceed without them.
 
 - Only optional development Remote MCP OAuth uses Better Auth. PostgreSQL sessions and IAM records are authoritative. Protected setup, session verification, API-key grants, delegated OAuth grants, and operation access checks remain server-owned.
 - Email composes React Email messages and delegates delivery to the configured email adapter. The default development adapter does not deliver. Email send is synchronous; queued delivery must be explicitly requested by a feature.
@@ -80,11 +80,36 @@ The adapter supplies domain query contracts on the active EntityManager's Kysely
 
 The adoption manifest enumerates physical tables and required columns. PostgreSQL moves the tables in place with their indexes and constraints. Views follow relation identity. The Media transition updates text bodies of generated projection functions, including retained owners. Readiness compares owner histories and relations, checks for duplicate placement and rejects cross-schema foreign keys involving managed tables. This is a structural check, not a full drift comparison of every function or constraint.
 
+## Module boundaries
+
+Core modules and application modules follow the same convention. Directory names describe ownership. Registration is explicit and independent of file discovery.
+
+| Location | Responsibility |
+| --- | --- |
+| `index.ts` | Public imports for consumers and application composition |
+| `module.ts` | Default `Module()` declaration with named models and services |
+| `models/` | Default `Model()` declarations with keyed schemas |
+| `services/` | Business logic, both public and private, grouped as the author chooses |
+| `contracts/` | Shared types and explicitly exported contracts |
+| `dashboard/` | Browser registration, views and components |
+| `tests/` | Module behavior and contract tests |
+| `postgres/` | Optional persistence adapters, including Auth access control and layout preferences |
+
+Create a directory when it has a responsibility. Keep migrations in their existing owner history. Keep helpers next to the services that use them. Several functions may share a file. Only entries in `Module({ services: ... })` become facade methods. Neither an export from a file nor its location registers a service.
+
+Call a peer through `module.get()` with a declared direct dependency. Import shared types and policy functions through public contracts. Dependency Cruiser checks cross-module imports, including type-only references, in the framework and application module roots. Existing native dependencies are tracked separately in the [import inventory](native-module-boundaries.md).
+
+### Choosing a service context
+
+A pure function receives only its declared arguments. Use method syntax for inferred `this.options`, `this.module` and `this.app`. Arrow functions capture lexical `this`. In a separately compiled file use an explicit receiver contract when needed. Auth groups methods with `ThisType<AuthContext>` because it also needs host-owned authentication resources. Keep the receiver per App. Read the current actor, request and transaction at invocation time. Never cache them on a module.
+
+The App execution scope uses AsyncLocalStorage. Imported facades resolve the active App and owner on each call. Module lifecycle binds methods to an immutable receiver and checks direct dependencies even for captured methods. A service inherits active execution but has no automatic authorization or transaction boundary. Use [Operations](../aonida/business-operations.md) when a call requires validated input, access policy, transactional execution or exposure through a Management contract.
+
 ## Application composition and module lifetimes
 
 Each App owns one strict Awilix PROXY root in `application/service-container.ts`. Only the composition layer registers services. The root receives the existing database and schema by value. Lazy ordering, hierarchy, tags and media factories reuse domain functions. Publication and release scheduling resolve the registered Jobs singleton through a deferred accessor, replacing the forward mutable Jobs variable. Media cleanup resolves its service on demand. Jobs are resolved at startup to validate handlers. Keep explicit factories for content transactions, authentication, project initialization and workflow coordination.
 
-Private factories use distinct symbol keys per owner and service. The owner sees a frozen set of named getters. No cradle or DI contract crosses the application boundary. Awilix provides singleton, scoped and transient lifetimes. Ordinary requests allocate no DI scope. The existing per-App execution scope carries identity, correlation and transaction participation. Never inject request state into application singletons. Dependency declarations control visibility, while operation access and the current actor control authorization.
+The module lifecycle binds ordinary service methods to the owning App. The resolver enforces declared dependencies. Actor and transaction data are read from the active execution scope on each call.
 
 The host coordinates cancellation, draining and reverse owner cleanup, including partial setup. The container owns cache disposal. The host closes the existing database and configured providers under their respective ownership contracts. Never register the same cleanup in both places. See [module activation](../aonida/models-modules-providers.md#disable-remove-and-reactivate) before changing ownership.
 
@@ -94,7 +119,7 @@ Wave 1 covers module composition and extraction (16.1), trusted execution (16.2)
 
 ### 16.5 — Operations, automatic CRUD and unified module API
 
-The [operation contract](../aonida/business-operations.md) distinguishes queries and mutations. Module.api is the sole public server method surface. Private helpers remain ordinary code. A public descriptor compiles into the existing registry under module name plus method key. Explicitly named operations can also participate privately in workflows. No duplicate method, facade, controller, export or service registration is required. DI remains internal. Standard model actions go through the shared application API irrespective of declaration location.
+The [operation contract](../aonida/business-operations.md) distinguishes queries and mutations. Module.services is the sole public server method surface. Private helpers remain ordinary code. A public descriptor compiles into the existing registry under module name plus method key. Explicitly named operations can also participate privately in workflows. No duplicate method, facade, controller, export or service registration is required. DI remains internal. Standard model actions go through the shared application API irrespective of declaration location.
 
 Preserve model IDs, migration ownership and table identity during extraction. Use the existing relationship tables and integrity checks across owners. Avoid direct cross-owner foreign-key columns and separate Link declarations. Removing a relationship must not require rewriting unrelated records. Redirects stays disabled and excluded. Preserve its implementation and data.
 
@@ -105,15 +130,16 @@ Stages 16.6–16.8 implement application bindings, Management transport and comp
 Implemented server imports use the application-local [package mapping](../aonida/application.md#runtime-facades). Development and build generate bindings from the enabled module registry. A named export of the exact registered provider lets generation infer its API independently of the default configuration. See the [schema-derived fallback](../aonida/application.md#runtime-facades) for remaining recursive handlers.
 
 ```ts
-import { api, auth, cache, jobs, media, inventory, loans } from '#aonida/facades'
+import { api, module, cache, jobs, media, inventory, loans } from '#aonida/facades'
 
-const actor = auth.actor
-const user = auth.user
+const auth = module.get('auth')
+const actor = auth.current()
+const user = auth.getUser()
 const articles = await api.find({ model: 'article' })
 await loans.approve({ id: loanId, expectedVersion: 4 })
 ```
 
-Derive the facade from Module.name and Module.api for every owner. Omit empty facades. No flags, classes, duplicate registrations, service locator, manual resolve call or ordinary app prefix. Resolve at invocation under the current application, request, direct dependencies and transaction. Never introduce a mutable global application or user. External modules compile independently with portable typed dependencies.
+Derive the facade from Module.name and Module.services for every owner. Omit empty facades. No flags, classes, duplicate registrations, service locator, manual resolve call or ordinary app prefix. Resolve at invocation under the current application, request, direct dependencies and transaction. Never introduce a mutable global application or user. External modules compile independently with portable typed dependencies.
 
 Package-local imports map to generated JavaScript and adjacent declarations. An independent package cannot use the importing application's package map. Accept generated bindings at the application boundary and derive server peer types with ModulePeers. Treat serverless deployment and broader packaging matrices as unqualified.
 
@@ -165,14 +191,14 @@ Automatic ListView and DetailView use the same public contracts as external modu
 
 | Family | Members |
 | --- | --- |
-| Page | Header (Title, Description, Actions, Breadcrumbs), Content, Footer |
+| Page | Header (Title, Description, Controls, Breadcrumbs), Toolbar, Main, Aside, Footer |
 | ListView and DetailView | Root |
 | Toolbar | Start, End |
 | Tabs | Item |
 | Pagination | Previous, Next, Pages, PageSize, Summary |
-| Form | Main, Aside, Header, Footer, Section, Group, Row, Collapsible, Field, Fields, Array, Submit, Reset, Errors |
+| Form | Header, Footer, Section, Group, Row, Collapsible, Field, Fields, Array, Submit, Reset, Errors |
 
-Page.Header.Title reads the current resource title. Page.Header.Actions only arranges controls. Domain modules supply publication, history, presence and comments. Composer stays internal. Form.Section changes layout without changing data. Form.Group establishes a data path. Typed render callbacks bind field names to a model. Independent JSX children cannot inherit generic arguments from a parent.
+Page.Title reads the current resource title. Page.Controls only arranges controls. Domain modules supply publication, history, presence and comments. Composer stays internal. Form.Section changes layout without changing data. Form.Group establishes a data path. Typed render callbacks bind field names to a model. Independent JSX children cannot inherit generic arguments from a parent.
 
 ##### Example Usage
 
@@ -180,16 +206,14 @@ A registrar can place the author beside the article editor and retain the existi
 
 ```tsx
 <DetailView.Root model="article" id={id}>
-  <Page>
-    <Page.Header><Page.Header.Title /></Page.Header>
-    <Page.Content>
-      <Form>
-        <Form.Main><Form.Field name="title" /></Form.Main>
-        <Form.Aside><Form.Field name="author" /></Form.Aside>
-        <Form.Footer><Form.Submit /></Form.Footer>
-      </Form>
-    </Page.Content>
-  </Page>
+  <Form>
+    <Page>
+      <Page.Header><Page.Title /></Page.Header>
+      <Page.Toolbar><Page.Controls><Form.Submit /></Page.Controls></Page.Toolbar>
+      <Page.Main><Form.Field name="title" /></Page.Main>
+      <Page.Aside><Form.Field name="author" /></Page.Aside>
+    </Page>
+  </Form>
 </DetailView.Root>
 
 <Form operation={loans.extend} defaultValues={{ id: loan.id, expectedVersion: loan.version }}>

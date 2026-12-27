@@ -5,11 +5,11 @@ import { OperationError } from 'aonida/errors'
 const model = 'cards'
 // Exercise the migration-only rank field on a legacy collection.
 const cards = {
-  ...Model.collection({
+  ...Model({
     name: model,
     localization: 'none',
     lifecycle: { drafts: true, revisions: true },
-    fields: { title: text(), position: number() },
+    schema: { title: text(), position: number() },
   }),
   manualOrderField: 'position',
 }

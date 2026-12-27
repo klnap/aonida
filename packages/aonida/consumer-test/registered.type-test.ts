@@ -1,7 +1,7 @@
 import {
   api,
   jobs,
-  modules,
+  module,
   storage,
   workflows,
   Config,
@@ -20,12 +20,12 @@ const access = { permission: 'documents:read' } as const
 const input = z.object({ id: z.string() })
 const config = Config({
   database: { url: 'postgres://localhost/example' },
-  models: [Model.collection({ name: 'article', fields: { title: text(), slug: text() } })],
+  models: [Model({ name: 'article', schema: { title: text(), slug: text() } })],
   providers: { storage: { backups: localStorage({ id: 'backups' }) } },
   modules: [
     Module({
       name: 'catalog',
-      api: () => ({ count: () => 1 }),
+      services: { count: () => 1 },
       operations: [
         Operation.mutation({ name: 'catalog.read', input, access, run: ({ input }) => input.id }),
       ],
@@ -51,7 +51,7 @@ declare module 'aonida' {
 }
 
 declare const actor: Actor
-const count: number = modules.get('catalog').count()
+const count: number = module.get('catalog').count()
 const id: string = await api.execute('catalog.read', { id: '1' })
 const hit = await api.search({ model: 'article', query: 'example' })
 const name: 'article' | undefined = hit.results[0]?.model
@@ -75,9 +75,9 @@ await api.find({ model: 'article', select: { missing: true } })
 // @ts-expect-error wrong input
 await api.execute('catalog.read', { id: false })
 // @ts-expect-error unknown peer
-modules.get('orders')
+module.get('orders')
 // @ts-expect-error wrong return type
-const bad: string = modules.get('catalog').count()
+const bad: string = module.get('catalog').count()
 // @ts-expect-error invalid job argument
 await jobs.enqueue('catalog.sync', { id: false })
 // @ts-expect-error invalid workflow input

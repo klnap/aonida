@@ -28,7 +28,7 @@ const cases = [
 ]
 test.each(cases)('%s compiles, preserves valid values and rejects malformed values', (name, valid, invalid, options) => {
   const declaration = fields[name](options)
-  const model = Model.collection({ name: 'catalog', fields: { code: declaration } })
+  const model = Model({ name: 'catalog', schema: { code: declaration } })
   expect(compileAppSchema({ models: [model] }).models[0].fields[0].validate.parse(valid)).toEqual(valid)
   expect(declaration.validate.safeParse(invalid).success).toBe(false)
 })

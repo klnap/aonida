@@ -1,3 +1,4 @@
+import { localExpression, serverOnly } from 'aonida/models/field-dependencies'
 import { validDate, validDateTime } from 'aonida/models/validation'
 import type { CompiledField, CompiledModel } from "aonida/models/schema"
 import type { ComputationExpression } from 'aonida/models/types'
@@ -62,7 +63,7 @@ function dependsOnExternalRecords(expression: ComputationExpression, model: Comp
     return expression.values.some(value => dependsOnExternalRecords(value, model, seen))
   }
   if ('left' in expression) return dependsOnExternalRecords(expression.left, model, seen) || dependsOnExternalRecords(expression.right, model, seen)
-  if (expression.op === 'not') return dependsOnExternalRecords(expression.value, model, seen)
+  if (expression.op === 'not' || expression.op === 'uppercase') return dependsOnExternalRecords(expression.value, model, seen)
   if (expression.op === 'if') return dependsOnExternalRecords(expression.condition, model, seen) || dependsOnExternalRecords(expression.then, model, seen) || dependsOnExternalRecords(expression.else, model, seen)
   return false
 }
@@ -127,6 +128,11 @@ function inspectExpression(
       exactKeys(value, ['op', 'values'], model, owner)
       if (!Array.isArray(value.values) || value.values.length < 2 || value.values.length > 32 || value.values.some(item => child(item) !== 'boolean')) invalid(`Boolean ${value.op} at "${model.id}.${owner.path}" requires 2 to 32 boolean operands.`)
       return 'boolean'
+    }
+    case 'uppercase': {
+      exactKeys(value, ['op', 'value'], model, owner)
+      if (child(value.value) !== 'string') invalid('Uppercase requires a string field.')
+      return 'string'
     }
     case 'not': {
       exactKeys(value, ['op', 'value'], model, owner)
@@ -203,7 +209,7 @@ function validatePublicDependencies(model: CompiledModel, owner: CompiledField, 
     } else if (expression.op === 'concat' || expression.op === 'coalesce' || expression.op === 'and' || expression.op === 'or') expression.values.forEach(visit)
     else if (expression.op === 'add' || expression.op === 'subtract' || expression.op === 'multiply' || expression.op === 'divide') { visit(expression.left); visit(expression.right) }
     else if (expression.op === 'equal' || expression.op === 'notEqual' || expression.op === 'lessThan' || expression.op === 'lessThanOrEqual' || expression.op === 'greaterThan' || expression.op === 'greaterThanOrEqual') { visit(expression.left); visit(expression.right) }
-    else if (expression.op === 'not') visit(expression.value)
+    else if (expression.op === 'not' || expression.op === 'uppercase') visit(expression.value)
     else if (expression.op === 'if') { visit(expression.condition); visit(expression.then); visit(expression.else) }
   }
   visit(owner.expression!)
@@ -280,7 +286,8 @@ export async function evaluateComputedFields(
   for (const field of fields) {
     if (field.type === 'generated' && include === 'all' && Object.hasOwn(source, field.name)) continue
     const budget = { nodes: 0, chargeRead }
-    const result = await evaluate(field.expression!, { ...context, ...(field.precision !== undefined ? { precision: field.precision } : {}), ...(field.scale !== undefined ? { scale: field.scale } : {}), ...(field.roundingMode !== undefined ? { roundingMode: field.roundingMode } : {}) }, data, budget, async (relation, reference, targetField) => {
+    const local = localExpression(field.expression!, path => readPath(data, path))
+    const result = local !== serverOnly ? local : await evaluate(field.expression!, { ...context, ...(field.precision !== undefined ? { precision: field.precision } : {}), ...(field.scale !== undefined ? { scale: field.scale } : {}), ...(field.roundingMode !== undefined ? { roundingMode: field.roundingMode } : {}) }, data, budget, async (relation, reference, targetField) => {
       chargeRead()
       if (!context.resolver) throw new RangeError(`Computed field "${field.name}" requires relationship access.`)
       return context.resolver.read({ relation, reference, field: targetField, ...(field.localized && context.locale ? { locale: context.locale } : {}), stage: context.stage })
@@ -325,7 +332,7 @@ export function expressionFieldPaths(expression: ComputationExpression): string[
     case 'lookup': case 'aggregate': return [expression.relation]
     case 'concat': case 'coalesce': case 'and': case 'or': return expression.values.flatMap(expressionFieldPaths)
     case 'add': case 'subtract': case 'multiply': case 'divide': case 'equal': case 'notEqual': case 'lessThan': case 'lessThanOrEqual': case 'greaterThan': case 'greaterThanOrEqual': return [...expressionFieldPaths(expression.left), ...expressionFieldPaths(expression.right)]
-    case 'not': return expressionFieldPaths(expression.value)
+    case 'uppercase': case 'not': return expressionFieldPaths(expression.value)
     case 'if': return [...expressionFieldPaths(expression.condition), ...expressionFieldPaths(expression.then), ...expressionFieldPaths(expression.else)]
     default: return []
   }
@@ -398,6 +405,10 @@ async function evaluate(
         if (sawNull) return null
         return expression.op === 'and' ? true : false
       }
+      case 'uppercase': {
+        const value = await evaluate(expression.value, context, data, budget, lookup, depth + 1)
+        return typeof value === 'string' ? value.toUpperCase() : ''
+      }
       case 'not': {
         const value = await evaluate(expression.value, context, data, budget, lookup, depth + 1)
         return typeof value === 'boolean' ? !value : null
@@ -457,6 +468,7 @@ function expressionType(context: ComputationContext, expression: ComputationExpr
     const scalar = source ? resultType(source) : relation?.itemType
     return expression.op === 'aggregate' && expression.operation === 'average' && scalar === 'bigInteger' ? 'decimal' : scalar
   }
+  if (expression.op === 'uppercase') return 'string'
   if (expression.op === 'literal') return expression.valueType
   if (expression.op === 'field') {
     const field = findFieldPath(model.fields, expression.path)

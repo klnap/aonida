@@ -4,12 +4,12 @@ import { importExportModule } from '../../modules/content-transfer/module.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'brochures'
-const brochures = Model.collection({
+const brochures = Model({
   name: model,
   localization: 'field',
-  fields: {
+  schema: {
     info: group({
-      fields: {
+      schema: {
         code: text({ localized: false }),
         label: text({ localized: true }),
         pages: number({ localized: false }),

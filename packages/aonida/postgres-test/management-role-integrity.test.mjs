@@ -238,7 +238,7 @@ test('a module grant takes effect and is revoked on the same Dashboard session',
   const loans = Module({
     name: 'loans',
     permissions: { approve: 'Approve a loan' },
-    api: {
+    services: {
       approve: Operation.mutation({
         access: { permission: 'loans:approve', humanOnly: true },
         management: true,

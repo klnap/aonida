@@ -35,5 +35,5 @@ export const ListView = Object.assign(function ListView(props: List) {
 }, { Root: ListRoot })
 
 export const DetailView = Object.assign(function DetailView(props: Detail) {
-  return <Page className="gap-y-3 sm:gap-y-3"><DetailRoot {...props} /></Page>
+  return <Page><DetailRoot {...props} /></Page>
 }, { Root: DetailRoot })

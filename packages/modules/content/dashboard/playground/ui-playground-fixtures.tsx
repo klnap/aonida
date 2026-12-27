@@ -1,3 +1,4 @@
+import { useEditorForm, EditorFormProvider } from 'aonida/dashboard/models/editor-form.js'
 import { Icon, Button, Container, Heading, Text } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { filterGroups } from 'aonida/contracts/dashboard'
@@ -5,7 +6,6 @@ import { mediaFilterComparison } from 'aonida/contracts/dashboard'
 import { useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { FormProvider, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { CommentEntry, CommentIdentity, CommentPage, CommentThreadView } from '@aonida/modules/browser'
@@ -338,7 +338,7 @@ function EditorialFixtureContent({ client }: { client: FixtureDashboardClient })
   const jsonOpener = useRef<HTMLButtonElement>(null)
   const activeCommentsOpener = useRef<HTMLElement | null>(null)
   const fieldEditorTarget = useRef<HTMLDivElement>(null)
-  const form = useForm<Record<string, unknown>>({ defaultValues: { body: client.sampleDocument.body } })
+  const form = useEditorForm({ defaultValues: { body: client.sampleDocument.body } })
   const fieldLabel = t('developer.uiPlayground.fixtures.bodyLabel')
   const field = { name: 'body', path: 'body', type: 'richText', dataType: 'richText', localized: true, required: false, label: fieldLabel }
   const fieldCommentTarget: CommentTarget = { anchor: { scope: 'localized', path: ['body'], locale: 'en' }, label: t('developer.uiPlayground.fixtures.fixtureFieldContext') }
@@ -375,9 +375,9 @@ function EditorialFixtureContent({ client }: { client: FixtureDashboardClient })
       <Container className="grid min-w-0 content-start gap-4">
         <Heading level="h2">{t('developer.uiPlayground.fixtures.richText')}</Heading>
         <Text size="small" id="fixture-rich-text-description" className="text-ui-fg-subtle">{t('developer.uiPlayground.fixtures.richTextDescription')}</Text>
-        <FormProvider {...form}>
+        <EditorFormProvider form={form}>
           <RichTextFieldEditor field={field} disabled={false} name="body" client={client} locale="en" focused={false} focusLabel={fieldLabel} describedBy="fixture-rich-text-description" onCloseFocus={() => undefined} restoreFieldFocus={() => undefined} />
-        </FormProvider>
+        </EditorFormProvider>
       </Container>
     </div>
     <Container className="grid min-w-0 content-start gap-4">
@@ -398,7 +398,7 @@ function EditorialFixtureContent({ client }: { client: FixtureDashboardClient })
       fields={[field]} opener={activeCommentsOpener} onContextChange={setComments}
       onRevealField={() => {
         fieldEditorTarget.current?.scrollIntoView({ block: 'center' })
-        form.setFocus('body')
+        form.focus('body')
       }} />
   </>
 }

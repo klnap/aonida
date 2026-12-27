@@ -1,3 +1,4 @@
+import { useAppForm, useField } from '../form-hooks.js'
 import { Icon } from '../../components/ui/icon.js'
 import { perspectiveFilterExpression } from '../../api/dashboard-queries.js'
 import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../../workspace/collection-field-renames.js'
@@ -111,7 +112,9 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
   const prompt = useDashboardPrompt()
   const key = storageKey(storageScope, modelId)
   const [views, setViews] = useState<SavedView[]>([])
-  const [name, setName] = useState('')
+  const viewForm = useAppForm({ defaultValues: { name: '' }, onSubmit: () => save() })
+  const nameField = useField({ form: viewForm, name: 'name' })
+  const name = nameField.state.value
   const [error, setError] = useState<DashboardMessage>()
   const nameId = useId()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -149,7 +152,7 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
     const nextView = { id: existing?.id ?? crypto.randomUUID(), name: cleanName, state: editing === 'rename' && existing ? existing.state : sanitizeState(value, allowedFields, allowedSorts, columns) }
     if (!persist(existing ? views.map(view => view.id === existing.id ? nextView : view) : [...views, nextView])) return
     if (!existing) onApply(nextView.state, nextView.id)
-    setName('')
+    nameField.handleChange('')
     setError(undefined)
     setEditing(null)
   }
@@ -182,7 +185,7 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
   }
   const edit = (mode: 'save' | 'rename') => {
     setError(undefined)
-    setName(mode === 'rename' ? active?.name ?? '' : '')
+    nameField.handleChange(mode === 'rename' ? active?.name ?? '' : '')
     setEditing(mode)
   }
   const viewsLabel = t('collections.views.ariaLabel', { view: active?.name ?? t('collections.views.default'), modified: changed ? t('collections.views.modifiedSuffix') : '' })
@@ -225,10 +228,10 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
         event.preventDefault()
         trigger.current?.focus({ preventScroll: true })
       }}>
-        <form className="grid gap-3" onSubmit={event => { event.preventDefault(); save() }}>
+        <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void viewForm.handleSubmit() }}>
           <div className="grid gap-1">
             <Label htmlFor={nameId}>{editing === 'rename' ? t('collections.views.renameTitle') : t('collections.views.newName')}</Label>
-            <Input id={nameId} required maxLength={64} value={name} onChange={event => setName(event.target.value)} />
+            <Input id={nameId} required maxLength={64} value={name} onChange={event => nameField.handleChange(event.target.value)} />
           </div>
           {error && <Text size="small" role="alert" className="text-ui-fg-error">{messageText(t, error)}</Text>}
           <div className="flex flex-wrap justify-end gap-2">

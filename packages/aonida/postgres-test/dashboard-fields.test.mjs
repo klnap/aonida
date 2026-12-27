@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
 const models = [
-  Model.collection({
+  Model({
     name: 'managed',
     dashboard: { layout: { primary: [
       { type: 'row', fields: ['title'], legend: 'Copy', collapsible: true },
@@ -14,7 +14,7 @@ const models = [
       'phone', 'weight', 'country', 'city', 'extras', 'region', 'summary',
     ] } },
     localization: 'none',
-    fields: {
+    schema: {
       title: text(),
       region: text({ required: { field: 'country', equals: 'PL' },
         dashboard: { condition: { and: [{ field: 'country', exists: true }, { not: { field: 'country', equals: 'DE' } }] } } }),

@@ -6,7 +6,7 @@ export interface CompiledIndex extends ModelIndex {
   readonly localized: boolean
 }
 
-export function compileIndexes(model: string, fields: readonly CompiledField[], indexes: readonly ModelIndex[] = []): CompiledIndex[] {
+export function compileIndexes(model: string, fields: readonly CompiledField[], indexes: readonly ModelIndex[] = [], clocks?: import("./defaults.js").Clocks): CompiledIndex[] {
   const available = new Map<string, CompiledField>()
   const result: CompiledIndex[] = []
   const seen = new Set<string>()
@@ -38,13 +38,13 @@ export function compileIndexes(model: string, fields: readonly CompiledField[], 
     let localized: boolean | undefined
     for (const path of where ? [...paths, where.field] : paths) {
       const field = available.get(path)
-      if (!field && !['createdAt', 'updatedAt'].includes(path)) invalid(`Unknown or unsupported scalar path "${path}".`)
+      if (!field && !(path === 'createdAt' && clocks?.createdAt !== false || path === 'updatedAt' && clocks?.updatedAt !== false)) invalid(`Unknown or unsupported scalar path "${path}".`)
       const scope = field?.localized ?? false
       if (localized !== undefined && localized !== scope) invalid('All keys and predicates must share one physical table.')
       localized = scope
     }
     if (localized && paths.length > 31) invalid('Localized indexes reserve a key for locale.')
-    const signature = JSON.stringify([paths, where?.field, where?.exists])
+    const signature = JSON.stringify([paths, !!index.unique, where?.field, where?.exists])
     if (seen.has(signature)) invalid('Duplicate ordered keys and predicate.')
     seen.add(signature)
     if (!where && paths.length === 1) {

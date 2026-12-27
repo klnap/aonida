@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vite-plus/test'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
-import { createAuthentication } from '../../modules/auth/authentication.js'
+import { createAuthentication } from '../../modules/auth/index.js'
 
 // Provider verdicts are isolated. Aonida owns grant persistence and live validation.
 const createOAuthClient = vi.fn()
@@ -9,7 +9,7 @@ const oauth2Consent = vi.fn()
 const handler = vi.fn()
 const verify = vi.fn()
 let claims
-vi.mock('../../modules/auth/development-oauth.js', async importOriginal => {
+vi.mock('../../modules/auth/services/authentication/development-oauth.js', async importOriginal => {
   const { developmentOAuth } = await importOriginal()
   return { developmentOAuth: () => ({
     ...developmentOAuth(),

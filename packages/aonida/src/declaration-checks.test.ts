@@ -5,7 +5,7 @@ import { expect, test } from 'vite-plus/test'
 import { suggestion } from './declaration-checks.js'
 import { Config } from './application/config.js'
 import { diagnosticFromError } from './execution/health.js'
-import { Model, reference, text } from './models/declarations.js'
+import { Model, relationship, text } from './models/declarations.js'
 
 test('offers one close registered name without resolving ambiguities or correcting input', () => {
   expect(suggestion('cateogry', ['category', 'tag'])).toBe('category')
@@ -16,8 +16,8 @@ test('offers one close registered name without resolving ambiguities or correcti
 
 test('only local inspection receives registry hints', () => {
   const database = { url: 'postgres://localhost/example' }
-  const category = Model.collection({ name: 'category', fields: { title: text() } })
-  const product = Model.collection({ name: 'product', fields: { category: reference('cateogry') } })
+  const category = Model({ name: 'category', schema: { title: text() } })
+  const product = Model({ name: 'product', schema: { category: relationship({ model: 'cateogry' }) } })
   const cases = [
     [{ database, moduless: ['private'] }, 'modules'],
     [{ database, authentication: { requireEmailCdoe: true } }, 'requireEmailCode'],
@@ -40,7 +40,7 @@ test('only local diagnostics locate unregistered operation permissions', () => {
     const reserve = Operation.mutation({ input: z.object({}), access, run: () => undefined })
     let thrown: unknown
     try {
-      Config({ database: { url: 'postgres://localhost/example' }, models: [], modules: [Module({ name: 'catalog', api: { reserve } })] })
+      Config({ database: { url: 'postgres://localhost/example' }, models: [], modules: [Module({ name: 'catalog', services: { reserve } })] })
     } catch (cause) { thrown = cause }
     expect(diagnosticFromError(thrown, '/project')).toMatchObject({
       code: 'INVALID_CONFIG', subject: `operations.catalog.reserve.access.${key}`, suggestion: 'documents:write',

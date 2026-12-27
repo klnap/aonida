@@ -26,19 +26,19 @@ Use `Root` to supply the layout. The heading reads the current resource label. T
 import { DataTable, ListView, Page, Pagination, Toolbar } from 'aonida/dashboard'
 
 <ListView.Root model="article">
-  <Page.Root>
+  <Page>
     <Page.Header>
-      <Page.Header.Title />
-      <Page.Header.Actions>
+      <Page.Title />
+      <Page.Controls>
         <Toolbar.Start>Editorial</Toolbar.Start>
         <Toolbar.End>Articles</Toolbar.End>
-      </Page.Header.Actions>
+      </Page.Controls>
     </Page.Header>
-    <Page.Content>
+    <Page.Main>
       <DataTable columns={['title']} pagination={false} />
-    </Page.Content>
+    </Page.Main>
     <Page.Footer><Pagination /></Page.Footer>
-  </Page.Root>
+  </Page>
 </ListView.Root>
 ```
 
@@ -51,13 +51,13 @@ import { DetailView, Form, Page } from 'aonida/dashboard'
 
 <DetailView.Root model="article" id={id}>
   <Page>
-    <Page.Header><Page.Header.Title /></Page.Header>
-    <Page.Content>
+    <Page.Header><Page.Title /></Page.Header>
+    <Page.Main>
       <Form>
-        <Form.Main><Form.Field name="title" /></Form.Main>
+        <Form.Field name="title" />
         <Form.Footer><Form.Submit /></Form.Footer>
       </Form>
-    </Page.Content>
+    </Page.Main>
   </Page>
 </DetailView.Root>
 ```

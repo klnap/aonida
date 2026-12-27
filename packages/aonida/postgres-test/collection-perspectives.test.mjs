@@ -91,11 +91,11 @@ test(
   60000,
 )
 
-const notices = Model.collection({
+const notices = Model({
   name: 'notices',
   lifecycle: { drafts: true, revisions: true },
   localization: 'none',
-  fields: { title: text(), note: text() },
+  schema: { title: text(), note: text() },
 })
 test(
   'publication filters follow actual differences, including null transitions and reversions',

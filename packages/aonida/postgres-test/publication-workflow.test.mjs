@@ -6,11 +6,11 @@ import { fixture, processReady } from './testing/workflows.js'
 
 test('workflow publication rolls back a complete sibling and can be resubmitted after localized repair', async () => {
   const model = 'bulletins'
-  const declaration = Model.collection({
+  const declaration = Model({
     name: model,
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
-    fields: { title: text({ localized: true, required: true }) },
+    schema: { title: text({ localized: true, required: true }) },
   })
   const input = z.object({ id: z.string(), expectedVersion: z.number() })
   const access = { permission: 'publication:publish' }

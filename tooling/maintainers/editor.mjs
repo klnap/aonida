@@ -8,12 +8,12 @@ const source = `
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 import { createClient } from '@aonida/sdk'
-const article = Model.collection({ name: 'article', fields: { title: text({ required: true }) } })
+const article = Model({ name: 'article', schema: { title: text() } })
 const modelName = article.name
 const required = article.fields[0]!.required
 const client = createClient({ url: 'https://example.test' })
 client.resolveRedirect('/home')
-text({ requred: true })
+text({ sensitve: true })
 `
 const options = {
   module: ts.ModuleKind.NodeNext,
@@ -43,9 +43,9 @@ try {
   }))
   assert.deepEqual(
     diagnostics.map((d) => d.name),
-    ['requred'],
+    ['sensitve'],
   )
-  assert.match(diagnostics[0].message, /required/)
+  assert.match(diagnostics[0].message, /sensitive/)
   for (const [prefix, expected] of [
     ['client.', ['find', 'findOne', 'findById', 'single', 'count', 'query', 'resolveRedirect']],
     ['article.fields[0]!.', ['name', 'required', 'type']],

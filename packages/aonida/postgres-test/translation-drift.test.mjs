@@ -3,11 +3,11 @@ import { customScenario } from './testing/management.mjs'
 import { Model, text } from '../src/models/declarations.js'
 
 const model = 'dispatch'
-const story = Model.collection({
+const story = Model({
   name: model,
   localization: 'field',
   lifecycle: { drafts: true, revisions: true },
-  fields: { title: text({ localized: true }), subtitle: text({ localized: true }), slug: text() },
+  schema: { title: text({ localized: true }), subtitle: text({ localized: true }), slug: text() },
 })
 const drift = (exercise) => customScenario([story], exercise, [], { sourceLocale: 'en' })
 test(
@@ -144,7 +144,7 @@ test(
 )
 
 test('all-language sheets have a write version even without publication or an active translation', () =>
-  customScenario([Model.collection({ name: model, localization: 'field', fields: { title: text({ localized: true }) } })],
+  customScenario([Model({ name: model, localization: 'field', schema: { title: text({ localized: true }) } })],
     async ({ services: { api }, dashboard }) => {
       const client = await dashboard()
       const { id, version } = await api.create({ model, locale: 'en', data: { title: 'News' } })

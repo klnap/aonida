@@ -4,7 +4,7 @@ import { compileAppSchema } from '../src/application/app-services.js'
 import { customScenario } from './testing/management.mjs'
 
 const name = 'customer'
-const model = fields => Model.collection({ name, localization: 'none', fields, lifecycle: { drafts: false, revisions: false } })
+const model = fields => Model({ name, localization: 'none', schema: fields, lifecycle: { drafts: false, revisions: false } })
 test('rejects unknown and circular dependencies and conflicting choice declarations', () => {
   const compile = fields => compileAppSchema({ models: [model(fields)] })
   const options = async () => ['x']

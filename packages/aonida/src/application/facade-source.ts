@@ -2,11 +2,11 @@ import { ConfigurationError } from '../errors.js'
 import { validModuleName } from '../models/module-definition.js'
 
 export const services = [
-  'api', 'auth', 'cache', 'email', 'events', 'importExport', 'jobs', 'locale',
+  'api', 'module', 'cache', 'email', 'events', 'importExport', 'jobs', 'locale',
   'logger', 'media', 'notifications', 'rateLimit', 'storage', 'tags', 'workflows',
 ]
 const reserved = new Set([
-  ...services, 'modules', 'rbac',
+  ...services, 'auth',
   ...('arguments await break case catch class const continue debugger default delete do else enum ' +
     'eval export extends false finally for function if implements import in instanceof interface let ' +
     'new null package private protected public return static super switch this throw true try typeof ' +
@@ -16,7 +16,7 @@ const reserved = new Set([
 /** Emit only static application bindings. No App or module implementation is captured. */
 export function facadeSource(entries: readonly { name: string; methods: readonly string[] | undefined }[]) {
   const lines = [
-    "import { modules, OperationError } from 'aonida'",
+    "import { module, OperationError } from 'aonida'",
     "export { " + services.join(', ') + " } from 'aonida'",
   ]
   const names = new Set<string>()
@@ -27,13 +27,13 @@ export function facadeSource(entries: readonly { name: string; methods: readonly
     if (!validModuleName(name) || name.includes('-') || reserved.has(name))
       throw new ConfigurationError('Invalid or reserved facade: ' + name)
     if (!methods) {
-      // Factory methods cannot be enumerated without executing user code.
+      // The first link precedes configuration loading.
       lines.push(
         'export const ' + name + ' = new Proxy(Object.freeze(Object.create(null)), {',
         '  get(_, key) {',
         '    if (typeof key !== "string" || key === "then") return',
         '    return (...args) => {',
-        '      const method = modules.get("' + name + '")[key]',
+        '      const method = module.get("' + name + '")[key]',
         '      if (!method) throw new OperationError("INVALID_OPERATION", "Missing method ' + name + '." + key)',
         '      return method(...args)',
         '    }',
@@ -50,7 +50,7 @@ export function facadeSource(entries: readonly { name: string; methods: readonly
       seen.add(key)
       lines.push(
         '  ' + JSON.stringify(key) + '(...args) {',
-        '    const method = modules.get("' + name + '")[' + JSON.stringify(key) + ']',
+        '    const method = module.get("' + name + '")[' + JSON.stringify(key) + ']',
         '    if (!method) throw new OperationError("INVALID_OPERATION", "Missing method ' + name + '.' + key + '")',
         '    return method(...args)',
         '  },',

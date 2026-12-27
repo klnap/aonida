@@ -1,3 +1,4 @@
+import { isBuiltin } from 'node:module'
 import { createServer as createHttpServer } from 'node:http'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -40,13 +41,24 @@ const serverFiles = /(?:^|\/)(?:(?:aonida|cms)\.config\.[cm]?[jt]s|[^/]+\.server
 // The pure Zod field-rule validator is deliberately shared by server validation and Dashboard clipboard handling.
 const browserEntries = /^(?:dashboard\/(?:modules\/[a-z-]+|i18n|assets\/content-icons\.js|(?:api|components|extensions|hooks|i18n|layouts|models|navigation|playground|workspace)\/(?:[\w-]+\/)*[\w-]+\.js)|contracts\/dashboard|models\/(?:identity|i18n|exact-number|measurement|kebab-case|validation)|errors|icons|dashboard(?:\.css|-contract)?|browser|media(?:\/react|\/image-processing)?|rich-text(?:\/react|\/toc)?|sdk|ui(?:\/react)?)$/
 
-function browserBoundary(): PluginOption {
+function browserBoundary(root: string): PluginOption {
   return {
     name: 'aonida:dashboard-browser-boundary',
     enforce: 'pre',
-    resolveId(source, importer) {
+    async resolveId(source, importer) {
       const specifier = source.split('?')[0]!
-      if (/^@aonida\/(?:runtime\/postgres|http|cli|mcp)(?:\/|$)/.test(specifier) ||
+      if (importer && !importer.includes('/node_modules/') && /\.(?:rules|shared)\.[cm]?[jt]s$/.test(importer.split('?')[0]!)) {
+        if (source === 'zod' || source === 'zod/v4') return
+        if (!/^\.\.?\/[\w./-]+\.shared\.[jt]s$/.test(source))
+          this.error('Public model rules may only import Zod or local *.shared.ts helpers.')
+        const result = await this.resolve(source, importer, { skipSelf: true })
+        if (!result || result.external || !/\.shared\.[jt]s$/.test(result.id))
+          this.error('Expected a browser-safe shared module.')
+        await browserPath(root, root, result.id, 'shared helper')
+        if (!/\.shared\.[jt]s$/.test(await realpath(result.id))) this.error('Invalid shared helper target.')
+        return result
+      }
+      if (isBuiltin(specifier) || specifier.startsWith('bun:') || /^@aonida\/(?:runtime\/postgres|http|cli|mcp)(?:\/|$)/.test(specifier) ||
         /^aonida(?:\/|$)/.test(specifier) &&
         !browserEntries.test(specifier.replace(/^aonida\/?/, ''))) {
         this.error(`Server package ${specifier} cannot be imported by the Dashboard${importer ? ` (imported from ${relative(process.cwd(), importer)})` : ''}.`)
@@ -82,6 +94,26 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
   const nativeExtensions = nativeModules.map((_, index) => `native${index}`).join(', ')
   const dependencies = Object.fromEntries((project.modules ?? []).filter(item => item.enabled !== false).map(item =>
     [item.name, [...(item.modules?.required ?? []), ...(item.modules?.optional ?? [])]]))
+  // The host imports public callbacks, never the model entry or its server graph.
+  const imports: string[] = []
+  const bindings: string[] = []
+  const models = [...project.models, ...(project.modules ?? []).flatMap(module =>
+    module.enabled === false ? [] : module.models ?? [])]
+  for (const { id } of models) {
+    if (!/^[a-zA-Z][\w-]*$/.test(id)) continue
+    const paths = [`models/${id}.rules.ts`, `src/models/${id}.rules.ts`]
+    let found = false
+    for (const path of paths) {
+      if (!await Bun.file(resolve(root, path)).exists()) continue
+      if (found) throw new Error('Duplicate public rule module for ' + id)
+      found = true
+      const entry = await browserPath(root, host, path, 'model rules')
+      if (!/\.rules\.ts$/.test(await realpath(resolve(root, path)))) throw new Error('Invalid public rule module.')
+      const name = 'modelRules' + imports.length
+      imports.push(`import ${name} from ${JSON.stringify(entry)}`)
+      bindings.push(`${JSON.stringify(id)}: ${name}`)
+    }
+  }
   const stylesheet = project.dashboard?.styles
   const extension = browserEntry
     ? `import config from ${JSON.stringify(await browserPath(root, host, browserEntry, 'dashboard.entry'))}\n`
@@ -104,8 +136,9 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
     writeFile(resolve(host, 'main.js'), `import { diagnosticsDashboardPage, mountDashboard } from 'aonida/dashboard'
 import ${JSON.stringify(css)}
 ${nativeImports}
+${imports.join('\n')}
 ${extension}
-mountDashboard(document.getElementById('root'), { ...config, pages: [diagnosticsDashboardPage, ...(config.pages ?? [])] }, [${nativeExtensions}], ${JSON.stringify(dependencies)})
+mountDashboard(document.getElementById('root'), { ...config, pages: [diagnosticsDashboardPage, ...(config.pages ?? [])] }, [${nativeExtensions}], ${JSON.stringify(dependencies)}, { ${bindings.join(', ')} })
 `),
   ])
   return {
@@ -123,7 +156,7 @@ mountDashboard(document.getElementById('root'), { ...config, pages: [diagnostics
         '@base-ui/utils/store',
         'react-i18next',
         // Keep the host FormProvider and lazily loaded Rich Text editor on one context.
-        'react-hook-form',
+        '@tanstack/react-form',
         'react-dom/client',
         '@tanstack/react-query',
         '@tanstack/react-router',
@@ -135,7 +168,7 @@ mountDashboard(document.getElementById('root'), { ...config, pages: [diagnostics
     },
     root: host,
     base: '/dashboard/',
-    plugins: [browserBoundary(), react(), stylesheet || sourceDirectory ? tailwindcss() : false],
+    plugins: [browserBoundary(root), react(), stylesheet || sourceDirectory ? tailwindcss() : false],
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: sourceDirectory ? [

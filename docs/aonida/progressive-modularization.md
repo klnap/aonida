@@ -21,11 +21,11 @@ Set `DATABASE_URL` to a disposable development database. In `models.ts` define t
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const product = Model.collection({
-  name: 'product', localization: 'none', fields: { title: text() },
+export const product = Model({
+  name: 'product', localization: 'none', schema: { title: text() },
 })
-export const category = Model.collection({
-  name: 'category', localization: 'none', fields: { title: text() },
+export const category = Model({
+  name: 'category', localization: 'none', schema: { title: text() },
 })
 ```
 
@@ -50,7 +50,7 @@ aonida models:inspect product --storage
 Finish protected project setup and select a locale. In an authenticated server handler with permission to create and read both models, save some content.
 
 ```ts
-const identity = await app.auth.authenticate(request)
+const identity = await app.module.get('auth').authenticate(request)
 if (identity.status !== 'ok') throw new Error('Sign in first')
 const options = { actor: identity.actor }
 await app.api.create({ model: 'category', data: { title: 'Kitchen' } }, options)

@@ -7,7 +7,7 @@ import { playgroundMigrations, withDatabase } from '../../../tooling/testing/pos
 import { migrate } from '../src/database/postgres/migrations.js'
 import { createAppHost } from '../src/application/instance.js'
 import { memoryCache } from '../src/providers/cache/memory.js'
-import { cache, importExport, modules } from '../src/application/facades.js'
+import { cache, importExport, module } from '../src/application/facades.js'
 
 test('only successful hosts become defaults and draining scopes cannot cross hosts', async () => {
   await withDatabase(async (url) => {
@@ -53,7 +53,7 @@ test('only successful hosts become defaults and draining scopes cannot cross hos
     try {
       await started.promise
       expect(importExport.available).toBe(false)
-      expect(modules.has('second')).toBe(false)
+      expect(module.has('second')).toBe(false)
       await cache.set('key', 'first')
       release.resolve()
       const second = await pending
@@ -113,14 +113,14 @@ test('model validators and hooks restore their owning module during root writes'
   const feature = Module({
     name: 'catalog',
     models: [
-      Model.collection({
+      Model({
         name: 'item',
         localization: 'none',
-        fields: {
+        schema: {
           title: text({
             validate: ({ schema }) =>
               schema.superRefine(() => {
-                expect(() => modules.has('catalog')).toThrow(/must declare/)
+                expect(() => module.has('catalog')).toThrow(/must declare/)
                 calls.push('validate')
               }),
           }),
@@ -131,7 +131,7 @@ test('model validators and hooks restore their owning module during root writes'
       {
         model: 'item',
         beforeCreate() {
-          expect(() => modules.has('catalog')).toThrow(/must declare/)
+          expect(() => module.has('catalog')).toThrow(/must declare/)
           calls.push('hook')
         },
       },
@@ -141,7 +141,7 @@ test('model validators and hooks restore their owning module during root writes'
     await api.create({ model: 'item', data: { title: 'Book' } }, { actor })
     expect(calls).toContain('validate')
     expect(calls).toContain('hook')
-    expect(modules.has('catalog')).toBe(true)
+    expect(module.has('catalog')).toBe(true)
   })
 })
 

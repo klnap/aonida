@@ -4,8 +4,8 @@ import { Model, text } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 
 const model = 'dispatch'
-const story = Model.collection({ name: model, lifecycle: { drafts: true, revisions: true }, localization: 'field',
-  fields: { title: text({ localized: true, required: true }), subtitle: text({ localized: true }), sku: text() } })
+const story = Model({ name: model, lifecycle: { drafts: true, revisions: true }, localization: 'field',
+  schema: { title: text({ localized: true, required: true }), subtitle: text({ localized: true }), sku: text() } })
 const filter = (state, code = 'en') => ({ $translation: { eq: 'coverage:' + state + ':' + code } })
 test('coverage participates in the authorized query before selection, count and pagination', () =>
   customScenario([story], async ({ services: { project, api }, dashboard, sql }) => {
@@ -58,8 +58,8 @@ test('coverage participates in the authorized query before selection, count and 
   }, [], { sourceLocale: 'pl' }), 60000)
 
 test('partial fields, regional fallback and record rules never imply complete translations', () => {
-  const restricted = Model.collection({ name: 'regional', lifecycle: { drafts: true, revisions: true },
-    fields: { title: text() }, access: { read: () => ({ title: { eq: 'Visible' } }) } })
+  const restricted = Model({ name: 'regional', lifecycle: { drafts: true, revisions: true },
+    schema: { title: text() }, access: { read: () => ({ title: { eq: 'Visible' } }) } })
   return customScenario([story, restricted], async ({ services: { project, api }, request, anonymous, login, deliveries, password }) => {
     await project.registerLocale({ code: 'en-GB', fallback: 'en' })
     const { id, version } = await api.create({ model, locale: 'pl', data: { title: 'Tytuł', subtitle: 'Podtytuł' } })

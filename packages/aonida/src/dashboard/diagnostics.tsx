@@ -31,25 +31,27 @@ function DiagnosticsPage() {
   if (query.error) return <ErrorPanel title={t('settings.diagnostics.title')} error={query.error} retry={() => void query.refetch()} retrying={query.isFetching} />
   const checks = query.data.checks
   return <Page>
-    <Page.Header title={t('settings.diagnostics.title')} subtitle={t('settings.diagnostics.description')} />
-    <Section>
-      <Section.Header><Section.Title>{t('settings.diagnostics.capabilities')}</Section.Title>
-        <Text size="small" className="text-ui-fg-subtle">{t('settings.diagnostics.refresh')}</Text>
-      </Section.Header>
-      <Section.Body>
-        {checks.length === 0 ? <Text>{t('settings.diagnostics.empty')}</Text> : <ul className="divide-y divide-ui-border-base">
-          {checks.map(check => <li key={`${check.capability}:${check.code}`} className="grid min-w-0 gap-2 py-4 first:pt-0 last:pb-0">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <Heading level="h3" className="wrap-anywhere">{check.capability}</Heading>
-              <StatusBadge color={colors[check.status]}>{t(`settings.diagnostics.status.${check.status}`)}</StatusBadge>
-            </div>
-            <Text className="wrap-anywhere">{check.message}</Text>
-            {check.remediation && <Text size="small" className="wrap-anywhere text-ui-fg-subtle">{t('settings.diagnostics.next', { action: check.remediation })}</Text>}
-            {check.location && <Text size="small" className="font-mono text-ui-fg-subtle">{check.location.file}:{check.location.line}:{check.location.column}</Text>}
-            {check.correlationId && <Text size="small" className="font-mono text-ui-fg-subtle">{t('settings.diagnostics.correlation', { id: check.correlationId })}</Text>}
-          </li>)}
-        </ul>}
-      </Section.Body>
-    </Section>
+    <Page.Header><div className="min-w-0"><Page.Title>{t('settings.diagnostics.title')}</Page.Title><Page.Description>{t('settings.diagnostics.description')}</Page.Description></div></Page.Header>
+    <Page.Main>
+      <Section>
+        <Section.Header><Section.Title>{t('settings.diagnostics.capabilities')}</Section.Title>
+          <Text size="small" className="text-ui-fg-subtle">{t('settings.diagnostics.refresh')}</Text>
+        </Section.Header>
+        <Section.Body>
+          {checks.length === 0 ? <Text>{t('settings.diagnostics.empty')}</Text> : <ul className="divide-y divide-ui-border-base">
+            {checks.map(check => <li key={`${check.capability}:${check.code}`} className="grid min-w-0 gap-2 py-4 first:pt-0 last:pb-0">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <Heading level="h3" className="wrap-anywhere">{check.capability}</Heading>
+                <StatusBadge color={colors[check.status]}>{t(`settings.diagnostics.status.${check.status}`)}</StatusBadge>
+              </div>
+              <Text className="wrap-anywhere">{check.message}</Text>
+              {check.remediation && <Text size="small" className="wrap-anywhere text-ui-fg-subtle">{t('settings.diagnostics.next', { action: check.remediation })}</Text>}
+              {check.location && <Text size="small" className="font-mono text-ui-fg-subtle">{check.location.file}:{check.location.line}:{check.location.column}</Text>}
+              {check.correlationId && <Text size="small" className="font-mono text-ui-fg-subtle">{t('settings.diagnostics.correlation', { id: check.correlationId })}</Text>}
+            </li>)}
+          </ul>}
+        </Section.Body>
+      </Section>
+    </Page.Main>
   </Page>
 }

@@ -8,20 +8,20 @@ import {
   group,
   computed,
   generated,
-  reference,
+  relationship,
 } from '../src/models/declarations.js'
-import { fieldPermissionId } from '../../modules/auth/permissions.js'
+import { fieldPermissionId } from '../../modules/auth/index.js'
 
 const field = (path) => ({ op: 'field', path })
 const double = (path) => ({
   resultType: 'number',
   expression: { op: 'add', left: field(path), right: field(path) },
 })
-const rates = Model.collection({
+const rates = Model({
   name: 'rates',
   localization: 'none',
-  fields: {
-    detail: group({ fields: { amount: number() } }),
+  schema: {
+    detail: group({ schema: { amount: number() } }),
     annual: computed(double('detail.amount')),
     total: generated(double('annual')),
   },
@@ -33,12 +33,12 @@ const sum = (path) =>
     resultType: 'number',
     expression: { op: 'aggregate', relation: 'rates', operation: 'sum', field: path },
   })
-const quotes = Model.collection({
+const quotes = Model({
   name: 'quotes',
   localization: 'none',
-  fields: {
-    rate: reference('rates'),
-    rates: reference('rates', { many: true }),
+  schema: {
+    rate: relationship({ model: 'rates' }),
+    rates: relationship({ model: 'rates', multiple: true }),
     virtual: lookup('annual'),
     materialized: lookup('total'),
     combined: sum('total'),
@@ -122,22 +122,22 @@ test(
 )
 
 test('a lookup of a line-item total requires both the collection and its numeric input', () => {
-  const invoices = Model.collection({
+  const invoices = Model({
     name: 'invoices',
     localization: 'none',
-    fields: {
-      lines: array({ fields: { amount: number() } }),
+    schema: {
+      lines: array({ schema: { amount: number() } }),
       total: computed({
         resultType: 'number',
         expression: { op: 'aggregate', relation: 'lines', field: 'amount', operation: 'sum' },
       }),
     },
   })
-  const orders = Model.collection({
+  const orders = Model({
     name: 'orders',
     localization: 'none',
-    fields: {
-      invoice: reference('invoices'),
+    schema: {
+      invoice: relationship({ model: 'invoices' }),
       charge: computed({
         resultType: 'number',
         expression: { op: 'lookup', relation: 'invoice', field: 'total' },
@@ -179,12 +179,12 @@ test('a lookup of a line-item total requires both the collection and its numeric
 }, 60000)
 
 test('list totals and item counts use independent grants without requiring unrelated row fields', () => {
-  const batches = Model.collection({
+  const batches = Model({
     name: 'batches',
     localization: 'none',
-    fields: {
+    schema: {
       weights: primitiveList({ itemType: 'number' }),
-      items: array({ fields: { cost: number() } }),
+      items: array({ schema: { cost: number() } }),
       weight: computed({
         resultType: 'number',
         expression: { op: 'aggregate', relation: 'weights', operation: 'sum' },
@@ -195,11 +195,11 @@ test('list totals and item counts use independent grants without requiring unrel
       }),
     },
   })
-  const shipment = Model.collection({
+  const shipment = Model({
     name: 'shipments',
     localization: 'none',
-    fields: {
-      batch: reference('batches'),
+    schema: {
+      batch: relationship({ model: 'batches' }),
       weight: computed({
         resultType: 'number',
         expression: { op: 'lookup', relation: 'batch', field: 'weight' },
@@ -243,11 +243,11 @@ test('list totals and item counts use independent grants without requiring unrel
 test('reading an aggregate through a second relationship still checks the final model and source field', () => {
   const through = (field) =>
     computed({ resultType: 'number', expression: { op: 'lookup', relation: 'quote', field } })
-  const orders = Model.collection({
+  const orders = Model({
     name: 'orders',
     localization: 'none',
-    fields: {
-      quote: reference('quotes'),
+    schema: {
+      quote: relationship({ model: 'quotes' }),
       amount: through('combined'),
       units: through('count'),
       first: through('virtual'),

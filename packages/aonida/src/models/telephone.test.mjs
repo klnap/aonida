@@ -27,7 +27,7 @@ test('rejects surrounding text, invalid assignments, ambiguous types and disallo
 })
 
 test('rejects unsupported or contradictory telephone declarations', () => {
-  const compile = options => compileAppSchema({ models: [Model.collection({ name: 'contacts', fields: { phone: telephone(options) } })] })
+  const compile = options => compileAppSchema({ models: [Model({ name: 'contacts', schema: { phone: telephone(options) } })] })
   for (const options of [{ countries: [] }, { countries: ['ZZ'] }, { defaultCountry: 'UK' }, { types: ['unknown'] },
     { countries: ['PL'], defaultCountry: 'DE' }, { countries: ['PL'], dashboard: { preferredCountries: ['GB'] } }])
     expect(() => compile(options)).toThrow(/telephone/)

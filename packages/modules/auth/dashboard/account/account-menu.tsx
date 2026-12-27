@@ -27,10 +27,10 @@ export function AccountMenu() {
   return <DropdownMenu>
     <SidebarMenu>
       <SidebarMenuItem>
-        <SidebarMenuButton className="h-11 gap-2.5 py-0 ps-1 rtl:has-[>svg:last-child]:pr-1"
+        <SidebarMenuButton className="h-10 gap-2.5 py-0 ps-1 rtl:has-[>svg:last-child]:pr-1 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-1!"
           tooltip={accountName} render={<DropdownMenu.Trigger ref={trigger} />}>
-          <Avatar className="size-7" fallback={accountName.slice(0, 2)} src={avatar ? client.avatarURL(avatar) : undefined} />
-          <Text as="span" size="xsmall" leading="compact" className="min-w-0 flex-1 truncate text-start">{accountName}</Text>
+          <Avatar className="size-7 group-data-[collapsible=icon]:size-6" fallback={accountName.slice(0, 2)} src={avatar ? client.avatarURL(avatar) : undefined} />
+          <Text as="span" size="xsmall" leading="compact" className="min-w-0 flex-1 truncate text-start group-data-[collapsible=icon]:sr-only">{accountName}</Text>
           <Icon icon={dashboardIcons.control.selector} className="pointer-events-none ms-auto text-ui-fg-subtle group-data-[collapsible=icon]:hidden" />
         </SidebarMenuButton>
       </SidebarMenuItem>

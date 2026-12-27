@@ -7,13 +7,13 @@ import type { TextField } from './types.js'
 const load = createRequire(import.meta.url)
 let validator: typeof import('validator') | undefined
 const formats = () => validator ??= load('validator') as typeof import('validator')
-type Common = Pick<TextField, 'required' | 'localized' | 'immutable' | 'label' | 'description' | 'trackChanges' | 'encrypted' | 'sensitive'>
+type Common = Pick<TextField, 'localized' | 'immutable' | 'label' | 'description' | 'trackChanges' | 'encrypted' | 'sensitive'>
 type Scalar = Common & Pick<TextField, 'index' | 'unique' | 'trim' | 'case' | 'unicode'>
 
 function format(name: string, maximum: number, accepts: (value: string) => boolean) {
   const validate = z.string().refine(value => value.length > 0 && value.length <= maximum && !/[\u0000-\u001f\u007f]/.test(value) && accepts(value),
     'Invalid ' + name + '.')
-  return (options: Scalar = {}) => text({ ...options, maxLength: maximum, validate })
+  return (options: Scalar = {}) => text({ ...options, validate: validate })
 }
 
 export const barcode = format('EAN barcode', 14, value => /^\d+$/.test(value) && formats().isEAN(value))

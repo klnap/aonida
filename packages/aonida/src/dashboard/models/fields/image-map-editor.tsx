@@ -1,10 +1,10 @@
+import { useEditorInstance, useSelection } from '../editor-form.js'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DashboardClient } from '../../api/client.js'
 import type { DashboardField } from 'aonida/contracts/dashboard'
 import { Button } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
-import { useFormContext, useWatch } from 'react-hook-form'
 
 type Point = { x: number; y: number }
 type Geometry = ({ type: 'point' } & Point) | ({ type: 'rectangle'; width: number; height: number } & Point) | { type: 'polygon'; points: Point[] }
@@ -23,8 +23,8 @@ function drawable(shape?: Geometry) {
 }
 
 export function ImageMapFieldControl({ client, field, disabled }: Props) {
-  const { control, setValue } = useFormContext()
-  const value = useWatch({ control, name: field.name })
+  const { control, write: writeField } = useEditorInstance()
+  const value = useSelection({ control, name: field.name })
   const { t } = useTranslation('dashboard')
   const label = useId()
   const source = value?.source
@@ -38,7 +38,7 @@ export function ImageMapFieldControl({ client, field, disabled }: Props) {
   const geometry = drawable(marker?.geometry)
   if (!source?.assetId || !source.model) return null
   const write = (rows: Marker[]) => {
-    if (!disabled) setValue(field.name + '.markers', rows, { shouldDirty: true, shouldValidate: true })
+    if (!disabled) writeField(field.name + '.markers', rows)
   }
   const add = (geometry: Geometry) => {
     if (disabled || markers.length >= 500) return

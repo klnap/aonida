@@ -1,6 +1,6 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
 const packages = ['packages/create-aonida', 'packages/aonida', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'packages/providers/storage/local', 'packages/providers/storage/sanity', 'packages/providers/translation/deepl', 'packages/providers/upload/cloudflare', 'apps/playground', 'apps/web', 'apps/playground/modules/example']
-const { readFileSync, readdirSync } = require('node:fs')
+const { existsSync, readFileSync, readdirSync } = require('node:fs')
 const { join } = require('node:path')
 const manifests = new Map(packages.map(directory => {
   const pkg = JSON.parse(readFileSync(join(__dirname, directory, 'package.json'), 'utf8'))
@@ -29,8 +29,23 @@ function requireAcyclicPackages() {
 
 requireAcyclicPackages()
 
+// Enforce module ownership for type-only dependencies as well as runtime imports.
+const moduleRoots = ['packages/modules', ...packages.map(dir => dir + '/modules')
+  .filter(dir => existsSync(join(__dirname, dir)))]
+const moduleOwners = moduleRoots.flatMap(root => readdirSync(join(__dirname, root), { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && !['dist', 'node_modules', 'coverage'].includes(entry.name))
+  .map(entry => root + '/' + entry.name))
+const escapePath = path => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 module.exports = {
   forbidden: [
+    ...moduleOwners.map(owner => ({
+      name: 'module-private-' + owner.replace(/\//g, '-'),
+      severity: 'error',
+      comment: 'Use a public contract or the registered service facade of the owning module.',
+      from: { path: '^(?:' + moduleRoots.map(escapePath).join('|') + ')/', pathNot: '^' + escapePath(owner) + '/' },
+      to: { path: '^' + escapePath(owner) + '/(?:services|models|internal|postgres)/' },
+    })),
     {
       name: 'production-not-test-support',
       comment: 'Move reusable code to a production module. Test fixtures and harnesses must stay outside the distribution.',

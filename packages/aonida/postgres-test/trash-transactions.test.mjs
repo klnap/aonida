@@ -3,11 +3,11 @@ import { customScenario } from './testing/management.mjs'
 import { Model, text } from '../src/models/declarations.js'
 
 const model = 'memos'
-const memos = Model.collection({
+const memos = Model({
   name: model,
   localization: 'none',
   lifecycle: { drafts: true, revisions: true },
-  fields: { title: text() },
+  schema: { title: text() },
 })
 function scenario(name, exercise) {
   test(

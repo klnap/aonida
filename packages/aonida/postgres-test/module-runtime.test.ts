@@ -1,4 +1,4 @@
-import { api as local, cache, modules, jobs, events } from '../src/application/facades.js'
+import { api as local, cache, module, jobs, events } from '../src/application/facades.js'
 import { expect, test } from 'vite-plus/test'
 import { Job } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
@@ -21,10 +21,10 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
     await migrate({ url, folder: playgroundMigrations })
     const model = 'reservation'
     const models = [
-      Model.collection({
+      Model({
         name: model,
         localization: 'field',
-        fields: { title: text({ localized: true }) },
+        schema: { title: text({ localized: true }) },
       }),
     ]
     const schema = compilePostgresSchema(compileAppSchema({ models }))
@@ -41,9 +41,9 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       input: z.string(),
       async run({ app, ctx, input }) {
         expect(ctx.locale).toBe('en')
-        expect(() => modules.has('inventory')).toThrow(/must declare/)
-        expect(() => app.modules.has('loans')).toThrow(/must declare/)
-        expect(() => modules.has('loans')).toThrow(/must declare/)
+        expect(() => module.has('inventory')).toThrow(/must declare/)
+        expect(() => app.module.has('loans')).toThrow(/must declare/)
+        expect(() => module.has('loans')).toThrow(/must declare/)
         await expect(local.execute('loans.issue', true)).rejects.toMatchObject({ code: 'MODULE_DEPENDENCY_NOT_DECLARED' })
         expect(await cache.set('transaction', input)).toBe(false)
         const doc = await local.create({ model, data: { title: input } })
@@ -56,7 +56,7 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
     const inventory = Module({
       name: 'inventory',
       events: [event],
-      api: { reserve }, jobs: [job],
+      services: { reserve }, jobs: [job],
     })
     const issue = Operation.mutation({
       name: 'loans.issue',
@@ -64,11 +64,11 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       input: z.boolean(),
       async run({ app, ctx, input }) {
         expect(ctx.app).toBe(app)
-        expect(() => ctx.app.modules.has('notifications')).toThrow(/must declare/)
-        const api = modules.get('inventory') as { reserve(title: string): Promise<string> }
+        expect(() => ctx.app.module.has('notifications')).toThrow(/must declare/)
+        const api = module.get('inventory') as { reserve(title: string): Promise<string> }
         const id = await api.reserve('Book')
-        expect(modules.has('inventory')).toBe(true)
-        expect(modules.optional('absent')).toBeUndefined()
+        expect(module.has('inventory')).toBe(true)
+        expect(module.optional('absent')).toBeUndefined()
         expect((await app.api.find({ pagination: { total: true }, model })).results.map((doc) => doc.id)).toEqual([id])
         if (!input) throw Error('rollback probe')
         return id
@@ -82,8 +82,8 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       qualityRules: [{
         id: 'availability',
         evaluate({ documentId }) {
-          expect(modules.has('inventory')).toBe(true)
-          expect(() => modules.has('notifications')).toThrow(/must declare/)
+          expect(module.has('inventory')).toBe(true)
+          expect(() => module.has('notifications')).toThrow(/must declare/)
           reviewed.add(documentId)
           return []
         },
@@ -105,8 +105,8 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
           app.events.on(
             event,
             ({ payload, app }) => {
-              expect(() => app.modules.has('inventory')).toThrow(/must declare/)
-              expect(() => modules.has('inventory')).toThrow(/must declare/)
+              expect(() => app.module.has('inventory')).toThrow(/must declare/)
+              expect(() => module.has('inventory')).toThrow(/must declare/)
               delivered.push(payload)
             },
             { id: 'notifications.reserved' },
@@ -157,7 +157,7 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
         permissions: [grant],
       })
       const actor = await login(host, credentials.email, credentials.password)
-      const api = host.app.modules.get('inventory') as { reserve(title: string): Promise<string> }
+      const api = host.app.module.get('inventory') as { reserve(title: string): Promise<string> }
       await expect(api.reserve('Book')).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(
         host.app.api.execute(issue, false, { actor, locale: 'en' }),
@@ -167,13 +167,13 @@ test('scoped APIs retain authority and transaction, dormant durable subscription
       const id = await host.app.api.execute(issue, true, { actor, locale: 'en' })
       await host.runRequest(actor, 'studio', async () => {
         await host.services.api.inspectQuality({ model, id, locale: 'en', stage: 'draft' })
-        expect(modules.has('notifications')).toBe(true)
+        expect(module.has('notifications')).toBe(true)
       })
       expect([...reviewed]).toEqual([id])
       expect(await pending()).toHaveLength(1)
       await host.app.close()
       host = await open(false)
-      expect(host.app.modules.has('notifications')).toBe(false)
+      expect(host.app.module.has('notifications')).toBe(false)
       const disabledActor = await login(host, credentials.email, credentials.password)
       await expect(
         host.app.api.execute(send, 'hello', { actor: disabledActor }),

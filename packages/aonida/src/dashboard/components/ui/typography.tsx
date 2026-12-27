@@ -17,5 +17,5 @@ export function Text({ as: Element = 'p', size = 'base', leading, className, ...
 }
 const titles = { h1: 'h1-core', h2: 'h2-core', h3: 'h3-core' }
 export function Heading({ level: Tag = 'h2', className, ...props }: ComponentProps<'h2'> & { level?: keyof typeof titles }) {
-  return <Tag className={cn(titles[Tag], 'text-ui-fg-base', className)} {...props} />
+  return <Tag className={cn(titles[Tag], 'font-sans font-medium text-ui-fg-base', className)} {...props} />
 }

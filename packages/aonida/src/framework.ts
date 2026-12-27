@@ -1,14 +1,14 @@
 export type { AppConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from "../../modules/localization/configuration.js"
 export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationProvider, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from "../../modules/localization/translation.js"
 export { deterministicTranslationProvider } from "../../modules/localization/providers/translation-providers.js"
-export { andRecordAccess, matchesRecordCondition, mergeRecordPatch, orRecordAccess, recordAccessContext, resolveRecordAccessRule } from "../../modules/auth/record-access.js"
-export type { ModelRecordAccess, RecordAccessContext, RecordAccessOperation, RecordAccessResult, RecordAccessRule, RecordAccessUser } from "../../modules/auth/record-access.js"
+export { andRecordAccess, matchesRecordCondition, mergeRecordPatch, orRecordAccess, recordAccessContext, resolveRecordAccessRule } from "../../modules/auth/index.js"
+export type { ModelRecordAccess, RecordAccessContext, RecordAccessOperation, RecordAccessResult, RecordAccessRule, RecordAccessUser } from "../../modules/auth/index.js"
 export type { DelegatedActor, HumanActor, MachineActor, RestrictedActor } from './contracts/actor.js'
-export { authorizeAccess, authorizeHumanPermissions, isPermission, permissions } from "../../modules/auth/authorization.js"
-export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from "../../modules/auth/authorization.js"
-export { PermissionRegistry, authorizeModuleAccess, corePermissions, fieldPermissionId, authorizeRoleFieldWrite, roleHasEveryFieldGrant } from "../../modules/auth/permissions.js"
-export { createAccessManagementAPI } from "../../modules/auth/access-management.js"
-export type { AccessManagementAPI, AccessManagementOptions, EffectiveUserAccess } from "../../modules/auth/access-management.js"
+export { authorizeAccess, authorizeHumanPermissions, isPermission, permissions } from "../../modules/auth/index.js"
+export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from "../../modules/auth/index.js"
+export { PermissionRegistry, authorizeModuleAccess, corePermissions, fieldPermissionId, authorizeRoleFieldWrite, roleHasEveryFieldGrant } from "../../modules/auth/index.js"
+export { createAccessManagementAPI } from "../../modules/auth/index.js"
+export type { AccessManagementAPI, AccessManagementOptions, EffectiveUserAccess } from "../../modules/auth/index.js"
 export type { ActiveAccessUser } from './database/types.js'
 export { consoleEmailAdapter, createEmailService } from './providers/email/index.js'
 export type { EmailAdapter, EmailAdapterResult, EmailAddress, EmailAttachment, EmailConfig, EmailInput, EmailMessage, EmailService, EmailTemplateContent } from './providers/email/index.js'
@@ -27,7 +27,7 @@ export type { ContentSearchInput, ContentSearchResult, ContentSearchHit, ModelSe
 export { searchFilename } from "../../modules/content/search.js"
 export { validateValue as validateContentFieldValue } from "../../modules/content/validation.js"
 export { Model, FieldType } from './models/declarations.js'
-export type { ModelDashboardConfig, Reference } from './models/declarations.js'
+export type { ModelDashboardConfig } from './models/declarations.js'
 export type { LocalDocument as Document } from '../../modules/content/types.js'
 export type { TrustedActor as Actor } from './contracts/actor.js'
 export { Job, JobError } from "../../modules/jobs/jobs.js"
@@ -36,7 +36,7 @@ export type { PublicationSchedule, PublicationScheduleAPI, PublicationScheduleIn
 export type { PublicationScheduleStatus } from './database/types.js'
 export type { ContentRelease, ContentReleaseAPI, ContentReleaseInput } from "../../modules/content/publication/content-releases.js"
 export type { ContentReleaseExecutionRecord, ContentReleaseStatus, StoredContentRelease, StoredContentReleaseEntry } from './database/types.js'
-export type { AddressField, AdminTabConfig as DashboardTabConfig, AlignmentField, AssetUsageField, BigIntegerField, Block, BlockIcon, ButtonGroupField, CardSelectField, CheckboxField, CheckboxGroupField, CodeField, ColorField, CollectionColumnConfig as ModelColumnConfig, ComputationExpression, ComputationResultType, ComputedField, CountryField, CurrencyField, DateField, DateRangeField, DateTimeRangeField, DecimalField, DecimalRangeField, DictionaryField, DurationField, DynamicOptionsSource, EmailField, ExactRoundingMode, ExternalReferenceField, Field, FieldAdminConfig as FieldDashboardConfig, FieldTypeDefinition, FieldValueValidationContext, GeolocationField, IconField, IntegerField, JsonValue, LanguageField, LifecycleOperation, LocalizationMode, LocaleField, LocaleMetadata, MarkdownField, MoneyField, MultiSelectField, NumberField, NumberRangeField, OptionField, PercentageField, PolymorphicRelationshipField, PrimitiveListField, PublicationCompleteness, RelationshipFilter, LogicalDataType, MediaFramingField, ModelExtension, ModuleSetupContext, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RadioGroupField, RatingField, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectField, SelectOption, SegmentedControlField, SliderField, SlugField, TagsField, TableColumnField, TableColumnType, TableField, TelephoneField, TimeField, TimeRangeField, TimezoneField, URLField, UnionField, UserReferenceField, UploadOptions } from "./models/types.js"
+export type { AddressField, AdminTabConfig as DashboardTabConfig, AlignmentField, AssetUsageField, BigIntegerField, Block, BlockIcon, ButtonGroupField, CardSelectField, CheckboxField, CheckboxGroupField, CodeField, ColorField, CollectionColumnConfig as ModelColumnConfig, ComputationExpression, ComputationResultType, ComputedField, CountryField, CurrencyField, DateField, DateRangeField, DateTimeRangeField, DecimalField, DecimalRangeField, DictionaryField, DurationField, DynamicOptionsSource, EmailField, ExactRoundingMode, ExternalReferenceField, Field, FieldAdminConfig as FieldDashboardConfig, FieldTypeDefinition, FieldValueValidationContext, GeolocationField, IconField, IntegerField, JsonValue, LanguageField, LifecycleOperation, LocalizationMode, LocaleField, LocaleMetadata, MarkdownField, MoneyField, MultiSelectField, NumberField, NumberRangeField, OptionField, PercentageField, PolymorphicRelationshipField, PrimitiveListField, PublicationCompleteness, RelationshipFilter, LogicalDataType, MediaFramingField, ModelExtension, ModuleServiceContext, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RadioGroupField, RatingField, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectField, SelectOption, SegmentedControlField, SliderField, SlugField, TagsField, TableColumnField, TableColumnType, TableField, TelephoneField, TimeField, TimeRangeField, TimezoneField, URLField, UnionField, UserReferenceField, UploadOptions } from "./models/types.js"
 export type { Media, MediaUploadInput } from './application/instance.js'
 export type { StorageAPI as Storage } from './providers/storage/types.js'
 export type { MediaReconcileReport } from "../../modules/media/api.js"

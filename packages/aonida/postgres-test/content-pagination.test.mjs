@@ -13,11 +13,11 @@ import {
 
 const content = { public: true }
 const model = 'shipments'
-const shipments = Model.collection({
+const shipments = Model({
   name: model,
   localization: 'none',
   content,
-  fields: {
+  schema: {
     label: text({
       content: {
         ...content,
@@ -34,12 +34,12 @@ const shipments = Model.collection({
     }),
     items: array({
       content: { ...content, filter: ['exists'] },
-      fields: {
+      schema: {
         quantity: number({ content: { ...content, filter: ['gt', 'lte'] } }),
         confirmed: boolean({ content: { ...content, filter: ['equals'] } }),
         destination: group({
           content: { ...content, filter: ['exists'] },
-          fields: { city: text({ content: { ...content, filter: ['equals'] } }), contact: text() },
+          schema: { city: text({ content: { ...content, filter: ['equals'] } }), contact: text() },
         }),
       },
     }),
@@ -173,11 +173,11 @@ test('public cursors navigate backward to the nearest preceding page', () =>
 test('exact numeric cursors neither repeat nor skip adjacent values beyond double precision', () => {
   const model = 'readings'
   const sortable = { content: { public: true, sort: true } }
-  const readings = Model.collection({
+  const readings = Model({
     name: model,
     localization: 'none',
     content,
-    fields: {
+    schema: {
       serial: bigInteger(sortable),
       value: decimal({ ...sortable, precision: 28, scale: 18 }),
     },

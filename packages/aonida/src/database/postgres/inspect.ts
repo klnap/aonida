@@ -47,7 +47,7 @@ export async function inspectModels(schema: CompiledSchema, modules: ReadonlyMap
       const origin = field.encryptionSource === 'field' || field.encrypted === false ? 'field' : inherited
       return {
         path: field.path, type: field.type, module: contributor ?? module, localized: field.localized,
-        required: field.required, conditionalRequired: !!field.requiredWhen, conditional: !!field.admin?.condition,
+        required: field.required, conditionalRequired: typeof field.validate === 'function' && !field.required, conditional: !!field.admin?.condition,
         default: field.initialize ? 'initializer' : field.defaultFrom ? 'sibling' : field.defaultValue !== undefined ? 'static' : 'none',
         trackChanges: field.trackChanges, publicContent: !!field.content?.public,
         validation: !!field.validate, immutable: !!field.immutable, readOnly: !!field.readOnly,
@@ -81,6 +81,7 @@ export async function inspectModels(schema: CompiledSchema, modules: ReadonlyMap
     return { name: model.id, type: model.singleton ? 'singleton' : 'collection', module,
       contributors: [...contributors].sort(), migrationOwner: owner ?? 'application',
       ...(!section || section === '--field' ? { audit, localization: model.localization,
+        internal: !!model.internal, timestamps: model.timestamps, provenance: model.provenance,
         publishing: model.publishing, publicationCompleteness: model.publicationCompleteness, lifecycle: model.lifecycle,
         validation: !!model.validate, encrypted: !!model.encrypted, search: search(model.search), dashboardSearch: search(model.adminSearch) } : {}),
       ...(!section && { fields: fieldCatalog(model.fields) }),

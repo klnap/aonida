@@ -1,13 +1,13 @@
 import { test, expect } from 'vite-plus/test'
 import { z } from 'zod'
-import { api, auth, jobs, events, Module, Model, Operation } from '../src/index.js'
+import { api, module, jobs, events, Module, Model, Operation } from '../src/index.js'
 import { text } from '../src/fields.js'
 import { collectCommittedModels } from 'aonida/execution/transaction'
 import { fixture, login } from './testing/workflows.js'
 
 test('module queries are read-only even inside writes and through captured methods', async () => {
   const model = 'loan'
-  const loan = Model.collection({ name: model, localization: 'none', fields: { title: text({ required: true }) } })
+  const loan = Model({ name: model, localization: 'none', schema: { title: text({ required: true }) } })
   const access = { permission: 'documents:read' } as const
   const { create } = api
   const change = Operation.mutation({
@@ -17,7 +17,7 @@ test('module queries are read-only even inside writes and through captured metho
   const inspect = Operation.query({
     access, input: z.string(), output: z.number(),
     async run({ ctx, input }) {
-      expect(auth.actor?.id).toBe(ctx.actor.id)
+      expect(module.get('auth').current()?.id).toBe(ctx.actor.id)
       if (input === 'nested') await api.execute('loans.change', 'bad')
       if (input === 'captured') await create({ model, data: { title: 'bad' } })
       if (input === 'documents') await ctx.documents.create({ model, data: { title: 'bad' } })
@@ -35,8 +35,8 @@ test('module queries are read-only even inside writes and through captured metho
       return api.execute('loans.inspect', input)
     },
   })
-  await fixture(Module({ name: 'loans', models: [loan], api: { inspect, change, batch } }), async ({ host, actor, app }) => {
-    const service = app.modules.get('loans') as { inspect(input: string): Promise<number>; batch(input: string): Promise<number> }
+  await fixture(Module({ name: 'loans', modules: { required: ['auth'] }, models: [loan], services: { inspect, change, batch } }), async ({ host, actor, app }) => {
+    const service = app.module.get('loans') as { inspect(input: string): Promise<number>; batch(input: string): Promise<number> }
     await expect(service.inspect('read')).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     await host.runRequest(actor, 'studio', async () => {
       for (const key of ['nested', 'captured', 'documents', 'audit', 'jobs', 'events'])
@@ -59,7 +59,7 @@ test('module queries are read-only even inside writes and through captured metho
 
 test('approval is independent of general update authority and revoked at the next request', async () => {
   const model = 'loan'
-  const loan = Model.collection({ name: model, localization: 'none', fields: {
+  const loan = Model({ name: model, localization: 'none', schema: {
     title: text(), state: text({ defaultValue: 'pending', access: { write: { operations: ['loans.approve'] } } }),
   } })
   const approve = Operation.mutation({
@@ -71,7 +71,7 @@ test('approval is independent of general update authority and revoked at the nex
       return { id: row.id }
     },
   })
-  const feature = Module({ name: 'loans', models: [loan], permissions: { approve: 'Approve loans' }, api: { approve } })
+  const feature = Module({ name: 'loans', models: [loan], permissions: { approve: 'Approve loans' }, services: { approve } })
   await fixture(feature, async ({ host, actor, app }) => {
     const access = host.services.accessManagement
     const [owner] = await access.lookupActiveUsers({ query: 'owner@example.test', limit: 1 })
@@ -87,7 +87,7 @@ test('approval is independent of general update authority and revoked at the nex
     const reviewer = await login(host, email, password)
     const item = await api.create({ model, data: { title: 'Book' } }, { actor })
     const input = { id: item.id, expectedVersion: item.version! }
-    const service = app.modules.get('loans') as { approve(value: typeof input): Promise<{ id: string }> }
+    const service = app.module.get('loans') as { approve(value: typeof input): Promise<{ id: string }> }
     const submit = () => host.runRequest(reviewer, 'studio', () => service.approve(input))
     const denied = { code: 'RECORD_ACCESS_DENIED' }
     await expect(api.update({ model, ...input, data: { state: 'approved' } }, { actor: reviewer })).rejects.toMatchObject(denied)

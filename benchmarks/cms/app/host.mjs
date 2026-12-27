@@ -47,7 +47,7 @@ export async function open(url, seed, password, mode) {
     writeFileSync('.session', cookie, { mode: 0o600 })
   }
   const cookie = readFileSync('.session', 'utf8')
-  const identity = await app.auth.authenticate(new Request(origin, { headers: { cookie } }))
+  const identity = await app.module.get('auth').authenticate(new Request(origin, { headers: { cookie } }))
   assert.equal(identity.status, 'ok')
   const options = { actor: identity.actor }
   const api = createContentHTTPAPI(host.services, authentication, host.runRequest)
@@ -97,7 +97,7 @@ export async function open(url, seed, password, mode) {
         .getSetCookie()
         .map((item) => item.split(';', 1)[0])
         .join('; ')
-      const who = await app.auth.authenticate(new Request(origin, { headers: { cookie } }))
+      const who = await app.module.get('auth').authenticate(new Request(origin, { headers: { cookie } }))
       assert.equal(who.status, 'ok')
       assert.equal(who.actor.superAdmin, false)
       actors.push(who.actor)

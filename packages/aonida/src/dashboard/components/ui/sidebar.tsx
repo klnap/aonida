@@ -201,6 +201,7 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
+          data-shell-sidebar={mobileTriggerRef ? "" : undefined}
           initialFocus={mobileSidebar}
           finalFocus={mobileTriggerRef}
           onKeyDown={event => {
@@ -242,7 +243,7 @@ function Sidebar({
       <div
         data-slot="sidebar-gap"
         className={cn(
-          "relative w-(--sidebar-width) bg-transparent transition-[width] duration-120 ease-out",
+          "relative w-(--sidebar-width) bg-transparent transition-[width] duration-120 ease-out motion-reduce:transition-none",
           "group-data-[collapsible=offcanvas]:w-0",
           "group-data-[side=right]:rotate-180",
           variant === "floating" || variant === "inset"
@@ -254,11 +255,11 @@ function Sidebar({
         data-slot="sidebar-container"
         data-side={side}
         className={cn(
-          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-120 ease-out data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
+          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-120 ease-out motion-reduce:transition-none data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
           // Adjust the padding for floating and inset variants.
           variant === "floating" || variant === "inset"
             ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
-            : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
+            : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) border-ui-border-base group-data-[side=left]:border-r group-data-[side=right]:border-l",
           className
         )}
         {...props}
@@ -504,7 +505,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = tv({
-  base: "peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md px-3 py-2 text-left text-sm whitespace-nowrap ring-ui-border-interactive outline-hidden transition-[width,height,padding] duration-120 ease-out group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-ui-bg-subtle-hover hover:text-ui-fg-base focus-visible:ring-3 active:bg-ui-bg-subtle-hover active:text-ui-fg-base disabled:pointer-events-none disabled:opacity-50 has-[>svg:first-child]:pl-2.5 has-[>svg:last-child]:pr-2.5 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-ui-bg-subtle-hover data-open:hover:text-ui-fg-base data-active:bg-ui-bg-base data-active:text-ui-fg-base [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
+  base: "peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md px-3 py-2 text-left text-sm whitespace-nowrap ring-ui-border-interactive outline-hidden transition-[width,height,padding] duration-120 ease-out motion-reduce:transition-none group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-ui-bg-subtle-hover hover:text-ui-fg-base focus-visible:ring-3 active:bg-ui-bg-subtle-hover active:text-ui-fg-base disabled:pointer-events-none disabled:opacity-50 has-[>svg:first-child]:pl-2.5 has-[>svg:last-child]:pr-2.5 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-ui-bg-subtle-hover data-open:hover:text-ui-fg-base data-active:bg-ui-bg-base data-active:text-ui-fg-base data-active:shadow-elevation-card-rest data-active:hover:bg-ui-bg-base focus-visible:shadow-borders-focus [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
   variants: {
     variant: {
       default: "hover:bg-ui-bg-subtle-hover hover:text-ui-fg-base",
@@ -512,7 +513,7 @@ const sidebarMenuButtonVariants = tv({
         "bg-ui-bg-base shadow-[0_0_0_1px_var(--border-base)] hover:bg-ui-bg-subtle-hover hover:text-ui-fg-base hover:shadow-[0_0_0_1px_var(--border-base)]",
     },
     size: {
-      default: "h-8 text-sm",
+      default: "h-[30px] txt-compact-small",
       sm: "h-7 text-xs",
       lg: "h-12 px-3 text-sm group-data-[collapsible=icon]:p-0!",
     },
@@ -650,7 +651,7 @@ function SidebarMenuSub({ className, ...props }: React.ComponentProps<"ul">) {
       data-slot="sidebar-menu-sub"
       data-sidebar="menu-sub"
       className={cn(
-        "mx-3.5 flex min-w-0 translate-x-px flex-col gap-1 border-l border-ui-border-base px-2.5 py-0.5 group-data-[collapsible=icon]:hidden",
+        "ms-[34px] flex min-w-0 flex-col gap-0.5 py-0.5 group-data-[collapsible=icon]:hidden",
         className
       )}
       {...props}
@@ -688,7 +689,7 @@ function SidebarMenuSubButton({
     props: mergeProps<"a">(
       {
         className: cn(
-          "flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-3 text-ui-fg-subtle ring-ui-border-interactive outline-hidden group-data-[collapsible=icon]:hidden hover:bg-ui-bg-subtle-hover hover:text-ui-fg-base focus-visible:ring-3 active:bg-ui-bg-subtle-hover active:text-ui-fg-base disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:text-sm data-[size=sm]:text-xs data-active:bg-ui-bg-subtle-hover data-active:text-ui-fg-base [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-ui-fg-base",
+          "flex h-7 min-w-0 items-center gap-2 overflow-hidden rounded-md px-2 text-ui-fg-muted ring-ui-border-interactive outline-hidden group-data-[collapsible=icon]:hidden hover:bg-ui-bg-subtle-hover hover:text-ui-fg-base focus-visible:ring-3 active:bg-ui-bg-subtle-hover active:text-ui-fg-base disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:text-sm data-[size=sm]:text-xs data-active:bg-ui-bg-subtle-hover data-active:text-ui-fg-base [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-ui-fg-base",
           className
         ),
       },

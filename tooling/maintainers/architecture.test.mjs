@@ -33,11 +33,11 @@ test('generic registration and browser code cannot acquire private native implem
   }
   expect(violates('aonida/src/models/registry.ts', 'content/pagination.ts')).toBe(false)
   expect(violates('aonida/src/models/schema.ts', 'content/pagination.ts')).toBe(true)
-  expect(violates('modules/content/dashboard/view.tsx', 'auth/authentication.ts')).toBe(true)
+  expect(violates('modules/content/dashboard/view.tsx', 'auth/services/authentication/index.ts')).toBe(true)
   expect(violates('modules/content/dashboard/view.tsx', 'content/local-api.ts')).toBe(true)
   expect(violates('modules/media/dashboard/index.tsx', 'media/ui/index.ts')).toBe(false)
   expect(violates('modules/content/dashboard/view.tsx', 'media/ui/index.ts')).toBe(true)
-  expect(violates('modules/content/local-api.ts', 'auth/access-management.ts')).toBe(true)
+  expect(violates('modules/content/local-api.ts', 'auth/services/authorization/access-management.ts')).toBe(true)
   expect(violates('modules/auth/new.ts', 'content/validation.ts')).toBe(true)
   expect(violates('modules/auth/new.ts', 'auth/validation.ts')).toBe(false)
   expect(violates('modules/content/dashboard/view.tsx', 'browser.ts')).toBe(false)
@@ -53,4 +53,21 @@ test('new Dashboard modules must enter through extension registration', () => {
     'comments', 'content-transfer',
   ])
   for (const id of JSON.parse(list[1].replaceAll("'", '"'))) expect(legacy.has(id)).toBe(true)
+})
+
+test('Core and application modules keep service and model implementations private', () => {
+  const rules = config.forbidden.filter(rule => rule.name.startsWith('module-private-'))
+  const violates = (source, target) => rules.some(({ from, to }) =>
+    new RegExp(from.path).test(source) && !new RegExp(from.pathNot).test(source) &&
+    new RegExp(to.path).test(target))
+  const auth = 'packages/modules/auth/'
+  const app = 'apps/playground/modules/example/'
+  for (const [owner, caller] of [[auth, app], [app, auth]]) {
+    for (const file of ['services/login.ts', 'services/nested/logic.ts', 'models/user.ts', 'postgres/access-control.ts']) {
+      expect(violates(caller + 'module.ts', owner + file)).toBe(true)
+      expect(violates(owner + 'module.ts', owner + file)).toBe(false)
+    }
+    expect(violates(caller + 'module.ts', owner + 'contracts/session.ts')).toBe(false)
+    expect(violates(caller + 'module.ts', owner + 'index.ts')).toBe(false)
+  }
 })

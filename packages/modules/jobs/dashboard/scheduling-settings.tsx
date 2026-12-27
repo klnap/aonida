@@ -29,7 +29,7 @@ export function SchedulingSettings() {
     catch { setError(t('settings.scheduling.saveFailed')) }
     finally { setSaving(false) }
   }
-  return <Page><InjectionZone name="settings.before" context={{ view: 'scheduling' }} /><Page.Header title={t('settings.scheduling.title')} subtitle={t('settings.scheduling.description')} /><Page.Body>
+  return <Page><InjectionZone name="settings.before" context={{ view: 'scheduling' }} /><Page.Header><div className="min-w-0"><Page.Title>{t('settings.scheduling.title')}</Page.Title><Page.Description>{t('settings.scheduling.description')}</Page.Description></div></Page.Header><Page.Main>
     {error && <Alert variant="destructive"><AlertTitle>{t('settings.scheduling.saveFailed')}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
     <Section><Section.Header><div><h2 className="font-medium text-ui-fg-base">{t('settings.scheduling.timeZone')}</h2><p className="mt-1 text-sm text-ui-fg-subtle">{t('settings.scheduling.timeZoneHelp')}</p></div></Section.Header><Section.Body>
       {query.isLoading ? <p role="status">{t('common.status.loading')}</p> : query.isError ? <p role="alert">{query.error.message}</p> : <div className="grid max-w-xl gap-3">
@@ -40,5 +40,5 @@ export function SchedulingSettings() {
       </div>}
     </Section.Body></Section>
     <Section><Section.Header><div><h2 className="font-medium text-ui-fg-base">{t('settings.scheduling.missedRuns')}</h2></div></Section.Header><Section.Body><p className="text-sm text-ui-fg-subtle">{t('settings.scheduling.missedRunsHelp')}</p></Section.Body></Section>
-  </Page.Body><InjectionZone name="settings.after" context={{ view: 'scheduling' }} /></Page>
+  </Page.Main><InjectionZone name="settings.after" context={{ view: 'scheduling' }} /></Page>
 }

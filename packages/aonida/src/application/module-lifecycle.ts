@@ -1,21 +1,27 @@
 import { executionView, withinApp } from './runtime.js'
 import { validMethods } from '../models/module-definition.js'
-import { asFunction } from 'awilix'
 import { OperationError } from '../errors.js'
-import type { Module, ModuleResolver } from '../models/types.js'
+import type { Module } from '../models/types.js'
 import type { App, AppAPI } from './instance.js'
-import { createServiceContainer } from './service-container.js'
 
 type Dispose = () => void | Promise<void>
-type Resolver = ModuleResolver<Record<string, unknown>>
+type Resolver = App['module']
 
-/** Only this host owns the facade index. Private resources are cached by Awilix. */
+interface ModuleLifecycle {
+  initialize(modules: readonly Module[], host: App, signal: AbortSignal,
+    track?: (pending: Promise<unknown>) => void, resources?: ReadonlyMap<string, object>): Promise<void>
+  close(): Promise<void>
+  view(owner: string): App
+  readonly resolver: Resolver
+  operationOwner(name: string): string | undefined
+}
+
+/** Only this host owns the facade index. */
 export function createModuleLifecycle(
-  root: ReturnType<typeof createServiceContainer> = createServiceContainer(),
   disabled: readonly string[] = [],
   cacheFor?: (owner: string) => App['cache'],
   limitFor?: (owner: string) => App['rateLimit'],
-) {
+): ModuleLifecycle {
   const disposers: Dispose[][] = []
   const facades = new Map<string, object>()
   const views = new Map<string, App>()
@@ -113,7 +119,7 @@ export function createModuleLifecycle(
       processJobs: workerOnly,
       processOutbox: workerOnly,
       jobs: Object.freeze({ ...host.jobs, processBatch: workerOnly }),
-      modules,
+      module: modules,
       api: Object.freeze({ ...host.api, execute }),
       events: Object.freeze(events),
     })
@@ -124,6 +130,7 @@ export function createModuleLifecycle(
     host: App,
     signal: AbortSignal,
     track: (pending: Promise<unknown>) => void = () => {},
+    resources: ReadonlyMap<string, object> = new Map(),
   ) {
     try {
       for (const owner of modules) {
@@ -134,7 +141,6 @@ export function createModuleLifecycle(
       for (const owner of modules) {
         const app = view(owner.name)
         const ownedCall = <T>(work: () => T) => withinApp(host, work, app)
-        // Group lazy acquisitions by owner, independent of the order of first use.
         const owned: Dispose[] = []
         disposers.push(owned)
         const onDispose = (dispose: Dispose) => {
@@ -145,56 +151,30 @@ export function createModuleLifecycle(
         }
         const context = {
           app,
-          modules: app.modules,
+          module: app.module,
           options: owner.options ?? Object.freeze({}),
           onDispose,
           signal,
         }
-        const services: Record<string, unknown> = Object.create(null)
-        for (const [name, factory] of Object.entries(owner.services ?? {})) {
-          const key = Symbol(`${owner.name}.${name}`)
-          root.register(key, asFunction(() => ownedCall(() => factory(context))).singleton())
-          Object.defineProperty(services, name, {
-            enumerable: true,
-            get: () => {
-              if (phase === 'closed' || phase === 'failed') unavailable(owner.name)
-              return root.resolve(key)
-            },
-          })
-        }
-        const tools = { ...context, services: Object.freeze(services) }
-        const dispose = await ownedCall(() => owner.setup?.(tools))
+        const dispose = await ownedCall(() => owner.setup?.(context))
         if (dispose !== undefined && typeof dispose !== 'function') {
           throw new TypeError(
             `Module "${owner.name}" setup must return a disposer function or undefined.`,
           )
         }
         if (dispose) onDispose(dispose)
-        const api = owner.api ? ownedCall(() => owner.api!(tools)) : {}
-        if (
-          !api ||
-          typeof api !== 'object' ||
-          !validMethods(api)
-        ) {
-          throw new OperationError(
-            'MODULE_INITIALIZATION_FAILED',
-            `Module "${owner.name}" must return a synchronous public API object.`,
-          )
-        }
-        // Expose only explicit own methods. Never reflect private service instances or the cradle.
+        const methods = owner.services ?? {}
+        if (!validMethods(methods))
+          throw new OperationError('MODULE_INITIALIZATION_FAILED', 'Module services must be functions.')
+        const receiver = Object.freeze({ ...resources.get(owner.name), ...context })
         const facade: Record<string, unknown> = Object.create(null)
-        for (const [name, method] of Object.entries(api)) {
-          if (typeof method !== 'function')
-            throw new OperationError(
-              'MODULE_INITIALIZATION_FAILED',
-              `Module "${owner.name}" public API must contain methods only.`,
-            )
+        for (const [name, method] of Object.entries(methods)) {
           facade[name] = (...args: unknown[]) => {
             if (phase !== 'ready' || signal.aborted) unavailable(owner.name)
             const caller = callers.get(executionView(host) ?? host)
             if (caller && caller !== owner && !caller.modules?.required?.includes(owner.name) && !caller.modules?.optional?.includes(owner.name))
               throw new OperationError("MODULE_DEPENDENCY_NOT_DECLARED", `Module "${caller.name}" must declare "${owner.name}".`)
-            const result: unknown = ownedCall(() => Reflect.apply(method, api, args))
+            const result: unknown = ownedCall(() => Reflect.apply(method, receiver, args))
             if (result instanceof Promise) track(result)
             return result
           }

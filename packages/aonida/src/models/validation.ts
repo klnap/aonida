@@ -1,4 +1,6 @@
 export { canonicalTelephone } from './telephone.js'
+import { nativeSchema, nativeObject } from "./field-schema.js"
+export type { FieldValidation } from "./field-schema.js"
 import { conditionValue, evaluateCondition } from '../contracts/dashboard/field-condition.js'
 import { z } from 'zod'
 import { normalizeDashboardText } from './i18n.js'
@@ -8,15 +10,8 @@ import type { ValidationIssue } from '../errors.js'
 
 import type { CompiledField, CompiledModel } from './schema.js'
 
-const documentSchema = z.record(z.string(), z.json())
-const primitives = { string: z.string(), number: z.number(), boolean: z.boolean(), json: z.json() }
-type DocumentData = Readonly<Record<string, JsonValue>>
-type NativeSchema<T extends string> =
-  T extends 'number' | 'integer' | 'percentage' | 'slider' | 'rating' | 'duration' ? z.ZodNumber :
-  T extends 'checkbox' ? z.ZodBoolean :
-  T extends 'select' | 'radioGroup' | 'segmentedControl' | 'buttonGroup' | 'cardSelect' | 'text' | 'textarea' | 'email' | 'telephone' | 'identifier' | 'url' | 'slug' | 'code' | 'markdown' | 'date' | 'datetime' | 'time' | 'bigInteger' | 'decimal' | 'currency' | 'country' | 'language' | 'locale' | 'timezone' | 'color' | 'icon' | 'link' | 'userReference' ? z.ZodString :
-  z.ZodType
 
+type DocumentData = Readonly<Record<string, JsonValue>>
 interface CandidateContext {
   readonly model: string
   readonly operation: 'create' | 'update' | 'publish' | 'restore' | 'discard'
@@ -27,6 +22,9 @@ interface CandidateContext {
 type Actor = { readonly type: 'user' | 'system' | 'integration' | 'unknown'; readonly id?: string | null }
 type Advisory = { path: string; severity: 'warning' | 'info'; message: string; presentation?: OperationMessage }
 export interface ValidationRuntime {
+  readonly resolve?: (field: CompiledField, ids: readonly string[], keys: readonly string[], locale: string | undefined,
+    stage: 'draft' | 'published') => Promise<readonly DocumentData[]>
+  readonly canRead?: (model: CompiledModel, field: CompiledField) => boolean
   readonly actor?: Actor | undefined
   readonly signal?: AbortSignal | undefined
   readonly report?: (advice: Advisory) => void
@@ -47,35 +45,18 @@ export interface ValidationContext extends CandidateContext {
   readonly stage: 'published' | 'draft'
   readonly z: typeof z
   readonly document: DocumentData
+  readonly data: DocumentData
 }
 
 export type ModelValidation = z.ZodType | ((context: ValidationContext & {
-  readonly schema: typeof documentSchema
+  readonly schema: ReturnType<typeof nativeObject>
 }) => z.ZodType)
-
-export type FieldValidation<T extends string = string> = z.ZodType | {
-  factory(context: ValidationContext & {
-    readonly schema: NativeSchema<T>
-    readonly value: JsonValue | undefined
-    readonly parent: DocumentData
-    readonly path: string
-  }): z.ZodType
-}['factory']
-
-function nativeSchema(field: CompiledField) {
-  switch (field.dataType) {
-    case 'string': case 'date': case 'datetime': case 'decimal': case 'bigInteger': return primitives.string
-    case 'number': return primitives.number
-    case 'boolean': return primitives.boolean
-    default: return primitives.json
-  }
-}
 
 const planned = new WeakMap<readonly CompiledField[], readonly CompiledField[]>()
 function validators(fields: readonly CompiledField[]): readonly CompiledField[] {
   const cached = planned.get(fields)
   if (cached) return cached
-  const active = fields.filter(field => field.validate || field.requiredWhen || field.resolveOptions ||
+  const active = fields.filter(field => field.validate || field.requiredWhen || field.required || field.resolveOptions ||
     field.fields && validators(field.fields).length ||
     field.columns && validators(field.columns).length ||
     field.blocks?.some(block => validators(block.fields).length))
@@ -98,12 +79,28 @@ function immutableSnapshot<T>(value: T): T {
   return copy
 }
 
+// Only compare JSON candidate data. Object key order can change during Zod parsing.
+function sameCandidate(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' ||
+      Array.isArray(a) !== Array.isArray(b) || Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false
+  if (Array.isArray(a) && Array.isArray(b) && a.length !== b.length) return false
+  const keys = Object.keys(b)
+  return Object.keys(a).length === keys.length &&
+    keys.every(key => Object.hasOwn(a, key) && sameCandidate(Reflect.get(a, key), Reflect.get(b, key)))
+}
+
 async function parseCandidate(schema: z.ZodType, input: unknown, path: string, allowMissing: boolean, redact: boolean) {
   let result
   try {
     result = await schema.safeParseAsync(input !== null && typeof input === 'object' ? structuredClone(input) : input)
   } catch {
     throw new ValidationError('The validation callback failed.')
+  }
+  if (result.success && !sameCandidate(result.data, input)) {
+    throw new ValidationError('validate must preserve the value. Move transformations to the field normalization chain.', {
+      validation: { path, reason: 'invalid' },
+    })
   }
   if (!result.success) {
     const error = validationError(result.error, undefined, path, allowMissing, input)
@@ -129,9 +126,12 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
   locale?: string, previousDocument?: DocumentData, runtime: ValidationRuntime = {}): Promise<void> {
   const fields = validators(model.fields)
   if (!fields.length && !model.validate) return
-  const draft = operation !== 'publish'
+  const draft = model.publishing && operation !== 'publish'
   runtime.signal?.throwIfAborted()
-  const redact = model.fields.some(field => field.sensitive)
+  const restricted = (field: CompiledField): boolean => !!field.sensitive || !!field.encrypted ||
+    runtime.canRead?.(model, field) === false || !!field.fields?.some(restricted) ||
+    !!field.blocks?.some(block => block.fields.some(restricted))
+  const redact = model.fields.some(restricted)
   let reported = 0
   function feedback(path: string) {
     const report = (severity: Advisory['severity']) => (message: string, presentation?: OperationMessage) => {
@@ -152,7 +152,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
   const snapshot = () => context ??= { z, model: model.id, operation, locale, app: undefined, signal: runtime.signal,
     stage: draft && model.publishing ? 'draft' : 'published', ...feedback('document'),
     actor: Object.freeze({ type: runtime.actor?.type ?? 'unknown', id: runtime.actor?.id ?? null }),
-    document: immutableSnapshot(data), previousDocument: previousDocument && immutableSnapshot(previousDocument) }
+    data: immutableSnapshot(data), document: immutableSnapshot(data), previousDocument: previousDocument && immutableSnapshot(previousDocument) }
 
   // Predicates and option lists affect visible state even when their diagnostics are redacted.
   let dependencySnapshot: DocumentData | undefined
@@ -160,7 +160,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
     if (!redact) return snapshot().document
     if (!dependencySnapshot) {
       const copy = { ...snapshot().document }
-      for (const field of model.fields) if (field.sensitive) delete copy[field.name]
+      for (const field of model.fields) if (restricted(field)) delete copy[field.name]
       dependencySnapshot = Object.freeze(copy)
     }
     return dependencySnapshot
@@ -176,7 +176,7 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
         let required: boolean
         try {
           required = typeof requirement === 'function'
-            ? runFor(field.path, () => requirement({ document: dependencies(), parent: parent === data ? dependencies() : immutableSnapshot(parent), path, locale }))
+            ? runFor(field.path, () => requirement({ data: dependencies(), path, locale }, parent === data ? dependencies() : immutableSnapshot(parent)))
             : evaluateCondition(requirement, leaf => conditionValue(leaf, parent, data))
           if (typeof required !== 'boolean') throw new TypeError()
         } catch { throw new ValidationError('The required predicate must return a boolean.') }
@@ -205,13 +205,35 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
           validationIssues: [{ path, code: 'custom', message: 'Select an available option.' }] })
       }
       const validate = field.validate
-      if (validate && (value !== undefined || typeof validate === 'function' && (!draft || !model.publishing))) {
+      if (value === undefined && (draft || !field.required) || value === null && field.nullable) continue
+      if (validate || field.required) {
         await runFor(field.path, async () => {
-          const schema = typeof validate === 'function'
-            ? resolveSchema(() => validate({ ...snapshot(), app: appFor(field.path), ...feedback(path), schema: nativeSchema(field), path,
-              parent: parent === data ? snapshot().document : immutableSnapshot(parent), value: immutableSnapshot(value) }))
-            : validate
+          const schema = nativeSchema(field, validate ? field.fields : undefined, draft)
           await parseCandidate(schema, value, path, false, redact)
+          if (!validate) return
+          if (typeof validate !== 'function' && 'safeParseAsync' in validate)
+            return parseCandidate(validate, value, path, false, redact)
+          const portable = { schema, data: snapshot().document, locale, value: immutableSnapshot(value), path,
+            parent: parent === data ? snapshot().document : immutableSnapshot(parent) }
+          if (typeof validate !== 'function') {
+            await parseCandidate(resolveSchema(() => validate.shared(portable)), value, path, false, redact)
+            runtime.signal?.throwIfAborted()
+          }
+          const factory = typeof validate === 'function' ? validate : validate.server
+          const resolve = async (input: string | readonly string[], options: { select: readonly string[] }) => {
+            runtime.signal?.throwIfAborted()
+            const ids = typeof input === 'string' ? [input] : input
+            const allowed = new Set(Array.isArray(value) ? value : [value])
+            if (!runtime.resolve || !Array.isArray(ids) || ids.length > 1000 ||
+                ids.some(id => typeof id !== 'string' || !allowed.has(id))) throw new Error('Unavailable relationship.')
+            const rows = await runtime.resolve(field, ids, options.select, locale, operation === 'publish' ? 'published' : 'draft')
+            runtime.signal?.throwIfAborted()
+            return typeof input === 'string' ? rows[0] : rows
+          }
+          const assertion = resolveSchema(() => factory({ ...snapshot(), ...portable, ...feedback(path), app: appFor(field.path),
+            ...(field.type === 'relationship' && { resolve }) }))
+          await parseCandidate(assertion, value, path, false, redact)
+          runtime.signal?.throwIfAborted()
         })
       }
       if (field.type === 'group' && field.fields && record(value)) {
@@ -232,16 +254,15 @@ export async function validateCandidate(model: CompiledModel, data: DocumentData
   if (fields.length) await visit(fields, data, 'document')
   runtime.signal?.throwIfAborted()
   const validate = model.validate
-  if (validate) {
+  if (validate && (!draft || typeof validate !== 'function' || model.fields.every(f => !f.required || data[f.name] !== undefined))) {
     await runFor(undefined, async () => {
-      const schema = typeof validate === 'function' ? resolveSchema(() => validate({ ...snapshot(), app: appFor(), schema: documentSchema })) : validate
+      const schema = typeof validate === 'function' ? resolveSchema(() => validate({ ...snapshot(), app: appFor(), schema: nativeObject(model.fields, draft) })) : validate
       await parseCandidate(schema, data, 'document', draft, redact)
     })
     runtime.signal?.throwIfAborted()
   }
 }
 
-/** Applies a Zod rule and deliberately discards its parsed output so model data is never rewritten. */
 export function validateRules(rules: import('zod').ZodType | undefined, value: unknown, pathPrefix = '', allowMissing = false): void {
   if (!rules) return
   let result: ReturnType<typeof rules.safeParse>
@@ -272,7 +293,8 @@ export function validationError(cause: unknown, issues?: readonly ValidationIssu
 }
 
 function prefixPath(prefix: string, path: string): string {
-  return prefix ? path ? `${prefix}.${path}` : prefix : path
+  if (!prefix || !path) return prefix || path
+  return prefix + (path.startsWith('[') ? '' : '.') + path
 }
 
 function isMissingValueIssue(source: unknown, input: unknown): boolean {

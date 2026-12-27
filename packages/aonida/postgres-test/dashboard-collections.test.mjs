@@ -13,10 +13,10 @@ import {
 } from '../src/models/declarations.js'
 
 const model = 'scores'
-const scores = Model.collection({
+const scores = Model({
   name: model,
   localization: 'none',
-  fields: {
+  schema: {
     name: text({}),
     price: number({}),
     count: integer({}),

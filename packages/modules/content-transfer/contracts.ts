@@ -1,6 +1,6 @@
 import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { JsonValue } from 'aonida/models'
-import type { AccessManagementAPI } from "../auth/access-management.js"
+import type { AccessManagementAPI } from "../auth/index.js"
 import type { LocalAPI, OperationContext } from "../content/types.js"
 import type { OperationMessage } from "aonida/errors"
 import type { RichTextFeatureRegistry } from "../content/rich-text/features.js"

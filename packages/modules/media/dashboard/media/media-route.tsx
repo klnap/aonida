@@ -12,7 +12,7 @@ import { MediaWorkspace } from './media-workspace.js'
 import type { MediaSelection } from './media-workspace.js'
 import type { MediaViewState } from 'aonida/dashboard/api/media-state.js'
 import { Page } from 'aonida/dashboard/layouts/page.js'
-import { getDocumentTitle, PageHeading } from 'aonida/dashboard/models/components/editorial-components.js'
+import { getDocumentTitle } from 'aonida/dashboard/models/components/editorial-components.js'
 import { ErrorPanel, NotFound } from 'aonida/dashboard/components/dashboard-states.js'
 import { documentOptions, useBootstrap, useDashboardClient } from 'aonida/dashboard/api/dashboard-queries.js'
 import { mediaCatalogOptions, mediaKey } from 'aonida/dashboard/api/media-state.js'
@@ -60,7 +60,7 @@ export function MediaDetailRoute() {
   if (record.isPending) return <Skeleton className="h-72 w-full" />
   if (record.isError) return <ErrorPanel title={t('media.loadFailed')} error={record.error} retrying={record.isFetching} retry={() => void record.refetch()} />
   const document = record.data.document
-  if (!document) return <NotFound title={t('media.unavailable')} detail={t('media.selectUnavailable')} />
+  if (!document?.createdAt || !document.updatedAt) return <NotFound title={t('media.unavailable')} detail={t('media.selectUnavailable')} />
   const rows = origin && neighbors.isSuccess ? neighbors.data.results : []
   const index = rows.findIndex(row => mediaKey(row) === mediaKey(asset))
   const entry = index >= 0 ? rows[index] : undefined
@@ -68,15 +68,17 @@ export function MediaDetailRoute() {
   const next = index >= 0 ? rows[index + 1] : undefined
   const filename = getDocumentTitle(model, document) ?? entry?.filename ?? (typeof document.name === 'string' && document.name ? document.name : asset.id)
   return <Page><InjectionZone name="media.before" context={{ view: 'media' }} />
-    <PageHeading title={filename} actions={<>
+    <Page.Header><Page.Title>{filename}</Page.Title><Page.Controls><>
       {previous && <Button nativeButton={false} render={<Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(previous.model, previous.id) }} search={search} state={{ mediaOrigin: true }}>
         <Icon icon={icons.control.left} />{t('collections.navigator.previous')}
       </Link>} size="sm" variant="secondary" />}
       {next && <Button nativeButton={false} render={<Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(next.model, next.id) }} search={search} state={{ mediaOrigin: true }}>
         <Icon icon={icons.control.right} />{t('collections.navigator.next')}
       </Link>} size="sm" variant="secondary" />}
-    </>} />
-    <MediaInspector key={mediaKey(asset)} asset={entry ?? { ...asset, filename, createdAt: document.createdAt, kind: null, file: null }}
-      document={document} client={client} bootstrap={bootstrap} placement="page" showRecord registerModal={() => undefined} onClose={() => undefined} />
+    </></Page.Controls></Page.Header>
+    <Page.Main>
+      <MediaInspector key={mediaKey(asset)} asset={entry ?? { ...asset, filename, createdAt: document.createdAt, kind: null, file: null }}
+        document={document} client={client} bootstrap={bootstrap} placement="page" showRecord registerModal={() => undefined} onClose={() => undefined} />
+    </Page.Main>
   <InjectionZone name="media.after" context={{ view: 'media' }} /></Page>
 }

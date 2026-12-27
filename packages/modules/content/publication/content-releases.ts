@@ -2,13 +2,11 @@ import { normalizePagination } from '../pagination.js'
 import type { Paginated, PaginationConfig, PaginationInput } from '@aonida/sdk/contracts'
 import type { ContentReleaseFilters } from './persistence.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
-import { canManagePublication } from '../../auth/field-access.js'
+import { canManagePublication, type AccessManagementAPI, activeUserOperationContext } from '../../auth/index.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { Job, JobError } from '../../jobs/jobs.js'
 import type { JobDefinition, JobExecution, JobsAPI } from '../../jobs/jobs.js'
-import type { AccessManagementAPI } from "../../auth/access-management.js"
-import { activeUserOperationContext } from "../../auth/access-management.js"
 import type { ContentReleaseDatabaseOperations, ContentReleaseExecutionRecord, StoredContentRelease, StoredContentReleaseEntry } from './persistence.js'
 import type { CompiledModel } from "aonida/models/schema"
 import type { LocalAPI } from '../types.js'

@@ -31,11 +31,11 @@ export function mediaPolicy(input: unknown): MediaPolicy {
     throw new OperationError('INVALID_FIELD', 'Media minimum exceeds maximum.')
   return p
 }
-type Common = Pick<AssetUsageField, 'required' | 'localized' | 'immutable' | 'label' | 'description' | 'encrypted' | 'trackChanges'> & { to?: string }
+type Common = Pick<AssetUsageField, 'localized' | 'immutable' | 'label' | 'description' | 'encrypted' | 'trackChanges'> & { to?: string }
 type Options<K> = Partial<Omit<Extract<MediaPolicy, { kind: K }>, 'kind'>> & Common
 function preset<K extends MediaPolicy['kind']>(kind: K) {
-  return ({ required, localized, immutable, label, description, encrypted, trackChanges, to, ...constraints }: Options<K> = {}) =>
-    media({ ...(to !== undefined && { to }), ...(required !== undefined && { required }),
+  return ({ localized, immutable, label, description, encrypted, trackChanges, to, ...constraints }: Options<K> = {}) =>
+    media({ ...(to !== undefined && { to }),
       ...(localized !== undefined && { localized }), ...(immutable !== undefined && { immutable }),
       ...(label !== undefined && { label }), ...(description !== undefined && { description }),
       ...(encrypted !== undefined && { encrypted }), ...(trackChanges !== undefined && { trackChanges }), usage: mediaPolicy({ ...constraints, kind }) })
@@ -46,5 +46,5 @@ export const audio = preset('audio')
 export const file = preset('file')
 export function gallery({ min, max, to, ...options }: Common & { min?: number; max?: number } = {}) {
   return array({ ...options, ...(min !== undefined && { minRows: min }), ...(max !== undefined && { maxRows: max }),
-    fields: { asset: image({ required: true, ...(to !== undefined && { to }) }) } })
+    schema: { asset: image({ ...(to !== undefined && { to }) }) } })
 }

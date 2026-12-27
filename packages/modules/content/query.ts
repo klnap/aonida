@@ -81,7 +81,7 @@ export function includesMissingLocale(condition: DatabasePredicate | undefined):
 }
 
 export function compileSort(model: CompiledModel, sort?: string | readonly string[]): readonly DatabaseSort[] {
-  const entries = typeof sort === 'string' ? [sort] : sort?.length ? sort : ['-createdAt']
+  const entries = typeof sort === 'string' ? [sort] : sort?.length ? sort : model.timestamps?.createdAt === false ? [] : ['-createdAt']
   const result: DatabaseSort[] = []
   for (const value of entries) {
     if (typeof value !== 'string' || value.length < 1) throw queryError('sort fields must be non-empty strings')
@@ -118,7 +118,10 @@ export function validateFindInput(model: CompiledModel, input: FindInput): void 
 
 function resolveQueryableField(model: CompiledModel, path: string): QueryableField {
   if (path === 'id') return { path: undefined, type: 'system', dataType: 'string', localized: false }
-  if (path === 'createdAt' || path === 'updatedAt') return { path: undefined, type: 'system', dataType: 'datetime', localized: false }
+  if (path === 'createdAt' || path === 'updatedAt') {
+    if (model.timestamps?.[path] === false) throw queryError(`Disabled timestamp "${path}" on model "${model.id}"`)
+    return { path: undefined, type: 'system', dataType: 'datetime', localized: false }
+  }
   const field = findField(model.fields, path)
   if (!field) throw queryError(`unknown field "${path}" on model "${model.id}"`)
   if (field.sensitive) throw queryError('Sensitive fields cannot be filtered or sorted.')

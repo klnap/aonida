@@ -4,13 +4,13 @@ import { Model, text } from '../src/models/declarations.js'
 
 const model = 'frontpage',
   path = 'models/' + model + '/singleton'
-const frontpage = Model.singleton({
+const frontpage = Model({ singleton: true,
   name: model,
   lifecycle: { drafts: true, revisions: true },
   localization: 'field',
-  fields: {
-    brand: text(),
-    headline: text({ localized: true, required: true }),
+  schema: {
+    brand: text().optional(),
+    headline: text({ localized: true }),
   },
 })
 const page = (run) => customScenario([frontpage], run)
@@ -241,10 +241,10 @@ test(
   () =>
     customScenario(
       [
-        Model.singleton({
-          name: 'branding',
+        Model({ singleton: true,
+          name: 'branding', localization: false,
           lifecycle: { drafts: true, revisions: true },
-          fields: { name: text({ required: true }) },
+          schema: { name: text() },
         }),
       ],
       async ({ dashboard, services, request }) => {
@@ -252,7 +252,7 @@ test(
         const model = 'branding'
         expect(await client.getSingleton(model)).toEqual({ document: null, translations: [] })
         const { document } = await client.createSingleton(model, { data: { name: 'First' } })
-        await client.publishAll(model, document.id, document.version, true)
+        await client.lifecycleAction(model, document.id, 'publish', { expectedVersion: document.version })
         const current = (await client.getSingleton(model)).document
         const updated = await services.api.update({
           model,
@@ -281,11 +281,11 @@ test(
   () =>
     customScenario(
       [
-        Model.collection({
+        Model({
           name: 'bulletin',
           lifecycle: { drafts: true, revisions: true },
           localization: 'field',
-          fields: { headline: text({ localized: true }) },
+          schema: { headline: text({ localized: true }) },
         }),
       ],
       async ({ services: { api } }) => {
@@ -348,3 +348,21 @@ test('conditional singleton saves bind the authorized draft and never create on 
     expect((await latest.json()).document.version).toBe(2)
   })
 }, 30000)
+
+test('two first writes claim one singleton and another locale reuses its identity', () =>
+  page(async ({ dashboard, services, sql }) => {
+    const client = await dashboard()
+    const write = headline => client.createSingleton(model, { locale: 'en', data: { headline } })
+    const results = await Promise.allSettled([write('Left'), write('Right')])
+    const created = results.filter(result => result.status === 'fulfilled')
+    expect(created).toHaveLength(1)
+    expect(results.find(result => result.status === 'rejected').reason).toMatchObject({ status: 409 })
+    const { id, version, headline } = created[0].value.document
+    expect(version).toBe(1)
+    expect(await sql`select id from frontpage`).toEqual([{ id }])
+    const translation = await services.api.createLocale({
+      model, id, locale: 'pl', expectedVersion: version, data: { headline: 'Wystawy' },
+    })
+    expect(translation).toMatchObject({ id, locale: 'pl', headline: 'Wystawy' })
+    expect(await services.api.get({ model, locale: 'en' })).toMatchObject({ id, headline })
+  }), 30000)

@@ -1,4 +1,4 @@
-import { events, jobs, logger, modules, Event, Job, Model, Module, Operation, OperationError } from 'aonida'
+import { events, jobs, logger, module, Event, Job, Model, Module, Operation, OperationError } from 'aonida'
 import { text } from 'aonida/fields'
 import { z } from 'zod'
 
@@ -12,11 +12,11 @@ const request = period.extend({
 type Request = z.infer<typeof request>
 const result = z.strictObject({ orderId: z.string(), unitId: z.string() })
 
-const unit = Model.collection({
+const unit = Model({
   name: 'rentalUnit', localization: 'none', allowExtensions: ['rentals'],
-  fields: {
-    code: text({ required: true, unique: true }),
-    calendar: text({ required: true, defaultValue: '[]',
+  schema: {
+    code: text({ unique: true }),
+    calendar: text({ default: '[]',
       access: { write: { operations: ['fleet.hold'] } } }),
   },
 })
@@ -40,14 +40,14 @@ const hold = Operation.mutation({
 })
 type Fleet = { hold(input: Request): Promise<void> }
 export const fleet = Module({
-  name: 'fleet', permissions: { hold: 'Hold a rental unit' }, models: [unit], api: { hold },
+  name: 'fleet', permissions: { hold: 'Hold a rental unit' }, models: [unit], services: { hold },
 })
 
-const order = Model.collection({
+const order = Model({
   name: 'rentalOrder', localization: 'none',
-  fields: {
-    number: text({ required: true, unique: true }),
-    state: text({ required: true, defaultValue: 'pending',
+  schema: {
+    number: text({ unique: true }),
+    state: text({ default: 'pending',
       access: { write: { operations: ['rentals.reserve'] } } }),
   },
 })
@@ -70,7 +70,7 @@ export const reserve = Operation.mutation({
       throw new OperationError('BUSINESS_CONFLICT', 'Choose a pending order.')
     await ctx.documents.update({ model: 'rentalOrder', id: current.id,
       expectedVersion: input.expectedVersion, data: { state: 'reserved' } })
-    await (modules.get('fleet') as Fleet).hold(input)
+    await (module.get('fleet') as Fleet).hold(input)
     await ctx.history.append({ resource: { model: 'rentalOrder', id: current.id }, action: 'reserved' })
     const payload = { orderId: current.id, unitId: input.unitId }
     await events.emit(reserved, payload)
@@ -82,7 +82,7 @@ export const rentals = Module({
   name: 'rentals', modules: { required: ['fleet'] }, models: [order],
   extensions: [{ model: 'rentalUnit', fields: { pickupPoint: text() } }],
   permissions: { 'reserve': 'Reserve a unit' },
-  api: { reserve }, jobs: [prepare], events: [reserved],
+  services: { reserve }, jobs: [prepare], events: [reserved],
   subscriptions: [() => events.on(reserved, ({ eventId }) => {
     logger({ level: 'info', event: 'rentals.reserved', component: 'rentals', eventId })
   }, { id: 'rentals.logReservation' })],

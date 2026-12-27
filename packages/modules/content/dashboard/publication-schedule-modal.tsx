@@ -1,10 +1,10 @@
+import { useAppForm, useField, useStore } from 'aonida/dashboard/models/form-hooks.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { DashboardMessageError, dashboardErrorMessage } from 'aonida/dashboard/i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import { useState, useEffect, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Button, Input, Select, Heading, FocusModal } from 'aonida/ui'
-import type { FormEvent } from 'react'
 import type { DashboardPublicationSchedule } from 'aonida/contracts/dashboard'
 import { zonedLocalTimeToIso } from 'aonida/dashboard/workspace/time/zoned-time.js'
 import { useBootstrap, useDashboardClient } from 'aonida/dashboard/api/dashboard-queries.js'
@@ -24,23 +24,37 @@ export function PublicationScheduleModal({ model, documentId, version, action, w
   const target = bootstrap?.models.find(item => item.id === model)
   const actions = target && dashboardActions(target)
   const choices = existing?.locales ?? (action === 'publish' ? availableLocales : publishedLocales)
-  const [timeZone, setTimeZone] = useState(existing?.timeZone ?? initialZone ?? projectTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC')
-  useEffect(() => { if (!existing && !initialZone && projectTimeZone) setTimeZone(projectTimeZone) }, [existing, initialZone, projectTimeZone])
-  const [windowEnabled, setWindowEnabled] = useState(window)
-  const [selected, setSelected] = useState<readonly string[]>(existing?.locales ?? (currentLocale && choices.includes(currentLocale) ? [currentLocale] : choices.slice(0, 1)))
-  const [when, setWhen] = useState(() => existing ? zonedDateTimeValue(new Date(existing.startsAt), existing.timeZone) : initialDate && initialDate > zonedDateTimeValue(new Date(), timeZone).slice(0, 10) ? initialDate + 'T09:00' : zonedDateTimeValue(new Date(Date.now() + 5 * 60_000), timeZone))
-  const [ends, setEnds] = useState(() => existing?.endsAt ? zonedDateTimeValue(new Date(existing.endsAt), existing.timeZone) : '')
-  const [includeShared, setIncludeShared] = useState(existing?.includeShared ?? includeSharedDefault)
-  const [busy, setBusy] = useState(false)
+  const defaults = useMemo(() => {
+    const timeZone = existing?.timeZone ?? initialZone ?? projectTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'
+    const when = existing ? zonedDateTimeValue(new Date(existing.startsAt), existing.timeZone)
+      : initialDate && initialDate > zonedDateTimeValue(new Date(), timeZone).slice(0, 10)
+        ? initialDate + 'T09:00' : zonedDateTimeValue(new Date(Date.now() + 5 * 60_000), timeZone)
+    return {
+      timeZone, when, windowEnabled: window, includeShared: existing?.includeShared ?? includeSharedDefault,
+      selected: [...(existing?.locales ?? (currentLocale && choices.includes(currentLocale) ? [currentLocale] : choices.slice(0, 1)))],
+      ends: existing?.endsAt ? zonedDateTimeValue(new Date(existing.endsAt), existing.timeZone) : '',
+    }
+  }, [existing, initialZone, projectTimeZone, initialDate, window, includeSharedDefault, currentLocale, choices])
+  const form = useAppForm({ defaultValues: defaults, onSubmit: ({ value }) => submit(value) })
+  const busy = useStore(form.store, state => state.isSubmitting)
+  const { state: { value: timeZone }, handleChange: setTimeZone } = useField({ form, name: 'timeZone' })
+  const { state: { value: when }, handleChange: setWhen } = useField({ form, name: 'when' })
+  const { state: { value: windowEnabled }, handleChange: setWindowEnabled } = useField({ form, name: 'windowEnabled' })
+  const { state: { value: includeShared }, handleChange: setIncludeShared } = useField({ form, name: 'includeShared' })
+  const { state: { value: selected }, handleChange: setSelected } = useField({ form, name: 'selected' })
+  const { state: { value: ends }, handleChange: setEnds } = useField({ form, name: 'ends' })
+  useEffect(() => {
+    if (!existing && !initialZone && projectTimeZone && !form.getFieldMeta('timeZone')?.isTouched)
+      form.setFieldValue('timeZone', projectTimeZone, { dontUpdateMeta: true })
+  }, [existing, initialZone, projectTimeZone, form])
   const [error, setError] = useState<string>()
   const timeZones = useMemo((): string[] => {
     const values = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['UTC']
     return [...new Set([timeZone, ...values])].sort((a, b) => a.localeCompare(b))
   }, [timeZone])
-  async function submit(event: FormEvent) {
-    event.preventDefault()
+  async function submit({ timeZone, when, windowEnabled, includeShared, selected, ends }: typeof defaults) {
     if (!actions?.[existing?.status === 'active' ? 'unpublish' : action] || windowEnabled && !actions.unpublish) return
-    setBusy(true); setError(undefined)
+    setError(undefined)
     try {
       if (choices.length && !selected.length) throw new DashboardMessageError('publishing.scheduleChooseLocale')
       const startsAt = zonedLocalTimeToIso(when, timeZone)
@@ -68,14 +82,13 @@ export function PublicationScheduleModal({ model, documentId, version, action, w
       await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] })
       onClose()
     } catch (reason) { setError(dashboardErrorMessage(t, reason)) }
-    finally { setBusy(false) }
   }
   const toggleLocale = (locale: string, checked: boolean) => setSelected(current => checked ? [...new Set([...current, locale])] : current.filter(item => item !== locale))
   return <FocusModal open onOpenChange={open => { if (!open && !busy) onClose() }}>
     <FocusModal.Content>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2">{t(existing ? 'publishing.scheduleReschedule' : window ? 'publishing.scheduleWindow' : action === 'publish' ? 'publishing.schedulePublish' : 'publishing.scheduleUnpublish')}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="min-h-0 px-6 py-4">
-        <form id="publication-schedule-form" onSubmit={event => void submit(event)} className="grid gap-5">
+        <form id="publication-schedule-form" onSubmit={event => { event.preventDefault(); void form.handleSubmit() }} className="grid gap-5">
           <FocusModal.Description className="text-ui-fg-subtle">{t('publishing.scheduleReviewedVersion', { version: existing?.expectedVersion ?? version })}</FocusModal.Description>
           <p className="text-sm text-ui-fg-subtle">{t('publishing.scheduleTimeNote')}</p>
           <label className="grid gap-2 text-sm">{t('publishing.scheduleTimeZone')}<Select value={timeZone} disabled={Boolean(existing)} onValueChange={value => { if (value) setTimeZone(value) }}>

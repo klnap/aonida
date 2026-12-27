@@ -14,15 +14,15 @@ test('one independent encrypted history binds to each installation and converges
   const folder = join(fixture.folder, 'portable')
   const inventory = Module({
     name: 'inventory', migrations: 'owners/inventory',
-    models: [Model.collection({
+    models: [Model({
       name: 'stock', localization: 'field',
-      fields: {
+      schema: {
         serial: text({ encrypted: true, unique: true }),
         warehouse: text(),
         code: text({ encrypted: true }),
         label: text({ encrypted: true, localized: true, unique: true }),
       },
-      indexes: [{ fields: ['warehouse', 'code'], unique: true }],
+      indexes: [{ on: ['warehouse', 'code'], unique: true }],
     })],
   })
   const config = () => ({ models: [], modules: [inventory], encryption: { key: randomBytes(32).toString('base64') } })
@@ -52,7 +52,7 @@ test('one independent encrypted history binds to each installation and converges
         const item = await api.create({ model, data, locale: 'pl' })
         expect((await api.find({ model, locale: 'pl', where: { code: { eq: 'blue' } } })).results).toMatchObject([{ id: item.id }])
         for (const duplicate of [{ serial: 'one' }, { warehouse: 'west', code: 'blue' }, { label: 'spring' }])
-          await expect(api.create({ model, data: duplicate, locale: 'pl' })).rejects.toMatchObject({ code: 'UNIQUE_CONFLICT' })
+          await expect(api.create({ model, data: { serial: 'two', warehouse: 'east', code: 'red', label: 'summer', ...duplicate }, locale: 'pl' })).rejects.toMatchObject({ code: 'UNIQUE_CONFLICT' })
       } finally { await services.close() }
     })
   } finally { await fixture.dispose() }

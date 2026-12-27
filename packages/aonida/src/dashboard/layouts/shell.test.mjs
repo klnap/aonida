@@ -1,7 +1,8 @@
+import { Outlet } from '@tanstack/react-router'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test, vi } from 'vite-plus/test'
-import { ShellHost, Shell, Sidebar } from './shell.js'
+import { ShellHost, Shell } from './shell.js'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: key => key, i18n: { dir: () => 'ltr' } }) }))
 vi.mock('@tanstack/react-router', () => ({
@@ -10,9 +11,9 @@ vi.mock('@tanstack/react-router', () => ({
   useRouterState: ({ select }) => select({ location: { pathname: '/' }, isLoading: false }),
 }))
 
-function render(component) {
+function render(component, sidebarOpen = true) {
   return renderToStaticMarkup(h(ShellHost, {
-    component, sidebar: () => 'Automatic navigation', sidebarOpen: true,
+    component, sidebar: () => 'Automatic navigation', sidebarOpen,
     onSidebarOpenChange() {}, rows: [], expanded: {}, onToggle() {}, published: false,
     breadcrumbs: 'Automatic breadcrumbs',
     modelRow: model => model === 'loan'
@@ -26,13 +27,22 @@ test('the automatic shell keeps breadcrumbs, the main scroll target and one outl
   expect(html).toContain('Automatic navigation')
   expect(html).toContain('Automatic breadcrumbs')
   expect(html).toContain('data-scroll-restoration-id="dashboard-main"')
+  expect(html.indexOf('data-slot="workspace-topbar"')).toBeLessThan(html.indexOf('data-scroll-restoration-id="dashboard-main"'))
   expect(html.match(/Current route/g)).toHaveLength(1)
 })
 
+test('a collapsed sidebar retains its navigation links in the icon rail', () => {
+  const html = render(() => h(Shell, null,
+    h(Shell.Sidebar, null, h(Shell.Sidebar.Content, null, h(Shell.Sidebar.Item, { model: 'loan' })))), false)
+  expect(html).toContain('data-collapsible="icon"')
+  expect(html).toContain('href="/loan"')
+  expect(html).not.toContain(' inert')
+})
+
 test('custom shell without sidebar retains the skip link and header actions', () => {
-  const html = render(() => h(Shell.Root, null, h(Shell.Main, null,
+  const html = render(() => h(Shell, null,
     h(Shell.Header, null, h(Shell.Header.Actions, null, 'Tools')),
-    h(Shell.Content, null, h(Shell.Outlet)))))
+    h(Shell.Content, null, h(Outlet))))
   expect(html).toContain('navigation.skipToContent')
   expect(html).toContain('Tools')
   expect(html).not.toContain('Automatic')
@@ -40,9 +50,9 @@ test('custom shell without sidebar retains the skip link and header actions', ()
 })
 
 test('custom groups show only resolved model destinations', () => {
-  const html = render(() => h(Shell.Root, null,
-    h(Sidebar, null, h(Sidebar.Content, null, h(Sidebar.Group, { label: 'Operations' },
-      h(Sidebar.Item, { model: 'loan' }), h(Sidebar.Item, { model: 'secret' }))))))
+  const html = render(() => h(Shell, null,
+    h(Shell.Sidebar, null, h(Shell.Sidebar.Content, null, h(Shell.Sidebar.Group, { label: 'Operations' },
+      h(Shell.Sidebar.Item, { model: 'loan' }), h(Shell.Sidebar.Item, { model: 'secret' }))))))
   expect(html).toContain('Operations')
   expect(html).toContain('Loans')
   expect(html).toContain('href="/loan"')

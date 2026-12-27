@@ -1,18 +1,18 @@
 import { readFileSync } from 'node:fs'
 import { Config, Model, Module, Job, Operation, Workflow } from 'aonida'
-import { media, reference, text } from 'aonida/fields'
+import { media, relationship, text } from 'aonida/fields'
 import { localStorage } from 'aonida/storage/local'
 import { smtpAdapter } from 'aonida/email/smtp'
 import { z } from 'zod'
 import { orders } from './orders.module.js'
 
-const asset = Model.collection({ name: 'asset', upload: true, localization: 'none', fields: { alt: text() } })
-const author = Model.collection({ name: 'author', localization: 'none', fields: { name: text() } })
-const article = Model.collection({
+const asset = Model({ name: 'asset', upload: true, localization: 'none', schema: { alt: text() } })
+const author = Model({ name: 'author', localization: 'none', schema: { name: text() } })
+const article = Model({
   name: 'article', lifecycle: { drafts: true, revisions: true }, localization: 'field', content: { public: true },
-  fields: {
-    title: text({ required: true, localized: true, content: { public: true } }),
-    author: reference(author.name, { localized: false }),
+  schema: {
+    title: text({ localized: true, content: { public: true } }),
+    author: relationship({ model: author.name, localized: false }),
     cover: media({ to: asset.name, localized: true }),
   },
 })

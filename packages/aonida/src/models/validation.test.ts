@@ -120,7 +120,7 @@ test('isolates input from factory and refinement mutations and preserves nested 
       context.addIssue({ code: 'custom', path: ['item', 'discount'], message: 'Too high' })
     })
   } }, data, 'create')).rejects.toMatchObject({ validation: { path: 'document.item.discount' } })
-  await validateCandidate({ ...model, validate: z.any().transform(value => { value.item.discount = 0 }) }, data, 'create')
+  await expect(validateCandidate({ ...model, validate: z.any().transform(value => { value.item.discount = 0 }) }, data, 'create')).rejects.toThrow(/normalization/)
   expect(data.item.discount).toBe(5)
   await expect(validateCandidate({ ...model, validate: () => { throw new Error('confidential') } }, data, 'create')).rejects.toThrow(/must return a Zod schema/)
 })

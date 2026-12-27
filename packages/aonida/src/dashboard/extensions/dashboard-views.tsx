@@ -50,7 +50,7 @@ export interface DashboardViewProps {
   NotificationBell: {}
   LocalesSettings: {}
   LocalePreview: {}
-  OAuthConsent: {}
+  Shell: { children: ReactNode; documentLanguage: boolean }
   AuthenticationFlow: { required: DashboardAuthRequiredError }
   EditorialHome: DashboardEditorialHomeProps
   UIPlayground: { client: DashboardClient; headerPattern: ReactNode; workspaceIdentity: string }

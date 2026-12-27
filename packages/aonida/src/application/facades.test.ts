@@ -8,7 +8,7 @@ import {
   importExport,
   jobs,
   logger,
-  modules,
+  module,
   notifications,
   storage,
 } from './facades.js'
@@ -35,7 +35,7 @@ function fixture(name: string) {
     email: { adapterName: name, deliveryAvailable: false },
     notifications: { types: [], categories: [name] },
     storage: { use: (provider: string) => ({ get: () => name + provider }) },
-    modules: { get: () => ({ read: () => name }), optional: () => undefined },
+    module: { get: () => ({ read: () => name }), optional: () => undefined },
   } as unknown as App
 }
 
@@ -67,7 +67,7 @@ test('captured methods resolve on use, preserve errors and isolate concurrent an
     ).rejects.toBe(failure)
     expect(() => logger({ level: 'info', event: 'test', component: 'test' })).toThrow(failure)
     const read = storage.use('files').get
-    const peer = (modules.get('peer') as { read(): string }).read
+    const peer = (module.get('peer') as { read(): string }).read
     activate(b)
     expect(() => get('key')).toThrow(/Multiple/)
     const results = await Promise.all(
@@ -119,7 +119,7 @@ test('detached continuations cannot fall through to another default', async () =
 
 test('peer methods recheck dependencies and restore the caller after nested synchronous calls', async () => {
   const lifecycle = createModuleLifecycle()
-  const root = { ...fixture('root'), modules: lifecycle.resolver }
+  const root = { ...fixture('root'), module: lifecycle.resolver }
   activate(root)
   let secret!: () => string
   try {
@@ -127,33 +127,33 @@ test('peer methods recheck dependencies and restore the caller after nested sync
       [
         {
           name: 'base',
-          api: () => ({
+          services: {
             read: () => {
-              expect(() => modules.has('base')).toThrow(/must declare/)
+              expect(() => module.has('base')).toThrow(/must declare/)
               return 'base'
             },
-          }),
+          },
         },
         {
           name: 'feature',
           modules: { required: ['base'], optional: ['missing'] },
-          api: () => ({
+          services: {
             read: () => {
-              expect(modules.optional('missing')).toBeUndefined()
-              const value = modules.optional('base', (peer) => (peer as { read(): string }).read())
-              expect(modules.has('base')).toBe(true)
+              expect(module.optional('missing')).toBeUndefined()
+              const value = module.optional('base', (peer) => (peer as { read(): string }).read())
+              expect(module.has('base')).toBe(true)
               expect(() => secret()).toThrow(/must declare/)
               return value
             },
-          }),
+          },
         },
-        { name: 'private', api: () => ({ secret: () => 'secret' }) },
+        { name: 'private', services: { secret: () => 'secret' } },
       ],
       root,
       new AbortController().signal,
     )
-    secret = (modules.get('private') as { secret(): string }).secret
-    expect((modules.get('feature') as { read(): string }).read()).toBe('base')
+    secret = (module.get('private') as { secret(): string }).secret
+    expect((module.get('feature') as { read(): string }).read()).toBe('base')
     expect(secret()).toBe('secret')
   } finally {
     deactivate(root)
@@ -163,27 +163,51 @@ test('peer methods recheck dependencies and restore the caller after nested sync
 
 test('captured optional methods cannot cross inactive or disabled application scopes', async () => {
   const active = createModuleLifecycle()
-  const disabled = createModuleLifecycle(undefined, ['inventory'])
-  const a = { ...fixture('a'), modules: active.resolver }
-  const b = { ...fixture('b'), modules: disabled.resolver }
+  const disabled = createModuleLifecycle(['inventory'])
+  const a = { ...fixture('a'), module: active.resolver }
+  const b = { ...fixture('b'), module: disabled.resolver }
   try {
     await active.initialize(
-      [{ name: 'inventory', api: () => ({ available: () => true }) }],
+      [{ name: 'inventory', services: { available: () => true } }],
       a,
       new AbortController().signal,
     )
     await disabled.initialize([], b, new AbortController().signal)
     const available = withinApp(a, () =>
-      (modules.optional('inventory') as { available(): boolean }).available,
+      (module.optional('inventory') as { available(): boolean }).available,
     )
     expect(withinApp(a, available)).toBe(true)
     withinApp(b, () => {
-      expect(modules.optional('inventory')).toBeUndefined()
+      expect(module.optional('inventory')).toBeUndefined()
       expect(available).toThrow(/disabled/)
     })
     expect(available).toThrow(/No initialized/)
   } finally {
     await active.close()
     await disabled.close()
+  }
+})
+
+test('captured Auth services resolve each concurrent App and reject undeclared callers', async () => {
+  const { nativeModules } = await import('./native-modules.js')
+  const open = async (id: string) => {
+    const lifecycle = createModuleLifecycle()
+    const app = { ...fixture(id), module: lifecycle.resolver }
+    await lifecycle.initialize([...nativeModules.filter(owner => owner.name === 'auth'), { name: 'other' }],
+      app, new AbortController().signal, undefined, new Map([['auth', { profile: () => ({ id }) }]]))
+    return { lifecycle, app }
+  }
+  const a = await open('a')
+  const b = await open('b')
+  try {
+    const getUser = withinApp(a.app, () => module.get('auth').getUser)
+    const users = await Promise.all([a, b].map(({ app }) => withinApp(app, async () => {
+      await Promise.resolve()
+      return getUser()?.id
+    })))
+    expect(users).toEqual(['a', 'b'])
+    expect(() => withinApp(a.app, getUser, a.lifecycle.view('other'))).toThrow(/must declare/)
+  } finally {
+    await Promise.all([a.lifecycle.close(), b.lifecycle.close()])
   }
 })

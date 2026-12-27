@@ -165,13 +165,13 @@ import { cache } from 'aonida'
 declare function availableUnits(): Promise<number>
 const inventory = Module({
   name: 'inventory',
-  api: () => ({
+  services: {
     summary: () => cache.remember('summary', { ttl: 30, tags: ['stock'] }, availableUnits),
     changed: () => cache.invalidate({ tags: ['stock'] }),
-  }),
+  },
 })
 const shop = await createApp(Config({ database, modules: [inventory], providers: { cache: memoryCache() } }))
-const units: number = await shop.modules.get('inventory').summary()
+const units: number = await shop.module.get('inventory').summary()
 await shop.close()
 ```
 

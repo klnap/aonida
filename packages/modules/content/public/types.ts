@@ -103,7 +103,7 @@ export interface ContentExecutionContext {
   /** Only supplied by the server after resolving a publishable credential for this request. */
   readonly publishableIdentity?: string
   /** Verified publishable-key grants. They can narrow explicitly public content only. */
-  readonly publishableGrants?: readonly import("../../auth/authorization.js").PublishableModelGrant[]
+  readonly publishableGrants?: readonly import("../../auth/index.js").PublishableModelGrant[]
   /** Credential-wide model and locale ceilings, intersected with each model grant. */
   readonly keyScope?: { readonly models: '*' | readonly string[]; readonly locales: '*' | readonly string[] }
 }

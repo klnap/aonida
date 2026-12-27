@@ -85,7 +85,7 @@ function BreadcrumbSeparator({
       {...props}
     >
       {children ?? (
-        <Icon icon={icons.control.right} />
+        <Icon icon={icons.control.breadcrumb} className="rtl:rotate-180" />
       )}
     </li>
   )

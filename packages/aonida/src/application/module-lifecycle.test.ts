@@ -32,7 +32,7 @@ describe('module lifecycle', () => {
         name: 'base',
         setup: ({ app: actualApp, signal }) => {
           expect(actualApp).not.toBe(app)
-          expect(() => actualApp.modules.has("feature")).toThrow(/must declare/)
+          expect(() => actualApp.module.has("feature")).toThrow(/must declare/)
           expect(signal).toBe(controller.signal)
           calls.push('start:base')
           return () => {

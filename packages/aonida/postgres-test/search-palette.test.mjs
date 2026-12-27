@@ -5,13 +5,13 @@ import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
 const models = [
-  Model.collection({
+  Model({
     name: 'managed',
     localization: 'none',
-    fields: { title: text(), notes: text() },
+    schema: { title: text(), notes: text() },
     lifecycle: { drafts: true, revisions: true },
   }),
-  Model.singleton({ name: 'siteconfig', localization: 'none', fields: { title: text() } }),
+  Model({ singleton: true, name: 'siteconfig', localization: 'none', schema: { title: text() } }),
 ]
 test.runIf(tools)(
   'search palette debounces, cancels and navigates to the matching document',
@@ -90,14 +90,18 @@ test.runIf(tools)(
             await listInput.fill('Confidential')
             await page.getByText('Unrelated', { exact: true }).waitFor({ state: 'hidden' })
             await page.getByText('Other item', { exact: true }).waitFor()
-            await page.getByRole('button', { name: 'Filter by tags' }).click()
+            const tagFilter = page.getByRole('button', { name: 'Filter by tags' })
+            await tagFilter.click()
             await page.getByRole('checkbox', { name: 'Production tag' }).check()
             await page.getByRole('dialog').getByRole('button', { name: /Apply/ }).click()
             await page.getByText('Other item', { exact: true }).waitFor({ state: 'hidden' })
             await page.getByText('Read only proof', { exact: true }).first().waitFor()
             if (process.env.AONIDA_SHOTS)
               await page.screenshot({ path: process.env.AONIDA_SHOTS + '/collection.png' })
-            await listInput.blur()
+            // Global shortcuts ignore inputs and inert content while the filter dialog closes.
+            await page.getByRole('dialog', { includeHidden: true, name: 'Filter by tags' }).waitFor({ state: 'detached' })
+            await tagFilter.focus()
+            await expect.poll(() => tagFilter.evaluate(button => button === document.activeElement)).toBe(true)
             const requests = () => calls.filter((path) => path === 'GET /api/admin/search').length
             await page.keyboard.press('Control+k')
             const input = page.getByRole('dialog').getByRole('combobox').first()

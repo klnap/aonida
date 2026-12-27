@@ -1,3 +1,4 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
 import { Icon, StatusBadge, Button, IconButton, Input, SearchInput, Collapsible, CollapsibleContent, CollapsibleTrigger, DropdownMenu, Tooltip, Heading, Text, FocusModal, ScrollArea } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { cn as clx } from 'tailwind-variants/merge'
@@ -159,7 +160,9 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
   const [search, setSearch] = useState('')
   const [collapsedMatches, setCollapsedMatches] = useState<string[]>([])
   const [nameAction, setNameAction] = useState<NameAction>()
-  const [name, setName] = useState('')
+  const nameForm = useAppForm({ defaultValues: { name: '' } })
+  const nameField = useField({ form: nameForm, name: 'name' })
+  const name = nameField.state.value
   const [feedback, setFeedback] = useState<DashboardMessageKey>()
   const [storageFailed, setStorageFailed] = useState(!session.persistenceAvailable)
   const [pendingMutation, setPendingMutation] = useState<string>()
@@ -383,7 +386,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
     session.trackPresetWrite(operation)
     await operation
   }
-  function enterName(action: NameAction) { setName(action.initial); setNameAction(action) }
+  function enterName(action: NameAction) { nameField.handleChange(action.initial); setNameAction(action) }
   function save() {
     if (writing.current || !canWrite()) return
     if (!preset) { enterName({ action: 'createPreset', initial: copy.name }); return }
@@ -581,7 +584,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
         </div>
         {nameAction && <form className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ui-border-base bg-ui-bg-base px-4 py-2" onSubmit={event => { event.preventDefault(); submitName() }}>
           <label className="text-sm" htmlFor={sidebarId + '-name'}>{t(`developer.queryPlayground.presets.${nameAction.action}`)}</label>
-          <Input id={sidebarId + '-name'} autoFocus maxLength={100} value={name} onChange={event => setName(event.target.value)} />
+          <Input id={sidebarId + '-name'} autoFocus maxLength={100} value={name} onChange={event => nameField.handleChange(event.target.value)} />
           <Button size="sm" type="submit" loading={busy && pendingMutation === nameAction.action} disabled={busy || !name.trim()}><Icon icon={icons.control.selected} />{t('common.actions.apply')}</Button>
           <Button size="sm" variant="ghost" type="button" onClick={() => setNameAction(undefined)}>{t('common.actions.cancel')}</Button>
         </form>}

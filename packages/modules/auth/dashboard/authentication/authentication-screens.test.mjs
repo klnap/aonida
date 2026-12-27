@@ -186,15 +186,16 @@ test('passwordless sign-in clears the previous password and uses the code endpoi
   expect(signInWithCode).toHaveBeenCalledWith(email, '000123')
 })
 
-test.each([true, false])(
-  'setup respects existing project state (%s) and consumes the operator credential once',
-  async (projectInitialized) => {
+test.each([[true, false], [false, true], [false, false]])(
+  'setup respects project initialization (%s) and email code policy (%s)',
+  async (projectInitialized, requireEmailCode) => {
     const provisionAdministrator = vi.fn(),
-      setupInstallation = vi.fn()
+      setupInstallation = vi.fn(),
+      signIn = vi.fn().mockResolvedValue({})
     const { refresh } = await open(
-      { provisionAdministrator, setupInstallation },
+      { provisionAdministrator, setupInstallation, signIn },
       '/admin/',
-      { status: 'setup-required' },
+      { status: 'setup-required', requireEmailCode },
       { projectInitialized, setupAvailable: true },
     )
     if (!projectInitialized) await fill('#project-name', ' Example ')
@@ -215,7 +216,46 @@ test.each([true, false])(
       )
       expect(provisionAdministrator).not.toHaveBeenCalled()
     }
-    expect(input('#setup-token').value).toBe('')
+    expect(input('#setup-token')).toBeUndefined()
+    expect(input(secret)).toBeUndefined()
+    if (requireEmailCode) expect(signIn).not.toHaveBeenCalled()
+    else expect(signIn).toHaveBeenCalledExactlyOnceWith(email, password)
     expect(refresh).toHaveBeenCalledWith({ queryKey: bootstrapKey })
+    await click('common.actions.retry')
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(provisionAdministrator.mock.calls.length + setupInstallation.mock.calls.length).toBe(1)
   },
 )
+
+test('setup shows validation and request errors and clears the submitted operator credential', async () => {
+  let rejectProvisioning
+  const provisionAdministrator = vi.fn(() => new Promise((_, reject) => {
+    rejectProvisioning = reject
+  }))
+  const { refresh } = await open(
+    { provisionAdministrator },
+    '/admin/',
+    { status: 'setup-required' },
+    { projectInitialized: true, setupAvailable: true },
+  )
+  await fill('#setup-name', 'First User')
+  await fill('#setup-email', email)
+  await fill(secret, password)
+  await fill(secret, 'Different value', 1)
+  await fill('#setup-token', 'operator-input')
+  await submit()
+  expect(document.querySelector('[role=alert]').textContent).toBe('auth.passwordMismatch')
+  expect(provisionAdministrator).not.toHaveBeenCalled()
+
+  await fill(secret, password, 1)
+  await submit()
+  expect(document.querySelector('form').getAttribute('aria-busy')).toBe('true')
+  expect(input('#setup-name').disabled).toBe(true)
+  expect(input('#setup-token').value).toBe('')
+
+  await act(async () => rejectProvisioning(new Error('Request failed')))
+  expect(document.querySelector('form').getAttribute('aria-busy')).toBe('false')
+  expect(document.querySelector('[role=alert]').textContent).toBe('setup.failed')
+  expect(input('#setup-name').value).toBe('First User')
+  expect(refresh).toHaveBeenCalledWith({ queryKey: bootstrapKey })
+})

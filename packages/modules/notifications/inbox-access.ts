@@ -3,7 +3,7 @@ import { isDocumentId } from 'aonida/models/identity'
 import type { CompiledModel } from "aonida/models/schema"
 import type { HumanActor } from 'aonida/contracts/actor'
 import type { DatabaseTransaction, ProjectLocalizationState } from "aonida/database"
-import { canReadEditorialDocument } from "../auth/authorization.js"
+import { canReadEditorialDocument } from "../auth/index.js"
 import { effectiveModelLocales } from '../localization/localization.js'
 import type { LocalAPI, LocalTransactionAPI, OperationContext } from '../content/types.js'
 import { canReadCommentAnchor, documentAnchor } from "../comments/discussion.js"

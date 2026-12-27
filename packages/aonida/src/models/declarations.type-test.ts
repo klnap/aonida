@@ -1,46 +1,46 @@
 import { Config, Event, FieldType, Job, Model, Module, createApp, localStorage, Operation } from 'aonida'
-import { select, measurement, boolean, integer, reference, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
+import { select, measurement, boolean, integer, relationship, text, richText, array, blocks, decimal, group, media, table } from 'aonida/fields'
 import type { App } from 'aonida'
 import { createClient, pagination } from '@aonida/sdk'
 import { z } from 'zod'
 
-const article = Model.collection({
+const article = Model({
   name: 'article',
   search: { fields: { title: 'high', body: 'low' } },
   dashboard: { search: { exclude: ['rank'] } },
   lifecycle: { actions: { create: false, delete: false, duplicate: true, update: true } },
-  fields: {
-    title: text({ required: true }),
-    rank: integer({ min: 0 }),
+  schema: {
+    title: text(),
+    rank: integer().min(0),
     body: richText(),
-    destination: reference(['article', 'page'], { many: true }),
+    destination: relationship({ model: ['article', 'page'], multiple: true }),
   },
 })
 const weight: 'high' = article.search.fields.title
 void weight
 // @ts-expect-error search weights are named levels
-Model.collection({ name: 'badSearch', fields: { title: text() }, search: { fields: { title: 3 } } })
+Model({ name: 'badSearch', schema: { title: text() }, search: { fields: { title: 3 } } })
 // @ts-expect-error per-field search configuration is not a field option
 text({ search: true })
 const name: 'article' = article.name
-const models: readonly Model[] = [article, Model.singleton({ name: 'homepage', lifecycle: { actions: { unpublish: false } }, fields: { title: text() } })]
+const models: readonly Model[] = [article, Model({ singleton: true, name: 'homepage', lifecycle: { actions: { unpublish: false } }, schema: { title: text() } })]
 void [name, models]
 // @ts-expect-error lifecycle actions are static booleans
-Model.collection({ name: 'badAction', fields: { title: text() }, lifecycle: { actions: { delete: () => false } } })
+Model({ name: 'badAction', schema: { title: text() }, lifecycle: { actions: { delete: () => false } } })
 // @ts-expect-error singleton actions do not coerce strings
-Model.singleton({ name: 'badSingle', fields: { title: text() }, lifecycle: { actions: { create: 'false' } } })
+Model({ singleton: true, name: 'badSingle', schema: { title: text() }, lifecycle: { actions: { create: 'false' } } })
 // @ts-expect-error read is an access control concern
-Model.collection({ name: 'badRead', fields: { title: text() }, lifecycle: { actions: { read: true } } })
+Model({ name: 'badRead', schema: { title: text() }, lifecycle: { actions: { read: true } } })
 // @ts-expect-error unknown option
-text({ required: true, requred: true })
+text({ requred: true })
 // @ts-expect-error incompatible numeric option
 integer({ min: 'one' })
 // @ts-expect-error reference targets must be nonempty
-reference([])
+relationship({ model: [] })
 // @ts-expect-error legacy weak edges are not declarations
-reference('page', { weak: true })
+relationship({ model: 'page', weak: true })
 // @ts-expect-error redundant model identity
-Model.collection({ name: 'article', id: 'article', fields: {} })
+Model({ name: 'article', id: 'article', schema: {} })
 
 const catalog = Module({ name: 'catalog', models: [article], modules: { optional: ['media'] } })
 const config = Config({ database: { url: 'postgres://localhost/example' }, modules: [catalog] })
@@ -51,9 +51,9 @@ Module({ name: 'catalog', dependencies: [] })
 // @ts-expect-error typo in configuration
 Config({ database: { url: 'postgres://localhost/example' }, moduels: [] })
 // @ts-expect-error obsolete target key
-reference('author', { relationTo: 'author' })
-const targets: readonly ['article', 'page'] = reference(['article', 'page']).targets
-const required: true = text({ required: true }).required
+relationship({ model: 'author', relationTo: 'author' })
+const targets: readonly ['article', 'page'] = relationship({ model: ['article', 'page'] }).targets
+const required: true = Model({ name: 'requiredValue', schema: { name: text() } }).fields[0]!.required
 void [targets, required]
 
 const input = z.object({ id: z.string() })
@@ -80,13 +80,13 @@ async function namedStorage() {
 }
 void namedStorage
 
-const product = Model.collection({
-  name: 'product', label: 'Products',
-  fields: {
-    title: text({ required: true }), price: integer(), category: reference('category'),
+const product = Model({
+  name: 'product', label: 'Products', lifecycle: { drafts: true },
+  schema: {
+    title: text(), price: integer(), category: relationship({ model: 'category' }),
     images: media({ many: true }), cover: media(), specs: table(),
-    details: group({ fields: { weight: decimal({ scale: 2 }) } }),
-    lines: array({ fields: { title: text() } }),
+    details: group({ schema: { weight: decimal({ scale: 2 }) } }),
+    lines: array({ schema: { title: text() } }),
     body: blocks({ blocks: [{ id: 'hero', fields: { heading: text() } }] }),
   },
 })
@@ -188,10 +188,10 @@ Module({ id: 'catalog' })
 // @ts-expect-error event contracts use schema
 Event({ name: 'catalog.created', input })
 // @ts-expect-error deletion policies are not a field option
-reference('product', { onDelete: 'cascade' })
+relationship({ model: 'product', onDelete: 'cascade' })
 
 async function registeredExtensions() {
-  const item = Model.collection({ name: 'item', fields: { score: { type: 'customScore' }, body: blocks({ blocks: ['notice'] }) } })
+  const item = Model({ name: 'item', schema: { score: { type: 'customScore' }, body: blocks({ blocks: ['notice'] }) } })
   const extras = Module({
     name: 'extras',
     fields: [FieldType({ type: 'customScore', dataType: 'number', referenceFree: true })],
@@ -320,27 +320,27 @@ async function sdkConsumer() {
 }
 void sdkConsumer
 
-const homepage = Model.singleton({ name: 'homepage', fields: { featured: boolean({ defaultValue: false }) } })
+const homepage = Model({ singleton: true, name: 'homepage', schema: { featured: boolean({ default: false }) } })
 const editorial = [article] as const
 const registered = Config({ database: config.database, models: [...editorial, homepage] })
 const collectionKind: false = registered.models[0].singleton
 const singletonKind: true = registered.models[1].singleton
 const fieldName: 'featured' = homepage.fields[0]!.name
 const initial: false = homepage.fields[0]!.defaultValue
-const target: 'author' = reference('author', { required: true }).relationTo
+const target: 'author' = relationship({ model: 'author' }).relationTo
 void [collectionKind, singletonKind, fieldName, initial, target]
 // @ts-expect-error cardinality is selected by the declaration
-Model.collection({ name: 'article', single: true, fields: {} })
+Model({ name: 'article', single: true, schema: {} })
 // @ts-expect-error only collections support uploads
-Model.singleton({ name: 'homepage', upload: true, fields: {} })
+Model({ singleton: true, name: 'homepage', upload: true, schema: {} })
 // @ts-expect-error declare the target once
-reference('author', { to: 'page' })
+relationship({ model: 'author', to: 'page' })
 // @ts-expect-error module contributions use keyed fields
 Module({ name: 'extra', extensions: [{ model: 'article', fields: [{ name: 'title', type: 'text' }] }] })
 
-Model.collection({
+Model({
   name: 'typedChecks',
-  fields: {
+  schema: {
     title: text({ validate: ({ schema }) => schema.min(3).refine(async value => value.trim() !== '') }),
     rank: integer({ validate: ({ schema }) => schema.positive() }),
     // @ts-expect-error numeric validation has no string methods
@@ -348,26 +348,26 @@ Model.collection({
   },
 })
 
-Model.collection({
+Model({
   name: 'inventory',
-  fields: {
-    sku: text({ immutable: true, defaultValue: ({ actor, locale }) => actor.id ?? locale }),
+  schema: {
+    sku: text({ immutable: true, default: ({ actor, locale }) => actor.id ?? locale }),
     // @ts-expect-error structural defaults cannot invent persistent row IDs
-    variants: array({ fields: { code: text() }, defaultValue: [] }),
+    variants: array({ schema: { code: text() }, default: [] }),
     // @ts-expect-error initializer must be synchronous
-    invalid: text({ defaultValue: async () => 'late' }),
+    invalid: text({ default: async () => 'late' }),
   },
 })
 
-Model.collection({
+Model({
   name: 'indexedProducts',
-  indexes: [{ fields: ['brand', 'sku'], unique: true }],
-  fields: { brand: text({ index: true }), sku: text() },
+  indexes: [{ on: ['brand', 'sku'], unique: true }],
+  schema: { brand: text({ index: true }), sku: text() },
 })
 // @ts-expect-error unknown root index field
-Model.collection({ name: 'badIndex', indexes: [{ fields: ['missing'] }], fields: { sku: text() } })
+Model({ name: 'badIndex', indexes: [{ on: ['missing'] }], schema: { sku: text() } })
 // @ts-expect-error structural rows use uniqueBy
-array({ unique: true, fields: { sku: text() } })
+array({ unique: true, schema: { sku: text() } })
 
 import { convert } from 'aonida/units'
 const mass = measurement({ unit: 'kg', units: ['mg', 'g', 'kg', 'oz', 'lb'], precision: 3, min: 0, index: true })
@@ -379,11 +379,11 @@ measurement({ unit: 'box' })
 // @ts-expect-error The reference unit must be declared.
 measurement({})
 
-reference('author', { many: true, fields: { role: text(), pages: integer({ min: 1 }) } })
+relationship({ model: 'author', multiple: true, schema: { role: text(), pages: integer().min(1) } })
 // @ts-expect-error Association metadata belongs to a to-many relationship.
-reference('author', { fields: { role: text() } })
+relationship({ model: 'author', schema: { role: text() } })
 // @ts-expect-error An association row has one target model.
-reference(['user', 'author'], { many: true, fields: { role: text() } })
+relationship({ model: ['user', 'author'], multiple: true, schema: { role: text() } })
 
 const choices = select({ options: ['author', 'editor'] })
 const role: 'author' | 'editor' = choices.options[0]!.value
@@ -395,13 +395,13 @@ select({ dependsOn: ['country'], options: ['Warsaw'] })
 
 import { defineUnitFamily } from 'aonida/units'
 const reels = defineUnitFamily('film.v1', { frame: '1', reel: '2400' })
-Model.collection({ name: 'film', fields: { length: reels.measurement({ unit: 'frame', index: true }) } })
+Model({ name: 'film', schema: { length: reels.measurement({ unit: 'frame', index: true }) } })
 // @ts-expect-error a unit must belong to this module family
 reels.measurement({ unit: 'kg' })
 
 // A reusable declaration must infer callbacks even without a surrounding model.
-const normalizedSku = text({ required: true, normalize: value => value.replaceAll(' ', '-') })
-const requiredSku: true = normalizedSku.required
+const normalizedSku = text({ normalize: value => value.replaceAll(' ', '-') })
+const requiredSku: true = Model({ name: 'normalized', schema: { sku: normalizedSku } }).fields[0]!.required
 const editorialTitle = text({
   validate: ({ schema, warning, info }) => schema.superRefine(value => {
     if (value.length > 60) warning('Long title')
@@ -411,13 +411,13 @@ const editorialTitle = text({
 void [requiredSku, editorialTitle]
 
 import { email, telephone } from 'aonida/fields'
-const customer = Model.collection({
+const customer = Model({
   name: 'customer',
   encrypted: true,
-  fields: {
+  schema: {
     firstName: text(),
     lastName: text(),
-    email: email({ required: true, unique: true }),
+    email: email({ unique: true }),
     phone: telephone(),
     internalNotes: text({ sensitive: true }),
     publicName: text({ encrypted: false }),
@@ -429,3 +429,28 @@ Config({ models: [customer], encryption: {
   keys: { default: process.env.OLD_KEY!, next: process.env.NEW_KEY! },
   indexKey: process.env.OLD_KEY!,
 } })
+
+const stockItem = Model({ name: 'stockItem', schema: { sku: text() } })
+const sku: 'sku' = stockItem.fields[0]!.name
+const pricing = Module({ name: 'pricing', models: [stockItem], services: {
+  quote: (quantity: number) => quantity * 2,
+} })
+async function serviceCalls() {
+  const app = await createApp(Config({ database: config.database, modules: [pricing] }))
+  const amount: number = app.module.get('pricing').quote(2)
+  // @ts-expect-error input type survives registration
+  app.module.get('pricing').quote('2')
+  // @ts-expect-error the password is required
+  app.module.get('auth').login({ email: 'person@example.test' })
+  return amount
+}
+void [sku, serviceCalls]
+
+const registeredField: 'sku' = pricing.models[0]!.fields[0]!.name
+const settings = Model({ name: 'settings', singleton: true, schema: { title: text() } })
+const singleton: true = settings.singleton
+type Absent<T, Keys extends PropertyKey> = Extract<keyof T, Keys> extends never ? true : false
+const modelAPI: Absent<typeof Model, 'collection' | 'singleton'> = true
+const publicAPI: Absent<typeof import('aonida'), 'modules' | 'auth' | 'defineModule'> = true
+const appAPI: Absent<import('aonida').App, 'modules' | 'auth'> = true
+void [registeredField, singleton, modelAPI, publicAPI, appAPI]

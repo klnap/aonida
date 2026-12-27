@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { ConfigurationError } from '../errors.js'
 import { dashboardFacadeSource } from './dashboard-facade-source.js'
 import { ModuleRegistry } from '../models/registry.js'
-import { declaredMethods, normalizeModule } from '../models/module-definition.js'
+import { normalizeModule } from '../models/module-definition.js'
 import type { Module } from '../models/types.js'
 import { facadeSource, services } from './facade-source.js'
 
@@ -42,12 +42,12 @@ export async function writeGenerated(root: string, filename: string, content: st
 export function serverBindings(registry: readonly Module[], configExports?: object) {
   const direct = new Set<string>()
   const entries = registry.flatMap(module => {
-    if (module.enabled === false || !module.api) return []
+    if (module.enabled === false || !module.services) return []
     // A named export of the registered instance can be typed independently of
     // default.modules. Never trust a matching name alone or invoke a factory.
     if (configExports && Object.getOwnPropertyDescriptor(configExports, module.name)?.value === module)
       direct.add(module.name)
-    const methods = declaredMethods(module.api)
+    const methods = Object.keys(module.services)
     return methods?.length === 0 ? [] : [{ name: module.name, methods }]
   })
   const js = facadeSource(entries)
@@ -56,9 +56,9 @@ export function serverBindings(registry: readonly Module[], configExports?: obje
     "export { " + services.join(', ') + " } from 'aonida'",
     ...(names.length ? [
       "type Registered = typeof import('../app.config.js').default.modules[number]",
-      "type API<N extends string> = ReturnType<NonNullable<Extract<Registered, { readonly name: N }>['api']>>",
+      "type API<N extends string> = Extract<Registered, { readonly name: N }>['services']",
       ...names.map(name => direct.has(name)
-        ? "export declare const " + name + ": Readonly<ReturnType<NonNullable<typeof import('../app.config.js')." + name + ".api>>>"
+        ? "export declare const " + name + ": Readonly<typeof import('../app.config.js')." + name + ".services>"
         : 'export declare const ' + name + ': Readonly<API<"' + name + '">>'),
     ] : []),
   ].join('\n') + '\n'

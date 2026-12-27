@@ -1,29 +1,36 @@
-import { expect, test } from 'vite-plus/test'
-import { autosaveInterval, scheduleAutosave } from './autosave.js'
+import { afterEach, expect, test, vi } from 'vite-plus/test'
+import { autosavePolicy, cancelAutosave, scheduleAutosave } from './autosave.js'
 
-test('only the last scheduled edit runs and disabling autosave cancels a queued callback', () => {
+afterEach(() => vi.useRealTimers())
+
+test('manual editing has no timer', () => {
+  for (const drafts of [false, { autosave: false }]) expect(autosavePolicy({ lifecycle: { drafts } })).toBeUndefined()
+})
+
+test('coalesces edits, cancels clean changes and bounds continuous typing', () => {
+  vi.useFakeTimers()
   const timer = { current: undefined }
-  const callbacks = []
-  const cleared = []
-  const calls = []
-  const clock = {
-    setTimeout(run, delay) { callbacks.push({ run, delay }); return callbacks.length },
-    clearTimeout(id) { cleared.push(id) },
+  const save = vi.fn()
+  const edit = value => scheduleAutosave(timer, { debounce: 800, maxWait: 5000 }, () => save(value), globalThis)
+  edit('cancel')
+  vi.advanceTimersByTime(600)
+  cancelAutosave(timer, globalThis)
+  vi.advanceTimersByTime(5000)
+  expect(save).not.toHaveBeenCalled()
+  edit('a')
+  vi.advanceTimersByTime(799)
+  edit('ab')
+  vi.advanceTimersByTime(799)
+  expect(save).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(1)
+  expect(save).toHaveBeenCalledWith('ab')
+  for (let i = 0; i < 10; i++) {
+    edit(i)
+    vi.advanceTimersByTime(500)
   }
-  const interval = drafts => autosaveInterval({ lifecycle: { drafts, revisions: false } })
-  expect(interval(false)).toBeUndefined()
-  expect(interval({ autosave: false })).toBeUndefined()
-  for (const edit of ['old', 'latest']) {
-    scheduleAutosave(timer, interval({ autosave: { interval: 1500 } }), () => calls.push(edit), clock)
-  }
-  expect(cleared).toEqual([1])
-  expect(callbacks.map(item => item.delay)).toEqual([1500, 1500])
-  callbacks[1].run()
-  callbacks[0].run()
-  expect(calls).toEqual(['latest'])
-  scheduleAutosave(timer, 500, () => calls.push('cancelled'), clock)
-  scheduleAutosave(timer, interval(false), () => calls.push('disabled'), clock)
-  callbacks[2].run()
-  expect(cleared).toEqual([1, 3])
-  expect(calls).toEqual(['latest'])
+  expect(save).toHaveBeenCalledTimes(2)
+  expect(save).toHaveBeenLastCalledWith(9)
+  edit('new burst')
+  vi.advanceTimersByTime(800)
+  expect(save).toHaveBeenLastCalledWith('new burst')
 })

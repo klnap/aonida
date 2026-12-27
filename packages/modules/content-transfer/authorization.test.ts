@@ -1,7 +1,7 @@
 import { expect, test } from 'vite-plus/test'
 import type { CompiledSchema } from 'aonida/models/schema'
 import type { HumanActor, MachineActor } from 'aonida/contracts/actor'
-import { PermissionRegistry } from '../auth/permissions.js'
+import { PermissionRegistry } from '../auth/index.js'
 import { importExportModule } from './module.js'
 import { importExportAuthorization } from './authorization.js'
 

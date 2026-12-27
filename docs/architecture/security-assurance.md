@@ -17,13 +17,13 @@ Each result applies only to the named framework behavior. Consumer-specific rule
 | Requirement | Applicability and source | Evidence and limits | Status |
 | --- | --- | --- | --- |
 | v5.0.0-6.2.4 | Native password enrollment and changes, [password policy](../aonida/password-screening.md) | No ranked policy-matching top 3,000 list ships. Configured exclusions and optional breach checks cannot establish this property. | FAIL |
-| v5.0.0-7.3.1 | Human sessions, auth/authentication.ts | authentication-email.integration exercises inactivity, cross-site and passive reads, accepted activity and rejection after 60 minutes idle. | PASS |
+| v5.0.0-7.3.1 | Human sessions, auth/services/authentication/index.ts | authentication-email.integration exercises inactivity, cross-site and passive reads, accepted activity and rejection after 60 minutes idle. | PASS |
 | v5.0.0-7.3.2 | Same session path | Password rotation preserves the original 24-hour limit. Concurrent expired requests fail and fresh login resets the clock. | PASS |
 | v5.0.0-8.1.1 | Native functions and resources | [Access boundaries](access-management.md) and [workflow authority](../aonida/workflows.md) document grant sources, scope and revocation. | PASS |
 | v5.0.0-8.1.2 | Native document and key fields | [Access boundaries](access-management.md) describe field projection, write requirements, dependent reads and legacy keys. | PASS |
-| v5.0.0-8.2.1 | Operation dispatch, application/instance.ts and auth/authorization.ts | Actor, additional grant, protected action, job, event and workflow cases below. | PASS |
-| v5.0.0-8.2.2 | Record and artifact access, auth/management-policy.ts | Related-record projections, private transfer ownership and current permission checks across runtimes. | PASS |
-| v5.0.0-8.2.3 | Scoped fields, auth/authorization.ts and auth/management-policy.ts | Missing read or write grants, computed sources and translation selections. | PASS |
+| v5.0.0-8.2.1 | Operation dispatch, application/instance.ts and auth/services/authorization/index.ts | Actor, additional grant, protected action, job, event and workflow cases below. | PASS |
+| v5.0.0-8.2.2 | Record and artifact access, auth/services/authorization/management-policy.ts | Related-record projections, private transfer ownership and current permission checks across runtimes. | PASS |
+| v5.0.0-8.2.3 | Scoped fields, auth/services/authorization/index.ts and auth/services/authorization/management-policy.ts | Missing read or write grants, computed sources and translation selections. | PASS |
 | v5.0.0-8.3.1 | Admin and Local API, api/admin-api.ts and application/instance.ts | Forged actor rejection and server-side revocation with a live session. | PASS |
 | v5.0.0-8.4.1 | Single installation | No shared tenant isolation contract. Consumers adding tenancy must qualify their own isolation. | N/A |
 
@@ -35,19 +35,19 @@ Source paths above are relative to `packages/modules` or `packages/aonida/src`. 
 - **Dashboard, Local and Management APIs.** The Admin API resolves a session before projecting capabilities. Management checks the route and resource. The application-lifecycle test admits an invited reader, rejects a forged administrator, removes the role and verifies that the queued Job and subsequent Event cannot produce the prior authorized effect. Consumers must implement current resource checks in custom handlers.
 - **Content and files.** content-api and secret-key-fields cover anonymous defaults, invalid key refusal and nested query projection. content-query checks visibility before pagination. content-http bounds URL and request bytes. public-media validates IDs, metadata and ranges and restricts inline types by inspection. Transfer tests cover private artifacts and current authority. Provider ACLs, malware screening and arbitrary file formats remain outside this evidence.
 - **Operations and Workflows.** workflows/execution.ts intersects current roles and permissions with the original user grant, removes administrator bypass and checks again under lock before settlement. native-workflows and workflow-qualification cover revocation races, scoped system starts, expiry, deferred human denial and atomic local effects, Outbox and checkpoints. journal.ts requires lossless JSON with a default 65,536-byte encoding limit. Consumers own input and output schemas, safe receipts, idempotency and reconciliation of external effects.
-- **MCP.** Local stdio uses a fixed Management target with separate write and translation switches. Remote MCP is development-only. auth/authentication.ts checks token scope, consent, enabled client, live grant, installation policy and active administrator. api/remote-mcp.ts registers the in-process request. Policy tests exercise audience configuration and synthetic delegated actors. Live incorrect-audience, malformed-token and cross-credential rejection remain **NOT RUN** here. Retain the freeze's limited OAuth evidence, including access surviving refresh-family invalidation until application removal.
+- **MCP.** Local stdio uses a fixed Management target with separate write and translation switches. Remote MCP is development-only. auth/services/authentication/index.ts checks token scope, consent, enabled client, live grant, installation policy and active administrator. api/remote-mcp.ts registers the in-process request. Policy tests exercise audience configuration and synthetic delegated actors. Live incorrect-audience, malformed-token and cross-credential rejection remain **NOT RUN** here. Retain the freeze's limited OAuth evidence, including access surviving refresh-family invalidation until application removal.
 
 ### Reproduction
 
 Use the [quality gates](../quality-gates.md) and a disposable loopback PostgreSQL cluster selected by `AONIDA_TEST_POSTGRES_ADMIN_URL`. Build before loading package exports. Run `node_modules/.bin/vp test --maxWorkers=1 --testTimeout=30000` with these paths from the repository root.
 
-- `packages/modules/auth/authentication-email.integration.test.ts`
+- `packages/modules/auth/tests/authentication-email.integration.test.ts`
 - `packages/aonida/postgres-test/{access-control,application-lifecycle,content-query,native-workflows,raw-storage,transfer-artifacts,workflow-qualification}.test.ts` (shell brace expansion)
 - `tests/integration`
 
 The first five-file selection passed 43 tests. The eight-file extension passed 16 with one shared user-reference case, giving 58 distinct cases. An early extension attempt during rebuilding failed to import the auth package. The completed build resolved it. No Mailpit or browser run is counted.
 
-The 21 authorization unit cases include omitted primary, additional and per-field grants. In an isolated copy StrykerJS used the Vite+ command runner on `packages/modules/auth/authorization.ts:106-125`. Initially 52 of 66 mutations were detected. A synthetic permission literally named `human` distinguished the reserved rule from ordinary membership and detected four more. All ten survivors replace denial messages with empty strings. The assertions cover decisions and leave diagnostic wording unqualified. No timeouts or errors.
+The 21 authorization unit cases include omitted primary, additional and per-field grants. In an isolated copy StrykerJS used the Vite+ command runner on `packages/modules/auth/services/authorization/index.ts:106-125`. Initially 52 of 66 mutations were detected. A synthetic permission literally named `human` distinguished the reserved rule from ordinary membership and detected four more. All ten survivors replace denial messages with empty strings. The assertions cover decisions and leave diagnostic wording unqualified. No timeouts or errors.
 
 ## Supply chain and outstanding obligations
 

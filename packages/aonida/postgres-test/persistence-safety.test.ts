@@ -2,7 +2,7 @@ import { cp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 import { compileAppSchema } from '../src/application/app-services.js'
-import { Model, reference, text } from '../src/models/declarations.js'
+import { Model, relationship, text } from '../src/models/declarations.js'
 import { Module } from '../src/models/types.js'
 import {
   createRegisteredMigrations,
@@ -21,12 +21,12 @@ test('disabled and removed module persistence remains intact without runtime reg
   await cp(join(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations'), folder, {
     recursive: true,
   })
-  const item = Model.collection({
+  const item = Model({
     name: 'catalogItem',
     localization: 'none',
-    fields: {
+    schema: {
       title: text(),
-      related: reference('articles', { many: true }),
+      related: relationship({ model: 'articles', multiple: true }),
     },
   })
   const archive = Module({
@@ -38,7 +38,7 @@ test('disabled and removed module persistence remains intact without runtime reg
     ],
   })
   const active = {
-    models: [Model.collection({ name: 'articles', allowExtensions: ['archive'], localization: 'none', fields: { title: text() } })],
+    models: [Model({ name: 'articles', allowExtensions: ['archive'], localization: 'none', schema: { title: text() } })],
     modules: [archive],
   }
   const activeSchema = compileAppSchema(active)

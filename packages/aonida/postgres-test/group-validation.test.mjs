@@ -5,14 +5,14 @@ import { customScenario } from './testing/management.mjs'
 
 const model = 'leaflets'
 function declaration(single = false, access) {
-  return (single ? Model.singleton : Model.collection)({
+  return Model({ singleton: Boolean(single),
     name: model,
     ...(access ? { access } : {}),
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
-    fields: {
+    schema: {
       info: group({
-        fields: { code: text({ localized: false }), label: text({ localized: true }) },
+        schema: { code: text({ localized: false }), label: text({ localized: true }) },
       }),
     },
     validate: z
@@ -144,11 +144,11 @@ test('unexpected validation failures block publication without exposing the caus
   const rules = z.object({ title: z.string() }).superRefine(() => {
     if (unavailable) throw new Error('private validation detail')
   })
-  const item = Model.collection({
+  const item = Model({
     name: 'bulletins',
     localization: 'field',
     lifecycle: { drafts: true, revisions: true },
-    fields: { title: text({ localized: true }) },
+    schema: { title: text({ localized: true }) },
     validate: rules,
   })
   return customScenario([item], async ({ services: { api }, request }) => {
@@ -194,16 +194,16 @@ test('revision restoration validates the effective draft against current shared 
 
 test('normalizes submitted text once before Zod and preserves it on unrelated updates', async () => {
   let calls = 0
-  const config = Model.collection({
+  const config = Model({
     name: model,
     localization: 'none',
-    fields: {
+    schema: {
       sku: text({
         trim: true, unicode: 'NFC', case: 'upper', unique: true,
         normalize: value => { calls++; return value.replaceAll(' ', '-') },
         validate: z.string().regex(/^É-/),
       }),
-      label: text(),
+      label: text().optional(),
     },
   })
   await customScenario([config], async ({ services: { api } }) => {
@@ -219,9 +219,9 @@ test('normalizes submitted text once before Zod and preserves it on unrelated up
 
 test('awaits each refinement once on effective writes and rolls back dependent failures', async () => {
   let calls = 0
-  const config = Model.collection({
+  const config = Model({
     name: model, localization: 'none',
-    fields: {
+    schema: {
       code: text({ validate: ({ schema, document }) => schema.refine(async value => {
         calls++
         return value !== document.title
@@ -244,13 +244,13 @@ test('awaits each refinement once on effective writes and rolls back dependent f
 
 test('resolves default dependencies once, normalizes before immutable checks and rejects revision rollback', async () => {
   let calls = 0
-  const config = Model.collection({
+  const config = Model({
     name: model, localization: 'none', lifecycle: { drafts: true, revisions: true },
-    fields: {
+    schema: {
       copied: text({ defaultFrom: 'source' }),
       source: text({ defaultFrom: 'name' }),
-      name: text({ defaultValue: ({ model }) => { calls++; return model } }),
-      code: text({ immutable: true, case: 'upper', trim: true }),
+      name: text({ default: ({ model }) => { calls++; return model } }),
+      code: text({ immutable: true, case: 'upper', trim: true }).nullable(),
     },
   })
   await customScenario([config], async ({ services: { api } }) => {
@@ -272,12 +272,12 @@ test('resolves default dependencies once, normalizes before immutable checks and
 
 test('conditional requirements see the effective document and conditional read-only remains presentation only', async () => {
   const company = { and: [{ field: 'kind', equals: 'company' }, { not: { field: 'country', notIn: ['PL', 'CZ'] } }] }
-  const config = Model.collection({
+  const config = Model({
     name: model, localization: 'none', lifecycle: { drafts: false, revisions: true },
-    fields: {
+    schema: {
       kind: text(), country: text(),
       tax: text({ required: company, dashboard: { condition: company, readOnly: company } }),
-      description: text({ required: ({ document }) => document.kind === 'other' }),
+      description: text({ required: ({ data }) => data.kind === 'other' }),
     },
   })
   await customScenario([config], async ({ services: { api } }) => {

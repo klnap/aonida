@@ -1,3 +1,6 @@
+import { useAppForm, useField, useStore } from '../models/form-hooks.js'
+import { revalidateLogic } from '@tanstack/react-form'
+import { z } from 'zod'
 import { Icon } from '../components/ui/icon.js'
 import { Separator } from '../components/ui/separator.js'
 import { useDashboardToast } from '../components/dashboard-toast.js'
@@ -117,13 +120,14 @@ export function PlaygroundForms() {
   const [active, setActive] = useState(false)
   const [choice, setChoice] = useState('draft')
   const [search, setSearch] = useState('')
-  const [name, setName] = useState('')
-  const [submitted, setSubmitted] = useState(false)
-  const [enabled, setEnabled] = useState(true)
+  const form = useAppForm({ defaultValues: { name: '', enabled: true }, validationLogic: revalidateLogic() })
+  const name = useField({ form, name: 'name', validators: { onDynamic: z.string().trim().min(3) } })
+  const enabled = useField({ form, name: 'enabled' })
+  const submitted = useStore(form.store, state => state.isSubmitSuccessful)
   const label = (key: string) => t(`developer.uiPlayground.controls.${key}`)
   const localeOptions = [{ value: 'en', label: label('localeEnglish') }, { value: 'pl', label: label('localePolish') }]
   const [locale, setLocale] = useState(localeOptions[0]!)
-  const error = submitted && name.trim().length < 3 ? label('validation') : undefined
+  const error = !name.state.meta.isValid ? label('validation') : undefined
   return <>
     <Container className="grid gap-6 p-4 sm:p-6">
       <div className="grid gap-1"><Heading level="h2">{label('inputs')}</Heading><Text size="small" className="text-ui-fg-subtle">{label('inputsDescription')}</Text></div>
@@ -163,13 +167,13 @@ export function PlaygroundForms() {
     </Container>
     <Container className="grid gap-5 p-4 sm:p-6">
       <div className="grid gap-1"><Heading level="h2">{label('form')}</Heading><Text size="small" className="text-ui-fg-subtle">{label('formDescription')}</Text></div>
-      <form className="grid max-w-xl gap-4" onSubmit={event => { event.preventDefault(); setSubmitted(true) }}>
+      <form className="grid max-w-xl gap-4" onSubmit={event => { event.preventDefault(); void form.handleSubmit() }}>
         <div className="grid gap-1"><Label htmlFor="playground-form-name">{label('name')}</Label>
-          <Input id="playground-form-name" value={name} onChange={event => setName(event.target.value)} aria-invalid={Boolean(error)} aria-describedby={error ? 'playground-form-error' : undefined} />
+          <Input id="playground-form-name" value={name.state.value} onBlur={name.handleBlur} onChange={event => name.handleChange(event.target.value)} aria-invalid={Boolean(error)} aria-describedby={error ? 'playground-form-error' : undefined} />
           {error && <Text id="playground-form-error" size="small" className="text-ui-fg-error" role="alert">{error}</Text>}
         </div>
-        <div className="flex items-center gap-3"><Switch id="playground-form-enabled" checked={enabled} onCheckedChange={setEnabled} /><Label htmlFor="playground-form-enabled">{label('enabled')}</Label></div>
-        <div className="flex flex-wrap gap-2"><Button type="submit">{label('validate')}</Button><Button type="button" variant="secondary" onClick={() => { setName(''); setSubmitted(false); setEnabled(true) }}>{label('reset')}</Button></div>
+        <div className="flex items-center gap-3"><Switch id="playground-form-enabled" checked={enabled.state.value} onCheckedChange={enabled.handleChange} /><Label htmlFor="playground-form-enabled">{label('enabled')}</Label></div>
+        <div className="flex flex-wrap gap-2"><Button type="submit">{label('validate')}</Button><Button type="button" variant="secondary" onClick={() => { form.reset() }}>{label('reset')}</Button></div>
         {submitted && !error && <Alert variant="success">{label('valid')}</Alert>}
       </form>
     </Container>

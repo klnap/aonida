@@ -1,3 +1,6 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
+import { useEditorForm, EditorFormProvider } from 'aonida/dashboard/models/editor-form.js'
+import { DataView } from 'aonida/dashboard/layouts/data-view.js'
 import { IconButton, Icon, Switch, Label, DropdownMenu, RadioGroup, Select, Table, TableHeader, TableRow, TableHead, TableBody, TableCell, FocusModal, Badge, Button, Input, SearchInput, Tabs, Container, Heading, Text, Empty, EmptyDescription, EmptyHeader, EmptyTitle, Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from 'aonida/ui'
 import type { DashboardActionIcon } from 'aonida/dashboard/extensions/dashboard-actions.js'
 import { message } from 'aonida/dashboard/i18n/errors.js'
@@ -14,12 +17,11 @@ import { useDataTable } from 'aonida/dashboard/components/data-table.js'
 import { Page } from 'aonida/dashboard/layouts/page.js'
 import { dashboardTokens } from 'aonida/dashboard/playground/tokens.js'
 import { ReorderableList } from 'aonida/dashboard/components/reorderable.js'
-import { DocumentToolbar, DocumentStatus, FieldActions, FieldLayout, PageHeading, PublicationAction } from 'aonida/dashboard/models/components/editorial-components.js'
+import { DocumentToolbar, DocumentStatus, FieldActions, FieldLayout, PublicationAction } from 'aonida/dashboard/models/components/editorial-components.js'
 import { ErrorPanel } from 'aonida/dashboard/components/dashboard-states.js'
-import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from 'aonida/dashboard/models/components/collection-surface.js'
+import { CollectionSkeleton, CollectionToolbar } from 'aonida/dashboard/models/components/collection-surface.js'
 import { TableSelectionCommandBar } from 'aonida/dashboard/models/components/selection-command-bar.js'
 import { SavedViews } from 'aonida/dashboard/models/components/saved-views.js'
-import { FormProvider, useForm } from 'react-hook-form'
 import { FieldFocusModal, LocalizationFields, TranslationsModal } from 'aonida/dashboard/models/components/model-form.js'
 import type { DashboardModel, FilterCondition, FilterExpression } from 'aonida/contracts/dashboard'
 import { filterGroups, filterOperators, prependFilterConditions } from 'aonida/contracts/dashboard'
@@ -71,8 +73,8 @@ export function UIPlayground({ client, headerPattern, workspaceIdentity }: { cli
     try { window.localStorage.setItem(preference, next) } catch { /* The active tab still works without storage. */ }
   }
   return <Page>
-    <PageHeading title={t('navigation.playground')} subtitle={t('developer.uiPlayground.intro')} actions={<Badge>{t('developer.uiPlayground.developerOnly')}</Badge>} />
-    <Tabs value={panel} onValueChange={selectPanel} activationMode="manual">
+    <Page.Header><div className="min-w-0"><Page.Title>{t('navigation.playground')}</Page.Title><Page.Description>{t('developer.uiPlayground.intro')}</Page.Description></div><Page.Controls><Badge>{t('developer.uiPlayground.developerOnly')}</Badge></Page.Controls></Page.Header>
+    <Page.Main><Tabs value={panel} onValueChange={selectPanel} activationMode="manual">
       <Tabs.List aria-label={t('developer.uiPlayground.sections')} className="max-w-full justify-center-safe overflow-x-auto [&>*]:shrink-0">
         {panels.map(item => <Tabs.Trigger ref={node => { triggers.current[item] = node }} key={item} value={item}>{t(`developer.uiPlayground.${item}`)}</Tabs.Trigger>)}
       </Tabs.List>
@@ -90,12 +92,12 @@ export function UIPlayground({ client, headerPattern, workspaceIdentity }: { cli
         <DocumentPatterns />
         <EditorialFixturePatterns>{fixture => <LocalizationPattern client={fixture} preferenceScope={preferenceScope} />}</EditorialFixturePatterns>
         <ReorderPattern />
-        <Page layout="two-column">
+        <Page>
           <Page.Main><Container><Heading level="h2">{t('developer.uiPlayground.primaryPage')}</Heading><Text size="small">{t('developer.uiPlayground.primaryContent')}</Text></Container></Page.Main>
-          <Page.Sidebar><Container><Heading level="h2">{t('developer.uiPlayground.secondaryPage')}</Heading><Text size="small">{t('developer.uiPlayground.secondaryContent')}</Text></Container></Page.Sidebar>
+          <Page.Aside><Heading level="h2">{t('developer.uiPlayground.secondaryPage')}</Heading><Text size="small">{t('developer.uiPlayground.secondaryContent')}</Text></Page.Aside>
         </Page>
       </Tabs.Content>
-    </Tabs>
+    </Tabs></Page.Main>
   </Page>
 }
 
@@ -326,9 +328,8 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
   })
   return <section className="grid min-w-0 gap-3">
     <Heading level="h2">{t('developer.uiPlayground.collectionExample')}</Heading>
-    <DataTable instance={instance} className="min-w-0">
-      <CollectionLayout heading={<PageHeading title={t('developer.uiPlayground.articles')} subtitle={t('developer.uiPlayground.editorialContent')} titleActions={
-        <DropdownMenu>
+    <DataTable instance={instance}>
+      <><div className="min-w-0"><Page.Header><div className="min-w-0"><div className="flex min-w-0 flex-wrap items-center gap-2"><Page.Title>{t('developer.uiPlayground.articles')}</Page.Title><DropdownMenu>
           <DropdownMenu.Trigger asChild><IconButton type="button" size="small" variant="ghost" aria-label={t('collections.actions.collection')}>
             <Icon icon={dashboardIcons.control.menu} />
           </IconButton></DropdownMenu.Trigger>
@@ -348,10 +349,11 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
               {(['ready', 'loading', 'refreshing', 'empty', 'noResults', 'failure'] as const).map(value => <DropdownMenu.RadioItem key={value} value={value}>{t(`developer.uiPlayground.tableState.${value}`)}</DropdownMenu.RadioItem>)}
             </DropdownMenu.RadioGroup>
           </DropdownMenu.Content>
-        </DropdownMenu>} actions={<Button type="button" size="sm" onClick={() => {
+        </DropdownMenu></div><Page.Description>{t('developer.uiPlayground.editorialContent')}</Page.Description></div><Page.Controls><Button type="button" size="sm" onClick={() => {
           setDisplay('ready'); setAddedRows(count => count + 1)
-        }}><Icon icon={dashboardIcons.action.create} />{t('common.actions.create')}</Button>} />}
-        toolbar={<CollectionToolbar views={<SavedViews storageScope={storageScope} modelId="fixture-articles" fields={fixtureViewFields} columns={['title', 'slug', 'status']}
+        }}><Icon icon={dashboardIcons.action.create} />{t('common.actions.create')}</Button></Page.Controls></Page.Header></div>
+      <Page.Main className="grow"><DataView>
+        <DataView.Toolbar><CollectionToolbar views={<SavedViews storageScope={storageScope} modelId="fixture-articles" fields={fixtureViewFields} columns={['title', 'slug', 'status']}
           translationAvailable={false} selected={selectedView}
           value={{ q: query, filterExpression: expression, sort: sorting ? (sorting.desc ? '-' : '') + sorting.id : undefined,
             columnVisibility, columnOrder }}
@@ -364,7 +366,8 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
             if (view.columnVisibility) setColumnVisibility({ ...view.columnVisibility })
             if (view.columnOrder) setColumnOrder([...view.columnOrder])
             reset()
-          }} />} searchLabel={t('developer.uiPlayground.searchArticles')} refreshing={display === 'refreshing'} />}>
+          }} />} searchLabel={t('developer.uiPlayground.searchArticles')} refreshing={display === 'refreshing'} /></DataView.Toolbar>
+        <DataView.Content>
         {display === 'loading' ? <CollectionSkeleton />
           : display === 'failure' ? <ErrorPanel title={t('collections.unavailable.loadFailed')}
             error={message('errors.offline')} retry={() => setDisplay('ready')} /> : <>
@@ -372,9 +375,10 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
             empty: { heading: t('developer.uiPlayground.noArticles'), description: t('developer.uiPlayground.noArticlesDescription') },
             filtered: { heading: t('developer.uiPlayground.noMatchingArticles'), description: t('developer.uiPlayground.noMatchingArticlesDescription') },
           }} />
-          <DataTable.Pagination translations={{ of: t('collections.table.pagination.of'), results: t('collections.table.pagination.results'), pages: t('collections.table.pagination.pages'), prev: t('collections.table.pagination.previous'), next: t('collections.table.pagination.next') }} />
         </>}
-      </CollectionLayout>
+      </DataView.Content>
+      {display !== 'loading' && display !== 'failure' && <DataView.Footer><DataTable.Pagination translations={{ of: t('collections.table.pagination.of'), results: t('collections.table.pagination.results'), pages: t('collections.table.pagination.pages'), prev: t('collections.table.pagination.previous'), next: t('collections.table.pagination.next') }} /></DataView.Footer>}
+      </DataView></Page.Main></>
       {display === 'ready' && <TableSelectionCommandBar instance={instance} selectedLabel={count => t('collections.selection.selected', { count })} />}
     </DataTable>
   </section>
@@ -499,7 +503,9 @@ function FocusModalPatterns() {
   const { t } = useTranslation('dashboard')
   const [example, setExample] = useState<FocusModalExample | null>(null)
   const [nestedOpen, setNestedOpen] = useState(false)
-  const [name, setName] = useState('')
+  const modalForm = useAppForm({ defaultValues: { name: '' } })
+  const nameField = useField({ form: modalForm, name: 'name' })
+  const name = nameField.state.value
   const [invalidName, setInvalidName] = useState(false)
   const [savedName, setSavedName] = useState('')
   const [poster, setPoster] = useState('still-life')
@@ -546,7 +552,7 @@ function FocusModalPatterns() {
             <Text as="p" id="pattern-key-description" size="small">{t('developer.uiPlayground.keyDescription')}</Text>
             <form className="grid gap-4" id="pattern-key-form" onSubmit={submit}>
               <FieldLayout id="pattern-key-name" label={t('developer.uiPlayground.keyName')} required description={t('developer.uiPlayground.keyNameDescription')} error={invalidName ? t('developer.uiPlayground.apiKeyNameRequired') : undefined}>
-                <Input id="pattern-key-name" value={name} onChange={event => setName(event.target.value)} aria-invalid={invalidName} />
+                <Input id="pattern-key-name" value={name} onChange={event => nameField.handleChange(event.target.value)} aria-invalid={invalidName} />
               </FieldLayout>
             </form>
           </div>
@@ -669,14 +675,14 @@ function LocalizationPatternForm({ client, workspace, singleLocale, readOnly, pr
         : field.name === 'summary' ? t('developer.uiPlayground.summaryField') : t('developer.uiPlayground.categoryField'),
     })),
   }), [t])
-  const form = useForm<Record<string, unknown>>({ defaultValues: {
+  const form = useEditorForm({ defaultValues: {
     shared: workspace.shared ?? {},
     translations: Object.fromEntries(workspace.locales.map((item, index) => [`l${index}`, item.values ?? {}])),
   } })
   const [activeTab, setActiveTab] = useState(model.admin?.tabs?.[0]?.id ?? '__general')
-  return <FormProvider {...form}>
+  return <EditorFormProvider form={form}>
     <DocumentToolbar className="static" tools={<TranslationsModal model={model} client={client} readOnly={readOnly} workspace={workspace} preferenceScope={preferenceScope} />} />
     <LocalizationFields workspace={workspace} model={model} client={client} singleLocale={singleLocale} readOnly={readOnly}
       activeTab={activeTab} onTabChange={setActiveTab} />
-  </FormProvider>
+  </EditorFormProvider>
 }

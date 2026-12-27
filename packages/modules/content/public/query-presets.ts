@@ -30,7 +30,7 @@ export function publicQuerySchema(schema: CompiledSchema, cursor: boolean, local
   const fields = (items: readonly CompiledField[], inList = false): PublicQueryField[] => items.flatMap(field => {
     if (!isPublicContentProjectionField(schema, field)) return []
     return [{ name: field.name, type: field.type, dataType: field.dataType, ...(field.resultType ? { resultType: field.resultType } : {}), localized: field.localized, required: field.required,
-      nullable: !(field.type === 'relationship' && field.hasMany || field.type === 'group' && !inList),
+      nullable: !!field.nullable && !(field.type === 'relationship' && field.hasMany || field.type === 'group' && !inList),
       filterable: isPublicContentFilterField(schema, field),
       filter: (filterableScalarTypes.has(field.type) || field.type === 'relationship' && !field.hasMany)
         ? (field.content?.filter ?? []).filter(operator => field.type !== 'relationship' || ['equals', 'notEquals', 'in', 'exists'].includes(operator)) : [],

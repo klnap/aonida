@@ -27,8 +27,8 @@
       "import": "./dist/packages/modules/auth/index.js"
     },
     "./auth/email": {
-      "types": "./dist/packages/modules/auth/email.d.ts",
-      "import": "./dist/packages/modules/auth/email.js"
+      "types": "./dist/packages/modules/auth/services/authentication/email.d.ts",
+      "import": "./dist/packages/modules/auth/services/authentication/email.js"
     },
     "./redirects": {
       "types": "./dist/packages/modules/redirects/module.d.ts",
@@ -130,6 +130,7 @@
   "dependencies": {
     "@node-rs/argon2": "2.2.2",
     "aonida": "workspace:*",
+    "motion": "14.14.0",
     "openjsxl": "1.1.0",
     "pg": "8.23.1",
     "react-email": "6.11.19",
@@ -200,7 +201,6 @@
     "codemirror": "^6.0.2",
     "i18next": "26.7.2",
     "react-aria-components": "^1.23.0",
-    "react-hook-form": "7.92.0",
     "react-i18next": "17.1.13"
   },
   "private": true,

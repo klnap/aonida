@@ -1,17 +1,17 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
-import { Model, text, reference } from '../src/models/declarations.js'
+import { Model, text, relationship } from '../src/models/declarations.js'
 
-const section = Model.collection({ name: 'section', localization: 'none', fields: { title: text() } })
+const section = Model({ name: 'section', localization: 'none', schema: { title: text() } })
 const model = 'story'
-const story = Model.collection({
+const story = Model({
   name: model,
   orderable: true,
   lifecycle: { drafts: true, revisions: true },
   localization: 'field',
-  fields: {
+  schema: {
     title: text({ localized: true }),
-    sections: reference('section', { many: true }),
+    sections: relationship({ model: 'section', multiple: true }),
   },
 })
 const ids = (snapshot) => snapshot.items.map((item) => item.id)

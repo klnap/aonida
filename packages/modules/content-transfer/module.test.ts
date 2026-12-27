@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vite-plus/test'
-import { PermissionRegistry, corePermissions } from '../auth/permissions.js'
-import { permissions } from '../auth/authorization.js'
+import { PermissionRegistry, corePermissions, permissions } from '../auth/index.js'
 import { importExportModule } from './module.js'
 
 describe('PermissionRegistry', () => {

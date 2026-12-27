@@ -1,3 +1,4 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
 import { InjectionZone } from 'aonida/dashboard/extensions/injection-zone.js'
 import { Avatar, AvatarImage, Icon, Alert, Button, Container, Input, Heading, Text } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
@@ -51,7 +52,10 @@ export function AccountSettings() {
   })
   const sessions = useQuery({ queryKey: ['dashboard', 'account', 'sessions'], queryFn: () => client.listSessions(), staleTime: 0 })
   const profileQuery = useQuery({ queryKey: ['dashboard', 'account', 'profile'], queryFn: () => client.getOwnProfile(), staleTime: 0 })
-  const [profileDraft, setProfileDraft] = useState<typeof profileQuery.data>()
+  const profileFormDefaults: { profileDraft: typeof profileQuery.data | undefined } = { profileDraft: undefined }
+  const profileForm = useAppForm({ defaultValues: { ...profileFormDefaults } })
+  const profileDraftField = useField({ form: profileForm, name: 'profileDraft' })
+  const profileDraft = profileDraftField.state.value
   const displayedProfile = profileDraft ?? profileQuery.data
   const [profileBusy, setProfileBusy] = useState(false)
   const [profileMessage, setProfileMessage] = useState<{ ok: boolean; text: string }>()
@@ -80,12 +84,17 @@ export function AccountSettings() {
       setProfileMessage({ ok: false, text: reason instanceof DashboardRequestError && reason.status === 409 ? t('account.profileConflict') : t('account.profileFailed') })
     } finally { setProfileBusy(false) }
   }
-  const [current, setCurrent] = useState('')
-  const [next, setNext] = useState('')
-  const [confirmation, setConfirmation] = useState('')
+  const form = useAppForm({ defaultValues: { current: '', next: '', confirmation: '', confirmationPassword: '' } })
+  const currentField = useField({ form, name: 'current' })
+  const current = currentField.state.value
+  const nextField = useField({ form, name: 'next' })
+  const next = nextField.state.value
+  const confirmationField = useField({ form, name: 'confirmation' })
+  const confirmation = confirmationField.state.value
+  const confirmationPasswordField = useField({ form, name: 'confirmationPassword' })
+  const confirmationPassword = confirmationPasswordField.state.value
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [busy, setBusy] = useState(false)
-  const [confirmationPassword, setConfirmationPassword] = useState('')
   const [revocationFailed, setRevocationFailed] = useState(false)
   const [revokingSession, setRevokingSession] = useState<string>()
   const [revokingOthers, setRevokingOthers] = useState(false)
@@ -102,7 +111,7 @@ export function AccountSettings() {
     try {
       const saved = await client.updateOwnProfile({ expectedVersion: profile.version, firstName: profile.firstName, lastName: profile.lastName, profile: profile.profile })
       queryClient.setQueryData(['dashboard', 'account', 'profile'], saved)
-      setProfileDraft(undefined)
+      profileDraftField.handleChange(undefined)
       setProfileMessage({ ok: true, text: t('account.profileSaved') })
       await queryClient.invalidateQueries({ queryKey: bootstrapKey })
     } catch (reason) {
@@ -118,7 +127,7 @@ export function AccountSettings() {
     setMessage(undefined)
     try {
       await client.changePassword(current, next)
-      setCurrent(''); setNext(''); setConfirmation('')
+      currentField.handleChange(''); nextField.handleChange(''); confirmationField.handleChange('')
       setMessage({ ok: true, text: t('account.passwordChanged') })
       await sessions.refetch()
     } catch (reason) {
@@ -139,7 +148,7 @@ export function AccountSettings() {
       await refresh()
     } catch { setRevocationFailed(true) }
     finally {
-      setConfirmationPassword('')
+      confirmationPasswordField.handleChange('')
       setRevokingSession(undefined)
       setRevokingOthers(false)
     }
@@ -187,21 +196,21 @@ export function AccountSettings() {
       </fieldset>}
       {profileQuery.isError ? <Text role="alert" size="small" className="text-ui-fg-error">{t('account.profileFailed')}</Text> : <form className="grid gap-4" onSubmit={event => void saveProfile(event)}>
         <div className="grid gap-4 sm:grid-cols-2">
-          <label className="grid gap-1 text-sm">{t('auth.firstName')}<Input autoComplete="given-name" maxLength={120} value={displayedProfile?.firstName ?? ''} disabled={!profileQuery.data || profileBusy} onChange={event => { if (displayedProfile) setProfileDraft({ ...displayedProfile, firstName: event.target.value }) }} /></label>
-          <label className="grid gap-1 text-sm">{t('auth.lastName')}<Input autoComplete="family-name" maxLength={120} value={displayedProfile?.lastName ?? ''} disabled={!profileQuery.data || profileBusy} onChange={event => { if (displayedProfile) setProfileDraft({ ...displayedProfile, lastName: event.target.value }) }} /></label>
+          <label className="grid gap-1 text-sm">{t('auth.firstName')}<Input autoComplete="given-name" maxLength={120} value={displayedProfile?.firstName ?? ''} disabled={!profileQuery.data || profileBusy} onChange={event => { if (displayedProfile) profileDraftField.handleChange({ ...displayedProfile, firstName: event.target.value }) }} /></label>
+          <label className="grid gap-1 text-sm">{t('auth.lastName')}<Input autoComplete="family-name" maxLength={120} value={displayedProfile?.lastName ?? ''} disabled={!profileQuery.data || profileBusy} onChange={event => { if (displayedProfile) profileDraftField.handleChange({ ...displayedProfile, lastName: event.target.value }) }} /></label>
         </div>
         <Text size="small" className="text-ui-fg-subtle">{profileQuery.data?.email ?? account?.account?.email}</Text>
         {profileMessage && (profileMessage.ok ? <Alert variant="success">{profileMessage.text}</Alert> : <Text role="alert" size="small" className="text-ui-fg-error">{profileMessage.text}</Text>)}
-        {profileDraft && <Button type="button" size="sm" disabled={profileBusy} onClick={() => { setProfileDraft(undefined); setProfileMessage(undefined) }}>{t('common.actions.cancel')}</Button>}
+        {profileDraft && <Button type="button" size="sm" disabled={profileBusy} onClick={() => { profileDraftField.handleChange(undefined); setProfileMessage(undefined) }}>{t('common.actions.cancel')}</Button>}
         <div><Button type="submit" size="sm" loading={profileBusy} disabled={!profileDraft || profileBusy || !profileQuery.data}><Icon icon={icons.action.save} />{t('account.saveProfile')}</Button></div>
       </form>}
     </Container>,
     security: <Container className="p-5">
       <form className="grid gap-4" onSubmit={event => void changePassword(event)}>
         <Heading level="h2">{t('account.changePassword')}</Heading>
-        <PasswordField label={t('account.currentPassword')} value={current} onChange={setCurrent} autoComplete="current-password" disabled={busy} />
-        <PasswordField label={t('auth.newPassword')} value={next} onChange={setNext} autoComplete="new-password" disabled={busy} minLength={minimum} help={t('auth.passwordHelp', { count: minimum })} />
-        <PasswordField label={t('auth.confirmPassword')} value={confirmation} onChange={setConfirmation} autoComplete="new-password" disabled={busy} minLength={minimum} />
+        <PasswordField label={t('account.currentPassword')} value={current} onChange={currentField.handleChange} autoComplete="current-password" disabled={busy} />
+        <PasswordField label={t('auth.newPassword')} value={next} onChange={nextField.handleChange} autoComplete="new-password" disabled={busy} minLength={minimum} help={t('auth.passwordHelp', { count: minimum })} />
+        <PasswordField label={t('auth.confirmPassword')} value={confirmation} onChange={confirmationField.handleChange} autoComplete="new-password" disabled={busy} minLength={minimum} />
         {message && (message.ok ? <Alert variant="success">{message.text}</Alert> : <Text role="alert" size="small" className="text-ui-fg-error">{message.text}</Text>)}
         <div><Button type="submit" loading={busy} disabled={busy || !current || !next || !confirmation}><Icon icon={icons.navigation.tokens} />{t('account.changePassword')}</Button></div>
       </form>
@@ -211,7 +220,7 @@ export function AccountSettings() {
     sessions: <Section>
       <Section.Header><Heading level="h2">{t('account.sessions')}</Heading></Section.Header>
       <Section.Body className="grid gap-4">
-        <PasswordField label={t('account.currentPassword')} value={confirmationPassword} onChange={setConfirmationPassword} autoComplete="current-password" disabled={sessionActionPending} />
+        <PasswordField label={t('account.currentPassword')} value={confirmationPassword} onChange={confirmationPasswordField.handleChange} autoComplete="current-password" disabled={sessionActionPending} />
         {revocationFailed && <Alert variant="destructive">{t('account.revocationFailed')}</Alert>}
         {sessions.isError ? <Text size="small" className="text-ui-fg-error">{t('account.sessionsFailed')}</Text> : <ul className="grid gap-3">
           {(sessions.data ?? []).map(session => <li key={session.token} className="flex items-center justify-between gap-3">
@@ -231,11 +240,11 @@ export function AccountSettings() {
   }
   return <div className="mx-auto grid w-full max-w-2xl gap-6 py-4">
     <Page><InjectionZone name="account.before" context={{ view: 'account' }} />
-      <Page.Header title={t('account.title')} />
-      <Page.Body>
+      <Page.Header><Page.Title>{t('account.title')}</Page.Title></Page.Header>
+      <Page.Main>
         {layout.editor}
         {(layout.resolved.zones.main ?? []).map(entry => <div key={entry.id}>{sections[entry.id]}</div>)}
-      </Page.Body>
+      </Page.Main>
     <InjectionZone name="account.after" context={{ view: 'account' }} /></Page>
   </div>
 }

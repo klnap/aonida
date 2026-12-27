@@ -6,8 +6,8 @@ import { text } from 'aonida/fields'
 import { z } from 'zod'
 import { createAppHost } from '../../dist/packages/aonida/src/application/instance.js'
 
-export const models = [...catalog, Model.collection({
-  name: 'reservation', localization: 'none', lifecycle: { drafts: true, revisions: true }, fields: { title: text() },
+export const models = [...catalog, Model({
+  name: 'reservation', localization: 'none', lifecycle: { drafts: true, revisions: true }, schema: { title: text() },
 })]
 const access = { permission: 'documents:read' } as const
 const receipt = z.object({ id: z.string(), version: z.number() })
@@ -51,7 +51,7 @@ export async function login(host: Host, email: string, password: string): Promis
     body: JSON.stringify({ email, password }),
   }), '127.0.0.1')
   const cookie = response.headers.getSetCookie().map(item => item.split(';', 1)[0]).join('; ')
-  const auth = await host.app.auth.authenticate(new Request(baseURL, { headers: { cookie } }))
+  const auth = await host.app.module.get('auth').authenticate(new Request(baseURL, { headers: { cookie } }))
   if (auth.status !== 'ok') throw new Error('Fixture login failed')
   return auth.actor
 }

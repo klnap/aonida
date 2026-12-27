@@ -86,7 +86,7 @@ if (mode === 'seed') {
 }
 const app = await createApp(config)
 try {
-  const identity = await app.auth.authenticate(new Request(origin, { headers: { cookie: data.cookie } }))
+  const identity = await app.module.get('auth').authenticate(new Request(origin, { headers: { cookie: data.cookie } }))
   assert.equal(identity.status, 'ok')
   const access = { actor: identity.actor }
   const op = run => app.api.execute(Operation.mutation({

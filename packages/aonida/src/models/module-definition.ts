@@ -7,14 +7,7 @@ import { ConfigurationError } from '../errors.js'
 type DescriptorOperation = NonNullable<ModuleContract['operations']>[number]
 type PublicMethods<A> = { readonly [K in keyof A]: A[K] extends Operation<infer I, infer O, infer R, unknown>
   ? (input: unknown extends R ? I : R, options?: { readonly idempotencyKey?: string; readonly locale?: string }) => Promise<OperationResult<A[K], O>>
-  : A[K] }
-
-// Keep static keys on the generated factory, including across module copies.
-// User-supplied factories remain opaque until their own application starts.
-const publicKeys = Symbol.for('aonida.module.api.keys.v1')
-export function declaredMethods(factory: NonNullable<ModuleContract['api']>): readonly string[] | undefined {
-  return Object.getOwnPropertyDescriptor(factory, publicKeys)?.value
-}
+  : OmitThisParameter<A[K]> }
 
 const brand = Symbol.for('aonida.module.v1')
 type Schema = ZodObject | undefined
@@ -22,7 +15,7 @@ type Options<S extends Schema> = S extends ZodObject ? output<S> : object
 type Input<S extends Schema> = S extends ZodObject ? input<S> : object
 type Base = Omit<
   ModuleContract,
-  'options' | 'enabled' | 'services' | 'setup' | 'api' | '__requiresConfiguration' | 'blocks' | 'extensions'
+  'options' | 'enabled' | 'services' | 'setup' | '__requiresConfiguration' | 'blocks' | 'extensions'
 > & {
   readonly blocks?: readonly BlockInput[]
   readonly extensions?: readonly { readonly model: string; readonly fields: FieldMap }[]
@@ -37,49 +30,43 @@ type Descriptor<D> = {
     : D[K]
 }
 type Edges = NonNullable<ModuleContract['modules']>
-type Context<S extends Schema, P extends object, M extends Edges> = ModuleServiceContext<
+type Context<S extends Schema, M extends Edges> = ModuleServiceContext<
   Readonly<Options<S>>,
   {
-    [K in NonNullable<M['required'] | M['optional']>[number]]: K extends keyof P ? P[K] : unknown
+    [K in NonNullable<M['required'] | M['optional']>[number]]: unknown
   }
 >
-type Tools<C, F> = C & { readonly services: Readonly<F> }
-// Keep the declaration structural so an independently published definition
-// can be emitted without referencing a package-private unique symbol.
-type Registered<D, A> = D & {
-  readonly api?: (context: Parameters<NonNullable<ModuleContract['api']>>[0]) => A
-}
-export type ModuleAPIOf<D> = D extends { readonly enabled: false }
-  ? never
-  : D extends { readonly api?: (...args: never[]) => infer API }
-    ? API
-    : object
-type Callable<D, S extends Schema, A> = {
-  readonly descriptor: Readonly<D>
-  (options: { enabled: false }): Registered<D, A> & { readonly enabled: false }
-  (options: Input<S> & { enabled?: boolean }): Registered<D, A>
+export type ModuleAPIOf<D> = D extends { readonly enabled: false } ? never
+  : D extends { readonly services: infer F } ? F : object
+
+type Registered<D, F> = D & { readonly services: Readonly<PublicMethods<F>> }
+type Callable<D, S extends Schema, F> = {
+  readonly descriptor: Readonly<Registered<D, F>>
+  (options: { enabled: false }): Registered<D, F> & { readonly enabled: false }
+  (options: Input<S> & { enabled?: boolean }): Registered<D, F>
 } & ({} extends Input<S>
-  ? Registered<D, A> & (() => Registered<D, A>)
+  ? Registered<D, F> & (() => Registered<D, F>)
   : { readonly __requiresConfiguration: true })
 
-type Author<P extends object> = <
+export function Module<
   const N extends string,
   const D extends Base,
   const M extends Edges = {},
   S extends Schema = undefined,
-  F extends object = {},
-  A extends object = object,
+  const F extends Record<string, ((...args: never[]) => unknown) | DescriptorOperation> = {},
 >(
   definition: D &
-    Record<Exclude<keyof D, keyof Base | 'options' | 'services' | 'api' | 'setup'>, never> & {
+    Record<Exclude<keyof D, keyof Base | 'options' | 'services' | 'setup'>, never> & {
       name: N
       modules?: M
       options?: S
-      services?: { [K in keyof F]: (context: Context<S, P, M>) => F[K] }
-      api?: ((context: Tools<Context<S, P, M>, F>) => A) | (A & { [K in keyof A]: ((...args: never[]) => unknown) | DescriptorOperation })
-      setup?: (context: Tools<Context<S, P, M>, F>) => ReturnType<NonNullable<ModuleContract['setup']>>
+      services?: F & ThisType<Context<S, M>>
+      setup?: (context: Context<S, M>) => ReturnType<NonNullable<ModuleContract['setup']>>
     },
-) => Callable<Descriptor<D> & { readonly name: N }, S, PublicMethods<A>>
+): Callable<Descriptor<D> & { readonly name: N }, S, F>
+export function Module(definition: Base & { options?: ZodObject; services?: object; setup?: unknown }): unknown {
+  return declareModule(definition)
+}
 
 export function validModuleName(name: unknown): name is string {
   return (
@@ -140,7 +127,7 @@ function snapshot(value: unknown): unknown {
   return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, item]) => [key, snapshot(item)])))
 }
 
-function declareModule(source: Base & { options?: ZodObject; api?: object }) {
+function declareModule(source: Base & { options?: ZodObject; services?: object; setup?: unknown }) {
   if (
     !source ||
     !validModuleName(source.name) ||
@@ -151,35 +138,30 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
     throw new TypeError(
       'Use a non-reserved camelCase module name and modules.required or modules.optional.',
     )
-  const { options: schema, blocks, extensions, api, ...definition } = source
-  if (api !== undefined && typeof api !== 'function' && (!api || typeof api !== 'object' || !validMethods(api, true)))
-    throw new ConfigurationError('Use distinct, non-reserved method names in Module.api.')
-  const methods = typeof api === 'object' ? Object.freeze({ ...api }) : undefined
+  const { options: schema, blocks, extensions, services = {}, ...definition } = source
+  if ('api' in source || !services || typeof services !== 'object' || !validMethods(services, true))
+    throw new ConfigurationError('Declare module services as a record of functions or operations.')
+  const methods: Record<string, (...args: never[]) => unknown> = {}
   const operations = [...definition.operations ?? []]
   const occupied = new Set(operations.map(operation => operation.name))
   const seen = new Set<DescriptorOperation>()
-  const bindings = new Map<string, string>()
-  if (methods) for (const [key, value] of Object.entries(methods as Record<string, DescriptorOperation | ((...args: never[]) => unknown)>)) {
+  for (const [key, value] of Object.entries(services as Record<string, DescriptorOperation | ((...args: never[]) => unknown)>)) {
     const name = source.name + '.' + key
     if (occupied.has(name)) throw new ConfigurationError('Duplicate module method ' + name)
-    if (typeof value === 'function') continue
+    if (typeof value === 'function') { methods[key] = value; continue }
     if (seen.has(value)) throw new ConfigurationError('Register each operation under a single API key.')
     seen.add(value)
     if (value.name && value.name !== name)
       throw new ConfigurationError('Operation identity must match ' + name)
     operations.push(value.name ? value : Object.freeze({ ...value, name }))
-    bindings.set(key, name)
+    methods[key] = function (this: ModuleServiceContext, input: unknown, options?: { idempotencyKey?: string; locale?: string }) {
+      return this.app.api.execute(name, input, options)
+    }
   }
   const rest = {
     ...definition,
     ...(operations.length && { operations }),
-    ...(api && { api: methods ? ({ app }: ModuleServiceContext) => {
-      const bound = { ...methods } as Record<string, unknown>
-      for (const [key, name] of bindings)
-        bound[key] = (input: unknown, options?: { idempotencyKey?: string; locale?: string }) =>
-          app.api.execute(name, input, options)
-      return Object.freeze(bound)
-    } : api }),
+    services: Object.freeze(methods),
     ...(definition.permissions && { permissions: immutable(definition.permissions) }),
     ...(blocks && { blocks: blocks.map(block => ({ ...block, fields: normalizeFields(block.fields, block.id) })) }),
     ...(extensions && { extensions: extensions.map(extension => ({
@@ -187,21 +169,12 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
     })) }),
   }
   if (
-    'services' in rest &&
-    (!rest.services ||
-      typeof rest.services !== 'object' ||
-      Object.getPrototypeOf(rest.services) !== Object.prototype)
-  )
-    throw new ConfigurationError('Module services must be a plain record of factories.')
-  if (
     schema !== undefined &&
     (!schema?.shape || typeof schema.safeParse !== 'function' || 'enabled' in schema.shape)
   )
     throw new ConfigurationError(
       `Module "${source.name}" needs a Zod object without the reserved enabled property.`,
     )
-  if (methods && rest.api)
-    Object.defineProperty(rest.api, publicKeys, { value: Object.freeze(Object.keys(methods)) })
   const descriptor = Object.freeze({
     ...rest,
     ...moduleMetadata(rest),
@@ -212,7 +185,6 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
         .map(([k, v]) => [k, ['models', 'blocks', 'extensions', 'hooks', 'searchableFields'].includes(k)
           ? snapshot(v) : Object.freeze([...(v as unknown[])])]),
     ),
-    ...('services' in rest && { services: Object.freeze({ ...(rest.services as object) }) }),
   })
   const name = source.name
   const configure = (raw: Record<string, unknown> = {}) => {
@@ -273,10 +245,6 @@ function declareModule(source: Base & { options?: ZodObject; api?: object }) {
   })
   return Object.freeze(configure)
 }
-
-export const Module = ((source?: Base) =>
-  source === undefined ? declareModule : declareModule(source)) as unknown as Author<object> &
-  (<Peers extends object>() => Author<Peers>)
 
 export function normalizeModule(module: ModuleContract): ModuleContract {
   if (typeof module !== 'function') return module

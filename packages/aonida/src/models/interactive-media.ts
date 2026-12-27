@@ -5,7 +5,7 @@ import { array, group, json, type FieldMap } from './declarations.js'
 import { image } from './media-presets.js'
 import type { GroupField } from './types.js'
 
-type Common = Pick<GroupField, 'required' | 'localized' | 'label' | 'description' | 'encrypted' | 'trackChanges' | 'immutable'>
+type Common = Pick<GroupField, 'localized' | 'label' | 'description' | 'encrypted' | 'trackChanges' | 'immutable'>
 const providers = ['youtube', 'vimeo', 'spotify', 'soundcloud', 'figma'] as const
 const embedValue = z.strictObject({ provider: z.enum(providers), url: z.string().max(2048) })
 
@@ -59,13 +59,17 @@ const geometry = z.discriminatedUnion('type', [
 }, 'Expected a non-degenerate shape inside the oriented source image.')
 
 export function imageMap<const F extends FieldMap>({ shapes: choices = shapes, fields, to, ...options }:
-  Common & { fields: F; shapes?: readonly typeof shapes[number][]; to?: string }) {
+  Common & { fields: F; shapes?: readonly typeof shapes[number][]; to?: string }): {
+    readonly type: 'group'
+    readonly fields: readonly import('./types.js').Field[]
+    readonly [imageMapConfig]: import('./image-map-config.js').ImageMapConfig
+  } {
   const allowed = subset(choices, shapes)
-  return Object.assign(group({ ...options, fields: {
-    source: image({ required: true, ...(to !== undefined && { to }) }),
-    markers: array({ maxRows: 500, fields: {
-      geometry: json({ required: true, validate: geometry.refine(value => allowed.has(value.type), 'Shape unavailable.') }),
-      metadata: group({ fields, required: true }),
+  return Object.assign(group({ ...options, schema: {
+    source: image({ ...(to !== undefined && { to }) }),
+    markers: array({ maxRows: 500, schema: {
+      geometry: json({ validate: geometry.refine(value => allowed.has(value.type), 'Shape unavailable.') }),
+      metadata: group({ schema: fields }),
     } }),
   } }), { [imageMapConfig]: { shapes: [...allowed] } })
 }

@@ -1,7 +1,7 @@
 import { Model } from 'aonida'
-import { array, blocks, group, identifier, media, number, reference, table, text } from 'aonida/fields'
+import { array, blocks, group, identifier, media, number, relationship, table, text } from 'aonida/fields'
 
-export const Products = Model.collection({
+export const Products = Model({
   name: 'products',
   labels: { singular: 'Product', plural: 'Products' },
   lifecycle: { drafts: true, revisions: true },
@@ -16,43 +16,43 @@ export const Products = Model.collection({
       { field: 'slug', visible: true },
     ],
   },
-  fields: {
+  schema: {
     identifier: identifier({ label: 'Identifier', from: 'title', previousName: 'code', content: { public: true, filter: ['equals'], sort: true } }),
-    title: text({ localized: true, required: true, content: { public: true, filter: ['equals', 'contains'], search: true, sort: true } }),
-    slug: text({ localized: true, required: true, unique: true, content: { public: true, filter: ['equals'] } }),
-    price: number({ localized: false, required: true, min: 0, content: { public: true, filter: ['equals', 'gte', 'lte'], sort: true } }),
+    title: text({ localized: true, content: { public: true, filter: ['equals', 'contains'], search: true, sort: true } }),
+    slug: text({ localized: true, unique: true, content: { public: true, filter: ['equals'] } }),
+    price: number({ localized: false, content: { public: true, filter: ['equals', 'gte', 'lte'], sort: true } }).min(0),
     sizeChart: table({
       localized: true,
       label: 'Size chart',
       content: { public: true },
       columns: [
-        { name: 'size', type: 'text', required: true, label: 'Size' },
+        { name: 'size', type: 'text', label: 'Size' },
         { name: 'width', type: 'number', min: 0, label: 'Width (cm)' },
         { name: 'length', type: 'number', min: 0, defaultValue: 60, label: 'Length (cm)' },
       ],
       maxRows: 100,
-    }),
+    }).optional(),
     materialComposition: table({
       label: 'Material composition',
       content: { public: true },
       columns: [
-        { name: 'material', type: 'text', required: true, label: 'Material' },
+        { name: 'material', type: 'text', label: 'Material' },
         { name: 'percentage', type: 'number', min: 0, max: 100, label: 'Percentage' },
         { name: 'origin', type: 'text', defaultValue: 'Unknown', label: 'Origin' },
       ],
       maxRows: 100,
-    }),
+    }).optional(),
     specifications: table({
       label: 'Specifications',
       content: { public: true },
       allowedColumnTypes: ['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'link'],
       maxColumns: 12,
       maxRows: 100,
-    }),
+    }).optional(),
     tableGroup: group({
       localized: false,
       content: { public: true },
-      fields: {
+      schema: {
         contents: table({
           label: 'Group table',
           content: { public: true },
@@ -62,11 +62,11 @@ export const Products = Model.collection({
           ],
         }),
       },
-    }),
+    }).optional(),
     tableRows: array({
       localized: true,
       content: { public: true },
-      fields: {
+      schema: {
         label: text({ localized: true, content: { public: true } }),
         contents: table({
           label: 'Array item table',
@@ -77,7 +77,7 @@ export const Products = Model.collection({
           ],
         }),
       },
-    }),
+    }).optional(),
     tableBlocks: blocks({
       localized: true,
       content: { public: true },
@@ -88,14 +88,14 @@ export const Products = Model.collection({
           contents: table({ label: 'Block table', content: { public: true }, allowedColumnTypes: ['text', 'number'], maxColumns: 4, maxRows: 10 }),
         },
       }],
-    }),
+    }).optional(),
     images: array({
       localized: false,
       content: { public: true },
-      fields: {
+      schema: {
         image: media({ to: 'assets', localized: false, content: { public: true, media: ['alt', 'url', 'width', 'height'] } }),
       },
-    }),
-    categories: reference('categories', { many: true, localized: false, content: { public: true }, inverse: 'products', assignment: 'non-overlapping' }),
+    }).optional(),
+    categories: relationship({ model: 'categories', multiple: true, localized: false, content: { public: true }, inverse: 'products', assignment: 'non-overlapping' }).optional(),
   },
 })

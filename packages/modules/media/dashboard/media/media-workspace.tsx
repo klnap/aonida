@@ -1,3 +1,5 @@
+import { DataView } from 'aonida/dashboard/layouts/data-view.js'
+import { Page } from 'aonida/dashboard/layouts/page.js'
 import { ResourceTags, TagFilterButton } from 'aonida/dashboard/components/native-tags.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { Icon, AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, IconButton, Checkbox, DropdownMenu, Select, Text, Empty, EmptyHeader, EmptyTitle, Skeleton } from 'aonida/ui'
@@ -6,8 +8,7 @@ import { editorialMenuDensity } from 'aonida/dashboard/models/components/editori
 import { MediaGalleryLayout } from './media-gallery-layout.js'
 import { formatFileSize } from 'aonida/dashboard/components/dashboard-format.js'
 import { usePageActions, WorkspaceMenuActions } from 'aonida/dashboard/components/workspace-menu-actions.js'
-import { CollectionLayout, CollectionToolbar } from 'aonida/dashboard/models/components/collection-surface.js'
-import { PageHeading } from 'aonida/dashboard/models/components/editorial-components.js'
+import { CollectionToolbar } from 'aonida/dashboard/models/components/collection-surface.js'
 import { ErrorPanel, InlineError } from 'aonida/dashboard/components/dashboard-states.js'
 import { isUnavailableResource } from 'aonida/dashboard/workspace/workspace-access.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -273,7 +274,8 @@ export function MediaWorkspace(props: Props) {
               state.view === 'grid' ? <div className="grid grid-cols-[repeat(auto-fill,minmax(min(126px,100%),1fr))] gap-2 md:grid-cols-[repeat(auto-fill,minmax(min(150px,100%),1fr))]">{docs.map(asset => tile(asset))}</div> :
               <MediaGalleryLayout assets={docs}>{asset => tile(asset, true)}</MediaGalleryLayout>}
           </>}
-        {catalog && !invalidRange && (cursors ? <div className="flex items-center justify-end gap-2 py-2.5">
+      </div>
+  const pagination = catalog && !invalidRange && (cursors ? <div className="flex items-center justify-end gap-2 py-2.5">
           <IconButton type="button" size="small" variant="default" aria-label={t('media.previousPage')} disabled={!cursors.prev || !rowsCurrent}
             onClick={() => cursors.prev && setBoundary({ scope, cursor: { before: cursors.prev } })}><Icon icon={icons.control.left} /></IconButton>
           <IconButton type="button" size="small" variant="default" aria-label={t('media.nextPage')} disabled={!cursors.next || !rowsCurrent}
@@ -289,8 +291,7 @@ export function MediaWorkspace(props: Props) {
             <span>{t('media.page', { page: info?.page ?? page, total: maxPage })}</span>
             <IconButton type="button" size="small" variant="default" aria-label={t('media.nextPage')} disabled={page >= maxPage || !rowsCurrent} onClick={() => update('page', page + 1)}><Icon icon={icons.control.right} /></IconButton>
           </div>
-        </div>)}
-      </div>
+        </div>)
   const inspector = activeResolved && inspectorPlacement && <MediaInspector key={mediaKey(activeResolved)} asset={activeResolved} client={client} bootstrap={bootstrap} placement={inspectorPlacement}
         onClose={() => setInspection(undefined)} registerModal={open => { setNestedModal(open); props.onNestedModal?.(open) }}
         showRecord={library} onDelete={library && canDeleteAsset(activeResolved) ? () => setPendingDeletion([activeResolved]) : undefined} />
@@ -337,18 +338,15 @@ export function MediaWorkspace(props: Props) {
         ? <ResourceTags model={[...selection.values()][0]!.model} documentIds={[...selection.values()].map(item => item.id)} />
         : <span>{t('nativeTags.limit')}</span>)}
     </div>}
-    <DataTable instance={instance} className="min-w-0">
-      {library ? <CollectionLayout heading={<PageHeading title={t('media.title')} subtitle={t('media.description')} />}
-        toolbar={toolbar} beforeTable={feedback} tableSurface={table}>{assetsContent}</CollectionLayout>
-        : table ? <DataTable.Surface>
-          {toolbar}
-          {feedback}
-          {assetsContent}
-        </DataTable.Surface> : <div className="grid min-w-0 gap-3">
-          {toolbar}
-          {feedback}
-          {assetsContent}
-        </div>}
+    <DataTable instance={instance}>
+      {library && <Page.Header>
+        <div className="min-w-0"><Page.Title>{t('media.title')}</Page.Title><Page.Description>{t('media.description')}</Page.Description></div>
+      </Page.Header>}
+      <Page.Main className="grow"><DataView>
+        <DataView.Toolbar>{toolbar}</DataView.Toolbar>
+        <DataView.Content>{feedback}{assetsContent}</DataView.Content>
+        {pagination && <DataView.Footer>{pagination}</DataView.Footer>}
+      </DataView></Page.Main>
     </DataTable>
     {inspector}
     <SelectionCommandBar open={library && !!selection.size && !pendingDeletion.length && !registry?.paletteOpen && !inspectorOwnsKeyboard}

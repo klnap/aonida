@@ -17,7 +17,7 @@ export async function login(host: Host, email: string, password: string): Promis
     body: JSON.stringify({ email,password }),
   }), '127.0.0.1')
   const cookie = response.headers.getSetCookie().map(item => item.split(';',1)[0]).join('; ')
-  const auth = await host.app.auth.authenticate(new Request(baseURL,{ headers: { cookie } }))
+  const auth = await host.app.module.get('auth').authenticate(new Request(baseURL,{ headers: { cookie } }))
   if (auth.status !== 'ok') throw new Error('Fixture login failed')
   return auth.actor
 }

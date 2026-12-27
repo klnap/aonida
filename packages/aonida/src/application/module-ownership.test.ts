@@ -1,21 +1,21 @@
 import { expect, test } from 'vite-plus/test'
 import { z } from 'zod'
 import { Module } from '../models/types.js'
-import { Model, text, reference, array, blocks } from '../models/declarations.js'
+import { Model, text, relationship, array, blocks } from '../models/declarations.js'
 import { resolveModules } from '../models/registry.js'
 import { createModuleLifecycle } from './module-lifecycle.js'
 import { compileAppSchema } from './app-services.js'
 import { Operation, type App } from './instance.js'
-import { PermissionRegistry } from '../../../modules/auth/permissions.js'
+import { PermissionRegistry } from '../../../modules/auth/index.js'
 
-const asset = Model.collection({ name: 'asset', fields: { title: text() } })
+const asset = Model({ name: 'asset', schema: { title: text() } })
 const catalog = Module({ name: 'catalog', models: [asset], permissions: { approve: { en: 'Approve', pl: 'Zatwierdź' } } })
 const bridge = Module({ name: 'bridge', modules: { required: ['catalog'] } })
 
 test('declarations snapshot public methods and labels without executing them', async () => {
   const api = { approve: (id: string) => id }
   const permissions = { approve: { en: 'Approve' } }
-  const loans = Module({ name: 'loans', api, permissions })
+  const loans = Module({ name: 'loans', services: api, permissions })
   permissions.approve.en = 'Changed'
   api.approve = () => 'Changed'
   const list = resolveModules([loans])
@@ -29,12 +29,12 @@ test('declarations snapshot public methods and labels without executing them', a
 })
 
 test.each(['then','apply','call','bind','prototype','constructor','length','caller','__proto__'])('rejects unsafe method %s', key => {
-  expect(() => Module({ name: 'unsafe', api: { [key]: () => null } })).toThrow()
+  expect(() => Module({ name: 'unsafe', services: { [key]: () => null } })).toThrow()
 })
 
 test('does not execute getters or accept role or former permission declarations', () => {
   let accessed = false
-  expect(() => Module({ name: 'unsafe', api: { get value() { accessed = true; return () => 1 } } })).toThrow()
+  expect(() => Module({ name: 'unsafe', services: { get value() { accessed = true; return () => 1 } } })).toThrow()
   expect(accessed).toBe(false)
   for (const extra of [{ roles: {} }, { permissions: [] }, { homepage: 'x' }])
     expect(() => resolveModules([Module({ name: 'unsafe', ...extra } as never)])).toThrow()
@@ -42,15 +42,15 @@ test('does not execute getters or accept role or former permission declarations'
 
 test('relationships in nested arrays, inline blocks and polymorphic references need direct required edges', () => {
   for (const field of [
-    reference('asset'), array({ fields: { related: reference('asset') } }),
-    blocks({ blocks: [{ id: 'card', fields: { related: reference('asset') } }] }),
-    reference(['asset','loan']),
+    relationship({ model: 'asset' }), array({ schema: { related: relationship({ model: 'asset' }) } }),
+    blocks({ blocks: [{ id: 'card', fields: { related: relationship({ model: 'asset' }) } }] }),
+    relationship({ model: ['asset','loan'] }),
   ]) {
-    const loan = Model.collection({ name: 'loan', fields: { link: field } })
+    const loan = Model({ name: 'loan', schema: { link: field } })
     const feature = Module({ name: 'loans', modules: { required: ['bridge'], optional: ['catalog'] }, models: [loan] })
     expect(() => compileAppSchema({ models: [],modules: [feature, catalog, bridge] })).toThrow(/must require "catalog"/)
   }
-  const loan = Model.collection({ name: 'loan', fields: { link: reference('asset') } })
+  const loan = Model({ name: 'loan', schema: { link: relationship({ model: 'asset' }) } })
   expect(compileAppSchema({ models: [],modules: [catalog, Module({ name:'loans', models:[loan], modules:{required:['catalog']} })] }).models).toHaveLength(2)
 })
 
@@ -64,12 +64,12 @@ test('references never mint permissions and optional or transitive grants are in
 
 test('capturing a dependency method cannot grant a transitive caller access', async () => {
   const runtime = createModuleLifecycle()
-  const provider = Module({ name: 'supplier', api: { list: () => ['item'] } })
+  const provider = Module({ name: 'supplier', services: { list: () => ['item'] } })
   let captured!: () => string[]
   const relay = Module({ name: 'relay', modules: { required: ['supplier'] },
-    api: { list: () => captured() } })
+    services: { list: () => captured() } })
   const consumer = Module({ name: 'consumer', modules: { required: ['relay'] },
-    api: { leak: () => captured() } })
+    services: { leak: () => captured() } })
   await runtime.initialize(resolveModules([provider, relay, consumer]), {} as App, new AbortController().signal)
   try {
     captured = (runtime.resolver.get('supplier') as { list(): string[] }).list

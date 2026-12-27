@@ -18,11 +18,11 @@ export { redirectsModule } from '@aonida/modules/redirects'
 export { Config, prepareContentCache } from './application/config.js'
 export { translationGlossary } from './models/translation-glossary.js'
 export type { AppConfig } from './application/config.js'
-export type { IdentityProvider } from '../../modules/auth/authentication.js'
+export type { IdentityProvider } from '../../modules/auth/index.js'
 export type { AuthenticationEmailConfig, AuthenticationEmailCopy, AuthenticationEmailDataByKind, AuthenticationEmailInput, AuthenticationEmailKind, AuthenticationEmailTemplateInput } from '@aonida/modules/auth/email'
 export { createApp } from './application/instance.js'
 export { Event, Operation } from './application/instance.js'
-export type { App, AppAPI, AppAuth, AppContext, AppEvent, AppEventContext as EventContext, AppImportExport, AppLocale, InputParser } from './application/instance.js'
+export type { App, AppAPI, AppContext, AppEvent, AppEventContext as EventContext, AppImportExport, AppLocale, InputParser } from './application/instance.js'
 
 
 export { Workflow, Step, WorkflowRetry } from '../../modules/workflows/contracts.js'

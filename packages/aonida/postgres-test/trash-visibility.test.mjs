@@ -12,16 +12,16 @@ const scope = {
     { or: [{ owner: { eq: 'alice' } }, { owner: { eq: 'everyone' } }] },
   ],
 }
-const books = Model.collection({
+const books = Model({
   name: 'books',
   localization: 'field',
-  fields: { team: text(), owner: text({ localized: true }), title: text({ localized: true }) },
+  schema: { team: text(), owner: text({ localized: true }), title: text({ localized: true }) },
   access: { read: scope, restore: scope },
 })
-const notes = Model.collection({
+const notes = Model({
   name: 'notes',
   localization: 'none',
-  fields: { title: text() },
+  schema: { title: text() },
   access: { read: false },
 })
 test(
@@ -78,11 +78,11 @@ test(
 test('record preflight and lifecycle reads honor stored and proposed ownership', () => {
   const context = { actor: { type: 'user', id: 'alice' } }
   const owns = { owner: { eq: 'alice' } }
-  const records = Model.collection({
+  const records = Model({
     name: 'records',
     lifecycle: { drafts: true, revisions: true },
     localization: 'none',
-    fields: { owner: text(), title: text() },
+    schema: { owner: text(), title: text() },
     access: { read: owns, update: owns, restore: owns },
   })
   return customScenario([records, { ...notes, lifecycle: { drafts: true, revisions: true } }], async ({ services: { api } }) => {

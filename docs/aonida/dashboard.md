@@ -52,9 +52,9 @@ In the server model declaration, use declarative strings or language maps. Only 
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const exhibit = Model.collection({
+export const exhibit = Model({
   name: 'exhibit',
-  fields: { name: text(), inventoryNumber: text() },
+  schema: { name: text(), inventoryNumber: text() },
   dashboard: {
     views: {
       list: { metadata: { title: 'Museum collection' } },
@@ -67,7 +67,7 @@ export const exhibit = Model.collection({
 
 ## Shell and Sidebar
 
-Use `Dashboard({ shell: MyShell })` in the browser entry. Without a replacement the workspace renders `<Shell />`. The workspace owns authentication, cache isolation, routing, keyboard shortcuts and unsaved change protection. Render a single `Shell.Outlet` for the active page. Keep `Shell.Root` and `Shell.Main` for skip navigation, mobile focus, scroll restoration and delayed route progress.
+Use `Dashboard({ shell: MyShell })` in the browser entry. The default shell renders navigation, the global header and the active route. The workspace owns authentication, cache isolation, routing, keyboard shortcuts and unsaved change protection. Render one router `Outlet` inside `Shell.Content` for skip navigation and scroll restoration.
 
 ### Use Cases
 
@@ -78,38 +78,76 @@ Use `Dashboard({ shell: MyShell })` in the browser entry. Without a replacement 
 ### Example Usage
 
 ```tsx
-import { Dashboard, Shell, Sidebar, Slot } from 'aonida/dashboard'
+import { Outlet } from '@tanstack/react-router'
+import { Dashboard, Shell, Slot } from 'aonida/dashboard'
 
 function MuseumShell() {
   return (
-    <Shell.Root>
-      <Sidebar>
-        <Sidebar.Header>
-          <Sidebar.Brand />
+    <Shell>
+      <Shell.Sidebar>
+        <Shell.Sidebar.Header>
+          <Shell.Sidebar.Brand />
           <Slot name="sidebar.header" />
-        </Sidebar.Header>
-        <Sidebar.Content>
-          <Sidebar.Group label="Operations">
-            <Sidebar.Item model="loan" />
-            <Sidebar.Item model="exhibit" />
-          </Sidebar.Group>
-          <Sidebar.Separator />
+        </Shell.Sidebar.Header>
+        <Shell.Sidebar.Content>
+          <Shell.Sidebar.Group label="Operations">
+            <Shell.Sidebar.Item model="loan" />
+            <Shell.Sidebar.Item model="exhibit" />
+          </Shell.Sidebar.Group>
+          <Shell.Sidebar.Separator />
           <Slot name="sidebar.content" />
-        </Sidebar.Content>
-        <Sidebar.Footer><Slot name="sidebar.footer" /></Sidebar.Footer>
-      </Sidebar>
-      <Shell.Main>
-        <Shell.Header />
-        <Shell.Content><Shell.Outlet /></Shell.Content>
-      </Shell.Main>
-    </Shell.Root>
+        </Shell.Sidebar.Content>
+        <Shell.Sidebar.Footer><Slot name="sidebar.footer" /></Shell.Sidebar.Footer>
+      </Shell.Sidebar>
+      <Shell.Header />
+      <Shell.Content>
+        <Outlet />
+        <Slot name="application.footer" />
+      </Shell.Content>
+    </Shell>
   )
 }
 
 export default Dashboard({ shell: MuseumShell })
 ```
 
-Use `<Sidebar.Navigation />` for the current section's navigation tree. Use `<Sidebar />` without children for the complete default sidebar, including the section rail, search, layout preferences and settings navigation. The default shell waits 200 ms before displaying a thin progress indicator for page transitions. Background refreshes do not activate it.
+Use `<Shell.Sidebar.Navigation />` for the current section's navigation tree. Use `<Shell.Sidebar />` without children for the complete default sidebar, including the section rail, search, layout preferences and settings navigation. The default shell waits 200 ms before displaying a thin progress indicator for page transitions. Background refreshes do not activate it.
+
+## Pages and data views
+
+Use `Page.Header` for the title and optional controls. Put document status and actions in `Page.Toolbar`. Editors can open Translate from Actions when translation is available. Place tabs inside `Page.Main` and persistent fields in a sibling `Page.Aside`. The aside needs no heading or card. It stacks below the main column on narrow screens. The shell keeps the workspace scroll position and the page handles spacing.
+
+The playground Article keeps Slug and Category visible while switching between General, Story and Details. When using `dashboard.tabs`, leave `layout.primary` empty and assign each aside field only once. Unassigned fields appear in General.
+
+```ts
+dashboard: {
+  tabs: [
+    { id: 'story', label: 'Story', fields: ['title', 'content'] },
+    { id: 'details', label: 'Details', fields: ['seo'] },
+  ],
+  layout: { primary: [], aside: ['slug', 'category'] },
+}
+```
+
+Import `Page` and `DataView` from `aonida/dashboard`. Compose only the parts a route needs. Keep actions next to the title and use the same toolbar for table, tree and grid presentations. Keep data fetching, permissions and selection in the feature.
+
+```tsx
+<Page>
+  <Page.Header>
+    <Page.Title>Categories</Page.Title>
+    <Page.Controls>{actions}</Page.Controls>
+  </Page.Header>
+  <Page.Main>
+    <DataView>
+      <DataView.Toolbar>{search}{filters}{viewSwitcher}{perspectives}</DataView.Toolbar>
+      <DataView.Content>{activeView}</DataView.Content>
+      <DataView.Footer>{pagination}</DataView.Footer>
+    </DataView>
+  </Page.Main>
+</Page>
+```
+
+For interactive tables, wrap the controls and table with `<DataTable instance={instance}>` from `aonida/ui`. Render `DataTable.Table` in the content and `DataTable.Pagination` in the footer. The table owns horizontal overflow. Leave vertical scrolling to the shell.
 
 ## Slots
 

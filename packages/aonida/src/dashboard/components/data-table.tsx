@@ -1,3 +1,4 @@
+import { useAppForm, useField } from '../models/form-hooks.js'
 import { IconButton } from "./ui/button.js"
 import { DropdownMenu } from './ui/dropdown-menu.js'
 import { Input } from './ui/input.js'
@@ -21,7 +22,6 @@ import type { DataTableFilter, DataTableFilteringState } from './data-table-filt
 import { TruncatedText } from './truncated-text.js'
 import { Button } from './ui/button.js'
 import { Checkbox } from './ui/checkbox.js'
-import { Container } from './ui/surface.js'
 import { SearchInput } from './ui/search-input.js'
 import { Skeleton } from './ui/skeleton.js'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from './ui/empty.js'
@@ -205,12 +205,8 @@ function useInstance() {
   return instance
 }
 function Root<T extends RowData>({ instance, children, className }: { instance: UseDataTableReturn<T>; children: ReactNode; className?: string }) {
-  return <TableContext.Provider value={instance as unknown as UseDataTableReturn<any>}><div className={className}>{children}</div></TableContext.Provider>
+  return <TableContext.Provider value={instance as unknown as UseDataTableReturn<any>}>{className ? <div className={className}>{children}</div> : children}</TableContext.Provider>
 }
-function Surface({ className, ...props }: ComponentProps<typeof Container>) {
-  return <Container className={cn('w-full overflow-clip bg-ui-bg-base p-0 shadow-elevation-card-rest ring-0', className)} {...props} />
-}
-
 function Perspectives({ className }: { className?: string }) {
   const instance = useInstance()
   const bootstrap = useBootstrap().data
@@ -234,7 +230,9 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
   const savingRef = useRef(false)
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
-  const [name, setName] = useState('')
+  const perspectiveForm = useAppForm({ defaultValues: { name: '' } })
+  const nameField = useField({ form: perspectiveForm, name: 'name' })
+  const name = nameField.state.value
   const [draftColumns, setDraftColumns] = useState<{ order: string[]; visibility: Record<string, boolean>; widths: Record<string, number> }>()
   const [dragged, setDragged] = useState<string>()
   const [dropTarget, setDropTarget] = useState<string>()
@@ -339,7 +337,7 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
     beforeStored.current = value
     return true
   }
-  const begin = () => { beforeEdit.current = current(); beforeStored.current = stored; setDraftColumns(currentColumns()); setSearch(''); setName(stored.items.find(item => item.id === stored.activeId)?.name ?? ''); setOpen(true) }
+  const begin = () => { beforeEdit.current = current(); beforeStored.current = stored; setDraftColumns(currentColumns()); setSearch(''); nameField.handleChange(stored.items.find(item => item.id === stored.activeId)?.name ?? ''); setOpen(true) }
   const finishEdit = () => {
     beforeEdit.current = undefined
     beforeStored.current = undefined
@@ -389,7 +387,7 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
     const next = { ...stored, activeId: item.id }
     const resolved = normalize(item)
     setDraftColumns({ ...resolved.columns, order: [...resolved.columns.order], visibility: { ...resolved.columns.visibility }, widths: { ...resolved.columns.widths } })
-    setName(item.name)
+    nameField.handleChange(item.name)
     if (stored.activeId === item.id) {
       beforeEdit.current = normalize(item)
       return
@@ -407,7 +405,7 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
     apply(copy)
     setStored(next)
     setDraftColumns({ ...copy.columns, order: [...copy.columns.order], visibility: { ...copy.columns.visibility }, widths: { ...copy.columns.widths } })
-    setName(copy.name)
+    nameField.handleChange(copy.name)
     beforeEdit.current = normalize(copy)
   }
   return <>
@@ -417,7 +415,7 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
         <Drawer.Header><Drawer.Title>{t('collections.perspectives.title')}</Drawer.Title><Drawer.Description>{t('collections.perspectives.description')}</Drawer.Description></Drawer.Header>
         <Drawer.Body className="min-h-0 grid content-start gap-6">
           {hasUnsavedChanges && <p role="status" className="text-sm text-ui-fg-subtle">{t('collections.perspectives.unsavedChanges')}</p>}
-          <section className="grid gap-2"><div className="flex items-center justify-between"><h3 className="font-medium">{t('collections.perspectives.saved')}</h3><Button type="button" size="sm" variant="secondary" disabled={loading || loadError || saving} onClick={() => { const { activeId: _activeId, ...withoutActive } = stored; setStored(withoutActive); setDraftColumns(currentColumns()); setName('') }}>{t('collections.perspectives.new')}</Button></div>
+          <section className="grid gap-2"><div className="flex items-center justify-between"><h3 className="font-medium">{t('collections.perspectives.saved')}</h3><Button type="button" size="sm" variant="secondary" disabled={loading || loadError || saving} onClick={() => { const { activeId: _activeId, ...withoutActive } = stored; setStored(withoutActive); setDraftColumns(currentColumns()); nameField.handleChange('') }}>{t('collections.perspectives.new')}</Button></div>
             {loadError ? <p role="alert" className="text-sm text-ui-fg-error">{t('collections.perspectives.loadError')}</p> : loading ? <p className="text-sm text-ui-fg-subtle">{t('common.status.loading')}</p> : stored.items.map(item => <div key={item.id} className="flex items-center gap-2 rounded-md border p-2"><Button type="button" variant="ghost" disabled={saving} className="min-w-0 flex-1 justify-start truncate" onClick={() => void applyAndSelect(item)}>{item.name}{stored.activeId === item.id ? ` · ${t('collections.perspectives.active')}` : ''}</Button>
               <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => { const { defaultId: _defaultId, ...withoutDefault } = stored; void persistImmediate(stored.defaultId === item.id ? withoutDefault : { ...stored, defaultId: item.id }) }}>{stored.defaultId === item.id ? t('collections.perspectives.clearDefault') : t('collections.perspectives.setDefault')}</Button>
                 <DropdownMenu><DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" disabled={saving} aria-label={t('collections.perspectives.actions', { name: item.name })}>⋯</Button></DropdownMenu.Trigger><DropdownMenu.Content>
@@ -440,7 +438,7 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
             {[['visible', visibleMatches], ['hidden', hiddenMatches]].map(([section, entries]) => <div key={String(section)} className="grid gap-1"><h4 className="text-xs font-medium uppercase text-ui-fg-subtle">{t(`collections.perspectives.${section}`)}</h4>{(entries as typeof columns).map(column => <div key={column.id} draggable={!saving} onDragStart={event => { if (saving) { event.preventDefault(); return }; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', column.id); setDragged(column.id) }} onDragEnd={() => { setDragged(undefined); setDropTarget(undefined) }} onDragOver={event => { event.preventDefault(); if (dropTarget !== column.id) setDropTarget(column.id) }} onDrop={() => { if (saving || !dragged || dragged === column.id) return; const order = draftColumns.order.filter(id => id !== dragged); order.splice(Math.max(0, order.indexOf(column.id)), 0, dragged); updateOrder(order); setDragged(undefined); setDropTarget(undefined) }} className="flex items-center gap-2 rounded-md border px-2 py-2 data-[drop-target=true]:border-ui-button-inverted data-[drop-target=true]:ring-2" data-drop-target={dropTarget === column.id}><span aria-hidden="true" className="cursor-grab">⠿</span><span className="min-w-0 flex-1 truncate">{String(column.columnDef.header ?? column.id)}</span><IconButton type="button" size="small" variant="ghost" disabled={saving || draftColumns.order.indexOf(column.id) === 0} aria-label={t('collections.perspectives.moveUp', { column: String(column.columnDef.header ?? column.id) })} onClick={() => move(column.id, -1)}>↑</IconButton><IconButton type="button" size="small" variant="ghost" disabled={saving || draftColumns.order.indexOf(column.id) === draftColumns.order.length - 1} aria-label={t('collections.perspectives.moveDown', { column: String(column.columnDef.header ?? column.id) })} onClick={() => move(column.id, 1)}>↓</IconButton><Label className="sr-only" htmlFor={`perspective-${tableId}-${column.id}`}>{String(column.columnDef.header ?? column.id)}</Label><Switch id={`perspective-${tableId}-${column.id}`} checked={isDraftVisible(column)} disabled={saving || column.columnDef.enableHiding === false} onCheckedChange={checked => setDraftColumns({ ...draftColumns, visibility: { ...draftColumns.visibility, [column.id]: checked } })} /><Input aria-label={t('collections.perspectives.width', { column: String(column.columnDef.header ?? column.id) })} type="number" min={columnWidthBounds(column)[0]} max={columnWidthBounds(column)[1]} disabled={saving} className="w-20" value={draftColumns.widths[column.id] ?? developerDefaults.current.columns.widths[column.id] ?? column.getSize()} onChange={event => setDraftColumns({ ...draftColumns, widths: { ...draftColumns.widths, [column.id]: event.currentTarget.value === '' ? Number.NaN : Number(event.currentTarget.value) } })} /></div>)}</div>)}
           </section>}
           {saveError && <p role="alert" className="text-sm text-ui-fg-error">{t(saveError === 'conflict' ? 'collections.perspectives.conflictError' : 'collections.perspectives.saveError')}</p>}
-          <Input aria-label={t('collections.perspectives.name')} placeholder={t('collections.perspectives.namePlaceholder')} maxLength={80} required={!stored.activeId} disabled={saving} value={name} onChange={event => setName(event.currentTarget.value)} />
+          <Input aria-label={t('collections.perspectives.name')} placeholder={t('collections.perspectives.namePlaceholder')} maxLength={80} required={!stored.activeId} disabled={saving} value={name} onChange={event => nameField.handleChange(event.currentTarget.value)} />
         </Drawer.Body>
         <Drawer.Footer><Button type="button" variant="ghost" disabled={saving} onClick={() => { setDraftColumns(developerDefaults.current.columns); apply(developerDefaults.current) }}>{t('collections.perspectives.reset')}</Button><Button type="button" variant="secondary" disabled={saving} onClick={cancelEdit}>{t('collections.perspectives.cancel')}</Button><Button type="button" loading={saving} disabled={loadError || loading || saving || !hasUnsavedChanges || !columns.every(column => { const width = draftColumns?.widths[column.id] ?? column.getSize(); const [min, max] = columnWidthBounds(column); return Number.isFinite(width) && width >= min && width <= max }) || !stored.activeId && !name.trim()} onClick={() => void save()}>{t('collections.perspectives.save')}</Button></Drawer.Footer>
       </Drawer.Content>
@@ -467,7 +465,7 @@ function columnWidthBounds(column: { columnDef: { minSize?: number; maxSize?: nu
 }
 function Search({ compact = true, ...props }: Pick<ComponentProps<typeof SearchInput>, 'aria-label'> & { compact?: boolean }) {
   const instance = useInstance()
-  return <SearchInput {...props} className={compact ? 'h-7 [&>input]:py-1 [&>input]:ps-1' : undefined}
+  return <SearchInput {...props} className={compact ? 'h-8 [&>input]:py-1 [&>input]:ps-1' : undefined}
     value={instance.query} onChange={event => instance.changeSearch(event.target.value)} />
 }
 function Thumbnail({ src, alt = '', fallback = <Icon icon={icons.content.image} /> }: { src?: string | undefined; alt?: string; fallback?: ReactNode }) {
@@ -571,19 +569,24 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
         {group.headers.map(header => {
           const sorted = header.column.getIsSorted()
           const label = flexRender(header.column.columnDef.header,header.getContext())
-          const SortIcon = sorted === 'asc' ? icons.control.up : sorted === 'desc' ? icons.control.down : icons.control.sort
+          const columnLabel = typeof label === 'string' ? label : header.column.id
           return <TableHead key={header.id} colSpan={header.colSpan}
             className={cn('group relative', grid ? 'h-12 px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle' : selectionSpacing)}
             style={{ minWidth: header.column.columnDef.minSize, width: header.column.getSize() }}
             aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}>
-            {header.column.getCanSort() ? <Button type="button" variant="ghost" size="sm" onClick={header.column.getToggleSortingHandler()} className="-ms-2">
-              {label}<Icon icon={SortIcon} />
-            </Button> : label}
+            {header.column.getCanSort() ? <button type="button"
+              onClick={event => header.column.toggleSorting(sorted === 'asc', event.shiftKey && header.column.getCanMultiSort())}
+              title={`${columnLabel} — ${sorted === 'asc' ? t('collections.table.descending') : t('collections.table.ascending')}`}
+              className="group/sort inline-flex max-w-full cursor-pointer items-center gap-1 align-middle after:absolute after:inset-0 focus-visible:outline-ui-border-interactive">
+              <span className="min-w-0 truncate">{label}</span>
+              <Icon icon={sorted === 'desc' ? icons.control.triangleDown : icons.control.triangleUp}
+                className={sorted ? undefined : 'opacity-0 group-hover/sort:opacity-100 group-focus-visible/sort:opacity-100'} />
+            </button> : label}
             {header.column.getCanResize() && <div role="separator" aria-orientation="vertical" tabIndex={0}
               aria-label={t('collections.columns.resize', { column: String(header.column.columnDef.header ?? header.column.id) })}
               aria-valuenow={Math.round(header.column.getSize())} aria-valuemin={columnWidthBounds(header.column)[0]}
               aria-valuemax={columnWidthBounds(header.column)[1]} data-resizing={header.column.getIsResizing()}
-              className="absolute inset-y-0 end-[-3px] z-10 w-2 touch-none cursor-col-resize bg-transparent transition-colors hover:bg-ui-button-inverted/60 focus-visible:bg-ui-button-inverted data-[resizing=true]:bg-ui-button-inverted"
+              className="absolute inset-y-0 end-0 z-10 w-2 touch-none cursor-col-resize bg-transparent transition-colors hover:bg-ui-button-inverted/60 focus-visible:bg-ui-button-inverted data-[resizing=true]:bg-ui-button-inverted"
               onMouseDown={event => header.getResizeHandler()(event)} onTouchStart={event => header.getResizeHandler()(event)}
               onKeyDown={event => {
                 const column = header.column
@@ -625,7 +628,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
         options.onRowClick?.(event,row.original)
       } : undefined}>
       {row.getVisibleCells().map(cell => <TableCell key={cell.id} style={options.perspectives ? { width: cell.column.getSize() } : undefined} className={grid ? 'px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle' : selectionSpacing}>{flexRender(cell.column.columnDef.cell,cell.getContext())}</TableCell>)}
-    </TableRow>) : <TableRow><TableCell colSpan={columnCount} className="p-0 text-ui-fg-subtle first:ps-0">
+    </TableRow>) : <TableRow data-table-empty="" className="bg-ui-bg-base hover:bg-ui-bg-base"><TableCell colSpan={columnCount} className="p-0 text-ui-fg-subtle first:ps-0">
       {options.isLoading ? <div className="sticky start-0 w-[100cqi] px-4 py-8"><Skeleton className="mx-auto h-4 w-32" /></div> :
         <Empty className="sticky start-0 min-h-32 w-[100cqi] gap-2 rounded-none border-0 p-6 whitespace-normal wrap-anywhere">
           <EmptyHeader>
@@ -640,11 +643,11 @@ function PaginationFooter({ results, pages, prev, next, canPrevious, canNext, on
   results: string; pages: string; prev: string; next: string
   canPrevious: boolean; canNext: boolean; onPrevious(): void; onNext(): void
 }) {
-  const buttonClass = 'h-auto px-3 py-1.5 text-[13px] leading-5 text-ui-fg-base focus-visible:bg-ui-bg-base disabled:bg-transparent! disabled:border-transparent!'
-  return <div className="flex w-full flex-wrap items-center justify-between gap-y-2 border-t border-ui-border-base bg-ui-bg-base px-3 py-4 text-[13px] leading-5 text-ui-fg-subtle tabular-nums">
-    <span className="px-3 py-[5px]">{results}</span>
+  const buttonClass = 'h-7 px-2 py-0 txt-compact-small-plus text-ui-fg-base focus-visible:bg-ui-bg-base disabled:bg-transparent! disabled:border-transparent!'
+  return <div className="flex w-full flex-wrap items-center justify-between gap-y-1 border-t border-ui-border-base bg-ui-bg-subtle py-1 txt-compact-small-plus text-ui-fg-subtle tabular-nums">
+    <span className="py-1">{results}</span>
     <PaginationNav className="mx-0 w-auto justify-end"><PaginationContent className="flex-wrap gap-x-2 gap-y-1">
-      <PaginationItem><span className="inline-block px-3 py-[5px]">{pages}</span></PaginationItem>
+      <PaginationItem><span className="inline-block px-2 py-1">{pages}</span></PaginationItem>
       <PaginationItem className="flex items-center gap-x-2">
         <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canPrevious} onClick={onPrevious}><Icon icon={icons.control.left} />{prev}</Button>
         <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canNext} onClick={onNext}><Icon icon={icons.control.right} />{next}</Button>
@@ -661,7 +664,7 @@ function Pagination({ translations, appearance = 'table' }: { translations: { of
   const pages = `${state.pageIndex + 1} ${translations.of} ${Math.max(1,table.getPageCount())} ${translations.pages}`
   if (appearance === 'table') return <PaginationFooter results={results} pages={pages} prev={translations.prev} next={translations.next}
     canPrevious={table.getCanPreviousPage()} canNext={table.getCanNextPage()} onPrevious={() => table.previousPage()} onNext={() => table.nextPage()} />
-  return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-ui-border-base px-4 py-4 text-sm sm:px-6 text-ui-fg-subtle tabular-nums">
+  return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-ui-border-base px-4 py-4 txt-compact-small-plus sm:px-6 text-ui-fg-subtle tabular-nums">
     <span>{results}</span>
     <PaginationNav className="mx-0 w-auto justify-end">
       <PaginationContent className="gap-3">
@@ -681,4 +684,4 @@ function Filters({ triggerRef }: { triggerRef?: Ref<HTMLButtonElement> | undefin
     {...(options.filtering.validate ? { validate: options.filtering.validate } : {})} triggerRef={triggerRef} />
 }
 
-export const DataTable = Object.assign(Root,{ Surface, Search, Thumbnail, Table, Filters, Pagination, PaginationFooter, Perspectives })
+export const DataTable = Object.assign(Root,{ Search, Thumbnail, Table, Filters, Pagination, PaginationFooter, Perspectives })

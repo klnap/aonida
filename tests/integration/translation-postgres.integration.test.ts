@@ -5,7 +5,7 @@ import { createTableRowId, deterministicTranslationProvider } from 'aonida'
 import { table } from 'aonida/fields'
 import type { OperationContext, TranslationProvider } from 'aonida/internal'
 import { createAdminAPI } from '../../packages/aonida/src/api/admin-api.js'
-import type { AdminAuthentication } from '../../packages/modules/auth/authentication.js'
+import type { AdminAuthentication } from '../../packages/modules/auth/index.js'
 import { postgres, migrate } from 'aonida/database/postgres'
 import { playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'
 

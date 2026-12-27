@@ -48,6 +48,7 @@ export { Textarea } from './dashboard/components/ui/textarea.js'
 export { ToggleGroup, ToggleGroupItem } from './dashboard/components/ui/toggle-group.js'
 export { Tooltip, TooltipProvider } from './dashboard/components/ui/tooltip.js'
 export { Heading, Text } from './dashboard/components/ui/typography.js'
+export { DataView } from './dashboard/layouts/data-view.js'
 export { Page, Section } from './dashboard/layouts/page.js'
 
 export { RichText, StructuredTable, TableOfContents } from '@aonida/modules/content/ui'

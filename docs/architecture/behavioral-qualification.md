@@ -21,7 +21,7 @@ Use an isolated built copy outside the checkout and the command runner in `tooli
 * At management-policy.ts:190, replacing the empty grant fallback with a string array is invalid for the declared grant type. At runtime the string contributes no path or read/write flags. The map cannot grant a declared field. Missing target grants are explicitly tested.
 * At line 194, forcing the media fast path false or replacing the operation literal with an empty string falls through to another complete read check for a registered model. Both are equivalent for valid media collections. For an unknown model the fallback can deny earlier, changing the failure path. The original media service calls checkIdentity and modelFor before reading any document or usage. These are distinguishable invalid-input cases, not globally equivalent mutants. No test mandates admission of a nonexistent collection.
 
-A separate campaign used the same runner with only application-documents.test.mjs and `packages/modules/auth/application-documents.ts:135-141`. Detection improved from 24/42 to 41/42 and then 42/42 after ID filters, invalid sorting, relationship target revocation for list, detail and singleton and an independent permitted scalar edit. No repository-wide mutation score is inferred.
+A separate campaign used the same runner with only application-documents.test.mjs and `packages/modules/auth/services/authorization/application-documents.ts:135-141`. Detection improved from 24/42 to 41/42 and then 42/42 after ID filters, invalid sorting, relationship target revocation for list, detail and singleton and an independent permitted scalar edit. No repository-wide mutation score is inferred.
 
 ## Supply chain and runtime
 
@@ -83,11 +83,11 @@ See [package and domain totals](stage-15-3-1/coverage.tsv). The 90% critical and
 
 | Location | Covered lines | Remaining behavior |
 | --- | ---: | --- |
-| modules/auth/authorization.ts, record-access.ts | 45/45, 57/57 | Full line hits do not imply every permission combination. |
-| modules/auth/management-policy.ts:35,45,100 | 334/415 | High risk, compound human role and request policies. |
-| modules/auth/authentication.ts:175–190 | 445/597 | High risk, delegated scopes and malformed persisted grants. Production Remote MCP stays disabled. |
-| modules/auth/application-documents.ts:160 | 74/75 | A prior complete-read check rejects partial localization before this projection. Resolve the intended contract before changing authority. |
-| modules/auth/field-access.ts:83–100 | 194/205 | Cross-model computed dependencies. |
+| modules/auth/services/authorization/index.ts, record-access.ts | 45/45, 57/57 | Full line hits do not imply every permission combination. |
+| modules/auth/services/authorization/management-policy.ts:35,45,100 | 334/415 | High risk, compound human role and request policies. |
+| modules/auth/services/authentication/index.ts:175–190 | 445/597 | High risk, delegated scopes and malformed persisted grants. Production Remote MCP stays disabled. |
+| modules/auth/services/authorization/application-documents.ts:160 | 74/75 | A prior complete-read check rejects partial localization before this projection. Resolve the intended contract before changing authority. |
+| modules/auth/services/authorization/field-access.ts:83–100 | 194/205 | Cross-model computed dependencies. |
 | modules/content/local-api.ts:55–61 | 1,389/1,848 | High risk, automatic redirects and transaction preconditions. |
 | modules/media/api.ts:90–94 | 214/590 | Asset and rendition lifecycle, storage failures and cleanup. |
 | providers/media/processing/index.ts:53–55,123 onward | 98/228 | Administrator-provisioned video and audio tooling, output limits and aborts. |

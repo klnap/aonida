@@ -72,7 +72,7 @@ test('Management and Dashboard share authenticated operation admission and bound
     operations: [Operation.mutation({ ...definition, name: 'shipping.disabled' })] }])
 }, 45000)
 
-test('production Dashboard sessions execute only opted-in Module.api methods by canonical name', async () => {
+test('production Dashboard sessions execute only opted-in Module.services methods by canonical name', async () => {
   const definition = {
     access: { permission: 'documents:read', humanOnly: true },
     management: true,
@@ -83,7 +83,7 @@ test('production Dashboard sessions execute only opted-in Module.api methods by 
       return { quantity: input.quantity, correlation: ctx.correlationId }
     },
   }
-  const shipping = Module({ name: 'shipping', api: {
+  const shipping = Module({ name: 'shipping', services: {
     quote: Operation.query(definition),
     reserve: Operation.mutation(definition),
     internal: Operation.query({ ...definition, management: false }),
@@ -118,7 +118,7 @@ test('Dashboard invalidation observes only the successful request transaction, o
   const input = z.strictObject({ action: z.enum(['commit', 'rollback']) })
   const output = z.object({ count: z.number() })
   const count = async ctx => ({ count: await ctx.documents.count({ model: 'categories', locale: 'en' }) })
-  const inventory = Module({ name: 'inventory', api: {
+  const inventory = Module({ name: 'inventory', services: {
     count: Operation.query({ access, management: true, input, output, run: ({ ctx }) => count(ctx) }),
     add: Operation.mutation({ access, input: z.string(), async run({ ctx, input }) {
       await ctx.documents.create({ model: 'categories', locale: 'en', data: { name: input, identifier: input, slug: input } })

@@ -1,14 +1,14 @@
 import { appendFileSync } from 'node:fs'
 import { Client } from 'pg'
 import { expect, test, vi } from 'vite-plus/test'
-import { Model, text, reference, array } from '../src/models/declarations.js'
+import { Model, text, relationship, array } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
 
 test('cyclic graph pages authorize incoming and outgoing edges in batches', () => {
   const model = 'item'
   let restricted = false
-  const items = Model.collection({ name: model, localization: 'none',
-    fields: { title: text(), parent: reference(model), links: array({ fields: { target: reference(model) } }) },
+  const items = Model({ name: model, localization: 'none',
+    schema: { title: text(), parent: relationship({ model: model }), links: array({ schema: { target: relationship({ model: model }) } }) },
     access: { read: () => restricted ? { title: { ne: 'Hidden' } } : true } })
   return customScenario([items], async ({ services: { api } }) => {
     const { id, version } = await api.create({ model, data: { title: 'Root' } })

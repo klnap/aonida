@@ -1,6 +1,6 @@
 /** Browser-safe domain logic and types shared with the Dashboard. Server runtime and database code never belong here. */
-export { permissions } from "./auth/authorization.js"
-export type { Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from "./auth/authorization.js"
+export { permissions } from "./auth/contracts/permissions.js"
+export type { Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from "./auth/contracts/permissions.js"
 export { commentAnchorKey } from "./comments/types.js"
 export type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView, EditorPresence } from "./comments/types.js"
 export type { Preset, PresetGroup, PresetLibrary, PublicQueryField, PublicQuerySchema, QueryPlaygroundData } from "./content/public/query-presets.js"
@@ -50,5 +50,5 @@ export type { JsonValue } from 'aonida/models'
 
 export { mediaFilterComparison, mediaFilterOperators, parseMediaFilterExpression } from "./media/catalog.js"
 
-export type { ManagementApplication, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from './auth/management-contracts.js'
+export type { ManagementApplication, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from './auth/contracts/management-contracts.js'
 export { editorialText, glossaryAdvice } from './localization/glossary.js'

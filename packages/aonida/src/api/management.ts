@@ -368,8 +368,8 @@ export interface ManagementDocumentListItem {
   readonly id: string
   readonly localeId?: string
   readonly locale?: string
-  readonly createdAt: string
-  readonly updatedAt: string
+  readonly createdAt?: string
+  readonly updatedAt?: string
   readonly version?: number
   readonly status?: LocalDocument['status']
   readonly [field: string]: JsonValue | undefined

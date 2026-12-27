@@ -1,6 +1,16 @@
 # Models, modules, and providers
 
-Use `Model.collection()` for a collection and `Model.singleton()` for one logical document across locales. Prefer singular camelCase names. Existing IDs such as `articles` and `site-settings` keep their spelling. File suffixes such as `.many.ts` and `.single.ts` are optional. Import each model explicitly and register it once, either in the application's `models` or through a module.
+Use `Model({ name, schema })` for a collection and `Model({ singleton: true, … })` for one logical document across locales. Prefer singular camelCase names. Existing IDs such as `articles` and `site-settings` keep their spelling. File suffixes such as `.many.ts` and `.single.ts` are optional. Import each model explicitly and register it once, either in the application's `models` or through a module.
+
+A schema is a keyed object. Each key supplies the field name. The compiler derives field names for validation, indexes, access controls and storage. Changing declaration syntax alone needs no migration.
+
+```ts
+// models/stock-item.ts
+import { Model } from 'aonida'
+import { text } from 'aonida/fields'
+
+export default Model({ name: 'stockItem', schema: { sku: text() } })
+```
 
 ## Application configuration
 
@@ -10,28 +20,28 @@ This complete `app.config.ts` uses one registry for both kinds. Split the declar
 
 ```ts
 import { Config, Model, Module } from 'aonida'
-import { boolean, group, reference, richText, text } from 'aonida/fields'
+import { boolean, group, relationship, richText, text } from 'aonida/fields'
 
-const author = Model.collection({ name: 'author', fields: { name: text({ required: true }) } })
-const article = Model.collection({
+const author = Model({ name: 'author', schema: { name: text() } })
+const article = Model({
   name: 'article',
   allowExtensions: ['review'],
   localization: 'field',
   lifecycle: { drafts: true, revisions: true },
   access: { delete: false },
-  fields: {
-    title: text({ required: true, localized: true }),
+  schema: {
+    title: text({ localized: true }),
     body: richText(),
-    featured: boolean({ defaultValue: false, localized: false }),
-    author: reference('author', { required: true }),
-    related: reference('article', { many: true }),
-    seo: group({ fields: { description: text() } }),
+    featured: boolean({ default: false, localized: false }),
+    author: relationship({ model: 'author' }),
+    related: relationship({ model: 'article', multiple: true }),
+    seo: group({ schema: { description: text() } }),
   },
 })
-const homepage = Model.singleton({
+const homepage = Model({ singleton: true,
   name: 'homepage',
   lifecycle: { actions: { delete: false } },
-  fields: { title: text(), lead: reference('article') },
+  schema: { title: text(), lead: relationship({ model: 'article' }) },
 })
 const editorial = [author, article] as const
 export const review = Module({
@@ -58,16 +68,16 @@ Use `FieldType` to register a **type** in the module's `fields`. Use the type na
 
 ```ts
 import { FieldType, Model, Module } from 'aonida'
-import { reference, text } from 'aonida/fields'
+import { relationship, text } from 'aonida/fields'
 import { z } from 'zod'
 
 const venueCode = FieldType({ type: 'venueCode', dataType: 'string', referenceFree: true })
-const venue = Model.collection({
+const venue = Model({
   name: 'venue',
-  fields: {
-    title: text({ required: true }),
-    code: { type: 'venueCode', localized: false, validate: z.string().regex(/^V[0-9]+$/) },
-    story: reference('article'),
+  schema: {
+    title: text(),
+    code: { type: 'venueCode', localized: false, validate: () => z.string().regex(/^V[0-9]+$/) },
+    story: relationship({ model: 'article' }),
   },
 })
 
@@ -86,13 +96,13 @@ A distributor can apply the same stock code rules to products and spare parts. A
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const sku = (options: { unique?: boolean; required?: boolean; maxLength?: number } = {}) =>
-  text({ maxLength: 64, trim: true, case: 'upper', ...options })
+export const sku = (options: { unique?: boolean } = {}) =>
+  text({ case: 'upper', ...options }).trim().max(64)
 
-export const part = Model.collection({
+export const part = Model({
   name: 'part',
   localization: 'none',
-  fields: { code: sku({ unique: true, required: true }) },
+  schema: { code: sku({ unique: true }) },
 })
 ```
 
@@ -100,24 +110,24 @@ Submitting `" ab-1 "` stores `"AB-1"`. A second record with `"AB-1"` conflicts w
 
 ## Validation
 
-Replace `rules` with `validate` on fields and models. Existing Zod schemas can be reused unchanged. The old key is rejected at initialization.
+Fields are required by default. Use `.optional()` for omission, `.nullable()` for explicit null and `.nullish()` for both. Apply static constraints before presence methods. See the [declaration and migration reference](model-system.md).
 
-Use Zod 4 schemas for field rules, cross-field model rules, Operations, Events, and Jobs. A field's `required` flag remains a model semantic: it is enforced by publication and other completeness checks, while drafts can be saved incomplete. Field refinements and model checks run against the assembled document, including unchanged values. For rules that should run while a draft is incomplete, model schema keys must allow omission (for example with `.optional()`), while field `required` and publication checks continue to enforce completeness. Localized rules run against the selected locale without materializing fallback values.
+Localized rules run against the selected locale without materializing fallback values.
 
 ```ts
 import { Model } from 'aonida'
 import { text, integer } from 'aonida/fields'
 import { z } from 'zod'
 
-const article = Model.collection({
+const article = Model({
   name: 'article',
-  fields: {
-    title: text({ required: true, validate: z.string().min(3) }),
+  schema: {
+    title: text().min(3),
     start: integer(),
     end: integer(),
   },
   dashboard: { layout: { primary: ['title', ['start', 'end']] } },
-  validate: z.object({ start: z.number().optional(), end: z.number().optional() }).superRefine((value, context) => {
+  validate: z.looseObject({ start: z.number().optional(), end: z.number().optional() }).superRefine((value, context) => {
     if (value.start !== undefined && value.end !== undefined && value.end < value.start) {
       context.addIssue({ code: 'custom', path: ['end'], message: 'End must be after start.' })
     }
@@ -129,10 +139,29 @@ Rules validate the original value; parsed output is discarded and is never writt
 
 ## Application modules
 
+Keep public and private functions together in `services/`. Group them by responsibility. Only the keys registered in `module.ts` are exposed through the facade. Put shared contracts in `contracts/` and export the public package surface from `index.ts`. The loader does not scan directories. Keep persistence adapters separate from migration history.
+
+For ordinary public methods, register functions directly. The App binds them when it starts and calls each function with the caller's arguments. The return value and argument types flow to the facade.
+
+```ts
+// module.ts
+import { Module } from 'aonida'
+import StockItem from './models/stock-item.js'
+
+function quote(quantity: number) {
+  return quantity * 2
+}
+
+export default Module({ name: 'pricing', models: [StockItem], services: { quote } })
+```
+
+Register the default export in `Config({ modules: [pricing] })`. Use `app.module.get('pricing').quote(2)` on that instance. Inside a registered application's execution scope, import `module` from `aonida` and call `module.get('pricing').quote(2)`. Declare direct module dependencies for calls from another module. Public service functions receive no automatic domain permissions.
+
+
 A CMS can omit `modules`. Import definitions directly from a local file, a workspace or an installed npm package. Named exports can share one package. Importing still requires the package to exist, even for a disabled registration. A name in a dependency list does not import, install or enable its implementation.
 
 ```ts
-import { createApp, Config, Module } from 'aonida'
+import { createApp, Config, Module, type ModuleServiceContext } from 'aonida'
 import { z } from 'zod'
 
 export const inventory = Module({
@@ -144,9 +173,8 @@ export const inventory = Module({
   license: 'Proprietary',
   options: z.strictObject({ limit: z.number().int().positive().default(30) }),
   services: {
-    stock: ({ options }) => ({ permits: (units: number) => units > 0 && units <= options.limit }),
+    available(units: number) { return units > 0 && units <= this.options.limit },
   },
-  api: ({ services }) => ({ available: (units: number) => services.stock.permits(units) }),
 })
 
 // These types can also be imported from a lightweight contracts package.
@@ -154,15 +182,16 @@ type Peers = {
   inventory: { available(units: number): boolean }
   calendar: { open(): Promise<boolean> }
 }
-export const loans = Module<Peers>()({
+export const loans = Module({
   name: 'loans',
   modules: { required: ['inventory'], optional: ['calendar'] },
-  api: ({ modules }) => ({
-    async canLend(units: number) {
-      const open = await modules.optional('calendar', calendar => calendar.open())
-      return open !== false && modules.get('inventory').available(units)
+  services: {
+    async canLend(this: ModuleServiceContext<unknown, Peers>, units: number) {
+      const { module } = this
+      const open = await module.optional('calendar', calendar => calendar.open())
+      return open !== false && module.get('inventory').available(units)
     },
-  }),
+  },
 })
 
 const payments = Module({
@@ -175,8 +204,8 @@ const config = Config({
 })
 const app = await createApp(config)
 try {
-  const available = await app.modules.get('loans').canLend(5)
-  console.log(available, app.modules.has('payments'))
+  const available = await app.module.get('loans').canLend(5)
+  console.log(available, app.module.has('payments'))
 } finally {
   await app.close()
 }
@@ -184,19 +213,19 @@ try {
 
 For separate files, use ordinary imports such as `import inventory from './modules/inventory.js'` for a default export or `import { inventory, loans } from '@example/modules'` for named exports. Keep registration explicit and module files free of startup side effects.
 
-Use a unique camelCase name. Metadata strings other than the name are optional. A license can be proprietary. Keep secrets in server options. The framework reserves `enabled`, rejects unknown options and validates active registrations with a synchronous Zod object. Supply plain data, including any environment values, and use Zod defaults or transforms for the factory's parsed options. The input type controls configuration calls. With defaults, `inventory`, `inventory()` and `inventory({ enabled: true })` are equivalent. A required key must be supplied for an active registration. Disabling skips operational option parsing, so it needs no live credentials.
+Use a unique camelCase name. Metadata strings other than the name are optional. A license can be proprietary. Keep secrets in server options. The framework reserves `enabled`, rejects unknown options and validates active registrations with a synchronous Zod object. Supply plain data, including any environment values, and use Zod defaults or transforms for the service context’s parsed options. The input type controls configuration calls. With defaults, `inventory`, `inventory()` and `inventory({ enabled: true })` are equivalent. A required key must be supplied for an active registration. Disabling skips operational option parsing, so it needs no live credentials.
 
 ### Resolution and ownership
 
 Required edges determine initialization order. Missing or disabled requirements, duplicate names or edges, self-dependencies and required cycles fail startup. Optional edges apply at runtime only. This permits mutual optional dependencies and a required edge with an optional return edge. During startup only already initialized direct requirements can be looked up. Call public methods after startup. Optional lookups during setup fail explicitly, even if registration order happens to put the target first.
 
-Each App has a distinct registry. Keep the inferred config type for autocomplete. A module uses `Module<Peers>()` for independently compiled peer contracts. A name without a supplied peer contract gives `unknown`. Check the contract against its implementation in integration tests. Only direct dependencies are visible, including through the module's `app.modules` and operation's `ctx.app.modules`. Undeclared access throws even for `has`. These boundaries prevent accidental coupling in trusted code. They cannot isolate arbitrary JavaScript or prevent direct imports.
+Each App has a distinct registry. Keep the inferred config type for autocomplete. A module can type its receiver with `ModuleServiceContext<unknown, Peers>` for independently compiled peer contracts. A name without a supplied peer contract gives `unknown`. Check the contract against its implementation in integration tests. Only direct dependencies are visible, including through the module's `app.module` and operation's `ctx.app.module`. Undeclared access throws even for `has`. These boundaries prevent accidental coupling in trusted code. They cannot isolate arbitrary JavaScript or prevent direct imports.
 
 - `get(name)` returns a ready facade synchronously or throws. Even a contributions-only module has a frozen empty facade.
 - `has(name)` checks the ready registry without constructing private services. Dynamic activation can change between App instances.
 - `optional(name)` returns the facade or `undefined` for a missing or disabled target. The two-argument form calls the callback once if present and returns its result, including a Promise. Initialization, authorization and callback failures propagate. Closed resolvers and retained facade methods reject access.
 
-Private service entries are per-App factories. Use a closure or return a class instance from a factory. Reading a service constructs it on first use. Return a synchronous plain object of own methods from `api`. Methods may be async. Register cleanup immediately with `onDispose` for each acquired resource. For async initialization use `setup({ app, services, options, signal, onDispose })`, which can also return a disposer. Subscriptions may return unsubscribe functions. Shutdown aborts the signal and drains tracked work. Cleanup runs in reverse required order, last registration first within each module, before provider shutdown. Failed setup also releases registered resources.
+Declare ordinary functions in `services`. Methods can read `this.options`, `this.app` and `this.module` when invoked through the facade. Register cleanup immediately with `onDispose` for each acquired resource. For async initialization use `setup({ app, module, options, signal, onDispose })`, which can also return a disposer. Subscriptions may return unsubscribe functions. Shutdown aborts the signal and drains tracked work. Cleanup runs in reverse required order, last registration first within each module, before provider shutdown. Failed setup also releases registered resources.
 
 Module access grants no domain permission. Use your module's registered Operations for protected work. Inside a transaction, nested `app.api.execute`, `find` and `create` reuse the execution context and PostgreSQL transaction. Do not retain request data in singleton services. Invoke another module through its facade. Use durable events for independent post-commit effects, with stable handler IDs and idempotent handlers. Ordinary in-process listeners do not run inside document transactions.
 
@@ -223,7 +252,7 @@ const lookup = Operation.query({
   run: ({ input }) => ({ id: input.id }),
 })
 
-const catalog = Module({ name: 'catalog', api: { lookup } })
+const catalog = Module({ name: 'catalog', services: { lookup } })
 ```
 
 Execute the registered operation with `await app.api.execute('catalog.lookup', input, { actor })`. Named execution uses the same Zod input validation, Actor checks, authorization, transaction propagation, output validation, and error handling as passing `lookup` directly. An output schema is optional; when supplied, a mismatch fails the operation before commit and returns a safe `INVALID_OPERATION_OUTPUT` error without exposing the invalid value. With a concrete module registry, the literal name infers the input and result. A dynamic string returns `Promise<unknown>`. Pass the Operation object to retain inference when the registry has been widened. Registration alone keeps the operation private. See [business operations](business-operations.md) for controlled writes, receipts and opt-in Management routes.
@@ -243,13 +272,13 @@ Provider credentials stay in server configuration. PostgreSQL owns native job st
 
 Identity and Access Management owns access policy and role resolution, Content owns document operations and publication, Media owns assets and references, Jobs owns execution records and scheduling, Notifications owns the inbox, Comments owns discussions, and Localization owns project language policy and translation. Ordering, taxonomy, and redirects each own their records and operations. PostgreSQL composition supplies the same connection and transaction to module repositories.
 
-Use `author: reference('author')`, `categories: reference('category', { many: true })` or `destination: reference(['article', 'page'])`. Register every target. Requiredness governs absence. Managed Content operations check assigned targets transactionally. Resolve incoming dependencies before removing a target. For legacy weak edges, inventory missing targets by document, locale, stage and field path. Restore, reassign or explicitly detach each unresolved value before changing the declaration. Retain historical snapshots and verify both draft and published content. Run `aonida references:reindex <model> --json` after remediation. It verifies live links in batches and rolls back the rebuild on failure. Legacy weak metadata remains available for diagnosis and no longer exempts a live reference from integrity checks.
+Use `author: relationship({ model: 'author' })`, `categories: relationship({ model: 'category', multiple: true })` or `destination: relationship({ model: ['article', 'page'] })`. Register every target. Requiredness governs absence. Managed Content operations check assigned targets transactionally. Resolve incoming dependencies before removing a target. For legacy weak edges, inventory missing targets by document, locale, stage and field path. Restore, reassign or explicitly detach each unresolved value before changing the declaration. Retain historical snapshots and verify both draft and published content. Run `aonida references:reindex <model> --json` after remediation. It verifies live links in batches and rolls back the rebuild on failure. Legacy weak metadata remains available for diagnosis and no longer exempts a live reference from integrity checks.
 
 App composition accepts declarations and provider instances; importing module or provider declarations does not activate unrelated application resources. App supplies the supported built-in defaults for a normal consumer application.
 
 The optional import/export module owns JSON, CSV and XLSX import and export, plus its background jobs. Register `importExportModule` in `modules`. Background operations require the native PostgreSQL job store and explicitly private, durable `providers.storage.private`; without it, bounded synchronous operations remain available and background operations are not advertised.
 
-Authentication is the native `auth` module. Configure [browser sessions and access](authorization-publication.md#authentication-and-session-management) through `authentication`. The module owns human and machine credentials. `app.auth` exposes the application authentication boundary, while IAM operations remain permission-checked through the Admin API and module operations.
+Authentication is the native `auth` module. Configure [browser sessions and access](authorization-publication.md#authentication-and-session-management) through `authentication`. The module owns credentials, teams, roles and grants. Its models use `storage: 'external'` because Auth migrations own their PostgreSQL tables, constraints and indexes. Core reserves their names and excludes them from generic CRUD, extensions and document DDL. `app.module.get('auth')` exposes the application authentication boundary, while IAM operations remain permission-checked through the Admin API and module operations.
 
 `app.notifications` owns persistent in-app notifications. Notification email is not currently a registered delivery channel. `app.email.send(...)` performs synchronous provider delivery and resolves with the provider's acceptance result; it does not enqueue mail. Queue delivery must be explicitly scheduled by the calling feature, and a missing email adapter uses a development sink rather than blocking unrelated application startup.
 
@@ -263,7 +292,7 @@ Existing media and renditions retain their stored provider IDs and object keys. 
 
 ## Managed Media
 
-Register an upload model, for example `Model.collection({ name: 'asset', upload: true, localization: 'none', fields: { title: text() } })`. Declare `cover: media()` or `images: media({ many: true })`. With multiple upload models specify `to: 'asset'`. The single value is a managed usage and the ordered form uses rows with an `asset` usage. Inside an authorized execution use `await media.upload({ file })`. At the request boundary supply the authenticated Actor as the second argument `{ actor }`. Pass `model` when the destination is ambiguous. Use the same Actor options for reads and deletes. Role-authorized list calls must specify the upload models in `models`. The Local API reserves reconciliation, direct transfer lifecycle and server-side rendition processing for authenticated Super Admins. These native maintenance operations do not carry a record-scoped context.
+Register an upload model, for example `Model({ name: 'asset', upload: true, localization: 'none', schema: { title: text() } })`. Declare `cover: media()` or `images: media({ many: true })`. With multiple upload models specify `to: 'asset'`. The single value is a managed usage and the ordered form uses rows with an `asset` usage. Inside an authorized execution use `await media.upload({ file })`. At the request boundary supply the authenticated Actor as the second argument `{ actor }`. Pass `model` when the destination is ambiguous. Use the same Actor options for reads and deletes. Role-authorized list calls must specify the upload models in `models`. The Local API reserves reconciliation, direct transfer lifecycle and server-side rendition processing for authenticated Super Admins. These native maintenance operations do not carry a record-scoped context.
 
 ### Example Usage — upload an editorial attachment
 
@@ -326,7 +355,7 @@ import { array, text } from 'aonida/fields'
 
 const variants = array({
   uniqueBy: ['country', 'sku'],
-  fields: { country: text({ required: true }), sku: text({ required: true }) },
+  schema: { country: text(), sku: text() },
 })
 ```
 
@@ -341,9 +370,9 @@ import type { ZodType } from 'zod'
 import { Model } from 'aonida'
 import { datetime } from 'aonida/fields'
 
-export const reservation = Model.collection({
+export const reservation = Model({
   name: 'reservation',
-  fields: { start: datetime({ required: true }), end: datetime({ required: true }) },
+  schema: { start: datetime(), end: datetime() },
   validate: ({ schema }): ZodType => schema.refine(({ start, end }) =>
     typeof start !== 'string' || typeof end !== 'string' || Date.parse(end) > Date.parse(start),
     { path: ['end'], message: 'End must follow start.' },
@@ -363,7 +392,6 @@ A model factory receives the Zod namespace `z`, a reusable JSON record `schema`,
 import { text } from 'aonida/fields'
 
 export const sku = () => text({
-  required: true,
   unique: true,
   localized: false,
   unicode: 'NFC',
@@ -386,25 +414,24 @@ import type { ZodType } from 'zod'
 import { Model } from 'aonida'
 import { number, text } from 'aonida/fields'
 
-export const product = Model.collection({
+export const product = Model({
   name: 'product',
-  fields: {
-    price: number({ min: 0 }),
+  schema: {
+    price: number().min(0),
     discount: number({
-      min: 0,
-      validate: ({ schema, document }): ZodType => schema.refine(value =>
-        typeof document.price !== 'number' || value < document.price,
+      validate: ({ schema, data }) => schema.min(0).refine(value =>
+        typeof data.price !== 'number' || value < data.price,
         'Discount must be lower than the regular price.',
-      ).optional(),
-    }),
-    sku: text({ validate: ({ z }): ZodType => z.string().min(3).optional() }),
+      ),
+    }).optional(),
+    sku: text().min(3).optional(),
   },
 })
 ```
 
-Factories receive `z`, the logical value schema, the current `value`, the effective `document`, the containing `parent` object, and the diagnostic `path`. In array and block children, parent is the current row. A table cell uses the row's cells. The `model` is the model ID, `locale` is the selected locale when present, and `operation` is create, update, publish, discard or restore. The optional `previousDocument` is the prior working state on update, revision restore or draft discard. Snapshots are frozen copies. Native constraints remain independent. Missing values skip field checks on incomplete drafts. For optional values use an optional factory result if omission is valid at publication. Explicit null reaches validation.
+The factory receives a context containing the native Zod `schema`, read-only document `data`, current `value` and `locale`. A partial update sees the merged candidate. Use [shared rules](forms.md#shared-field-rules) for browser validation.
 
-Each candidate runs field checks sequentially, then the model check. Return a schema with `schema.refine(async value => ...)` for asynchronous checks. Do not call remote services or issue per-row queries from refinements. A shared document can have multiple publication candidates. Keep error messages free of private values.
+Incomplete drafts still undergo storage and base type checks. Complete writes and publication apply the returned schema and model validation. A contextual assertion that changes the candidate fails. Normalize values on the field.
 
 ## Initial values and immutable assignments
 
@@ -416,11 +443,11 @@ A warehouse can issue an inventory number after intake. Once assigned, changing 
 import { Model } from 'aonida'
 import { text, currency } from 'aonida/fields'
 
-export const inventory = Model.collection({
+export const inventory = Model({
   name: 'inventory',
-  fields: {
+  schema: {
     inventoryNumber: text({ immutable: true, unique: true, trim: true, case: 'upper' }),
-    currency: currency({ defaultValue: ({ locale }) => locale === 'pl' ? 'PLN' : 'EUR' }),
+    currency: currency({ default: ({ locale }) => locale === 'pl' ? 'PLN' : 'EUR' }),
     shippingCode: text(),
     billingCode: text({ defaultFrom: 'shippingCode' }),
   },
@@ -438,31 +465,36 @@ An immutable value is protected after the first non-null assignment, including f
 A business registration form can keep an invoice identifier when an editor temporarily switches the customer category.
 
 ```ts
+// models/customer.ts
 import { Model } from 'aonida'
-import { text } from 'aonida/fields'
+import { text, withRules } from 'aonida/fields'
+import rules from './customer.rules.js'
 
-const business = { and: [
-  { field: 'category', equals: 'company' },
-  { field: 'country', in: ['PL', 'CZ'] },
-] }
+export const schema = {
+  category: text(),
+  country: text(),
+  status: text(),
+  taxNumber: text(),
+}
 
-export const customer = Model.collection({
-  name: 'customer',
-  fields: {
-    category: text(),
-    country: text(),
-    status: text(),
-    taxNumber: text({
-      required: business,
-      dashboard: { condition: business, readOnly: { field: 'status', equals: 'approved' } },
-    }),
-  },
-})
+export const customer = Model({ name: 'customer', schema: withRules(schema, rules) })
 ```
 
-A path starts at the containing object. Prefix it with `$root.` to start at the document. Combine `and`, `or` and `not` with equals, notEquals, in, notIn, exists, string contains and numeric greaterThan, greaterThanOrEqual, lessThan or lessThanOrEqual. Null and absent values fail exists. Zero and false are present. Initialization checks the paths, comparison shape, cycles and condition tree bounds (depth 12 and 128 nodes).
+```ts
+// models/customer.rules.ts
+import type { FieldRules } from 'aonida/fields'
+import type { schema } from './customer.js'
 
-A synchronous `required: ({ document }) => document.category === 'company'` predicate runs only on the server. Requirements apply on ordinary writes without drafts and on publication for publishing models. The conditional read-only setting controls the editor. It grants no permissions. The older boolean read-only setting retains its existing server checks.
+export default {
+  taxNumber: {
+    validate: (z, { data }) => data.category === 'company' ? z : z.optional(),
+    hidden: ({ data }) => data.category !== 'company',
+    readOnly: ({ data }) => data.status === 'approved',
+  },
+} satisfies FieldRules<typeof schema>
+```
+
+The [Dashboard build](forms.md#shared-field-rules) discovers the public module automatically. Visibility and editability affect presentation only. Hidden values remain in the document and undergo validation.
 
 ## PostgreSQL indexes
 
@@ -474,15 +506,15 @@ A catalog may reuse a supplier SKU across brands. A compound unique constraint p
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const catalogItem = Model.collection({
+export const catalogItem = Model({
   name: 'catalogItem',
   indexes: [
-    { fields: ['brand', 'sku'], unique: true },
-    { fields: ['status', 'createdAt'], where: { field: 'sku', exists: true } },
+    { on: ['brand', 'sku'], unique: true },
+    { on: ['status', 'createdAt'], where: { field: 'sku', exists: true } },
   ],
-  fields: {
-    brand: text({ required: true }),
-    sku: text({ required: true }),
+  schema: {
+    brand: text(),
+    sku: text(),
     status: text({ index: true }),
   },
 })
@@ -573,9 +605,9 @@ import { Model, Module } from 'aonida'
 import { defineUnitFamily } from 'aonida/units'
 
 export const reels = defineUnitFamily('film.v1', { frame: '1', reel: '2400' })
-const film = Model.collection({
+const film = Model({
   name: 'film',
-  fields: {
+  schema: {
     length: reels.measurement({ unit: 'frame', precision: 3, min: 0, index: true }),
   },
 })
@@ -673,11 +705,11 @@ Reference checks use the server media record. A configured constraint fails when
 A catalog photograph can link multiple products without copying the product records. An editorial video can be represented by a provider URL without accepting arbitrary HTML.
 
 ```ts
-import { embed, imageMap, reference, text } from 'aonida/fields'
+import { embed, imageMap, relationship, text } from 'aonida/fields'
 
 const clip = embed({ providers: ['youtube', 'vimeo'] })
 const scene = imageMap({ shapes: ['point', 'rectangle', 'polygon'],
-  fields: { product: reference('product'), title: text() } })
+  fields: { product: relationship({ model: 'product' }), title: text() } })
 ```
 
 Embed accepts a strict pair such as `{ provider: 'vimeo', url: 'https://vimeo.com/123' }`. Select YouTube watch, shorts, embed or short links, Vimeo numeric links, Spotify track, album, playlist, episode or show links, SoundCloud artist/track paths or Figma file, design or proto paths. Use lowercase provider names. Remove tracking parameters. Validation performs no network access and makes no availability guarantee. Consumers must construct trusted player URLs for their own renderer.
@@ -727,11 +759,11 @@ Simple links keep their string representation and ordinary localized label. The 
 A publisher can assign different credits to the same author on different books. The author stays in the author collection and only the credit belongs to the book.
 
 ```ts
-import { reference, percentage, text } from 'aonida/fields'
+import { relationship, percentage, text } from 'aonida/fields'
 
-const authors = reference('author', {
-  many: true, minItems: 1, maxItems: 12,
-  fields: { role: text({ required: true }), contribution: percentage() },
+const authors = relationship({
+  model: 'author', multiple: true, minItems: 1, maxItems: 12,
+  schema: { role: text(), contribution: percentage() },
 })
 ```
 
@@ -764,7 +796,7 @@ A bookseller can retain leading zeros in identifiers, validate a publisher refer
 ```ts
 import { barcode, isbn, postalCode, colorPalette, orcid } from 'aonida/fields'
 
-const code = barcode({ required: true, unique: true })
+const code = barcode({ unique: true })
 const edition = isbn()
 const researcher = orcid()
 const destination = postalCode({ country: 'PL' })
@@ -836,9 +868,9 @@ The controls read form values and keep the inputs mounted, including unsaved edi
 import { Model } from 'aonida'
 import { text, percentage } from 'aonida/fields'
 
-export const campaigns = Model.collection({
+export const campaigns = Model({
   name: 'campaigns',
-  fields: { headline: text(), completion: percentage() },
+  schema: { headline: text(), completion: percentage() },
   dashboard: { layout: { primary: [
     { type: 'row', legend: 'Copy', collapsible: true, fields: ['headline'] },
     { type: 'preview', id: 'summary', label: 'Headline', field: 'headline' },
@@ -863,12 +895,12 @@ A catalog shares its SKU and price across languages. Its label and group of prom
 import { Model } from 'aonida'
 import { decimal, group, text } from 'aonida/fields'
 
-export const product = Model.collection({
+export const product = Model({
   name: 'product', localization: 'field',
-  fields: {
+  schema: {
     sku: text(), price: decimal(),
     name: text({ localized: true }),
-    promotion: group({ localized: true, fields: { headline: text(), summary: text() } }),
+    promotion: group({ localized: true, schema: { headline: text(), summary: text() } }),
   },
 })
 ```

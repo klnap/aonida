@@ -1,3 +1,4 @@
+import { useAppForm, useField } from '../models/form-hooks.js'
 import { Icon } from '../components/ui/icon.js'
 import { toast } from 'sonner'
 import { Accordion } from '../components/ui/accordion.js'
@@ -58,8 +59,11 @@ export function PlaygroundNavigation() {
   const { t } = useTranslation('dashboard')
   const [step, setStep] = useState('details')
   const [expandedStep, setExpandedStep] = useState('details')
-  const [name, setName] = useState('')
-  const [accordionName, setAccordionName] = useState('')
+  const navigationForm = useAppForm({ defaultValues: { name: '', accordionName: '' } })
+  const nameField = useField({ form: navigationForm, name: 'name' })
+  const name = nameField.state.value
+  const accordionNameField = useField({ form: navigationForm, name: 'accordionName' })
+  const accordionName = accordionNameField.state.value
   const [completedStep, setCompletedStep] = useState(-1)
   const [completedSection, setCompletedSection] = useState(-1)
   const steps = ['details', 'content', 'review'] as const
@@ -83,7 +87,7 @@ export function PlaygroundNavigation() {
           <Tabs.Content value="details" className="grid gap-3">
             <Heading level="h3">{t('developer.uiPlayground.interactions.detailsTitle')}</Heading>
             <Text size="small" className="text-ui-fg-subtle">{t('developer.uiPlayground.interactions.detailsDescription')}</Text>
-            <label className="grid max-w-md gap-1.5 text-sm"><span>{t('developer.uiPlayground.interactions.queryName')}</span><Input value={name} onChange={event => setName(event.target.value)} placeholder={t('developer.uiPlayground.interactions.homepageQuery')} /></label>
+            <label className="grid max-w-md gap-1.5 text-sm"><span>{t('developer.uiPlayground.interactions.queryName')}</span><Input value={name} onChange={event => nameField.handleChange(event.target.value)} placeholder={t('developer.uiPlayground.interactions.homepageQuery')} /></label>
           </Tabs.Content>
           <Tabs.Content value="content" className="grid gap-3">
             <Heading level="h3">{t('developer.uiPlayground.interactions.contentTitle')}</Heading>
@@ -111,7 +115,7 @@ export function PlaygroundNavigation() {
           <Accordion.Header><Accordion.Trigger className="w-full border-b border-ui-border-base py-2 text-start focus-visible:ring-3 focus-visible:ring-ui-border-interactive/30">{t(`developer.uiPlayground.interactions.steps.${value}`)}</Accordion.Trigger></Accordion.Header>
           <Accordion.Panel className="grid gap-3 pb-4">
             <Text size="small" className="text-ui-fg-subtle">{t(`developer.uiPlayground.interactions.accordion.${value}`)}</Text>
-            {value === 'details' && <Input aria-label={t('developer.uiPlayground.interactions.queryName')} value={accordionName} onChange={event => setAccordionName(event.target.value)} placeholder={t('developer.uiPlayground.interactions.homepageQuery')} />}
+            {value === 'details' && <Input aria-label={t('developer.uiPlayground.interactions.queryName')} value={accordionName} onChange={event => accordionNameField.handleChange(event.target.value)} placeholder={t('developer.uiPlayground.interactions.homepageQuery')} />}
             {value === 'content' && <code className="w-fit max-w-full whitespace-normal">{`{ operation: 'find', model: 'articles' }`}</code>}
             <Button type="button" className="justify-self-start" variant="secondary" disabled={(value === 'details' && !accordionName.trim()) || index > completedSection + 1}
               onClick={() => {
@@ -134,15 +138,18 @@ export function PlaygroundOverlays() {
   const dashboardToast = useDashboardToast()
   const ask = useDashboardPrompt()
   const [name, setName] = useState<string>()
-  const [input, setInput] = useState('')
+  const overlayForm = useAppForm({ defaultValues: { input: '', copies: 1 } })
+  const inputField = useField({ form: overlayForm, name: 'input' })
+  const input = inputField.state.value
+  const copiesField = useField({ form: overlayForm, name: 'copies' })
+  const copies = copiesField.state.value
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [popoverOpen, setPopoverOpen] = useState(false)
-  const [copies, setCopies] = useState(1)
   const menuOpener = useRef<HTMLButtonElement>(null)
   const openPromptFromMenu = useRef(false)
   const queryName = name ?? t('developer.uiPlayground.interactions.homepageQuery')
   const startEditing = (open: boolean, setOpen: (open: boolean) => void) => {
-    if (open) setInput(queryName)
+    if (open) inputField.handleChange(queryName)
     setOpen(open)
   }
   const save = (setOpen: (open: boolean) => void) => {
@@ -159,7 +166,7 @@ export function PlaygroundOverlays() {
       cancelText: translate('developer.uiPlayground.interactions.cancel'),
       variant: 'danger',
     }))
-    if (accepted) setCopies(previous => Math.max(0, previous - 1))
+    if (accepted) copiesField.handleChange(previous => Math.max(0, previous - 1))
   }
 
   return <>
@@ -186,7 +193,7 @@ export function PlaygroundOverlays() {
                   .then(() => dashboardToast.success(message('developer.uiPlayground.interactions.queryCopied')))
                   .catch(() => dashboardToast.error(message('developer.uiPlayground.interactions.copyFailed')))
               }}><Icon icon={icons.action.copy} />{t('developer.uiPlayground.interactions.copyQuery')}</DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => setCopies(previous => previous + 1)}><Icon icon={icons.action.duplicate} />{t('developer.uiPlayground.interactions.duplicateQuery')}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => copiesField.handleChange(previous => previous + 1)}><Icon icon={icons.action.duplicate} />{t('developer.uiPlayground.interactions.duplicateQuery')}</DropdownMenu.Item>
               {copies > 0 && <>
                 <DropdownMenu.Separator />
                 <DropdownMenu.Item className="text-ui-fg-error" onSelect={() => { openPromptFromMenu.current = true }}><Icon icon={icons.action.delete} />{t('developer.uiPlayground.interactions.deleteQuery')}</DropdownMenu.Item>
@@ -198,7 +205,7 @@ export function PlaygroundOverlays() {
           <Popover.Trigger asChild><Button type="button" variant="secondary">{t('developer.uiPlayground.interactions.openPopover')}</Button></Popover.Trigger>
           <Popover.Content align="start" className="grid w-72 max-w-[calc(100vw-2rem)] gap-3">
             <div className="grid gap-1"><Heading level="h3">{t('developer.uiPlayground.interactions.queryOptions')}</Heading><Text size="small" className="text-ui-fg-subtle">{t('developer.uiPlayground.interactions.popoverDescription')}</Text></div>
-            <label className="grid gap-1.5 text-sm"><span>{t('developer.uiPlayground.interactions.queryName')}</span><Input value={input} onChange={event => setInput(event.target.value)} /></label>
+            <label className="grid gap-1.5 text-sm"><span>{t('developer.uiPlayground.interactions.queryName')}</span><Input value={input} onChange={event => inputField.handleChange(event.target.value)} /></label>
             <Button type="button" size="sm" disabled={!input.trim()} onClick={() => save(setPopoverOpen)}>{t('developer.uiPlayground.interactions.apply')}</Button>
           </Popover.Content>
         </Popover>
@@ -209,7 +216,7 @@ export function PlaygroundOverlays() {
             <Drawer.Body className="grid content-start gap-4">
               <Drawer.Description>{t('developer.uiPlayground.interactions.drawerDescription')}</Drawer.Description>
               <Text size="small">{t('developer.uiPlayground.interactions.drawerBody')}</Text>
-              <label className="grid gap-1.5 text-sm"><span>{t('developer.uiPlayground.interactions.queryName')}</span><Input value={input} onChange={event => setInput(event.target.value)} /></label>
+              <label className="grid gap-1.5 text-sm"><span>{t('developer.uiPlayground.interactions.queryName')}</span><Input value={input} onChange={event => inputField.handleChange(event.target.value)} /></label>
               <div className="flex flex-wrap gap-2">
                 <Drawer>
                   <Drawer.Trigger render={<Button type="button" variant="secondary">{t('developer.uiPlayground.interactions.openNestedDrawer')}</Button>} />

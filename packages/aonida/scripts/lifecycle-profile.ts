@@ -17,8 +17,8 @@ const emit = (event: string, data: unknown) => console.log(JSON.stringify({ even
 const configurations = [
   { name: 'neither', lifecycle: { drafts: false, revisions: false } },
   { name: 'history-only', lifecycle: { drafts: false, revisions: { max: 50 } } },
-  { name: 'draft-only', lifecycle: { drafts: { autosave: { interval: 1500 } }, revisions: false } },
-  { name: 'both', lifecycle: { drafts: { autosave: { interval: 1500 } }, revisions: { max: 50 } } },
+  { name: 'draft-only', lifecycle: { drafts: { autosave: { debounce: 1500, maxWait: 5000 } }, revisions: false } },
+  { name: 'both', lifecycle: { drafts: { autosave: { debounce: 1500, maxWait: 5000 } }, revisions: { max: 50 } } },
 ] as const
 for (const configuration of configurations) {
   await withDatabase(async (url, sql) => {

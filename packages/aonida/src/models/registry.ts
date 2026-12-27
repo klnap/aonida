@@ -1,7 +1,10 @@
+import { checkDefaults, resolveModel, type ModelDefaults } from './defaults.js'
+import { isJsonValue } from './json-value.js'
+export { isJsonValue } from './json-value.js'
 import { telephoneOptions } from './telephone.js'
 import { isTextField } from './text-field.js'
 import { paginationLimits } from '../../../modules/content/pagination.js'
-import { normalizeModule, validModuleName, moduleMetadata } from './module-definition.js'
+import { normalizeModule, validMethods, validModuleName, moduleMetadata } from './module-definition.js'
 import { validDate, validDateTime } from './validation.js'
 import { Workflow, type AnyWorkflow } from '../../../modules/workflows/contracts.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
@@ -25,6 +28,9 @@ export class FieldRegistry {
 
   register(definition: FieldTypeDefinition, source: string, owner = 'core'): void {
     if (!definition.type.trim()) fail('INVALID_FIELD', `Empty field type registered by "${source}".`)
+    if (!['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime', 'json', 'richText',
+      'group', 'array', 'blocks', 'relationship'].includes(definition.dataType))
+      fail('INVALID_FIELD', `Unknown storage type for field "${definition.type}" from "${source}".`)
     if (this.#types.has(definition.type)) fail('INVALID_FIELD', `Field type "${definition.type}" is already registered; conflict from "${source}".`)
     if (definition.searchText !== undefined && (definition.searchText !== true || definition.referenceFree !== true || definition.dataType !== 'string')) {
       fail('INVALID_FIELD', `Search text for "${definition.type}" requires a reference-free scalar string field type.`)
@@ -72,8 +78,10 @@ export class FieldRegistry {
         (this.#owners.get(field.type) === 'core' || definition.dataType !== 'string')) {
       fail('INVALID_FIELD', `Translation opt-in at "${path}.${field.name}" requires text or a custom string field.`)
     }
-    if ('validate' in field && field.validate !== undefined && typeof field.validate !== 'function' && (!field.validate || typeof field.validate.safeParseAsync !== 'function')) {
-      fail('INVALID_FIELD', `Validation for "${path}.${field.name}" must be a Zod schema.`)
+    if ('validate' in field && field.validate !== undefined && typeof field.validate !== 'function' &&
+        !(field.validate && ('safeParseAsync' in field.validate && typeof field.validate.safeParseAsync === 'function' ||
+          'shared' in field.validate && typeof field.validate.shared === 'function' && typeof field.validate.server === 'function'))) {
+      fail('INVALID_FIELD', `Validation for "${path}.${field.name}" must return a Zod schema.`)
     }
     try { definition.validate?.(field) }
     catch (cause) {
@@ -234,18 +242,26 @@ export interface RegisteredModel {
 
 export class ModelRegistry {
   readonly #models = new Map<string, RegisteredModel>()
-  constructor(models: readonly Model[], modules: readonly Module[], fields: FieldRegistry) {
-    for (const model of models) {
+  constructor(models: readonly Model[], modules: readonly Module[], fields: FieldRegistry, defaults?: { readonly model?: ModelDefaults }) {
+    if (defaults !== undefined) checkDefaults(defaults)
+    for (const input of models) {
+      const model = resolveModel(input, defaults?.model)
       validateModelShape(model)
       if (this.#models.has(model.id)) fail('DUPLICATE_MODEL', `Model id "${model.id}" is registered more than once.`)
       this.#models.set(model.id, { model: cloneModel(model), extensions: [] })
     }
-    for (const module of modules) for (const model of module.models ?? []) {
+    for (const module of modules) for (const input of module.models ?? []) {
+      const model = resolveModel(input, defaults?.model)
       validateModelShape(model)
       if (this.#models.has(model.id)) fail('DUPLICATE_MODEL', `Model id "${model.id}" from module "${module.name}" conflicts with an existing model.`)
       this.#models.set(model.id, { model: cloneModel(model), extensions: [] })
     }
-    for (const entry of this.#models.values()) validateFields(entry.model, fields)
+    // Reserve all names first. External tables belong to their module's persistence
+    // implementation and must never reach document CRUD, extensions or DDL.
+    for (const [id, { model }] of this.#models) {
+      if ('storage' in model && model.storage === 'external') this.#models.delete(id)
+      else validateFields(model, fields)
+    }
     const byId = new Map<string, { model: Model; extensions: { module: string; fields: Field[] }[] }>()
     for (const [id, entry] of this.#models) byId.set(id, { model: cloneModel(entry.model), extensions: [] })
     for (const module of modules) for (const extension of module.extensions ?? []) {
@@ -297,13 +313,12 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
       fail('INVALID_CONFIG', `Module "${module.name}" must use modules.required and modules.optional.`)
     }
     if (module.enabled !== undefined && typeof module.enabled !== 'boolean') fail('INVALID_CONFIG', 'Module enabled must be boolean.')
-    if (module.api !== undefined && typeof module.api !== 'function' ||
-        module.services !== undefined && (!isObject(module.services) || Object.entries(module.services).some(([key, factory]) =>
-          !validModuleName(key) || typeof factory !== 'function'))) fail('INVALID_CONFIG', 'Declare module services and public API as factories.')
+    if ('api' in module ||
+        module.services !== undefined && (!isObject(module.services) || !validMethods(module.services))) fail('INVALID_CONFIG', 'Declare module services as functions.')
     if (module.permissions !== undefined && (!isObject(module.permissions) || Object.getPrototypeOf(module.permissions) !== Object.prototype))
       fail('INVALID_CONFIG', 'Use a permission action-to-label map.')
     moduleMetadata(module)
-    checkKeys<Omit<Module, '__requiresConfiguration'>>(module, 'module.' + module.name, { enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, api: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
+    checkKeys<Omit<Module, '__requiresConfiguration'>>(module, 'module.' + module.name, { enabled: true, options: true, title: true, description: true, version: true, license: true, author: true, services: true, migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
     for (const [label, dependencies] of [['modules.required', module.modules?.required], ['modules.optional', module.modules?.optional]] as const) {
       if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((dependency: unknown) => !validModuleName(dependency)))) {
         fail('INVALID_CONFIG', `Module "${module.name}" ${label} must contain camelCase module names.`)
@@ -385,7 +400,7 @@ function validateModelShape(model: Model): void {
   try { validateDocumentIdPrefix(model.idPrefix ?? defaultDocumentIdPrefix(model.id)) }
   catch { fail('INVALID_MODEL', `Model "${model.id}" has an invalid document ID prefix.`) }
   if ('rules' in model) fail('INVALID_MODEL', 'Replace model rules with validate.')
-  if (model.validate !== undefined && typeof model.validate !== 'function' && (!model.validate || typeof model.validate.safeParseAsync !== 'function')) fail('INVALID_MODEL', `Model "${model.id}" validate must be a Zod schema.`)
+  if (model.validate !== undefined && typeof model.validate !== 'function' && (!model.validate || typeof model.validate.safeParseAsync !== 'function')) fail('INVALID_MODEL', `Model "${model.id}" validate must return a Zod schema.`)
   if (model.access !== undefined) {
     const operations = new Set(['read', 'create', 'update', 'delete', 'restore', 'publish', 'unpublish', 'revision'])
     if (!model.access || typeof model.access !== 'object' || Array.isArray(model.access) ||
@@ -519,13 +534,15 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 }
 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
-  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'validate', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'access', 'trackChanges', 'encrypted', 'sensitive', 'content', 'admin']
+  if (field.required !== undefined && typeof field.required !== 'boolean' && typeof field.required !== 'function')
+    validateCondition(field.required, path + '.' + field.name + '.required')
+  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'allowsNull', 'validate', 'compute', 'hidden', 'readOnly', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'index', 'immutable', 'access', 'trackChanges', 'encrypted', 'sensitive', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength'],
     textarea: ['trim', 'case', 'unicode', 'normalize', 'minLength', 'maxLength', 'minRows', 'maxRows'],
     identifier: ['from', 'previousName'],
     email: ['minLength', 'maxLength'], telephone: ['minLength', 'maxLength', 'countries', 'defaultCountry', 'types', 'extension'], url: ['minLength', 'maxLength'],
-    slug: ['source', 'minLength', 'maxLength'], color: ['alpha', 'palette'], code: ['language'],
+    slug: ['source', 'slugResolver', 'minLength', 'maxLength'], color: ['alpha', 'palette'], code: ['language'],
     externalReference: ['allowedHosts'], computed: ['resultType', 'expression', 'precision', 'scale', 'roundingMode'], generated: ['resultType', 'expression', 'precision', 'scale', 'roundingMode'],
     number: ['min', 'max', 'step', 'precision'], integer: ['min', 'max', 'step'], percentage: ['min', 'max', 'step', 'precision'], slider: ['min', 'max', 'step'], rating: ['max'],
     select: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'], radioGroup: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'], segmentedControl: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'], buttonGroup: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'], cardSelect: ['options', 'optionsFrom', 'resolveOptions', 'dependsOn'],
@@ -576,8 +593,6 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   if (field.type === 'telephone') telephoneOptions(field, path + '.' + field.name)
   if (field.admin !== undefined) validateFieldAdmin(field.admin, field.type, `${path}.${field.name}.admin`)
   for (const key of ['localized', 'unique', 'index', 'immutable'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
-  if (field.required !== undefined && typeof field.required !== 'boolean' && typeof field.required !== 'function')
-    validateCondition(field.required, path + '.' + field.name + '.required')
   if (field.immutable !== undefined && ['computed', 'generated'].includes(field.type)) fail('INVALID_FIELD', 'Derived fields cannot be immutable.')
   if (field.unique && ['group', 'array', 'blocks'].includes(field.type)) fail('INVALID_FIELD', `unique is not supported on structural field "${path}.${field.name}".`)
   if (field.encrypted !== undefined && typeof field.encrypted !== 'boolean') fail('INVALID_FIELD', 'encrypted must be a boolean.')
@@ -609,7 +624,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (!tableColumnTypes.has(column.type)) fail('INVALID_FIELD', `Unsupported table column type "${column.type}" at "${columnPath}".`)
   })
   if (field.defaultFrom !== undefined && (typeof field.defaultFrom !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.defaultFrom) || field.defaultFrom === field.name)) fail('INVALID_FIELD', `defaultFrom at "${path}.${field.name}" must name a different sibling field.`)
-  if (field.type === 'slug' && (typeof field.source !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.source) || field.source === field.name)) fail('INVALID_FIELD', `Slug source at "${path}.${field.name}" must name a different sibling field.`)
+  if (field.type === 'slug' && !field.compute && !('slugResolver' in field && field.slugResolver) && (typeof field.source !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.source) || field.source === field.name)) fail('INVALID_FIELD', `Slug source at "${path}.${field.name}" must name a different sibling field.`)
   if (field.type === 'color') {
     if (field.alpha !== undefined && typeof field.alpha !== 'boolean') fail('INVALID_FIELD', `Color alpha at "${path}.${field.name}" must be a boolean.`)
     const colorPattern = field.alpha ? /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i : /^#(?:[\da-f]{3}|[\da-f]{6})$/i
@@ -823,23 +838,6 @@ function validateCondition(input: unknown, path: string, depth = 0, budget = { l
     case 'greaterThan': case 'greaterThanOrEqual': case 'lessThan': case 'lessThanOrEqual': if (Number.isFinite(value)) return; break
   }
   fail('INVALID_FIELD', `Invalid condition operator or operand at "${path}.${operator}".`)
-}
-
-export function isJsonValue(value: unknown, active = new Set<object>()): value is import('./types.js').JsonValue {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
-  if (typeof value === 'number') return Number.isFinite(value)
-  if (typeof value !== 'object') return false
-  if (active.has(value)) return false
-  if (!Array.isArray(value)) {
-    const prototype = Object.getPrototypeOf(value)
-    if (prototype !== Object.prototype && prototype !== null) return false
-  }
-  active.add(value)
-  const valid = Array.isArray(value)
-    ? value.every(item => isJsonValue(item, active))
-    : Object.values(value).every(item => isJsonValue(item, active))
-  active.delete(value)
-  return valid
 }
 
 function validateDefault(value: import('./types.js').JsonValue, dataType: FieldTypeDefinition['dataType'], field: Field, path: string): void {

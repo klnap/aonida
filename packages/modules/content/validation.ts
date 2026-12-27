@@ -77,6 +77,11 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
     if (field.type === 'group') {
       const defaultValue = options.defaults && isRecord(field.defaultValue) ? field.defaultValue : undefined
       const raw = supplied ? input[field.name] : defaultValue
+      if (raw === undefined && !field.required) continue
+      if (supplied && raw === null && field.nullable) {
+        if (hasFieldsInScope(field.fields ?? [], scope)) output[field.name] = null
+        continue
+      }
       if (supplied && raw === null) throw invalid(`${path}.${field.name}`, 'group cannot be null', { reason: 'invalidObject' })
       if (raw !== undefined && !isRecord(raw)) throw invalid(`${path}.${field.name}`, 'group value must be an object', { reason: 'invalidObject' })
       if (field.required && fieldOptions.complete && raw === undefined && hasFieldsInScope(field.fields ?? [], scope)) throw invalid(`${path}.${field.name}`, 'required group is missing', { reason: 'required' })
@@ -100,18 +105,10 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
       if (value === undefined && field.defaultValue !== undefined) value = field.defaultValue
     }
     if (value === undefined) {
-      if (fieldOptions.complete && field.required) throw invalid(`${path}.${field.name}`, 'required value is missing', { reason: 'required' })
+      if (fieldOptions.complete && field.required && !field.compute) throw invalid(`${path}.${field.name}`, 'required value is missing', { reason: 'required' })
       continue
     }
-    if (value === null && field.required && fieldOptions.complete) throw invalid(`${path}.${field.name}`, 'required value cannot be null', { reason: 'required' })
-    if (fieldOptions.publication && fieldOptions.complete && field.required) {
-      if ((field.type === 'relationship' || field.type === 'polymorphicRelationship') && Array.isArray(value) && !value.length) {
-        throw invalid(`${path}.${field.name}`, 'required relationship cannot be empty', { reason: 'required' })
-      }
-      if (field.dataType === 'string' && typeof value === 'string' && !value.trim()) {
-        throw invalid(`${path}.${field.name}`, 'required text cannot be blank', { reason: 'required' })
-      }
-    }
+    if (value === null && !field.nullable) throw invalid(`${path}.${field.name}`, 'required value cannot be null', { reason: 'required' })
     if (fieldOptions.complete && field.required && field.type === 'richText' && !isRichTextRequiredValue(value)) throw invalid(`${path}.${field.name}`, 'required rich text content is empty', { reason: 'required' })
     output[field.name] = validateValue(field, value, `${path}.${field.name}`, fieldOptions)
   }
@@ -275,7 +272,12 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         if (!Array.isArray(values) || values.length > 1000 || values.some(item => !isRecord(item) || Object.keys(item).some(key => key !== 'model' && key !== 'id') || typeof item.model !== 'string' || !field.targets?.includes(item.model) || typeof item.id !== 'string')) throw invalid(path, 'expected references to configured models and valid document IDs', { reason: 'invalidReferenceShape' })
         for (const [index, item] of values.entries()) assertPrefixedId((item as Record<string, unknown>).id as string, 'doc', `${path}[${index}]`)
         const unique = values.map(item => `${(item as Record<string, unknown>).model}/${(item as Record<string, unknown>).id}`)
-        if (new Set(unique).size !== unique.length) throw invalid(path, 'polymorphic relationship targets must be unique', { reason: 'duplicateReference' })
+        if (field.required && options.complete && !values.length) throw invalid(path, 'required relationship is empty', { reason: 'required' })
+        const seen = new Set<string>()
+        for (const [i,key] of unique.entries()) {
+          if (seen.has(key)) throw invalid(path + '[' + i + ']', 'polymorphic relationship targets must be unique', { reason: 'duplicateReference' })
+          seen.add(key)
+        }
         return validateCustomValue(field, (field.hasMany ? values : values[0] ?? null) as JsonValue, path, options)
       }
       if (field.type === 'assetUsage') {
@@ -378,7 +380,12 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         if (!Array.isArray(value) || !value.every(target => typeof target === 'string')) throw invalid(path, 'expected an array of document IDs', { reason: 'invalidReferenceShape' })
         const ids = value as string[]
         for (const [index, id] of ids.entries()) assertPrefixedId(id, 'doc', `${path}[${index}]`)
-        if (new Set(ids).size !== ids.length) throw invalid(path, 'relationship target IDs must be unique', { reason: 'duplicateReference' })
+        if (field.required && options.complete && !ids.length) throw invalid(path, 'required relationship is empty', { reason: 'required' })
+        const seen = new Set<string>()
+        for (const [i,id] of ids.entries()) {
+          if (seen.has(id)) throw invalid(path + '[' + i + ']', 'relationship target IDs must be unique', { reason: 'duplicateReference' })
+          seen.add(id)
+        }
         return validateCustomValue(field, ids, path, options)
       }
       if (typeof value !== 'string') throw invalid(path, 'expected a document ID or null', { reason: 'invalidReferenceShape' })

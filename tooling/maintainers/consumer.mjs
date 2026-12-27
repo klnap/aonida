@@ -231,10 +231,17 @@ try {
         import * as fields from 'aonida/fields'
         import assert from 'node:assert/strict'
         for (const key of ['defineConfig','defineModule','defineModel','defineField','defineJob','defineEvent','defineOperation','defineNotification','defineStep','defineWorkflow','checkbox',...Object.keys(fields)])
-          assert.equal(key in root, false, key)
+          if (['email','media','locale','tags'].includes(key)) {
+            assert.equal(typeof root[key], 'object', key)
+            assert.notEqual(root[key], fields[key])
+          } else assert.equal(key in root, false, key)
         assert.equal('checkbox' in fields, false)
+        assert.equal('reference' in fields, false)
+        assert.equal(fields.relationship({ model: 'author' }).relationTo, 'author')
         assert.equal(fields.boolean().type, 'checkbox')
-        assert.deepEqual(Object.keys(root.Model).sort(), ['collection','singleton'])
+        assert.deepEqual(Object.keys(root.Model), [])
+        assert.equal(root.Model({ name: 'author', schema: { name: fields.text() } }).singleton, false)
+        assert.equal(root.Model({ name: 'home', singleton: true, schema: {} }).singleton, true)
         if(typeof root.createApp!=='function'||typeof createClient!=='function') process.exit(1)`,
       ],
       options,
@@ -261,7 +268,7 @@ createClient({})
       },
     )
     const source = await readFile(new URL('./fixtures/blog.ts.txt', import.meta.url), 'utf8')
-    await writeFile(config, source.replace("reference('author')", "reference('unknown')"))
+    await writeFile(config, source.replace("relationship({ model: 'author' })", "relationship({ model: 'unknown' })"))
     await assert.rejects(
       run(cli, ['config:validate', '--json'], options),
       (error) =>
@@ -289,7 +296,13 @@ createClient({})
     const caching = await readFile(join(docs, 'caching.md'), 'utf8')
     const cacheExamples = [...caching.split('## Published Content cache')[0].matchAll(/```ts\r?\n([^]*?)\r?\n```/g)]
     assert.equal(cacheExamples.length, 9)
-    await writeFile(join(cwd, 'cache.mts'), cacheExamples.map(match => match[1]).join('\n'))
+    // The snippets build on each other and repeat the same named imports.
+    const cacheLines = cacheExamples.flatMap(match => match[1].split('\n'))
+    const imports = new Set(cacheLines.filter(line => line.startsWith('import ')))
+    await writeFile(join(cwd, 'cache.mts'), [
+      ...imports,
+      ...cacheLines.filter(line => !imports.has(line)),
+    ].join('\n'))
     const testing = await readFile(join(docs, 'testing.md'), 'utf8')
     const example = testing.match(/```ts\r?\n([^]*?)\r?\n```/)?.[1]
     assert.ok(example)
@@ -301,11 +314,15 @@ createClient({})
     const configuration = modules.split('## Application configuration')[1]?.match(/```ts\r?\n([^]*?)\r?\n```/)?.[1]
     assert.ok(configuration)
     await writeFile(join(cwd, 'configuration.mts'), configuration)
-    const moduleExample = modules
-      .split('## Application modules')[1]
-      ?.match(/```ts\r?\n([^]*?)\r?\n```/)?.[1]
-    assert.ok(moduleExample)
-    await writeFile(join(cwd, 'module-example.mts'), moduleExample)
+    const snippets = [...modules.split('## Application modules')[1].matchAll(/```ts\r?\n([^]*?)\r?\n```/g)]
+    const stockItem = modules.match(/```ts\r?\n(\/\/ models\/stock-item.ts[^]*?)\r?\n```/)?.[1]
+    const pricing = snippets.find(([, body]) => body.includes('import StockItem'))?.[1]
+    const inventory = snippets.find(([, body]) => body.includes('export const inventory = Module'))?.[1]
+    assert.ok(stockItem && pricing && inventory)
+    await mkdir(join(cwd, 'models'), { recursive: true })
+    await writeFile(join(cwd, 'models', 'stock-item.ts'), stockItem)
+    await writeFile(join(cwd, 'pricing.mts'), pricing)
+    await writeFile(join(cwd, 'module-example.mts'), inventory)
     await writeFile(
       join(cwd, 'module-contracts.mts'),
       await readFile('packages/aonida/consumer-test/modules.type-test.ts'),
@@ -339,10 +356,10 @@ createClient({})
     }))
     await writeFile(join(host, 'app.config.ts'),
       await readFile(new URL('./fixtures/facades.ts.txt', import.meta.url)))
-    const { generateFacades } = await import(
+    const { generateFacades, linkFacades } = await import(
       '../../packages/aonida/dist/packages/aonida/src/application/generate-facades.js'
     )
-    await generateFacades(host, ['loans', 'feature'].map(name => ({ name, api: () => ({}) })))
+    await linkFacades(host, ['loans', 'feature'])
     const configModule = await import(pathToFileURL(join(host, 'app.config.ts')).href)
     await generateFacades(host, configModule.default.modules, [], true, configModule)
     for (const mode of ['NodeNext', 'Bundler']) {
@@ -353,9 +370,11 @@ createClient({})
           '--strict',
           '--declaration',
           '--emitDeclarationOnly',
+          '--rootDir', cwd,
           '--declarationDir',
           declarations,
           '--skipLibCheck', 'false',
+          '--lib', 'ES2022,ES2023.Intl,DOM,DOM.Iterable',
           '--types', 'node',
           '--target',
           'ES2022',
@@ -371,6 +390,7 @@ createClient({})
           'starter/app.config.ts',
           'configuration.mts',
           'module-example.mts',
+          'pricing.mts',
           'module-contracts.mts',
           'facade-host/app.config.ts',
         ],

@@ -1,11 +1,10 @@
+import { useEditorInstance, useFieldBinding } from 'aonida/dashboard/models/editor-form.js'
 import { IconButton, Icon, Button, ToggleGroup, ToggleGroupItem, Separator, Kbd, KbdGroup, DropdownMenu, Popover, Select, Tooltip, Heading, Text, FocusModal, Input } from 'aonida/ui'
 import { useBootstrap } from 'aonida/dashboard/api/dashboard-queries.js'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { ReactNode } from 'react'
-import type { Path } from 'react-hook-form'
-import { useController, useFormContext } from 'react-hook-form'
 import { Editor, Extension } from '@tiptap/core'
 import type { Extensions, JSONContent } from '@tiptap/core'
 import type { NodeViewProps } from '@tiptap/react'
@@ -49,11 +48,11 @@ type SlashMenu = {
 }
 
 export function RichTextFieldEditor({ field, disabled, name, client, locale, direction, focused, focusLabel, describedBy, invalid, onCloseFocus, restoreFieldFocus }: {
-  field: DashboardField; disabled: boolean; name: Path<Record<string, unknown>>; client: DashboardClient; locale?: string | undefined
+  field: DashboardField; disabled: boolean; name: string; client: DashboardClient; locale?: string | undefined
   direction?: 'ltr' | 'rtl' | undefined
   focused: boolean; focusLabel: string; describedBy?: string | undefined; invalid?: boolean; onCloseFocus(): void; restoreFieldFocus(): void
 }) {
-  const { control } = useFormContext()
+  const { control } = useEditorInstance()
   const { t, i18n } = useTranslation('dashboard')
   const dashboardToast = useDashboardToast()
   const queryClient = useQueryClient()
@@ -62,7 +61,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
   const imageUploadInFlight = useRef(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const openImagePicker = useRef<() => void>(() => undefined)
-  const controlled = useController({ control, name })
+  const controlled = useFieldBinding({ control, name })
   const providedFeatures = useRichTextFeatures()
   const loadFeatures = useRichTextFeatureLoader()
   const [loadedFeatures, setLoadedFeatures] = useState<readonly RichTextFeatureDefinition[]>()

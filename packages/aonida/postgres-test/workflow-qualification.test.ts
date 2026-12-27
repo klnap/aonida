@@ -12,7 +12,7 @@ function barrier() {
 
 test('document, nested operation, outbox and checkpoint share cancellation and commit fate',async () => {
   const started = barrier(), release = barrier()
-  const model = Model.collection({ name: 'reservation',localization: 'none',lifecycle: { drafts: true, revisions: true },fields: { title: text() } })
+  const model = Model({ name: 'reservation',localization: 'none',lifecycle: { drafts: true, revisions: true },schema: { title: text() } })
   const created = Event({ name: 'reserve.created',durable: true,schema: z.string() })
   const receipt = z.object({ id: z.string(),version: z.number() })
   const insert = Operation.mutation({ name: 'reserve.insert',workflow: 'transactional',access,input: z.string(),

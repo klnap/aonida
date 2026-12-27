@@ -100,14 +100,14 @@ test.each([memoryCache, sqlite])('%s module-owned views and transaction boundari
     const feature = <const N extends string>(name: N) => Module({
       name,
       async setup() { await cache.set('summary', name, { tags: ['shared'] }) },
-      api: () => ({ read: () => cache.get('summary'), clear: () => cache.clear() }),
+      services: { read: () => cache.get('summary'), clear: () => cache.clear() },
     })
     const app = await createApp({ models: [], modules: [feature('inventory'), feature('billing')], database: { url, migrations: playgroundMigrations }, providers: { cache: factory() } })
     try {
       await app.cache.set('summary', 'global')
-      await app.modules.get('inventory').clear()
-      expect(await app.modules.get('inventory').read()).toBeUndefined()
-      expect(await app.modules.get('billing').read()).toBe('billing')
+      await app.module.get('inventory').clear()
+      expect(await app.module.get('inventory').read()).toBeUndefined()
+      expect(await app.module.get('billing').read()).toBe('billing')
       expect(await app.cache.get('summary')).toBe('global')
     } finally { await app.close() }
 

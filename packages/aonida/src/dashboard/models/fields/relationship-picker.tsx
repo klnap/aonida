@@ -1,3 +1,4 @@
+import { DataView } from '../../layouts/data-view.js'
 import { useModelContributions } from '../../extensions/model-contributions.js'
 import { Icon } from '../../components/ui/icon.js'
 import { isUnavailableResource } from '../../workspace/workspace-access.js'
@@ -62,8 +63,10 @@ function HierarchyRelatedRelation({ model, relatedModel, id, locale, stage, scop
       pagination: { mode: 'page', page, limit: 10, total: true } }, signal),
   })
   const pageInfo = result.data?.pagination !== false ? result.data?.pagination : undefined
+  const titleField = useBootstrap().data?.models.find(candidate => candidate.id === relatedModel)?.titleField
   const rows = (result.data?.results ?? []).map(document => {
-    const title = typeof document.title === 'string' ? document.title : typeof document.name === 'string' ? document.name : document.id
+    const configured = titleField && document[titleField]
+    const title = typeof configured === 'string' && configured.trim() ? configured : typeof document.title === 'string' ? document.title : typeof document.name === 'string' ? document.name : document.id
     return { id: document.id, title, document }
   })
   const table = useDataTable<RelatedHierarchyRow>({
@@ -74,10 +77,10 @@ function HierarchyRelatedRelation({ model, relatedModel, id, locale, stage, scop
   return <div className="grid gap-2">
     <Text size="xsmall" className="text-ui-fg-subtle">{relation}</Text>
     {result.isPending ? <Skeleton className="h-12 w-full" /> : result.isError ? <Text role="alert" size="small" className="text-ui-fg-error">{dashboardErrorMessage(t, result.error)}</Text>
-      : <DataTable instance={table}><DataTable.Surface>
+      : <DataTable instance={table}><DataView><DataView.Content>
         <DataTable.Table emptyState={{ empty: { heading: t('hierarchy.related.empty') }, filtered: { heading: t('hierarchy.related.empty') } }} />
         {pageInfo && pageInfo.mode === 'page' && (pageInfo.total?.pages ?? 1) > 1 && <DataTable.Pagination translations={{ of: t('collections.table.pagination.of'), results: t('hierarchy.related.document'), pages: t('collections.table.pagination.pages'), prev: t('common.actions.previous'), next: t('common.actions.next') }} />}
-      </DataTable.Surface></DataTable>}
+      </DataView.Content></DataView></DataTable>}
   </div>
 }
 
@@ -190,6 +193,19 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
       return references
     },
   })
+  const eligibility = useQuery({
+    queryKey: ['dashboard', 'relationship-eligibility', model, selected, targetLocale, stage, filters],
+    enabled: Boolean(filters && target && selected.length && canBrowse),
+    queryFn: async ({ signal }) => {
+      for (const id of selected) {
+        const { document } = await client.getDocument(model, id, targetLocale, signal, stage)
+        if (!document || !Object.entries(filters ?? {}).every(([key, value]) =>
+          document[key] != null && String(document[key]) === value)) return false
+      }
+      return true
+    },
+  })
+  const outsideFilter = selected.length > 0 && (!canBrowse || !!filters && eligibility.data === false)
   const hierarchy = useQuery({
     queryKey: ['dashboard', 'hierarchy', model, targetLocale, stage],
     enabled: !disabled && target?.hierarchy === true,
@@ -381,6 +397,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
 
   return present(<div ref={list} className="grid min-w-0 gap-2" role="group" aria-label={label}
     id={disabled ? inputId : undefined} aria-describedby={disabled ? describedBy : undefined} aria-invalid={disabled ? invalid : undefined}>
+    {outsideFilter && <Text role="alert" size="small" className="text-ui-fg-error">{t('editor.relationships.outsideFilter')}</Text>}
     {sortable && selectionTools}
     {sortable && selected.length > 0 && <ReorderableList label={t('editor.fields.array.reorderList', { field: label })} showHandles={!disabled && available}
       items={selected.map(id => ({ id, label: titleOf(id) }))} onReorder={reorder} renderItem={(recordId, _index, grip) => {

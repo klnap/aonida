@@ -64,7 +64,7 @@ try {
       ...session, 'sec-fetch-site': 'same-origin', 'x-aonida-activity': '1',
     } })
     assert.ok((await active.json())?.user)
-    const auth = await app.auth.authenticate(new Request(origin, { headers: session }))
+    const auth = await app.module.get('auth').authenticate(new Request(origin, { headers: session }))
     assert.equal(auth.status, 'ok')
     const access = { actor: auth.actor }
     for (let tick = 0; tick < 60; tick++) {

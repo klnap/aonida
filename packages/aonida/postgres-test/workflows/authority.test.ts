@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, test } from 'vite-plus/test'
 import { authorizeAccess, Job, Module, Operation, type Actor } from 'aonida'
 import { z } from 'zod'
-import { actorOperationContext } from '../../dist/packages/modules/auth/operation-context.js'
+import { actorOperationContext } from '../../dist/packages/modules/auth/index.js'
 import { login } from './checkpoint.js'
 import { fixture } from './fixture.js'
 

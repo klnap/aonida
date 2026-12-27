@@ -60,47 +60,42 @@ test('configuration is pure, immutable, strict and redacts Zod input', () => {
   expect(invoked).toBe(false)
 })
 
-test('runtime-only edges, private lazy services and direct boundaries survive multiple hosts', async () => {
+test('runtime-only edges, per-instance services and direct boundaries survive multiple hosts', async () => {
   let created = 0
   const disposed: string[] = []
+  const instances = new WeakMap<object, number>()
   const base = Module({
     name: 'base',
     modules: { optional: ['feature', 'absent'] },
     services: {
-      repository: ({ onDispose }) => {
-        onDispose(() => {
-          disposed.push('base')
-        })
-        return ++created
+      value() {
+        if (!instances.has(this.app)) {
+          instances.set(this.app, ++created)
+          this.onDispose(() => { disposed.push('base') })
+        }
+        return instances.get(this.app)
       },
+      feature() { return this.module.optional('feature') },
+      absent() { return this.module.optional('absent', () => { throw Error('unexpected') }) },
     },
-    api: ({ services, modules }) => ({
-      value: () => services.repository,
-      feature: () => modules.optional('feature'),
-      absent: () =>
-        modules.optional('absent', () => {
-          throw Error('unexpected')
-        }),
-    }),
-    setup: ({ modules }) => {
-      expect(() => modules.optional('feature')).toThrow(/starting/)
+    setup: ({ module }) => {
+      expect(() => module.optional('feature')).toThrow(/starting/)
     },
   })
   const feature = Module({
     name: 'feature',
     modules: { required: ['base'] },
-    services: { repository: () => 'feature' },
-    api: ({ services, modules }) => ({
-      value: () => services.repository,
-      base: () => modules.get('base'),
-    }),
+    services: {
+      value: () => 'feature',
+      base() { return this.module.get('base') },
+    },
   })
   const list = resolveModules([
     feature,
     base,
     { name: 'consumer', modules: { required: ['feature'] } },
   ])
-  const first = createModuleLifecycle(undefined, ['offline'])
+  const first = createModuleLifecycle(['offline'])
   const second = createModuleLifecycle()
   for (const runtime of [first, second]) await runtime.initialize(list, host, signal)
   expect(created).toBe(0)
@@ -116,7 +111,7 @@ test('runtime-only edges, private lazy services and direct boundaries survive mu
   expect(api.value()).toBe(api.value())
   expect((second.resolver.get('base') as typeof api).value()).not.toBe(api.value())
   expect((resolver.get('feature') as typeof api).value()).toBe('feature')
-  const scoped = first.view('consumer').modules
+  const scoped = first.view('consumer').module
   for (const method of ['has', 'optional', 'get'] as const)
     expect(() => scoped[method]('base')).toThrow(/must declare/)
   let calls = 0
@@ -172,7 +167,7 @@ test('in-process subscriptions retain their own resolver and cannot start host w
   const lifecycle = createModuleLifecycle()
   let listener!: (context: { app: App }) => void
   const application = {
-    modules: lifecycle.resolver,
+    module: lifecycle.resolver,
     events: {
       on: (_: unknown, handler: typeof listener) => {
         listener = handler
@@ -191,7 +186,7 @@ test('in-process subscriptions retain their own resolver and cannot start host w
           (app) =>
             app.events.on(event, ({ app: scoped }) => {
               expect(scoped).toBe(app)
-              expect(() => scoped.modules.has('secret')).toThrow(/must declare/)
+              expect(() => scoped.module.has('secret')).toThrow(/must declare/)
               calls++
             }),
         ],
@@ -200,7 +195,7 @@ test('in-process subscriptions retain their own resolver and cannot start host w
     application,
     signal,
   )
-  expect(application.modules.has('secret')).toBe(true)
+  expect(application.module.has('secret')).toBe(true)
   const scoped = lifecycle.view('listener')
   await scoped.events.emit(event, 'hello')
   expect(calls).toBe(1)
@@ -214,14 +209,11 @@ test('lazy resources acquired after dependent setup are released in reverse depe
   const source = Module({
     name: 'source',
     services: {
-      repository: ({ onDispose }) => {
-        onDispose(() => {
-          releases.push('source')
-        })
+      read() {
+        this.onDispose(() => { releases.push('source') })
         return 1
       },
     },
-    api: ({ services }) => ({ read: () => services.repository }),
   })
   const consumer = Module({
     name: 'consumer',
@@ -240,40 +232,60 @@ test('lazy resources acquired after dependent setup are released in reverse depe
 test('the same portable integration resolves only the direct providers in its current host', async () => {
   const inventory = Module({
     name: 'inventory',
-    api: { available: (sku: string) => sku === 'book' },
+    services: { available: (sku: string) => sku === 'book' },
   })
   const calendar = Module({
     name: 'calendar',
-    api: { next: () => 'Monday' },
+    services: { next: () => 'Monday' },
   })
-  const shipping = Module<{
+  type ShippingContext = import('../models/types.js').ModuleServiceContext<unknown, {
     inventory: { available(sku: string): boolean }
     calendar: { next(): string }
-  }>()({
+  }>
+  const shipping = Module({
     name: 'shipping',
     modules: { required: ['inventory'], optional: ['calendar'] },
-    api: ({ modules }) => ({
-      estimate: (sku: string) => modules.get('inventory').available(sku)
-        ? modules.optional('calendar', peer => peer.next()) ?? 'unknown'
-        : 'out of stock',
-    }),
+    services: {
+      estimate(this: ShippingContext, sku: string) {
+        return this.module.get('inventory').available(sku)
+          ? this.module.optional('calendar', peer => peer.next()) ?? 'unknown'
+          : 'out of stock'
+      },
+    },
   })
   expect(() => resolveModules([shipping, { name: 'warehouse' }])).toThrow(/Missing module dependency/)
   expect(() => resolveModules([shipping, inventory({ enabled: false })])).toThrow(/Disabled module dependency/)
   const online = createModuleLifecycle()
-  const offline = createModuleLifecycle(undefined, ['calendar'])
+  const offline = createModuleLifecycle(['calendar'])
   const consumer = Module({ name: 'store', modules: { required: ['shipping'] } })
   try {
     await online.initialize(resolveModules([consumer, shipping, inventory, calendar]), host, signal)
     await offline.initialize(resolveModules([consumer, shipping, inventory, calendar({ enabled: false })]), host, signal)
     const estimate = (runtime: typeof online) =>
-      (runtime.view('store').modules.get('shipping') as { estimate(sku: string): string }).estimate
+      (runtime.view('store').module.get('shipping') as { estimate(sku: string): string }).estimate
     expect(estimate(online)('book')).toBe('Monday')
     expect(estimate(offline)('book')).toBe('unknown')
     expect(estimate(online)('other')).toBe('out of stock')
-    expect(() => online.view('store').modules.get('inventory')).toThrow(/must declare/)
+    expect(() => online.view('store').module.get('inventory')).toThrow(/must declare/)
   } finally {
     await online.close()
     await offline.close()
   }
+})
+
+test('ordinary services execute on invocation and expire with the app', async () => {
+  let calls = 0
+  function quote(quantity: number) {
+    calls++
+    return quantity * 2
+  }
+  const pricing = Module({ name: 'pricing', services: { quote } })
+  const runtime = createModuleLifecycle()
+  await runtime.initialize(resolveModules([pricing]), host, signal)
+  expect(calls).toBe(0)
+  const service = runtime.resolver.get('pricing') as { quote: typeof quote }
+  expect(service.quote(5)).toBe(10)
+  expect(calls).toBe(1)
+  await runtime.close()
+  expect(() => service.quote(1)).toThrow(/unavailable/)
 })

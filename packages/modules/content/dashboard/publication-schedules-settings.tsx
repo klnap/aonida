@@ -53,8 +53,8 @@ export function PublicationSchedulesSettings() {
     finally { setBusy(undefined) }
   }
   return <Page>
-    <Page.Header title={t('publishing.scheduleOverview')} subtitle={t('publishing.scheduleOverviewDescription')} />
-    <Page.Body><Section><Section.Body>
+    <Page.Header><div className="min-w-0"><Page.Title>{t('publishing.scheduleOverview')}</Page.Title><Page.Description>{t('publishing.scheduleOverviewDescription')}</Page.Description></div></Page.Header>
+    <Page.Main><Section><Section.Body>
       {error && <p role="alert" className="mb-3 text-sm text-ui-tag-red-text">{error}</p>}
       {query.isLoading ? <p role="status">{t('common.status.loading')}</p> : query.isError ? <p role="alert">{query.error.message}</p> : !query.data?.results.length ? <p>{t('publishing.scheduleOverviewEmpty')}</p> :
         <Table><TableHeader><TableRow><TableHead>{t('publishing.scheduleTarget')}</TableHead><TableHead>{t('publishing.scheduleIntent')}</TableHead><TableHead>{t('publishing.scheduleStartsAt')}</TableHead><TableHead>{t('publishing.scheduleStatusLabel')}</TableHead><TableHead>{t('settings.jobs.actions')}</TableHead></TableRow></TableHeader>
@@ -72,7 +72,7 @@ export function PublicationSchedulesSettings() {
         <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.prev} onClick={() => setPage(page - 1)}>{t('common.actions.previous')}</Button>
         <Button type="button" variant="secondary" size="sm" disabled={!info.nav.has.next} onClick={() => setPage(page + 1)}>{t('common.actions.next')}</Button>
       </div>}
-    </Section.Body></Section></Page.Body>
+    </Section.Body></Section></Page.Main>
     <Drawer.Root open={Boolean(selected)} onOpenChange={open => { if (!open) setSelected(undefined) }}>
       <Drawer.Content><Drawer.Header><div><Drawer.Title>{t('publishing.scheduleDetails')}</Drawer.Title><Drawer.Description>{selected?.id}</Drawer.Description></div></Drawer.Header><Drawer.Body>
         {selected && <div className="grid gap-5 text-sm"><dl className="grid gap-3 sm:grid-cols-2"><div><dt className="text-ui-fg-subtle">{t('publishing.scheduleStatusLabel')}</dt><dd>{t(`publishing.scheduleStatus.${selected.status}`)}</dd></div>

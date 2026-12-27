@@ -12,7 +12,7 @@ Configure `authentication` in the App config. Use one stable secret per installa
 
 A successful login sets an opaque cookie. Only the browser receives the reusable secret. The production cookie has the `__Host-` prefix, Secure, HttpOnly, SameSite=Lax, path / and no Domain. Keep the Dashboard and its API on the same origin. Preserve Host, Origin and Fetch Metadata at ingress. Never log cookies, credential bodies or authorization headers. Browser account responses use no-store. A returned session handle identifies a row for management and cannot authenticate another browser.
 
-A fresh request checks the keyed digest, account status, deadlines and administrator grant on PostgreSQL. Reusing the same Request with unchanged credentials shares a successful lookup. Keep each Request within one incoming operation. An issued actor may need another live check at a service or transaction boundary. Use `app.auth.status()` for readiness and `app.auth.authenticate(request)` for the actor. A database outage can make identity unavailable. Retry a read after recovery. Reconcile a write with an unknown outcome before repeating it.
+A fresh request checks the keyed digest, account status, deadlines and administrator grant on PostgreSQL. Reusing the same Request with unchanged credentials shares a successful lookup. Keep each Request within one incoming operation. An issued actor may need another live check at a service or transaction boundary. Use `app.module.get('auth').status()` for readiness and `app.module.get('auth').authenticate(request)` for the actor. A database outage can make identity unavailable. Retry a read after recovery. Reconcile a write with an unknown outcome before repeating it.
 
 Only a visible Dashboard interaction reported by a same-origin session check renews idle time. The server coalesces activity within ten seconds. Ordinary reads, refetches and lease renewal do not extend a session. The earlier deadline wins, 60 minutes from accepted activity or 24 hours from authentication. A password change replaces the current cookie and retires other sessions, preserving the original absolute deadline. An idle tab can show old data until it checks again. A new request after committed revocation must resolve current database state. Revocation does not cancel every in-flight operation.
 
@@ -30,7 +30,7 @@ Password and code endpoints use PostgreSQL counters for the network and principa
 The following request boundary uses the built-in App. Pass the original actor directly to the operation and handle a denied operation independently of authentication.
 
 ```ts
-const identity = await app.auth.authenticate(request)
+const identity = await app.module.get('auth').authenticate(request)
 if (identity.status !== 'ok') throw new Error('Authentication required')
 const result = await app.api.execute(findArticle, { id }, { actor: identity.actor })
 ```
@@ -58,14 +58,14 @@ Restoring a localized revision selects its localized fields by default. Request 
 
 ```ts
 const lifecycle = {
-  drafts: { autosave: { interval: 1500 } },
+  drafts: { autosave: { debounce: 1500, maxWait: 5000 } },
   revisions: { max: 50 },
 }
 ```
 
 Set this property on the model. Drafts and revisions both default to false. With neither enabled, saves change current fields directly without a revision table. With only revisions enabled, saves and authorized restores immediately change current content and record history. With only drafts enabled, an active snapshot retains its original comparison base and publication retires the draft without retaining history. With both enabled, restores stage edits for separate publication.
 
-Use `drafts: true` or `drafts: {}` for the Dashboard's existing 1200 ms debounce. Set `autosave: false` inside drafts for manual saves only. True enables the default interval. Custom intervals must be integer milliseconds from 250 to 60000 to bound request frequency and delayed saves. The editor reschedules after edits and uses version checks for outstanding writes. Reload and reconcile conflicts before retrying. An unchanged autosave adds no history.
+Use `drafts: true`, `drafts: {}` or `autosave: true` for an 800 ms debounce and a 5000 ms maximum wait during continuous editing. Set `autosave: false` inside drafts for manual saves only. Both times must be integer milliseconds with 250 ≤ debounce ≤ maxWait ≤ 60000. Reverting to the acknowledged values cancels the pending timer. The editor reschedules after edits and uses version checks for outstanding writes. Reload and reconcile conflicts before retrying. An unchanged autosave adds no history.
 
 Use `revisions: true` or `{ max: 0 }` for unlimited retention. A positive safe integer limits the newest historical versions per document and locale so frequent editing in one language cannot exhaust another language's history. Active drafts are separate. Older named checkpoints, required publication bases, latest publications and snapshots pinned by open releases can increase the total above the limit. Pruning runs in the write transaction. Removing a pin or lowering the limit takes effect on a subsequent eligible write in that scope.
 
@@ -99,20 +99,20 @@ import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
 const fields = { title: text() }
-const settings = Model.singleton({
-  name: 'settings', fields,
+const settings = Model({ singleton: true,
+  name: 'settings', schema: fields,
   lifecycle: { actions: { delete: false } },
 })
-const homepage = Model.singleton({
-  name: 'homepage', fields,
+const homepage = Model({ singleton: true,
+  name: 'homepage', schema: fields,
   lifecycle: { drafts: true, actions: { delete: false, unpublish: false } },
 })
-const articles = Model.collection({
-  name: 'articles', fields,
+const articles = Model({
+  name: 'articles', schema: fields,
   lifecycle: { drafts: true, actions: { duplicate: false } },
 })
-const directory = Model.collection({
-  name: 'directory', fields,
+const directory = Model({
+  name: 'directory', schema: fields,
   lifecycle: { actions: { create: false, delete: false, duplicate: false } },
 })
 
@@ -121,12 +121,12 @@ const appendOnly = {
   update: false, delete: false, duplicate: false, publish: false,
   unpublish: false, restore: false, discardDraft: false,
 }
-const entries = Model.collection({
-  name: 'entries', localization: 'none', fields,
+const entries = Model({
+  name: 'entries', localization: 'none', schema: fields,
   lifecycle: { actions: appendOnly },
 })
-const archive = Model.collection({
-  name: 'archive', fields,
+const archive = Model({
+  name: 'archive', schema: fields,
   lifecycle: { actions: { ...appendOnly, create: false } },
 })
 ```

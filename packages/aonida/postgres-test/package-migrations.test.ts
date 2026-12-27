@@ -15,15 +15,15 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
     await mkdir(join(author, 'migrations/orm'), { recursive: true })
     await writeFile(join(author, 'package.json'), JSON.stringify({ name: '@sample/catalog', version: '1.0.0', type: 'module', exports: './index.js' }))
     await symlink(join(aonidaRepositoryRoot, 'packages/aonida/node_modules/zod'), join(fixture.folder, 'node_modules/zod'), 'dir')
-    const source = `import { Module, Model, Operation, api, auth, modules } from 'aonida'
+    const source = `import { Module, Model, Operation, api, module } from 'aonida'
       import { text } from 'aonida/fields'
       import { z } from 'zod'
-      export const product = Model.collection({ name: 'product', localization: 'none', fields: { title: text() } })
+      export const product = Model({ name: 'product', localization: 'none', schema: { title: text() } })
       export const catalog = Module({ name: 'catalog', models: [product] })
       const add = Operation.mutation({
         input: z.string(), access: { permission: 'inventory:add', humanOnly: true },
         async run({ ctx, input }) {
-          if (!auth.user || auth.actor?.id !== ctx.actor.id) throw Error('missing identity')
+          if (!module.get('auth').getUser() || module.get('auth').current()?.id !== ctx.actor.id) throw Error('missing identity')
           const item = await ctx.documents.create({ model: 'product', data: { title: input } })
           return item.id
         },
@@ -31,23 +31,23 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
       const receive = Operation.mutation({
         input: z.string(), access: { permission: 'receiving:receive', humanOnly: true },
         async run({ ctx, input }) {
-          const id = await modules.get('inventory').add(input)
+          const id = await module.get('inventory').add(input)
           const item = await ctx.documents.findById({ model: 'product', id })
           if (item?.title !== input) throw Error('missing write')
-          await modules.optional('notifications', peer => peer.send(id))
+          await module.optional('notifications', peer => peer.send(id))
           if (input === 'reject') throw Error('rollback')
           return item.title
         },
       })
       export const receiving = Module({ name: 'receiving', modules: { required: ['inventory', 'catalog'], optional: ['notifications'] },
-        permissions: { receive: 'Receive goods' }, api: { receive,
+        permissions: { receive: 'Receive goods' }, services: { receive,
           count: Operation.query({ input: z.object({}), output: z.number(), access: { permission: 'documents:read' },
             run: () => api.count({ model: 'product' }) }),
           invalid: Operation.query({ input: z.string(), access: { permission: 'documents:read' },
-            run: ({ input }) => modules.get('inventory').add(input) }),
+            run: ({ input }) => module.get('inventory').add(input) }),
         } })
-      export const inventory = Module({ name: 'inventory', modules: { required: ['catalog'] },
-        permissions: { add: 'Add product' }, api: { add }, migrations: new URL('./migrations/', import.meta.url) })`
+      export const inventory = Module({ name: 'inventory', modules: { required: ['catalog', 'auth'] },
+        permissions: { add: 'Add product' }, services: { add }, migrations: new URL('./migrations/', import.meta.url) })`
     await writeFile(join(author, 'index.ts'), source)
     await writeFile(join(author, 'migrations/orm/Migration20261221000000_initial.ts'), `
       import { Migration } from 'aonida/migrations'
@@ -115,7 +115,7 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
               body: JSON.stringify(credentials),
             }), '127.0.0.1')
             const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
-            const service = host.app.modules.get('receiving')
+            const service = host.app.module.get('receiving')
             await assert.rejects(service.receive('anonymous'), { code: 'RECORD_ACCESS_DENIED' })
             await host.app.withRequest(new Request(baseURL, { headers: { cookie } }), async () => {
               assert.equal(await service.receive('accepted'), 'accepted')

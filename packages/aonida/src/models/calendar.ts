@@ -4,7 +4,7 @@ import { OperationError } from '../errors.js'
 import { json, text } from './declarations.js'
 import type { TextField } from './types.js'
 
-type Common = Pick<TextField, 'required' | 'localized' | 'label' | 'description' | 'immutable' | 'encrypted' | 'trackChanges'>
+type Common = Pick<TextField, 'localized' | 'label' | 'description' | 'immutable' | 'encrypted' | 'trackChanges'>
 type Precision = 'year' | 'month' | 'day'
 interface PartialOptions extends Common {
   precision?: readonly Precision[]
@@ -40,7 +40,7 @@ export function partialDate({ precision = ['year', 'month', 'day'], approximate 
     }
     return dates.length === 1 || dates[0]! <= dates[1]!.padEnd(10, '~')
   }, 'Expected an allowed calendar precision and an ordered date or interval.')
-  return text({ ...options, validate })
+  return text({ ...options, validate: validate })
 }
 
 type Simple = Common & { index?: boolean }

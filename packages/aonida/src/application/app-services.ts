@@ -1,4 +1,3 @@
-import { security } from './security.js'
 import { withinApp } from './runtime.js'
 import { protection } from '../encryption.js'
 import { asFunction, asValue } from 'awilix'
@@ -24,15 +23,15 @@ import type { CompiledSchema } from "../models/schema.js"
 import { createLocalAPI } from "../../../modules/content/local-api.js"
 import type { LocalAPI, LocalDocument, LocalTransactionAPI } from "../../../modules/content/types.js"
 import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
-import { PermissionRegistry } from "../../../modules/auth/permissions.js"
-import { activeUserOperationContext } from "../../../modules/auth/access-management.js"
+import { PermissionRegistry } from "../../../modules/auth/index.js"
+import { activeUserOperationContext, createAccessManagementAPI } from "../../../modules/auth/index.js"
 import { createPublicationScheduling } from "../../../modules/content/publication/publication-scheduling.js"
 import type { PublicationScheduleAPI } from "../../../modules/content/publication/publication-scheduling.js"
 import { createContentReleases } from "../../../modules/content/publication/content-releases.js"
 import type { ContentReleaseAPI } from "../../../modules/content/publication/content-releases.js"
-import type { AccessManagementAPI } from "../../../modules/auth/access-management.js"
+import type { AccessManagementAPI } from "../../../modules/auth/index.js"
 import { createMediaAPI } from "../../../modules/media/api.js"
-import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
+import { authorizeApplicationDocument } from '../../../modules/auth/index.js'
 import { searchModels } from '../models/identity.js'
 import type { ApplicationSearchInput } from '../../../modules/content/search.js'
 import { administrativeFields, createContentSearch } from "../../../modules/content/search.js"
@@ -71,14 +70,14 @@ export type { AppConfiguration, ConfigurationAPI, ConfigurationApplyResult, Conf
 export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationProvider, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from "../../../modules/localization/translation.js"
 export { deterministicTranslationProvider } from "../../../modules/localization/providers/translation-providers.js"
 export { actorFor } from '../contracts/actor.js'
-export { andRecordAccess, matchesRecordCondition, mergeRecordPatch, orRecordAccess, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
-export type { ModelRecordAccess, RecordAccessContext, RecordAccessOperation, RecordAccessResult, RecordAccessRule, RecordAccessUser } from "../../../modules/auth/record-access.js"
+export { andRecordAccess, matchesRecordCondition, mergeRecordPatch, orRecordAccess, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/index.js"
+export type { ModelRecordAccess, RecordAccessContext, RecordAccessOperation, RecordAccessResult, RecordAccessRule, RecordAccessUser } from "../../../modules/auth/index.js"
 export type { DelegatedActor, HumanActor, MachineActor, RestrictedActor, TrustedActor } from '../contracts/actor.js'
-export { authorizeAccess, authorizeHumanPermissions, isPermission, permissions } from "../../../modules/auth/authorization.js"
-export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from "../../../modules/auth/authorization.js"
-export { PermissionRegistry, authorizeModuleAccess, corePermissions, fieldPermissionId, authorizeRoleFieldWrite, roleHasEveryFieldGrant } from "../../../modules/auth/permissions.js"
-export { createAccessManagementAPI } from "../../../modules/auth/access-management.js"
-export type { AccessManagementAPI, AccessManagementOptions, EffectiveUserAccess } from "../../../modules/auth/access-management.js"
+export { authorizeAccess, authorizeHumanPermissions, isPermission, permissions } from "../../../modules/auth/index.js"
+export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from "../../../modules/auth/index.js"
+export { PermissionRegistry, authorizeModuleAccess, corePermissions, fieldPermissionId, authorizeRoleFieldWrite, roleHasEveryFieldGrant } from "../../../modules/auth/index.js"
+export { createAccessManagementAPI } from "../../../modules/auth/index.js"
+export type { AccessManagementAPI, AccessManagementOptions, EffectiveUserAccess } from "../../../modules/auth/index.js"
 export type { ActiveAccessUser } from '../database/types.js'
 export { consoleEmailAdapter, createEmailService } from '../providers/email/index.js'
 export type { EmailAdapter, EmailAdapterResult, EmailAddress, EmailAttachment, EmailConfig, EmailInput, EmailMessage, EmailService, EmailTemplateContent } from '../providers/email/index.js'
@@ -107,7 +106,7 @@ export type { PublicationSchedule, PublicationScheduleAPI, PublicationScheduleIn
 export type { PublicationScheduleStatus } from '../database/types.js'
 export type { ContentRelease, ContentReleaseAPI, ContentReleaseInput } from "../../../modules/content/publication/content-releases.js"
 export type { ContentReleaseExecutionRecord, ContentReleaseStatus, StoredContentRelease, StoredContentReleaseEntry } from '../database/types.js'
-export type { AddressField, AdminTabConfig, AlignmentField, AssetUsageField, BigIntegerField, Block, BlockIcon, ButtonGroupField, CardSelectField, CheckboxField, CheckboxGroupField, CodeField, ColorField, Collection, CollectionColumnConfig, AppDefinition, ComputationExpression, ComputationResultType, ComputedField, CountryField, CurrencyField, DateField, DateRangeField, DateTimeRangeField, DecimalField, DecimalRangeField, DictionaryField, DurationField, DynamicOptionsSource, EmailField, ExactRoundingMode, ExternalReferenceField, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, GeolocationField, IconField, IntegerField, JsonValue, LanguageField, LifecycleOperation, LocalizationMode, LocaleField, LocaleMetadata, MarkdownField, ModelAdminConfig, MoneyField, MultiSelectField, NumberField, NumberRangeField, OptionField, PercentageField, PolymorphicRelationshipField, PrimitiveListField, PublicationCompleteness, RelationshipFilter, LogicalDataType, MediaFramingField, Model, ModelExtension, Module, ModuleSetupContext, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RadioGroupField, RatingField, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectField, SelectOption, SegmentedControlField, SliderField, Singleton, SlugField, TagsField, TableColumnField, TableColumnType, TableField, TelephoneField, TimeField, TimeRangeField, TimezoneField, URLField, UnionField, UserReferenceField, UploadOptions } from "../models/types.js"
+export type { AddressField, AdminTabConfig, AlignmentField, AssetUsageField, BigIntegerField, Block, BlockIcon, ButtonGroupField, CardSelectField, CheckboxField, CheckboxGroupField, CodeField, ColorField, Collection, CollectionColumnConfig, AppDefinition, ComputationExpression, ComputationResultType, ComputedField, CountryField, CurrencyField, DateField, DateRangeField, DateTimeRangeField, DecimalField, DecimalRangeField, DictionaryField, DurationField, DynamicOptionsSource, EmailField, ExactRoundingMode, ExternalReferenceField, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, GeolocationField, IconField, IntegerField, JsonValue, LanguageField, LifecycleOperation, LocalizationMode, LocaleField, LocaleMetadata, MarkdownField, ModelAdminConfig, MoneyField, MultiSelectField, NumberField, NumberRangeField, OptionField, PercentageField, PolymorphicRelationshipField, PrimitiveListField, PublicationCompleteness, RelationshipFilter, LogicalDataType, MediaFramingField, Model, ModelExtension, Module, ModuleServiceContext, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RadioGroupField, RatingField, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectField, SelectOption, SegmentedControlField, SliderField, Singleton, SlugField, TagsField, TableColumnField, TableColumnType, TableField, TelephoneField, TimeField, TimeRangeField, TimezoneField, URLField, UnionField, UserReferenceField, UploadOptions } from "../models/types.js"
 export type { MediaAPI, MediaReconcileReport, MediaUploadInput } from "../../../modules/media/api.js"
 export { addDecimals, compareDecimals, normalizeBigInteger, normalizeDecimal } from "../models/exact-number.js"
 export type { FieldIssue, FieldValidation, OperationErrorOptions, OperationErrorReason, OperationMessage, OperationParameter, OperationParameters } from "../errors.js"
@@ -259,8 +258,8 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.name, fields)
   const richText = new RichTextFeatureRegistry(orderedModules)
   const notifications = new NotificationRegistry(orderedModules.flatMap(module => module.notifications ?? []))
-  const models = new ModelRegistry(config.models, orderedModules, fields)
-  const permissions = new security.rbac.catalog(orderedModules, models.getAll())
+  const models = new ModelRegistry(config.models, orderedModules, fields, config.defaults)
+  const permissions = new PermissionRegistry(orderedModules, models.getAll())
   const events = new Set(orderedModules.flatMap(module => module.events ?? []))
   for (const workflow of orderedModules.flatMap(module => module.workflows ?? [])) {
     if (workflow.signals?.some(signal => !events.has(signal.event)) ||
@@ -376,7 +375,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const cache = services.cradle.cache
   const scopes = cache ?? applicationCaching()
   const restricted = () => execution.entered() || transactionActive()
-  const moduleLifecycle = createModuleLifecycle(root, config.modules?.filter(module => module.enabled === false).map(module => module.name),
+  const moduleLifecycle = createModuleLifecycle(config.modules?.filter(module => module.enabled === false).map(module => module.name),
     owner => scopes.scope('module:' + owner, restricted), owner => rateLimiter(database, config.encryption?.namespace, 'module:' + owner))
   const runOwned = <T>(owner: string, work: () => T, signal?: AbortSignal) =>
     getApp ? withinApp(getApp(), work, moduleLifecycle.view(owner), signal && (() => !signal.aborted)) : work()
@@ -398,7 +397,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       modulesFor(model, field) {
         if (!getApp || current.isActive?.() === false || field?.includes('{')) return
         const owner = ownerFor(model, field)
-        return owner ? moduleLifecycle.view(owner.name).modules : getApp().modules
+        return owner ? moduleLifecycle.view(owner.name).module : getApp().module
       },
       runFor(model, field, work) {
         const owner = ownerFor(model, field)
@@ -457,7 +456,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const artifactStorage = storage.private
   const logger: Logger = config.logger ?? (() => undefined)
   const lifecycle = new AbortController()
-  const accessManagement = security.rbac.open(database, permissions, { logger, userFields, fieldTypes: fields, richText })
+  const accessManagement = createAccessManagementAPI(database, permissions, { logger, userFields, fieldTypes: fields, richText })
   const notificationEmailDelivery = email.deliveryAvailable && database?.jobs && database.documents.notifications
     ? createNotificationEmailDelivery() : undefined
   const notificationEmailJob = notificationEmailDelivery && database?.documents.notifications

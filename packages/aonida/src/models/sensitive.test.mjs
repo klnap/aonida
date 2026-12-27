@@ -60,7 +60,7 @@ test('conditional callbacks and option providers cannot observe sensitive siblin
   const seen = []
   const observe = ({ document, parent }) => seen.push([document.internalCode, parent.internalCode])
   const model = make({}, [
-    { type: 'text', name: 'reason', required: context => { observe(context); return false } },
+    { type: 'text', name: 'reason', required: ({ data }, item) => { observe({ document: data, parent: item }); return false } },
     { type: 'select', name: 'city', dependsOn: ['title'], resolveOptions: context => { observe(context); return ['York'] } },
   ])
   const data = { internalCode: 'hidden', city: 'York', title: 'GB' }

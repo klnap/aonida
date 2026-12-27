@@ -4,7 +4,7 @@ import { Model, text } from '../src/models/declarations.js'
 import { translationGlossary } from '../src/models/translation-glossary.js'
 import { customScenario } from './testing/management.mjs'
 
-const product = Model.collection({ name: 'product', localization: 'field', fields: { title: text({ localized: true }), notes: text({ localized: true }) } })
+const product = Model({ name: 'product', localization: 'field', schema: { title: text({ localized: true }), notes: text({ localized: true }) } })
 test('a complete authorized catalog finds terms on page 80 and refreshes after edits', () =>
   customScenario([translationGlossary(), product], async ({ services: { api }, dashboard, sql, login, request, anonymous, deliveries, password }) => {
     const client = await dashboard()

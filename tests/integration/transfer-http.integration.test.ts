@@ -7,7 +7,7 @@ import { localStorage } from '../../packages/providers/storage/local/src/index.j
 import { createAppServices, actorOperationContext } from 'aonida/internal'
 import type { AppDefinition, JobExecution } from 'aonida/internal'
 import { createAdminAPI } from '../../packages/aonida/src/api/admin-api.js'
-import type { AdminAuthentication } from '../../packages/modules/auth/authentication.js'
+import type { AdminAuthentication } from '../../packages/modules/auth/index.js'
 import { migrate, postgres } from 'aonida/database/postgres'
 import { playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'
 

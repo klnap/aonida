@@ -16,7 +16,7 @@ import { normalizePagination, pageMetadata } from 'aonida/internal'
 import type { Pagination } from '@aonida/sdk/contracts'
 export { isRoleQueryablePath, projectRoleDocument, secretFieldPermissions } from 'aonida/internal'
 import { parseMediaFilterExpression } from '@aonida/modules/browser'
-import { collectionFilterWhere, filterExpressionLimit, filterGroups, parseFilterExpression, statusFilterWhere } from 'aonida/contracts/dashboard'
+import { defaultCollectionSort, collectionFilterWhere, filterExpressionLimit, filterGroups, parseFilterExpression, statusFilterWhere } from 'aonida/contracts/dashboard'
 import type { FilterExpression } from 'aonida/contracts/dashboard'
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
@@ -24,7 +24,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { inspectHealthPage, healthCategory } from 'aonida/internal'
 import { inspectReferences } from '@aonida/modules/content'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
-import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/modules/auth'
+import { deliverInvitation, attemptLimiter, ConsentError, ProvisioningError } from '@aonida/modules/auth'
 import type { AdminAuthentication } from '@aonida/modules/auth'
 import type { RunAppRequest } from './execution.js'
 import { authorizeHumanPermissions, fieldPermissionId, isPermission } from 'aonida/internal'
@@ -838,20 +838,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
   app.post('/api/admin/management/v1/access/invitations', async context => {
-    let created: Awaited<ReturnType<typeof runtime.accessManagement.createInvitation>> | undefined
     try {
       if (!authentication.emailDeliveryAvailable || !authentication.sendInvitationEmail) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Configure a delivering Email adapter before sending invitations.')
       const input = await managementBody(context.req.raw, 'invitationCreate')
-      created = await runtime.accessManagement.createInvitation({ ...input, actorId: humanIssuer() })
-      await authentication.sendInvitationEmail({ to: created.invitation.email, token: created.token, expiresAt: created.invitation.expiresAt })
-      return context.json({ contractVersion: 1, invitation: created.invitation }, 201)
-    } catch (error) {
-      if (created) {
-        try { await runtime.accessManagement.revokeInvitation({ id: created.invitation.id, actorId: humanIssuer() }) }
-        catch { /* The original failure is returned; the pending token is unusable without a delivered link. */ }
-      }
-      return handleError(context, error)
-    }
+      const invitation = await deliverInvitation(runtime.accessManagement, authentication, humanIssuer(), input)
+      return context.json({ contractVersion: 1, invitation }, 201)
+    } catch (error) { return handleError(context, error) }
   })
   app.delete('/api/admin/management/v1/access/invitations/:id', async context => {
     try {
@@ -1849,6 +1841,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       if (!Number.isFinite(Date.parse(expectedUpdatedAt))) throw new OperationError('INVALID_OPERATION', 'expectedUpdatedAt must be a valid timestamp.')
       const document = await runtime.api.update({ model: model.id, id: context.req.param('id'), data: data as Record<string, JsonValue>,
         expectedUpdatedAt, context: dashboardContext })
+      if (!document.updatedAt) throw new OperationError('DATABASE_OPERATION_ERROR', 'Missing upload concurrency token.')
       return context.json({ contractVersion: 1, model: model.id, id: document.id, updatedAt: document.updatedAt } satisfies ManagementMediaUpdateResponse)
     } catch (error) { return handleError(context, error) }
   })
@@ -1901,15 +1894,15 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const result = await runtime.api.find({ model: model.id, ...tagQuery(params), ...(locale ? { locale } : {}), ...(where ? { where } : {}),
         stage, ...(params.has('search') ? { search: params.get('search')! } : {}),
-        ...(sort || !params.has('search') ? { sort: sort ?? ['-updatedAt'] } : {}), pagination: pagination ?? true, context: dashboardContext })
+        ...(sort || !params.has('search') ? { sort: sort ?? [defaultCollectionSort(compiledModel)] } : {}), pagination: pagination ?? true, context: dashboardContext })
       const projectionFields = selectedFields ?? roleReadFields
       const items: readonly ManagementDocumentListItem[] = roleReadFields ? result.results.map(document =>
         projectRoleDocument(model.id, document, compiledModel.fields.filter(field => projectionFields!.includes(field.name)), fieldPermissions!) as ManagementDocumentListItem
       ) : selectedFields ? result.results.map(document => {
         const projection = Object.create(null) as Record<string, JsonValue>
         projection.id = document.id
-        projection.createdAt = document.createdAt
-        projection.updatedAt = document.updatedAt
+        if (document.createdAt !== undefined) projection.createdAt = document.createdAt
+        if (document.updatedAt !== undefined) projection.updatedAt = document.updatedAt
         if (document.locale !== undefined) projection.locale = document.locale
         if (document.localeId !== undefined) projection.localeId = document.localeId
         if (document.version !== undefined) projection.version = document.version
@@ -3584,7 +3577,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         pagination: pageMetadata(normalizePagination(pagination, runtime.config.pagination, 100), 0, { total: 0, prev: false, next: false }) })
       const result = await runtime.api.find({
         model: source.id, ...(sourceLocale ? { locale: sourceLocale } : {}), stage: source.publishing ? stage : 'draft',
-        where: { id: { in: ids } }, sort: ['-updatedAt'], ...(pagination !== undefined ? { pagination } : {}), context: dashboardContext,
+        where: { id: { in: ids } }, sort: [defaultCollectionSort(source)], ...(pagination !== undefined ? { pagination } : {}), context: dashboardContext,
       })
       return context.json({ ...result, translations: {} })
     } catch (error) { return handleError(context, error) }
@@ -3636,7 +3629,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         ...(query.publication ? { publication: query.publication } : {}),
         ...(whereParts.length === 1 ? { where: whereParts[0] } : whereParts.length > 1 ? { where: { and: whereParts } } : {}),
         ...(searchTerm ? { search: searchTerm } : {}),
-        ...(query.sort || !searchTerm ? { sort: [query.sort ?? '-updatedAt'] } : {}),
+        ...(query.sort || !searchTerm ? { sort: [query.sort ?? defaultCollectionSort(model)] } : {}),
         pagination: query.pagination ?? (query.relationship
           ? runtime.content.cursorAvailable ? { mode: 'cursor' } : { mode: 'page', total: true }
           : true),
@@ -3742,9 +3735,18 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const locale = model.localization === 'none' || allLocalesWorkspace && context.req.query('locale') === undefined
         ? undefined : await resolveLocale(model, context.req.query('locale'), runtime)
       const stage = resolveStage(model, context.req.query('stage'))
+      const slugMetadata = async (locales: string[]) => {
+        if (stage !== 'draft' || !model.publishing || partialReader(model.id) || !runtime.database || !model.fields.some(field => field.type === 'slug')) return {}
+        const store = runtime.database.documents
+        const entries = await Promise.all(['', ...locales].map(async code => {
+          const names = await store.slugModes({ model: model.id, id: context.req.param('id'), ...(code && { locale: code }) })
+          return [code, names.filter(key => model.fields.some(field => field.name === key && field.type === 'slug'))] as const
+        }))
+        return { automaticSlugs: Object.fromEntries(entries) }
+      }
       if (allLocalesWorkspace) {
         const result = await readLocalization(runtime, model, context.req.param('id'), stage)
-        return context.json({ ...result, workspace: partialReader(model.id)?.workspace(result.workspace) ?? result.workspace })
+        return context.json({ ...result, ...await slugMetadata(result.workspace.locales.map(item => item.locale)), workspace: partialReader(model.id)?.workspace(result.workspace) ?? result.workspace })
       }
       const reader = partialReader(model.id)
       if (reader) {
@@ -3758,7 +3760,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage, context: dashboardContext })
       const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}), context: dashboardContext }))[0] : undefined
       const workspace = model.localization !== 'none' ? await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage, context: dashboardContext }) : null
-      return context.json({ document, translations: translations ?? [], ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) })
+      return context.json({ document, ...document && await slugMetadata(workspace?.locales.map(item => item.locale) ?? []), translations: translations ?? [], ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) })
     } catch (error) {
       return handleError(context, error)
     }
@@ -3862,22 +3864,55 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     try {
       const model = requireModel(models, context.req.param('model'))
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope', 'edit'])
+      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope', 'edit', 'regenerateSlugs'])
       const scope = body.scope as 'shared' | 'localized' | undefined
       if (scope !== undefined && scope !== 'shared' && scope !== 'localized') throw new OperationError('INVALID_OPERATION', 'Unknown edit scope.')
       if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
       const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
       const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
       const expectedUpdatedAt = optionalString(body.expectedUpdatedAt, 'expectedUpdatedAt')
-      const update = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}) } as const
+      const regenerateSlugs = body.regenerateSlugs
+      if (regenerateSlugs !== undefined && (!Array.isArray(regenerateSlugs) || regenerateSlugs.some(key => typeof key !== 'string')))
+        throw new OperationError('INVALID_OPERATION', 'Expected a list of slug fields.')
+      const update = { model: model.id, id: context.req.param('id'), ...(regenerateSlugs && { regenerateSlugs }), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}) } as const
       const editor = body.edit === undefined ? undefined : editorIdentity(body.edit)
-      const document = editor ? await runtime.api.transaction(async (api, db) => {
-        await lockEditorAccess(db, editor)
-        return api.update({ ...update, editor, mergeDisjoint: true })
+      const intent = context.req.header('Idempotency-Key')
+      if (intent !== undefined && (!editorUuid.test(intent) || !model.publishing || body.mode !== 'autosave' || !expectedVersion))
+        throw new OperationError('INVALID_OPERATION', 'Expected a versioned autosave intent.')
+      const document = editor || intent ? await runtime.api.transaction(async (api, db) => {
+        if (editor) await lockEditorAccess(db, editor)
+        const apply = () => api.update(editor ? { ...update, editor, mergeDisjoint: true } : update)
+        if (!intent) return apply()
+        if (!db.receipts) throw new OperationError('INVALID_CONFIG', 'Autosave receipts are unavailable.')
+        const actor = currentActor()
+        if (!actor) throw new OperationError('RECORD_ACCESS_DENIED', 'An editor identity is required.')
+        const session = actor.type === 'user' ? authentication.sessionId?.(actor) : undefined
+        const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+        const key = digest(['dashboard.autosave', actor.type, actor.id, session, intent])
+        const fingerprint = digest([key, update.model, update.id, body])
+        const receipt = await db.receipts.acquire(key)
+        if (receipt) {
+          const prior = JSON.parse(receipt.toString())
+          if (prior.fingerprint !== fingerprint) throw new OperationError('IDEMPOTENCY_CONFLICT', 'This autosave key was already used.')
+          // Reauthorize the read and never return newer edits as the original response.
+          const current = await api.findById({ model: model.id, id: update.id, ...(locale && { locale }), stage: 'draft', context: dashboardContext })
+          if (!current || current.version !== prior.version) throw new OperationError('CONCURRENCY_CONFLICT', 'Reload the document to review newer edits.')
+          return current
+        }
+        const saved = await apply()
+        // The receipt contains no document values. It commits with the document and its revision.
+        await db.receipts.complete(key, Buffer.from(JSON.stringify({ fingerprint, version: saved.version })))
+        return saved
       }) : await runtime.api.update(update)
       const reader = partialReader(model.id)
       if (reader) return context.json({ document: reader.project(document), translations: [] })
-      return context.json(scope ? { document, translations: [] } : await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'))
+      if (scope) return context.json({ document, translations: [] })
+      const result = await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft')
+      // The write transaction has committed. A second editor can already have
+      // advanced the document while the Dashboard projection was being read.
+      if (model.publishing && result.document?.version !== document.version)
+        throw new OperationError('CONCURRENCY_CONFLICT', 'Reload the document to review newer edits.')
+      return context.json(result)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -4173,8 +4208,8 @@ function managementMutationResult(model: string, document: LocalDocument): Manag
     id: document.id,
     ...(document.locale === undefined ? {} : { locale: document.locale }),
     ...(document.version === undefined ? {} : { version: document.version }),
-    createdAt: document.createdAt,
-    updatedAt: document.updatedAt,
+    ...(document.createdAt !== undefined && { createdAt: document.createdAt }),
+    ...(document.updatedAt !== undefined && { updatedAt: document.updatedAt }),
     ...(document.status === undefined ? {} : { status: document.status }),
   }
 }
@@ -4197,7 +4232,7 @@ function projectSchema(schema: CompiledSchema, project: Awaited<ReturnType<AppSe
     project,
     projectInitialized: project.initialized,
     setupAvailable: false,
-    models: schema.models.map(model => {
+    models: schema.models.filter(model => !model.dashboardDisabled).map(model => {
       const result = projectModel(model, schema.models, project)
       const source = schema.translationDrift?.sourceLocale
       return source && model.publishing && model.access?.read === undefined && result.effectiveLocales?.includes(source)
@@ -4207,7 +4242,7 @@ function projectSchema(schema: CompiledSchema, project: Awaited<ReturnType<AppSe
 }
 
 function projectModel(model: CompiledModel, models: readonly CompiledModel[], project?: Awaited<ReturnType<AppServices['project']['get']>>): DashboardModel {
-  const titleField = model.fields.find(field => !field.encrypted && !field.sensitive && field.name === model.search?.titleField) ?? model.fields.find(field => !field.encrypted && !field.sensitive && ['title', 'name', 'label'].includes(field.name) && field.type !== 'group' && field.type !== 'array' && field.type !== 'blocks' && field.dataType === 'string')
+  const titleField = model.fields.find(field => !field.encrypted && !field.sensitive && field.name === (model.useAsTitle ?? model.search?.titleField)) ?? model.fields.find(field => !field.encrypted && !field.sensitive && ['title', 'name', 'label'].includes(field.name) && field.type !== 'group' && field.type !== 'array' && field.type !== 'blocks' && field.dataType === 'string')
     ?? model.fields.find(field => !field.sensitive && !field.encrypted && field.type !== 'group' && field.type !== 'array' && field.type !== 'blocks' && field.dataType === 'string')
   const inverseRelations = models.flatMap(source => source.fields.flatMap(field =>
     field.relationTo === model.id && field.inverse ? [{ name: field.inverse, model: source.id, field: field.name }] : []))
@@ -4218,6 +4253,7 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
       plural: resolveDashboardText(model.labels.plural, 'en') ?? humanize(model.id) } } : {}),
     ...projectDisplayText({ label: model.label, description: model.description, singular: model.labels?.singular, plural: model.labels?.plural }),
     singleton: model.singleton,
+    ...(model.timestamps && { timestamps: model.timestamps }),
     localization: model.localization,
     ...(model.localization !== 'none' && project ? {
       localePolicy: modelLocalePolicy(model.id, project),
@@ -4358,10 +4394,13 @@ function projectField(field: CompiledField): DashboardField {
     dataType: field.dataType,
     ...(field.resultType ? { resultType: field.resultType } : {}),
     ...(field.expression ? { expression: field.expression } : {}),
+    ...(field.source && { source: field.source }),
     ...(field.rendererModule ? { rendererModule: field.rendererModule } : {}),
     localized: field.localized,
     required: field.required,
-    ...(typeof field.requiredWhen === 'object' && { requiredWhen: field.requiredWhen }),
+    ...(field.nullable && { nullable: true }),
+    ...(field.compute && { persistedComputed: true as const }),
+    ...(field.validate && { serverValidation: true as const }),
     trackChanges: field.trackChanges,
     ...(field.encrypted && { encrypted: true as const }),
     ...(field.sensitive && { sensitive: true as const }),

@@ -1,5 +1,5 @@
 import { Notification } from 'aonida/notifications'
-import { createApp, Config, Module, type ModulePeers } from 'aonida'
+import { createApp, Config, Module, type ModulePeers, type ModuleServiceContext } from 'aonida'
 import { z } from 'zod'
 
 const inventory = Module({
@@ -11,26 +11,26 @@ const inventory = Module({
       .transform((s) => s.length)
       .optional(),
   }),
-  services: { repository: ({ options }) => ({ count: options.stock, length: options.title }) },
-  api: ({ services }) => ({
-    available: () => services.repository.count,
-    titleLength: () => services.repository.length,
-  }),
+  services: {
+    available() { return this.options.stock },
+    titleLength() { return this.options.title },
+  },
 })
 const payments = Module({ name: 'payments', options: z.strictObject({ apiKey: z.string() }) })
-const loans = Module<ModulePeers<typeof inventory> & {
+type LoanContext = ModuleServiceContext<unknown, ModulePeers<typeof inventory> & {
   calendar: { check(id: string): Promise<boolean> }
-}>()({
+}>
+const loans = Module({
   name: 'loans',
   modules: { required: ['inventory'], optional: ['calendar'] },
-  api: ({ modules, app }) => ({
-    available: () => modules.get('inventory').available(),
-    check: (id: string) => app.modules.optional('calendar', (peer) => peer.check(id)),
+  services: {
+    available(this: LoanContext) { return this.module.get('inventory').available() },
+    check(this: LoanContext, id: string) { return this.app.module.optional('calendar', peer => peer.check(id)) },
     denied() {
       // @ts-expect-error not a declared dependency
-      modules.has('payments')
+      this.module.has('payments')
     },
-  }),
+  },
 })
 const database = { url: 'postgres://localhost/example' }
 const config = Config({
@@ -38,10 +38,10 @@ const config = Config({
   modules: [inventory, loans(), payments({ enabled: false })],
 })
 const app = await createApp(config)
-const count: number = app.modules.get('inventory').available()
-const length: number | undefined = app.modules.get('inventory').titleLength()
-const result: boolean | undefined = await app.modules.optional('loans', (api) => api.check('a'))
-const maybe: number | undefined = app.modules.optional('inventory', (api) => api.available())
+const count: number = app.module.get('inventory').available()
+const length: number | undefined = app.module.get('inventory').titleLength()
+const result: boolean | undefined = await app.module.optional('loans', (api) => api.check('a'))
+const maybe: number | undefined = app.module.optional('inventory', (api) => api.available())
 void [count, length, result, maybe]
 const other = await createApp(
   Config({
@@ -50,11 +50,11 @@ const other = await createApp(
   }),
 )
 // @ts-expect-error separate registry
-other.modules.get('loans')
+other.module.get('loans')
 // @ts-expect-error implementation not exposed
-app.modules.get('inventory').repository
+app.module.get('inventory').repository
 // @ts-expect-error result is not any
-app.modules.get('inventory').available().unknown()
+app.module.get('inventory').available().unknown()
 // @ts-expect-error unknown option
 inventory({ missing: true })
 // @ts-expect-error invalid option type
@@ -69,33 +69,33 @@ payments({ enabled: true })
 app.container
 const empty = await createApp(Config({ database }))
 // @ts-expect-error a concrete empty application has no registered modules
-empty.modules.has('inventory')
+empty.module.has('inventory')
 // @ts-expect-error disabled facade is unavailable
-app.modules.get('payments').charge()
-const disabled: undefined = app.modules.optional('payments')
+app.module.get('payments').charge()
+const disabled: undefined = app.module.optional('payments')
 void disabled
 
 const approvals = Module({
   name: 'approvals',
   permissions: { approve: 'Approve loans' },
-  api: { approve: (loanId: string) => ({ loanId }) },
+  services: { approve: (loanId: string) => ({ loanId }) },
 })
 const host = await createApp(Config({ database, modules: [approvals] }))
-const approved: string = host.modules.get('approvals').approve('a').loanId
+const approved: string = host.module.get('approvals').approve('a').loanId
 void approved
 // @ts-expect-error object APIs preserve parameter types
-host.modules.get('approvals').approve(123)
+host.module.get('approvals').approve(123)
 // @ts-expect-error object APIs preserve result types
-host.modules.get('approvals').approve('a').unknown()
+host.module.get('approvals').approve('a').unknown()
 
 import { Operation } from 'aonida'
 const availability = Operation.query({
   input: z.object({ id: z.string() }), output: z.object({ available: z.boolean() }),
   access: { permission: 'documents:read' }, run: ({ input }) => ({ available: input.id.length > 0 }),
 })
-const stock = Module({ name: 'stock', api: { availability, label: () => 'Stock' } })
+const stock = Module({ name: 'stock', services: { availability, label: () => 'Stock' } })
 const application = await createApp(Config({ database, modules: [stock] }))
-const stockApi = application.modules.get('stock')
+const stockApi = application.module.get('stock')
 const answer: boolean = (await stockApi.availability({ id: 'book' })).available
 void answer
 // @ts-expect-error input keeps its Zod contract
@@ -109,24 +109,25 @@ Operation({})
 const calendar = Module({
   name: 'calendar',
   options: z.strictObject({ region: z.string() }),
-  api: ({ options }) => ({ region: () => options.region }),
+  services: { region() { return this.options.region } },
 })
 type Peers = ModulePeers<typeof calendar | typeof stock | typeof inventory>
-const portable = Module<Peers>()({
+type PortableContext = ModuleServiceContext<unknown, Pick<Peers, 'calendar' | 'stock'>>
+const portable = Module({
   name: 'portable',
   modules: { required: ['stock'], optional: ['calendar'] },
-  api: ({ modules }) => ({
-    check: (id: string) => modules.get('stock').availability({ id }),
-    region: () => modules.optional('calendar', peer => peer.region()),
-    rejected() {
+  services: {
+    check(this: PortableContext, id: string) { return this.module.get('stock').availability({ id }) },
+    region(this: PortableContext) { return this.module.optional('calendar', peer => peer.region()) },
+    rejected(this: PortableContext) {
       // @ts-expect-error a type import does not declare a dependency
-      modules.get('inventory')
+      this.module.get('inventory')
       // @ts-expect-error imported operations retain their input contract
-      modules.get('stock').availability({ id: 1 })
+      this.module.get('stock').availability({ id: 1 })
       // @ts-expect-error a configured provider never exposes its options
-      modules.get('calendar').options
+      this.module.get('calendar').options
     },
-  }),
+  },
 })
 declare const consumer: ModulePeers<typeof portable>['portable']
 const region: string | undefined = consumer.region()
@@ -149,3 +150,14 @@ function validateNotice(data: unknown) {
   return invalid
 }
 void validateNotice
+
+function calculatePrice(quantity: number) {
+  return quantity * 100
+}
+
+const pricing = Module({ name: 'pricing', services: { calculatePrice } })
+const priceApp = await createApp(Config({ database, modules: [pricing] }))
+const price: number = priceApp.module.get('pricing').calculatePrice(2)
+// @ts-expect-error a registered standalone function preserves parameter types
+priceApp.module.get('pricing').calculatePrice('2')
+void price

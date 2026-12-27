@@ -24,29 +24,31 @@ export default function DispatchQueue() {
   })
   const pagination = list.data?.pagination
   return <Page>
-    <Page.Header title="Dispatch queue" subtitle="Review the saved order before handing it to the carrier." />
-    <Section>
-      <Section.Header><Section.Title>{pending ? 'Awaiting shipment' : 'All orders'}</Section.Title>
-        <Button onClick={() => { setPage(1); setPending(!pending) }}>{pending ? 'Show all orders' : 'Pending only'}</Button>
-      </Section.Header>
-      {list.isError ? <Section.Body>Cannot load orders. Check your access.</Section.Body>
-        : !list.data ? <Section.Body>Loading orders…</Section.Body>
-        : !list.data.results.length ? <Section.Body>No matching orders.</Section.Body>
-        : <Table>
-          <TableHeader><TableRow><TableHead>Order</TableHead><TableHead>State</TableHead></TableRow></TableHeader>
-          <TableBody>{list.data.results.map(row => <TableRow key={row.id}>
-            <TableCell><Link to={dashboardRoutes.extensionRecord} params={{ ...params, recordId: row.id }}
-              className="text-ui-fg-interactive underline">{String(row.number)}</Link></TableCell>
-            <TableCell>{String(row.state)}</TableCell>
-          </TableRow>)}</TableBody>
-        </Table>}
-      <Section.Body><Section.Row>
-        <Button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
-        <span>Page {page}</span>
-        <Button disabled={!pagination || pagination.mode !== 'page' || page >= (pagination.total?.pages ?? page)}
-          onClick={() => setPage(page + 1)}>Next</Button>
-      </Section.Row></Section.Body>
-    </Section>
+    <Page.Header><div><Page.Title>Dispatch queue</Page.Title><Page.Description>Review the saved order before handing it to the carrier.</Page.Description></div></Page.Header>
+    <Page.Main>
+      <Section>
+        <Section.Header><Section.Title>{pending ? 'Awaiting shipment' : 'All orders'}</Section.Title>
+          <Button onClick={() => { setPage(1); setPending(!pending) }}>{pending ? 'Show all orders' : 'Pending only'}</Button>
+        </Section.Header>
+        {list.isError ? <Section.Body>Cannot load orders. Check your access.</Section.Body>
+          : !list.data ? <Section.Body>Loading orders…</Section.Body>
+          : !list.data.results.length ? <Section.Body>No matching orders.</Section.Body>
+          : <Table>
+            <TableHeader><TableRow><TableHead>Order</TableHead><TableHead>State</TableHead></TableRow></TableHeader>
+            <TableBody>{list.data.results.map(row => <TableRow key={row.id}>
+              <TableCell><Link to={dashboardRoutes.extensionRecord} params={{ ...params, recordId: row.id }}
+                className="text-ui-fg-interactive underline">{String(row.number)}</Link></TableCell>
+              <TableCell>{String(row.state)}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table>}
+        <Section.Body><Section.Row>
+          <Button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
+          <span>Page {page}</span>
+          <Button disabled={!pagination || pagination.mode !== 'page' || page >= (pagination.total?.pages ?? page)}
+            onClick={() => setPage(page + 1)}>Next</Button>
+        </Section.Row></Section.Body>
+      </Section>
+    </Page.Main>
   </Page>
 }
 
@@ -63,12 +65,14 @@ export function OrderDetail({ documentId }: { documentId: string }) {
   if (query.isPending) return <p>Loading order…</p>
   if (query.isError || !order) return <p>Order unavailable. Check your access or choose another order.</p>
   return <Page>
-    <Page.Header title={String(order.number)} subtitle={String(order.state)} />
-    <Section><Section.Body>
-      <Activity key={JSON.stringify([user?.sessionRow, user?.accessScope, documentId])}
-        savedPending={order.state === 'pending'} orderId={documentId} revision={order.version} canShip={!!user?.mutationsAllowed}
-        form={DispatchForm} refreshOrder={() => void query.refetch()} />
-    </Section.Body></Section>
+    <Page.Header><div><Page.Title>{String(order.number)}</Page.Title><Page.Description>{String(order.state)}</Page.Description></div></Page.Header>
+    <Page.Main>
+      <Section><Section.Body>
+        <Activity key={JSON.stringify([user?.sessionRow, user?.accessScope, documentId])}
+          savedPending={order.state === 'pending'} orderId={documentId} revision={order.version} canShip={!!user?.mutationsAllowed}
+          form={DispatchForm} refreshOrder={() => void query.refetch()} />
+      </Section.Body></Section>
+    </Page.Main>
   </Page>
 }
 

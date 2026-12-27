@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { createAuthentication } from '../../modules/auth/authentication.js'
+import { createAuthentication } from '../../modules/auth/index.js'
 import { migrate } from '../src/database/postgres/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 

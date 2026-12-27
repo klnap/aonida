@@ -1,6 +1,6 @@
 import type { Paginated, PaginationInput } from '@aonida/sdk/contracts'
 import { normalizePagination, pageMetadata } from './pagination.js'
-import { roleFieldScope, roleReadPermission } from '../auth/field-access.js'
+import { roleFieldScope, roleReadPermission } from '../auth/index.js'
 import type { OperationContext } from './types.js'
 import { fail, OperationError } from "aonida/errors"
 import { isDocumentId } from 'aonida/models/identity'
@@ -55,7 +55,7 @@ export function compileModelSearch(model: Model, fields: readonly CompiledField[
       else if (administrative && ['integer', 'number', 'decimal', 'bigInteger', 'date', 'datetime', 'identifier', 'email', 'url', 'select', 'slug'].includes(field.type)) {
         const exact = ['integer', 'number', 'decimal', 'bigInteger', 'date', 'datetime'].includes(field.type)
         available.set(path, { path, steps: next, localized: field.localized, prose: false, ...(exact && { exact }) })
-      } else if ((field.type === 'text' || field.type === 'textarea' || field.searchText) && field.dataType === 'string' || field.type === 'richText' && field.dataType === 'richText') {
+      } else if ((field.type === 'text' || field.type === 'textarea' || field.type === 'slug' || field.searchText) && field.dataType === 'string' || field.type === 'richText' && field.dataType === 'richText') {
         if (available.has(path)) fail('INVALID_MODEL', `Search path "${model.id}.${path}" is ambiguous.`)
         available.set(path, { path, steps: next, localized: field.localized, prose: field.type === 'richText' })
       }
@@ -71,7 +71,7 @@ export function compileModelSearch(model: Model, fields: readonly CompiledField[
       exclusions.some(path => !known.has(path) && !(path === searchFilename && 'upload' in model && model.upload)))) invalid('dashboard.search.exclude')
     const excluded = new Set(exclusions || [])
     const primaryFields = fields.filter(field => available.has(field.name) && ['text', 'textarea', 'slug'].includes(field.type))
-    const preferred = model.search && model.search.titleField
+    const preferred = model.useAsTitle ?? (model.search && model.search.titleField)
     const title = primaryFields.find(field => field.name === preferred) ?? primaryFields.find(field => ['title', 'name', 'label'].includes(field.name)) ?? primaryFields[0]
     const selected = [...available.values()].filter(field => ![...excluded].some(path => field.path === path || field.path.startsWith(path + '.')))
     return {
@@ -91,9 +91,9 @@ export function compileModelSearch(model: Model, fields: readonly CompiledField[
   if (options?.filename !== undefined && (!upload || typeof options.filename !== 'boolean')) invalid('filename')
   const primaryFields = fields.filter(field => {
     const candidate = available.get(field.name)
-    return candidate && !candidate.prose && (field.type === 'text' || field.type === 'textarea' || field.name === options?.titleField)
+    return candidate && !candidate.prose && (field.type === 'text' || field.type === 'textarea' || field.type === 'slug' || field.name === options?.titleField)
   })
-  const titleField = options?.titleField ?? primaryFields.find(field => ['title', 'name', 'label'].includes(field.name))?.name ?? primaryFields[0]?.name
+  const titleField = options?.titleField ?? primaryFields.find(field => field.name === model.useAsTitle)?.name ?? primaryFields.find(field => ['title', 'name', 'label'].includes(field.name))?.name ?? primaryFields[0]?.name
   if (titleField !== undefined && !primaryFields.some(field => field.name === titleField)) invalid(String(titleField))
   const slug = primaryFields.find(field => field.name === 'slug')?.name
   const primary = (path: string) => path === titleField || path === slug

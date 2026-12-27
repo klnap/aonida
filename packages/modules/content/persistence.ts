@@ -151,6 +151,8 @@ export interface DocumentDatabaseOperations {
   getDocument(input: DocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocument | null>
   /** Lock the logical record for policy-checked mutations in the active transaction. */
   lockDocument?(input: DocumentReference): Promise<void>
+  /** Hold assignment-time eligibility stable until this transaction ends. */
+  lockRelationshipTargets?(input: { readonly model: string; readonly ids: readonly string[]; readonly locale?: string }): Promise<void>
   updateDocument(input: DocumentReference & { readonly data: DocumentData; readonly current?: StoredDocument }): Promise<StoredDocument>
   createLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly id: string; readonly locale: string; readonly data: DocumentData }): Promise<StoredLocalizedDocument>
   getLocalizedDocument(input: LocalizedDocumentReference): Promise<StoredLocalizedDocument | null>
@@ -173,6 +175,8 @@ export interface DocumentDatabaseOperations {
   getLifecycleSnapshots(input: { readonly model: string; readonly ids: readonly string[]; readonly includeTrash?: boolean; readonly selectedWorking?: readonly StoredDocumentResult[]; readonly locale?: string }): Promise<readonly LifecycleDocumentSnapshot[]>
   deleteDocument(input: DocumentReference): Promise<boolean>
   deleteLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly locale: string }): Promise<boolean>
+  slugModes(input: DocumentReference & { locale?: string; revisionId?: string }): Promise<readonly string[]>
+  reserveSlug(input: DocumentReference & { locale?: string; field: string; value: string; automatic: boolean }): Promise<string>
   lockLifecycleDocument(input: DocumentReference): Promise<number>
   canMergeEdit?(input: DocumentReference & { base: number; version: number; paths: readonly string[] }): Promise<boolean>
   advanceLifecycleVersion(input: DocumentReference & { readonly expectedVersion: number; readonly paths?: readonly string[] }): Promise<number>
@@ -180,7 +184,7 @@ export interface DocumentDatabaseOperations {
   writePublishedState(input: { readonly model: string; readonly id: string; readonly shared: DocumentData; readonly locale?: string; readonly localeId?: string; readonly localized?: DocumentData; readonly includeShared: boolean; readonly publishedAt: string }): Promise<void>
   deletePublishedLocale(input: { readonly model: string; readonly id: string; readonly locale?: string }): Promise<boolean>
   listPublishedLocales(input: DocumentReference): Promise<readonly string[]>
-  insertRevision(input: { readonly base?: DocumentData; readonly status: 'draft' | 'historical'; readonly id: string; readonly model: string; readonly documentId: string; readonly locale?: string; readonly operation: string; readonly version: number; readonly snapshot: DocumentData; readonly createdAt: string; readonly operationId?: string }): Promise<void>
+  insertRevision(input: { readonly automaticSlugs?: readonly string[]; readonly base?: DocumentData; readonly status: 'draft' | 'historical'; readonly id: string; readonly model: string; readonly documentId: string; readonly locale?: string; readonly operation: string; readonly version: number; readonly snapshot: DocumentData; readonly createdAt: string; readonly operationId?: string }): Promise<void>
   listRevisions(input: DocumentReference & { readonly window?: import('aonida/database/postgres/pagination').WindowRequest; readonly allowedLocales?: readonly string[]; readonly locale?: string; readonly operationId?: string; readonly includeSnapshot?: boolean; readonly limit: number; readonly offset: number }): Promise<{ readonly pagination?: import('./types.js').FindResult['pagination']; readonly docs: readonly (Omit<RevisionRecord, 'snapshot'> & { readonly snapshot?: DocumentData })[]; readonly totalDocs: number }>
   getRevision(input: DocumentReference & { readonly revisionId: string }): Promise<RevisionRecord | null>
   deleteRevisions(input: DocumentReference): Promise<void>

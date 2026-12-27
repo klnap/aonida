@@ -1,3 +1,4 @@
+import { useAppForm, useField } from '../models/form-hooks.js'
 import { TagIllustration, Plus, ChevronDownMini, ChevronRightMini, EllipsisHorizontal } from '../../icons.js'
 import { useSidebar } from './ui/sidebar.js'
 import { Tabs } from './ui/tabs.js'
@@ -132,7 +133,9 @@ export function TagFilterButton({ value, onChange }: { value?: TagFilter | undef
   const [open, setOpen] = useState(false)
   const access = useTagAccess()
   const catalog = useCatalog(open && access.assignments)
-  const [filter, set] = useState<TagFilter>({})
+  const defaults: { filter: TagFilter } = { filter: {} }
+  const form = useAppForm({ defaultValues: defaults })
+  const { state: { value: filter }, handleChange: set } = useField({ form, name: 'filter' })
   if (!access.assignments) return null
   return <div className="flex items-center gap-2">
     <Button size="sm" variant={value ? 'default' : 'secondary'} onClick={() => { set(value ?? {}); setOpen(true) }}>{t('nativeTags.filter')}</Button>
@@ -193,7 +196,8 @@ function Assignments({ model, documentIds, locale }: Scope) {
   const change = useChange()
   const access = useTagAccess()
   const [creating, setCreating] = useState(false)
-  const [ids,set] = useState<string[]>([])
+  const form = useAppForm({ defaultValues: { ids: Array<string>() } })
+  const { state: { value: ids }, handleChange: set } = useField({ form, name: 'ids' })
   const scope = { model,documentIds,...(locale ? { locale } : {}) }
   const query = useQuery({ queryKey:[...tagKey,'assigned',model,locale,documentIds], queryFn:() => client.tags({ action:'assigned',...scope }) })
   if (query.error || catalog.error) return <p role="alert">{t('nativeTags.failed')}</p>
@@ -326,13 +330,28 @@ function Manage({ tag,tags,close,initial }: { initial?:string; tag: Item | undef
   const change = useChange(tag)
   const data = useBootstrap().data
   const [mode,setMode] = useState(initial ?? (tag ? 'browse' : 'create'))
-  const [parent,move] = useState(mode === 'create' ? tag?.id ?? '' : mode === 'target' ? '' : tag?.parentId ?? '')
-  const [color,setColor] = useState(mode === 'create' ? '#64748b' : tag?.color ?? '#64748b')
   const editing = mode === 'description' || mode === 'update'
-  const [sources,choose] = useState<string[]>([])
-  const [descendants,include] = useState(true)
-  const [deletion,decide] = useState<'branch'|'promote'>()
   const run = (command: TagCommand) => change.mutate(command,{ onSuccess:close })
+  const form = useAppForm({
+    defaultValues: {
+      parent: mode === 'create' ? tag?.id ?? '' : mode === 'target' ? '' : tag?.parentId ?? '',
+      color: mode === 'create' ? '#64748b' : tag?.color ?? '#64748b',
+      name: editing ? tag?.name ?? '' : '',
+      description: editing ? tag?.description ?? '' : '',
+      sources: Array<string>(), descendants: true, deletion: '',
+    },
+    onSubmit: ({ value }) => {
+      const metadata = { name: value.name, color: value.color, description: value.description || null }
+      run(editing && tag ? { action: 'update', id: tag.id, ...metadata } : { action: 'create', parentId: value.parent || null, ...metadata })
+    },
+  })
+  const { state: { value: color }, handleChange: setColor } = useField({ form, name: 'color' })
+  const { state: { value: parent }, handleChange: move } = useField({ form, name: 'parent' })
+  const { state: { value: sources }, handleChange: choose } = useField({ form, name: 'sources' })
+  const { state: { value: descendants }, handleChange: include } = useField({ form, name: 'descendants' })
+  const { state: { value: deletion }, handleChange: decide } = useField({ form, name: 'deletion' })
+  const name = useField({ form, name: 'name' })
+  const description = useField({ form, name: 'description' })
   const options = tags.filter(item => mode === 'create' || item.id !== tag?.id).map(item => <option key={item.id} value={item.id}>{item.path}</option>)
   const filter = { ids:tag ? [tag.id] : [], includeDescendants:descendants }
   return <div className="grid gap-3">
@@ -351,7 +370,7 @@ function Manage({ tag,tags,close,initial }: { initial?:string; tag: Item | undef
     {tag && mode === 'browse' && <div className="flex flex-wrap gap-1">
       {access.assignments && <Button variant="secondary" onClick={() => setMode('browse')}>{t('nativeTags.browse')}</Button>}
       {access.write('create') && <Button variant="secondary" onClick={() => { move(tag.id); setColor('#64748b'); setMode('create') }}>{t('nativeTags.child')}</Button>}
-      {access.write('update') && <Button variant="secondary" onClick={() => setMode('update')}>{t('nativeTags.edit')}</Button>}
+      {access.write('update') && <Button variant="secondary" onClick={() => { name.handleChange(tag.name); description.handleChange(tag.description ?? ''); setMode('update') }}>{t('nativeTags.edit')}</Button>}
       {access.write('move') && <Button variant="secondary" onClick={() => setMode('move')}>{t('nativeTags.move')}</Button>}
       {access.write('merge') && <Button variant="secondary" onClick={() => setMode('merge')}>{t('nativeTags.merge')}</Button>}
       {access.write('delete') && <Button variant="secondary" onClick={() => setMode('delete')}>{t('nativeTags.delete')}</Button>}
@@ -369,12 +388,10 @@ function Manage({ tag,tags,close,initial }: { initial?:string; tag: Item | undef
     </>}
     {(mode === 'create' || editing) && <form key={mode} className="grid gap-3" onSubmit={event => {
       event.preventDefault()
-      const fields = new FormData(event.currentTarget)
-      const metadata = { name:String(fields.get('name')), color, description:String(fields.get('description')) || null }
-      run(editing && tag ? { action:'update',id:tag.id,...metadata } : { action:'create',parentId:parent || null,...metadata })
+      void form.handleSubmit()
     }}>
-      <label>{t('nativeTags.name')}<Input required name="name" maxLength={100} defaultValue={editing ? tag?.name : ''} /></label>
-      <label>{t('nativeTags.description')}<textarea autoFocus={mode === 'description'} className={control} name="description" maxLength={1000} defaultValue={editing ? tag?.description ?? '' : ''} /></label>
+      <label>{t('nativeTags.name')}<Input required name="name" maxLength={100} value={name.state.value} onChange={event => name.handleChange(event.target.value)} onBlur={name.handleBlur} /></label>
+      <label>{t('nativeTags.description')}<textarea autoFocus={mode === 'description'} className={control} name="description" maxLength={1000} value={description.state.value} onChange={event => description.handleChange(event.target.value)} onBlur={description.handleBlur} /></label>
       {!editing && <label>{t('nativeTags.parent')}<select className={control} value={parent} onChange={event => move(event.target.value)}><option value="">{t('nativeTags.root')}</option>{options}</select></label>}
       <div className="flex items-center justify-between">{t('nativeTags.color')}<ColorPicker label={t('nativeTags.color')} value={color} onCommit={setColor} renderPreview={preview} /></div>
       <Button type="button" variant="secondary" onClick={close}>{t('common.actions.cancel')}</Button>
@@ -393,7 +410,7 @@ function Manage({ tag,tags,close,initial }: { initial?:string; tag: Item | undef
       <p>{t('nativeTags.warning')}</p>
       <label><input type="radio" name="deletion" checked={deletion === 'promote'} onChange={() => decide('promote')} /> {t('nativeTags.promote')}</label>
       <label><input type="radio" name="deletion" checked={deletion === 'branch'} onChange={() => decide('branch')} /> {t('nativeTags.branch')}</label>
-      <Button variant="destructive" disabled={!deletion || change.isPending} onClick={() => deletion && run({ action:'delete',id:tag.id,mode:deletion })}>{t('nativeTags.confirm')}</Button>
+      <Button variant="destructive" disabled={!deletion || change.isPending} onClick={() => (deletion === 'branch' || deletion === 'promote') && run({ action:'delete',id:tag.id,mode:deletion })}>{t('nativeTags.confirm')}</Button>
     </>}
     <Feedback change={change}/>
   </div>

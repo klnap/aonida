@@ -196,14 +196,14 @@ test('a concurrent source change invalidates a pending translation and retry use
 }, 30000)
 
 test('nested translation opt-outs never reach the provider, even within an otherwise translatable row', async () => {
-  const entries = Model.collection({
+  const entries = Model({
     name: 'entries',
     localization: 'document',
-    fields: {
+    schema: {
       rows: array({
-        fields: {
+        schema: {
           label: text({}),
-          notes: group({ dashboard: { translate: false }, fields: { body: text({}) } }),
+          notes: group({ dashboard: { translate: false }, schema: { body: text({}) } }),
         },
       }),
     },

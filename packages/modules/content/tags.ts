@@ -7,11 +7,11 @@ import type { TrustedActor } from 'aonida/contracts/actor'
 import type { CompiledModel } from 'aonida/models/schema'
 import { createOperationId, createOperationRecordId, isDocumentId } from 'aonida/models/identity'
 import { OperationError } from 'aonida/errors'
-import type { AccessManagementAPI } from '../auth/access-management.js'
-import { authorizeAccess } from '../auth/authorization.js'
-import { actorFieldPermissions, permissionSegment, roleReadableFields } from '../auth/field-access.js'
-import { roleHasEveryFieldGrant } from '../auth/permissions.js'
-import { actorOperationContext } from '../auth/operation-context.js'
+import {
+  type AccessManagementAPI, authorizeAccess, actorFieldPermissions,
+  permissionSegment, roleReadableFields, roleHasEveryFieldGrant,
+  actorOperationContext,
+} from '../auth/index.js'
 import type { LocalAPI } from './types.js'
 
 const id = z.string().regex(/^tag_[0-7][0-9a-hjkmnp-tv-z]{25}$/)

@@ -1,6 +1,5 @@
 import {
   api,
-  auth,
   cache,
   email,
   events,
@@ -9,7 +8,7 @@ import {
   locale,
   logger,
   media,
-  modules,
+  module,
   notifications,
   rateLimit,
   storage,
@@ -22,7 +21,6 @@ import { z } from 'zod'
 
 void [
   mediaField,
-  auth,
   email,
   events,
   locale,
@@ -51,7 +49,7 @@ const operation = Operation.mutation({
 const doubled: number = await api.execute(operation, 2)
 // @ts-expect-error the schema requires a number
 await api.execute(operation, '2')
-const peer = modules.get('external')
+const peer = module.get('external')
 // @ts-expect-error unknown third-party API needs a declaration
 peer.run()
 await api.find({ model: 'dynamic' })
@@ -62,20 +60,20 @@ if (importExport.available)
 await jobs.processBatch()
 void [amount, count, flag, doubled, invalid]
 
-const identity = auth.actor
+const identity = module.get('auth').current()
 if (identity?.type === 'worker') {
   const initiator: string | undefined = identity.initiatedBy
   void initiator
   // @ts-expect-error a worker does not own administrator grants
   identity.superAdmin
 }
-const profileEmail: string | undefined = auth.user?.email
+const profileEmail: string | undefined = module.get('auth').getUser()?.email
 void profileEmail
 // @ts-expect-error profile contains no authentication evidence
-auth.user?.session
+module.get('auth').getUser()?.session
 // @ts-expect-error immutable runtime identity
-auth.actor = undefined
-const given: string | undefined = auth.user?.firstName
+module.get('auth').actor = undefined
+const given: string | undefined = module.get('auth').getUser()?.firstName
 void given
 
 const partner: import('aonida').IdentityProvider = {
@@ -135,3 +133,9 @@ if (resolved.approved) {
   resolved.reason
   void id
 }
+
+const authServices = module.get('auth')
+await authServices.getUser()
+await authServices.getSession()
+// @ts-expect-error login requires credentials
+await authServices.login()

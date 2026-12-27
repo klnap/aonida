@@ -4,7 +4,7 @@ import { createAppServices } from 'aonida/internal'
 import { describe, expect, test } from 'vite-plus/test'
 import { migrate, postgres } from 'aonida/database/postgres'
 import { postgresAccessControl } from '../../modules/auth/postgres/access-control.js'
-import { createAuthentication } from '../../modules/auth/authentication.js'
+import { createAuthentication } from '../../modules/auth/index.js'
 import { createOrm, databaseOf } from '../src/database/postgres/orm/index.js'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 

@@ -1,6 +1,6 @@
 import { normalizeModule } from '../models/module-definition.js'
 import { provisionCache } from '../database/postgres/content-cache.js'
-import { legacyDeadline, validateExclusions } from '../../../modules/auth/password-policy.js'
+import { legacyDeadline, validateExclusions } from '../../../modules/auth/index.js'
 import { validateOutboxOptions } from '../../../modules/content/postgres/outbox.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { resolve } from 'node:path'
@@ -33,7 +33,7 @@ export interface AppConfig extends Omit<AppDefinition, 'database' | 'dashboard' 
   readonly administration?: { readonly readOnly?: boolean }
   readonly delivery?: { readonly localAssetIds?: readonly string[]; readonly outbox?: Omit<NonNullable<PostgresOptions['outbox']>, 'logger'> }
   readonly authentication?: {
-    readonly identityProviders?: Readonly<Record<string, import('../../../modules/auth/authentication.js').IdentityProvider>>
+    readonly identityProviders?: Readonly<Record<string, import('../../../modules/auth/index.js').IdentityProvider>>
     readonly baseURL?: string
     readonly trustedOrigins?: readonly string[]
     readonly secret?: string
@@ -78,7 +78,7 @@ export function Config<const Config extends ConfigInput>(
 export function Config(input: ConfigInput): AppConfig {
   if (!input || typeof input !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
   checkKeys(input, 'config', {
-    encryption: true, models: true, modules: true, database: true, providers: true,
+    defaults: true, encryption: true, models: true, modules: true, database: true, providers: true,
     media: true, dashboard: true, accessManagement: true, initialization: true,
     translationDrift: true, localization: true, pagination: true, contentAPI: true, translation: true,
     logger: true, administration: true, delivery: true, authentication: true,

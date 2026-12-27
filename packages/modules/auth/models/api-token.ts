@@ -1,0 +1,31 @@
+import { Model, boolean, datetime, integer, text } from 'aonida/models/declarations'
+
+export default Model({
+  name: 'authApiToken',
+  storage: 'external',
+  tableName: 'apikey',
+  schema: {
+    id: text(),
+    configId: text(),
+    name: text().nullish(),
+    start: text().nullish(),
+    referenceId: text(),
+    prefix: text().nullish(),
+    key: text({ sensitive: true }),
+    refillInterval: integer().nullish(),
+    refillAmount: integer().nullish(),
+    lastRefillAt: datetime().nullish(),
+    enabled: boolean().nullish(),
+    rateLimitEnabled: boolean().nullish(),
+    rateLimitTimeWindow: integer().nullish(),
+    rateLimitMax: integer().nullish(),
+    requestCount: integer().nullish(),
+    remaining: integer().nullish(),
+    lastRequest: datetime().nullish(),
+    expiresAt: datetime().nullish(),
+    createdAt: datetime(),
+    updatedAt: datetime(),
+    permissions: text().nullish(),
+    metadata: text().nullish(),
+  },
+})

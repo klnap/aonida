@@ -90,7 +90,7 @@
         "./auth/index.ts"
       ],
       "@aonida/modules/auth/email": [
-        "./auth/email.ts"
+        "./auth/services/authentication/email.ts"
       ],
       "@aonida/modules/content-transfer": [
         "./content-transfer/module.ts"

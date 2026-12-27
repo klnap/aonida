@@ -5,7 +5,7 @@ import {
   number,
   computed,
   generated,
-  reference,
+  relationship,
   text,
 } from '../src/models/declarations.js'
 import { customScenario } from './testing/management.mjs'
@@ -15,15 +15,15 @@ const double = (path) => ({
   expression: { op: 'add', left: ref(path), right: ref(path) },
 })
 const model = 'estimates'
-const estimates = Model.collection({
+const estimates = Model({
   name: model,
   localization: 'none',
-  fields: {
+  schema: {
     label: text({}),
     units: number({}),
     subtotal: computed(double('units')),
     total: generated(double('subtotal')),
-    breakdown: group({ fields: { note: text({}), charge: generated(double('units')) } }),
+    breakdown: group({ schema: { note: text({}), charge: generated(double('units')) } }),
   },
 })
 test(
@@ -79,15 +79,15 @@ test(
   30000,
 )
 
-const catalog = Model.collection({
+const catalog = Model({
   name: 'offers',
   localization: 'field',
   lifecycle: { drafts: true, revisions: true },
-  fields: {
+  schema: {
     stock: number({ localized: false }),
     price: number({ localized: true }),
     costs: group({
-      fields: {
+      schema: {
         shared: generated({ ...double('stock'), localized: false }),
         local: generated({ ...double('price'), localized: true }),
       },
@@ -169,14 +169,14 @@ test(
 )
 
 test('generated documents still block deleting live dependencies and report retained historical references after unlinking', () => {
-  const orders = Model.collection({
+  const orders = Model({
     name: 'quotes',
     lifecycle: { drafts: true, revisions: true },
     localization: 'none',
-    fields: {
+    schema: {
       count: number({}),
       amount: generated(double('count')),
-      offer: reference('offers'),
+      offer: relationship({ model: 'offers' }),
     },
   })
   return customScenario([catalog, orders], async ({ services: { api } }) => {

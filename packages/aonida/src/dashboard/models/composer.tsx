@@ -1,10 +1,11 @@
+import { useEditorView, useEditorInstance } from './editor-form.js'
+import { Page } from '../layouts/page.js'
 import { Children, createContext, isValidElement, useContext, type ReactNode } from 'react'
-import { useFormContext } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import type { DashboardField } from 'aonida/contracts/dashboard'
 import { Tabs as Controls } from '../components/ui/tabs.js'
 import { Button } from '../components/ui/button.js'
-import { EditorState, FieldState, useForm } from './view-state.js'
+import { useActiveField, useForm } from './view-state.js'
 
 type Content = { children?: ReactNode }
 type SectionProps = Content & { title?: ReactNode }
@@ -34,10 +35,15 @@ function useScope() {
 }
 
 // Called inside the evaluated field scope, after visibility and permission checks.
-export function FieldContent({ name, children }: Content & { name: string }) {
+export function FieldContent({ field, disabled, children }: Content & { field: DashboardField; disabled: boolean }) {
+  const { control } = useEditorInstance()
+  const name = field.name
   const override = useContext(Replacement)
   if (!override || (override.name !== name && !name.endsWith('.' + override.name))) return children
-  return <Replacement.Provider value={null}>{override.render({ renderDefault: () => children })}</Replacement.Provider>
+  return <control.AppField name={name}>{api => {
+    Object.assign(api, { presentation: { field, disabled } })
+    return <Replacement.Provider value={null}>{override.render({ renderDefault: () => children })}</Replacement.Provider>
+  }}</control.AppField>
 }
 
 type FieldProps = { name: string; render?(props: Override): ReactNode }
@@ -65,7 +71,7 @@ export function Group({ name, children }: Content & { name: string }) {
 
 function GroupFields({ field, children }: Content & { field: DashboardField }) {
   const { renderField } = useScope()
-  const readOnly = !!useContext(FieldState)?.disabled || !!field.admin?.readOnly
+  const readOnly = !!useActiveField()?.disabled || !!field.admin?.readOnly
   const fields = field.fields ?? []
   const child = (item: DashboardField) => renderField({ ...item, name: field.name + '.' + item.name,
     path: field.path + '.' + item.name, readOnly: readOnly || !!item.readOnly })
@@ -80,8 +86,6 @@ export function ArrayField(props: FieldProps) {
   return <Field {...props} />
 }
 
-export function Main({ children }: Content) { return <div className="grid min-w-0 content-start gap-4">{children}</div> }
-export function Aside({ children }: Content) { return <aside className="grid min-w-0 content-start gap-4">{children}</aside> }
 export function Header({ children }: Content) { return <header className="flex items-center gap-2">{children}</header> }
 export function Footer({ children }: Content) { return <footer className="flex justify-end gap-2 lg:col-span-full">{children}</footer> }
 export function Row({ children }: Content) { return <div className="grid gap-3 sm:grid-flow-col sm:auto-cols-fr">{children}</div> }
@@ -94,7 +98,7 @@ export function Collapsible({ title, children }: SectionProps) { return <details
 
 export function Submit({ children }: Content) {
   const { t } = useTranslation('dashboard')
-  const state = useContext(EditorState)
+  const state = useEditorView()
   if (!state) throw new Error('Submit requires a form')
   return <Button type="button" disabled={state.readOnly || state.locked}
     onClick={() => void state.submit().catch(() => undefined)}>{children ?? t('common.actions.save')}</Button>
@@ -102,8 +106,8 @@ export function Submit({ children }: Content) {
 
 export function Reset({ children }: Content) {
   const { t } = useTranslation('dashboard')
-  const { reset } = useFormContext()
-  const state = useContext(EditorState)
+  const { reset } = useEditorInstance()
+  const state = useEditorView()
   return <Button type="button" variant="secondary" disabled={!state || state.readOnly || state.locked}
     onClick={() => reset()}>{children ?? t('common.actions.discard')}</Button>
 }
@@ -139,5 +143,5 @@ export interface ComposerConfig { main: Region; aside?: Region }
 export function Layout({ config }: { config: ComposerConfig }) {
   const region = (items: Region) => items.map((item, index) => typeof item === 'string' ? <Field key={item} name={item} /> :
     <Tabs key={index}>{item.tabs.map(tab => <Tabs.Item key={tab.label} label={tab.label}><Fields names={tab.fields} /></Tabs.Item>)}</Tabs>)
-  return <><Main>{region(config.main)}</Main>{config.aside && <Aside>{region(config.aside)}</Aside>}</>
+  return <Page><Page.Main>{region(config.main)}</Page.Main>{!!config.aside?.length && <Page.Aside>{region(config.aside)}</Page.Aside>}</Page>
 }

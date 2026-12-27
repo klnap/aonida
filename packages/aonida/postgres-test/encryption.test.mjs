@@ -8,11 +8,11 @@ import { compilePostgresSchema, postgres } from '../src/database/postgres/index.
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 import { Model, text, email, boolean, number, json, group, datetime, bigInteger, decimal, array, date } from '../src/models/declarations.js'
 
-const customer = Model.collection({ name: 'customer', encrypted: true, localization: 'none',
-  fields: { email: email({ unique: true }), publicName: text({ encrypted: false }), notes: text(),
-    active: boolean(), balance: number(), details: json(), contact: group({ fields: { name: text() } }) } })
-const memo = Model.collection({ name: 'memo', localization: 'none', lifecycle: { drafts: true, revisions: true },
-  fields: { title: text({ encrypted: true, index: true }), category: text() } })
+const customer = Model({ name: 'customer', encrypted: true, localization: 'none',
+  schema: { email: email({ unique: true }), publicName: text({ encrypted: false }), notes: text(),
+    active: boolean(), balance: number(), details: json(), contact: group({ schema: { name: text() } }) } })
+const memo = Model({ name: 'memo', localization: 'none', lifecycle: { drafts: true, revisions: true },
+  schema: { title: text({ encrypted: true, index: true }), category: text() } })
 const key = randomBytes(32).toString('base64')
 const config = { models: [customer, memo], encryption: { key } }
 const secret = 'confidential-Łódź'
@@ -70,9 +70,9 @@ test('draft, publication and revision projections compare logical values', () =>
 }), 60000)
 
 test('locale and document identity bind protected values, including revisions', () => withDatabase(async (url, sql) => {
-  const definition = { encryption: { key }, models: [Model.collection({ name: 'notice',
+  const definition = { encryption: { key }, models: [Model({ name: 'notice',
     localization: 'field', encrypted: true, lifecycle: { drafts: true, revisions: true },
-    fields: { title: text({ localized: true, unique: true }), notes: text() } })] }
+    schema: { title: text({ localized: true, unique: true }), notes: text() } })] }
   const app = await fixture(url, definition)
   try {
     const { api } = app
@@ -91,8 +91,8 @@ test('locale and document identity bind protected values, including revisions', 
 import { maintainEncryption, transitionMarker } from '../src/database/postgres/encryption-maintenance.js'
 
 test('owner-staged conversion survives interruption and rotation leaves editorial versions intact', () => withDatabase(async (url, sql) => {
-  const define = encrypted => ({ models: [Model.collection({ name: 'contract', localization: 'none',
-    lifecycle: { drafts: true, revisions: true }, fields: { notes: text({ encrypted }) } })], encryption: { key } })
+  const define = encrypted => ({ models: [Model({ name: 'contract', localization: 'none',
+    lifecycle: { drafts: true, revisions: true }, schema: { notes: text({ encrypted }) } })], encryption: { key } })
   const original = await fixture(url, define(false))
   const model = 'contract'
   const ids = []
@@ -142,11 +142,11 @@ test('owner-staged conversion survives interruption and rotation leaves editoria
 }), 60000)
 
 test('module relocation, rollback, access and non-public history stay independent of key selection', () => withDatabase(async (url, sql) => {
-  const definition = Model.collection({ name: 'agreement', localization: 'none',
+  const definition = Model({ name: 'agreement', localization: 'none',
     lifecycle: { drafts: false, revisions: true },
-    fields: { title: text({ encrypted: true }), secret: text({ encrypted: true, sensitive: true }),
+    schema: { title: text({ encrypted: true }), secret: text({ encrypted: true, sensitive: true }),
       account: text(), contact: email({ encrypted: true }) },
-    indexes: [{ fields: ['account','contact'], unique: true }],
+    indexes: [{ on: ['account','contact'], unique: true }],
     access: { read: { account: { eq: 'allowed' } }, revision: { account: { eq: 'allowed' } } } })
   const setup = { models: [definition], encryption: { key } }
   const first = await fixture(url, setup)
@@ -182,8 +182,8 @@ test('module relocation, rollback, access and non-public history stay independen
 
 import { preparePostgresSearch, backfillPostgresSearch } from '../src/database/postgres/search-provisioning.js'
 test('a protected cutover requires a complete projection rebuild and excludes the former search source', () => withDatabase(async (url, sql) => {
-  const definition = encrypted => ({ models: [Model.collection({ name: 'supplier', localization: 'none',
-    fields: { name: text({ encrypted }), category: text() } })], encryption: { key } })
+  const definition = encrypted => ({ models: [Model({ name: 'supplier', localization: 'none',
+    schema: { name: text({ encrypted }), category: text() } })], encryption: { key } })
   const before = definition(false)
   const app = await fixture(url, before)
   const reindex = async schema => {
@@ -218,9 +218,9 @@ test('a protected cutover requires a complete projection rebuild and excludes th
 }), 60000)
 
 test('singleton payload retains numeric strings, dates and array order', () => withDatabase(async (url, sql) => {
-  const definition = { encryption: { key }, models: [Model.singleton({ name: 'policy', encrypted: true,
-    localization: 'none', fields: { serial: bigInteger(), amount: decimal({ precision: 28, scale: 18 }),
-      effective: date(), observed: datetime(), members: array({ fields: { name: text() } }) } })] }
+  const definition = { encryption: { key }, models: [Model({ singleton: true, name: 'policy', encrypted: true,
+    localization: 'none', schema: { serial: bigInteger(), amount: decimal({ precision: 28, scale: 18 }),
+      effective: date(), observed: datetime(), members: array({ schema: { name: text() } }) } })] }
   const app = await fixture(url, definition)
   try {
     const data = { serial: '123456789012345678901', amount: '1234567890.123456789012345678',
@@ -234,8 +234,8 @@ test('singleton payload retains numeric strings, dates and array order', () => w
 
 test('inline draft bases, copies and indexed equality survive key retirement', () => withDatabase(async (url, sql) => {
   const model = 'brief'
-  const models = [Model.collection({ name: model, localization: 'none', encrypted: true,
-    lifecycle: { drafts: true, revisions: false }, fields: { title: text({ index: true }), notes: text() } })]
+  const models = [Model({ name: model, localization: 'none', encrypted: true,
+    lifecycle: { drafts: true, revisions: false }, schema: { title: text({ index: true }), notes: text() } })]
   const setup = { models, encryption: { key } }
   const app = await fixture(url, setup)
   let original, copy

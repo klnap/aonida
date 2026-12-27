@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test'
-import { Model, text, reference } from './declarations.js'
+import { Model, text, relationship } from './declarations.js'
 import { embed, imageMap } from './interactive-media.js'
 import { compileAppSchema } from '../application/app-services.js'
 import { validateCandidate } from './validation.js'
@@ -17,10 +17,10 @@ test('embeds accept only strict resource links and no executable markup', () => 
 
 test('image map metadata and geometry share stable rows and reference traversal', async () => {
   const schema = compileAppSchema({ models: [
-    Model.collection({ name: 'upload', localization: 'none', upload: true, fields: { title: text() } }),
-    Model.collection({ name: 'product', fields: { title: text() } }),
-    Model.collection({ name: 'scene', fields: { photo: imageMap({
-      shapes: ['polygon', 'rectangle'], fields: { product: reference('product'), title: text() },
+    Model({ name: 'upload', localization: 'none', upload: true, schema: { title: text() } }),
+    Model({ name: 'product', schema: { title: text() } }),
+    Model({ name: 'scene', schema: { photo: imageMap({
+      shapes: ['polygon', 'rectangle'], fields: { product: relationship({ model: 'product' }), title: text() },
     }) } }),
   ] })
   const model = schema.models.find(item => item.id === 'scene')

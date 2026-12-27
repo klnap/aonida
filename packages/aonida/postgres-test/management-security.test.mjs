@@ -1,14 +1,14 @@
 import { expect, test } from 'vite-plus/test'
 import { scenario, customScenario, indexSearch } from './testing/management.mjs'
 import { Model, text, group } from '../src/models/declarations.js'
-import { fieldPermissionId } from '../../modules/auth/permissions.js'
+import { fieldPermissionId } from '../../modules/auth/index.js'
 
 const model = 'bulletins'
-const bulletins = Model.collection({
+const bulletins = Model({
   name: model,
   localization: 'none',
-  fields: {
-    details: group({ fields: { title: text({}), notes: text({}) } }),
+  schema: {
+    details: group({ schema: { title: text({}), notes: text({}) } }),
     code: text({}),
   },
 })

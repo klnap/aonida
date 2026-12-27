@@ -1,3 +1,4 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
 import { Link } from '@tanstack/react-router'
 import { dashboardRoutes } from 'aonida/dashboard/navigation/dashboard-routes.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
@@ -46,18 +47,27 @@ export function ContentReleasesSettings() {
   }, [client])
   const [editingId, setEditingId] = useState<string>()
   const [editingVersion, setEditingVersion] = useState<number>()
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [selections, setSelections] = useState<Selection[]>([{ model: models[0]?.id ?? '', ids: [], operation: initialOperation(models[0]?.id) }])
-  const [selectedLocales, setSelectedLocales] = useState<string[]>([bootstrap.data?.defaultLocale ?? bootstrap.data?.locales[0] ?? ''].filter(Boolean))
-  const [shared, setShared] = useState(false)
+  const releaseFormDefaults: { selections: Selection[]; selectedLocales: string[] } = { selections: [{ model: models[0]?.id ?? '', ids: [], operation: initialOperation(models[0]?.id) }], selectedLocales: [bootstrap.data?.defaultLocale ?? bootstrap.data?.locales[0] ?? ''].filter(Boolean) }
+  const releaseForm = useAppForm({ defaultValues: { name: '', description: '', shared: false, scheduleAt: '', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', ...releaseFormDefaults } })
+  const nameField = useField({ form: releaseForm, name: 'name' })
+  const name = nameField.state.value
+  const descriptionField = useField({ form: releaseForm, name: 'description' })
+  const description = descriptionField.state.value
+  const selectionsField = useField({ form: releaseForm, name: 'selections' })
+  const selections = selectionsField.state.value
+  const selectedLocalesField = useField({ form: releaseForm, name: 'selectedLocales' })
+  const selectedLocales = selectedLocalesField.state.value
+  const sharedField = useField({ form: releaseForm, name: 'shared' })
+  const shared = sharedField.state.value
+  const scheduleAtField = useField({ form: releaseForm, name: 'scheduleAt' })
+  const scheduleAt = scheduleAtField.state.value
+  const timeZoneField = useField({ form: releaseForm, name: 'timeZone' })
+  const timeZone = timeZoneField.state.value
   const [reviewedEntries, setReviewedEntries] = useState<Map<string, DashboardContentReleaseEntry>>(new Map())
   const [revisionSelections, setRevisionSelections] = useState<Map<string, string>>(new Map())
   const [baselineLocales, setBaselineLocales] = useState<string[]>([])
   const [baselineShared, setBaselineShared] = useState(false)
-  const [scheduleAt, setScheduleAt] = useState('')
-  const [timeZone, setTimeZone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
-  useEffect(() => { if (bootstrap.data?.project.defaultSchedulingTimeZone) setTimeZone(bootstrap.data.project.defaultSchedulingTimeZone) }, [bootstrap.data?.project.defaultSchedulingTimeZone])
+  useEffect(() => { if (bootstrap.data?.project.defaultSchedulingTimeZone) timeZoneField.handleChange(bootstrap.data.project.defaultSchedulingTimeZone) }, [bootstrap.data?.project.defaultSchedulingTimeZone])
   const [busy, setBusy] = useState<string>()
   const [issues, setIssues] = useState<readonly string[]>([])
   const [changes, setChanges] = useState<readonly RevisionChange[]>([])
@@ -77,7 +87,7 @@ export function ContentReleasesSettings() {
   const releaseTable = useDataTable({
     data: [...(releases.data?.results ?? [])], getRowId: release => release.id,
     columns: [
-      releaseColumn.accessor('name', { header: t('settings.contentReleases.name'), cell: ({ row }) => <Button type="button" size="sm" variant="ghost" className="h-auto max-w-full justify-start whitespace-normal text-start" onClick={() => { setSelected(row.original); if (row.original.timeZone) setTimeZone(row.original.timeZone); setIssues([]) }}>{row.original.name}</Button> }),
+      releaseColumn.accessor('name', { header: t('settings.contentReleases.name'), cell: ({ row }) => <Button type="button" size="sm" variant="ghost" className="h-auto max-w-full justify-start whitespace-normal text-start" onClick={() => { setSelected(row.original); if (row.original.timeZone) timeZoneField.handleChange(row.original.timeZone); setIssues([]) }}>{row.original.name}</Button> }),
       releaseColumn.accessor('status', { header: t('settings.contentReleases.status'), cell: ({ row }) => <StatusBadge>{t(`settings.contentReleases.statuses.${row.original.status}`)}</StatusBadge> }),
       releaseColumn.accessor(row => row.entries.length, { id: 'items', header: t('settings.contentReleases.items') }),
       releaseColumn.accessor('updatedAt', { header: t('settings.contentReleases.updated'), cell: ({ row }) => new Date(row.original.updatedAt).toLocaleString() }),
@@ -85,7 +95,7 @@ export function ContentReleasesSettings() {
   })
 
   useEffect(() => {
-    if (!selectedLocales.length && bootstrap.data?.locales.length) setSelectedLocales([bootstrap.data.defaultLocale ?? bootstrap.data.locales[0]!])
+    if (!selectedLocales.length && bootstrap.data?.locales.length) selectedLocalesField.handleChange([bootstrap.data.defaultLocale ?? bootstrap.data.locales[0]!])
   }, [bootstrap.data, selectedLocales.length])
 
   async function create() {
@@ -113,7 +123,7 @@ export function ContentReleasesSettings() {
       const created = editingId
         ? await client.updateContentRelease(editingId, { ...payload, expectedVersion: editingVersion ?? 0 })
         : await client.createContentRelease(payload)
-      setName(''); setDescription(''); setSelections([{ model: models[0]?.id ?? '', ids: [], operation: initialOperation(models[0]?.id) }]); setSelected(created); setEditingId(undefined); setEditingVersion(undefined); setReviewedEntries(new Map()); setRevisionSelections(new Map()); setBaselineLocales([]); setChanges([]); setReviewed(false)
+      nameField.handleChange(''); descriptionField.handleChange(''); selectionsField.handleChange([{ model: models[0]?.id ?? '', ids: [], operation: initialOperation(models[0]?.id) }]); setSelected(created); setEditingId(undefined); setEditingVersion(undefined); setReviewedEntries(new Map()); setRevisionSelections(new Map()); setBaselineLocales([]); setChanges([]); setReviewed(false)
       await queryClient.invalidateQueries({ queryKey: releaseKey })
       await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] })
     } catch (cause) { setError(cause) }
@@ -172,17 +182,17 @@ export function ContentReleasesSettings() {
     finally { setBusy(undefined) }
   }
 
-  return <Page><Page.Header title={t('settings.contentReleases.title')} subtitle={t('settings.contentReleases.description')} /><Page.Body>
+  return <Page><Page.Header><div className="min-w-0"><Page.Title>{t('settings.contentReleases.title')}</Page.Title><Page.Description>{t('settings.contentReleases.description')}</Page.Description></div></Page.Header><Page.Main>
     {error !== undefined && <Alert variant="destructive"><AlertTitle>{t('settings.contentReleases.actionFailed')}</AlertTitle><AlertDescription>{messageText(t, error)}</AlertDescription></Alert>}
     <Section><Section.Header><div><h2 className="font-medium text-ui-fg-base">{editingId ? t('settings.contentReleases.edit') : t('settings.contentReleases.create')}</h2><p className="mt-1 text-sm text-ui-fg-subtle">{t('settings.contentReleases.reviewHint')}</p></div></Section.Header><Section.Body>
       <form className="grid max-w-4xl gap-4" onSubmit={event => { event.preventDefault(); void create() }}>
-        <label className="grid gap-1 text-sm">{t('settings.contentReleases.name')}<Input required maxLength={160} value={name} onChange={event => setName(event.target.value)} /></label>
-        <label className="grid gap-1 text-sm">{t('settings.contentReleases.descriptionField')}<Input maxLength={2000} value={description} onChange={event => setDescription(event.target.value)} /></label>
+        <label className="grid gap-1 text-sm">{t('settings.contentReleases.name')}<Input required maxLength={160} value={name} onChange={event => nameField.handleChange(event.target.value)} /></label>
+        <label className="grid gap-1 text-sm">{t('settings.contentReleases.descriptionField')}<Input maxLength={2000} value={description} onChange={event => descriptionField.handleChange(event.target.value)} /></label>
         {selections.map((selection, index) => {
           const model = models.find(item => item.id === selection.model)
           return <div key={index} className="grid gap-3 rounded-md border border-ui-border-base p-3 sm:grid-cols-[12rem_1fr_12rem]">
-            <label className="grid gap-1 text-sm">{t('settings.contentReleases.collection')}<Select value={selection.model} onValueChange={value => setSelections(current => current.map((item, row) => row === index ? { ...item, model: value ?? '', ids: [], operation: initialOperation(value ?? '') } : item))}><Select.Trigger><Select.Value /></Select.Trigger><Select.Content>{models.map(item => <Select.Item key={item.id} value={item.id}>{item.labels?.plural ?? item.label}</Select.Item>)}</Select.Content></Select></label>
-            {model && <RelationshipPicker client={client} model={model.id} label={t('settings.contentReleases.documents')} value={selection.ids} multiple stage="draft" onChange={value => setSelections(current => current.map((item, row) => row === index ? { ...item, ids: Array.isArray(value) ? value : value ? [value] : [] } : item))} />}
+            <label className="grid gap-1 text-sm">{t('settings.contentReleases.collection')}<Select value={selection.model} onValueChange={value => selectionsField.handleChange(current => current.map((item, row) => row === index ? { ...item, model: value ?? '', ids: [], operation: initialOperation(value ?? '') } : item))}><Select.Trigger><Select.Value /></Select.Trigger><Select.Content>{models.map(item => <Select.Item key={item.id} value={item.id}>{item.labels?.plural ?? item.label}</Select.Item>)}</Select.Content></Select></label>
+            {model && <RelationshipPicker client={client} model={model.id} label={t('settings.contentReleases.documents')} value={selection.ids} multiple stage="draft" onChange={value => selectionsField.handleChange(current => current.map((item, row) => row === index ? { ...item, ids: Array.isArray(value) ? value : value ? [value] : [] } : item))} />}
             {model?.lifecycle?.revisions && dashboardActions(model).restore && selection.operation === 'publish' && selection.ids.map(documentId => (model.localization === 'none' ? [undefined] : selectedLocales.filter(locale => (model.effectiveLocales ?? bootstrap.data?.locales ?? []).includes(locale))).map(locale => {
               const scopeIndex = revisionScopes.findIndex(scope => scope.model === model.id && scope.documentId === documentId && scope.locale === locale)
               const result = scopeIndex < 0 ? undefined : revisionQueries[scopeIndex]?.data
@@ -190,15 +200,15 @@ export function ContentReleasesSettings() {
               const currentRevision = revisionSelections.get(key) ?? reviewedEntries.get(entryKey(model.id, documentId))?.revisionIds?.[locale ? reviewedEntries.get(entryKey(model.id, documentId))?.locales.indexOf(locale) ?? -1 : 0] ?? ''
               return <label key={key} className="grid gap-1 text-sm sm:col-span-3">{t('settings.contentReleases.revisionFor', { documentId, locale: locale ?? t('settings.contentReleases.document') })}<Select value={currentRevision || '__working__'} onValueChange={value => setRevisionSelections(current => { const next = new Map(current); if (!value || value === '__working__') next.delete(key); else next.set(key, value); return next })}><Select.Trigger><Select.Value /></Select.Trigger><Select.Content><Select.Item value="__working__">{t('settings.contentReleases.workingVersion')}</Select.Item>{(result?.results ?? []).filter(revision => revision.operation !== 'delete' && revision.locale === locale).map(revision => <Select.Item key={revision.id} value={revision.id}>{t('settings.contentReleases.revisionOption', { version: revision.version, date: new Date(revision.createdAt).toLocaleString() })}</Select.Item>)}</Select.Content></Select></label>
             }))}
-            <label className="grid gap-1 text-sm">{t('settings.contentReleases.operation')}<Select value={selection.operation} onValueChange={value => setSelections(current => current.map((item, row) => row === index ? { ...item, operation: (value ?? 'publish') as 'publish' | 'unpublish' } : item))}><Select.Trigger><Select.Value /></Select.Trigger><Select.Content>{model && dashboardActions(model).publish && <Select.Item value="publish">{t('settings.contentReleases.publish')}</Select.Item>}{model && dashboardActions(model).unpublish && <Select.Item value="unpublish">{t('settings.contentReleases.unpublish')}</Select.Item>}</Select.Content></Select></label>
-            <Button className="sm:col-span-3 sm:justify-self-start" type="button" variant="ghost" onClick={() => setSelections(current => current.filter((_, row) => row !== index))} disabled={selections.length === 1}>{t('settings.contentReleases.removeSelection')}</Button>
+            <label className="grid gap-1 text-sm">{t('settings.contentReleases.operation')}<Select value={selection.operation} onValueChange={value => selectionsField.handleChange(current => current.map((item, row) => row === index ? { ...item, operation: (value ?? 'publish') as 'publish' | 'unpublish' } : item))}><Select.Trigger><Select.Value /></Select.Trigger><Select.Content>{model && dashboardActions(model).publish && <Select.Item value="publish">{t('settings.contentReleases.publish')}</Select.Item>}{model && dashboardActions(model).unpublish && <Select.Item value="unpublish">{t('settings.contentReleases.unpublish')}</Select.Item>}</Select.Content></Select></label>
+            <Button className="sm:col-span-3 sm:justify-self-start" type="button" variant="ghost" onClick={() => selectionsField.handleChange(current => current.filter((_, row) => row !== index))} disabled={selections.length === 1}>{t('settings.contentReleases.removeSelection')}</Button>
           </div>
         })}
-        <div className="flex flex-wrap gap-3"><Button type="button" variant="secondary" onClick={() => setSelections(current => [...current, { model: models[0]?.id ?? '', ids: [], operation: initialOperation(models[0]?.id) }])}>{t('settings.contentReleases.addCollection')}</Button>
-          <fieldset className="grid gap-2 text-sm"><legend>{t('settings.contentReleases.locales')}</legend><div className="flex flex-wrap gap-3">{(bootstrap.data?.locales ?? []).map(code => <label key={code} className="flex items-center gap-2"><input type="checkbox" checked={selectedLocales.includes(code)} onChange={event => setSelectedLocales(current => event.target.checked ? [...new Set([...current, code])] : current.filter(item => item !== code))} />{bootstrap.data?.localeMetadata?.[code]?.label ?? code}</label>)}</div></fieldset>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={shared} onChange={event => setShared(event.target.checked)} />{t('settings.contentReleases.includeShared')}</label>
+        <div className="flex flex-wrap gap-3"><Button type="button" variant="secondary" onClick={() => selectionsField.handleChange(current => [...current, { model: models[0]?.id ?? '', ids: [], operation: initialOperation(models[0]?.id) }])}>{t('settings.contentReleases.addCollection')}</Button>
+          <fieldset className="grid gap-2 text-sm"><legend>{t('settings.contentReleases.locales')}</legend><div className="flex flex-wrap gap-3">{(bootstrap.data?.locales ?? []).map(code => <label key={code} className="flex items-center gap-2"><input type="checkbox" checked={selectedLocales.includes(code)} onChange={event => selectedLocalesField.handleChange(current => event.target.checked ? [...new Set([...current, code])] : current.filter(item => item !== code))} />{bootstrap.data?.localeMetadata?.[code]?.label ?? code}</label>)}</div></fieldset>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={shared} onChange={event => sharedField.handleChange(event.target.checked)} />{t('settings.contentReleases.includeShared')}</label>
         </div>
-        <div className="flex gap-2"><Button type="submit" loading={busy === 'create'} disabled={!models.length || selections.every(item => !item.ids.length)}>{editingId ? t('settings.contentReleases.save') : t('settings.contentReleases.create')}</Button>{editingId && <Button type="button" variant="secondary" onClick={() => { setEditingId(undefined); setEditingVersion(undefined); setName(''); setDescription(''); setSelections([{ model: models[0]?.id ?? '', ids: [], operation: initialOperation(models[0]?.id) }]); setReviewedEntries(new Map()); setBaselineLocales([]); setBaselineShared(false) }}>{t('settings.contentReleases.cancel')}</Button>}</div>
+        <div className="flex gap-2"><Button type="submit" loading={busy === 'create'} disabled={!models.length || selections.every(item => !item.ids.length)}>{editingId ? t('settings.contentReleases.save') : t('settings.contentReleases.create')}</Button>{editingId && <Button type="button" variant="secondary" onClick={() => { setEditingId(undefined); setEditingVersion(undefined); nameField.handleChange(''); descriptionField.handleChange(''); selectionsField.handleChange([{ model: models[0]?.id ?? '', ids: [], operation: initialOperation(models[0]?.id) }]); setReviewedEntries(new Map()); setBaselineLocales([]); setBaselineShared(false) }}>{t('settings.contentReleases.cancel')}</Button>}</div>
       </form>
     </Section.Body></Section>
     <Section><Section.Header><h2 className="font-medium text-ui-fg-base">{t('settings.contentReleases.workspace')}</h2></Section.Header><Section.Body>
@@ -218,15 +228,15 @@ export function ContentReleasesSettings() {
           const grouped = new Map<string, Selection>()
           for (const entry of selected.entries) { const key = `${entry.model}\0${entry.operation}\0${[...entry.locales].sort().join(',')}\0${entry.includeShared}`; const row = grouped.get(key) ?? { model: entry.model, operation: entry.operation, ids: [] }; grouped.set(key, { ...row, ids: [...row.ids, entry.documentId] }) }
           const locales = [...new Set(selected.entries.flatMap(entry => entry.locales))]
-          setName(selected.name); setDescription(selected.description ?? ''); setSelections([...grouped.values()]); setSelectedLocales(locales); setBaselineLocales(locales); setShared(selected.entries.every(entry => entry.includeShared)); setBaselineShared(selected.entries.every(entry => entry.includeShared)); setReviewedEntries(new Map(selected.entries.map(entry => [entryKey(entry.model, entry.documentId), entry]))); setRevisionSelections(new Map(selected.entries.flatMap(entry => (entry.revisionIds ?? []).map((id, index) => [revisionKey(entry.model, entry.documentId, entry.locales[index]), id] as const)))); setEditingId(selected.id); setEditingVersion(selected.version); setSelected(undefined)
+          nameField.handleChange(selected.name); descriptionField.handleChange(selected.description ?? ''); selectionsField.handleChange([...grouped.values()]); selectedLocalesField.handleChange(locales); setBaselineLocales(locales); sharedField.handleChange(selected.entries.every(entry => entry.includeShared)); setBaselineShared(selected.entries.every(entry => entry.includeShared)); setReviewedEntries(new Map(selected.entries.map(entry => [entryKey(entry.model, entry.documentId), entry]))); setRevisionSelections(new Map(selected.entries.flatMap(entry => (entry.revisionIds ?? []).map((id, index) => [revisionKey(entry.model, entry.documentId, entry.locales[index]), id] as const)))); setEditingId(selected.id); setEditingVersion(selected.version); setSelected(undefined)
         }}>{t('settings.contentReleases.edit')}</Button>}
         <Table containerProps={{ role: 'region', tabIndex: 0, 'aria-label': t('settings.contentReleases.items') }}><TableHeader><TableRow><TableHead>{t('settings.contentReleases.collection')}</TableHead><TableHead>{t('settings.contentReleases.document')}</TableHead><TableHead>{t('settings.contentReleases.operation')}</TableHead><TableHead>{t('settings.contentReleases.revision')}</TableHead></TableRow></TableHeader><TableBody>{selected.entries.map(entry => <TableRow key={`${entry.model}/${entry.documentId}/${entry.locales.join(',')}`}><TableCell>{entry.model}</TableCell><TableCell>{entry.documentId}{entry.locales.length ? ` · ${entry.locales.join(', ')}` : ''}</TableCell><TableCell>{t(`settings.contentReleases.${entry.operation}`)}</TableCell><TableCell>{entry.revisionIds?.length ? entry.revisionIds.map((id, index) => `${entry.locales[index] ?? 'document'}: ${id}`).join(', ') : `v${entry.expectedVersion}`}{entry.includeShared ? ` · ${t('settings.contentReleases.shared')}` : ''}</TableCell></TableRow>)}</TableBody></Table>
         {issues.length > 0 && <Alert variant="destructive"><AlertTitle>{t('settings.contentReleases.reviewRequired')}</AlertTitle><AlertDescription><ul className="list-disc ps-5">{issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul></AlertDescription></Alert>}
         {reviewed && <section className="grid gap-2"><h3 className="font-medium">{t('settings.contentReleases.review')}</h3>{changes.length ? <RevisionChangeList changes={changes} metadata={bootstrap.data?.localeMetadata} before={t('editor.fields.publishedValue')} after={t('editor.fields.workingValue')} /> : <p className="text-sm text-ui-fg-subtle">{t('editor.document.comparisonChanges', { count: 0 })}</p>}</section>}
         {selected.failure && <Alert variant="destructive"><AlertTitle>{selected.failure.code}</AlertTitle><AlertDescription>{selected.failure.message}</AlertDescription></Alert>}
         {['draft', 'scheduled'].includes(selected.status) && <div className="flex flex-wrap gap-2">{available(selected) && selected.status === 'draft' && <><Button type="button" variant="secondary" loading={busy === 'review'} onClick={() => void mutate(selected, 'review')}>{t('settings.contentReleases.review')}</Button><Button type="button" loading={busy === 'publish'} onClick={() => void mutate(selected, 'publish')}>{t('settings.contentReleases.publishNow')}</Button></>}
-          <label className="grid gap-1 text-sm">{t('settings.contentReleases.scheduledAt')}<Input type="datetime-local" value={scheduleAt} onChange={event => setScheduleAt(event.target.value)} /></label>
-          <label className="grid gap-1 text-sm">{t('settings.schedules.timeZone')}<Select value={timeZone} onValueChange={value => setTimeZone(value ?? 'UTC')}><Select.Trigger aria-label={t('settings.schedules.timeZone')}><Select.Value /></Select.Trigger><Select.Content className="max-h-(--available-height) overflow-y-auto">{releaseTimeZones(timeZone).map(zone => <Select.Item key={zone} value={zone}>{zone}</Select.Item>)}</Select.Content></Select></label>
+          <label className="grid gap-1 text-sm">{t('settings.contentReleases.scheduledAt')}<Input type="datetime-local" value={scheduleAt} onChange={event => scheduleAtField.handleChange(event.target.value)} /></label>
+          <label className="grid gap-1 text-sm">{t('settings.schedules.timeZone')}<Select value={timeZone} onValueChange={value => timeZoneField.handleChange(value ?? 'UTC')}><Select.Trigger aria-label={t('settings.schedules.timeZone')}><Select.Value /></Select.Trigger><Select.Content className="max-h-(--available-height) overflow-y-auto">{releaseTimeZones(timeZone).map(zone => <Select.Item key={zone} value={zone}>{zone}</Select.Item>)}</Select.Content></Select></label>
           {available(selected) && <Button type="button" variant="secondary" loading={busy === 'schedule' || busy === 'reschedule'} onClick={() => void mutate(selected, selected.status === 'scheduled' ? 'reschedule' : 'schedule')}>{selected.status === 'scheduled' ? t('settings.contentReleases.reschedule') : t('settings.contentReleases.schedule')}</Button>}
           {selected.status === 'scheduled' && <Button type="button" variant="destructive" loading={busy === 'cancel'} onClick={() => void mutate(selected, 'cancel')}>{t('settings.contentReleases.cancel')}</Button>}</div>}
         {available(selected) && selected.status === 'failed' && <Button type="button" variant="secondary" loading={busy === 'retry'} onClick={() => void mutate(selected, 'retry')}>{t('settings.contentReleases.retry')}</Button>}
@@ -234,7 +244,7 @@ export function ContentReleasesSettings() {
         {!!selected.history?.length && <section><h3 className="font-medium">{t('settings.contentReleases.execution')}</h3><ol className="mt-2 grid gap-2">{selected.history.map(item => <li key={item.id} className="rounded-md border border-ui-border-base p-3 text-sm"><div className="flex justify-between gap-3"><span>{item.status}</span><time>{new Date(item.startedAt).toLocaleString()}</time></div>{item.error && <p className="mt-1 text-ui-tag-red-text">{item.error.code}: {item.error.message}</p>}</li>)}</ol></section>}
       </div>}
     </Drawer.Body></Drawer.Content></Drawer.Root>
-  </Page.Body></Page>
+  </Page.Main></Page>
 }
 
 function releaseTimeZones(current: string): string[] {

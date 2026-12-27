@@ -1,6 +1,6 @@
 import type { CompiledField, CompiledSchema } from "aonida/models/schema"
 import type { MachineActor } from 'aonida/contracts/actor'
-import type { PublishableFieldGrant, PublishableModelGrant, SecretFieldGrant } from "../../auth/authorization.js"
+import type { PublishableFieldGrant, PublishableModelGrant, SecretFieldGrant } from "../../auth/index.js"
 import type { ContentAPI } from './index.js'
 import { ContentError } from './types.js'
 import type { ContentDraftGrant } from './types.js'

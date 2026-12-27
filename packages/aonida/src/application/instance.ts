@@ -1,3 +1,8 @@
+import {
+  actorOperationContext, allSecretFieldPermissions, authorizeAccess, authorizeApplicationDocument,
+  authorizeMediaAccess, type AuthContext,
+  type authModule, type OperationAccess,
+} from '../../../modules/auth/index.js'
 import { documentReads, guardEffects, inQuery, queryViolation, runQuery } from './query.js'
 import { executionView, activate, deactivate, withinApp } from './runtime.js'
 import { tagFacade, type Tags } from './tags.js'
@@ -17,7 +22,6 @@ import { isOperationError, OperationError, ValidationError, validationIssuesFrom
 import type { TrustedActor } from '../contracts/actor.js'
 import type { JobEnqueueOptions, JobExecution, JobScheduleInput, JobsAPI } from '../../../modules/jobs/jobs.js'
 import type { LocalTransactionAPI, OperationContext } from '../../../modules/content/types.js'
-import type { ActorResult } from '../../../modules/auth/authentication.js'
 import type { AppConfig } from './config.js'
 import { createAppResources } from './lifecycle.js'
 import type { AppResources } from './lifecycle.js'
@@ -28,16 +32,9 @@ import type { ProjectAPI } from '../../../modules/localization/localization.js'
 import type { TranslationAPI } from '../../../modules/localization/translation.js'
 import type { StorageAdapter, StorageAPI, StorageInstances } from '../providers/storage/types.js'
 import type { EmailService } from '../providers/email/index.js'
-import type { Authentication } from '../../../modules/auth/authentication.js'
-import type { OperationAccess } from '../../../modules/auth/authorization.js'
-import { authorizeAccess } from '../../../modules/auth/authorization.js'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
 import type { ImportExportAPI } from '../../../modules/content-transfer/contracts.js'
 import type { ModuleResolver } from '../models/types.js'
-import { authorizeMediaAccess } from '../../../modules/auth/management-policy.js'
-import { allSecretFieldPermissions } from '../../../modules/auth/field-access.js'
-import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
-import { actorOperationContext } from '../../../modules/auth/operation-context.js'
 
 type ContextInput<T> = T extends object ? Omit<T, 'context'> : T
 type BoundService<T> = {
@@ -77,7 +74,7 @@ interface OperationPolicy<Input, Output> {
   authorizeReplay?(args: { input: Input; result: Output; actor: TrustedActor; documents: Pick<AppContext['documents'], 'findById'> }): Promise<boolean> | boolean
 }
 
-interface OperationBase<Input, Output, Raw> extends OperationPolicy<Input, Output> {
+export interface OperationBase<Input, Output, Raw> extends OperationPolicy<Input, Output> {
   readonly kind: 'query' | 'mutation'
   /** All effects, including hooks and nested Operations, participate in the local transaction. */
   readonly workflow?: 'transactional'
@@ -186,12 +183,7 @@ export interface AppAPI extends ModelActions {
 }
 
 const systemIdentity = Object.freeze({ type: 'system', id: 'system' } as const)
-export interface AppAuth {
-  readonly actor: TrustedActor | Readonly<{ type: 'worker'; id: string; initiatedBy?: string }> | typeof systemIdentity | undefined
-  readonly user: AppContext['user']
-  authenticate(request: Request, provider?: string): Promise<ActorResult>
-  status(): ReturnType<Authentication['status']>
-}
+type AuthServices = import('../models/module-definition.js').ModuleAPIOf<typeof authModule>
 export type AppLocale = ProjectAPI & TranslationAPI
 export type AppImportExport = Pick<ImportExportAPI, 'inspect'> & {
   validate(input: Omit<Parameters<ImportExportAPI['validate']>[0], 'authorization'>): ReturnType<ImportExportAPI['validate']>
@@ -222,9 +214,8 @@ export interface App {
   withRequest<T>(request: Request, work: () => T | Promise<T>): Promise<T>
   readonly rateLimit: ReturnType<typeof rateLimiter>
   readonly cache: import('../providers/cache/application.js').ApplicationCache
-  readonly modules: ModuleResolver<Record<string, unknown>>
+  readonly module: ModuleResolver<Record<string, unknown> & { auth: AuthServices }>
   readonly api: AppAPI
-  readonly auth: AppAuth
   readonly notifications: NotificationAPI
   readonly email: EmailService
   readonly media: Media
@@ -299,8 +290,8 @@ type ModuleAPIs<C> = C extends { readonly modules: readonly (infer M)[] }
   ? { [D in M as D extends { readonly name: infer N extends string } ? N : never]:
       import('../models/module-definition.js').ModuleAPIOf<D> }
   : 'modules' extends keyof C ? Record<string, unknown> : Record<never, never>
-export type ConfiguredApp<C> = Omit<App, 'modules' | 'storage' | 'api' | 'jobs' | 'workflows'> & {
-  readonly modules: ModuleResolver<ModuleAPIs<C> & { auth: { current(): AppAuth['actor'] }; rbac: { permissions(): readonly string[] | undefined } }>
+export type ConfiguredApp<C> = Omit<App, 'module' | 'storage' | 'api' | 'jobs' | 'workflows'> & {
+  readonly module: ModuleResolver<ModuleAPIs<C> & { auth: AuthServices }>
   readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
@@ -627,6 +618,21 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         ...(input.highlight ? { meta: { highlights: searchHighlights(data, input.query, [{ path: 'title' }]) } } : {}) })) }
     }))
   }
+  const authContext: AuthContext = {
+    authentication, access: services.accessManagement, origin: resources.origin,
+    readOnly: config.administration?.readOnly === true,
+    assertWritable() {
+      if (inQuery()) throw queryViolation()
+      if (services.execution.current()?.transaction)
+        throw new OperationError('INVALID_OPERATION', 'Authentication writes require an independent request.')
+    },
+    actor() {
+      const scope = services.execution.current()
+      return scope?.actor ?? scope?.worker ?? (scope?.context.actor?.type === 'system' ? systemIdentity : undefined)
+    },
+    request: () => services.execution.current()?.request,
+    profile: () => profile(services.execution.current()?.actor),
+  }
   const publicApp: App = guardEffects({
     rateLimit: rateLimiter(services.database, config.encryption?.namespace, 'application'),
     cache: services.cache,
@@ -639,7 +645,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       }
       // The authentication layer caches by Request identity. Start fresh even
       // when a host reuses a Request after a previous callback has completed.
-      const result = await publicApp.auth.authenticate(new Request(request.url, { headers: request.headers }))
+      const result = await publicApp.module.get('auth').authenticate(new Request(request.url, { headers: request.headers }))
       if (result.status !== 'ok') throw new OperationError(
         result.status === 'rate-limited' ? 'RATE_LIMITED' : result.status === 'unavailable' ? 'DATABASE_CONNECTION_ERROR' : 'RECORD_ACCESS_DENIED',
         'This request requires current authentication.')
@@ -660,7 +666,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
       }
       return track(() => inActorScope(options.actor ?? active?.actor, source, actor => services.tags(command, actor, source)))
     }),
-    modules: modules.resolver,
+    module: modules.resolver,
     api: Object.freeze<AppAPI>({
       execute,
       search: applicationSearch,
@@ -697,17 +703,6 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         return ctx.documents.create(input)
       }),
     }),
-    auth: Object.freeze({
-      get actor() {
-        const scope = services.execution.current()
-        return scope?.actor ?? scope?.worker ?? (scope?.context.actor?.type === 'system' ? systemIdentity : undefined)
-      },
-      get user() { return profile(services.execution.current()?.actor) },
-      authenticate: (request: Request, provider?: string) => track(async () => {
-      if (provider !== undefined) return authentication.external(request, provider)
-      const result = await authentication.actor(request)
-      return result.status === 'forbidden' && !request.headers.has('x-api-key') ? authentication.roleActor(request) : result
-    }), status: () => track(() => authentication.status()) }),
     notifications: Object.freeze({
       ...notifications, send: tracked(notifications.send), prune: tracked(notifications.prune),
     }),
@@ -837,7 +832,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     await modules.initialize(services.modules.ordered, publicApp, moduleShutdown.signal, pending => {
       executions.add(pending)
       void pending.finally(() => executions.delete(pending)).catch(() => undefined)
-    })
+    }, new Map([['auth', authContext]]))
     resources.startDelivery()
   } catch (error) {
     try { await publicApp.close() }

@@ -26,12 +26,13 @@ export interface FieldComparison {
 }
 export type FieldCondition = FieldComparison | { readonly and: readonly FieldCondition[] } |
   { readonly or: readonly FieldCondition[] } | { readonly not: FieldCondition }
+
+// Legacy registry input. Public builders use static presence and contextual validation.
 export type FieldRequirement = FieldCondition | ((context: {
-  readonly document: Readonly<Record<string, JsonValue>>
-  readonly parent: Readonly<Record<string, JsonValue>>
-  readonly path: string
+  readonly data: Readonly<Record<string, JsonValue>>
   readonly locale: string | undefined
-}) => boolean)
+  readonly path: string
+}, parent: Readonly<Record<string, JsonValue>>) => boolean)
 
 export interface FieldAdminConfig {
   /** Three-letter display currency for number fields. Values stay in the configured currency units. */
@@ -83,7 +84,7 @@ export interface ModelAdminConfig {
   readonly tabs?: readonly AdminTabConfig[]
   /** Presentation of the identity column and optional scalar or asset columns. */
   readonly columns?: readonly CollectionColumnConfig[]
-  /** Editor-only layout; elements never become fields or document values. Available only when tabs are not configured. */
+  /** Editor-only layout; elements never become fields or document values. With tabs, only aside rows are allowed. */
   readonly layout?: readonly FormLayoutElement[]
 }
 
@@ -103,6 +104,7 @@ export type FieldInitializer = (context: {
 }) => JsonValue | undefined
 
 export interface FieldBase<TType extends string = string> {
+  readonly allowsNull?: boolean
   readonly name: string
   readonly type: TType
   readonly label?: LocalizedDashboardText
@@ -115,7 +117,7 @@ export interface FieldBase<TType extends string = string> {
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
   readonly filter?: RelationshipFilter
-  /** Zod 4 rules for a supplied value. Requiredness is controlled separately by `required`. */
+  readonly compute?: import("./field-dependencies.js").Compute
   readonly validate?: import('./validation.js').FieldValidation<TType>
   readonly localized?: boolean
   readonly defaultValue?: TType extends 'computed' | 'generated' | 'array' | 'blocks' ? never : JsonValue | FieldInitializer
@@ -164,7 +166,8 @@ export type TelephoneField = FieldBase<'telephone'> & import('./telephone.js').T
 }
 export interface URLField extends FieldBase<'url'> { readonly minLength?: number; readonly maxLength?: number }
 export interface SlugField extends FieldBase<'slug'> {
-  readonly source: string
+  readonly slugResolver?: import('./field-dependencies.js').Compute
+  readonly source?: string
   readonly minLength?: number
   readonly maxLength?: number
 }
@@ -385,7 +388,7 @@ export type ComputationExpression =
   | { readonly op: 'add' | 'subtract' | 'multiply' | 'divide'; readonly left: ComputationExpression; readonly right: ComputationExpression }
   | { readonly op: 'equal' | 'notEqual' | 'lessThan' | 'lessThanOrEqual' | 'greaterThan' | 'greaterThanOrEqual'; readonly left: ComputationExpression; readonly right: ComputationExpression }
   | { readonly op: 'and' | 'or'; readonly values: readonly ComputationExpression[] }
-  | { readonly op: 'not'; readonly value: ComputationExpression }
+  | { readonly op: 'not' | 'uppercase'; readonly value: ComputationExpression }
   | { readonly op: 'if'; readonly condition: ComputationExpression; readonly then: ComputationExpression; readonly else: ComputationExpression }
   | { readonly op: 'lookup'; readonly relation: string; readonly field: string }
   | { readonly op: 'aggregate'; readonly relation: string; readonly field?: string; readonly operation: 'count' | 'sum' | 'average' | 'min' | 'max' }
@@ -525,6 +528,14 @@ export interface ModelIndex {
 }
 
 export interface BaseModel {
+  readonly internal?: boolean
+  readonly provenance?: Readonly<Record<string, 'framework' | 'app' | 'model' | 'capability'>>
+  readonly declared?: boolean
+  readonly plain?: boolean
+  readonly localizeFields?: boolean
+  readonly dashboardDisabled?: boolean
+  readonly timestamps?: boolean | import('./defaults.js').Clocks
+  readonly useAsTitle?: string
   /** Only listed modules may contribute additive fields. The model owner manages their storage. */
   readonly allowExtensions?: readonly string[]
   readonly encrypted?: boolean
@@ -536,7 +547,7 @@ export interface BaseModel {
   /** TypeID prefix for newly created documents. Defaults to the model ID in snake_case. */
   readonly idPrefix?: string
   /** Optional native record conditions. Omit a rule to retain unrestricted model grants. */
-  readonly access?: import("../../../modules/auth/record-access.js").ModelRecordAccess
+  readonly access?: import("../../../modules/auth/index.js").ModelRecordAccess
   readonly search?: import("../../../modules/content/search.js").ModelSearch | false
   readonly fields: readonly Field[]
   /** Zod 4 cross-field rules for the current model data. Keep requiredness on fields. */
@@ -666,17 +677,15 @@ export interface Module {
   readonly __requiresConfiguration?: never
   /** Parsed, immutable app-local options on normalized definitions. */
   readonly options?: Readonly<Record<string, unknown>>
-  /** Private service factories. Keys are local to the owning module. */
-  readonly services?: Readonly<Record<string, (context: ModuleServiceContext) => unknown>>
-  /** Factory for the explicit public module API. */
-  readonly api?: (context: ModuleServiceContext & { readonly services: Readonly<Record<string, unknown>> }) => object
+  /** Functions invoked in this module's App and execution scope. */
+  readonly services?: Readonly<Record<string, (...args: never[]) => unknown>>
   readonly modules?: { readonly required?: readonly string[]; readonly optional?: readonly string[] }
   /**
    * Per-application initialization for module-owned resources. The returned disposer runs once during shutdown,
    * after in-flight application work drains, in reverse dependency order. Keep module services in this module's
    * closure and use the App passed to operations instead of registering them in a global container.
    */
-  readonly setup?: (context: ModuleSetupContext) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>
+  readonly setup?: (context: ModuleServiceContext) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>
   readonly events?: readonly import('../application/instance.js').AppEvent<unknown>[]
   /** Per-app synchronous event subscriptions. Return a disposer when the module owns listener resources. */
   readonly subscriptions?: readonly ((app: import('../application/instance.js').App) => void | (() => void))[]
@@ -718,21 +727,15 @@ export const Module: typeof authorModule = authorModule
 
 export interface ModuleServiceContext<Options = unknown, Peers extends object = Record<string, unknown>> {
   readonly options: Options
-  readonly modules: ModuleResolver<Peers>
-  readonly app: Omit<import('../application/instance.js').App, 'modules' | 'close' | 'processJobs' | 'processOutbox' | 'jobs'> & {
-    readonly modules: ModuleResolver<Peers>
+  readonly module: ModuleResolver<Peers>
+  readonly app: Omit<import('../application/instance.js').App, 'module' | 'close' | 'processJobs' | 'processOutbox' | 'jobs'> & {
+    readonly module: ModuleResolver<Peers>
     readonly jobs: Omit<import('../application/instance.js').App['jobs'], 'processBatch'>
   }
   readonly signal: AbortSignal
   onDispose(dispose: () => void | Promise<void>): void
 }
 
-export interface ModuleSetupContext extends ModuleServiceContext {
-  readonly services: Readonly<Record<string, unknown>>
-  readonly app: import('../application/instance.js').App
-  /** Aborted as shutdown begins so module-owned background work can stop before its disposer runs. */
-  readonly signal: AbortSignal
-}
 
 /** A stable, server-enforced capability contributed by Core or a registered module. */
 export interface PermissionDefinition {
@@ -796,6 +799,7 @@ export interface LocaleMetadata {
 }
 
 export interface AppDefinition {
+  readonly defaults?: { readonly model?: import('./defaults.js').ModelDefaults }
   readonly encryption?: import('../encryption.js').EncryptionConfig
   readonly inactiveModules?: readonly Module[]
   readonly providers?: {

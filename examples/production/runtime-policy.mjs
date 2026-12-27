@@ -9,7 +9,7 @@ const buildOnly = new Set([
   'codemirror',
   'media-chrome',
   'react-aria-components',
-  'react-hook-form',
+  '@tanstack/react-form',
   'react-markdown',
   'sonner',
   'tailwind-variants',

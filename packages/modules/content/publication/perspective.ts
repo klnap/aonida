@@ -3,7 +3,7 @@ import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import type { CompiledField, CompiledModel } from 'aonida/models/schema'
 import type { DatabaseOperations } from 'aonida/database'
 import type { ReleaseRow } from 'aonida/database/postgres/document-source'
-import { canManagePublication, permissionSegment } from '../../auth/field-access.js'
+import { canManagePublication, permissionSegment } from '../../auth/index.js'
 import { effectiveModelLocales, localeChains } from '../../localization/localization.js'
 import type { FindInput, OperationContext, Where } from '../types.js'
 

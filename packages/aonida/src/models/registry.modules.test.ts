@@ -77,7 +77,7 @@ test('API keys compile once into the registry without leaking implementations', 
     input: z.string(), output: z.boolean(), access: { permission: 'documents:read' },
     run: ({ input }) => input !== 'private-value',
   })
-  const inventory = Module({ name: 'inventory', api: { availability, helper: () => 1 } })
+  const inventory = Module({ name: 'inventory', services: { availability, helper: () => 1 } })
   const registry = new ModuleRegistry(resolveModules([inventory]))
   expect(registry.describeOperations()).toEqual([{
     name: 'inventory.availability', owner: 'inventory', kind: 'query',
@@ -88,8 +88,8 @@ test('API keys compile once into the registry without leaking implementations', 
   expect(registry.getOperation('inventory.helper')).toBeUndefined()
   expect(registry.getOperation(availability)).toBeUndefined()
   expect(new ModuleRegistry(resolveModules([inventory({ enabled: false })])).describeOperations()).toEqual([])
-  expect(() => Module({ name: 'inventory', api: { availability, duplicate: availability } })).toThrow()
-  expect(() => Module({ name: 'inventory', api: { lookup: operation } })).toThrow()
-  expect(() => Module({ name: 'catalog', operations: [operation], api: { lookup: () => 1 } })).toThrow()
+  expect(() => Module({ name: 'inventory', services: { availability, duplicate: availability } })).toThrow()
+  expect(() => Module({ name: 'inventory', services: { lookup: operation } })).toThrow()
+  expect(() => Module({ name: 'catalog', operations: [operation], services: { lookup: () => 1 } })).toThrow()
   expect(() => Operation.query({ ...availability, idempotent: true })).toThrow(/mutations/)
 })

@@ -33,10 +33,12 @@ export function loansDashboard({ auth, loans }: Facades) {
 
   function LoanEditor({ id }: { id: string }) {
     return <DetailView.Root model="loan" id={id}>
-      <Page.Header><Page.Header.Title /><Approve /></Page.Header>
       <Form>
-        <Form.Main><Form.Field name="title" /></Form.Main>
-        <Form.Footer><Form.Submit /></Form.Footer>
+        <Page>
+          <Page.Header><Page.Title /><Page.Controls><Approve /></Page.Controls></Page.Header>
+          <Page.Main><Form.Field name="title" /></Page.Main>
+          <Form.Footer><Form.Submit /></Form.Footer>
+        </Page>
       </Form>
     </DetailView.Root>
   }
@@ -54,8 +56,8 @@ export function loansDashboard({ auth, loans }: Facades) {
 
   function Lending() {
     return <Page>
-      <Page.Header><Page.Header.Title>Loan desk</Page.Header.Title><Slot name="module.loans.summary" /></Page.Header>
-      <ListView.Root model="loan"><Records /></ListView.Root>
+      <Page.Header><Page.Title>Loan desk</Page.Title><Slot name="module.loans.summary" /></Page.Header>
+      <Page.Main><ListView.Root model="loan"><Records /></ListView.Root></Page.Main>
     </Page>
   }
 

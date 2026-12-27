@@ -1,3 +1,4 @@
+import { Page } from '../../layouts/page.js'
 import { Icon } from '../../components/ui/icon.js'
 import { useTranslation } from 'react-i18next'
 import { useRef, useState } from 'react'
@@ -17,7 +18,6 @@ import { DropdownMenu } from '../../components/ui/dropdown-menu.js'
 import { Tooltip } from '../../components/ui/tooltip.js'
 import { Text } from '../../components/ui/typography.js'
 
-export { PageHeading } from '../../layouts/page.js'
 
 export const editorialMenuDensity = "p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5"
 
@@ -133,25 +133,22 @@ export function DocumentToolbar({ status, saveState, tools, primaryAction, overf
   className?: string
 }) {
   const { t } = useTranslation('dashboard')
-  return <section aria-label={t('editor.document.toolbar')} className={clx(
-    'sticky top-[var(--workspace-header-height,0px)] z-10 min-w-0 border-b py-2',
+  return <Page.Toolbar aria-label={t('editor.document.toolbar')} className={clx(
     fullWidthDivider
       ? 'border-b-transparent bg-ui-bg-base after:pointer-events-none after:absolute after:-bottom-px after:start-[calc((100%-100cqw)/2)] after:w-[100cqw] after:border-b after:border-ui-border-base'
       : 'border-ui-border-base bg-ui-bg-subtle',
     className,
   )}>
-    <div className="@container flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-2">
-      {(status || saveState) && <div className="flex min-w-0 basis-full flex-wrap items-center gap-2 @xl:basis-auto">{status}{saveState}</div>}
-      {(tools || primaryAction || overflowAction) && <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-        {tools && <div className="flex flex-wrap items-center justify-end gap-1 empty:hidden">{tools}</div>}
-        {(primaryAction || overflowAction) && <div className="flex min-w-0 max-w-full items-center gap-2 sm:gap-3">
-          {tools && primaryAction && separatePrimaryAction && <span aria-hidden="true" className="h-5 shrink-0 border-s border-ui-border-base" />}
-          {primaryAction}
-          {overflowAction}
-        </div>}
+    {(status || saveState) && <div className="flex min-w-0 basis-full flex-wrap items-center gap-2 @xl:basis-auto">{status}{saveState}</div>}
+    {(tools || primaryAction || overflowAction) && <Page.Controls>
+      {tools && <div className="flex flex-wrap items-center justify-end gap-1 empty:hidden">{tools}</div>}
+      {(primaryAction || overflowAction) && <div className="flex min-w-0 max-w-full items-center gap-2 sm:gap-3">
+        {tools && primaryAction && separatePrimaryAction && <span aria-hidden="true" className="h-5 shrink-0 border-s border-ui-border-base" />}
+        {primaryAction}
+        {overflowAction}
       </div>}
-    </div>
-  </section>
+    </Page.Controls>}
+  </Page.Toolbar>
 }
 
 export function PublicationAction({ scope, locales, localeMetadata, publishing, mayPublish, blockReason, onPublish }: {

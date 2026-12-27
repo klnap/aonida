@@ -4,14 +4,14 @@ import { compileAppSchema, createAppServices } from '../src/application/app-serv
 import { buildEntitySchemas } from '../src/database/postgres/entities.js'
 import { diffSchema, migrate } from '../src/database/postgres/migrations.js'
 import { compilePostgresSchema, postgres } from '../src/database/postgres/index.js'
-import { integer, Model, percentage, reference, text } from '../src/models/declarations.js'
+import { integer, Model, percentage, relationship, text } from '../src/models/declarations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 test('association metadata uses stable pair occurrences and stays atomic on reorder or conflict', () => withDatabase(async (url, sql) => {
-  const author = Model.collection({ name: 'author', localization: 'none', fields: { title: text() } })
-  const post = Model.collection({ name: 'book', localization: 'none', lifecycle: { drafts: false, revisions: true }, fields: {
-    authors: reference('author', { many: true, minItems: 1, maxItems: 4, fields: {
-      contribution: percentage({ required: true }), pages: integer({ min: 1 }),
+  const author = Model({ name: 'author', localization: 'none', schema: { title: text() } })
+  const post = Model({ name: 'book', localization: 'none', lifecycle: { drafts: false, revisions: true }, schema: {
+    authors: relationship({ model: 'author', multiple: true, minItems: 1, maxItems: 4, schema: {
+      contribution: percentage(), pages: integer({ min: 1 }),
     } }),
   } })
   const models = [author, post]

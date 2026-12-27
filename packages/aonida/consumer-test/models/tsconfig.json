@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "module": "NodeNext", "target": "ES2022", "noEmit": true, "strict": true,
+    "exactOptionalPropertyTypes": true, "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true, "types": ["node"]
+  },
+  "include": ["*.ts"]
+}

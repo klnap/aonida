@@ -1,12 +1,12 @@
 import { Module, Config, Model, Operation, Job } from 'aonida'
-import { text, textarea, richText, json, reference } from 'aonida/fields'
+import { text, textarea, richText, json, relationship } from 'aonida/fields'
 import { z } from 'zod'
 
 const visible = { public: true }
-const title = () => text({ required: true, content: visible })
+const title = () => text({ content: visible })
 const model = (name, fields, extra = {}) =>
-  Model.collection({ name, localization: 'none', content: visible, fields, ...extra })
-const ref = (to, many = false) => reference(to, { many, localized: false, content: visible })
+  Model({ name, localization: 'none', content: visible, schema: fields, ...extra })
+const ref = (to, many = false) => relationship({ model: to, multiple, localized: false, content: visible })
 const methods = [
   'findById',
   'findOne',
@@ -42,12 +42,12 @@ export default Config({
   models: [
     model('product', {
       slug: text({
-        required: true,
+
         unique: true,
         content: { ...visible, sort: true, filter: ['equals'] },
       }),
       title: title(),
-      segment: text({ required: true, content: { ...visible, filter: ['equals'] } }),
+      segment: text({ content: { ...visible, filter: ['equals'] } }),
       description: textarea({ content: visible }),
     }),
     model('variant', { title: title(), product: ref('product') }),
@@ -57,7 +57,7 @@ export default Config({
     model(
       'article',
       {
-        title: text({ required: true, localized: true, content: visible }),
+        title: text({ localized: true, content: visible }),
         story: richText({ localized: true, content: visible }),
         layout: json({ localized: true, content: visible }),
         author: ref('author'),

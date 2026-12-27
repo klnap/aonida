@@ -1,3 +1,4 @@
+import { DataView } from 'aonida/dashboard/layouts/data-view.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { Icon, StatusBadge, Button, IconButton, DropdownMenu, Select, Heading, Text, Drawer } from 'aonida/ui'
 import { dashboardRoutes } from 'aonida/dashboard/navigation/dashboard-routes.js'
@@ -19,14 +20,13 @@ import { useBootstrap, useDashboardClient } from 'aonida/dashboard/api/dashboard
 import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from 'aonida/dashboard/workspace/locale-scope.js'
 import { LocaleLabel, localeName } from 'aonida/dashboard/components/locale-label.js'
 import { LocaleFlag } from 'aonida/dashboard/components/locale-flag.js'
-import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from 'aonida/dashboard/models/components/collection-surface.js'
+import { CollectionSkeleton, CollectionToolbar } from 'aonida/dashboard/models/components/collection-surface.js'
 import { supportsTrash } from 'aonida/contracts/dashboard'
 import { ErrorPanel, InlineError } from 'aonida/dashboard/components/dashboard-states.js'
 import { useDashboardToast } from 'aonida/dashboard/components/dashboard-toast.js'
 import { formatDate } from 'aonida/dashboard/components/dashboard-format.js'
 import { ImpactStatus, IntegrityIssues, integrityFieldKey } from './integrity-drawer.js'
 import { mediaUsageKey } from 'aonida/dashboard/api/media-state.js'
-import { PageHeading } from 'aonida/dashboard/models/components/editorial-components.js'
 import { Page } from 'aonida/dashboard/layouts/page.js'
 import type { IntegrityIssue, TrashEntry } from '@aonida/modules/browser'
 
@@ -105,9 +105,10 @@ export function ContentHealthRoute() {
     : t(input.q ? 'integrity.health.emptyStates.noMatches' : page > 1 ? 'integrity.health.emptyStates.noDocumentsOnPage' : 'integrity.health.emptyStates.noDocuments')
   const emptyState = { heading: emptyHeading }
   return <Page>
-    <DataTable instance={table} className="min-w-0">
-      <CollectionLayout heading={<PageHeading title={t('navigation.contentHealth')} subtitle={t('integrity.health.description')} />}
-        toolbar={candidates.length > 0 && <CollectionToolbar
+    <DataTable instance={table}>
+      <><Page.Header><div className="min-w-0"><Page.Title>{t('navigation.contentHealth')}</Page.Title><Page.Description>{t('integrity.health.description')}</Page.Description></div></Page.Header>
+      <Page.Main className="grow"><DataView>
+        <DataView.Toolbar>{candidates.length > 0 && <CollectionToolbar
           searchLabel={model?.titleField ? t('integrity.health.search') : undefined}
           refreshing={health.isFetching && !health.isPending}
           views={<div className="flex min-w-0 flex-wrap justify-end gap-1.5"><DataTable.Perspectives />
@@ -135,19 +136,20 @@ export function ContentHealthRoute() {
                 </Select.Item>)}
               </Select.Content>
             </Select>}
-          </div>} />}
-        beforeTable={data && <Text size="small" className="text-ui-fg-subtle" role="status">{t('integrity.health.pageCounts', {
+          </div>} />}</DataView.Toolbar>
+        <DataView.Content>{data && <Text size="small" className="text-ui-fg-subtle" role="status">{t('integrity.health.pageCounts', {
           evaluated: data.evaluated,
           matching: data.results.filter(row => row.issues.length > 0 && !row.unavailable).length,
           unavailable: data.results.filter(row => row.unavailable).length,
-        })}</Text>}>
+        })}</Text>}
         {!model ? <Text size="small" className="p-4">{t(search.model ? 'integrity.health.modelUnavailable' : 'integrity.health.none')}</Text>
           : needsLocaleContext ? <Text role="status" size="small" className="p-4 text-center text-ui-fg-subtle">{t('localization.chooseModelLocale')}</Text>
           : health.isPending ? <CollectionSkeleton label={t('integrity.health.loading')} />
           : health.isError ? <ErrorPanel title={t('integrity.health.loadFailed')} error={health.error} retrying={health.isFetching} retry={() => void health.refetch()} />
           : <DataTable.Table emptyState={{ empty: emptyState, filtered: emptyState }} />}
-        {data && ((healthPage?.total?.items ?? 0) > 0 || page > 1) && <DataTable.Pagination translations={paginationLabels(t, t('integrity.health.documentsInScope'))} />}
-      </CollectionLayout>
+      </DataView.Content>
+        <DataView.Footer>{data && ((healthPage?.total?.items ?? 0) > 0 || page > 1) && <DataTable.Pagination translations={paginationLabels(t, t('integrity.health.documentsInScope'))} />}</DataView.Footer>
+      </DataView></Page.Main></>
     </DataTable>
     {shown && model && <Drawer open onOpenChange={open => { if (!open) setDetail(undefined) }}>
       <Drawer.Content onCloseAutoFocus={event => {
@@ -340,19 +342,22 @@ export function TrashRoute() {
   })
   const emptyState = { heading: t(page > 1 || (trashPage?.total?.items ?? 0) > 0 ? 'trash.noDocumentsOnPage' : search.model || search.q?.trim() ? 'trash.noMatches' : 'trash.empty') }
   return <Page>
-    <DataTable instance={table} className="min-w-0">
-      <CollectionLayout heading={<PageHeading title={t('trash.title')} subtitle={t('trash.description')} />}
-        toolbar={working && collections.length > 0 && <CollectionToolbar
+    <DataTable instance={table}>
+      <><Page.Header><div className="min-w-0"><Page.Title>{t('trash.title')}</Page.Title><Page.Description>{t('trash.description')}</Page.Description></div></Page.Header>
+      <Page.Main className="grow"><DataView>
+        <DataView.Toolbar>{working && collections.length > 0 && <CollectionToolbar
           searchLabel={eligibleScope ? t('trash.search') : undefined}
           refreshing={result.isFetching && !result.isPending}
-          views={<DataTable.Perspectives />} filterTriggerRef={collectionPicker} />}>
+          views={<DataTable.Perspectives />} filterTriggerRef={collectionPicker} />}</DataView.Toolbar>
+        <DataView.Content>
         {!working ? <Text size="small" className="p-4">{t('trash.workingOnly')}</Text>
           : !eligibleScope ? <Text size="small" className="p-4">{t(search.model ? 'trash.unavailableCollection' : 'trash.noCollections')}</Text>
           : result.isPending ? <CollectionSkeleton label={t('trash.loading')} />
           : result.isError ? <ErrorPanel title={t('trash.loadFailed')} error={result.error} retrying={result.isFetching} retry={() => void result.refetch()} />
           : <DataTable.Table emptyState={{ empty: emptyState, filtered: emptyState }} />}
-        {data && ((trashPage?.total?.items ?? 0) > 0 || page > 1) && <DataTable.Pagination translations={paginationLabels(t, t('collections.table.pagination.results'))} />}
-      </CollectionLayout>
+      </DataView.Content>
+        <DataView.Footer>{data && ((trashPage?.total?.items ?? 0) > 0 || page > 1) && <DataTable.Pagination translations={paginationLabels(t, t('collections.table.pagination.results'))} />}</DataView.Footer>
+      </DataView></Page.Main></>
     </DataTable>
     {selected && <Drawer open onOpenChange={open => { if (!open && !busy) setSelection(undefined) }}>
       <Drawer.Content onCloseAutoFocus={event => {

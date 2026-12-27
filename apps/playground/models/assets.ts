@@ -1,17 +1,17 @@
 import { Model } from 'aonida'
-import { mediaFraming, reference, text } from 'aonida/fields'
+import { mediaFraming, relationship, text } from 'aonida/fields'
 
-export const Assets = Model.collection({
+export const Assets = Model({
   name: 'assets',
   labels: { singular: 'Asset', plural: 'Assets' },
   localization: 'none',
   upload: true,
   search: { fields: ['name', 'alt'] },
-  fields: {
-    name: text({ required: true }),
-    alt: text({ label: 'Alternative text' }),
-    framing: mediaFraming({ label: 'Default framing', defaultValue: {} }),
-    poster: reference('assets', { label: 'Video poster' }),
-    posterFraming: mediaFraming({ label: 'Poster framing', defaultValue: {} }),
+  schema: {
+    name: text(),
+    alt: text({ label: 'Alternative text' }).optional(),
+    framing: mediaFraming({ label: 'Default framing', default: {} }),
+    poster: relationship({ model: 'assets', label: 'Video poster' }).optional(),
+    posterFraming: mediaFraming({ label: 'Poster framing', default: {} }),
   },
 })

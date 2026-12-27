@@ -1,3 +1,4 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
 import { Icon, Alert, StatusBadge, Button, Input, Label, Field, FieldLabel, Checkbox, Select, Container, Heading, Text } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { message, messageText } from 'aonida/dashboard/i18n/errors.js'
@@ -105,14 +106,23 @@ export function AccessTokens() {
   const credentials = useQuery({ queryKey: ['dashboard', 'access', 'credentials'], queryFn: () => client.listCredentials(), staleTime: 0 })
   const [open, setOpen] = useState(false)
   const [reviewing, setReviewing] = useState(false)
-  const [name, setName] = useState('')
+  const formDefaults: { contentMatrix: readonly PublishableModelGrant[]; secretMatrix: readonly SecretFieldGrant[]; granted: ReadonlySet<string>; models: Scope; locales: Scope } = { contentMatrix: [], secretMatrix: [], granted: new Set(), models: { all: false, selected: new Set() }, locales: { all: false, selected: new Set() } }
+  const form = useAppForm({ defaultValues: { name: '', days: '30', ...formDefaults } })
+  const contentMatrixField = useField({ form, name: 'contentMatrix' })
+  const contentMatrix = contentMatrixField.state.value
+  const secretMatrixField = useField({ form, name: 'secretMatrix' })
+  const secretMatrix = secretMatrixField.state.value
+  const grantedField = useField({ form, name: 'granted' })
+  const granted = grantedField.state.value
+  const modelsField = useField({ form, name: 'models' })
+  const models = modelsField.state.value
+  const localesField = useField({ form, name: 'locales' })
+  const locales = localesField.state.value
+  const nameField = useField({ form, name: 'name' })
+  const name = nameField.state.value
+  const daysField = useField({ form, name: 'days' })
+  const days = daysField.state.value
   const [editing, setEditing] = useState<ManagementCredential>()
-  const [contentMatrix, setContentMatrix] = useState<readonly PublishableModelGrant[]>([])
-  const [secretMatrix, setSecretMatrix] = useState<readonly SecretFieldGrant[]>([])
-  const [days, setDays] = useState('30')
-  const [granted, setGranted] = useState<ReadonlySet<string>>(new Set())
-  const [models, setModels] = useState<Scope>({ all: false, selected: new Set() })
-  const [locales, setLocales] = useState<Scope>({ all: false, selected: new Set() })
   const [secret, setSecret] = useState<string>()
   const [disclosedKind, setDisclosedKind] = useState<'publishable' | 'secret'>('secret')
   const [error, setError] = useState<unknown>()
@@ -130,7 +140,7 @@ export function AccessTokens() {
       (activeKind !== 'publishable' || contentGrants.some(grant => grant.fields.some(field => field.read)) &&
         contentGrants.every(grant => grant.operations.length > 0 && (grant.locales === '*' || grant.locales.length > 0)))
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'credentials'] })
-  const reset = () => { setOpen(false); setReviewing(false); setName(''); setDays('30'); setGranted(new Set()); setModels({ all: false, selected: new Set() }); setLocales({ all: false, selected: new Set() }); setEditing(undefined); setContentMatrix([]); setSecretMatrix([]); setError(undefined) }
+  const reset = () => { setOpen(false); setReviewing(false); nameField.handleChange(''); daysField.handleChange('30'); grantedField.handleChange(new Set()); modelsField.handleChange({ all: false, selected: new Set() }); localesField.handleChange({ all: false, selected: new Set() }); setEditing(undefined); contentMatrixField.handleChange([]); secretMatrixField.handleChange([]); setError(undefined) }
 
   async function create(event: FormEvent) {
     event.preventDefault()
@@ -178,11 +188,11 @@ export function AccessTokens() {
     finally { setRotatingId(undefined) }
   }
   function edit(credential: ManagementCredential) {
-    setEditing(credential); setActiveKind(credential.kind); setName(credential.name); setDays(credential.expiresAt ? String(Math.max(1, Math.ceil((Date.parse(credential.expiresAt) - Date.now()) / 86_400_000))) : 'never')
-    setGranted(new Set(credential.permissions)); setModels(credential.models === '*' ? { all: true, selected: new Set() } : { all: false, selected: new Set(credential.models) })
-    setLocales(credential.locales === '*' ? { all: true, selected: new Set() } : { all: false, selected: new Set(credential.locales) }); setOpen(true); setReviewing(false)
-    setContentMatrix(credential.contentGrants ?? [])
-    setSecretMatrix(credential.fieldGrants ?? secretGrants(bootstrap?.models ?? [], true))
+    setEditing(credential); setActiveKind(credential.kind); nameField.handleChange(credential.name); daysField.handleChange(credential.expiresAt ? String(Math.max(1, Math.ceil((Date.parse(credential.expiresAt) - Date.now()) / 86_400_000))) : 'never')
+    grantedField.handleChange(new Set(credential.permissions)); modelsField.handleChange(credential.models === '*' ? { all: true, selected: new Set() } : { all: false, selected: new Set(credential.models) })
+    localesField.handleChange(credential.locales === '*' ? { all: true, selected: new Set() } : { all: false, selected: new Set(credential.locales) }); setOpen(true); setReviewing(false)
+    contentMatrixField.handleChange(credential.contentGrants ?? [])
+    secretMatrixField.handleChange(credential.fieldGrants ?? secretGrants(bootstrap?.models ?? [], true))
   }
   const summary = (scope: Scope, all: string) => scope.all ? all : [...scope.selected].join(', ')
 
@@ -190,7 +200,7 @@ export function AccessTokens() {
     <div className="flex items-center justify-between gap-3">
       <div><Heading level="h2">{t('account.tokens.title')}</Heading>
         <Text size="small" className="text-ui-fg-subtle">{t('account.tokens.description')}</Text></div>
-      {!open && <Button type="button" size="sm" onClick={() => { setEditing(undefined); setSecret(undefined); setGranted(activeKind === 'publishable' ? new Set(['content:read' as const]) : new Set()); setModels({ all: true, selected: new Set() }); setLocales({ all: true, selected: new Set() }); setContentMatrix(activeKind === 'publishable' ? publishableGrants(bootstrap?.models ?? []) : []); setSecretMatrix(activeKind === 'secret' ? secretGrants(bootstrap?.models ?? [], false) : []); setOpen(true) }}><Icon icon={icons.action.create} />{t('account.tokens.create')}</Button>}
+      {!open && <Button type="button" size="sm" onClick={() => { setEditing(undefined); setSecret(undefined); grantedField.handleChange(activeKind === 'publishable' ? new Set(['content:read' as const]) : new Set()); modelsField.handleChange({ all: true, selected: new Set() }); localesField.handleChange({ all: true, selected: new Set() }); contentMatrixField.handleChange(activeKind === 'publishable' ? publishableGrants(bootstrap?.models ?? []) : []); secretMatrixField.handleChange(activeKind === 'secret' ? secretGrants(bootstrap?.models ?? [], false) : []); setOpen(true) }}><Icon icon={icons.action.create} />{t('account.tokens.create')}</Button>}
     </div>
     <div role="tablist" aria-label={t('account.tokens.keyTypes')} className="flex gap-2">
       {(['publishable', 'secret'] as const).map(kind => <Button key={kind} type="button" role="tab" aria-selected={activeKind === kind} variant={activeKind === kind ? 'secondary' : "ghost"} size="sm" disabled={open} onClick={() => setActiveKind(kind)}>{t(`account.tokens.tabs.${kind}`)}</Button>)}
@@ -211,15 +221,15 @@ export function AccessTokens() {
       {!reviewing ? <>
         <Text size="small">{t(editing ? 'account.tokens.editTitle' : 'account.tokens.tabs.' + activeKind)}</Text>
         <Field><FieldLabel htmlFor="token-name">{t('account.tokens.name')}</FieldLabel>
-          <Input id="token-name" required maxLength={32} value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></Field>
+          <Input id="token-name" required maxLength={32} value={name} onChange={event => nameField.handleChange(event.target.value)} autoComplete="off" /></Field>
         <Field><FieldLabel htmlFor="token-expiry">{t('account.tokens.expires')}</FieldLabel>
-          <Select value={days} onValueChange={setDays}>
+          <Select value={days} onValueChange={daysField.handleChange}>
             <Select.Trigger id="token-expiry"><Select.Value /></Select.Trigger>
             <Select.Content>{['7', '30', '90', '365', 'never'].map(value => <Select.Item key={value} value={value}>{value === 'never' ? t('account.tokens.neverExpires') : t('account.tokens.days', { count: Number(value) })}</Select.Item>)}</Select.Content>
           </Select></Field>
         <fieldset className="grid gap-2"><legend className="text-ui-fg-base text-sm">{t('account.tokens.capabilities')}</legend>
           {(activeKind === 'publishable' ? permissions.filter(permission => permission === 'content:read' || permission === 'redirects:resolve') : permissions).map(permission => <div key={permission} className="flex items-center gap-2">
-            <Checkbox id={`perm-${permission}`} checked={granted.has(permission)} onCheckedChange={value => setGranted(current => {
+            <Checkbox id={`perm-${permission}`} checked={granted.has(permission)} onCheckedChange={value => grantedField.handleChange(current => {
               const next = new Set(current)
               if (value === true) { next.add(permission); if (permission === 'content:draft') next.add('content:read') }
               else { next.delete(permission); if (permission === 'content:read') next.delete('content:draft') }
@@ -227,7 +237,7 @@ export function AccessTokens() {
             })} />
             <Label htmlFor={`perm-${permission}`}>{permissionLabel(t, permission)}</Label></div>)}
         </fieldset>
-        {([['models', models, setModels, modelIds, t('account.tokens.models'), t('account.tokens.allModels')], ['locales', locales, setLocales, localeCodes, t('account.tokens.locales'), t('account.tokens.allLocales')]] as const).map(([key, scope, set, options, title, all]) =>
+        {([['models', models, modelsField.handleChange, modelIds, t('account.tokens.models'), t('account.tokens.allModels')], ['locales', locales, localesField.handleChange, localeCodes, t('account.tokens.locales'), t('account.tokens.allLocales')]] as const).map(([key, scope, set, options, title, all]) =>
           <fieldset key={key} className="grid gap-2"><legend className="text-ui-fg-base text-sm">{title}</legend>
             <div className="flex items-center gap-2"><Checkbox id={`${key}-all`} checked={scope.all} onCheckedChange={value => set({ ...scope, all: value === true })} /><Label htmlFor={`${key}-all`}>{all}</Label></div>
             {!scope.all && options.map(option => <div key={option} className="flex items-center gap-2">
@@ -240,7 +250,7 @@ export function AccessTokens() {
             {grant.fields.map((fieldGrant, fieldIndex) => <div key={fieldGrant.path} className="grid gap-1 border-t pt-2 sm:grid-cols-[minmax(120px,1fr)_repeat(2,auto)]">
               <span className="truncate text-xs" title={fieldGrant.path}>{fieldGrant.path}</span>
               {(['read', 'write'] as const).map(capability => <label key={capability} className="flex items-center gap-1 text-xs">
-                <Checkbox checked={fieldGrant[capability]} onCheckedChange={value => setSecretMatrix(current => current.map((item, index) => index !== modelIndex ? item : {
+                <Checkbox checked={fieldGrant[capability]} onCheckedChange={value => secretMatrixField.handleChange(current => current.map((item, index) => index !== modelIndex ? item : {
                   ...item, fields: item.fields.map((entry, field) => field !== fieldIndex ? entry : { ...entry, [capability]: value === true }),
                 }))} />{t(`account.tokens.field.${capability}`)}
               </label>)}
@@ -251,17 +261,17 @@ export function AccessTokens() {
           {contentMatrix.map((grant, modelIndex) => <fieldset key={grant.model} className="grid gap-2 rounded-md border p-3">
             <legend className="px-1 text-sm">{bootstrap?.models.find(model => model.id === grant.model)?.label ?? grant.model}</legend>
             <div className="flex flex-wrap gap-3">{(publicModels.get(grant.model)?.singleton ? ['singleton'] as const : ['find', 'findOne', 'findById', 'count'] as const).map(operation => <label key={operation} className="flex items-center gap-2 text-xs">
-              <Checkbox checked={grant.operations.includes(operation)} onCheckedChange={value => setContentMatrix(current => current.map((item, index) => index !== modelIndex ? item : { ...item, operations: value === true ? [...new Set([...item.operations, operation])] : item.operations.filter(candidate => candidate !== operation) }))} />{operation}
+              <Checkbox checked={grant.operations.includes(operation)} onCheckedChange={value => contentMatrixField.handleChange(current => current.map((item, index) => index !== modelIndex ? item : { ...item, operations: value === true ? [...new Set([...item.operations, operation])] : item.operations.filter(candidate => candidate !== operation) }))} />{operation}
             </label>)}</div>
             <div className="flex flex-wrap gap-3">{localeCodes.map(code => <label key={code} className="flex items-center gap-2 text-xs">
-              <Checkbox checked={grant.locales === '*' || grant.locales.includes(code)} onCheckedChange={value => setContentMatrix(current => current.map((item, index) => index !== modelIndex ? item : {
+              <Checkbox checked={grant.locales === '*' || grant.locales.includes(code)} onCheckedChange={value => contentMatrixField.handleChange(current => current.map((item, index) => index !== modelIndex ? item : {
                 ...item, locales: value === true ? (item.locales === '*' ? '*' : [...new Set([...item.locales, code])]) : (item.locales === '*' ? localeCodes.filter(locale => locale !== code) : item.locales.filter(locale => locale !== code)),
               }))} />{code}
             </label>)}</div>
             {grant.fields.map((fieldGrant, fieldIndex) => <div key={fieldGrant.path} className="grid gap-1 border-t pt-2 sm:grid-cols-[minmax(120px,1fr)_repeat(4,auto)]">
               <span className="truncate text-xs" title={fieldGrant.path}>{fieldGrant.path}</span>
               {(['read', 'filter', 'sort', 'search'] as const).map(capability => <label key={capability} className="flex items-center gap-1 text-xs">
-                <Checkbox checked={fieldGrant[capability]} disabled={!publicModels.get(grant.model)?.fields.get(fieldGrant.path)?.[capability] || (capability !== 'read' && !fieldGrant.read)} onCheckedChange={value => setContentMatrix(current => current.map((item, index) => index !== modelIndex ? item : { ...item,
+                <Checkbox checked={fieldGrant[capability]} disabled={!publicModels.get(grant.model)?.fields.get(fieldGrant.path)?.[capability] || (capability !== 'read' && !fieldGrant.read)} onCheckedChange={value => contentMatrixField.handleChange(current => current.map((item, index) => index !== modelIndex ? item : { ...item,
                   fields: item.fields.map((entry, field) => field !== fieldIndex ? entry : { ...entry, [capability]: value === true,
                     ...(capability === 'read' && value !== true ? { filter: false, sort: false, search: false } : {}) }) }))} />{capability}
               </label>)}

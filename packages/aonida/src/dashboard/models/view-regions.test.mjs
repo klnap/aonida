@@ -9,14 +9,14 @@ import { Regions, ViewRegion } from './view-regions.js'
 import { collectionOptions } from '../api/dashboard-queries.js'
 
 test('composed headers use the active resource and allow explicit titles', () => {
-  const page = h(Page.Root, null, h(Page.Header, null, h(Page.Header.Title),
-    h(Page.Header.Description, null, 'Description'),
-    h(Page.Header.Actions, null, h(Toolbar.Start, null, 'Start'), h(Toolbar.End, null, 'End'))),
-    h(Page.Footer, null, 'Footer'))
+  const page = h(Page, null, h(Page.Header, null, h(Page.Title),
+    h(Page.Description, null, 'Description'),
+    h(Page.Controls, null, h(Toolbar.Start, null, 'Start'), h(Toolbar.End, null, 'End'))),
+    h(Page.Toolbar, null, 'Status'), h(Page.Main, null, 'Body'), h(Page.Aside, null, 'Metadata'))
   const list = render(h(ListState.Provider, { value: { model: { labels: { plural: 'Articles' } } } }, page))
-  expect(list).toMatch(/Articles.*Description.*Start.*End.*Footer/)
+  expect(list).toMatch(/Articles.*Description.*Start.*End.*Status.*Body.*Metadata/)
   expect(render(h(DetailState.Provider, { value: { title: 'Book' } }, page))).toContain('Book')
-  expect(render(h(Page.Header.Title, null, 'Override'))).toContain('Override')
+  expect(render(h(Page.Title, null, 'Override'))).toContain('Override')
 })
 
 test('region overrides wrap or replace the already composed default', () => {

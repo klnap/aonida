@@ -1,5 +1,6 @@
 import * as React from "react"
 import { Input as InputPrimitive } from "@base-ui/react/input"
+import { Input as MedusaInput } from "@medusajs/ui"
 import { cn } from "tailwind-variants/merge"
 
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
@@ -16,4 +17,12 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   )
 }
 
-export { Input }
+function PasswordInput({ disabled, ...props }: Omit<React.ComponentProps<typeof MedusaInput>, "type">) {
+  return (
+    <fieldset disabled={disabled} className="min-w-0">
+      <MedusaInput {...props} data-slot="password-input" type="password" disabled={disabled} />
+    </fieldset>
+  )
+}
+
+export { Input, PasswordInput }

@@ -144,7 +144,7 @@
         "./packages/modules/auth/index.ts"
       ],
       "@aonida/modules/auth/email": [
-        "./packages/modules/auth/email.ts"
+        "./packages/modules/auth/services/authentication/email.ts"
       ],
       "@aonida/modules/comments": [
         "./packages/modules/comments/index.ts"
@@ -206,12 +206,15 @@
       "aonida/contracts/filter-expression": [
         "./packages/aonida/src/contracts/filter-expression.ts"
       ],
+      "aonida/models/field-dependencies": ["./packages/aonida/src/models/field-dependencies.ts"],
       "aonida/models/lifecycle": [
         "./packages/aonida/src/models/lifecycle.ts"
       ],
       "aonida/models/validation": [
         "./packages/aonida/src/models/validation.ts"
       ],
+      "aonida/models/declarations": ["./packages/aonida/src/models/declarations.ts"],
+      "aonida/models/registry": ["./packages/aonida/src/models/registry.ts"],
       "aonida/models/types": [
         "./packages/aonida/src/models/types.ts"
       ],

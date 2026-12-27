@@ -43,8 +43,8 @@ export function NotificationBell() {
 export function NotificationInboxPage() {
   const { t } = useTranslation('dashboard')
   return <Page><InjectionZone name="notifications.before" context={{ view: 'inbox' }} />
-    <Page.Header title={t('notifications.title')} subtitle={t('notifications.description')} />
-    <Page.Body><NotificationFeed /></Page.Body>
+    <Page.Header><div className="min-w-0"><Page.Title>{t('notifications.title')}</Page.Title><Page.Description>{t('notifications.description')}</Page.Description></div></Page.Header>
+    <Page.Main><NotificationFeed /></Page.Main>
   <InjectionZone name="notifications.after" context={{ view: 'inbox' }} /></Page>
 }
 

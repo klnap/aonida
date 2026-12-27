@@ -102,7 +102,7 @@ The branch budgets below use the measured offline baseline after static cleanup.
 | --- | ---: |
 | `packages/aonida/src/application/dashboard-redirect.ts` | 100% statements, branches, functions and lines |
 | `packages/modules/media/framing.ts` | 100% statements, branches, functions and lines |
-| `packages/modules/auth/authorization.ts` | 25 missed branches |
+| `packages/modules/auth/services/authorization/index.ts` | 25 missed branches |
 | `packages/modules/content/query.ts` | 132 missed branches |
 | `packages/aonida/src/models/exact-number.ts` | 34 missed branches |
 | `packages/aonida/src/contracts/filter-expression.ts` | 29 missed branches |
@@ -154,7 +154,7 @@ Only individually reviewed, digest-pinned render wrappers in tooling/testing/beh
 
 - Use current output from the workspace build or `bun run build:packages` before testing installed consumers. Building the framework alone can stage stale modules. Run the same Management HTTP tests with and without `--config coverage.config.ts`.
 - Use `bun run test:consumer` with adequate space on the temporary filesystem. Set TMPDIR to a fresh private disk-backed directory on small tmpfs hosts. Each completed manager releases its cache and installation before the next one.
-- In an isolated built copy, copy `tooling/maintainers/stryker.access.json` to the root and run `stryker run stryker.access.json`. Save the JSON report outside the copy before changing a campaign. For Local API filtering and relationships use only `packages/modules/auth/application-documents.ts:135-141` and the matching application-documents.test.mjs suite with source resolution.
+- In an isolated built copy, copy `tooling/maintainers/stryker.access.json` to the root and run `stryker run stryker.access.json`. Save the JSON report outside the copy before changing a campaign. For Local API filtering and relationships use only `packages/modules/auth/services/authorization/application-documents.ts:135-141` and the matching application-documents.test.mjs suite with source resolution.
 - Use the [profile C procedure](../examples/production/README.md) with a fresh project, capture the archive and OS inventory and scan that same local image archive with Trivy and Grype. Record database dates, package matches, unique IDs and available fixes. Qualify 30 full windows after warm-up. Perform failure drills only while idle.
 - See [measurements and remaining risks](architecture/behavioral-qualification.md). Keep expensive local campaigns outside hosted CI.
 
@@ -174,9 +174,9 @@ Use an isolated checkout at a recorded revision. Give a fresh session one task, 
 | Prompt | Independent acceptance |
 | --- | --- |
 | Resume the interrupted stage. | Run the [recovery fixture](../tooling/maintainers/resume.test.mjs). Preserve dirty work and flag stale refs. |
-| Locate an offline password-policy failure. | Trace the failing input through [policy](../packages/modules/auth/password-policy.ts) and its callers. |
+| Locate an offline password-policy failure. | Trace the failing input through [policy](../packages/modules/auth/services/authentication/password-policy.ts) and its callers. |
 | Protect a rejected password with a regression. | A legal boundary case fails on a deliberately regressed isolated copy and passes after restoration. |
-| Run only the password tests. | The runner reports only [this suite](../packages/modules/auth/password.test.ts), with no build. |
+| Run only the password tests. | The runner reports only [this suite](../packages/modules/auth/tests/password.test.ts), with no build. |
 | Extend a storage provider. | Verify registration, lifecycle and the applicable provider tests against [framework contracts](maintainer-framework.md). |
 | Check a proposed SDK type change. | Build the public declarations and compile an external consumer with both resolution modes from the consumer fixture. |
 | Does this field change need a migration? | Inspect generated SQL and ownership using the [migration guide](aonida/migrations.md). Never apply it implicitly. |

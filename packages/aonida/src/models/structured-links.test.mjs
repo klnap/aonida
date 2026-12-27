@@ -6,9 +6,9 @@ import { inspectReferences } from '../../../modules/content/references.js'
 
 function page(options) {
   return compileAppSchema({ models: [
-    Model.collection({ name: 'assets', localization: 'none', upload: true, fields: { title: text() } }),
-    Model.collection({ name: 'article', fields: { title: text() } }),
-    Model.collection({ name: 'page', fields: { cta: link(options) } }),
+    Model({ name: 'assets', localization: 'none', upload: true, schema: { title: text() } }),
+    Model({ name: 'article', schema: { title: text() } }),
+    Model({ name: 'page', schema: { cta: link(options) } }),
   ] }).models.find(model => model.id === 'page')
 }
 const parse = (model, href, attributes = {}) => validateValue(model.fields[0], { href, ...attributes }, 'document.cta', { complete: true, defaults: false })

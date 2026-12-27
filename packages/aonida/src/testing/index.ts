@@ -99,7 +99,7 @@ export async function createTestApp(config: AppConfig, options: CreateTestAppOpt
   return Object.freeze(Object.assign(Object.create(host.app) as App, {
     fake,
     async as<Input, Output>(request: Request, operation: Operation<Input, Output> | string, input: unknown, execution?: { readonly locale?: string }): Promise<Output> {
-      const result = await host.app.auth.authenticate(request)
+      const result = await host.app.module.get('auth').authenticate(request)
       if (result.status !== 'ok') throw new Error(`Test request authentication failed: ${result.status}.`)
       const actor: TrustedActor = result.actor
       return host.app.api.execute(operation as Operation<Input, Output>, input as Input, { actor, ...(execution?.locale ? { locale: execution.locale } : {}) }) as Promise<Output>

@@ -115,10 +115,10 @@ Additional disposable process probe on PostgreSQL 18.7 used a Node child running
 A reservation calls a warehouse method in the same transaction. The caller declares the warehouse dependency. The warehouse API executes its own registered operation. Both operations check their own access rule, share the verified actor and correlation ID, and use their own transaction-bound document capabilities.
 
 ```ts
-import { modules } from 'aonida'
+import { module } from 'aonida'
 
 // Inside the reservation operation with a registered warehouse contract
-await modules.get('warehouse').allocate(itemId)
+await module.get('warehouse').allocate(itemId)
 ```
 
 The HTTP host carries the original cancellation signal through transaction admission. Check `ctx.signal` before expensive work. Cancellation is cooperative. Never forward a caller's document capability to another module. Capturing a public method does not transfer a dependency declaration. After the call settles the previous owner resumes. Detached continuations cannot reuse expired bindings.

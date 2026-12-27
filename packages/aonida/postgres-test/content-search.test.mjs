@@ -6,13 +6,13 @@ import { preparePostgresSearch, backfillPostgresSearch } from '../src/database/p
 
 const model = 'guides'
 const content = { public: true, search: true }
-const guides = Model.collection({
+const guides = Model({
   name: model,
   localization: 'document',
   lifecycle: { drafts: true, revisions: true },
   content: { public: true },
   search: { fields: { title: 'high', description: 'low', internal: 'high' } },
-  fields: {
+  schema: {
     title: text({ content: { ...content, sort: true, filter: ['equals'] } }),
     description: text({ content }),
     internal: text(),
@@ -252,12 +252,12 @@ test(
 
 test('rich text, typed matches and visibility survive direct writes, rollback and schema changes', async () => {
   const define = (exclude) =>
-    Model.collection({
+    Model({
       name: 'manual',
       localization: 'none',
       search: false,
       dashboard: { search: { exclude } },
-      fields: {
+      schema: {
         title: text(),
         value: integer(),
         body: richText(),
@@ -332,9 +332,9 @@ test('rich text, typed matches and visibility survive direct writes, rollback an
 }, 30000)
 
 test('public global ranking precedes cursor pagination and groups continue independently', async () => {
-  const models = ['searchProducts', 'searchArticles'].map(name => Model.collection({
+  const models = ['searchProducts', 'searchArticles'].map(name => Model({
     name, localization: 'none', content: { public: true }, search: { fields: { title: 'high' } },
-    fields: { title: text({ content: { ...content, filter: ['equals'] } }), privateNote: text() },
+    schema: { title: text({ content: { ...content, filter: ['equals'] } }), privateNote: text() },
   }))
   await scenario(async ({ services: { api, content }, sql, url }) => {
     const schema = compileAppSchema({ models })

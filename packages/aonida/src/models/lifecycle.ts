@@ -6,19 +6,19 @@ export type LifecycleActions = Readonly<Partial<Record<LifecycleAction, boolean>
 
 export interface Lifecycle {
   readonly actions?: LifecycleActions
-  readonly drafts?: boolean | { readonly autosave?: boolean | { readonly interval: number } }
+  readonly drafts?: boolean | { readonly autosave?: boolean | { readonly debounce: number; readonly maxWait: number } }
   readonly revisions?: boolean | { readonly max: number }
 }
 export interface CompiledLifecycle {
   /** Unsupported actions are absent. A false value means the model disabled the action. */
   readonly actions?: LifecycleActions
-  readonly drafts: false | { readonly autosave: false | { readonly interval: number } }
+  readonly drafts: false | { readonly autosave: false | { readonly debounce: number; readonly maxWait: number } }
   readonly revisions: false | { readonly max: number }
 }
 
 export function compileLifecycle(input: Lifecycle = {}, model: { singleton?: boolean; upload?: unknown; localization?: string } = {}): CompiledLifecycle {
   function invalid(): never {
-    throw new OperationError('INVALID_MODEL', 'Invalid lifecycle settings. Use only known boolean actions. Use booleans or configure drafts.autosave.interval (250–60000 ms) and revisions.max (non-negative safe integer).')
+    throw new OperationError('INVALID_MODEL', 'Invalid lifecycle settings. Use only known boolean actions. Use booleans or configure drafts.autosave (250 ≤ debounce ≤ maxWait ≤ 60000 ms) and revisions.max (non-negative safe integer).')
   }
   function check(value: unknown, ...keys: string[]) {
     if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype ||
@@ -35,10 +35,10 @@ export function compileLifecycle(input: Lifecycle = {}, model: { singleton?: boo
   if (typeof revisions !== 'boolean') check(revisions, 'max')
   const autosave = typeof drafts === 'boolean' ? drafts : drafts.autosave ?? true
   if (typeof drafts === 'object' && drafts.autosave === null) invalid()
-  if (typeof autosave !== 'boolean') check(autosave, 'interval')
-  const interval = typeof autosave === 'boolean' ? 1200 : autosave.interval
+  if (typeof autosave !== 'boolean') check(autosave, 'debounce', 'maxWait')
+  const { debounce, maxWait } = typeof autosave === 'boolean' ? { debounce: 800, maxWait: 5000 } : autosave
   const max = typeof revisions === 'boolean' ? 0 : revisions.max
-  if (!Number.isSafeInteger(interval) || interval < 250 || interval > 60000 || !Number.isSafeInteger(max) || max < 0) invalid()
+  if (!Number.isSafeInteger(debounce) || !Number.isSafeInteger(maxWait) || debounce < 250 || maxWait < debounce || maxWait > 60000 || !Number.isSafeInteger(max) || max < 0) invalid()
   const enabled: LifecycleActions = Object.freeze({
     create: actions.create ?? true,
     update: actions.update ?? true,
@@ -47,17 +47,21 @@ export function compileLifecycle(input: Lifecycle = {}, model: { singleton?: boo
     ...(drafts && { publish: actions.publish ?? true, unpublish: actions.unpublish ?? true, discardDraft: actions.discardDraft ?? true }),
     ...((revisions || !model.singleton && !model.upload) && { restore: actions.restore ?? true }),
   })
-  return { actions: enabled, drafts: drafts && { autosave: autosave && { interval } }, revisions: revisions && { max } }
+  return Object.freeze({ actions: enabled,
+    drafts: drafts && Object.freeze({ autosave: autosave && Object.freeze({ debounce, maxWait }) }),
+    revisions: revisions && Object.freeze({ max }),
+  })
 }
 
 // Capability and authorization checks stay with the operation that owns them.
 export function requireLifecycleAction(model: { id: string; lifecycle: CompiledLifecycle }, action: LifecycleAction): void {
+  // The missing create capability remains the primary failure for a duplicate.
+  if (action === 'duplicate') requireLifecycleAction(model, 'create')
   const actions = model.lifecycle.actions
   if (actions?.[action] === false) {
     throw new OperationError('LIFECYCLE_ACTION_DISABLED', `Model "${model.id}" disables the "${action}" action.`, {
       params: { model: model.id, action },
     })
   }
-  if (action === 'duplicate') requireLifecycleAction(model, 'create')
   if (action === 'restore') requireLifecycleAction(model, 'update')
 }

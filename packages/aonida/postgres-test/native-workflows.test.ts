@@ -1,16 +1,16 @@
 import { test, expect } from 'vite-plus/test'
 import { z } from 'zod'
-import { modules, workflows, Model, Event, Module, Operation, Workflow, Step, WorkflowRetry } from '../src/index.js'
+import { module, workflows, Model, Event, Module, Operation, Workflow, Step, WorkflowRetry } from '../src/index.js'
 import { text } from '../src/fields.js'
 import { access, fixture, login, persisted, processReady } from './testing/workflows.js'
 
 test('idempotent admission, fenced Job continuations, validated replay and definition pinning', async () => {
   const calls: string[] = []
   const draft = Operation.mutation({ name: 'articles.draft', input: z.string(), output: z.string(), workflow: 'transactional', access,
-    run({ input,ctx }) { expect(() => modules.has('articles')).toThrow(/must declare/); calls.push(ctx.actor.id); return input.trim() } })
+    run({ input,ctx }) { expect(() => module.has('articles')).toThrow(/must declare/); calls.push(ctx.actor.id); return input.trim() } })
   const flow = Workflow({ name: 'articles.import', input: z.string(), version: 1, access,
     async run({ step,input }) {
-      expect(() => modules.has('articles')).toThrow(/must declare/)
+      expect(() => module.has('articles')).toThrow(/must declare/)
       return step.run('draft',draft,input)
     } })
   const feature = Module({ name: 'articles',operations: [draft],workflows: [flow] })
@@ -44,7 +44,7 @@ test('ambiguous effects stop until audited resolution and idempotent retries reu
     async run({ step,input }) {
       return step.run('pay',Step({ name: 'payments.charge',mode,input: z.string(),output: z.number(),
         async run({ key }) {
-          expect(() => modules.has('payments')).toThrow(/must declare/)
+          expect(() => module.has('payments')).toThrow(/must declare/)
           calls.push(key)
           if (mode === 'external' || calls.length === 2) throw new WorkflowRetry()
           return 2
@@ -216,7 +216,7 @@ test('current IAM intersects the start ceiling across nested calls, control requ
 },60000)
 
 test('CMS draft import and conditional product publication use real managed document Operations', async () => {
-  const models = ['article','product'].map(name => Model.collection({ name, localization: 'none',lifecycle: { drafts: true, revisions: true },fields: { title: text() } }))
+  const models = ['article','product'].map(name => Model({ name, localization: 'none',lifecycle: { drafts: true, revisions: true },schema: { title: text() } }))
   const data = z.object({ title: z.string() })
   const saved = z.object({ id: z.string(),version: z.number() })
   const draft = (model: string) => Operation.mutation({ name: model + '.draft',workflow: 'transactional',access,input: data,output: saved,

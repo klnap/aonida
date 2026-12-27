@@ -1,11 +1,8 @@
-import { Icon } from '../components/ui/icon.js'
-import { icons } from '../components/icons.js'
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
 import { Button } from '../components/ui/button.js'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.js'
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../components/ui/input-group.js'
+import { PasswordInput } from '../components/ui/input.js'
 import { Field, FieldLabel, FieldDescription } from '../components/ui/field.js'
 import { useDashboardBranding } from './branding.js'
 
@@ -38,24 +35,14 @@ export function AuthSubmit({ busy, disabled, children, ...props }: ComponentProp
 
 /** Keep the autocomplete token intact when switching the visibility of the value. */
 export function PasswordField({ label, value, onChange, autoComplete, disabled, minLength, help }: {
-  label: string; value: string; onChange(value: string): void; autoComplete: 'current-password' | 'new-password'; disabled?: boolean; minLength?: number; help?: string
+  label: string; value: string; onChange(value: string): void; autoComplete: 'current-password' | 'new-password'; disabled?: boolean; minLength?: number; help?: string | undefined
 }) {
-  const { t } = useTranslation('dashboard')
   const id = useId()
-  const [visible, setVisible] = useState(false)
-  const Glyph = visible ? icons.control.hide : icons.action.preview
   return <Field>
     <FieldLabel htmlFor={id}>{label}</FieldLabel>
-    <InputGroup>
-      <InputGroupInput id={id} type={visible ? 'text' : 'password'} required value={value} disabled={disabled}
-        autoComplete={autoComplete} minLength={minLength} maxLength={128} spellCheck={false} autoCapitalize="off"
-        onChange={event => onChange(event.target.value)} aria-describedby={help ? `${id}-help` : undefined} />
-      <InputGroupAddon align="inline-end">
-        <InputGroupButton size="icon-xs"
-          aria-label={visible ? t('auth.hidePassword') : t('auth.showPassword')} aria-pressed={visible} disabled={disabled}
-          onClick={() => setVisible(current => !current)}><Icon icon={Glyph} /></InputGroupButton>
-      </InputGroupAddon>
-    </InputGroup>
+    <PasswordInput id={id} required value={value} disabled={disabled}
+      autoComplete={autoComplete} minLength={minLength} maxLength={128} spellCheck={false} autoCapitalize="off"
+      onChange={event => onChange(event.target.value)} aria-describedby={help ? `${id}-help` : undefined} />
     {help && <FieldDescription id={`${id}-help`}>{help}</FieldDescription>}
   </Field>
 }

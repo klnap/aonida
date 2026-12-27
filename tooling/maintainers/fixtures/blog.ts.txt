@@ -1,29 +1,29 @@
 import { Config, Model, Module } from 'aonida'
-import { reference, text } from 'aonida/fields'
+import { relationship, text } from 'aonida/fields'
 import { z } from 'zod'
 import type { EmailAdapter } from 'aonida/email'
 
-const author = Model.collection({ name: 'author', localization: 'none', fields: { name: text() } })
-const category = Model.collection({ name: 'category', fields: { name: text() } })
-const article = Model.collection({
+const author = Model({ name: 'author', localization: 'none', schema: { name: text() } })
+const category = Model({ name: 'category', schema: { name: text() } })
+const article = Model({
   name: 'article', localization: 'field', lifecycle: { drafts: true, revisions: true },
   content: { public: true },
   access: { update: false },
-  fields: {
-    title: text({ localized: true, required: true, content: { public: true } }),
+  schema: {
+    title: text({ localized: true, content: { public: true } }),
     notes: text(),
-    writer: reference('author'),
-    topic: reference('category'),
+    writer: relationship({ model: 'author' }),
+    topic: relationship({ model: 'category' }),
   },
 })
 export const blog = Module({
   name: 'blog', models: [author, category, article],
   options: z.strictObject({ internalLabel: z.string().default('private-blog-label') }),
-  api: ({ options }) => ({ label: () => options.internalLabel }),
+  services: { label() { return this.options.internalLabel } },
 })
 export const dormant = Module({
   name: 'dormant',
-  models: [Model.collection({ name: 'inactiveRecord', fields: { title: text() } })],
+  models: [Model({ name: 'inactiveRecord', schema: { title: text() } })],
   options: z.strictObject({ endpoint: z.string() }),
   setup() { throw new Error('Disabled setup must not execute') },
 })

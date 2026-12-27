@@ -1,3 +1,5 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
+import { DataView } from 'aonida/dashboard/layouts/data-view.js'
 import { IconButton, Icon, Alert, AlertDescription, AlertTitle, Badge, Button, Checkbox, Collapsible, CollapsibleContent, CollapsibleTrigger, Drawer, DropdownMenu, Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, Input, RadioGroup, Select, Text, Popover, ScrollArea, Tabs } from 'aonida/ui'
 import { InjectionZone } from 'aonida/dashboard/extensions/injection-zone.js'
 import { icons as dashboardIcons } from 'aonida/dashboard/components/icons.js'
@@ -282,18 +284,16 @@ export function LocalesSettings() {
     : editor?.kind === 'edit' ? t('settings.locales.editTitle', { locale: editor.locale.label }) : t('settings.locales.add')
 
   return <Page><InjectionZone name="settings.before" context={{ view: 'locales' }} />
-    <Page.Header title={t('settings.locales.title')}
-      subtitle={t('settings.locales.description', {
+    <Page.Header><div className="min-w-0"><Page.Title>{t('settings.locales.title')}</Page.Title><Page.Description>{t('settings.locales.description', {
         project: state?.projectName || t('settings.locales.thisProject', { defaultValue: 'this project' }),
         defaultValue: 'Manage content languages and localization policies.',
-      })}
-      actions={<>
+      })}</Page.Description></div><Page.Controls><>
         {models.some(model => model.id === 'translationGlossary' && model.access?.read !== false) &&
           <Button type="button" variant="secondary" onClick={() => void navigate({ to: dashboardRoutes.model,
             params: { model: 'translationGlossary' }, search: {} })}>{t('localization.glossary.title')}</Button>}
         {tab === 'locales' && <Button ref={addButton} type="button" disabled={!canEdit || busy}
-        onClick={() => showEditor({ kind: 'add' })}><Icon icon={dashboardIcons.action.create} />{t('settings.locales.add')}</Button>}</>} />
-    <Page.Body>
+        onClick={() => showEditor({ kind: 'add' })}><Icon icon={dashboardIcons.action.create} />{t('settings.locales.add')}</Button>}</></Page.Controls></Page.Header>
+    <Page.Main>
       <Tabs value={tab} onValueChange={value => {
         if (value !== 'locales' && value !== 'model-policies') return
         void navigate({ search: (previous: typeof search) => ({ ...previous, tab: value === 'model-policies' ? value : undefined }),
@@ -321,7 +321,7 @@ export function LocalesSettings() {
               empty={t('settings.modelLocales.empty')} />}
         </Tabs.Content>
       </Tabs>
-    </Page.Body>
+    </Page.Main>
     <Drawer open={editor !== undefined} onOpenChange={open => { if (!open) closeEditor() }}>
       <Drawer.Content onCloseAutoFocus={event => {
         const id = openerId.current
@@ -447,12 +447,13 @@ function LocalizationTable<T extends DataTableRowData>({ instance, searchLabel, 
   empty: string
 }) {
   const { t } = useTranslation('dashboard')
-  return <DataTable.Surface aria-busy={instance.options.isLoading}>
+  return <DataView aria-busy={instance.options.isLoading}>
     <DataTable instance={instance}>
-      <div className="flex justify-between gap-2 px-6 py-4">
+      <DataView.Toolbar>
         <div className="w-full sm:max-w-xs"><DataTable.Search aria-label={searchLabel} /></div><DataTable.Perspectives />
-      </div>
-      <DataTable.Table emptyState={{ empty: { heading: empty }, filtered: { heading: t('collections.table.noMatches') } }} />
+      </DataView.Toolbar>
+      <DataView.Content><DataTable.Table emptyState={{ empty: { heading: empty }, filtered: { heading: t('collections.table.noMatches') } }} /></DataView.Content>
+      <DataView.Footer>
       {!instance.options.isLoading && <DataTable.Pagination translations={{
         of: t('collections.table.pagination.of'),
         results: t('collections.table.pagination.results'),
@@ -460,9 +461,10 @@ function LocalizationTable<T extends DataTableRowData>({ instance, searchLabel, 
         prev: t('collections.table.pagination.previous'),
         next: t('collections.table.pagination.next'),
       }} />}
-    </DataTable>
     <TableSelectionCommandBar instance={instance} selectedLabel={count => t('collections.selection.selected', { count })} />
-  </DataTable.Surface>
+      </DataView.Footer>
+    </DataTable>
+  </DataView>
 }
 
 function ModelLocaleFlags({ model, codes, locales }: {
@@ -531,8 +533,12 @@ function ModelLocalePolicyForm({ model, locales, defaultLocale, busy, stale, err
   const { t } = useTranslation('dashboard')
   const id = useId()
   const initial = model.localePolicy ?? allLocales
-  const [mode, setMode] = useState<ModelLocalePolicy['mode']>(initial.mode)
-  const [selected, setSelected] = useState(() => new Set(initial.mode === 'selected' ? initial.locales : []))
+  const policyFormDefaults: { mode: ModelLocalePolicy['mode'] } = { mode: initial.mode }
+  const policyForm = useAppForm({ defaultValues: { selected: new Set(initial.mode === 'selected' ? initial.locales : []), ...policyFormDefaults } })
+  const modeField = useField({ form: policyForm, name: 'mode' })
+  const mode = modeField.state.value
+  const selectedField = useField({ form: policyForm, name: 'selected' })
+  const selected = selectedField.state.value
   const selectedCodes = locales.filter(locale => selected.has(locale.code)).map(locale => locale.code)
   const defaultExcluded = mode === 'selected' && defaultLocale !== undefined && !selectedCodes.includes(defaultLocale)
   const invalid = mode === 'selected' && selectedCodes.length === 0
@@ -547,7 +553,7 @@ function ModelLocalePolicyForm({ model, locales, defaultLocale, busy, stale, err
     <Drawer.Body className="grid content-start gap-5">
       <Drawer.Description>{t('settings.modelLocales.editDescription')}</Drawer.Description>
       <RadioGroup aria-label={t('settings.modelLocales.policy')} disabled={busy || stale} value={mode}
-        onValueChange={value => { if (value === 'all' || value === 'selected') setMode(value) }}>
+        onValueChange={value => { if (value === 'all' || value === 'selected') modeField.handleChange(value) }}>
         {(['all', 'selected'] as const).map(policy => <FieldLabel key={policy} htmlFor={`${id}-${policy}`}>
           <Field orientation="horizontal" className="rounded-lg border border-ui-border-base py-3 [&:has([data-checked])]:bg-ui-bg-base-hover">
             <RadioGroup.Item id={`${id}-${policy}`} value={policy} aria-labelledby={`${id}-${policy}-label`} aria-describedby={`${id}-${policy}-help`} />
@@ -562,7 +568,7 @@ function ModelLocalePolicyForm({ model, locales, defaultLocale, busy, stale, err
         <FieldLegend variant="label">{t('settings.modelLocales.choose')}</FieldLegend>
         {locales.map(locale => <FieldLabel key={locale.code} className="w-full cursor-pointer items-center rounded-md px-2 py-2 hover:bg-ui-bg-subtle">
           <Checkbox checked={selected.has(locale.code)} disabled={busy || stale} onCheckedChange={checked => {
-            setSelected(current => {
+            selectedField.handleChange(current => {
               const next = new Set(current)
               if (checked === true) next.add(locale.code)
               else next.delete(locale.code)
@@ -600,13 +606,22 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
 }) {
   const { t, i18n } = useTranslation('dashboard')
   const id = useId()
-  const [preset, setPreset] = useState<string | null>(null)
-  const [codeOverride, setCodeOverride] = useState<string>()
-  const [labelOverride, setLabelOverride] = useState<string>()
-  const [direction, setDirection] = useState(initial?.direction)
-  const [group, setGroup] = useState(initial?.group ?? '')
-  const [fallback, setFallback] = useState(initial?.fallback ?? '')
-  const [flagOverride, setFlagOverride] = useState<string | null>()
+  const formDefaults: { preset: string | null; codeOverride: string | undefined; labelOverride: string | undefined; flagOverride: string | null | undefined } = { preset: null, codeOverride: undefined, labelOverride: undefined, flagOverride: undefined }
+  const form = useAppForm({ defaultValues: { group: initial?.group ?? '', fallback: initial?.fallback ?? '', direction: initial?.direction, ...formDefaults } })
+  const presetField = useField({ form, name: 'preset' })
+  const preset = presetField.state.value
+  const codeOverrideField = useField({ form, name: 'codeOverride' })
+  const codeOverride = codeOverrideField.state.value
+  const labelOverrideField = useField({ form, name: 'labelOverride' })
+  const labelOverride = labelOverrideField.state.value
+  const directionField = useField({ form, name: 'direction' })
+  const direction = directionField.state.value
+  const flagOverrideField = useField({ form, name: 'flagOverride' })
+  const flagOverride = flagOverrideField.state.value
+  const groupField = useField({ form, name: 'group' })
+  const group = groupField.state.value
+  const fallbackField = useField({ form, name: 'fallback' })
+  const fallback = fallbackField.state.value
   const code = initial?.code ?? codeOverride ?? preset ?? ''
   const canonical = initial ? code : validLocaleCode(code)
   const duplicate = !initial && canonical !== undefined && existing.some(item => localeIdentityKey(item.code) === localeIdentityKey(canonical))
@@ -638,16 +653,16 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
       <FieldLabel htmlFor={`${id}-label`}>{t('settings.locales.label')}</FieldLabel>
       <Input id={`${id}-label`} value={label} maxLength={120} disabled={busy} dir="auto"
         aria-invalid={Boolean(labelError)} aria-describedby={labelError ? `${id}-label-error` : undefined}
-        onChange={event => setLabelOverride(event.target.value)} placeholder={t('settings.locales.defaultLabelExample')} />
+        onChange={event => labelOverrideField.handleChange(event.target.value)} placeholder={t('settings.locales.defaultLabelExample')} />
       {labelError && <FieldError id={`${id}-label-error`}>{labelError}</FieldError>}
     </Field>
     <Field className="gap-2">
       <FieldLabel htmlFor={id + '-group'}>{t('settings.locales.group')}</FieldLabel>
-      <Input id={id + '-group'} value={group} maxLength={120} disabled={busy} onChange={event => setGroup(event.target.value)} />
+      <Input id={id + '-group'} value={group} maxLength={120} disabled={busy} onChange={event => groupField.handleChange(event.target.value)} />
     </Field>
     <Field className="gap-2">
       <FieldLabel htmlFor={id + '-fallback'}>{t('settings.locales.fallback')}</FieldLabel>
-      <Select value={fallback || '_'} onValueChange={value => setFallback(value === '_' ? '' : value ?? '')} disabled={busy}>
+      <Select value={fallback || '_'} onValueChange={value => fallbackField.handleChange(value === '_' ? '' : value ?? '')} disabled={busy}>
         <Select.Trigger id={id + '-fallback'}><Select.Value>{fallback || t('settings.locales.noFallback')}</Select.Value></Select.Trigger>
         <Select.Content>
           <Select.Item value="_">{t('settings.locales.noFallback')}</Select.Item>
@@ -657,7 +672,7 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
       </Select>
       <FieldDescription>{t('settings.locales.routingHelp')}</FieldDescription>
     </Field>
-    <FlagPicker flag={flag} disabled={busy} onChange={setFlagOverride} />
+    <FlagPicker flag={flag} disabled={busy} onChange={flagOverrideField.handleChange} />
   </>
 
   return <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>
@@ -671,8 +686,8 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
           </Field>
           {metadataFields}
         </> : <LocalePicker code={code} registered={existing.map(item => item.code)} disabled={busy}
-          error={codeError} preset={{ selection: preset, onSelect: setPreset }}
-          onChange={value => setCodeOverride(value === preset ? undefined : value)}>
+          error={codeError} preset={{ selection: preset, onSelect: presetField.handleChange }}
+          onChange={value => codeOverrideField.handleChange(value === preset ? undefined : value)}>
           {metadataFields}
         </LocalePicker>}
         {initial && <Collapsible>
@@ -684,7 +699,7 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
             <Field className="mt-2 gap-2">
               <FieldLabel htmlFor={`${id}-direction`}>{t('settings.locales.direction')}</FieldLabel>
               <Select value={direction ?? initial.direction} onValueChange={value => {
-                if (value === 'ltr' || value === 'rtl') setDirection(value)
+                if (value === 'ltr' || value === 'rtl') directionField.handleChange(value)
               }} disabled={busy}>
                 <Select.Trigger id={`${id}-direction`} aria-describedby={`${id}-direction-help`}>
                   <Select.Value>{t((direction ?? initial.direction) === 'rtl' ? 'settings.locales.rightToLeft' : 'settings.locales.leftToRight')}</Select.Value>

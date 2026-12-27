@@ -5,13 +5,13 @@ import { createRequire } from 'node:module'
 const tools = process.env.AONIDA_BROWSER_TOOLS
 const origin = 'http://127.0.0.1:4178'
 const models = [
-  Model.collection({
+  Model({
     name: 'managed',
     localization: 'none',
-    fields: { title: text() },
+    schema: { title: text() },
     lifecycle: { drafts: true, revisions: true },
   }),
-  Model.singleton({ name: 'siteconfig', localization: 'none', fields: { title: text() } }),
+  Model({ singleton: true, name: 'siteconfig', localization: 'none', schema: { title: text() } }),
 ]
 test.runIf(tools)(
   'tag navigation and explicit color commits',

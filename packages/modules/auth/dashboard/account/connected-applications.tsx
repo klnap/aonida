@@ -1,3 +1,4 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
 import { Icon, Button, Input, Field, FieldDescription, FieldLabel, Container, Heading, Text, Textarea } from 'aonida/ui'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -18,8 +19,11 @@ export function ConnectedApplications() {
   const prompt = useDashboardPrompt()
   const applications = useQuery({ queryKey, queryFn: () => client.listApplications(), staleTime: 0 })
   const [open, setOpen] = useState(false)
-  const [name, setName] = useState('')
-  const [uris, setUris] = useState('')
+  const form = useAppForm({ defaultValues: { name: '', uris: '' } })
+  const nameField = useField({ form, name: 'name' })
+  const name = nameField.state.value
+  const urisField = useField({ form, name: 'uris' })
+  const uris = urisField.state.value
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [removingId, setRemovingId] = useState<string>()
@@ -33,7 +37,7 @@ export function ConnectedApplications() {
     setError(undefined)
     try {
       await client.registerApplication({ name: name.trim(), redirectUris })
-      setOpen(false); setName(''); setUris('')
+      setOpen(false); nameField.handleChange(''); urisField.handleChange('')
       await refresh()
     } catch { setError(t('account.apps.registerFailed')) }
     finally { setBusy(false) }
@@ -58,9 +62,9 @@ export function ConnectedApplications() {
       {remote?.resource && <Text size="xsmall" className="text-ui-fg-subtle">{t('account.apps.endpoint')}: <code>{remote.resource}</code></Text>}
       {open && <form className="grid gap-4" onSubmit={event => void register(event)}>
         <Field><FieldLabel htmlFor="app-name">{t('account.apps.name')}</FieldLabel>
-          <Input id="app-name" required maxLength={64} value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></Field>
+          <Input id="app-name" required maxLength={64} value={name} onChange={event => nameField.handleChange(event.target.value)} autoComplete="off" /></Field>
         <Field><FieldLabel htmlFor="app-uris">{t('account.apps.redirectUris')}</FieldLabel>
-          <Textarea id="app-uris" required rows={3} spellCheck={false} value={uris} onChange={event => setUris(event.target.value)} aria-describedby="app-uris-help" />
+          <Textarea id="app-uris" required rows={3} spellCheck={false} value={uris} onChange={event => urisField.handleChange(event.target.value)} aria-describedby="app-uris-help" />
           <FieldDescription id="app-uris-help">{t('account.apps.redirectUrisHelp')}</FieldDescription></Field>
         {error && <Text role="alert" size="small" className="text-ui-fg-error">{error}</Text>}
         <div className="flex gap-2">

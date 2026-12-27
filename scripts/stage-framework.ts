@@ -70,11 +70,21 @@ for (const entry of await readdir(dist, { recursive: true, withFileTypes: true }
   // Keep the private execution barrel relative inside the tarball. Otherwise
   // downstream declaration emit can select it as an author-facing specifier.
   const declaration = path.endsWith('.d.ts')
-  if (!source.includes('@aonida/') && !(declaration && source.includes('aonida/internal'))) continue
+  if (!source.includes('@aonida/') && !(declaration && source.includes('aonida/'))) continue
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
   const edits: { start: number; end: number; value: string }[] = []
   function visit(node: ts.Node) {
     if (ts.isStringLiteral(node) && isModuleSpecifier(node)) {
+      // NodeNext can emit .js on inferred model imports. The models/* export
+      // already supplies its extension, so a second one breaks consumer emit.
+      if (declaration && /^aonida\/models\/[\w/-]+\.js$/.test(node.text)) {
+        edits.push({
+          start: node.getStart(file),
+          end: node.end,
+          value: JSON.stringify(node.text.slice(0, -3)),
+        })
+        return
+      }
       const match =
         (declaration && node.text === 'aonida/internal'
           ? { import: join(dist, 'packages/aonida/src/execution/internal.js'), types: undefined }

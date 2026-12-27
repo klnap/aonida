@@ -353,7 +353,7 @@ function withComputedSources(schema: CompiledSchema, model: CompiledModel, proje
     }
     else if (expression.op === 'concat' || expression.op === 'coalesce' || expression.op === 'and' || expression.op === 'or') expression.values.forEach(visit)
     else if ('left' in expression) { visit(expression.left); visit(expression.right) }
-    else if (expression.op === 'not') visit(expression.value)
+    else if (expression.op === 'not' || expression.op === 'uppercase') visit(expression.value)
     else if (expression.op === 'if') { visit(expression.condition); visit(expression.then); visit(expression.else) }
     else if (expression.op === 'aggregate') roots.add(expression.relation.split('.')[0]!)
   }

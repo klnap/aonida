@@ -1,4 +1,4 @@
-import type { AccessControlDatabaseOperations } from "../../../modules/auth/persistence.js"
+import type { AccessControlDatabaseOperations } from "../../../modules/auth/contracts/persistence.js"
 import type { DocumentDatabaseOperations } from "../../../modules/content/persistence.js"
 import type { OutboxFailurePage, OutboxRetryResult, OutboxStatus } from "../../../modules/content/public/outbox.js"
 import type { ContentReleaseDatabaseOperations, PublicationScheduleDatabaseOperations } from "../../../modules/content/publication/persistence.js"
@@ -12,7 +12,7 @@ import type { HierarchyDatabaseOperations } from "../../../modules/taxonomy/pers
 import type { CompiledSchema } from "../models/schema.js"
 import type { ImportExportArtifactDatabaseOperations } from "../../../modules/content-transfer/persistence.js"
 
-export type * from "../../../modules/auth/persistence.js"
+export type * from "../../../modules/auth/contracts/persistence.js"
 export type * from "../../../modules/content/persistence.js"
 export type * from "../../../modules/content/publication/persistence.js"
 export type * from "../../../modules/jobs/persistence.js"

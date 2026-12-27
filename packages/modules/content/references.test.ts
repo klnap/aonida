@@ -1,19 +1,19 @@
 import { describe, expect, test } from 'vite-plus/test'
-import { reference } from '../../aonida/src/models/declarations.js'
+import { relationship } from '../../aonida/src/models/declarations.js'
 import { inspectReferences } from './references.js'
 import type { CompiledModel } from 'aonida/models/schema'
 
 describe('logical model references', () => {
   test('normalizes scalar and polymorphic reference targets', () => {
-    expect(reference('author')).toEqual({ type: 'relationship', relationTo: 'author' })
-    expect(reference(['article', 'page'], { many: true })).toEqual({
+    expect(relationship({ model: 'author' })).toEqual({ type: 'relationship', relationTo: 'author' })
+    expect(relationship({ model: ['article', 'page'], multiple: true })).toEqual({
       type: 'polymorphicRelationship', targets: ['article', 'page'], hasMany: true,
     })
   })
 
   test('rejects empty and duplicate targets', () => {
-    expect(() => reference('')).toThrowError(expect.objectContaining({ code: 'INVALID_FIELD' }))
-    expect(() => reference(['article', 'article'])).toThrowError(expect.objectContaining({ code: 'INVALID_FIELD' }))
+    expect(() => relationship({ model: '' })).toThrowError(expect.objectContaining({ code: 'INVALID_FIELD' }))
+    expect(() => relationship({ model: ['article', 'article'] })).toThrowError(expect.objectContaining({ code: 'INVALID_FIELD' }))
   })
 
   test('the authoritative traversal reports strong and weak identifiers with their integrity strength', () => {

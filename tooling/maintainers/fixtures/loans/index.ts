@@ -4,12 +4,12 @@ import { z } from 'zod'
 
 export const inventory = Module({
   name: 'inventory',
-  api: { available: () => true },
+  services: { available: () => true },
 })
 
-const loan = Model.collection({
+const loan = Model({
   name: 'loan', localization: 'none',
-  fields: {
+  schema: {
     title: text({ required: true }),
     decision: text({
       defaultValue: 'pending', validate: z.enum(['pending', 'approved']),
@@ -40,7 +40,7 @@ export const loans = Module({
   modules: { required: ['inventory'] },
   permissions: { statistics: 'Read loan statistics', approve: 'Approve loans' },
   dashboardTranslations: { en: { count: 'Loan count' } },
-  api: {
+  services: {
     statistics: Operation.query({
       management: true, input: z.strictObject({}), output: z.number(),
       access: { permission: 'loans:statistics' },

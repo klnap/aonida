@@ -47,14 +47,6 @@ export const api: Runtime['api'] = methods(() => resolveApp('api').api, {
   find: true,
   create: true,
 })
-export const auth: Runtime['auth'] = Object.freeze({
-  get actor() { return resolveApp('auth').auth.actor },
-  get user() { return resolveApp('auth').auth.user },
-  ...methods<Omit<App['auth'], 'actor' | 'user'>>(() => resolveApp('auth').auth, {
-    authenticate: true,
-    status: true,
-  }),
-})
 export const cache: Runtime['cache'] = methods(() => resolveApp('cache').cache, {
   get: true,
   has: true,
@@ -207,17 +199,17 @@ export const storage: Runtime['storage'] = store()
 // A captured peer method must recheck the caller's dependency on every call.
 function peer(name: string, value: unknown) {
   return methods<Record<string, unknown>>(
-    () => resolveApp('modules').modules.get(name) as object,
+    () => resolveApp('module').module.get(name) as object,
     Object.fromEntries(Object.keys(value as object).map((key) => [key, true as const])),
   )
 }
-export const modules: Runtime['modules'] = Object.freeze({
-  has: (name: string) => resolveApp('modules').modules.has(name),
-  get: (name: string) => peer(name, resolveApp('modules').modules.get(name)),
+export const module: Runtime['module'] = Object.freeze({
+  has: (name: string) => resolveApp('module').module.has(name),
+  get: (name: string) => peer(name, resolveApp('module').module.get(name)),
   optional(name: string, callback?: (api: unknown) => unknown) {
-    const value = resolveApp('modules').modules.optional(name)
+    const value = resolveApp('module').module.optional(name)
     if (!value) return
     const api = peer(name, value)
     return callback ? callback(api) : api
   },
-}) as Runtime['modules']
+}) as Runtime['module']

@@ -93,3 +93,10 @@ test('fieldset and live output layouts never add stored fields or expose protect
     expect(() => compile({ layout: [bad] }, { fields: values })).toThrow(invalid)
   }
 })
+
+test('tabs accept independent aside rows and reject fields shared with a tab', () => {
+  const layout = [{ ...row('summary'), aside: true }]
+  const main = [{ ...tabs[0], fields: ['title'] }, tabs[1]]
+  expect(compile({ tabs: main, layout }).admin).toMatchObject({ tabs: main, layout })
+  expect(() => compile({ tabs, layout })).toThrow(invalid)
+})

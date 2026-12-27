@@ -101,15 +101,15 @@ export function localizationReadiness(fields: readonly CompiledField[], data: Re
       const condition = field.admin?.condition
       const active = parentActive && (options.scope === 'shared' || !condition || evaluateCondition(condition, leaf => conditionValue(leaf, values, data)))
       if (field.type === 'group') {
-        visit(field.fields ?? [], fieldRecord(value), path, active)
+        visit(field.fields ?? [], fieldRecord(value), path, active && (field.required || value !== undefined))
         continue
       }
       if (field.localized !== (options.scope === 'localized')) continue
       const label = resolveDashboardText(field.label, 'en') ?? field.name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase())
       const requiredHere = field.required && active
       if (requiredHere) required++
-      let missing = value === undefined || value === null
-      if (field.dataType === 'string' || field.type === 'richText' || field.type === 'relationship' || field.type === 'array' || field.type === 'blocks') {
+      let missing = value === undefined || value === null && !field.nullable
+      if (field.type === 'richText') {
         missing ||= !meaningful(field, value)
       }
       const issue = (at: string, code: FieldIssue['code'], message: string, validation?: import("../../aonida/src/errors.js").FieldValidation) => issues.push({

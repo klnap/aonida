@@ -127,7 +127,7 @@ export interface PublicQuerySchema {
   locales: readonly string[]
   defaultLocale?: string
   cursor: boolean
-  models: readonly { id: string; single: boolean; publishing: boolean; lifecycle: { readonly drafts: false | { readonly autosave: false | { readonly interval: number } }; readonly revisions: false | { readonly max: number } }; localization: string; search: boolean; searchFields: readonly string[]; orderable?: true; hierarchy?: true; path?: { readonly mode: 'slug' | 'path' }; fields: readonly PublicQueryField[] }[]
+  models: readonly { id: string; single: boolean; publishing: boolean; lifecycle: { readonly drafts: false | { readonly autosave: false | { readonly debounce: number; readonly maxWait: number } }; readonly revisions: false | { readonly max: number } }; localization: string; search: boolean; searchFields: readonly string[]; orderable?: true; hierarchy?: true; path?: { readonly mode: 'slug' | 'path' }; fields: readonly PublicQueryField[] }[]
 }
 
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }

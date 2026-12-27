@@ -2,11 +2,11 @@
 
 See [encryption and data protection](encryption.md) for protected field, index, cache and migration rules.
 
-This snapshot covers the 99 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
+This snapshot covers the 100 named exports of `aonida/fields`. The table lists type-specific registry keys in addition to shared declarations. It describes compiler and query eligibility. It does not certify individual Dashboard editors or end-to-end coverage. See [model examples](models-modules-providers.md).
 
-All 99 runtime exports are distinct factories. The original 62 declarations gained one native measurement declaration, two quantity and dimension helpers, five calendar presets, five media presets, two interactive media presets, one GeoJSON preset and 21 business presets. No utility, alias or type-only export contributes to this count. Conversion helpers live in `aonida/units` and schedule evaluation in `aonida`. The inventory test compares each row with the runtime namespace.
+There are 99 factories and one rule binding utility, `withRules`. The original 62 declarations gained one native measurement declaration, two quantity and dimension helpers, five calendar presets, five media presets, two interactive media presets, one GeoJSON preset and 21 business presets. Presentation variants may share a storage type. Type-only exports are excluded. Conversion helpers live in `aonida/units` and schedule evaluation in `aonida`. The inventory test compares each row with the runtime namespace.
 
-Top-level storage assumes ordinary persisted fields. A group flattens child paths into columns. Arrays and blocks store a single JSONB value and require uniform localization inside that value. Shared and localized columns live on separate tables. Draft and revision snapshots carry logical values including stable row IDs. Computed results are read-time only.
+Top-level storage assumes ordinary persisted fields. A group flattens child paths into columns. Arrays and blocks store a single JSONB value and require uniform localization inside that value. Shared and localized columns live on separate tables. Draft and revision snapshots carry logical values including stable row IDs. The `computed` expression builder evaluates at read time. A scalar with a `computed` option stores its result.
 
 Public filtering and sorting require explicit Content access on the model and field. A listed capability still requires the corresponding operation permission. Group and array filters are structural. A reference requires a public target. Search lists potential indexed text or administrative search sources from the Content search compiler. Field visibility, configured paths and permissions still apply.
 
@@ -24,6 +24,7 @@ Public filtering and sorting require explicit Content access on the model and fi
 
 | Helper | Logical type | PostgreSQL | Specific keys | Public filter / sort | Search | Validation | Defaults | Sensitive | Index | Batch | Editor | Transfer |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `withRules` | utility | none | validate, compute, hidden, readOnly | no / no | — | R | N | N | N | N | N | N |
 | `measurement` | json | jsonb + numeric(180,0) | unit, units, min, max, precision | no / no | — | S | R | R | R | D | S | R |
 | `dimensions` | group | measurement columns per axis | unit, units, axes, precision | no / no | — | R | D | D | children | D | R | R |
 | `quantity` | group | numeric + text | units, defaultUnit, min, max | no / no | — | R | D | D | children | D | R | R |
@@ -35,7 +36,7 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `identifier` | string | text | from, previousName | yes / yes | admin | S | U | D | R | D | U | R |
 | `primitiveList` | json | jsonb | itemType, minItems, maxItems, uniqueItems | no / no | — | S | R | R | D | D | U | R |
 | `dictionary` | json | jsonb | valueType | no / no | — | S | R | R | D | D | U | R |
-| `slug` | string | text | source, minLength, maxLength | no / no | admin | S | R | R | R | D | U | R |
+| `slug` | string | text | computed, unique | yes / yes | text | S | R | R | R | D | U | R |
 | `union` | json | jsonb | variants | no / no | — | S | R | R | D | D | U | R |
 | `computed` | resultType | derived | resultType, expression, precision, scale, roundingMode | no / no | — | N | N | D | D | D | N | D |
 | `generated` | resultType | result column | resultType, expression, precision, scale, roundingMode | no / no | — | N | N | D | R | D | N | D |
@@ -45,7 +46,7 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `text` | string | text | trim, case, unicode, normalize, minLength, maxLength | yes / yes | text | S | R | R | R | set | U | R |
 | `textarea` | string | text | trim, case, unicode, normalize, minLength, maxLength, minRows, maxRows | yes / yes | text | S | R | R | R | replace | U | R |
 | `richText` | richText | jsonb | editor, minLength, maxLength, minWords, maxWords, allowedNodes, allowedMarks, headingLevels, linkProtocols | no / no | text | S | R | D | D | replace | R | R |
-| `reference` | ID or polymorphic | text, pairs or jsonb | target argument, many, inverse, assignment, filter, fields (association rows), minItems and maxItems (rows) | yes / no | — | S | U | D | U | D | R | R |
+| `relationship` | ID or polymorphic | pairs or jsonb | model, multiple, inverse, assignment, filter, schema (association rows), minItems and maxItems (rows) | yes / no | — | S | U | D | U | D | R | R |
 | `media` | json | jsonb | to, many, usage (single only) | no / no | — | S | R | D | D | D | R | R |
 | `image` | assetUsage | jsonb | accept, maxSize, minWidth, maxWidth, minHeight, maxHeight, aspectRatio, crop, focalPoint, requireAlt | no / no | — | R | D | D | D | D | R | R |
 | `video` | assetUsage | jsonb | image options, minDuration, maxDuration | no / no | — | R | D | D | D | D | R | R |
@@ -54,8 +55,8 @@ Public filtering and sorting require explicit Content access on the model and fi
 | `gallery` | array | jsonb | min, max, to | no / no | — | R | D | D | D | D | R | R |
 | `embed` | json | jsonb | providers | no / no | — | R | D | D | D | D | M | R |
 | `imageMap` | group | source usage + marker array | to, shapes, fields | no / no | — | R | D | D | children | D | R | R |
-| `group` | group | child columns | fields | yes / no | — | S | R | D | children | D | R | R |
-| `array` | array | jsonb | fields, minRows, maxRows, uniqueBy | yes / no | — | S | D | D | D | D | R | R |
+| `group` | group | child columns | schema | yes / no | — | S | R | D | children | D | R | R |
+| `array` | array | jsonb | schema, minRows, maxRows, uniqueBy | yes / no | — | S | D | D | D | D | R | R |
 | `blocks` | blocks | jsonb | blocks, minRows, maxRows | no / no | — | S | D | D | D | D | R | R |
 | `email` | string | text | minLength, maxLength | no / no | admin | S | R | R | R | replace | U | R |
 | `telephone` | string | text | minLength, maxLength, countries, types, defaultCountry, extension | no / no | — | S | R | R | R | replace | S | R |
@@ -134,10 +135,10 @@ Keep an internal customer reference available to authorized document readers whi
 import { Model } from 'aonida'
 import { text } from 'aonida/fields'
 
-export const customer = Model.collection({
+export const customer = Model({
   name: 'customer',
-  fields: {
-    name: text({ required: true }),
+  schema: {
+    name: text(),
     internalReference: text({ sensitive: true }),
   },
 })

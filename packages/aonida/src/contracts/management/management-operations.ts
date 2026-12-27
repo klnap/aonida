@@ -1,5 +1,5 @@
 import type { ManagementInputName } from './management-contracts.js'
-import type { AccessRule } from "../../../../modules/auth/authorization.js"
+import type { AccessRule } from "../../../../modules/auth/index.js"
 
 // Pure data: every Management API operation with its contract and the access it requires. The HTTP adapter, the
 // OpenAPI document and the authorization gate all read this one table, so an operation without access is a type error.

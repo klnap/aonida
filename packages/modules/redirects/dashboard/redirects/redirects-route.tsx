@@ -1,10 +1,11 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
+import { DataView } from 'aonida/dashboard/layouts/data-view.js'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createDataTableColumnHelper, DataTable, useDataTable } from 'aonida/dashboard/components/data-table.js'
 import { Button, Checkbox, Drawer, Input, Textarea } from 'aonida/ui'
 import { Page } from 'aonida/dashboard/layouts/page.js'
-import { PageHeading } from 'aonida/dashboard/models/components/editorial-components.js'
 import { useDashboardClient } from 'aonida/dashboard/api/dashboard-queries.js'
 import type { DashboardRedirectInput, DashboardRedirectRule, DashboardRedirectScope } from 'aonida/dashboard/api/client.js'
 import { useDashboardPrompt } from 'aonida/dashboard/components/dashboard-prompt.js'
@@ -101,8 +102,9 @@ export function RedirectsRoute() {
     await queryClient.invalidateQueries({ queryKey: ['dashboard', 'redirects'] })
   }
   return <DataTable instance={instance}><Page>
-    <PageHeading title={t('modules.redirects.title')} actions={<div className="flex gap-2"><Button type="button" variant="secondary" onClick={() => setScopeManagerOpen(true)}>{t('modules.redirects.scopes')}</Button><Button type="button" onClick={() => { setSelected(undefined); setOpen(true) }}>{t('modules.redirects.create')}</Button></div>} />
-    <div className="mb-3 flex flex-wrap items-center gap-2">
+    <Page.Header><Page.Title>{t('modules.redirects.title')}</Page.Title><Page.Controls><div className="flex gap-2"><Button type="button" variant="secondary" onClick={() => setScopeManagerOpen(true)}>{t('modules.redirects.scopes')}</Button><Button type="button" onClick={() => { setSelected(undefined); setOpen(true) }}>{t('modules.redirects.create')}</Button></div></Page.Controls></Page.Header>
+    <Page.Main className="grow"><DataView>
+    <DataView.Toolbar className="justify-start">
       {scopes.length > 1 && <select aria-label={t('modules.redirects.scope')} className="h-8 rounded-md border border-ui-border-base bg-ui-bg-base px-2 text-sm" value={scopeFilter} onChange={event => changeFilters(() => setScopeFilter(event.target.value))}><option value="all">{t('modules.redirects.allScopes')}</option>{scopes.map(scope => <option key={scope.id} value={scope.key}>{scope.name}</option>)}</select>}
       <DataTable.Search aria-label={t('modules.redirects.search')} />
       <select aria-label={t('modules.redirects.statusFilter')} className="h-8 rounded-md border border-ui-border-base bg-ui-bg-base px-2 text-sm" value={statusCode ?? ''} onChange={event => changeFilters(() => setStatusCode(event.target.value ? Number(event.target.value) as 301 | 302 : undefined))}>
@@ -115,10 +117,10 @@ export function RedirectsRoute() {
         <option value="">{t('modules.redirects.allEnabled')}</option><option value="true">{t('modules.redirects.enabled')}</option><option value="false">{t('modules.redirects.disabled')}</option>
       </select>
       {selectedIds.length > 0 && <Button type="button" variant="destructive" size="sm" loading={bulkPending} disabled={bulkPending} onClick={() => void deleteSelected()}>{t('modules.redirects.deleteSelectedButton', { count: selectedIds.length })}</Button>}
-    </div>
+    </DataView.Toolbar>
     {scopesQuery.isError && <p role="alert" className="mb-3 text-sm text-ui-fg-error">{dashboardErrorMessage(t, scopesQuery.error)}</p>}
     {bulkResults.length > 0 && <p role="status" className="mb-3 text-sm text-ui-fg-subtle">{t('modules.redirects.bulkOutcome', { deleted: bulkResults.filter(item => item.outcome === 'deleted').length, unknown: bulkResults.filter(item => item.outcome === 'unknown').length })}</p>}
-    <DataTable.Surface><DataTable.Table emptyState={{ empty: { heading: t('modules.redirects.noRules') }, filtered: { heading: t('modules.redirects.noMatches') } }} /><DataTable.Pagination translations={{ of: t('modules.redirects.of'), results: t('modules.redirects.results'), pages: t('modules.redirects.pages'), prev: t('modules.redirects.previous'), next: t('modules.redirects.next') }} /></DataTable.Surface>
+    <DataView.Content><DataTable.Table emptyState={{ empty: { heading: t('modules.redirects.noRules') }, filtered: { heading: t('modules.redirects.noMatches') } }} /></DataView.Content><DataView.Footer><DataTable.Pagination translations={{ of: t('modules.redirects.of'), results: t('modules.redirects.results'), pages: t('modules.redirects.pages'), prev: t('modules.redirects.previous'), next: t('modules.redirects.next') }} /></DataView.Footer></DataView></Page.Main>
     {(result.isError || remove.isError || toggle.isError) && <p role="alert" className="mt-3 text-sm text-ui-fg-error">{dashboardErrorMessage(t, toggle.error ?? remove.error ?? result.error)}</p>}
     <RedirectEditor key={`${selected?.id ?? (open ? 'new' : 'closed')}:${activeScope ?? ''}`} open={open} selected={selected} scopes={scopes} defaultScopeKey={activeScope ?? 'default'} onOpenChange={value => { setOpen(value); if (!value) setSelected(undefined) }} />
     <ScopeManager open={scopeManagerOpen} scopes={scopes} onOpenChange={setScopeManagerOpen} />
@@ -129,12 +131,20 @@ function RedirectEditor({ open, selected, scopes, defaultScopeKey, onOpenChange 
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
-  const [sourcePath, setSource] = useState(selected?.sourcePath ?? '')
-  const [destinationPath, setDestination] = useState(selected?.destinationPath ?? '')
-  const [statusCode, setStatus] = useState<301 | 302>(selected?.statusCode ?? 301)
-  const [enabled, setEnabled] = useState(selected?.enabled ?? true)
-  const [notes, setNotes] = useState(selected?.notes ?? '')
-  const [scopeKey, setScopeKey] = useState(selected?.scopeKey ?? defaultScopeKey)
+  const redirectFormDefaults: { statusCode: 301 | 302 } = { statusCode: selected?.statusCode ?? 301 }
+  const redirectForm = useAppForm({ defaultValues: { sourcePath: selected?.sourcePath ?? '', destinationPath: selected?.destinationPath ?? '', enabled: selected?.enabled ?? true, notes: selected?.notes ?? '', scopeKey: selected?.scopeKey ?? defaultScopeKey, ...redirectFormDefaults } })
+  const sourcePathField = useField({ form: redirectForm, name: 'sourcePath' })
+  const sourcePath = sourcePathField.state.value
+  const destinationPathField = useField({ form: redirectForm, name: 'destinationPath' })
+  const destinationPath = destinationPathField.state.value
+  const statusCodeField = useField({ form: redirectForm, name: 'statusCode' })
+  const statusCode = statusCodeField.state.value
+  const enabledField = useField({ form: redirectForm, name: 'enabled' })
+  const enabled = enabledField.state.value
+  const notesField = useField({ form: redirectForm, name: 'notes' })
+  const notes = notesField.state.value
+  const scopeKeyField = useField({ form: redirectForm, name: 'scopeKey' })
+  const scopeKey = scopeKeyField.state.value
   const mutation = useMutation({
     mutationFn: (input: DashboardRedirectInput) => {
       if (!selected) return client.createRedirect(input)
@@ -158,12 +168,12 @@ function RedirectEditor({ open, selected, scopes, defaultScopeKey, onOpenChange 
   return <Drawer open={open} onOpenChange={value => { if (value) onOpenChange(true); else void close() }}>
     <Drawer.Content><Drawer.Header><div><Drawer.Title>{selected ? t('modules.redirects.edit') : t('modules.redirects.create')}</Drawer.Title><Drawer.Description>{selected?.origin === 'automatic' ? t('modules.redirects.ownership') : t('modules.redirects.relativeOnly')}</Drawer.Description></div></Drawer.Header>
       <Drawer.Body className="grid content-start gap-4">
-        {selected ? <p className="text-sm"><span className="font-medium">{t('modules.redirects.scope')}: </span>{selected.scopeName} ({selected.scopeKey})</p> : scopes.length > 1 ? <label className="grid gap-1">{t('modules.redirects.scope')}<select required className="h-8 rounded-md border border-ui-border-base bg-ui-bg-base px-2" value={scopeKey} onChange={event => setScopeKey(event.target.value)}>{scopes.map(scope => <option key={scope.id} value={scope.key}>{scope.name}</option>)}</select><span className="text-xs text-ui-fg-subtle">{t('modules.redirects.scopeSelectionHelp')}</span></label> : scopes[0] && <p className="text-sm"><span className="font-medium">{t('modules.redirects.scope')}: </span>{scopes[0].name} ({scopes[0].key})</p>}
-      <label className="grid gap-1">{t('modules.redirects.source')}<Input maxLength={4096} autoFocus aria-invalid={Boolean(sourceIssue)} value={sourcePath} onChange={event => setSource(event.target.value)} placeholder={t('modules.redirects.sourcePlaceholder')} /><span className="text-xs text-ui-fg-subtle">{t('modules.redirects.sourceHelp')}</span>{sourceIssue && <span className="text-xs text-ui-fg-error">{t(sourceIssue === 'required' ? 'modules.redirects.pathRequired' : sourceIssue === 'fragment' ? 'modules.redirects.sourceFragment' : 'modules.redirects.pathInvalid')}</span>}</label>
-      <label className="grid gap-1">{t('modules.redirects.destination')}<Input maxLength={4096} aria-invalid={Boolean(destinationIssue)} value={destinationPath} onChange={event => setDestination(event.target.value)} placeholder={t('modules.redirects.destinationPlaceholder')} /><span className="text-xs text-ui-fg-subtle">{t('modules.redirects.destinationHelp')}</span>{destinationIssue && <span className="text-xs text-ui-fg-error">{t(destinationIssue === 'required' ? 'modules.redirects.pathRequired' : 'modules.redirects.pathInvalid')}</span>}</label>
-        <label className="grid gap-1">{t('modules.redirects.status')}<select className="h-8 rounded-md border border-ui-border-base bg-ui-bg-base px-2" value={statusCode} onChange={event => setStatus(Number(event.target.value) as 301 | 302)}><option value={301}>301 {t('modules.redirects.permanent')}</option><option value={302}>302 {t('modules.redirects.temporary')}</option></select><span className="text-xs text-ui-fg-subtle">{t(statusCode === 301 ? 'modules.redirects.permanentHelp' : 'modules.redirects.temporaryHelp')}</span></label>
-        <label className="flex items-center gap-2"><Checkbox checked={enabled} onCheckedChange={value => setEnabled(value === true)} />{t('modules.redirects.enabled')}</label>
-        <label className="grid gap-1">{t('modules.redirects.notes')}<Textarea maxLength={2000} value={notes} onChange={event => setNotes(event.target.value)} /></label>
+        {selected ? <p className="text-sm"><span className="font-medium">{t('modules.redirects.scope')}: </span>{selected.scopeName} ({selected.scopeKey})</p> : scopes.length > 1 ? <label className="grid gap-1">{t('modules.redirects.scope')}<select required className="h-8 rounded-md border border-ui-border-base bg-ui-bg-base px-2" value={scopeKey} onChange={event => scopeKeyField.handleChange(event.target.value)}>{scopes.map(scope => <option key={scope.id} value={scope.key}>{scope.name}</option>)}</select><span className="text-xs text-ui-fg-subtle">{t('modules.redirects.scopeSelectionHelp')}</span></label> : scopes[0] && <p className="text-sm"><span className="font-medium">{t('modules.redirects.scope')}: </span>{scopes[0].name} ({scopes[0].key})</p>}
+      <label className="grid gap-1">{t('modules.redirects.source')}<Input maxLength={4096} autoFocus aria-invalid={Boolean(sourceIssue)} value={sourcePath} onChange={event => sourcePathField.handleChange(event.target.value)} placeholder={t('modules.redirects.sourcePlaceholder')} /><span className="text-xs text-ui-fg-subtle">{t('modules.redirects.sourceHelp')}</span>{sourceIssue && <span className="text-xs text-ui-fg-error">{t(sourceIssue === 'required' ? 'modules.redirects.pathRequired' : sourceIssue === 'fragment' ? 'modules.redirects.sourceFragment' : 'modules.redirects.pathInvalid')}</span>}</label>
+      <label className="grid gap-1">{t('modules.redirects.destination')}<Input maxLength={4096} aria-invalid={Boolean(destinationIssue)} value={destinationPath} onChange={event => destinationPathField.handleChange(event.target.value)} placeholder={t('modules.redirects.destinationPlaceholder')} /><span className="text-xs text-ui-fg-subtle">{t('modules.redirects.destinationHelp')}</span>{destinationIssue && <span className="text-xs text-ui-fg-error">{t(destinationIssue === 'required' ? 'modules.redirects.pathRequired' : 'modules.redirects.pathInvalid')}</span>}</label>
+        <label className="grid gap-1">{t('modules.redirects.status')}<select className="h-8 rounded-md border border-ui-border-base bg-ui-bg-base px-2" value={statusCode} onChange={event => statusCodeField.handleChange(Number(event.target.value) as 301 | 302)}><option value={301}>301 {t('modules.redirects.permanent')}</option><option value={302}>302 {t('modules.redirects.temporary')}</option></select><span className="text-xs text-ui-fg-subtle">{t(statusCode === 301 ? 'modules.redirects.permanentHelp' : 'modules.redirects.temporaryHelp')}</span></label>
+        <label className="flex items-center gap-2"><Checkbox checked={enabled} onCheckedChange={value => enabledField.handleChange(value === true)} />{t('modules.redirects.enabled')}</label>
+        <label className="grid gap-1">{t('modules.redirects.notes')}<Textarea maxLength={2000} value={notes} onChange={event => notesField.handleChange(event.target.value)} /></label>
         <section className="rounded-md border border-ui-border-base p-3"><h3 className="font-medium">{t('modules.redirects.preview')}</h3><p className="mt-1 break-all text-ui-fg-subtle">{preview}</p></section>
         {selected && <p className="text-sm text-ui-fg-subtle">{t('modules.redirects.originLabel', { origin: t(`modules.redirects.${selected.origin}`) })}</p>}
         {mutation.isError && <p role="alert" className="text-sm text-ui-fg-error">{dashboardErrorMessage(t, mutation.error)}</p>}
@@ -186,18 +196,22 @@ function ScopeManager({ open, scopes, onOpenChange }: { open: boolean; scopes: r
   const cache = useQueryClient()
   const prompt = useDashboardPrompt()
   const [selected, setSelected] = useState<DashboardRedirectScope>()
-  const [key, setKey] = useState('')
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
+  const scopeForm = useAppForm({ defaultValues: { key: '', name: '', description: '' } })
+  const keyField = useField({ form: scopeForm, name: 'key' })
+  const key = keyField.state.value
+  const nameField = useField({ form: scopeForm, name: 'name' })
+  const name = nameField.state.value
+  const descriptionField = useField({ form: scopeForm, name: 'description' })
+  const description = descriptionField.state.value
   const [error, setError] = useState<unknown>()
   const [formOpen, setFormOpen] = useState(false)
-  const create = useMutation({ mutationFn: () => client.createRedirectScope({ key, name, ...(description.trim() ? { description: description.trim() } : {}) }), onSuccess: async () => { await cache.invalidateQueries({ queryKey: ['dashboard', 'redirect-scopes'] }); setSelected(undefined); setKey(''); setName(''); setDescription(''); setFormOpen(false) } })
+  const create = useMutation({ mutationFn: () => client.createRedirectScope({ key, name, ...(description.trim() ? { description: description.trim() } : {}) }), onSuccess: async () => { await cache.invalidateQueries({ queryKey: ['dashboard', 'redirect-scopes'] }); setSelected(undefined); keyField.handleChange(''); nameField.handleChange(''); descriptionField.handleChange(''); setFormOpen(false) } })
   const update = useMutation({ mutationFn: () => client.updateRedirectScope(selected!.id, { name, ...(description.trim() ? { description: description.trim() } : {}), expectedUpdatedAt: selected!.updatedAt }), onSuccess: async () => { await cache.invalidateQueries({ queryKey: ['dashboard', 'redirect-scopes'] }); await cache.invalidateQueries({ queryKey: ['dashboard', 'redirects'] }); setSelected(undefined); setFormOpen(false); setError('') } })
   const remove = useMutation({ mutationFn: (id: string) => client.deleteRedirectScope(id), onSuccess: async (_result, id) => { await cache.invalidateQueries({ queryKey: ['dashboard', 'redirect-scopes'] }); await cache.invalidateQueries({ queryKey: ['dashboard', 'redirects'] }); if (selected?.id === id) { setSelected(undefined); setFormOpen(false) } setError(undefined) }, onError: cause => setError(cause) })
   const formDirty = selected
     ? name !== selected.name || description !== (selected.description ?? '')
     : Boolean(key || name || description)
-  function edit(scope?: DashboardRedirectScope) { create.reset(); update.reset(); remove.reset(); setSelected(scope); setKey(scope?.key ?? ''); setName(scope?.name ?? ''); setDescription(scope?.description ?? ''); setError(''); setFormOpen(true) }
+  function edit(scope?: DashboardRedirectScope) { create.reset(); update.reset(); remove.reset(); setSelected(scope); keyField.handleChange(scope?.key ?? ''); nameField.handleChange(scope?.name ?? ''); descriptionField.handleChange(scope?.description ?? ''); setError(''); setFormOpen(true) }
   async function dismissForm(): Promise<boolean> {
     if (formDirty && !await prompt(translate => ({ title: translate('modules.redirects.discardTitle'), description: translate('modules.redirects.discardDescription'), confirmText: translate('modules.redirects.discardChanges'), cancelText: translate('modules.redirects.keepEditing'), variant: 'danger' }))) return false
     create.reset(); update.reset(); setError(undefined); setFormOpen(false); return true
@@ -217,9 +231,9 @@ function ScopeManager({ open, scopes, onOpenChange }: { open: boolean; scopes: r
       <Button type="button" variant="secondary" onClick={() => edit()}>{t('modules.redirects.createScope')}</Button>
       {Boolean(error) && !formOpen && <p role="alert" className="text-sm text-ui-fg-error">{dashboardErrorMessage(t, error)}</p>}
       {formOpen && <section className="grid gap-3 rounded-md border border-ui-border-base p-3"><h3 className="font-medium">{selected ? t('modules.redirects.editScope') : t('modules.redirects.createScope')}</h3>
-        <label className="grid gap-1">{t('modules.redirects.scopeKey')}<Input maxLength={63} value={key} readOnly={Boolean(selected)} onChange={event => setKey(event.target.value)} placeholder={t('modules.redirects.scopeKeyPlaceholder')} /></label>
-        <label className="grid gap-1">{t('modules.redirects.scopeName')}<Input maxLength={120} value={name} onChange={event => setName(event.target.value)} /></label>
-        <label className="grid gap-1">{t('modules.redirects.scopeDescription')}<Textarea maxLength={500} value={description} onChange={event => setDescription(event.target.value)} /></label>
+        <label className="grid gap-1">{t('modules.redirects.scopeKey')}<Input maxLength={63} value={key} readOnly={Boolean(selected)} onChange={event => keyField.handleChange(event.target.value)} placeholder={t('modules.redirects.scopeKeyPlaceholder')} /></label>
+        <label className="grid gap-1">{t('modules.redirects.scopeName')}<Input maxLength={120} value={name} onChange={event => nameField.handleChange(event.target.value)} /></label>
+        <label className="grid gap-1">{t('modules.redirects.scopeDescription')}<Textarea maxLength={500} value={description} onChange={event => descriptionField.handleChange(event.target.value)} /></label>
         {(Boolean(error) || Boolean(create.error) || Boolean(update.error)) && <p role="alert" className="text-sm text-ui-fg-error">{dashboardErrorMessage(t, error ?? create.error ?? update.error)}</p>}
       </section>}
     </Drawer.Body><Drawer.Footer>{formOpen ? <><Button type="button" variant="secondary" disabled={create.isPending || update.isPending} onClick={() => void dismissForm()}>{t('modules.redirects.cancel')}</Button><Button type="button" disabled={!name.trim() || (!selected && !/^[a-z][a-z0-9-]{0,62}$/.test(key)) || create.isPending || update.isPending} loading={create.isPending || update.isPending} onClick={() => selected ? update.mutate() : create.mutate()}>{t('modules.redirects.save')}</Button></> : <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t('modules.redirects.cancel')}</Button>}</Drawer.Footer>

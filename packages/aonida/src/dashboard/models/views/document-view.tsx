@@ -45,7 +45,7 @@ import type { ReactNode } from 'react'
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
 import type { DashboardBootstrap, DashboardDocument, DashboardModel, DashboardPublicationSchedule } from 'aonida/contracts/dashboard'
 import { allLocaleOption, readLocaleSearch, resolveLocaleScope } from '../../workspace/locale-scope.js'
-import { formatDate, formatFileSize } from '../../components/dashboard-format.js'
+import { creationTitle, formatDate, formatFileSize } from '../../components/dashboard-format.js'
 import { ErrorPanel, InlineError, NotFound } from '../../components/dashboard-states.js'
 import { useBootstrap, useDashboardClient } from '../../api/dashboard-queries.js'
 import { LocaleLabel, groupedLocales, localeName } from '../../components/locale-label.js'
@@ -71,7 +71,7 @@ type EditorFlushRef = { current: (() => Promise<DashboardDocument>) | undefined 
 
 
 export function DocumentView({ model, id }: { model: string; id: string }) {
-  return <Page className="gap-y-3 sm:gap-y-3"><ModelForm model={model} id={id} /></Page>
+  return <Page><ModelForm model={model} id={id} /></Page>
 }
 
 export function ModelForm({ model: id, id: documentId }: { model: string; id: string }): UI {
@@ -131,6 +131,8 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const router = useRouter()
   const prompt = useDashboardPrompt()
   const toast = useDashboardToast()
+  const [singletonCreateOpen, setSingletonCreateOpen] = useState(false)
+  const singletonCreateTrigger = useRef<HTMLButtonElement>(null)
   const [related, setRelated] = useState<RelatedDocumentRequest | null>(null)
   const [resetKey, setResetKey] = useState(0)
   const [actionError, setActionError] = useState<unknown>()
@@ -335,11 +337,13 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const canWriteRelated = (id: string, action: 'create' | 'update') => stage === 'draft' && bootstrap?.mutationsAllowed === true &&
     Boolean(bootstrap.models.some(candidate => candidate.id === id && !candidate.singleton && !candidate.upload && dashboardActions(candidate)[action]))
   const canShowHistory = stage === 'draft' && model.access?.revisions !== false && Boolean(model.lifecycle?.revisions && (document || workspace))
+  const canCreateSingleton = singleton && !displayedDocument && !missingLocale && stage === 'draft' && bootstrap?.mutationsAllowed === true && actions.create
+  const singletonCreateTitle = creationTitle(model, t)
   const editor = displayedDocument ? <>
     <ResourceTags key={displayedDocument.id} model={model.id} documentIds={[displayedDocument.id]} locale={locale} />
     <DocumentEditor key={`${model.id}:${displayedDocument.id}:${allLocales ? 'all' : locale ?? ''}:${stage}`}
       model={model} client={dashboardClient} document={displayedDocument} locale={locale} allLocales={allLocales}
-      workspace={workspace} resetKey={resetKey} localeMetadata={localeMetadata} coverage={selectedVariant}
+      workspace={workspace} automaticSlugs={data?.automaticSlugs} resetKey={resetKey} localeMetadata={localeMetadata} coverage={selectedVariant}
       readOnly={stage === 'published'} canEdit={writable} recoveryIdentity={writable ? bootstrap?.recoveryIdentity : undefined}
       preferenceIdentity={bootstrap?.recoveryIdentity} commentsEnabled={bootstrap?.comments} canPublish={mutable && actions.publish && document?.recordCapabilities?.publish !== false}
       onDocument={onDocument} onPublish={publish} onCloseGuard={onCloseGuard}
@@ -383,7 +387,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
             if (!fieldRestoreRef.current) throw new DashboardMessageError('editor.document.editorUnavailable')
             await fieldRestoreRef.current(path, fieldLocale, value)
           }} />}
-      renderOverflow={({ busy, unpublish, review, revealField, copyMissing, duplicateDraft }) => <DocumentActions
+      renderOverflow={({ busy, unpublish, review, revealField, translate, copyMissing, duplicateDraft }) => <DocumentActions
           model={model} models={bootstrap?.models ?? []} locales={bootstrap?.locales ?? []} document={displayedDocument} locale={locale} client={dashboardClient} disabled={busy}
           savedDocument={document}
           contextual={Boolean(onCloseGuard)} stage={stage} allLocales={allLocales} writable={mutable}
@@ -391,7 +395,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
             if (request.kind === 'edit' && !canWriteRelated(request.model, 'update')) return
             setRelated(request)
           }} onReview={review} reviewOnly={!allLocales && !document} onUnpublish={unpublish}
-          onCopyMissing={copyMissing} duplicateDraft={duplicateDraft} onSchedule={(action, window) => setScheduleRequest({ action, window })}
+          onTranslate={translate} onCopyMissing={copyMissing} duplicateDraft={duplicateDraft} onSchedule={(action, window) => setScheduleRequest({ action, window })}
           revealField={issue => {
             const key = integrityFieldKey(issue)
             if (!key) return
@@ -406,16 +410,34 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       renderLocalizationValue={(field, value, valueLocale) => <FieldValue field={field} value={value} locale={valueLocale ?? locale} metadata={localeMetadata} />}
       onLocalizationSaved={refreshLocalization} onUnpublishLocale={unpublishLocale} onOpenLocale={openLocale}
       onOpenCreatedTranslation={targetLocale => openWorkingDocument(displayedDocument.id, targetLocale)} />
-  </> : missingLocale ? <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-ui-fg-subtle [&>span]:max-w-96 [&>strong]:text-ui-fg-base min-h-56 justify-center rounded-md border border-ui-border-base bg-ui-bg-base"><LocaleFlag flag={locale ? localeMetadata?.[locale]?.flag : null} size={18} /><strong className="font-normal">{t('editor.document.translationMissingTitle', { locale: localeName(locale ?? '', localeMetadata) })}</strong><span>{t('editor.document.noTranslation')}</span>{stage === 'published' && <Button type="button" variant="secondary" onClick={() => setStage('draft')}><Icon icon={icons.content.document} />{t('editor.document.switchToWorking')}</Button>}</div> : singleton && stage === 'draft' && bootstrap?.mutationsAllowed && actions.create ? <CreateDocumentForm model={model} client={dashboardClient} locale={locale} localeMetadata={localeMetadata} singleton onCreated={created => {
-    refreshMediaQueries(queryClient, !!model.upload)
-    onDocument(created)
-    void onRefresh()
-    toast.success(message('common.status.documentCreated'), { contextAction: {
-      label: message('common.actions.openDocument'),
-      run: () => openWorkingDocument(created.id, created.locale ?? locale),
-    } })
-    void navigate({ to: dashboardRoutes.model, params: { model: model.id }, search: { locale: allLocales ? allLocaleOption : locale, stage: 'draft' } })
-  }} /> : <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-ui-fg-subtle [&>span]:max-w-96 [&>strong]:text-ui-fg-base min-h-56 justify-center rounded-md border border-ui-border-base bg-ui-bg-base"><Icon icon={icons.content.file} /><strong className="font-normal">{singleton ? t('editor.document.singletonMissing') : t('editor.document.notFound')}</strong><span>{singleton ? t('editor.document.singletonNotCreated') : stage === 'published' ? t('editor.document.publishedMissing') : t('errors.notFound')}</span>{stage === 'published' && <Button type="button" variant="secondary" onClick={() => setStage('draft')}><Icon icon={icons.content.document} />{t('editor.document.viewWorking')}</Button>}</div>
+  </> : missingLocale ? <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-ui-fg-subtle [&>span]:max-w-96 [&>strong]:text-ui-fg-base min-h-56 justify-center rounded-md border border-ui-border-base bg-ui-bg-base"><LocaleFlag flag={locale ? localeMetadata?.[locale]?.flag : null} size={18} /><strong className="font-normal">{t('editor.document.translationMissingTitle', { locale: localeName(locale ?? '', localeMetadata) })}</strong><span>{t('editor.document.noTranslation')}</span>{stage === 'published' && <Button type="button" variant="secondary" onClick={() => setStage('draft')}><Icon icon={icons.content.document} />{t('editor.document.switchToWorking')}</Button>}</div> : <>
+    {canCreateSingleton && <Page.Header><Page.Title>{model.label}</Page.Title><Page.Controls><Button ref={singletonCreateTrigger} type="button" size="sm" onClick={() => setSingletonCreateOpen(true)}>
+        <Icon icon={icons.action.create} />{singletonCreateTitle}
+      </Button></Page.Controls></Page.Header>}
+    <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-ui-fg-subtle [&>span]:max-w-96 [&>strong]:text-ui-fg-base min-h-56 justify-center rounded-md border border-ui-border-base bg-ui-bg-base"><Icon icon={icons.content.file} /><strong className="font-normal">{singleton ? t('editor.document.singletonMissing') : t('editor.document.notFound')}</strong><span>{singleton ? t('editor.document.singletonNotCreated') : stage === 'published' ? t('editor.document.publishedMissing') : t('errors.notFound')}</span>{stage === 'published' && <Button type="button" variant="secondary" onClick={() => setStage('draft')}><Icon icon={icons.content.document} />{t('editor.document.viewWorking')}</Button>}</div>
+    {canCreateSingleton && singletonCreateOpen && <CreateDocumentForm model={model} client={dashboardClient} locale={locale}
+      localeMetadata={localeMetadata} singleton modal={{
+        title: singletonCreateTitle,
+        dismiss: () => setSingletonCreateOpen(false),
+        restoreFocus: event => {
+          if (!singletonCreateTrigger.current) return
+          event.preventDefault()
+          singletonCreateTrigger.current.focus({ preventScroll: true })
+        },
+        confirmUnsaved: true,
+        discardDescription: t('editor.document.leaveCreationDescription'),
+      }} onCreated={created => {
+        setSingletonCreateOpen(false)
+        refreshMediaQueries(queryClient, !!model.upload)
+        onDocument(created)
+        void onRefresh()
+        toast.success(message('common.status.documentCreated'), { contextAction: {
+          label: message('common.actions.openDocument'),
+          run: () => openWorkingDocument(created.id, created.locale ?? locale),
+        } })
+        void navigate({ to: dashboardRoutes.model, params: { model: model.id }, search: { locale: allLocales ? allLocaleOption : locale, stage: 'draft' } })
+      }} />}
+  </>
   const tree = hierarchyQuery.data
   const hierarchyNode = tree?.nodes.find(node => node.id === documentId)
   const editPlacement = writable && !onCloseGuard && (activeTreeLocale !== allLocaleOption || tree?.mode === 'global')
@@ -629,7 +651,7 @@ function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
           : query.isPending ? <Skeleton className="h-24 w-full" /> : document ? <>
             <div className="mb-3 flex flex-wrap items-center gap-2">
               {model.publishing && <DocumentStatus status={document.status ?? stage} />}
-              <Text size="small" className="text-ui-fg-subtle">{t('editor.document.updatedAt', { date: formatDate(document.updatedAt, i18n.language) })}</Text>
+              {document.updatedAt && <Text size="small" className="text-ui-fg-subtle">{t('editor.document.updatedAt', { date: formatDate(document.updatedAt, i18n.language) })}</Text>}
             </div>
             {model.fields.map(field => <FieldValue key={field.path} field={field} value={document[field.name]} />)}
           </> : <Text>{stage === 'published' ? t('editor.document.publishedMissing') : t('editor.document.workingMissing')}</Text>}
@@ -684,13 +706,14 @@ function AssetPreview({ model, document, client, flush, onSaved, writable }: { w
 }
 
 function DocumentActions({ model, models, locales, document, savedDocument, locale, client, flush, disabled, workspace, localeMetadata, onReview, onUnpublish,
-  onRefresh, onError, revealField, onRelated, onCopyMissing, duplicateDraft, onSchedule, contextual, reviewOnly, stage, allLocales, writable }: {
+  onRefresh, onError, revealField, onRelated, onTranslate, onCopyMissing, duplicateDraft, onSchedule, contextual, reviewOnly, stage, allLocales, writable }: {
   model: DashboardModel; models: readonly DashboardModel[]; locales: readonly string[]; document: DashboardDocument; locale?: string | undefined; client: DashboardClient; flush: EditorFlushRef
   savedDocument: DashboardDocument | null | undefined
   disabled: boolean; workspace?: LocalizationWorkspace | undefined; localeMetadata?: DashboardBootstrap['localeMetadata']
   onReview?: ((opener: HTMLElement | null) => void) | undefined; onUnpublish(locale: string): void; onRefresh(): void; onError(message: unknown): void
   revealField(issue: IntegrityIssue): void
   onRelated?: ((request: RelatedDocumentRequest) => void) | undefined
+  onTranslate?: (() => void) | undefined
   onCopyMissing?: (() => void) | undefined
   duplicateDraft?: (() => Promise<void>) | undefined
   onSchedule(action: 'publish' | 'unpublish', window: boolean): void
@@ -914,6 +937,9 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
         </DropdownMenu.Trigger>
       </Tooltip>
       <DropdownMenu.Content align="end" className={editorialMenuDensity} onCloseAutoFocus={event => { if (jsonOpen) event.preventDefault() }}>
+        {onTranslate && <DropdownMenu.Item onSelect={onTranslate}>
+          <Icon icon={icons.localization.translation} />{t('localization.translateDocument')}
+        </DropdownMenu.Item>}
         {!contextual && !reviewOnly && <>
           <DropdownMenu.Group>
             <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.document')}</DropdownMenu.Label>

@@ -4,11 +4,11 @@ import { createTableColumnId, createTableRowId } from '../src/models/identity.js
 import { customScenario } from './testing/management.mjs'
 
 const model = 'comparisons'
-const comparisons = Model.collection({
+const comparisons = Model({
   name: model,
   localization: 'none',
   lifecycle: { drafts: true, revisions: true },
-  fields: { grid: table({ allowedColumnTypes: ['text', 'number'] }) },
+  schema: { grid: table({ allowedColumnTypes: ['text', 'number'] }) },
 })
 test(
   'dynamic tables retain stable identities through reorder, failed schema edits, publication and revision restore',

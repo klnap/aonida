@@ -24,7 +24,7 @@ import type { RunLocalTransaction } from '../content/local-api.js'
 import type { LocalAPI, LocalDocument } from '../content/types.js'
 import { compileWhere } from '../content/query.js'
 import { normalizePagination, pageMetadata } from '../content/pagination.js'
-import { resolveRecordAccessRule, recordAccessContext } from "../auth/record-access.js"
+import { resolveRecordAccessRule, recordAccessContext } from "../auth/index.js"
 import type { StorageAdapter, StorageObjectMetadata } from "aonida/storage"
 import { SANITY_UPLOAD_PROTOCOL_VERSION, signSanityUploadTicket, verifyFinalizableSanityUploadContext, verifySanityUploadTicket } from './protocol/sanity-upload.js'
 

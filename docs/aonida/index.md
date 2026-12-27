@@ -9,6 +9,7 @@ Resolve the framework from the workspace declaring it. If dependencies are hoist
 For a new field or relationship begin with the model guide, then check authorization, migrations and SDK generation. For localization distinguish the model declaration from the live locale registry in Project Configuration. For provider failures compare the declared adapter with diagnostics and its application tests.
 
 - [Install and configure an application](installation.md)
+- [Model declarations and migration](model-system.md)
 - [Models, modules, and providers](models-modules-providers.md)
 - [Independent packages, request scopes and Native Tags](external-modules.md)
 - [Server runtime facades](application.md#runtime-facades)

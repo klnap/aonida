@@ -1,3 +1,4 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
 import { FieldError, IconButton, Icon, Avatar, Button, RadioGroup, DropdownMenu, Select, Tooltip, Text, Skeleton, Drawer, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, InputGroup, InputGroupAddon, InputGroupTextarea } from 'aonida/ui'
 import { InlineError } from 'aonida/dashboard/components/dashboard-states.js'
 import { useDashboardPrompt } from 'aonida/dashboard/components/dashboard-prompt.js'
@@ -74,7 +75,10 @@ export function CommentsDrawer({ client, model, documentId, stage, locale, conte
   const [scope, setScope] = useState<CommentScope>('all')
   const [status, setStatus] = useState<CommentStatus>('open')
   const [target, setTarget] = useState<InlineTarget | null>(null)
-  const [content, setContent] = useState<readonly CommentPart[]>([])
+  const emptyContent: readonly CommentPart[] = []
+  const commentForm = useAppForm({ defaultValues: { content: emptyContent } })
+  const contentField = useField({ form: commentForm, name: 'content' })
+  const content = contentField.state.value
   const [error, setError] = useState<unknown>()
   const [actionError, setActionError] = useState<unknown>()
   const [jump, setJump] = useState<MessageLink>()
@@ -101,7 +105,7 @@ export function CommentsDrawer({ client, model, documentId, stage, locale, conte
   useEffect(() => {
     setJump(context?.message)
     setTarget(null)
-    setContent([])
+    contentField.handleChange([])
     setError(undefined)
     setFeedback(undefined)
   }, [context])
@@ -147,7 +151,7 @@ export function CommentsDrawer({ client, model, documentId, stage, locale, conte
   const reset = () => {
     dismissMentions.current = null
     setTarget(null)
-    setContent([])
+    contentField.handleChange([])
     setError(undefined)
   }
 
@@ -179,7 +183,7 @@ export function CommentsDrawer({ client, model, documentId, stage, locale, conte
     dismissMentions.current = null
     setTarget(next)
     setFeedback(undefined)
-    if (!retarget) setContent(next.kind === 'edit' ? next.entry.content : [])
+    if (!retarget) contentField.handleChange(next.kind === 'edit' ? next.entry.content : [])
     setError(undefined)
     requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }))
   }
@@ -377,7 +381,7 @@ export function CommentsDrawer({ client, model, documentId, stage, locale, conte
         {(writable || target) && <CommentComposer
           key={target?.kind === 'edit' ? target.entry.id : target?.thread.id ?? commentAnchorKey(anchor)}
           identity={identity} anchor={target?.thread.anchor ?? anchor} mode={target?.kind ?? 'new'}
-          value={content} onChange={setContent} canSubmit={canWrite && dirty && draftHasText}
+          value={content} onChange={contentField.handleChange} canSubmit={canWrite && dirty && draftHasText}
           error={error} busy={pending !== undefined} saving={pending === (target?.kind ?? 'create')}
           onSubmit={submit} onCancel={target ? cancelInline : undefined} inputRef={composerInput} dismissMentions={dismissMentions}
           context={target && targetAvailable ? target : undefined}

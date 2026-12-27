@@ -6,8 +6,8 @@ export type LocalDocument = Readonly<Record<string, JsonValue> & {
   id: string
   localeId?: string
   locale?: string
-  createdAt: string
-  updatedAt: string
+  createdAt?: string
+  updatedAt?: string
   version?: number
   status?: 'draft' | 'published' | 'modified' | 'missing'
   publishedAt?: string
@@ -209,6 +209,7 @@ export interface FindByIdInput {
 }
 
 export interface UpdateInput extends FindByIdInput {
+  readonly regenerateSlugs?: readonly string[]
   /** Permit a stale patch only when all intervening changes are proven disjoint. */
   readonly mergeDisjoint?: true
   /** Server-bound session and editor proof, never copied from a request body. */
@@ -360,7 +361,7 @@ export interface DeleteLocaleInput {
 }
 
 export interface RecordAccessCheckInput {
-  readonly operation: import("../auth/record-access.js").RecordAccessOperation
+  readonly operation: import("../auth/index.js").RecordAccessOperation
   readonly model: string
   readonly id?: string
   readonly locale?: string

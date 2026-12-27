@@ -1,3 +1,4 @@
+import { useAppForm, useField } from 'aonida/dashboard/models/form-hooks.js'
 import { dashboardActions } from 'aonida/contracts/dashboard'
 import { IconButton, Button, Select, Drawer } from 'aonida/ui'
 import { TagFilterButton } from 'aonida/dashboard/components/native-tags.js'
@@ -56,7 +57,8 @@ export function ContentCalendar() {
   const [release, setRelease] = useState('')
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [target, setTarget] = useState({ model: '', id: '', locale: '' })
+  const selection = useAppForm({ defaultValues: { target: { model: '', id: '', locale: '' } } })
+  const { state: { value: target }, handleChange: setTarget } = useField({ form: selection, name: 'target' })
   const modelsForScheduling = bootstrap.data?.models.filter(model => model.publishing && (dashboardActions(model).publish || dashboardActions(model).unpublish)) ?? []
   const model = modelsForScheduling.find(item => item.id === target.model)
   const choices = model?.localization === 'none' ? [] : model?.effectiveLocales ?? bootstrap.data?.locales ?? []
@@ -161,8 +163,8 @@ export function ContentCalendar() {
   }
 
   return <Page>
-    <Page.Header title={t('calendar.title')} subtitle={t('calendar.subtitle')} />
-    <Page.Body>
+    <Page.Header><div className="min-w-0"><Page.Title>{t('calendar.title')}</Page.Title><Page.Description>{t('calendar.subtitle')}</Page.Description></div></Page.Header>
+    <Page.Main>
       <div className="grid gap-4">
       {error && <p role="alert" className="text-sm text-ui-tag-red-text">{error}</p>}
       <Section>
@@ -227,7 +229,7 @@ export function ContentCalendar() {
               </div></div>}
           </Section.Body></Section>}
       </div>
-    </Page.Body>
+    </Page.Main>
     {modal && <PublicationScheduleModal {...modal} onClose={() => setModal(undefined)} />}
     <Drawer.Root open={Boolean(drawerEvent)} onOpenChange={open => { if (!open) setSelectedEvent(undefined) }}>
       <Drawer.Content><Drawer.Header><div className="min-w-0"><Drawer.Title className="break-words">{drawerEvent?.title}</Drawer.Title><Drawer.Description className="break-words">{drawerEvent && eventTypeLabel(drawerEvent.type, t)}</Drawer.Description></div></Drawer.Header>

@@ -318,6 +318,20 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         return row ? storedDocument(executor, input.model, model, model.document, row) : null
       })
     },
+    async lockRelationshipTargets({ model: name, ids, locale }) {
+      await safeOperation('lock relationship targets', async () => {
+        if (!ids.length) return
+        const model = getModel(models, name)
+        // FOR SHARE blocks non-key changes such as deactivation as well as deletes.
+        // Lock parents first, in the same order as the scoped content mutations.
+        await executor.execute(sql`SELECT id FROM ${sql.identifier(model.document.name)}
+          WHERE id = ANY(${textArray(ids)}) ORDER BY id FOR SHARE`)
+        if (locale && model.localized) {
+          await executor.execute(sql`SELECT id FROM ${sql.identifier(model.localized.name)}
+            WHERE parent_id = ANY(${textArray(ids)}) AND locale = ${locale} ORDER BY parent_id FOR SHARE`)
+        }
+      })
+    },
     async lockDocument(input) {
       await safeOperation('lock document for authorization', async () => {
         assertTypeId(input.id, 'doc')
@@ -565,6 +579,38 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         return Number(row.version)
       })
     },
+    async slugModes(input) {
+      const model = getModel(models, input.model)
+      if (!model.revisionTable) return []
+      const row = firstRow(await executor.execute(sql`SELECT snapshot -> '__automaticSlugs' AS names
+        FROM ${sql.identifier(model.revisionTable)} WHERE document_id = ${input.id}
+        AND ${input.revisionId ? sql`id = ${input.revisionId}` : sql`status = 'draft' AND locale IS NOT DISTINCT FROM ${input.locale ?? null}::text`}
+        ORDER BY version DESC LIMIT 1`))
+      return Array.isArray(row?.names) ? row.names.filter((name): name is string => typeof name === 'string') : []
+    },
+    async reserveSlug(input) {
+      const model = getModel(models, input.model)
+      const table = input.locale ? model.localized : model.document
+      const column = table?.columns.find(candidate => candidate.fieldPath?.length === 1 && candidate.fieldPath[0] === input.field)
+      if (!table || !column) throw new OperationError('INVALID_FIELD', 'Missing slug storage.')
+      for (let attempt = 1; attempt <= 10000; attempt++) {
+        const value = attempt === 1 ? input.value : `${input.value}-${attempt}`
+        const key = JSON.stringify(['slug', input.model, input.field, input.locale, value])
+        // Use the same transaction lock discipline as identifiers. The published
+        // unique index alone cannot see competing unpublished JSON snapshots.
+        await executor.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`)
+        const duplicate = firstRow(await executor.execute(sql`SELECT 1 FROM ${sql.identifier(table.name)}
+          WHERE ${sql.identifier(column.name)} = ${value} AND ${input.locale
+            ? sql`locale = ${input.locale} AND parent_id <> ${input.id}` : sql`id <> ${input.id}`}
+          ${model.revisionTable ? sql`UNION ALL SELECT 1 FROM ${sql.identifier(model.revisionTable)}
+            WHERE status = 'draft' AND document_id <> ${input.id} AND snapshot ->> ${input.field} = ${value}
+            ${input.locale ? sql`AND locale = ${input.locale}` : sql``}` : sql``} LIMIT 1`))
+        if (!duplicate) return value
+        if (!input.automatic) break
+      }
+      throw new OperationError('VALIDATION_FAILED', 'This slug is already in use.',
+        { validation: { path: `document.${input.field}`, reason: 'invalid' } })
+    },
     async publicationDraft(input) {
       return safeOperation('load publication base', async () => {
         const name = getModel(models, input.model).revisionTable
@@ -579,7 +625,9 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         const base = normalizeReturnedValue(transformSnapshot(getModel(models, input.model), input.id, input.locale, row.base, 'open'))
         const draft = normalizeReturnedValue(transformSnapshot(getModel(models, input.model), input.id, input.locale, row.draft, 'open'))
         if (!isRecord(base) || !isRecord(draft)) throw new OperationError('CONCURRENCY_CONFLICT', 'The original publication is unavailable.')
-        return { base, draft }
+        const { __automaticSlugs: _draft, ...cleanDraft } = draft
+        const { __automaticSlugs: _base, ...cleanBase } = base
+        return { base: cleanBase, draft: cleanDraft }
       })
     },
     async writePublishedState(input) {
@@ -661,6 +709,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
             for (const relation of model.relations) if (relation.sourceTable === source.name) fill(relation.path, [])
           }
         }
+        if (input.automaticSlugs?.length) payload.__automaticSlugs = [...input.automaticSlugs]
         const snapshot = JSON.stringify(transformSnapshot(model, input.documentId, input.locale, payload, 'seal'))
         const identity = sql`document_id = ${input.documentId} AND ${locale ? sql`locale = ${locale}` : sql`locale IS NULL`}`
         if (model.localized && (input.operation === 'createLocale' || !input.locale && input.status === 'draft')) {
@@ -668,9 +717,9 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
         }
         const status = input.operation === 'unpublish' && !firstRow(await transaction.execute(
           sql`SELECT 1 FROM ${table} WHERE ${identity} AND status = 'draft'`)) ? 'draft' : input.status
-        let matching = input.operation === 'publish' ? sql`AND snapshot = ${snapshot}::jsonb` : sql``
+        let matching = input.operation === 'publish' ? sql`AND (snapshot - '__automaticSlugs') = ${snapshot}::jsonb` : sql``
         if (input.operation === 'publish' && model.protection) {
-          const draft = firstRow(await transaction.execute(sql`SELECT id, snapshot FROM ${table} WHERE ${identity} AND status = 'draft' FOR UPDATE`))
+          const draft = firstRow(await transaction.execute(sql`SELECT id, snapshot - '__automaticSlugs' AS snapshot FROM ${table} WHERE ${identity} AND status = 'draft' FOR UPDATE`))
           matching = draft && equalContent(transformSnapshot(model, input.documentId, input.locale, draft.snapshot, 'open'), payload)
             ? sql`AND id = ${draft.id}` : sql`AND false`
         }
@@ -1425,6 +1474,7 @@ async function extractData(executor: Executor, model: PostgresModelSchema, table
   for (const column of table.columns) {
     if (!column.fieldPath || column.measurementBase || column.lookup) continue
     const value = row[column.name]
+    if (value === null && column.omitNull) continue
     if (value !== undefined) setPath(output, column.fieldPath, column.encrypted && value !== null
       ? openField(model, column, String(row.parent_id ?? row.id), row.locale == null ? undefined : String(row.locale), value).value
       : normalizeReturnedValue(value))
@@ -1640,7 +1690,8 @@ function revisionMetadata(row: Record<string, unknown>): Omit<import('aonida/dat
 function revisionRow(model: PostgresModelSchema, row: Record<string, unknown>): import('aonida/database').RevisionRecord {
   const snapshot = normalizeReturnedValue(transformSnapshot(model, String(row.document_id), row.locale == null ? undefined : String(row.locale), row.snapshot, 'open'))
   if (!isRecord(snapshot)) throw new OperationError('DATABASE_OPERATION_ERROR', 'Revision snapshot is not a JSON object.')
-  return { ...revisionMetadata(row), snapshot }
+  const { __automaticSlugs: _modes, ...data } = snapshot
+  return { ...revisionMetadata(row), snapshot: data }
 }
 
 function operationRow(row: Record<string, unknown>): StoredOperationRecord {

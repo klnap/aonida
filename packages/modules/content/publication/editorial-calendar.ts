@@ -3,7 +3,7 @@ import { OperationError } from "aonida/errors"
 import type { DashboardCalendarEvent } from "aonida/contracts/dashboard"
 import type { DatabaseAdapter } from "aonida/database"
 import type { CompiledSchema } from "aonida/models/schema"
-import type { AccessManagementAPI } from "../../auth/access-management.js"
+import type { AccessManagementAPI } from "../../auth/index.js"
 import type { LocalAPI, OperationContext } from '../types.js'
 
 interface CalendarServices {
@@ -135,7 +135,7 @@ export async function listEditorialCalendar(runtime: CalendarServices, actorId: 
         const request = projectionRequests.get(projectionKey({ model: group.model, id, ...(group.locale ? { locale: group.locale } : {}) }))!
         const document = documents.get(id)
         if (!model || !document) { documentProjections.set(projectionKey(request), { exists: false }); return }
-        const titleField = model.fields.find(field => field.name === model.search?.titleField) ?? model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string')
+        const titleField = model.fields.find(field => field.name === (model.useAsTitle ?? model.search?.titleField)) ?? model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string')
         const permission = titleField && `field.${resourceField(group.model)}.${resourceField(titleField.name)}:read`
         if (permission && !readableFields.has(permission)) readableFields.set(permission, runtime.accessManagement.canUser(actorId, permission))
         const title = titleField && permission && await readableFields.get(permission) && typeof document[titleField.name] === 'string'

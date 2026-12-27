@@ -1,15 +1,15 @@
 import { expect, test } from 'vite-plus/test'
 import { customScenario } from './testing/management.mjs'
-import { Model, text, reference, array } from '../src/models/declarations.js'
+import { Model, text, relationship, array } from '../src/models/declarations.js'
 
 const content = { public: true }
 const model = 'editions'
-const editions = Model.collection({
+const editions = Model({
   name: model, localization: 'document', content,
-  fields: {
+  schema: {
     title: text({ content }), note: text({ content }),
-    related: reference(model, { content, many: true }),
-    items: array({ content, fields: { value: text({ content }) } }),
+    related: relationship({ model: model, content, multiple: true }),
+    items: array({ content, schema: { value: text({ content }) } }),
   },
 })
 

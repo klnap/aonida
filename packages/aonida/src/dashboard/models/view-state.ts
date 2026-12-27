@@ -1,5 +1,7 @@
+import { fieldContext } from './form-hooks.js'
+import { useEditorView, useEditorInstance, useIssues, useSelection, type EditorValues, type EditorIssue } from './editor-form.js'
+import type { DeepKeys as Path, DeepValue as PathValue } from '@tanstack/react-form'
 import { createContext, useContext, type Context } from 'react'
-import { useFormContext, useFormState, useWatch, type FieldError, type FieldValues, type Path, type PathValue } from 'react-hook-form'
 import type { DashboardDocument, DashboardField, DashboardFindResult, DashboardModel } from 'aonida/contracts/dashboard'
 
 export interface ListViewState {
@@ -25,6 +27,7 @@ export interface DetailViewState {
 
 export interface FormState {
   model: DashboardModel
+  fieldPath?(name: string): string
   dirty: boolean
   readOnly: boolean
   locked: boolean
@@ -33,8 +36,17 @@ export interface FormState {
 
 export const ListState = createContext<ListViewState | null>(null)
 export const DetailState = createContext<DetailViewState | null>(null)
-export const EditorState = createContext<FormState | null>(null)
-export const FieldState = createContext<{ field: DashboardField; disabled: boolean } | null>(null)
+export function useActiveField() {
+  const active = useContext(fieldContext)
+  if (!active || !('presentation' in active)) return undefined
+  return active.presentation as { field: DashboardField; disabled: boolean }
+}
+
+function useRequiredEditor() {
+  const view = useEditorView()
+  if (!view) throw new Error('A parent editor is required.')
+  return view
+}
 
 function useRequired<T>(context: Context<T | null>, name: string) {
   const state = useContext(context)
@@ -45,29 +57,30 @@ function useRequired<T>(context: Context<T | null>, name: string) {
 export function useListView() { return useRequired(ListState, 'useListView') }
 export function useDetailView() { return useRequired(DetailState, 'useDetailView') }
 
-export function useForm<T extends FieldValues = FieldValues>() {
-  const state = useRequired(EditorState, 'useForm')
-  const { control } = useFormContext<T>()
-  const values = useWatch({ control })
-  const { errors } = useFormState({ control })
+export function useForm<T extends EditorValues = EditorValues>() {
+  const state = useRequiredEditor()
+  const { control } = useEditorInstance()
+  const values = useSelection({ control })
+  const { errors } = useIssues({ control })
   return { ...state, values, errors }
 }
 
-export function useField<T extends FieldValues = FieldValues, K extends Path<T> = Path<T>>(name: K): {
+export function useField<T extends EditorValues = EditorValues, K extends Path<T> = Path<T>>(name: K): {
   value: PathValue<T, K>
-  error: FieldError | undefined
+  error: EditorIssue | undefined
   required: boolean
   readOnly: boolean
   locked: boolean
   setValue(next: PathValue<T, K>): void
 } {
-  const state = useRequired(EditorState, 'useField')
-  const active = useContext(FieldState)
-  const { control, getFieldState, setValue } = useFormContext<T>()
+  const state = useRequiredEditor()
+  const active = useActiveField()
+  const { control, inspect, write } = useEditorInstance()
   const local = active && (active.field.name === name || active.field.name.endsWith('.' + name)) ? active : undefined
-  const path = (local?.field.name ?? name) as K
-  const value = useWatch({ control, name: path })
-  const error = getFieldState(path, useFormState({ control, name: path })).error
+  const path = (local?.field.name ?? state.fieldPath?.(name) ?? name) as K
+  const value = useSelection({ control, name: path }) as PathValue<T, K>
+  useIssues({ control, name: path, exact: true })
+  const error = inspect(path).error
   const field = local?.field ?? state.model.fields.find(item => item.name === name)
   if (!field) throw new Error('Unknown form field ' + name)
   // Conditional fields are writable only inside their evaluated renderer.
@@ -77,7 +90,7 @@ export function useField<T extends FieldValues = FieldValues, K extends Path<T> 
   return {
     value, error, required: !!field.required, readOnly, locked: state.locked,
     setValue(next: PathValue<T, K>) {
-      if (!readOnly) setValue(path, next, { shouldDirty: true, shouldTouch: true, shouldValidate: true })
+      if (!readOnly) write(path, next)
     },
   }
 }
