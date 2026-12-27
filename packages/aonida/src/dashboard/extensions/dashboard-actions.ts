@@ -85,6 +85,12 @@ export interface DashboardHomeWidget {
 
 /** Safe, read-only view context passed to additive Dashboard contributions. */
 export interface DashboardInjectionContext {
+  readonly page?: string
+  readonly fieldType?: string
+  readonly column?: string
+  readonly action?: string
+  readonly instance?: string
+  readonly surface?: string
   readonly model?: string | undefined
   readonly documentId?: string | undefined
   readonly locale?: string | undefined
@@ -130,6 +136,8 @@ export interface DashboardWidget<Context = DashboardInjectionContext> extends Po
 
 /** Contributions are supplied by trusted Dashboard application code. */
 export interface DashboardExtension {
+  readonly extensions?: readonly import("./contracts.js").ExtensionRule[]
+  readonly resolutions?: readonly import("./contracts.js").Resolution[]
   readonly slots?: DashboardSlots
   readonly ownsSlots?: readonly string[]
   readonly dependencies?: readonly string[]
