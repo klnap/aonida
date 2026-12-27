@@ -2,25 +2,35 @@
 
 ## Engineering verification policy
 
-This is the default policy for every change. Choose the highest applicable development level by tracing behavior, callers, generated contracts and transitive consumers. Combine relevant rows below. The gate matrix specifies how to verify each guarantee. Existing security, architecture, compatibility, migration, coverage and integration requirements always apply.
+This is the default policy for every change. Use Level 1 while iterating, Level 2 for every PR and integrated main revision, and Level 3 before release. Trace behavior, callers, generated contracts and transitive consumers. Combine relevant rows below. The gate matrix specifies how to verify each guarantee. Existing security, architecture, compatibility, migration, coverage and integration requirements always apply.
 
 At every level check the impact on [relevant limitations](architecture/outstanding-qualification.md#engineering-limitations). Fix confirmed defects in scope and verify the original failure. Before closure give every material finding an explicit disposition in that register, including missing evidence. Preserve prior failures and report remaining impact and next conditions.
 
-### Level 1 — Standard Development
+### Level 1 — Local Development
 
 Start here for ordinary features, helpers, fields, configuration, business modules, Dashboard components, public API conveniences, fixes, documentation and developer tooling. Inspect relevant code and contracts, implement a cohesive batch with tests, run [focused checks](../.agents/skills/aonida-verify/SKILL.md) plus relevant type and static checks, fix demonstrated problems and update affected documentation. Review the final diff and submit through [private integration](maintenance.md#private-integration). Delegate broad regression to [hosted CI](#hosted-execution).
 
 Before a costly local check, compare relevant inputs with completed evidence, live processes and the actual hosted jobs for this revision. Prefer the smallest affected test, type check and diff review. Run a full build, `check:ci`, coverage, service matrix, consumer matrix, browser suite, benchmark or broad audit locally only for a specific diagnostic, material risk or missing hosted coverage. Record the reason and reserve the [single local slot](maintenance.md#parallel-development).
 
-### Level 2 — Core Development
+### Level 2 — Development Integration
+
+Every PR and integrated main revision must pass hosted quality. Block on compilation, types, architecture, required tests, coverage thresholds, integrity, authorization, security, secrets and the dependency decision below. Skipped or unavailable required evidence cannot pass. Record and investigate increased exposure even if an automated check passes.
 
 Apply Level 1 and verify affected guarantees for authentication, permissions, sessions, execution context, encryption, persistence, migrations, transactions, cache consistency, concurrency, collaborative editing, module architecture, public exports, shared contracts and critical infrastructure. Exercise real boundaries beyond hosted coverage. Include affected runtimes, providers, browsers, cross-instance behavior and recovery paths where applicable.
 
 Trace transitive dependencies beyond path filters. Preserve required local verification until a working hosted equivalent is confirmed. A failed gate requires diagnosis and affected downstream checks. Reuse unaffected results. If a failure repeats, reassess inputs and cause before another run.
 
-### Level 3 — Release Qualification
+### Level 3 — Production and Release Qualification
 
-Only start with explicit release or production-readiness authorization. The approved plan can include full regression, service and runtime matrices, historical replay, clean installs and upgrades, external modules, browser and performance campaigns, sustained resource use, failover, security, deployment topology and release artifacts. Preserve historical results and outstanding obligations including open F8. Engineering completion grants no release or deployment approval.
+Require separate approval before package publication, a version release, production deployment or explicit production qualification. Run `bun run check:release` against disposable infrastructure for full regression, both strict audits, migrations, integrations and installed consumers. Complete the security assessment, real upgrades and historical replay, infrastructure and failover tests, critical Dashboard journeys, production performance and release artifact checks from the matrix. Preserve outstanding obligations including open F8. Record evidence against the exact release revision. A successful command alone grants no permission to release.
+
+All publishable workspaces invoke this entry point at prepublish. Any new publication, release or production deployment path must require it and the reviewed Level 3 evidence before side effects. Keep the public release freeze until explicitly lifted.
+
+### Dependency decisions
+
+Run unfiltered `bun audit --json` on both the workspace and CI client locks. Keep raw reports visible before the decision. Missing, incomplete, unrecognized or failed reports block both levels. Assess and report Low and Moderate findings by reachability and impact. Block every Critical, every new High and every increase in exposure. Release blocks every High. Only Level 2 may accept an inherited High under the [reviewed policy](../tooling/maintainers/dependency-policy.ts). The exact advisory, package, chain, version, original evidence, exposure, rationale, owner, approval date, absolute expiry and remediation must be independently reviewed. Never extend automatically.
+
+DEP-1 covers the two named advisories in the existing React Email graph only. The lock fingerprint covers both workspace parents, all paths and integrity hashes. Source matching covers renderer, parser and template references. Review indirect data-flow changes separately. Untrusted invitation names and notification model names are rendered as text. A runtime probe with feed markup in each recorded two parseDocument calls and zero getFeed or removeSubsets calls. The four Moderate DOM traversal findings also lack a call path here. The Low Hono Lambda adapter finding does not affect the current server path. Reassess on a new entry point. Replace DEP-1 with a compatible upstream fix, check rendering and run the strict audit.
 
 ### Test obligations
 
@@ -91,7 +101,7 @@ GitHub Actions runs [Quality gates](../.github/workflows/quality.yml) on pushes 
 | Build tooling | `bun run check:tooling` | Hosted and local `check:ci` | Vite+ verifies the tracked build and packaging entry points. |
 | Git whitespace | `git diff --check <base> HEAD` | Hosted job before installation. Use the PR base or pushed-from commit locally. | Flags whitespace in changed lines. A new ref with an all-zero previous SHA is checked against an empty tree. |
 | Introduced secrets | `gitleaks git --redact=100 --no-banner --log-opts="--diff-merges=first-parent <base>..HEAD"` | Hosted job before installation. Run the same command with Gitleaks 8.24.3 locally. | Flags findings with values redacted. A new ref falls back to scanning history reachable from HEAD. Heuristic detection and a scoped history scan leave residual risk. |
-| Known dependency vulnerabilities | `bun run check:dependencies` | Independent `audit` job with registry access, including the separate CI client lock | Bun checks the lockfile. High and critical findings and failed advisory requests block the job. Lower severities are outside the blocking threshold. |
+| Known dependency vulnerabilities | `bun run check:dependencies` | Independent `audit` job with registry access, including the separate CI client lock | Strict by default. Hosted Level 2 uses `bun run check:integration-audit` under [dependency decisions](#dependency-decisions). |
 | PostgreSQL, migrations, Auth, queues and providers | `bun run test:integration` and `bun run test:migrations` | Hosted jobs reuse the build and run the component suites directly | Service containers are disposable. Deployment-specific behavior still needs separate evidence. |
 | Installed consumers | `bun run test:consumer` | Hosted for distribution inputs, packaging, fixture and workflow changes | Checks all four package managers against this run’s distributions. |
 

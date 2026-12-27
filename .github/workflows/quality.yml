@@ -25,10 +25,14 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - run: bun run check:dependencies
-      - if: "!cancelled()"
-        working-directory: .github/clients
-        run: bun audit --audit-level=high
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - name: Audit both locked graphs and enforce the reviewed integration policy
+        env:
+          APPROVED_POLICY_SHA256: ${{ vars.APPROVED_POLICY_SHA256 }}
+        run: bun run check:integration-audit
 
   build:
     outputs:

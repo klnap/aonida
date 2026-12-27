@@ -22,7 +22,7 @@ Discovery depends on launch directory. Read scoped AGENTS.md and relevant guides
 | Every change, including recovery and review | [Verification policy](docs/quality-gates.md) · [Focused checks](.agents/skills/aonida-verify/SKILL.md) |
 | Memory, resume, private PR, release boundaries | [Maintenance](docs/maintenance.md) |
 
-Use [efficient sessions](docs/quality-gates.md#efficient-sessions). Recover [limitations](docs/architecture/outstanding-qualification.md#engineering-limitations). Record dispositions. Use focused local checks and hosted regression. Escalate by risk. Level 3 needs approval. Preserve coverage and gates. Check instructions via `bun run check:agents`. Refresh the block via CLI.
+Use [efficient sessions](docs/quality-gates.md#efficient-sessions). Recover [limitations](docs/architecture/outstanding-qualification.md#engineering-limitations). Record dispositions. Level 1 locally, 2 on PRs and main, approved 3 for release. Require independent policy and exception review. Preserve coverage and gates. Check instructions via `bun run check:agents`. Refresh the block via CLI.
 
 <!-- BEGIN:aonida-agent-rules -->
 ## aonida. — Version-matched documentation

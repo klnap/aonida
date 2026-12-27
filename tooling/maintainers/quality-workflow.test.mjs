@@ -21,7 +21,7 @@ test('the monitored check requires every job and retains the offline gates on PR
   expect(quality.if).toBe('always()')
   expect(quality.needs.toSorted()).toEqual(Object.keys(jobs).sort())
   const scripts = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url))).scripts
-  for (const gate of [...scripts['check:ci'].split(' && '), 'bun run check:dependencies'])
+  for (const gate of [...scripts['check:ci'].split(' && '), 'bun run check:integration-audit'])
     expect(commands.filter((run) => run === gate)).toHaveLength(1)
   expect(commands).toContain('bun run test:migrations')
   expect(commands.some((run) => run?.includes('bun run test:consumer'))).toBe(true)
@@ -64,4 +64,12 @@ test('shards cover the full suite and service jobs target disposable loopback da
     expect(admin.pathname).toBe('/postgres')
     expect(job.needs).toBe('build')
   }
+})
+
+test('the isolated audit uses an external approval and cannot ignore failures', () => {
+  const gate = jobs.audit.steps.at(-1)
+  expect(gate.env.APPROVED_POLICY_SHA256).toBe('${{ vars.APPROVED_POLICY_SHA256 }}')
+  expect(gate.run).toBe('bun run check:integration-audit')
+  expect(gate.if).toBeUndefined()
+  expect(JSON.stringify(jobs.audit)).not.toContain('continue-on-error')
 })
