@@ -4,14 +4,14 @@ import { planningId } from './github-lifecycle.mjs'
 const page = 'pageInfo { hasNextPage endCursor }'
 const issueFields = `
   id number title closed stateReason author {login}
-  blockedBy(first:50) {nodes {closed stateReason} ${page}}
+  blockedBy(first:50) {nodes {number closed stateReason repository {nameWithOwner}} ${page}}
   subIssuesSummary {total completed}
   closedByPullRequestsReferences(first:50, includeClosedPrs:true) {
     nodes {number repository {nameWithOwner}} ${page}
   }
   timelineItems(first:50, itemTypes:[CROSS_REFERENCED_EVENT]) {
     nodes {...on CrossReferencedEvent {isCrossRepository source {
-      ...on PullRequest {number state isDraft baseRefName headRefName headRefOid authorAssociation}
+      ...on PullRequest {number state isDraft baseRefName headRefName headRefOid authorAssociation mergeCommit {oid}}
     }}} ${page}
   }`
 
@@ -92,6 +92,7 @@ export function readIssues(request = api) {
         branch: pr.headRefName,
         head: pr.headRefOid,
         final: closers.has(pr.number),
+        integrated: pr.mergeCommit?.oid,
       })
     }
     const dependenciesReady =
@@ -113,6 +114,11 @@ export function readIssues(request = api) {
         completed,
         complete,
         dependenciesReady,
+        dependencies: blockedBy.nodes.map((i) => ({
+          repository: i?.repository?.nameWithOwner,
+          number: i?.number,
+        })),
+        childrenReady: subIssuesSummary.total === subIssuesSummary.completed,
         prs: [...prs.values()],
       },
     ]
@@ -129,8 +135,16 @@ export function reconcile(issues, items, claims, localTasks = []) {
     const local = localTasks.filter((task) => task.issue === issue.number)
     const unique = issues.filter((other) => other.planningId === key).length === 1
     const bound = mapping?.state === 'bound' && mapping.number === issue.number
+    // A planning session can prepare the private project without running local tools.
+    // Bind that existing issue on the first authorized start. Never replace a mapping.
+    const eligible = !mapping && issue.owner && item?.status === 'Ready'
     const trusted =
-      unique && bound && matches.length === 1 && item.planningId === key && issue.complete
+      unique &&
+      (bound || eligible) &&
+      matches.length === 1 &&
+      item.planningId === key &&
+      item.nodeId === issue.nodeId &&
+      issue.complete
     return {
       ...issue,
       status: item?.status,
@@ -148,17 +162,25 @@ export function reconcile(issues, items, claims, localTasks = []) {
 // A held Planning ID survives an uncertain create. Reconcile the existing
 // issue with the original ticket before binding. Never retry a POST on timeout.
 export function register(input, { claims, secret, request = api, list = readIssues }) {
-  const { title, body, labels = [], milestone } = input
-  const id = planningId(title)
+  const { title, body, labels = [], milestone, number } = input
+  const id = number === undefined ? planningId(title) : input.planningId
   if (
     !id ||
-    !body ||
+    (number === undefined ? !body : !Number.isSafeInteger(number) || number < 1) ||
     !Array.isArray(labels) ||
     !labels.every((label) => /^area:[a-z0-9-]+$/.test(label))
   )
     throw Error('Expected an approved issue title, English body and area labels')
   const key = 'planning-' + id
-  const matching = () => list(request).filter((issue) => issue.planningId === id)
+  const matching = () => {
+    const matches = list(request).filter((issue) => issue.planningId === id)
+    if (
+      number !== undefined &&
+      (matches.length !== 1 || matches[0].number !== number || matches[0].closed)
+    )
+      throw Error('Reconcile the approved issue before binding')
+    return matches
+  }
   const before = matching()
   if (before.length > 1 || before.some((issue) => !issue.owner))
     throw Error('Conflicting Planning ID')

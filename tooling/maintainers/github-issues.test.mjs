@@ -18,7 +18,7 @@ const row = {
 }
 const read = (issue) =>
   readIssues(() => ({ data: { repository: { id: 'R_kgDOWJMzvA', issues: connection(issue) } } }))
-const linked = { number: 42, planningId: 'DX-01', status: 'Ready', priority: 'High' }
+const linked = { number: 42, nodeId: 'I', planningId: 'DX-01', status: 'Ready', priority: 'High' }
 const claims = new Map([['planning-DX-01', { state: 'bound', number: 42 }]])
 
 test('only uniquely bound approved and dependency-ready work can be selected', () => {
@@ -26,7 +26,11 @@ test('only uniquely bound approved and dependency-ready work can be selected', (
     selectReady(reconcile(issues, items, refs, local))
   expect(ready(read(row))).toHaveLength(1)
   expect(ready(read(row), [])).toEqual([])
-  expect(ready(read(row), [linked], new Map())).toEqual([])
+  expect(ready(read(row), [linked], new Map())).toHaveLength(1)
+  expect(ready(read({ ...row, author: { login: 'external' } }), [linked], new Map())).toEqual([])
+  expect(ready(read(row), [{ ...linked, nodeId: 'other' }])).toEqual([])
+  for (const mapping of [{ state: 'held' }, { state: 'bound', number: 43 }])
+    expect(ready(read(row), [linked], new Map([['planning-DX-01', mapping]]))).toEqual([])
   expect(ready(read(row), [linked], claims, [{ issue: 42 }])).toEqual([])
   expect(
     ready(read({ ...row, blockedBy: connection({ closed: true, stateReason: 'NOT_PLANNED' }) })),
@@ -104,4 +108,26 @@ test('a lost creation response cannot cause another POST or bind an untrusted is
   expect(register(input, context).number).toBe(42)
   expect(register(input, context).number).toBe(42)
   expect(posts).toBe(1)
+})
+
+test('binds only the existing planning handoff without creating or rewriting issues', () => {
+  const task = { number: 42, planningId: 'DX-01' }
+  const bindings = []
+  const context = {
+    secret: 'private',
+    claims: {
+      inspect: () => null,
+      acquire: () => {},
+      assertOwner: () => true,
+      bind: (key, _secret, number) => bindings.push([key, number]),
+    },
+    request: () => {
+      throw Error('Unexpected API write')
+    },
+    list: () => read(row),
+  }
+  expect(register(task, context).number).toBe(42)
+  for (const rows of [[], read({ ...row, number: 43 }), read({ ...row, closed: true })])
+    expect(() => register(task, { ...context, list: () => rows })).toThrow('approved issue')
+  expect(bindings).toEqual([['planning-DX-01', 42]])
 })
