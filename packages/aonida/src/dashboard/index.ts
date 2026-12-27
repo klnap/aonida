@@ -1,7 +1,8 @@
 export { ListView, DetailView } from "./models/views/public-views.js"
 export { Pagination } from "./components/view-pagination.js"
 export type { ViewRegions, RenderRegion } from "./models/view-regions.js"
-export { Form } from "./models/form.js"
+export { Form, Editor } from "./models/form.js"
+export { useEditor, type EditorSnapshot, type EditorForm } from './models/editor-api.js'
 export { Tabs, type ComposerConfig } from "./models/composer.js"
 export { useListView, useDetailView, useForm, useField, type ListViewState, type DetailViewState, type FormState } from "./models/view-state.js"
 export { composeDashboardFacade } from './api/facade-hooks.js'

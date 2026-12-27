@@ -82,6 +82,8 @@ import { useDashboardLayout } from '../../layouts/use-dashboard-layout.js'
 import type { JsonEditorSession } from '../fields/json-field-editor.js'
 import type { LayoutDefinition } from '../../layouts/types.js'
 import { TableEditor, validateTableInput } from '../fields/table-editor.js'
+import { EditorProvider, EditorStore, validateStandardSchema } from '../editor-api.js'
+import type { EditorActions, EditorForm } from '../editor-api.js'
 
 import { RelationshipPicker } from '../fields/relationship-picker.js'
 import { ReorderableList } from '../../components/reorderable.js'
@@ -343,7 +345,7 @@ export function DocumentEditor(props: {
   readonly titleNavigation?: ReactNode
   readonly assetPreview?: ReactNode
   renderHistory?: ((busy: boolean) => ReactNode) | undefined
-  renderOverflow?: ((options: { busy: boolean; unpublish(locale: string): void; revealField(key: string): void; copyMissing?(): void; duplicateDraft?(): Promise<void>; review?: ((opener: HTMLElement | null) => void) | undefined }) => ReactNode) | undefined
+  renderOverflow?: ((options: { busy: boolean; unpublish(locale: string): Promise<void>; revealField(key: string): void; copyMissing?(): void; duplicateDraft?(): Promise<void>; registerActions?: ((actions: Partial<EditorActions>) => void) | undefined; review?: ((opener: HTMLElement | null) => void) | undefined }) => ReactNode) | undefined
   readonly workspace?: LocalizationWorkspace | undefined
   readonly allLocales?: boolean | undefined
   readonly localeMetadata?: DashboardBootstrap['localeMetadata']
@@ -357,6 +359,7 @@ export function DocumentEditor(props: {
   onDocument(document: DashboardDocument): void
   onDuplicateDraft?(document: DashboardDocument): void | Promise<void>
   readonly canPublish?: boolean
+  readonly onRevisionRestored?: (document?: DashboardDocument) => Promise<void>
   onPublish?(getVersion: () => number, scope?: string): Promise<boolean>
   onFlushReady?(flush: () => Promise<DashboardDocument>): void
   onCloseGuard?: ((guard: () => Promise<boolean>) => void) | undefined
@@ -372,12 +375,13 @@ export function DocumentEditor(props: {
   const isMultilingual = Boolean(props.workspace)
   const schema = useQueryClient().getQueryData<DashboardBootstrap>(bootstrapKey)
   const recoveryModel = schema?.models.find(model => model.id === props.model.id) ?? props.model
+  const editingDisabled = props.readOnly || props.canEdit === false
   const initialValues = useMemo(() => props.workspace ? {
     shared: props.workspace.shared ?? {},
     translations: Object.fromEntries(props.workspace.locales.map((item, index) => [`l${index}`, item.values ?? {}])),
   } : documentData(recoveryModel, props.document), [recoveryModel, props.document.id, props.document.localeId, props.resetKey, isMultilingual])
   const form = useForm<FieldValues>({ defaultValues: initialValues, mode: 'onSubmit' })
-  const { errors: editorErrors } = useFormState({ control: form.control })
+  const { errors: editorErrors, isDirty: formDirty, isValid: formValid } = useFormState({ control: form.control })
   const invalidJsonPending = hasUnparsedField(editorErrors)
   const galleries = useRef(new Map<string, () => GalleryField>())
   const referenceGalleries = useRef(new Map<string, () => ReferenceGallery | undefined>())
@@ -406,7 +410,6 @@ export function DocumentEditor(props: {
   const [recoveryRecords, setRecoveryRecords] = useState<DraftRecovery[]>([])
   const [recoveryOwner, setRecoveryOwner] = useState<string>()
   const [selectedRecovery, setRecoveryRecord] = useState<DraftRecovery>()
-  const editingDisabled = props.readOnly || props.canEdit === false
   const autosaveInterval = intervalFor(props.model)
   const recoveryEligible = Boolean(props.recoveryIdentity && !props.readOnly && props.model.publishing)
   const recoveryAvailable = recoveryEligible && recoveryOwner === props.recoveryIdentity
@@ -1249,14 +1252,15 @@ export function DocumentEditor(props: {
     }
   }
 
-  const submit = async (action: 'publish' | 'unpublish', scope?: string) => {
-    if (lifecycleInFlight.current || props.readOnly || !dashboardActions(props.model)[action] || action === 'publish' && props.canPublish === false) return
+  const submit = async (action: 'publish' | 'unpublish', scope?: string): Promise<boolean> => {
+    if (lifecycleInFlight.current || props.readOnly || !dashboardActions(props.model)[action] || action === 'publish' && props.canPublish === false) return false
     lifecycleInFlight.current = true
     setPublishing(true)
     setIssues([])
     form.clearErrors(publicationErrorPaths.current)
     publicationErrorPaths.current = []
     let publishVersion: number | undefined
+    let completed = false
     const reviewedAtStart = reviewOpen ? reviewedValues.current : undefined
     try {
       if (action === 'publish' && reviewOpen) {
@@ -1284,10 +1288,12 @@ export function DocumentEditor(props: {
       if (action === 'unpublish' && scope) {
         const nextVersion = await props.onUnpublishLocale?.(scope, getVersion)
         if (nextVersion !== undefined) adoptVersion(nextVersion)
+        completed = nextVersion !== undefined
       } else if (action === 'publish') {
         publishVersion = expectedVersion
         if (await props.onPublish?.(getVersion, scope)) {
           setBlockedPublication(undefined)
+          completed = true
         }
       }
     } catch (error) {
@@ -1305,6 +1311,7 @@ export function DocumentEditor(props: {
       handlePublicationError(error)
     }
     finally { lifecycleInFlight.current = false; setPublishing(false) }
+    return completed
   }
 
   const saveStatus = state === 'saved' && unparsed ? 'dirty' : state
@@ -1350,6 +1357,80 @@ export function DocumentEditor(props: {
       : props.document.status !== 'published' || pendingEdits
     return hasPublication ? undefined : t('publishing.nothingToPublish')
   }
+  const editorActions = useRef<Partial<EditorActions>>({})
+  const registerActions = useCallback((actions: Partial<EditorActions>) => {
+    Object.assign(editorActions.current, actions)
+  }, [])
+  const editorForm = useMemo<EditorForm>(() => ({
+    store: form,
+    validate: schema => validateStandardSchema(schema, form.getValues()),
+  }), [form])
+  const actions = dashboardActions(props.model)
+  const collection = !props.onCloseGuard && !props.model.singleton && !props.model.upload
+  const writable = !editingDisabled && !publishing && state !== 'conflict'
+  const snapshot = {
+    id: props.document.id, model: props.model, locale: props.locale, status: saveStatus,
+    version: version.current, document: latestDocument.current, form: editorForm,
+    isDirty: formDirty || pendingEdits || unparsed || state === 'failed' || state === 'conflict',
+    isValid: formValid && !unparsed, isSaving: state === 'saving', isPublishing: publishing,
+    canSave: writable && actions.update,
+    canPublish: writable && props.model.publishing && actions.publish && !publicationBlockReason(publishScope),
+    canUnpublish: writable && !props.allLocales && actions.unpublish && props.document.recordCapabilities?.unpublish !== false,
+    canDiscardDraft: writable && !props.allLocales && props.model.publishing && actions.discardDraft && props.document.recordCapabilities?.unpublish !== false,
+    canDelete: writable && collection && actions.delete && props.document.recordCapabilities?.delete !== false,
+    canDuplicate: writable && collection && actions.duplicate && actions.create && !!props.onDuplicateDraft,
+    canRestore: writable && actions.restore && !!props.model.lifecycle?.revisions &&
+      props.model.access?.revisions !== false && props.model.access?.revisionRestore !== false,
+  }
+  const [editorStore] = useState(() => {
+    function action<K extends keyof EditorActions>(key: K): EditorActions[K] {
+      const method = editorActions.current[key]
+      if (!method) throw new DashboardMessageError('editor.document.editorUnavailable')
+      return method
+    }
+    return new EditorStore({
+      ...snapshot,
+      save: async () => action('save')(),
+      publish: async () => action('publish')(),
+      unpublish: async () => action('unpublish')(),
+      discardDraft: async () => action('discardDraft')(),
+      delete: async () => action('delete')(),
+      duplicate: async () => action('duplicate')(),
+      restore: async revisionId => action('restore')(revisionId),
+    })
+  })
+  useEffect(() => { editorStore.update(snapshot) })
+  useEffect(() => {
+    registerActions({
+      save: async () => {
+        if (!editorStore.getSnapshot().canSave) throw new DashboardMessageError('errors.methodUnavailable')
+        return flush()
+      },
+      publish: async () => {
+        if (!editorStore.getSnapshot().canPublish) throw new DashboardMessageError('errors.methodUnavailable')
+        return submit('publish', publishScope)
+      },
+      restore: async revisionId => {
+        if (!editorStore.getSnapshot().canRestore) {
+          throw new DashboardMessageError('errors.methodUnavailable')
+        }
+        await restoreExclusively(async saved => {
+          if (saved.version === undefined) throw new DashboardMessageError('editor.document.draftVersionUnavailable')
+          const revision = await props.client.getRevision(props.model.id, props.document.id, revisionId)
+          const restoreLocale = revision.locale ?? props.locale
+          const result = await props.client.restoreRevision(props.model.id, props.document.id, revisionId, {
+            ...(restoreLocale ? { locale: restoreLocale } : {}), expectedVersion: saved.version,
+          })
+          await props.onRevisionRestored?.(result.document ?? undefined)
+        })
+      },
+    })
+    return () => registerActions({
+      save: async () => { throw new DashboardMessageError('editor.document.editorUnavailable') },
+      publish: async () => { throw new DashboardMessageError('editor.document.editorUnavailable') },
+      restore: async () => { throw new DashboardMessageError('editor.document.editorUnavailable') },
+    })
+  })
   const primaryAction = (props.model.publishing ? props.readOnly || !mayPublish : editingDisabled) ? undefined : !props.model.publishing
     ? <Button type="button" size="sm" loading={state === 'saving'} onClick={() => void flush().catch(() => undefined)}><Icon icon={icons.action.save} />{t('common.actions.save')}</Button>
     : <PublicationAction scope={publishScope} locales={props.workspace && (!reviewOpen || props.allLocales) ? props.workspace.locales.map(variant => variant.locale) : undefined}
@@ -1357,7 +1438,7 @@ export function DocumentEditor(props: {
         onPublish={scope => void submit('publish', scope)} />
 
   const zoneContext = { model: props.model.id, documentId: props.document.id, locale: props.locale, stage: commentStage, revision: props.document.version ?? 1, canWrite: !editingDisabled, view: 'document' }
-  return <FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: pendingEdits || unparsed || state === "failed" || state === "conflict", readOnly: !!editingDisabled || props.model.lifecycle?.actions?.update === false, locked: publishing || conflictDetected.current, submit: async () => { if (!editingDisabled && !publishing && !conflictDetected.current) await flush() } }}><GalleryFields.Provider value={galleries}><ReferenceGalleries.Provider value={referenceGalleries}><FieldFailures.Provider value={fieldFailures}>
+  return <EditorProvider store={editorStore}><FormProvider {...form}><FormScope.Provider value={{ model: props.model, dirty: pendingEdits || unparsed || state === "failed" || state === "conflict", readOnly: !!editingDisabled || props.model.lifecycle?.actions?.update === false, locked: publishing || conflictDetected.current, submit: async () => { if (!editingDisabled && !publishing && !conflictDetected.current) await flush() } }}><GalleryFields.Provider value={galleries}><ReferenceGalleries.Provider value={referenceGalleries}><FieldFailures.Provider value={fieldFailures}>
     <ViewRegion name="header">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1">
       <Heading level="h1" className="min-w-0 max-w-full wrap-anywhere">{title}</Heading>
@@ -1433,6 +1514,7 @@ export function DocumentEditor(props: {
       overflowAction={props.renderOverflow?.({
         busy: publishing,
         revealField: openField,
+        registerActions,
         ...(props.workspace && props.allLocales && !editingDisabled && !publishing && props.workspace.locales.length > 1
           ? { copyMissing: () => setCopyMissingOpen(true) } : {}),
         ...(!props.readOnly && dashboardActions(props.model).duplicate && !props.onCloseGuard && !props.singleton && !props.model.upload && props.onDuplicateDraft
@@ -1448,7 +1530,7 @@ export function DocumentEditor(props: {
             const data = await duplicateDocumentValues(props.model.fields, source, { features: richTextFeatures, loadFeatures: loadRichTextFeatures })
             setDuplicateInitialValues({ ...(duplicateLocale ? { locale: duplicateLocale } : {}), data })
           } } : {}),
-        unpublish: locale => void submit('unpublish', locale),
+        unpublish: async locale => { await submit('unpublish', locale) },
         ...(!props.readOnly && props.model.publishing ? { review: (opener: HTMLElement | null) => { reviewOpener.current = opener; setReviewOpen(true) } } : {}),
       })}
     /></ViewRegion>
@@ -1644,7 +1726,7 @@ export function DocumentEditor(props: {
         else if (props.locale) url.searchParams.set('locale', props.locale)
         return url
       }} />}
-  </FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormScope.Provider></FormProvider>
+  </FieldFailures.Provider></ReferenceGalleries.Provider></GalleryFields.Provider></FormScope.Provider></FormProvider></EditorProvider>
 }
 
 function historyExcluded(field: DashboardField): boolean {
