@@ -4,6 +4,7 @@ import { compileDashboardPlan, selectDashboardPlan } from './plan.js'
 import type { DashboardPlanMetadata } from './plan.js'
 import { Component, createContext, Suspense, useContext } from 'react'
 import type { ReactNode } from 'react'
+import { DashboardInspectorTarget } from './dashboard-inspector.js'
 
 import { DashboardExtensionsContext } from './dashboard-actions.js'
 import type {
@@ -142,7 +143,9 @@ export function ExtensionPoint<Zone extends DashboardInjectionZoneName>({
   }
   return (
     <>
-      {content}
+      {import.meta.env?.DEV
+        ? <DashboardInspectorTarget target={name} entries={selected}>{content}</DashboardInspectorTarget>
+        : content}
       <ActivePlanTargets.Provider value={new Set(active).add(name)}>
         <InjectionZone name={name as DashboardInjectionZoneName} context={context as DashboardInjectionContext} />
       </ActivePlanTargets.Provider>

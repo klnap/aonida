@@ -62,6 +62,13 @@ test('renders zones, wraps and replacements through an actual React render', () 
   expect(renderPoint(extensions, 'field.control', h('i', null, 'old'))).not.toContain('old')
 })
 
+test('inspector target marking annotates a direct host element without adding a wrapper', () => {
+  const markup = renderPoint([], 'page.title', h('h1', { className: 'title' }, 'Article'))
+  expect(markup).toBe('<h1 class="title" data-dashboard-inspector-target="page.title">Article</h1>')
+  expect(renderPoint([], 'page.toolbar', h('div', null, 'Actions')))
+    .toBe('<div data-dashboard-inspector-target="page.toolbar">Actions</div>')
+})
+
 test('moves a built-in renderer from its source to the destination and suppresses the source', () => {
   const extensions = [{ id: 'app', plan: [entry('publish', 'move', { target: 'editor.publish', to: 'page.toolbar' })] }]
   const renderTarget = (target) => target === 'editor.publish' ? h('button', null, 'Publish') : null
