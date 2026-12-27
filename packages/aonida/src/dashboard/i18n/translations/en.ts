@@ -3633,6 +3633,23 @@ export const en = {
         variables: 'Query with variables',
       },
     },
+    dashboardExamples: {
+      articleEditorLayout: 'Article editor layout',
+      editorStatus: 'Article editor · {{status}}',
+      status: {
+        loading: 'Loading',
+        saved: 'Saved',
+        dirty: 'Unsaved changes',
+        saving: 'Saving',
+        failed: 'Save failed',
+        conflict: 'Conflict',
+      },
+      seoPreview: 'SEO preview',
+      seoGuidance: 'Edit the meta title in the article details to update search previews.',
+      slugGuidance: 'Use a stable URL slug for article links.',
+      copyTitle: 'Copy title',
+      moduleAction: 'Example module · {{model}}',
+    },
     menu: 'Developer',
   },
 } as const

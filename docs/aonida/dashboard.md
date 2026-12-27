@@ -1,5 +1,7 @@
 # Dashboard extensions
 
+See the [Dashboard extension examples](dashboard-examples.md) for the opt-in Playground examples and their public API boundaries.
+
 The built-in Dashboard is part of the installed framework. Configure a browser entry and optional stylesheet in `app.config.ts`:
 
 ```ts
