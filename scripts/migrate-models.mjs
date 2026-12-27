@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 // Only rewrite imported factories in source code. Fail closed on dynamic shapes.
 function migrate(path, source) {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
+  if (file.parseDiagnostics.length) throw new Error(path + ' contains syntax errors. Fix them before migration.')
   const edits = []
   const helpers = new Map()
   const models = new Set()
@@ -24,19 +25,22 @@ function migrate(path, source) {
   function insert(index, value) { edits.push([index, index, value]) }
   function property(object, key) {
     if (!object || !ts.isObjectLiteralExpression(object)) review(object ?? file)
-    return object.properties.find(p => p.name?.getText() === key)
+    if (object.properties.some(item => ts.isSpreadAssignment(item) || !item.name || ts.isComputedPropertyName(item.name))) review(object)
+    return object.properties.find(p => p.name.text === key)
   }
   function preserve(map) {
-    if (!ts.isObjectLiteralExpression(map)) review(map)
+    if (!map || !ts.isObjectLiteralExpression(map)) review(map ?? file)
     for (const entry of map.properties) {
       const call = entry.initializer
       if (!call || !ts.isCallExpression(call)) review(entry)
       const factory = helpers.get(call.expression.getText())
       if (!factory) review(call)
       if (['identifier', 'computed', 'generated'].includes(factory)) continue
-      const options = call.arguments[factory === 'reference' ? 1 : 0]
+      const offset = factory === 'reference' ? 1 : 0
+      if (call.arguments.length > offset + 1 || call.arguments.length < offset) review(call)
+      const options = call.arguments[offset]
       if (!options) {
-        insert(call.end - 1, (factory === 'reference' ? ', ' : '') + '{ required: false }')
+        insert(call.end - 1, (offset && !call.arguments.hasTrailingComma ? ', ' : '') + '{ required: false }')
         continue
       }
       if (!property(options, 'required')) insert(options.getStart() + 1, ' required: false,')
@@ -57,7 +61,8 @@ function migrate(path, source) {
       if (!ts.isCallExpression(node.parent)) review(node)
       const options = node.parent.arguments[0]
       const fields = property(options, 'fields')
-      if (!fields?.initializer || options.properties.some(ts.isSpreadAssignment)) review(node)
+      if (!fields?.initializer || property(options, 'singleton') || property(options, 'schema') ||
+          node.parent.arguments.length !== 1) review(node)
       edits.push([node.expression.end, node.end, ''], [fields.name.getStart(), fields.name.end, 'schema'])
       if (node.name.text === 'singleton') insert(options.getStart() + 1, ' singleton: true,')
       preserve(fields.initializer)
