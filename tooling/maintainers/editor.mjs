@@ -5,12 +5,18 @@ import assert from 'node:assert/strict'
 
 const file = resolve('packages/aonida/consumer-test/virtual-consumer.mts')
 const source = `
-import { Model } from 'aonida'
+import { Config, createApp, Model, Module } from 'aonida'
 import { text } from 'aonida/fields'
 import { createClient } from '@aonida/sdk'
 const article = Model({ name: 'article', schema: { title: text({ required: true }) } })
 const modelName = article.name
 const required = article.fields[0]!.required
+const extra = article.extend({ schema: { subtitle: text().trim().min(2).optional() } })
+const feature = Module({ name: 'blog', models: [article], api: { list: () => ['article'] } })
+const app = await createApp(Config({ modules: [feature], extensions: [extra] }))
+const row = await app.api.create({ model: 'article', data: { title: 'Book' } })
+row.subtitle
+app.services.blog.list()
 const client = createClient({ url: 'https://example.test' })
 client.resolveRedirect('/home')
 text({ requred: true })
@@ -47,6 +53,11 @@ try {
   )
   assert.match(diagnostics[0].message, /required/)
   for (const [prefix, expected] of [
+    ['article.', ['extend', 'fields', 'name']],
+    ['text().', ['trim', 'min', 'max', 'optional', 'nullish', 'nullable', 'refine', 'regex']],
+    ['row.', ['title', 'subtitle']],
+    ['app.services.', ['blog']],
+    ['app.services.blog.', ['list']],
     ['client.', ['find', 'findOne', 'findById', 'single', 'count', 'query', 'resolveRedirect']],
     ['article.fields[0]!.', ['name', 'required', 'type']],
   ]) {
