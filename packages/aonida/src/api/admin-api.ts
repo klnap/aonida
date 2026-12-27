@@ -526,7 +526,15 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     const comments = actor?.type === 'user' && runtime.database?.documents.comments && await options.comments?.(context.req.raw, actor)
     for (const cookie of setCookies) context.header('Set-Cookie', cookie, { append: true })
     const schema = projectSchema(runtime.schema, project)
-    return context.json({ ...schema, ...(administrator ? {} : { models: roleModels ?? [] }), project, projectInitialized: project.initialized,
+    const visibleModels = administrator ? schema.models : roleModels ?? []
+    const uploadChoices = new Map(runtime.schema.models.flatMap(model =>
+      model.upload?.destinations ? [[model.id, model.upload.destinations] as const] : []))
+    const dashboardModels = visibleModels.map(model => {
+      if (!model.upload || !administrator && !model.access?.mediaUpload) return model
+      const destinations = uploadChoices.get(model.id)
+      return destinations ? { ...model, upload: { ...model.upload, destinations } } : model
+    })
+    return context.json({ ...schema, models: dashboardModels, project, projectInitialized: project.initialized,
       authentication: authenticationState, administrator, dashboardI18n,
       ...(avatars && runtime.database?.accessControl?.replaceAvatar ? { avatars: true } : {}),
       teamActivity: await runtime.database?.accessControl?.teamActivity?.(actor.id.replace(/^user:/, '')) ?? [],

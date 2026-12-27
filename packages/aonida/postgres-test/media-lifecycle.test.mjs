@@ -469,6 +469,11 @@ function directUploads(run, apiPath = '/api') {
   }
   return library(async ({ host, credentials, storage, reads }) => {
     const { origin, fetch, api } = await session(host, credentials, apiPath)
+    const bootstrap = origin + apiPath + '/admin/bootstrap'
+    const signedOut = await (await api.request(bootstrap)).json()
+    expect(signedOut.models).toBeUndefined()
+    const editor = await (await fetch(bootstrap)).json()
+    expect(editor.models.find(model => model.id === 'asset').upload.destinations).toEqual(['images'])
     const base = origin + apiPath + '/admin/media/upload-intents'
     const post = async (path, data, status = 200) => {
       const response = await fetch(base + path, {
