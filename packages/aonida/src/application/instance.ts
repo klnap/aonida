@@ -330,7 +330,12 @@ export async function createApp(config: AppConfig, options: { readonly root?: st
       ...instance, services,
       withRequest: <T>(request: Request, work: (context: RequestContext) => T | Promise<T>) =>
         host.app.withRequest(request, () => work(Object.freeze({ ...context, request }))),
-      run: <T>(work: (context: NativeContext) => T | Promise<T>) => host.dispatch(() => work(context)),
+      run: <T>(work: (context: NativeContext) => T | Promise<T>) => {
+        const { execution } = host.services
+        if (execution.current()?.transaction)
+          return Promise.reject(new OperationError('INVALID_OPERATION', 'Background work cannot leave an active transaction.'))
+        return execution.outside(() => host.dispatch(() => work(context)))
+      },
     })
   } catch (error) {
     await host.close()
