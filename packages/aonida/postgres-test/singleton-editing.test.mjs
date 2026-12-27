@@ -135,6 +135,47 @@ test(
 )
 
 test(
+  'concurrent first writes create exactly one singleton and never overwrite its winner',
+  async () => {
+    // Both independent transactions must observe absence before either can insert.
+    let waiting = 0
+    let release
+    const both = new Promise((resolve) => { release = resolve })
+    const barrier = async () => {
+      if (++waiting === 2) release()
+      await both
+      return true
+    }
+    const { z } = await import('zod')
+    await customScenario([{ ...frontpage, validate: z.object({ brand: z.string() }).refine(barrier) }], async ({ services }) => {
+      expect(await services.api.get({ model, locale: 'en' })).toBeNull()
+      const writes = await Promise.allSettled([
+        services.api.update({ model, locale: 'en', data: { brand: 'Gallery', headline: 'First' } }),
+        services.api.update({ model, locale: 'en', data: { brand: 'Museum', headline: 'Second' } }),
+      ])
+      const accepted = writes.filter((write) => write.status === 'fulfilled')
+      const rejected = writes.filter((write) => write.status === 'rejected')
+      expect(accepted).toHaveLength(1)
+      expect(rejected).toHaveLength(1)
+      expect(rejected[0].reason).toMatchObject({ code: 'SINGLETON_CONFLICT' })
+
+      const winner = accepted[0].value
+      expect(await services.api.getSingletonIdentity({ model })).toMatchObject({
+        id: winner.id,
+        version: 1,
+      })
+      expect(await services.api.get({ model, locale: 'en' })).toMatchObject({
+        id: winner.id,
+        brand: winner.brand,
+        headline: winner.headline,
+        version: 1,
+      })
+    })
+  },
+  30000,
+)
+
+test(
   'shared-only creation keeps an addressable workspace and records no invented translation',
   () =>
     page(async ({ dashboard, services, request }) => {
