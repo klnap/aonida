@@ -1,8 +1,10 @@
+import { ExtensionScopeContext, TargetRendererContext } from './scope.js'
 import { slotRegistry } from './slots.js'
 import { compileDashboardPlan, selectDashboardPlan } from './plan.js'
 import type { DashboardPlanMetadata } from './plan.js'
 import { Component, createContext, Suspense, useContext } from 'react'
 import type { ReactNode } from 'react'
+import { DashboardInspectorTarget } from './dashboard-inspector.js'
 
 import { DashboardExtensionsContext } from './dashboard-actions.js'
 import type {
@@ -106,15 +108,19 @@ export type ExtensionPointProps<Zone extends DashboardInjectionZoneName> =
 /** Renders a standard target with its compiled extension plan, or hosts an explicit Slot. */
 export function ExtensionPoint<Zone extends DashboardInjectionZoneName>({
   name,
-  context = emptyContext as DashboardInjectionContextFor<Zone>,
+  context: explicitContext,
   children,
   automatic = true,
-  renderTarget,
+  renderTarget: explicitRenderer,
 }: ExtensionPointProps<Zone>) {
   const extensions = useContext(DashboardExtensionsContext)
+  const inherited = useContext(ExtensionScopeContext)
+  const inheritedRenderer = useContext(TargetRendererContext)
+  const context = (explicitContext ?? inherited) as DashboardInjectionContextFor<Zone>
+  const renderTarget = explicitRenderer ?? inheritedRenderer
   const compiled = useContext(DashboardPlanContext) ?? compileDashboardPlan(extensions)
   const active = useContext(ActivePlanTargets)
-  if (active.has(name)) return null
+  if (active.has(name)) return <>{children}</>
   if (!automatic) return <>{children}</>
   const selected = selectDashboardPlan(compiled, name, context)
   const sources = selected.filter((entry) => entry.operation !== 'move' || entry.target === name)
@@ -122,11 +128,13 @@ export function ExtensionPoint<Zone extends DashboardInjectionZoneName>({
   function contribute(entry: typeof selected[number], child?: ReactNode) {
     const Component = entry.component
     const node = Component ? <Component context={context}>{child}</Component> : child
-    return <Suspense key={entry.identity} fallback={null}>
+    return <ActivePlanTargets.Provider key={entry.identity} value={new Set(active).add(name)}>
+      <Suspense fallback={null}>
       {compiled.byTarget.has(entry.identity)
         ? <ExtensionPoint name={entry.identity} context={context} renderTarget={renderTarget}>{node}</ExtensionPoint>
         : node}
-    </Suspense>
+      </Suspense>
+    </ActivePlanTargets.Provider>
   }
   const replacement = sources.find(entry => entry.operation === 'replace')
   let content = replacement ? contribute(replacement) : children
@@ -134,9 +142,13 @@ export function ExtensionPoint<Zone extends DashboardInjectionZoneName>({
     if (entry.operation === 'configure' || entry.operation === 'wrap') content = contribute(entry, content)
   }
   return (
-    <ActivePlanTargets.Provider value={new Set(active).add(name)}>
-      {content}
-      <InjectionZone name={name as DashboardInjectionZoneName} context={context as DashboardInjectionContext} />
+    <>
+      {import.meta.env?.DEV
+        ? <DashboardInspectorTarget target={name} entries={selected}>{content}</DashboardInspectorTarget>
+        : content}
+      <ActivePlanTargets.Provider value={new Set(active).add(name)}>
+        <InjectionZone name={name as DashboardInjectionZoneName} context={context as DashboardInjectionContext} />
+      </ActivePlanTargets.Provider>
       {selected.map(entry => {
         if (entry.operation === 'zone') return contribute(entry)
         if (entry.operation !== 'move' || entry.to !== name) return null
@@ -144,7 +156,7 @@ export function ExtensionPoint<Zone extends DashboardInjectionZoneName>({
           throw new Error(`Dashboard move ${entry.identity} requires a renderer for ${entry.target}`)
         return contribute(entry, entry.component ? null : renderTarget?.(entry.target, context))
       })}
-    </ActivePlanTargets.Provider>
+    </>
   )
 }
 

@@ -51,6 +51,7 @@ import { useBootstrap, useDashboardClient } from '../../api/dashboard-queries.js
 import { LocaleLabel, groupedLocales, localeName } from '../../components/locale-label.js'
 import { LocaleFlag } from '../../components/locale-flag.js'
 import { Page } from '../../layouts/page.js'
+import { ExtensionScope } from '../../extensions/scope.js'
 import { RecordNavigator } from '../components/record-navigator.js'
 import type { EditorActions } from '../editor-api.js'
 import { HierarchyRelatedDocuments, RelatedDocuments } from '../fields/relationship-picker.js'
@@ -72,7 +73,9 @@ type EditorFlushRef = { current: (() => Promise<DashboardDocument>) | undefined 
 
 
 export function DocumentView({ model, id }: { model: string; id: string }) {
-  return <Page className="gap-y-3 sm:gap-y-3"><ModelForm model={model} id={id} /></Page>
+  return <ExtensionScope model={model} documentId={id} view="document">
+    <Page className="gap-y-3 sm:gap-y-3"><ModelForm model={model} id={id} /></Page>
+  </ExtensionScope>
 }
 
 export function ModelForm({ model: id, id: documentId }: { model: string; id: string }): UI {
