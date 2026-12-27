@@ -280,3 +280,35 @@ test('an invalid task requires reconciliation before another task can reserve ca
     save(add('waiting'), 'waiting', 1, { status: 'implementing', evidence: '/private' }),
   ).toThrow(/invalid task/)
 })
+
+test('GitHub task identity survives local recovery without a second backlog', (ctx) => {
+  const { add, task } = fixture(ctx)
+  const cwd = add('planned')
+  const identity = { issue: 42, planningId: 'DX-01' }
+  save(cwd, 'planned', 0, { ...start, ...identity })
+  expect(task('planned')).toMatchObject(identity)
+  expect(() => save(cwd, 'planned', 1, { issue: 43 })).toThrow('Preserve GitHub issue identity')
+  expect(() => save(cwd, 'planned', 1, { planningId: 'DX-02' })).toThrow(
+    'Preserve GitHub issue identity',
+  )
+  expect(save(cwd, 'planned', 1, { status: 'pr_pending', pr: 100 })).toMatchObject({
+    issue: 42,
+    version: 2,
+  })
+})
+
+test('preflight rejects overlapping ownership before a remote claim', (ctx) => {
+  const { main, add } = fixture(ctx)
+  save(add('one'), 'one', 0, { ...start, areas: ['packages/example'], contracts: ['Config'] })
+  const check = (areas, contracts) =>
+    overview(main, undefined, false, undefined, {
+      status: 'implementing',
+      branch: 'feat/two',
+      worktree: 'two',
+      areas,
+      contracts,
+    })
+  expect(() => check(['packages/example/src'], [])).toThrow('Overlapping')
+  expect(() => check(['other'], ['config'])).toThrow('Overlapping')
+  expect(() => check(['other'], [])).not.toThrow()
+})

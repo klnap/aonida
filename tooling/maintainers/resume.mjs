@@ -124,6 +124,10 @@ function validate(id, n) {
     !actions.has(n.status) ||
     ![n.repository, n.title, n.scope, n.next].every(text) ||
     (!waiting(n.status) && ![n.branch, n.worktree, n.evidence].every(text)) ||
+    (n.issue !== undefined &&
+      (!Number.isSafeInteger(n.issue) ||
+        n.issue < 1 ||
+        !/^[A-Z][A-Z0-9]*-[0-9]{2,}$/.test(n.planningId))) ||
     !Array.isArray(n.areas) ||
     !n.areas.every(text) ||
     (n.contracts !== undefined && !stringList(n.contracts)) ||
@@ -176,6 +180,12 @@ function saveUnlocked(cwd, id, version, patch) {
     if ((old?.version ?? 0) !== version) throw Error('Stale task version')
     const status = patch.status ?? old?.status
     const unbound = waiting(status)
+    if (
+      old?.issue &&
+      ((patch.issue ?? old.issue) !== old.issue ||
+        (patch.planningId ?? old.planningId) !== old.planningId)
+    )
+      throw Error('Preserve GitHub issue identity')
     if (
       old &&
       (['completed', 'cancelled'].includes(old.status) || (unbound && !waiting(old.status)))
@@ -260,6 +270,7 @@ function saveUnlocked(cwd, id, version, patch) {
       path,
       id,
       status: note.status,
+      ...(note.issue ? { issue: note.issue } : {}),
       version: note.version,
       head: note.head,
       main: note.main,
@@ -339,8 +350,9 @@ function records(dir, identity) {
   return { notes, locks, tasks }
 }
 
-export function overview(cwd, capacity, constrained = pressure(cwd), prCapacity) {
+export function overview(cwd, capacity, constrained = pressure(cwd), prCapacity, candidate) {
   const { worktrees, notes, locks, tasks, main } = inventory(cwd)
+  if (candidate) admit(candidate, [...notes.values(), ...tasks])
   const cleanup = []
   for (const n of notes.values()) {
     const row = worktrees.find((t) => t.worktree === n.worktree)
@@ -401,6 +413,7 @@ export function overview(cwd, capacity, constrained = pressure(cwd), prCapacity)
       priority,
       level,
       pr,
+      ...(n.issue ? { issue: n.issue, planningId: n.planningId } : {}),
       areas: n.areas,
       contracts: n.contracts ?? [],
       criteriaCount: n.criteria?.length ?? 0,
@@ -586,7 +599,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const cwd = process.cwd()
   let result
   if (!command) result = inspect(cwd)
-  else if (command === '--all' && extra.length === 0) {
+  else if (command === '--github') {
+    const { githubWork } = await import('./github-work.mjs')
+    try {
+      result = githubWork(process.argv.slice(3), { overview, save })
+    } catch (error) {
+      console.error(error.message)
+      process.exitCode = 1
+    }
+  } else if (command === '--all' && extra.length === 0) {
     result = overview(
       cwd,
       id === undefined ? undefined : Number(id),
@@ -617,9 +638,30 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       throw Error('Expected JSON on stdin')
     }
     result = checkpoint(cwd, id, Number(version ?? 0), patch, command === '--finish')
+    const event =
+      command === '--finish'
+        ? 'finish'
+        : { implementing: 'sync', pr_pending: 'sync', blocked: 'block', main_pending: 'sync' }[
+            patch.status
+          ]
+    if (result.issue && event) {
+      // The offline checkpoint remains durable even if GitHub is unavailable.
+      result.project = 'pending'
+      if (process.env.AONIDA_TICKET) {
+        try {
+          const { githubWork } = await import('./github-work.mjs')
+          result.project = githubWork([event, String(result.issue)], { overview, save }).status
+        } catch {
+          console.error(
+            'Checkpoint saved. Reconcile GitHub before retrying the project transition.',
+          )
+          process.exitCode = 1
+        }
+      }
+    }
   } else
     throw Error(
       'Usage: resume.mjs [--all [CAPACITY [PR_CAPACITY]] | --outputs ID | --cleanup [--dry-run|--outputs] | --save/--finish ID [VERSION] < patch.json]',
     )
-  console.log(JSON.stringify(result, null, 2))
+  if (result !== undefined) console.log(JSON.stringify(result, null, 2))
 }
