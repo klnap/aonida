@@ -7,7 +7,7 @@ import { Notification } from "../../modules/notifications/index.js"
 import { postgres } from '../src/database/postgres/index.js'
 import { join } from 'node:path'
 import { migrate } from '../src/database/postgres/migrations.js'
-import { aonidaRepositoryRoot, withDatabase } from '../../../tooling/testing/postgres/support.js'
+import { aonidaRepositoryRoot, playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const folder = join(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations')
 
@@ -64,6 +64,12 @@ describe('persistent notifications', () => {
         expect(sent).toHaveLength(1)
         expect(sent[0]).toMatchObject({ subject: 'You were mentioned in a discussion', html: expect.stringContaining('mentioned') })
 
+        await runtime.notifications.send({
+          type: 'comment.mentioned', recipients: ['user:email-user'], data: {}, idempotencyKey: 'deleted-resource',
+          resource: { kind: 'document', model: 'removed', id: 'doc_aaaaaaaaaaaaaaaaaaaaaaaaaa', stage: 'draft' },
+        })
+        expect(await runtime.jobs.processBatch({ limit: 1 })).toMatchObject({ claimed: 1, completed: 1, failed: 0 })
+        expect(sent).toHaveLength(1)
         await runtime.notifications.send({ type: 'comment.mentioned', recipients: ['user:email-user'], data: {}, idempotencyKey: 'email-disabled-before-send' })
         await store.savePreferences('email-user', [{ category: 'collaboration.mentions', channel: 'email', enabled: false }])
         expect(await runtime.jobs.processBatch({ limit: 1 })).toMatchObject({ claimed: 1, completed: 1, failed: 0 })
@@ -71,6 +77,50 @@ describe('persistent notifications', () => {
       } finally { await runtime.close() }
     })
   }, 120_000)
+
+  test('linked delivery rechecks document access after an editor loses a team grant', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const actorId = 'owner'
+      for (const id of [actorId, 'editor']) {
+        await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${id + '@example.test'}, true)`
+        await sql`INSERT INTO public.cms_users (user_id) VALUES (${id})`
+      }
+      await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES (${actorId}, 'first-administrator')`
+      let deliveries = 0
+      let runtime!: Awaited<ReturnType<typeof createAppServices>>
+      runtime = await createAppServices({
+        models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: [
+          { name: 'identifier', type: 'text', localized: false }, { name: 'name', type: 'text', localized: true },
+        ] }],
+        database: postgres({ url, maxConnections: 4 }),
+        providers: { email: { name: 'test-capture', delivers: true, defaultFrom: 'notifications@example.test',
+          async send() { deliveries++; return { accepted: true } } } },
+      }, () => ({ email: runtime.email }) as App)
+      try {
+        const access = runtime.accessManagement
+        const role = await access.createRole({ name: 'Reader', permissions: ['documents:read', 'model.categories:read'], actorId })
+        const team = await access.createTeam({ name: 'Readers' })
+        await access.changeTeamRoles({ teamId: team.id, addRoleIds: [role.id], removeRoleIds: [], actorId })
+        await access.changeTeamMembers({ teamId: team.id, addUserIds: ['editor'], removeUserIds: [], actorId })
+        await runtime.database!.documents.notifications!.savePreferences('editor', [
+          { category: 'collaboration.mentions', channel: 'email', enabled: true },
+        ])
+        const doc = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Private', identifier: 'private' } })
+        const send = (idempotencyKey: string) => runtime.notifications.send({
+          type: 'comment.mentioned', recipients: ['user:editor'], data: {}, idempotencyKey,
+          resource: { kind: 'document', model: 'categories', id: doc.id, stage: 'draft', locale: 'en' },
+        })
+        await send('allowed')
+        expect(await runtime.jobs.processBatch({ limit: 1 })).toMatchObject({ completed: 1 })
+        expect(deliveries).toBe(1)
+        await send('revoked')
+        await access.changeTeamMembers({ teamId: team.id, addUserIds: [], removeUserIds: ['editor'], actorId })
+        expect(await runtime.jobs.processBatch({ limit: 1 })).toMatchObject({ completed: 1 })
+        expect(deliveries).toBe(1)
+      } finally { await runtime.close() }
+    })
+  }, 30000)
 
   test('separates notification occurrences across types and groups with atomic email-only retries', async () => {
     await withDatabase(async (url, sql) => {

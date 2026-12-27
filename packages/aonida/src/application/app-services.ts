@@ -26,6 +26,9 @@ import { createModelOperations } from '../execution/model-operations.js'
 import type { LocalAPI, LocalDocument, LocalTransactionAPI } from "../../../modules/content/types.js"
 import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
 import { PermissionRegistry } from "../../../modules/auth/permissions.js"
+import { isDocumentId } from '../models/identity.js'
+import { canReadCommentAnchor, commentAnchorKey } from '@aonida/modules/comments'
+import { canReadEditorialDocument } from '../../../modules/auth/authorization.js'
 import { activeUserOperationContext } from "../../../modules/auth/access-management.js"
 import { createPublicationScheduling } from "../../../modules/content/publication/publication-scheduling.js"
 import type { PublicationScheduleAPI } from "../../../modules/content/publication/publication-scheduling.js"
@@ -470,7 +473,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
   const notificationEmailDelivery = email.deliveryAvailable && database?.jobs && database.documents.notifications
     ? createNotificationEmailDelivery() : undefined
   const notificationEmailJob = notificationEmailDelivery && database?.documents.notifications
-    ? createNotificationEmailJob(notifications, async (userId, category) => {
+    ? createNotificationEmailJob(notifications, async (userId, category, resource) => {
       let profile
       try { profile = await accessManagement.getOwnProfile(userId) }
       catch (error) {
@@ -478,6 +481,31 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
         throw error
       }
       if (!profile) return null
+      if (resource) {
+        const { kind, id, stage } = resource
+        const model = schema.models.find(item => item.id === resource.model)
+        // Other resource kinds need their own visibility check before rendering.
+        if ((kind !== 'document' && kind !== 'document.comment') || !model || !isDocumentId(id) || (stage !== 'draft' && stage !== 'published') ||
+            (stage === 'published' && !model.publishing)) return null
+        const context = await activeUserOperationContext(accessManagement, userId, crypto.randomUUID())
+        if (!context.authorization) return null
+        const actor = { type: 'user' as const, id: 'user:' + userId, name: profile.name, email: profile.email, ...context.authorization }
+        if (!canReadEditorialDocument(actor, model, stage)) return null
+        if (kind === 'document.comment') {
+          const { threadId, commentId, anchor } = resource
+          if (!threadId || !commentId || !anchor || !canReadCommentAnchor(actor, model, anchor)) return null
+          const targets = await database.documents.comments?.findTargets([{ threadId, commentId }])
+          if (!targets?.some(target => target.model === model.id && target.id === id &&
+            commentAnchorKey(target.anchor) === commentAnchorKey(anchor) &&
+            (anchor.scope !== 'localized' || anchor.locale === resource.locale))) return null
+        }
+        const state = await project.get()
+        const locale = model.localization === 'none' ? undefined : resource.locale ?? state.defaultLocale
+        if (model.localization === 'none' ? resource.locale !== undefined : !locale || !effectiveModelLocales(model, state).includes(locale)) return null
+        const visible = await api.find({ model: model.id, stage, context, ...(locale && { locale }),
+          where: { id: { eq: id } }, pagination: { limit: 1 } })
+        if (!visible.results.some(record => record.id === id)) return null
+      }
       const preferences = await database.documents.notifications!.preferences(userId)
       return {
         email: profile.email,
