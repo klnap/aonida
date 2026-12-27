@@ -1,5 +1,6 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
 
+import { createInstance, type i18n } from 'i18next'
 import { I18nContext } from 'react-i18next'
 
 export type TranslationChannel = 'dashboard' | 'email' | 'sms'
@@ -86,46 +87,28 @@ export type TranslationKey<C extends CatalogDescriptor> = Paths<C['english']>
 export type TranslationArgs<C extends CatalogDescriptor, K extends TranslationKey<C>> = Args<C['english'], K>
 export type Translator<C extends CatalogDescriptor> = <K extends TranslationKey<C>>(key: K, ...args: [Variables<C['english'], K>] extends [never] ? [values?: Record<never, never>] : [values: TranslationArgs<C, K>]) => string
 
-function lookup(tree: TranslationTree, path: string): string | undefined {
-  let value: string | TranslationTree = tree
-  for (const part of path.split('.')) {
-    if (typeof value === 'string' || !Object.hasOwn(value, part)) return undefined
-    value = value[part]!
-  }
-  return typeof value === 'string' ? value : undefined
-}
-
-function locales(locale: string): string[] {
-  try {
-    const canonical = Intl.getCanonicalLocales(locale)[0]!
-    const parts = canonical.split('-')
-    const values: string[] = []
-    while (parts.length) { values.push(parts.join('-')); parts.pop() }
-    return values
-  } catch { return [] }
-}
+const engines = new WeakMap<CatalogDescriptor, i18n>()
 
 export function createTranslator<const C extends CatalogDescriptor>(catalog: C, locale: string): Translator<C> {
-  const candidates = [...new Set([...locales(locale), 'en'])]
-  const rules = new Map<string, Intl.PluralRules>()
-  return ((key: string, values: Record<string, string | number> = {}) => {
-    let message: string | undefined
-    for (const candidate of candidates) {
-      const resource = candidate === 'en' ? catalog.english : catalog.translations[candidate]
-      if (!resource) continue
-      message = lookup(resource, key)
-      if (message === undefined && typeof values.count === 'number' && lookup(catalog.english, key + '_one') !== undefined &&
-          lookup(catalog.english, key + '_other') !== undefined) {
-        let rule = rules.get(candidate)
-        if (!rule) { rule = new Intl.PluralRules(candidate); rules.set(candidate, rule) }
-        message = lookup(resource, key + '_' + rule.select(values.count))
-      }
-      if (message !== undefined) break
-    }
-    if (message === undefined) return key
-    return message.replace(/{{\s*([^},\s]+)[^}]*}}/g, (match, name: string) =>
-      Object.hasOwn(values, name) ? String(values[name]) : match)
-  }) as Translator<C>
+  let instance = engines.get(catalog)
+  if (!instance) {
+    instance = createInstance()
+    const resources = Object.fromEntries(Object.entries({ ...catalog.translations, en: catalog.english })
+      .map(([tag, messages]) => [tag, { translation: messages }]))
+    void instance.init({
+      resources, lng: 'en', fallbackLng: 'en', initAsync: false, returnEmptyString: false,
+      interpolation: { escapeValue: false, skipOnVariables: true },
+    })
+    engines.set(catalog, instance)
+  }
+  let language: string
+  try { language = Intl.getCanonicalLocales(locale)[0] ?? 'en' }
+  catch { language = 'en' }
+  // Keep the language request-local. Interpolation values must never become engine options.
+  const translate = instance.getFixedT(language)
+  return ((key: string, values: Record<string, string | number> = {}) => translate(key, {
+    replace: values, ...(typeof values.count === 'number' && { count: values.count }),
+  })) as Translator<C>
 }
 
 interface TranslationScope { readonly catalog: CatalogDescriptor; readonly locale: string }

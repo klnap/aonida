@@ -1,4 +1,5 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseMessages } from '../models/i18n.js'
@@ -32,9 +33,12 @@ export async function writeTranslationCatalogs(root: string, discovery: FeatureD
     }
     const source = resources.get('en')
     if (!source) throw new Error(`Missing English ${channel} catalog for ${owner}.`)
-    const load = async (file: string) => parseMessages(
-      (await import(/* @vite-ignore */ pathToFileURL(file).href)).default, relative(root, file),
-    )
+    const load = async (file: string) => {
+      // A long-lived CLI process must validate the current file after edits.
+      const url = pathToFileURL(file)
+      url.searchParams.set('revision', createHash('sha256').update(await readFile(file)).digest('hex'))
+      return parseMessages((await import(/* @vite-ignore */ url.href)).default, relative(root, file))
+    }
     const english = await load(source)
     for (const [locale, file] of resources) {
       if (locale === 'en') continue

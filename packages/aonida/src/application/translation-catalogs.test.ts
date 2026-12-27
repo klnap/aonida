@@ -58,5 +58,8 @@ test('rejects invalid placeholders before replacing generated catalogs', async (
     await expect(writeTranslationCatalogs(root, { manifest: { version: 1, entries: [] }, resolved }))
       .rejects.toThrow(/pl\.ts.*module:orders.dashboard.pl.subject.*interpolation/)
     expect(await readFile(output, 'utf8')).toBe('previous')
+    await writeFile(join(root, 'pl.ts'), "export default { subject: 'Zamówienie {{number}}' }")
+    await writeTranslationCatalogs(root, { manifest: { version: 1, entries: [] }, resolved })
+    expect(await readFile(output, 'utf8')).toContain('module:orders:dashboard')
   } finally { await rm(root, { recursive: true, force: true }) }
 })

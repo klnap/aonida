@@ -67,3 +67,14 @@ test('plural keys use the overlay locale and recompute the category on English f
   // @ts-expect-error a plural family requires count
   translate('cart.items')
 })
+
+test('server translators keep language and interpolation options separate', () => {
+  const catalog = defineCatalog({
+    owner: 'orders', channel: 'email', english: { subject: 'Order {{lng}}' },
+    translations: { pl: { subject: 'Zamówienie {{lng}}' } },
+  })
+  const polish = createTranslator(catalog, 'pl-PL')
+  const english = createTranslator(catalog, 'en')
+  expect(polish('subject', { lng: 'en' })).toBe('Zamówienie en')
+  expect(english('subject', { lng: 'pl' })).toBe('Order pl')
+})
