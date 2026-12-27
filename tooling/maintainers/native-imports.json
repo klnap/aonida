@@ -63,7 +63,7 @@
   "modules/media/references.ts": ["content/references.ts"],
   "modules/media/ui/public-media.tsx": ["content/public/media-delivery.ts"],
   "modules/notifications/email-delivery.ts": ["jobs/jobs.ts"],
-  "modules/notifications/inbox-access.ts": ["auth/authorization.ts", "comments/discussion.ts", "comments/types.ts", "localization/localization.ts"],
+  "modules/notifications/inbox-access.ts": ["auth/authorization.ts", "comments/discussion.ts", "comments/types.ts"],
   "modules/ordering/dashboard/orderable-organizer.tsx": ["taxonomy/dashboard/hierarchy-components.tsx", "taxonomy/dashboard/hierarchy-projection.ts"],
   "modules/ordering/operations.ts": ["localization/localization.ts"],
   "modules/ordering/postgres/orderable.ts": ["content/public/outbox.ts", "content/public/trash-queries.ts"],
