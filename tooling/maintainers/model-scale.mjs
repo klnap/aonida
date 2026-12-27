@@ -4,39 +4,63 @@ import { spawnSync } from 'node:child_process'
 import ts from 'typescript'
 
 if (!process.argv[2]) {
-  for (const kind of ['minimal', 'nested']) for (const size of [10, 100, 300, 500, 1000]) {
-    const run = spawnSync(process.execPath, [process.argv[1], String(size), kind], { stdio: 'inherit' })
-    assert.equal(run.status, 0)
-  }
+  for (const kind of ['minimal', 'nested'])
+    for (const size of [10, 100, 300, 500, 1000]) {
+      const run = spawnSync(process.execPath, [process.argv[1], String(size), kind], {
+        stdio: 'inherit',
+      })
+      assert.equal(run.status, 0)
+    }
 } else {
   const size = Number(process.argv[2])
   const kind = process.argv[3]
   const { Model, Config } = await import('aonida')
   const { text, group, select } = await import('aonida/fields')
   const nested = kind === 'nested'
-  const shapes = Array.from({ length: size }, (_, i) => Model({ name: 'record' + String.fromCharCode(97 + Math.floor(i / 676), 97 + Math.floor(i / 26) % 26, 97 + i % 26),
-    schema: { title: text(), ...(nested && {
-      details: group({ fields: { code: text().optional() } }),
-      tier: select({ options: ['low', 'high'] }),
-    }) },
-  }))
+  const shapes = Array.from({ length: size }, (_, i) =>
+    Model({
+      name:
+        'record' +
+        String.fromCharCode(
+          97 + Math.floor(i / 676),
+          97 + (Math.floor(i / 26) % 26),
+          97 + (i % 26),
+        ),
+      schema: {
+        title: text(),
+        ...(nested && {
+          details: group({ fields: { code: text().optional() } }),
+          tier: select({ options: ['low', 'high'] }),
+        }),
+      },
+    }),
+  )
   const start = performance.now()
   Config({ models: shapes })
   const configMs = performance.now() - start
   const file = resolve('packages/aonida/consumer-test/scale.mts')
-  const schema = nested ? "title: text(), details: group({ fields: { code: text().optional() } }), tier: select({ options: ['low','high'] })" : 'title: text()'
+  const schema = nested
+    ? "title: text(), details: group({ fields: { code: text().optional() } }), tier: select({ options: ['low','high'] })"
+    : 'title: text()'
   const source = `
 import { Config, Model, createApp } from 'aonida'
 import { text, group, select } from 'aonida/fields'
-${shapes.map(({ name }) => "export const " + name + " = Model({ name: '" + name + "', schema: { " + schema + " } })").join('\n')}
+${shapes.map(({ name }) => 'export const ' + name + " = Model({ name: '" + name + "', schema: { " + schema + ' } })').join('\n')}
 const config = Config({ models: [${shapes.map(({ name }) => name).join(', ')}] })
 const app = await createApp(config)
 const row = await app.api.create({ model: 'recordaaa', data: { title: 'X'${nested ? ", details: {}, tier: 'low'" : ''} } })
 row.title
 `
-  const options = { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    target: ts.ScriptTarget.ES2022, declaration: true, emitDeclarationOnly: true, strict: true,
-    skipLibCheck: true, types: ['node'] }
+  const options = {
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    declaration: true,
+    emitDeclarationOnly: true,
+    strict: true,
+    skipLibCheck: true,
+    types: ['node'],
+  }
   const service = ts.createLanguageService({
     ...ts.sys,
     getCompilationSettings: () => options,
@@ -51,14 +75,20 @@ row.title
   })
   const before = performance.now()
   if (process.env.TRACE_SCALE) console.error({ kind, size, configMs })
-  const diagnostics = [...service.getSyntacticDiagnostics(file), ...service.getSemanticDiagnostics(file)]
+  const diagnostics = [
+    ...service.getSyntacticDiagnostics(file),
+    ...service.getSemanticDiagnostics(file),
+  ]
   const diagnosticsMs = performance.now() - before
-  assert.deepEqual(diagnostics.map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
+  assert.deepEqual(
+    diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n')),
+    [],
+  )
   if (process.env.TRACE_SCALE) console.error({ diagnosticsMs })
   function complete(needle, offset) {
     const now = performance.now()
     const result = service.getCompletionsAtPosition(file, source.lastIndexOf(needle) + offset, {})
-    return { ms: performance.now() - now, names: new Set(result?.entries.map(item => item.name)) }
+    return { ms: performance.now() - now, names: new Set(result?.entries.map((item) => item.name)) }
   }
   const fields = complete('row.title', 4)
   assert.ok(fields.names.has('title'))
@@ -70,7 +100,18 @@ row.title
   assert.equal(emit.emitSkipped, false)
   const bytes = emit.outputFiles.reduce((sum, output) => sum + Buffer.byteLength(output.text), 0)
   assert.ok(bytes)
-  console.log(JSON.stringify({ kind, size, configMs, diagnosticsMs, fieldMs: fields.ms, modelMs: names.ms,
-    instantiations, bytes, rssMiB: process.memoryUsage().rss / 1048576 }))
+  console.log(
+    JSON.stringify({
+      kind,
+      size,
+      configMs,
+      diagnosticsMs,
+      fieldMs: fields.ms,
+      modelMs: names.ms,
+      instantiations,
+      bytes,
+      rssMiB: process.memoryUsage().rss / 1048576,
+    }),
+  )
   service.dispose()
 }

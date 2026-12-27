@@ -29,10 +29,17 @@ export function modelDefaults(input?: { readonly model?: ModelDefaults }) {
 export function resolveModel(model: Model, defaults: ReturnType<typeof modelDefaults>): Model {
   if (model.technical !== undefined && typeof model.technical !== 'boolean')
     fail('INVALID_MODEL', 'Expected a boolean technical designation on ' + model.id)
-  if (model.technical || 'upload' in model && model.upload) {
-    if (model.technical && (model.localization !== undefined && model.localization !== 'none' ||
-      model.lifecycle?.drafts || model.lifecycle?.revisions))
-      fail('INVALID_MODEL', 'Technical model "' + model.id + '" cannot enable localization, drafts or revisions.')
+  if (model.technical || ('upload' in model && model.upload)) {
+    if (
+      model.technical &&
+      ((model.localization !== undefined && model.localization !== 'none') ||
+        model.lifecycle?.drafts ||
+        model.lifecycle?.revisions)
+    )
+      fail(
+        'INVALID_MODEL',
+        'Technical model "' + model.id + '" cannot enable localization, drafts or revisions.',
+      )
     return model.technical ? { ...model, localization: 'none' } : model
   }
   if (!defaults) return model
@@ -45,11 +52,19 @@ export function resolveModel(model: Model, defaults: ReturnType<typeof modelDefa
   return {
     ...model,
     ...(localization !== undefined && { localization }),
-    ...((local || base) && { lifecycle: {
-      ...(drafts !== undefined && { drafts: typeof drafts === 'object' && typeof base?.drafts === 'object'
-        ? { ...base.drafts, ...drafts } : drafts }),
-      ...(revisions !== undefined && { revisions }),
-      ...((base?.actions || local?.actions) && { actions: { ...base?.actions, ...local?.actions } }),
-    } }),
+    ...((local || base) && {
+      lifecycle: {
+        ...(drafts !== undefined && {
+          drafts:
+            typeof drafts === 'object' && typeof base?.drafts === 'object'
+              ? { ...base.drafts, ...drafts }
+              : drafts,
+        }),
+        ...(revisions !== undefined && { revisions }),
+        ...((base?.actions || local?.actions) && {
+          actions: { ...base?.actions, ...local?.actions },
+        }),
+      },
+    }),
   }
 }

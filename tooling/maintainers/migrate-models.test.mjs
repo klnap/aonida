@@ -30,7 +30,9 @@ test('migrations preserve nested optionality and validate every input before wri
     }
     run(path)
     const result = readFileSync(path, 'utf8')
-    expect(ts.createSourceFile(path, result, ts.ScriptTarget.Latest).parseDiagnostics).toHaveLength(0)
+    expect(ts.createSourceFile(path, result, ts.ScriptTarget.Latest).parseDiagnostics).toHaveLength(
+      0,
+    )
     expect(result).toContain('M({ singleton: true,')
     expect(result).toContain('schema: {')
     expect(result).toContain('title({ required: true })')

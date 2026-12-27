@@ -9,9 +9,14 @@ import { playgroundMigrations, withDatabase } from '../../../tooling/testing/pos
 
 test('extract a populated CRM model, then add a package field without changing prior history', async () => {
   const model = 'prospect'
-  const prospect = Model({ name: model, allowExtensions: ['zones'], content: { public: true }, schema: {
-    title: text({ unique: true, content: { public: true } }),
-  } })
+  const prospect = Model({
+    name: model,
+    allowExtensions: ['zones'],
+    content: { public: true },
+    schema: {
+      title: text({ unique: true, content: { public: true } }),
+    },
+  })
   const defaults = { model: { localization: false, lifecycle: { revisions: true } } }
   const direct = { defaults, models: [prospect] }
   const crm = Module({ name: 'crm', models: [prospect] })
@@ -19,21 +24,32 @@ test('extract a populated CRM model, then add a package field without changing p
   const local = compileAppSchema(direct)
   const reusable = compileAppSchema(packaged)
   expect(reusable.models).toEqual(local.models)
-  expect(generateContentTypes(reusable, { cursorAvailable: false })).toBe(generateContentTypes(local, { cursorAvailable: false }))
+  expect(generateContentTypes(reusable, { cursorAvailable: false })).toBe(
+    generateContentTypes(local, { cursorAvailable: false }),
+  )
   const field = FieldType({
-    type: 'postalZone', dataType: 'string', referenceFree: true,
-    validateValue: value => typeof value === 'string' && /^[A-Z]{2}$/.test(value)
-      ? undefined : { key: 'modules.zones.invalid' },
+    type: 'postalZone',
+    dataType: 'string',
+    referenceFree: true,
+    validateValue: (value) =>
+      typeof value === 'string' && /^[A-Z]{2}$/.test(value)
+        ? undefined
+        : { key: 'modules.zones.invalid' },
   })
-  const zones = Module({ name: 'zones', modules: { required: ['crm'] }, fields: [field], extensions: [
-    prospect.extend({ schema: { region: { type: field.type, required: false } } }),
-  ] })
+  const zones = Module({
+    name: 'zones',
+    modules: { required: ['crm'] },
+    fields: [field],
+    extensions: [prospect.extend({ schema: { region: { type: field.type, required: false } } })],
+  })
   const extended = { ...packaged, modules: [zones, crm] }
   await withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const apply = async (schema: typeof local) => {
       const plan = await diffSchema({ url, schema: compilePostgresSchema(schema) })
-      await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+      await sql.begin(async (tx) => {
+        for (const statement of plan) await tx.unsafe(statement)
+      })
     }
     await apply(local)
     const source = await createAppServices({ ...direct, database: postgres({ url }) })
@@ -43,22 +59,40 @@ test('extract a populated CRM model, then add a package field without changing p
       expect(await diffSchema({ url, schema: compilePostgresSchema(reusable) })).toEqual([])
       const moved = await createAppServices({ ...packaged, database: postgres({ url }) })
       try {
-        expect(moved.permissions.get('model.prospect:read')).toEqual(source.permissions.get('model.prospect:read'))
+        expect(moved.permissions.get('model.prospect:read')).toEqual(
+          source.permissions.get('model.prospect:read'),
+        )
         expect(await moved.api.findById(key)).toMatchObject({ title: 'First' })
         await moved.api.update({ ...key, expectedVersion: 1, data: { title: 'Second' } })
-        await expect(moved.api.publish({ ...key, expectedVersion: 2 })).rejects.toMatchObject({ code: 'PUBLISHING_DISABLED' })
-      } finally { await moved.close() }
+        await expect(moved.api.publish({ ...key, expectedVersion: 2 })).rejects.toMatchObject({
+          code: 'PUBLISHING_DISABLED',
+        })
+      } finally {
+        await moved.close()
+      }
       await apply(compileAppSchema(extended))
       const app = await createAppServices({ ...extended, database: postgres({ url }) })
       try {
-        await expect(app.api.update({ ...key, expectedVersion: 2, data: { region: 'invalid' } })).rejects.toThrow()
+        await expect(
+          app.api.update({ ...key, expectedVersion: 2, data: { region: 'invalid' } }),
+        ).rejects.toThrow()
         expect(await app.api.findById(key)).toMatchObject({ title: 'Second', version: 2 })
         await app.api.update({ ...key, expectedVersion: 2, data: { region: 'PL' } })
         expect(await app.api.findById(key)).toMatchObject({ title: 'Second', region: 'PL' })
         expect(await source.api.findById(key)).not.toHaveProperty('region')
-        await expect(app.api.create({ model, data: { title: 'Second' } })).rejects.toMatchObject({ code: 'UNIQUE_CONFLICT' })
-        expect((await sql`SELECT snapshot FROM prospect_revisions WHERE document_id = ${key.id}`).map(row => row.snapshot.title)).toContain('First')
-      } finally { await app.close() }
-    } finally { await source.close() }
+        await expect(app.api.create({ model, data: { title: 'Second' } })).rejects.toMatchObject({
+          code: 'UNIQUE_CONFLICT',
+        })
+        expect(
+          (await sql`SELECT snapshot FROM prospect_revisions WHERE document_id = ${key.id}`).map(
+            (row) => row.snapshot.title,
+          ),
+        ).toContain('First')
+      } finally {
+        await app.close()
+      }
+    } finally {
+      await source.close()
+    }
   })
 }, 60000)

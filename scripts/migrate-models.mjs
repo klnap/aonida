@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 // Only rewrite imported factories in source code. Fail closed on dynamic shapes.
 function migrate(path, source) {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
-  if (file.parseDiagnostics.length) throw new Error(path + ' contains syntax errors. Fix them before migration.')
+  if (file.parseDiagnostics.length)
+    throw new Error(path + ' contains syntax errors. Fix them before migration.')
   const edits = []
   const helpers = new Map()
   const models = new Set()
@@ -14,19 +15,29 @@ function migrate(path, source) {
     if (!bindings || !ts.isNamedImports(bindings)) continue
     for (const item of bindings.elements) {
       const original = (item.propertyName ?? item.name).text
-      if (statement.moduleSpecifier.text === 'aonida' && original === 'Model') models.add(item.name.text)
+      if (statement.moduleSpecifier.text === 'aonida' && original === 'Model')
+        models.add(item.name.text)
       if (statement.moduleSpecifier.text === 'aonida/fields') helpers.set(item.name.text, original)
     }
   }
   function review(node) {
     const { line } = file.getLineAndCharacterOfPosition(node.getStart())
-    throw new Error(path + ':' + (line + 1) + ' needs manual migration. Preserve field requiredness explicitly.')
+    throw new Error(
+      path + ':' + (line + 1) + ' needs manual migration. Preserve field requiredness explicitly.',
+    )
   }
-  function insert(index, value) { edits.push([index, index, value]) }
+  function insert(index, value) {
+    edits.push([index, index, value])
+  }
   function property(object, key) {
     if (!object || !ts.isObjectLiteralExpression(object)) review(object ?? file)
-    if (object.properties.some(item => ts.isSpreadAssignment(item) || !item.name || ts.isComputedPropertyName(item.name))) review(object)
-    return object.properties.find(p => p.name.text === key)
+    if (
+      object.properties.some(
+        (item) => ts.isSpreadAssignment(item) || !item.name || ts.isComputedPropertyName(item.name),
+      )
+    )
+      review(object)
+    return object.properties.find((p) => p.name.text === key)
   }
   function preserve(map) {
     if (!map || !ts.isObjectLiteralExpression(map)) review(map ?? file)
@@ -40,7 +51,10 @@ function migrate(path, source) {
       if (call.arguments.length > offset + 1 || call.arguments.length < offset) review(call)
       const options = call.arguments[offset]
       if (!options) {
-        insert(call.end - 1, (offset && !call.arguments.hasTrailingComma ? ', ' : '') + '{ required: false }')
+        insert(
+          call.end - 1,
+          (offset && !call.arguments.hasTrailingComma ? ', ' : '') + '{ required: false }',
+        )
         continue
       }
       if (!property(options, 'required')) insert(options.getStart() + 1, ' required: false,')
@@ -56,14 +70,25 @@ function migrate(path, source) {
     }
   }
   function visit(node) {
-    if (ts.isPropertyAccessExpression(node) && models.has(node.expression.getText()) &&
-        ['collection', 'singleton'].includes(node.name.text)) {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      models.has(node.expression.getText()) &&
+      ['collection', 'singleton'].includes(node.name.text)
+    ) {
       if (!ts.isCallExpression(node.parent)) review(node)
       const options = node.parent.arguments[0]
       const fields = property(options, 'fields')
-      if (!fields?.initializer || property(options, 'singleton') || property(options, 'schema') ||
-          node.parent.arguments.length !== 1) review(node)
-      edits.push([node.expression.end, node.end, ''], [fields.name.getStart(), fields.name.end, 'schema'])
+      if (
+        !fields?.initializer ||
+        property(options, 'singleton') ||
+        property(options, 'schema') ||
+        node.parent.arguments.length !== 1
+      )
+        review(node)
+      edits.push(
+        [node.expression.end, node.end, ''],
+        [fields.name.getStart(), fields.name.end, 'schema'],
+      )
       if (node.name.text === 'singleton') insert(options.getStart() + 1, ' singleton: true,')
       preserve(fields.initializer)
     }
@@ -75,8 +100,9 @@ function migrate(path, source) {
   return source
 }
 
-const migrations = process.argv.slice(2).map(path => {
+const migrations = process.argv.slice(2).map((path) => {
   const source = readFileSync(path, 'utf8')
   return { path, source, result: migrate(path, source) }
 })
-for (const { path, source, result } of migrations) if (result !== source) writeFileSync(path, result)
+for (const { path, source, result } of migrations)
+  if (result !== source) writeFileSync(path, result)
