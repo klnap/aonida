@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import { Job, Module } from '../../src/index.js'
 
-export function inventoryFixture(receipts: string[]) {
+export function inventoryFixture(receipts: string[], name = 'inventory') {
   return Module({
-    name: 'inventory',
+    name,
     jobs: [Job({
-      name: 'inventory.rebuild',
+      name: `${name}.rebuild`,
       input: z.object({ sku: z.string() }),
       async run({ input }) {
         receipts.push(input.sku)

@@ -9,14 +9,21 @@ test('disabled module jobs survive deployment and execute once after reactivatio
     await migrate({ url, folder: playgroundMigrations })
     const receipts: string[] = []
     const inventory = inventoryFixture(receipts)
+    const independent: string[] = []
+    const catalog = inventoryFixture(independent, 'catalog')
     const start = (enabled: boolean) => createAppServices({
-      models: [], modules: [inventory({ enabled })], database: postgres({ url }),
+      models: [], modules: [inventory({ enabled }), catalog], database: postgres({ url }),
     })
     const first = await start(true)
     const pending = await first.jobs.enqueue('inventory.rebuild', { sku: 'A' }).finally(() => first.close())
     const disabled = await start(false)
     try {
       await expect(disabled.jobs.enqueue('inventory.rebuild', { sku: 'B' })).rejects.toMatchObject({ code: 'OPERATION_NOT_FOUND' })
+      const other = await disabled.jobs.enqueue('catalog.rebuild', { sku: 'C' })
+      expect((await disabled.jobs.processBatch()).claimed).toBe(1)
+      expect(await disabled.jobs.get(other.id)).toMatchObject({ status: 'succeeded' })
+      expect(await disabled.jobs.get(pending.id)).toMatchObject({ status: 'queued', attemptHistory: [] })
+      expect(independent).toEqual(['C'])
       expect((await disabled.jobs.processBatch()).claimed).toBe(0)
       expect(receipts).toEqual([])
     } finally { await disabled.close() }
@@ -28,6 +35,7 @@ test('disabled module jobs survive deployment and execute once after reactivatio
           status: 'succeeded', result: { indexed: 'A' }, attemptHistory: [{ status: 'succeeded' }],
         })
         expect(receipts).toEqual(['A'])
+        expect(independent).toEqual(['C'])
       } finally { await restored.close() }
     }
   })
