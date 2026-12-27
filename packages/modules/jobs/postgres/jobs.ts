@@ -96,6 +96,10 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
       if (!rows[0]) throw new Error('Job enqueue did not return its persisted execution.')
       return mapExecution(rows[0])
     },
+    async getByIdempotencyKey(name, key) {
+      const rows = await execute(sql`SELECT * FROM public.cms_job_execution WHERE job_name = ${name} AND idempotency_key = ${key}`)
+      return rows[0] ? mapExecution(rows[0]) : null
+    },
     async get(id) {
       const rows = await execute(sql`SELECT * FROM public.cms_job_execution WHERE id = ${id}::uuid`)
       return rows[0] ? mapExecution(rows[0]) : null

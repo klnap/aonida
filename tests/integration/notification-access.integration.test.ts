@@ -97,7 +97,8 @@ test('notification routes apply current document, locale, comment and team grant
       const accessible = current.items.find(item => item.resource?.kind === 'document.comment')!
       expect((await request(`/${accessible.id}`)).status).toBe(200)
       expect((await request(`/${accessible.id}`, undefined, 'inbox-peer')).status).toBe(404)
-      const unavailable = await sql`SELECT id FROM public.cms_notifications WHERE recipient_id = 'inbox-user' AND idempotency_key = 'hidden'`
+      const unavailable = await sql`SELECT id FROM public.cms_notifications WHERE recipient_id = 'inbox-user' AND resource->>'id' = ${hidden.id}`
+      expect(unavailable).toHaveLength(1)
       expect(await (await request('/read-state', { action: 'read', ids: [unavailable[0]!.id] })).json()).toEqual({ changed: 0 })
 
       const reduced = await runtime.accessManagement.updateRole({ id: role.id, name: role.name, expectedVersion: role.version,

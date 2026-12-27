@@ -2,11 +2,12 @@ import { createAppServices } from 'aonida/internal'
 import type { App } from 'aonida/internal'
 import { describe, expect, test } from 'vite-plus/test'
 import { smtpAdapter } from '../../providers/email/smtp/src/index.js'
-import { Notification } from "../../modules/notifications/index.js"
+import { nativeNotificationTypes } from '../../modules/notifications/builtins.js'
+import { createNotificationEmailDelivery, Notification } from "../../modules/notifications/index.js"
 import { postgres } from '../src/database/postgres/index.js'
 import { join } from 'node:path'
 import { migrate } from '../src/database/postgres/migrations.js'
-import { aonidaRepositoryRoot, withDatabase } from '../../../tooling/testing/postgres/support.js'
+import { aonidaRepositoryRoot, playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const folder = join(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations')
 
@@ -63,6 +64,12 @@ describe('persistent notifications', () => {
         expect(sent).toHaveLength(1)
         expect(sent[0]).toMatchObject({ subject: 'You were mentioned in a discussion', html: expect.stringContaining('mentioned') })
 
+        await runtime.notifications.send({
+          type: 'comment.mentioned', recipients: ['user:email-user'], data: {}, idempotencyKey: 'deleted-resource',
+          resource: { kind: 'document', model: 'removed', id: 'doc_aaaaaaaaaaaaaaaaaaaaaaaaaa', stage: 'draft' },
+        })
+        expect(await runtime.jobs.processBatch({ limit: 1 })).toMatchObject({ claimed: 1, completed: 1, failed: 0 })
+        expect(sent).toHaveLength(1)
         await runtime.notifications.send({ type: 'comment.mentioned', recipients: ['user:email-user'], data: {}, idempotencyKey: 'email-disabled-before-send' })
         await store.savePreferences('email-user', [{ category: 'collaboration.mentions', channel: 'email', enabled: false }])
         expect(await runtime.jobs.processBatch({ limit: 1 })).toMatchObject({ claimed: 1, completed: 1, failed: 0 })
@@ -70,6 +77,112 @@ describe('persistent notifications', () => {
       } finally { await runtime.close() }
     })
   }, 120_000)
+
+  test('linked delivery rechecks document access after an editor loses a team grant', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const actorId = 'owner'
+      for (const id of [actorId, 'editor']) {
+        await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${id + '@example.test'}, true)`
+        await sql`INSERT INTO public.cms_users (user_id) VALUES (${id})`
+      }
+      await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES (${actorId}, 'first-administrator')`
+      let deliveries = 0
+      let runtime!: Awaited<ReturnType<typeof createAppServices>>
+      runtime = await createAppServices({
+        models: [{ id: 'categories', lifecycle: { drafts: true, revisions: true }, localization: 'field', fields: [
+          { name: 'identifier', type: 'text', localized: false }, { name: 'name', type: 'text', localized: true },
+        ] }],
+        database: postgres({ url, maxConnections: 4 }),
+        providers: { email: { name: 'test-capture', delivers: true, defaultFrom: 'notifications@example.test',
+          async send() { deliveries++; return { accepted: true } } } },
+      }, () => ({ email: runtime.email }) as App)
+      try {
+        const access = runtime.accessManagement
+        const role = await access.createRole({ name: 'Reader', permissions: ['documents:read', 'model.categories:read'], actorId })
+        const team = await access.createTeam({ name: 'Readers' })
+        await access.changeTeamRoles({ teamId: team.id, addRoleIds: [role.id], removeRoleIds: [], actorId })
+        await access.changeTeamMembers({ teamId: team.id, addUserIds: ['editor'], removeUserIds: [], actorId })
+        await runtime.database!.documents.notifications!.savePreferences('editor', [
+          { category: 'collaboration.mentions', channel: 'email', enabled: true },
+        ])
+        const doc = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Private', identifier: 'private' } })
+        const send = (idempotencyKey: string) => runtime.notifications.send({
+          type: 'comment.mentioned', recipients: ['user:editor'], data: {}, idempotencyKey,
+          resource: { kind: 'document', model: 'categories', id: doc.id, stage: 'draft', locale: 'en' },
+        })
+        await send('allowed')
+        expect(await runtime.jobs.processBatch({ limit: 1 })).toMatchObject({ completed: 1 })
+        expect(deliveries).toBe(1)
+        await send('revoked')
+        await access.changeTeamMembers({ teamId: team.id, addUserIds: [], removeUserIds: ['editor'], actorId })
+        expect(await runtime.jobs.processBatch({ limit: 1 })).toMatchObject({ completed: 1 })
+        expect(deliveries).toBe(1)
+      } finally { await runtime.close() }
+    })
+  }, 30000)
+
+  test('separates notification occurrences across types and groups with atomic email-only retries', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder })
+      for (const id of ['buyer', 'reviewer']) {
+        await sql`INSERT INTO public."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${id + '@example.test'}, true)`
+        await sql`INSERT INTO public.cms_users (user_id) VALUES (${id})`
+      }
+      const category = 'orders.shipments'
+      const shipped = Notification<Readonly<Record<string, unknown>>>({
+        name: 'orders.shipped', category, channels: ['inApp', 'email'],
+        messageKey: 'modules.orders.shipped', email: nativeNotificationTypes[0]!.email!,
+        validate(value): value is { number: string } {
+          return typeof value === 'object' && value !== null && 'number' in value && typeof value.number === 'string'
+        },
+      })
+      const runtime = await createAppServices({
+        models: [], database: postgres({ url, maxConnections: 4 }),
+        modules: [{ name: 'orders', notifications: [shipped, { ...shipped, name: 'orders.returned' }] }],
+        providers: { email: { name: 'test-capture', delivers: true, async send() { throw Error('unexpected delivery') } } },
+      })
+      try {
+        const store = runtime.database!.documents.notifications!
+        const event = { type: shipped.name, recipients: ['user:buyer', 'user:reviewer', 'user:buyer'],
+          data: { number: 'A17' }, idempotencyKey: 'shipment-42', groupKey: 'orders' }
+        const totals = async () => sql`SELECT
+          (SELECT count(*)::int FROM public.cms_notifications) AS inbox,
+          (SELECT count(*)::int FROM public.cms_job_execution WHERE job_name='notifications.email.deliver') AS jobs`
+        await store.savePreferences('buyer', [{ category, channel: 'email', enabled: true }])
+        await expect(runtime.notifications.send({ ...event, data: {} })).rejects.toThrow()
+        await expect(runtime.database!.transaction(async transaction => {
+          await runtime.notifications.send(event, { transaction })
+          throw Error('rollback shipment')
+        })).rejects.toThrow('rollback shipment')
+        expect(await totals()).toMatchObject([{ inbox: 0, jobs: 0 }])
+        const results = await Promise.all([event, { ...event, recipients: ['user:reviewer', 'user:buyer'] }]
+          .map(input => runtime.notifications.send(input)))
+        expect(results.map(result => result.created).sort()).toEqual([0, 2])
+        expect(await totals()).toMatchObject([{ inbox: 2, jobs: 1 }])
+        await runtime.notifications.send({ ...event, type: 'orders.returned' })
+        await runtime.notifications.send({ ...event, idempotencyKey: 'shipment-43' })
+        expect(await totals()).toMatchObject([{ inbox: 6, jobs: 3 }])
+        await store.savePreferences('buyer', [{ category, channel: 'inApp', enabled: false }, { category, channel: 'email', enabled: true }])
+        const email = { ...event, recipients: ['user:buyer'], idempotencyKey: 'shipment-44' }
+        await Promise.all([runtime.notifications.send(email), runtime.notifications.send(email)])
+        expect(await totals()).toMatchObject([{ inbox: 6, jobs: 4 }])
+        // Simulate records persisted before owner-scoped keys were introduced.
+        await runtime.database!.transaction(async tx => {
+          await tx.notifications!.create({
+            type: shipped.name, recipientId: 'reviewer', category, data: event.data, idempotencyKey: 'legacy',
+          })
+          await createNotificationEmailDelivery().enqueue(tx, {
+            type: shipped.name, recipientId: 'buyer', resource: null, data: event.data, idempotencyKey: 'legacy:email',
+          })
+        })
+        await runtime.notifications.send({ ...event, idempotencyKey: 'legacy' })
+        expect(await totals()).toMatchObject([{ inbox: 7, jobs: 5 }])
+        await runtime.notifications.send({ ...event, type: 'orders.returned', idempotencyKey: 'legacy' })
+        expect(await totals()).toMatchObject([{ inbox: 8, jobs: 6 }])
+      } finally { await runtime.close() }
+    })
+  }, 30000)
 
   test('registers custom types, persists atomically, enforces recipient scope, preferences and retention', async () => {
     await withDatabase(async (url, sql) => {
