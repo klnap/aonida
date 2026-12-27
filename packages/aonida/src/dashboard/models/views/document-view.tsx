@@ -53,6 +53,7 @@ import { LocaleFlag } from '../../components/locale-flag.js'
 import { Page } from '../../layouts/page.js'
 import { ExtensionScope } from '../../extensions/scope.js'
 import { RecordNavigator } from '../components/record-navigator.js'
+import type { EditorActions } from '../editor-api.js'
 import { HierarchyRelatedDocuments, RelatedDocuments } from '../fields/relationship-picker.js'
 import { FieldValue } from '../fields/field-value.js'
 import type { RelatedDocumentRequest } from '../fields/relationship-picker.js'
@@ -360,6 +361,10 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       fieldLinkBase={onCloseGuard && documentId ? router.buildLocation({
         to: dashboardRoutes.document, params: { model: model.id, id: documentId }, search: { stage, locale },
       }).publicHref : undefined}
+      onRevisionRestored={async restored => {
+        if (restored) await restore(restored)
+        else { await onRefresh(); setResetKey(value => value + 1) }
+      }}
       onFlushReady={registerFlush} onVersionReady={registerVersion} onRestoreReady={registerRestore} onRestoreFieldReady={registerFieldRestore} onFieldHistory={canShowHistory ? openFieldHistory : undefined}
       assetPreview={model.upload && document ? <AssetPreview writable={writable} model={model} document={document} client={dashboardClient} flush={flushRef}
         onSaved={saved => { onDocument(saved); setResetKey(value => value + 1); void onRefresh() }} /> : undefined}
@@ -386,7 +391,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
             if (!fieldRestoreRef.current) throw new DashboardMessageError('editor.document.editorUnavailable')
             await fieldRestoreRef.current(path, fieldLocale, value)
           }} />}
-      renderOverflow={({ busy, unpublish, review, revealField, copyMissing, duplicateDraft }) => <DocumentActions
+      renderOverflow={({ busy, unpublish, review, revealField, copyMissing, duplicateDraft, registerActions }) => <DocumentActions
           model={model} models={bootstrap?.models ?? []} locales={bootstrap?.locales ?? []} document={displayedDocument} locale={locale} client={dashboardClient} disabled={busy}
           savedDocument={document}
           contextual={Boolean(onCloseGuard)} stage={stage} allLocales={allLocales} writable={mutable}
@@ -394,7 +399,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
             if (request.kind === 'edit' && !canWriteRelated(request.model, 'update')) return
             setRelated(request)
           }} onReview={review} reviewOnly={!allLocales && !document} onUnpublish={unpublish}
-          onCopyMissing={copyMissing} duplicateDraft={duplicateDraft} onSchedule={(action, window) => setScheduleRequest({ action, window })}
+          onCopyMissing={copyMissing} duplicateDraft={duplicateDraft} registerEditorActions={registerActions} onSchedule={(action, window) => setScheduleRequest({ action, window })}
           revealField={issue => {
             const key = integrityFieldKey(issue)
             if (!key) return
@@ -687,15 +692,16 @@ function AssetPreview({ model, document, client, flush, onSaved, writable }: { w
 }
 
 function DocumentActions({ model, models, locales, document, savedDocument, locale, client, flush, disabled, workspace, localeMetadata, onReview, onUnpublish,
-  onRefresh, onError, revealField, onRelated, onCopyMissing, duplicateDraft, onSchedule, contextual, reviewOnly, stage, allLocales, writable }: {
+  onRefresh, onError, revealField, onRelated, onCopyMissing, duplicateDraft, registerEditorActions, onSchedule, contextual, reviewOnly, stage, allLocales, writable }: {
   model: DashboardModel; models: readonly DashboardModel[]; locales: readonly string[]; document: DashboardDocument; locale?: string | undefined; client: DashboardClient; flush: EditorFlushRef
   savedDocument: DashboardDocument | null | undefined
   disabled: boolean; workspace?: LocalizationWorkspace | undefined; localeMetadata?: DashboardBootstrap['localeMetadata']
-  onReview?: ((opener: HTMLElement | null) => void) | undefined; onUnpublish(locale: string): void; onRefresh(): void; onError(message: unknown): void
+  onReview?: ((opener: HTMLElement | null) => void) | undefined; onUnpublish(locale: string): Promise<void> | void; onRefresh(): void; onError(message: unknown): void
   revealField(issue: IntegrityIssue): void
   onRelated?: ((request: RelatedDocumentRequest) => void) | undefined
   onCopyMissing?: (() => void) | undefined
   duplicateDraft?: (() => Promise<void>) | undefined
+  registerEditorActions?: ((actions: Partial<EditorActions>) => void) | undefined
   onSchedule(action: 'publish' | 'unpublish', window: boolean): void
   contextual: boolean; reviewOnly: boolean; stage: 'draft' | 'published'; allLocales: boolean; writable: boolean
 }): UI {
@@ -795,14 +801,14 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
       } })
     }
   }
-  const runDuplicate = async () => {
+  const runDuplicate = async (propagate = false) => {
     if (!actions.duplicate || !canCreateAnother || !duplicateDraft || busy) return
     setBusy(true)
     try { await duplicateDraft() }
-    catch (error) { onError(error) }
+    catch (error) { if (propagate) throw error; onError(error) }
     finally { if (mounted.current) setBusy(false) }
   }
-  const run = async (action: 'unpublish' | 'discard'): Promise<void> => {
+  const run = async (action: 'unpublish' | 'discard', propagate = false): Promise<void> => {
     if (!mutable || !(action === 'unpublish' ? actions.unpublish : actions.discardDraft) || document.version === undefined || busy) return
     setBusy(true)
     try {
@@ -823,10 +829,10 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
       onRefresh()
       if (action === 'unpublish') void refreshWorkspaceSearch(queryClient)
       void queryClient.invalidateQueries({ queryKey: ['dashboard', 'integrity'] })
-    } catch (error) { onError(error) }
+    } catch (error) { if (propagate) throw error; onError(error) }
     finally { if (mounted.current) setBusy(false) }
   }
-  const remove = async (translation: boolean): Promise<void> => {
+  const remove = async (translation: boolean, propagate = false): Promise<void> => {
     if (!mutable || !actions.delete || translation && !actions.update || busy) return
     setBusy(true)
     try {
@@ -880,7 +886,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
         },
       } : undefined
       toast.success(message(translation ? 'editor.document.translationDeleted' : 'trash.moved'), contextAction ? { contextAction } : undefined)
-    } catch (error) { onError(error) }
+    } catch (error) { if (propagate) throw error; onError(error) }
     finally { if (mounted.current) setBusy(false) }
   }
   const canOpenActions = !disabled && !busy && !view && !jsonOpen && !blocked
@@ -906,6 +912,32 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
   const canDiscard = actions.discardDraft && (recordCapabilities?.unpublish ?? true) && !allLocales && model.publishing
   const canDeleteTranslation = actions.delete && actions.update && recordCapabilities?.delete !== false && canManageDraft && !allLocales && !contextual && Boolean(locale) && model.localization !== 'none'
   const canMoveToTrash = actions.delete && recordCapabilities?.delete !== false && canManageDraft && !contextual && !model.singleton && !model.upload
+  useEffect(() => {
+    registerEditorActions?.({
+      unpublish: async () => {
+        if (!canUnpublish || !canManageDraft || disabled || busy) throw new DashboardMessageError('errors.methodUnavailable')
+        await run('unpublish', true)
+      },
+      discardDraft: async () => {
+        if (!canDiscard || !canManageDraft || disabled || busy) throw new DashboardMessageError('errors.methodUnavailable')
+        await run('discard', true)
+      },
+      delete: async () => {
+        if (!canMoveToTrash || disabled || busy) throw new DashboardMessageError('errors.methodUnavailable')
+        await remove(false, true)
+      },
+      duplicate: async () => {
+        if (!actions.duplicate || !canCreateAnother || !duplicateDraft || !savedDocument || disabled || busy) throw new DashboardMessageError('errors.methodUnavailable')
+        await runDuplicate(true)
+      },
+    })
+    return () => registerEditorActions?.({
+      unpublish: async () => { throw new DashboardMessageError('editor.document.editorUnavailable') },
+      discardDraft: async () => { throw new DashboardMessageError('editor.document.editorUnavailable') },
+      delete: async () => { throw new DashboardMessageError('editor.document.editorUnavailable') },
+      duplicate: async () => { throw new DashboardMessageError('editor.document.editorUnavailable') },
+    })
+  })
 
   return <>
     <DropdownMenu>

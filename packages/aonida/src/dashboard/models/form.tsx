@@ -5,6 +5,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { bindMutation } from '../api/facades.js'
 import { useDashboardClient } from '../api/dashboard-queries.js'
 import { FieldRenderer } from './components/model-form.js'
+import { useEditor } from './editor-api.js'
+import type { EditorSnapshot } from './editor-api.js'
 import { CreateView } from './views/create-view.js'
 import { ModelForm } from './views/document-view.js'
 import { EditorState } from './view-state.js'
@@ -24,6 +26,12 @@ type OperationProps<T extends FieldValues, O> = Body<T> & {
 }
 
 type ModelProps<T extends FieldValues> = Body<T> & ({ model: string; id?: string } | { model?: never; id?: never })
+
+/** Render from the active document editor controller inside an editor extension or field view. */
+export function Editor({ children }: { readonly children: ReactNode | ((editor: EditorSnapshot) => ReactNode) }) {
+  const editor = useEditor()
+  return <>{typeof children === 'function' ? children(editor) : children}</>
+}
 
 function Body<T extends FieldValues>({ composer, children }: Body<T>) {
   const content = typeof children === 'function' ? children({ Field, renderDefault: () => <Fields /> }) : children
