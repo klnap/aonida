@@ -85,6 +85,54 @@ test('M05 M26 built read-only npm module and shared consumer CLI', async () => {
           try { await app.run(({ locale }) => locale.initialize({ projectName: 'Inventory', locale: { code: 'en' } })) } finally { await app.close() }
         `)
         execFileSync('bun', ['init.mjs'], { cwd, env: { ...process.env, DATABASE_URL: url } })
+        await writeFile(join(cwd, 'isolation.mjs'), `
+          import assert from 'node:assert/strict'
+          import { createApp, Module } from 'aonida'
+          import { z } from 'zod'
+          const trace = []
+          const shared = Module({
+            name: 'reports',
+            options: z.strictObject({ owner: z.string() }),
+            extensionPoints: { columns: z.strictObject({ name: z.string() }) },
+            setup: ({ options }) => {
+              trace.push('start:' + options.owner)
+              return () => { trace.push('stop:' + options.owner) }
+            },
+            api: ({ options, contributions }) => ({
+              describe: () => [options.owner, ...contributions.columns.map(column => column.name)],
+            }),
+          })
+          const start = (owner, peers = []) => createApp({
+            database: { url: process.env.DATABASE_URL, migrations: 'migrations' },
+            models: [], modules: [shared({ owner }), ...peers],
+            extensions: [shared.extend({ columns: [{ name: owner + 'Id' }] })],
+          }, { production: false })
+          const edge = (name, peer) => Module({ name, modules: { required: [peer] } })
+          await assert.rejects(start('invalid', [edge('first', 'second'), edge('second', 'third'), edge('third', 'first')]),
+            { code: 'MODULE_CYCLE', message: /first -> second -> third -> first/ })
+          assert.deepEqual(trace, [])
+          for (const first of ['article', 'topic']) for (const closeFirst of [true, false]) {
+            const second = first === 'article' ? 'topic' : 'article'
+            trace.length = 0
+            const a = await start(first)
+            try {
+              const b = await start(second)
+              try {
+                assert.deepEqual(a.services.reports.describe(), [first, first + 'Id'])
+                assert.deepEqual(b.services.reports.describe(), [second, second + 'Id'])
+                const [closing, survivor, closed, live] = closeFirst
+                  ? [a, b, first, second] : [b, a, second, first]
+                await closing.close()
+                assert.deepEqual(trace, ['start:' + first, 'start:' + second, 'stop:' + closed])
+                assert.deepEqual(survivor.services.reports.describe(), [live, live + 'Id'])
+                await survivor.close()
+              } finally { await b.close() }
+            } finally { await a.close() }
+            assert.deepEqual(trace, ['start:' + first, 'start:' + second,
+              'stop:' + (closeFirst ? first : second), 'stop:' + (closeFirst ? second : first)])
+          }
+        `)
+        execFileSync('bun', ['isolation.mjs'], { cwd, env: { ...process.env, DATABASE_URL: url } })
         await sql`INSERT INTO product(id,title) VALUES ('keep','Blue')`
         await writeFile(join(cwd, 'seed.mjs'), `
           import assert from 'node:assert/strict'
