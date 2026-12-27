@@ -20,7 +20,7 @@ test('extract a populated CRM model, then add a package field without changing p
   })
   const defaults = { model: { localization: false, lifecycle: { revisions: true } } }
   const direct = { defaults, models: [prospect] }
-  const crm = Module({ name: 'crm', models: [prospect] })
+  const crm = Module({ name: 'crm', inheritDefaults: true, models: [prospect] })
   const packaged = { defaults, models: [], modules: [crm] }
   const local = compileAppSchema(direct)
   const reusable = compileAppSchema(packaged)

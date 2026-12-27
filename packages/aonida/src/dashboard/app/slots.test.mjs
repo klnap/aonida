@@ -1,4 +1,4 @@
-import { Dashboard } from './dashboard-config.js'
+import { Dashboard, normalizeDashboardPlanDeclarations } from './dashboard-config.js'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vite-plus/test'
@@ -53,4 +53,16 @@ test('host binds dependencies and runtime filtering preserves compiled order wit
   const all = registerDashboardExtensions(bindDashboardModules([loans, owner], { loans: ['inventory'], inventory: [] }), { 'loans.second': false })
   expect(slotRegistry(visibleExtensions(all, ['loans'])).has(slot)).toBe(false)
   expect(slotRegistry(visibleExtensions(all, ['loans', 'inventory'])).get(slot)).toHaveLength(1)
+})
+
+test('normalizes the public shorthand and rejects ambiguous operation declarations', () => {
+  expect(normalizeDashboardPlanDeclarations([
+    { name: 'seo', zone: 'page.aside', models: ['articles'], component },
+    { name: 'publish', move: 'editor.publish', to: 'page.toolbar' },
+  ])).toMatchObject([
+    { id: 'seo', operation: 'zone', target: 'page.aside', models: ['articles'] },
+    { id: 'publish', operation: 'move', target: 'editor.publish', to: 'page.toolbar' },
+  ])
+  expect(() => normalizeDashboardPlanDeclarations([{ name: 'invalid' }])).toThrow(/exactly one/)
+  expect(() => normalizeDashboardPlanDeclarations([{ name: 'invalid', zone: 'page.aside', remove: 'page.body' }])).toThrow(/exactly one/)
 })

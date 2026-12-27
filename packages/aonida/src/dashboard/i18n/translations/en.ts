@@ -1,4 +1,22 @@
 export const en = {
+  extensionInspector: import.meta.env?.DEV === false ? {} : {
+    open: 'Open Dashboard Inspector',
+    label: 'Inspector',
+    title: 'Dashboard Inspector',
+    close: 'Close Dashboard Inspector',
+    targets: 'Targets and owners',
+    copyTarget: 'Copy target ID {{target}}',
+    copied: 'Copied',
+    copy: 'Copy ID',
+    active: 'Active contributions',
+    at: '{{operation}} at {{target}}',
+    noActive: 'No plan contributions are active in the rendered view.',
+    operations: 'Operations',
+    noOperations: 'No extension plan operations are registered.',
+    conflicts: 'Conflict diagnostics',
+    conflict: '{{left}} conflicts with {{right}} at {{target}}',
+    noConflicts: 'No conflicting compiled operations.',
+  },
   colorPicker: {
     hex: 'HEX', format: "Color format", reset: "Reset", apply: "Apply", cancel: "Cancel", presets: "Presets", invalid: "Enter three or six hexadecimal digits.",
     gray: "Gray", red: "Red", orange: "Orange", amber: "Amber", yellow: "Yellow", lime: "Lime",
