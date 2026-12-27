@@ -27,8 +27,11 @@ test('previews without writes and moves an explicitly registered model only once
     if (!('revision' in move)) throw Error('Expected move revision')
     await generateDeclaration(root, 'module', 'editorial', 'article', move.revision)
     const result = await readFile(config, 'utf8')
+    expect(result).toBe(move.edits.reduce((text, edit) =>
+      text.slice(0, edit.start) + edit.text + text.slice(edit.end), registered))
     expect(result).toContain('models: []')
     expect(result).toContain('modules: [Editorial]')
+    expect(await generateDeclaration(root, 'model', 'article')).toMatchObject({ status: 'conflict' })
     expect(await readFile(join(root, 'modules/editorial/index.ts'), 'utf8')).toContain('models: [Article]')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
@@ -72,5 +75,25 @@ test('a move requires one registration and the same model source reviewed in pre
     await expect(move()).rejects.toThrow('Missing model')
     expect(await readFile(config, 'utf8')).toBe(source)
     expect(await readdir(root)).not.toContain('modules')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('resumes an interrupted registration only after a new preview of the identical declaration', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'declarations-'))
+  const config = join(root, 'app.config.ts')
+  const original = 'export default Config({ models: [] })'
+  const generate = (revision?: string) => generateDeclaration(root, 'model', 'article', undefined, revision)
+  try {
+    await writeFile(config, original)
+    const preview = await generate()
+    if (!('revision' in preview)) throw Error('Expected model preview')
+    await generate(preview.revision)
+    await writeFile(config, original)
+    await expect(generate(preview.revision)).rejects.toThrow('Stale preview')
+    const recovery = await generate()
+    expect(recovery.status).toBe('resume')
+    if (!('revision' in recovery)) throw Error('Expected recovery preview')
+    await generate(recovery.revision)
+    expect(await generate()).toMatchObject({ status: 'unchanged' })
   } finally { await rm(root, { recursive: true, force: true }) }
 })

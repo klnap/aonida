@@ -62,7 +62,7 @@ function registration(source: string, key: 'models' | 'modules', symbol: string,
   for (const edit of edits.sort((a, b) => b.start - a.start)) {
     source = source.slice(0, edit.start) + edit.text + source.slice(edit.end)
   }
-  return source
+  return { source, edits }
 }
 
 async function existing(path: string) {
@@ -103,14 +103,21 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
   await checkDirectories(false)
   const current = await existing(target)
   const snippet = { imported, registration: `${key}: [${symbol}]`, removeRootModel: model }
-  const plan = { file, owner: kind === 'module' ? name : 'application', content, ...snippet }
+  const plan = { file, config: 'app.config.ts', binding: symbol, owner: kind === 'module' ? name : 'application', content, ...snippet }
   if (current !== undefined) {
     try {
       if (current === content && registered(source, key, symbol, specifier)) return { ...plan, status: 'unchanged' }
+      // A model extracted into a module is no longer imported by the root.
+      // Without proving module ownership, never offer to register that model again.
+      if (kind === 'model' && literalConfig(source)?.config.properties.some(property =>
+        property.type === 'Property' && property.key.type === 'Identifier' && property.key.name === 'modules' &&
+        (property.value.type !== 'ArrayExpression' || property.value.elements.length > 0))) {
+        return { ...plan, status: 'conflict' }
+      }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
     }
-    return { ...plan, status: 'conflict' }
+    if (current !== content || source.includes(specifier)) return { ...plan, status: 'conflict' }
   }
   async function modelSource() {
     if (!move) return ''
@@ -121,28 +128,37 @@ export async function generateDeclaration(root: string, kind: 'model' | 'module'
     return declaration
   }
   const originalImport = `import ${model} from './models/${move}.js'`
-  let edited: string | undefined
+  let change: ReturnType<typeof registration>
   try {
     if (!move || source.split('\n').includes(originalImport)) {
-      edited = registration(source, key, symbol, model)
-      if (edited && move && model) {
-        const withoutImport = edited.replace(originalImport + '\n', '')
-        if (!new RegExp(`\\b${model}\\b`).test(withoutImport)) edited = withoutImport
+      change = registration(source, key, symbol, model)
+      if (change && move && model) {
+        const withoutImport = change.source.replace(originalImport + '\n', '')
+        if (!new RegExp(`\\b${model}\\b`).test(withoutImport)) {
+          const start = source.indexOf(originalImport + '\n')
+          change.edits.push({ start, end: start + originalImport.length + 1, text: '' })
+          change.source = withoutImport
+        }
       }
-      if (edited) parse(imported + '\n' + edited, { ecmaVersion: 'latest', sourceType: 'module' })
+      if (change) parse(imported + '\n' + change.source, { ecmaVersion: 'latest', sourceType: 'module' })
     }
-  } catch { edited = undefined }
-  if (!edited || symbol === model) return { ...plan, status: 'manual' }
+  } catch { change = undefined }
+  if (!change || symbol === model) return { ...plan, status: current === undefined ? 'manual' : 'conflict' }
+  const edits = [...change.edits, { start: 0, end: 0, text: imported + '\n' }]
+    .sort((a, b) => b.start - a.start || b.end - a.end)
+  const updated = edits.reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), source)
+  if (updated !== imported + '\n' + change.source) throw new Error('Ambiguous configuration edits.')
   const movedSource = await modelSource()
-  const revision = createHash('sha256').update(JSON.stringify([source, content, movedSource])).digest('hex')
-  if (apply === undefined) return { ...plan, status: 'new', revision }
+  const revision = createHash('sha256').update(JSON.stringify([source, content, movedSource, current, edits])).digest('hex')
+  if (apply === undefined) return { ...plan, status: current === undefined ? 'new' : 'resume', edits, revision }
   if (apply !== revision) throw new Error('Stale preview.')
   await checkDirectories(true)
   const temporary = config + '.' + randomUUID()
   const mode = (await lstat(config)).mode & 0o777
-  await writeFile(temporary, imported + '\n' + edited, { flag: 'wx', mode })
+  await writeFile(temporary, updated, { flag: 'wx', mode })
   try {
-    await writeFile(target, content, { flag: 'wx' })
+    if (current === undefined) await writeFile(target, content, { flag: 'wx' })
+    if (await existing(target) !== content) throw new Error('Declaration changed during generation.')
     if (await existing(config) !== source || await modelSource() !== movedSource) throw new Error('Configuration changed during generation.')
     await rename(temporary, config)
   } finally {
