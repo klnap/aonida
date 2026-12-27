@@ -393,7 +393,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && bun run build:dashboard-styles && bun ../../scripts/stage-framework.ts",
-    "test:postgres": "vp test --maxWorkers=1 --testTimeout=30000 postgres-test",
+    "test:postgres": "cd ../.. && vp test --config coverage.config.ts --maxWorkers=1 --testTimeout=30000 packages/aonida/postgres-test",
     "build:contracts": "rm -rf dist && tsc -p tsconfig.json --noCheck",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vp test --maxWorkers=2 src",
