@@ -1,53 +1,53 @@
-import { previewPlan, previewAccess, expandPreview } from './publication/perspective.js'
+import { previewPlan, previewAccess, expandPreview } from '../../../modules/content/publication/perspective.js'
 import { coverageCondition } from 'aonida/contracts/dashboard'
-import { assertImmutable, initializeFields } from './field-policies.js'
-import { normalizePatch } from './normalize-patch.js'
-import { administrativeFields } from './search.js'
-import { validateTagFilter } from './tags.js'
+import { assertImmutable, initializeFields } from '../../../modules/content/field-policies.js'
+import { normalizePatch } from '../../../modules/content/normalize-patch.js'
+import { administrativeFields } from '../../../modules/content/search.js'
+import { validateTagFilter } from '../../../modules/content/tags.js'
 import { requireLifecycleAction } from 'aonida/models/lifecycle'
 import { runTransaction, settleTransactionWork, recordModelChange, acceptSavepoint } from 'aonida/execution/transaction'
 import type { AfterCommit } from 'aonida/execution/transaction'
-import { enqueuePublicChanges, snapshotPublicContent } from './public/outbox.js'
+import { enqueuePublicChanges, snapshotPublicContent } from '../../../modules/content/public/outbox.js'
 import { createHash } from 'node:crypto'
-import { inspectReferences, hasOpaqueReferences, referenceKey } from './references.js'
-import { documentTitle, indexedReferences, verifyReindexPage, inspectIncoming, integrityScanLimit, referenceIndexFingerprint, referenceIssues, referenceProjections, requireIntegrity } from './integrity.js'
-import type { Dependency } from './integrity.js'
-import type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from './integrity-types.js'
-import { extractMediaReferences } from '../media/references.js'
+import { inspectReferences, hasOpaqueReferences, referenceKey } from '../../../modules/content/references.js'
+import { documentTitle, indexedReferences, verifyReindexPage, inspectIncoming, integrityScanLimit, referenceIndexFingerprint, referenceIssues, referenceProjections, requireIntegrity } from '../../../modules/content/integrity.js'
+import type { Dependency } from '../../../modules/content/integrity.js'
+import type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../../../modules/content/integrity-types.js'
+import { extractMediaReferences } from '../../../modules/media/references.js'
 import { ModelNotFoundError, OperationError, isValidOperationMessage } from "aonida/errors"
 import { createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, createRevisionId, isDocumentId } from 'aonida/models/identity'
 import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction } from "aonida/database"
-import type { DatabasePredicate, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from './persistence.js'
+import type { DatabasePredicate, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from '../../../modules/content/persistence.js'
 import type { JsonValue } from 'aonida/models'
 import type { Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from 'aonida/models/types'
-import { createJobTransactionAPI } from '../jobs/jobs-runtime.js'
-import { configuredRedirectTransition, modelPathEntries, persistAutomaticRedirectBatch } from '../redirects/redirects.js'
+import { createJobTransactionAPI } from '../../../modules/jobs/jobs-runtime.js'
+import { configuredRedirectTransition, modelPathEntries, persistAutomaticRedirectBatch } from '../../../modules/redirects/redirects.js'
 import type { FieldRegistry } from 'aonida/models/registry'
-import type { RichTextFeatureRegistry } from './rich-text/features.js'
-import { normalizePagination, pageMetadata } from './pagination.js'
-import { measurementOutput, compileSort, compileWhere, includesMissingLocale, validateFindInput } from './query.js'
-import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../auth/record-access.js"
-import { mergePublication } from './snapshot.js'
-import { enforceControlledWrite, isBusinessActivity } from './controlled.js'
-import { diffContent, equalContent } from './diff.js'
-import { translationCoverage, fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from './localization.js'
-import { canonicalLocaleCode, effectiveModelLocales } from '../localization/localization.js'
+import type { RichTextFeatureRegistry } from '../../../modules/content/rich-text/features.js'
+import { normalizePagination, pageMetadata } from '../../../modules/content/pagination.js'
+import { measurementOutput, compileSort, compileWhere, includesMissingLocale, validateFindInput } from '../../../modules/content/query.js'
+import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from "../../../modules/auth/record-access.js"
+import { mergePublication } from '../../../modules/content/snapshot.js'
+import { enforceControlledWrite, isBusinessActivity } from '../../../modules/content/controlled.js'
+import { diffContent, equalContent } from '../../../modules/content/diff.js'
+import { translationCoverage, fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from '../../../modules/content/localization.js'
+import { canonicalLocaleCode, effectiveModelLocales } from '../../../modules/localization/localization.js'
 import type { EmailService } from 'aonida/email'
-import { evaluateComputedFields, expressionFieldPaths } from './computation.js'
-import { fieldPermissionId } from "../auth/permissions.js"
-import { assertInputScope, splitAndValidateDocument } from './validation.js'
+import { evaluateComputedFields, expressionFieldPaths } from '../../../modules/content/computation.js'
+import { fieldPermissionId } from "../../../modules/auth/permissions.js"
+import { assertInputScope, splitAndValidateDocument } from '../../../modules/content/validation.js'
 import { validateCandidate, type ValidationRuntime } from 'aonida/models/validation'
-import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, SingletonUpdateInput, UpdateInput } from './types.js'
+import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, SingletonUpdateInput, UpdateInput } from '../../../modules/content/types.js'
 
 const purgeAction = 'content.purge'
 
 type PublishBatch = { readonly targets: ReadonlySet<string>; readonly publishedAt: string }
 type RedirectPathTransition = { readonly locale?: string; readonly before?: Record<string, unknown>; readonly after?: Record<string, unknown> }
 
-export type RunLocalTransaction = <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => Promise<T>
+type RunLocalTransaction = LocalAPI['transaction']
 
-export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import("./public/types.js").ContentAPIOptions, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App, execution?: () => ValidationRuntime | undefined, runOwned: <T>(owner: string, work: () => T) => T = (_, work) => work()): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
+export function createModelOperations(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import("../../../modules/content/public/types.js").ContentAPIOptions, email?: EmailService, getApp?: (owner: string) => import('aonida/internal').App, execution?: () => ValidationRuntime | undefined, runOwned: <T>(owner: string, work: () => T) => T = (_, work) => work()): { api: LocalAPI; withTransaction: RunLocalTransaction; readDocuments: RunLocalTransaction } {
   if (!email) throw new OperationError('INVALID_CONFIG', 'The runtime Email Service is unavailable to module hooks.')
   const publicSnapshot = (db: DatabaseTransaction, model: CompiledModel, id?: string) =>
     snapshotPublicContent(db, schema, model, id, contentOptions, richText?.definitions ?? [])
@@ -278,13 +278,13 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return model
   }
 
-  const lockForRecordPolicy = async (connection: DatabaseTransaction, model: CompiledModel, id: string, operation: import("../auth/record-access.js").RecordAccessOperation): Promise<void> => {
+  const lockForRecordPolicy = async (connection: DatabaseTransaction, model: CompiledModel, id: string, operation: import("../../../modules/auth/record-access.js").RecordAccessOperation): Promise<void> => {
     if (model.access?.[operation] === undefined || model.publishing) return
     if (!connection.lockDocument) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot lock records for conditional authorization.')
     await connection.lockDocument({ model: model.id, id })
   }
 
-  const requireRecordAccess = (model: CompiledModel, operation: import("../auth/record-access.js").RecordAccessOperation,
+  const requireRecordAccess = (model: CompiledModel, operation: import("../../../modules/auth/record-access.js").RecordAccessOperation,
     context: OperationContext | undefined, document?: Readonly<Record<string, unknown>>, data?: Readonly<Record<string, unknown>>, locale?: string,
     stage: 'draft' | 'published' = 'draft', candidate = false): void => {
     const rule = model.access?.[operation]
@@ -359,7 +359,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return readable
   }
 
-  const assertRecordAccess = async (input: import('./types.js').RecordAccessCheckInput, transaction?: DatabaseTransaction): Promise<void> => {
+  const assertRecordAccess = async (input: import('../../../modules/content/types.js').RecordAccessCheckInput, transaction?: DatabaseTransaction): Promise<void> => {
     const model = resolveModel(input.model)
     const rule = model.access?.[input.operation]
     if (rule === undefined) return
@@ -468,8 +468,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return resolved
   }
 
-  const runHooks = async (model: string, operation: OperationName, phase: 'before', context: Omit<OperationHookContext, 'email'>, transaction: DatabaseTransaction): Promise<Record<string, import("../../aonida/src/models/types.js").JsonValue>> => {
-    let data: Record<string, import("../../aonida/src/models/types.js").JsonValue> = { ...context.data }
+  const runHooks = async (model: string, operation: OperationName, phase: 'before', context: Omit<OperationHookContext, 'email'>, transaction: DatabaseTransaction): Promise<Record<string, JsonValue>> => {
+    let data: Record<string, JsonValue> = { ...context.data }
     for (const registration of hooks) {
       if (registration.model !== model) continue
       const hook = registration[`${phase}${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
@@ -509,7 +509,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return runTransaction(requireDatabase(), work)
   }
 
-  const runTrackedMutation = async <T, I extends { readonly model: string; readonly id?: string; readonly locale?: string; readonly context?: import('./types.js').OperationContext }>(action: string, input: I, work: (connection: DatabaseTransaction, after: AfterCommit[], trackedInput: I) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[], emitOutbox = true): Promise<T> => runMutation(async (db, after) => {
+  const runTrackedMutation = async <T, I extends { readonly model: string; readonly id?: string; readonly locale?: string; readonly context?: import('../../../modules/content/types.js').OperationContext }>(action: string, input: I, work: (connection: DatabaseTransaction, after: AfterCommit[], trackedInput: I) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[], emitOutbox = true): Promise<T> => runMutation(async (db, after) => {
     const model = resolveModel(input.model)
     // Use the framework operation, never the caller's custom activity label.
     switch (action) {
@@ -633,12 +633,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const rightDocument = comparePublished ? afterPublished : afterDocument
     const beforeData = leftDocument ? contentData(model, leftDocument) : {}
     const afterData = rightDocument ? contentData(model, rightDocument) : {}
-    const changes = [] as import("../../aonida/src/models/types.js").JsonValue[]
+    const changes = [] as JsonValue[]
     const changedFields = new Set<string>()
     const appendDiff = (shared: boolean): void => {
       const diff = diffContent(model, beforeData, afterData, { stage: comparePublished ? 'published' : 'draft', ...(locale ? { locale } : {}), shared })
       for (const change of diff.changes) {
-        changes.push(change as unknown as import("../../aonida/src/models/types.js").JsonValue)
+        changes.push(change as unknown as JsonValue)
         const fieldPath = change.path.filter(segment => segment.type === 'field').map(segment => segment.name).join('.')
         if (fieldPath) changedFields.add(fieldPath)
       }
@@ -765,7 +765,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return document
   }
 
-  const updateInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: UpdateInput | { readonly model: string; readonly locale?: string; readonly metadata?: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>; readonly data: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>; readonly context?: import('./types.js').OperationContext }): Promise<LocalDocument> => {
+  const updateInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: UpdateInput | { readonly model: string; readonly locale?: string; readonly metadata?: Readonly<Record<string, JsonValue>>; readonly data: Readonly<Record<string, JsonValue>>; readonly context?: import('../../../modules/content/types.js').OperationContext }): Promise<LocalDocument> => {
     const model = resolveModel(input.model)
     if ('mode' in input && input.mode !== undefined && (!model.lifecycle.drafts ||
         (input.mode === 'autosave' && !model.lifecycle.drafts.autosave))) {
@@ -1547,7 +1547,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }
     if (!transaction && input.where) {
       const adapter = requireDatabase()
-      const requested = (where: import('./types.js').Where): boolean => Boolean(coverageCondition(fieldRecord(where.$translation).eq)) ||
+      const requested = (where: import('../../../modules/content/types.js').Where): boolean => Boolean(coverageCondition(fieldRecord(where.$translation).eq)) ||
         [where.and, where.or].some(items => Array.isArray(items) && items.some(item => item && requested(item)))
       if (adapter.readDocumentSnapshot && requested(input.where)) return adapter.readDocumentSnapshot(db => count(input, db))
     }
@@ -1895,7 +1895,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   async function previewPublication(db: DatabaseOperations, model: CompiledModel, snapshot: LifecycleDocumentSnapshot, selectedLocale: string | undefined,
-    mode: 'selected' | 'all', sharedChanged: boolean, locales: readonly LifecycleLocaleMetadata[], requestedShared?: boolean): Promise<readonly import("../../aonida/src/errors.js").FieldIssue[]> {
+    mode: 'selected' | 'all', sharedChanged: boolean, locales: readonly LifecycleLocaleMetadata[], requestedShared?: boolean): Promise<readonly import("../errors.js").FieldIssue[]> {
     if (!snapshot.working) return []
     const working = snapshot.working.data
     const previouslyPublished = locales.filter(variant => variant.published)
@@ -1909,7 +1909,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const first = previouslyPublished.find(variant => variant.working)
       if (first) selected.push(first.locale)
     }
-    const issues: import("../../aonida/src/errors.js").FieldIssue[] = []
+    const issues: import("../errors.js").FieldIssue[] = []
     const registered = new Set(locales.map(item => item.locale))
     if (includeShared && snapshot.locales.some(variant => variant.published && !registered.has(variant.locale))) {
       issues.push({ documentId: snapshot.id, scope: 'shared', field: '', code: 'REFERENCE_UNSUPPORTED',
@@ -2019,7 +2019,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (issues.length) throw new OperationError(stage === 'published' ? 'PUBLICATION_VALIDATION_ERROR' : 'RELATIONSHIP_CONFLICT', issues[0]!.message, { issues, errorReason: stage === 'published' ? 'publicationValidation' : 'referenceIntegrityBlocked' })
   }
 
-  async function assertRelationshipTargetsVisible(db: DatabaseTransaction, references: readonly import('./references.js').ContentReference[], context: OperationContext): Promise<void> {
+  async function assertRelationshipTargetsVisible(db: DatabaseTransaction, references: readonly import('../../../modules/content/references.js').ContentReference[], context: OperationContext): Promise<void> {
     if (context.actor?.type !== 'user' || context.authorization?.superAdmin) return
     const permissions = new Set(context.authorization?.permissions ?? [])
     for (const reference of references) {
@@ -2184,7 +2184,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!snapshot || !versions.length) throw new OperationError('OPERATION_NOT_FOUND', 'The document is unavailable in this perspective.')
     const selected = input.allLocales ? versions : versions.filter(version => locale === undefined || version.locale === locale)
     const result: IntegrityIssue[] = []
-    const add = (issues: readonly import("../../aonida/src/errors.js").FieldIssue[], severity: IntegrityIssue['severity'] = 'blocking') => {
+    const add = (issues: readonly import("../errors.js").FieldIssue[], severity: IntegrityIssue['severity'] = 'blocking') => {
       result.push(...issues.map(issue => ({ ...issue, severity })))
     }
     const readable = (fields: readonly CompiledField[]): boolean => fields.every(field =>
@@ -2706,7 +2706,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return readCheckpoint(saved)
   }
 
-  async function findActivity(input: import('./types.js').ActivityQueryInput, transaction?: DatabaseTransaction): Promise<import('./types.js').ActivityFindResult> {
+  async function findActivity(input: import('../../../modules/content/types.js').ActivityQueryInput, transaction?: DatabaseTransaction): Promise<import('../../../modules/content/types.js').ActivityFindResult> {
     const adapter = requireDatabase()
     if (!transaction && adapter.readDocumentSnapshot) return adapter.readDocumentSnapshot(db => findActivity(input, db))
     const { pagination: request, context, ...filters } = input
@@ -2886,8 +2886,8 @@ function applyLifecycleMetadata(document: LocalDocument, metadata: LifecycleMeta
   }
 }
 
-function mergeFieldData(fields: readonly CompiledField[], document: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, localized: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>): Record<string, import("../../aonida/src/models/types.js").JsonValue> {
-  const result: Record<string, import("../../aonida/src/models/types.js").JsonValue> = {}
+function mergeFieldData(fields: readonly CompiledField[], document: Readonly<Record<string, JsonValue>>, localized: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
+  const result: Record<string, JsonValue> = {}
   for (const field of fields) {
     if (field.type === 'group') {
       const parentRaw = document[field.name]
@@ -2904,21 +2904,21 @@ function mergeFieldData(fields: readonly CompiledField[], document: Readonly<Rec
   return result
 }
 
-function contentData(model: CompiledModel, document: LocalDocument): Record<string, import("../../aonida/src/models/types.js").JsonValue> {
-  const output: Record<string, import("../../aonida/src/models/types.js").JsonValue> = {}
-  for (const field of model.fields) if (Object.hasOwn(document, field.name)) output[field.name] = document[field.name] as import("../../aonida/src/models/types.js").JsonValue
+function contentData(model: CompiledModel, document: LocalDocument): Record<string, JsonValue> {
+  const output: Record<string, JsonValue> = {}
+  for (const field of model.fields) if (Object.hasOwn(document, field.name)) output[field.name] = document[field.name] as JsonValue
   return output
 }
 
 async function validateNativeUserReferences(
   fields: readonly CompiledField[],
-  previous: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>,
-  next: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>,
+  previous: Readonly<Record<string, JsonValue>>,
+  next: Readonly<Record<string, JsonValue>>,
   transaction: DatabaseTransaction,
 ): Promise<void> {
-  const collect = (source: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>) => {
+  const collect = (source: Readonly<Record<string, JsonValue>>) => {
     const references = new Map<string, string>()
-    const visit = (field: CompiledField, value: import("../../aonida/src/models/types.js").JsonValue | undefined, path: string): void => {
+    const visit = (field: CompiledField, value: JsonValue | undefined, path: string): void => {
       if (value === undefined || value === null) return
       if (field.type === 'userReference' && field.nativeUserDirectory) {
         if (typeof value === 'string' && value.length > 0 && value.length <= 128 && !/[\u0000-\u001f\u007f]/.test(value)) references.set(path, value)
@@ -2956,10 +2956,10 @@ async function validateNativeUserReferences(
   }
 }
 
-function assertExistingStructureIds(fields: readonly CompiledField[], input: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, current: StoredDocumentResult, model: CompiledModel): void {
+function assertExistingStructureIds(fields: readonly CompiledField[], input: Readonly<Record<string, JsonValue>>, current: StoredDocumentResult, model: CompiledModel): void {
   const parent = current.document.data
   const localized = current.localeDocument?.data ?? {}
-  const visit = (field: CompiledField, object: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, path: string): void => {
+  const visit = (field: CompiledField, object: Readonly<Record<string, JsonValue>>, path: string): void => {
     if (!Object.hasOwn(object, field.name)) return
     const value = object[field.name]
     if (field.type === 'group' && isRecord(value)) {
@@ -2978,13 +2978,13 @@ function assertExistingStructureIds(fields: readonly CompiledField[], input: Rea
   for (const field of fields) visit(field, input, model.id)
 }
 
-function getPath(source: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, path: readonly string[]): import("../../aonida/src/models/types.js").JsonValue | undefined {
-  let value: import("../../aonida/src/models/types.js").JsonValue | undefined = source[path[0]!]
+function getPath(source: Readonly<Record<string, JsonValue>>, path: readonly string[]): JsonValue | undefined {
+  let value: JsonValue | undefined = source[path[0]!]
   for (const segment of path.slice(1)) value = isRecord(value) ? value[segment] : undefined
   return value
 }
 
-function validateHookData(value: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, model: string, phase: string): Record<string, import("../../aonida/src/models/types.js").JsonValue> {
+function validateHookData(value: Readonly<Record<string, JsonValue>>, model: string, phase: string): Record<string, JsonValue> {
   if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', `${phase} hook for model "${model}" must return a data object.`)
   return { ...value }
 }
@@ -3029,7 +3029,7 @@ function revisionSummary(revision: Omit<RevisionRecord, 'snapshot'>): RevisionDo
   return { id: revision.id, model: revision.model, documentId: revision.documentId, ...(revision.locale ? { locale: revision.locale } : {}), operation: revision.operation, version: revision.version, createdAt: revision.createdAt }
 }
 
-function activitySummary(record: import("../../aonida/src/database/types.js").StoredOperationRecord): import('./types.js').ActivityRecord {
+function activitySummary(record: import("../database/types.js").StoredOperationRecord): import('../../../modules/content/types.js').ActivityRecord {
   return {
     id: record.id, operationId: record.operationId, ...(record.correlationId ? { correlationId: record.correlationId } : {}), action: record.action,
     actor: { type: record.actorType, ...(record.actorId !== undefined ? { id: record.actorId } : {}) }, source: record.source,
@@ -3096,7 +3096,7 @@ function revisionDetail(revision: RevisionRecord): RevisionDocument {
 }
 
 async function validatePublication(model: CompiledModel, data: Readonly<Record<string, JsonValue>>, richText: RichTextFeatureRegistry | undefined,
-  validateCustomField: (field: import("../../aonida/src/models/schema.js").CompiledField, value: JsonValue, path: string) => import("../../aonida/src/errors.js").OperationMessage | undefined,
+  validateCustomField: (field: CompiledField, value: JsonValue, path: string) => import("../errors.js").OperationMessage | undefined,
   documentId: string, locale: string | undefined, conditional: boolean, runtime?: ValidationRuntime): Promise<void> {
   try { await validateCandidate(model, data, 'publish', locale, undefined, runtime) }
   catch (error) {
@@ -3128,7 +3128,7 @@ async function validatePublication(model: CompiledModel, data: Readonly<Record<s
     const rawPath = validation?.path.replace(/^document\./, '')
     const field = rawPath && stableFieldPath(data, rawPath)
     const localized = field && localizedFields(model.fields).some(candidate => field === candidate.path || field.startsWith(`${candidate.path}.`) || field.startsWith(`${candidate.path}[`) || candidate.path.startsWith(`${field}.`))
-    const issues: import("../../aonida/src/errors.js").FieldIssue[] = field ? [{ documentId, field, scope: localized ? 'localized' : 'shared',
+    const issues: import("../errors.js").FieldIssue[] = field ? [{ documentId, field, scope: localized ? 'localized' : 'shared',
       ...(localized && locale ? { locale } : {}), code: validation?.reason === 'required' ? 'REQUIRED_FIELD' : 'INVALID_FIELD',
       ...(validation ? { validation: { ...validation, path: field } } : {}),
       message: error instanceof OperationError ? error.message.replace(/^\[[A-Z_]+\] /, '') : 'Check this value.' }] : []
@@ -3139,7 +3139,7 @@ async function validatePublication(model: CompiledModel, data: Readonly<Record<s
   }
 }
 
-function hasCompiledFieldPath(fields: readonly import("../../aonida/src/models/schema.js").CompiledField[], path: string): boolean {
+function hasCompiledFieldPath(fields: readonly CompiledField[], path: string): boolean {
   const normalize = (value: string) => value.replace(/\[[^\]]*\]|\{[^}]*\}/g, '[]')
   const normalizedPath = normalize(path)
   for (const field of fields) {
@@ -3186,9 +3186,9 @@ function isPatchNoop(current: Readonly<Record<string, JsonValue>>, patch: Readon
 
 
 function capitalize(value: string): string { return value[0]!.toUpperCase() + value.slice(1) }
-function isRecord(value: unknown): value is Record<string, import("../../aonida/src/models/types.js").JsonValue> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+function isRecord(value: unknown): value is Record<string, JsonValue> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
 
-function assertReadonlyFields(fields: readonly CompiledField[], input: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, existing: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, parent = ''): void {
+function assertReadonlyFields(fields: readonly CompiledField[], input: Readonly<Record<string, JsonValue>>, existing: Readonly<Record<string, JsonValue>>, parent = ''): void {
   for (const field of fields) {
     if (!Object.hasOwn(input, field.name)) continue
     const path = parent ? `${parent}.${field.name}` : field.name
@@ -3217,7 +3217,7 @@ function permissionSegment(value: string): string {
   return segment
 }
 
-function uniqueIssues<T extends import("../../aonida/src/errors.js").FieldIssue>(issues: readonly T[]): T[] {
+function uniqueIssues<T extends import("../errors.js").FieldIssue>(issues: readonly T[]): T[] {
   return [...new Map(issues.map(issue => [JSON.stringify([issue.scope, issue.locale, issue.field, issue.code, issue.message, 'ruleId' in issue ? issue.ruleId : null]), issue])).values()]
 }
 

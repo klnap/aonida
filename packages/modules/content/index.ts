@@ -1,4 +1,3 @@
-export * from './local-api.js'
 export * from './types.js'
 export * from './query.js'
 export * from './validation.js'

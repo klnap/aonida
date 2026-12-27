@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { compileWhere } from '../content/query.js'
 import { matchesRecordCondition, mergeRecordPatch, resolveRecordAccessRule } from './record-access.js'
-import { createLocalAPI } from '../content/local-api.js'
+import { createModelOperations as createLocalAPI } from '../../aonida/src/execution/model-operations.js'
 import type { CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { DatabaseAdapter, DatabaseFindResult, DatabaseOperations } from "aonida/database"
 import type { HumanActor } from 'aonida/contracts/actor'

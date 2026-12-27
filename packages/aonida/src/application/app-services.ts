@@ -22,7 +22,7 @@ import { paginationLimits } from '../../../modules/content/pagination.js'
 import type { MediaAPI } from "../../../modules/media/api.js"
 import type { DatabaseAdapter } from '../database/types.js'
 import type { CompiledSchema } from "../models/schema.js"
-import { createLocalAPI } from "../../../modules/content/local-api.js"
+import { createModelOperations } from '../execution/model-operations.js'
 import type { LocalAPI, LocalDocument, LocalTransactionAPI } from "../../../modules/content/types.js"
 import { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
 import { PermissionRegistry } from "../../../modules/auth/permissions.js"
@@ -211,7 +211,7 @@ export interface AppServices {
   readonly importExport?: ImportExportAPI
   /** Available when native Jobs, artifact persistence and explicitly private durable storage are configured. */
   readonly importExportBackground?: ImportExportBackgroundAPI
-  readonly readDocuments: import('../../../modules/content/local-api.js').RunLocalTransaction
+  readonly readDocuments: LocalAPI['transaction']
   readonly api: LocalAPI
   readonly media: MediaAPI
   readonly redirects?: RedirectAPI
@@ -412,7 +412,7 @@ async function assembleAppServices(root: ReturnType<typeof createServiceContaine
       },
     }
   }
-  const { api, withTransaction, readDocuments } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
+  const { api, withTransaction, readDocuments } = createModelOperations(schema, orderedModules, database, richText, async (model, id) => {
     await root.resolve<ReturnType<typeof createMediaAPI>>('mediaRuntime').cleanup(model, id)
   }, fields, contentOptions, email, getApp ? moduleLifecycle.view : undefined, fieldRuntime, runOwned)
   const search = createContentSearch(schema, database?.search, database?.localization, contentOptions)
