@@ -21,6 +21,7 @@ export type { AppConfig } from './application/config.js'
 export type { IdentityProvider } from '../../modules/auth/authentication.js'
 export type { AuthenticationEmailConfig, AuthenticationEmailCopy, AuthenticationEmailDataByKind, AuthenticationEmailInput, AuthenticationEmailKind, AuthenticationEmailTemplateInput } from '@aonida/modules/auth/email'
 export { createApp } from './application/instance.js'
+export { createRequestHost } from './application/request-host.js'
 export { Event, Operation } from './application/instance.js'
 export type { AppInstance as App, AppAPI, AppAuth, AppContext, AppEvent, AppEventContext as EventContext, AppImportExport, AppLocale, InputParser } from './application/instance.js'
 

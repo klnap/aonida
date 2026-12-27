@@ -263,6 +263,12 @@ test('a module grant takes effect and is revoked on the same Dashboard session',
     expect((await attempt(200)).result).toBe(true)
     await assign([reader.id])
     await attempt(403)
+    const forged = await session('operations/loans.approve', 'POST', {
+      contractVersion: 1, input: { actor: { superAdmin: true }, roles: [approver.id] },
+    }, 400)
+    expect(forged.error.code).toBe('VALIDATION_FAILED')
+    const fresh = await f.login(user.email)
+    await fresh('operations/loans.approve', 'POST', { contractVersion: 1, input: {} }, 403)
     expect(calls).toBe(1)
   }, [loans])
 }, 45000)
