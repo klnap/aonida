@@ -1520,3 +1520,45 @@ test('named uploads reject private and ambiguous targets and read by persisted s
     } finally { await second.close() }
   })
 }, 30000)
+
+test('asset retirement waits for an incoming reference and rechecks it after commit', () => {
+  const story = Model({
+    name: 'story',
+    localization: 'none',
+    schema: { cover: mediaField({ required: false }) },
+  })
+  return library(async ({ host, media, options, upload, sql }) => {
+    const asset = await upload('incoming.png', 'Incoming')
+    const inserted = Promise.withResolvers()
+    const commit = Promise.withResolvers()
+    const writing = host.services.api.transaction(async api => {
+      const row = await api.create({
+        model: 'story',
+        data: { cover: { model: asset.model, assetId: asset.id } },
+      })
+      inserted.resolve()
+      await commit.promise
+      return row
+    })
+    await Promise.race([inserted.promise, writing])
+    const retirement = media.deleteMany([asset], options)
+    let blocked = false
+    try {
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline) {
+        const waiting = await sql`SELECT pid FROM pg_stat_activity
+          WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`
+        if (waiting.length) {
+          blocked = true
+          break
+        }
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+    } finally { commit.resolve() }
+    const [owner, result] = await Promise.all([writing, retirement])
+    expect(result).toMatchObject([{ status: 'blocked', reason: 'assetReferenced' }])
+    expect(blocked).toBe(true)
+    expect((await media.usage(asset, options)).docs).toMatchObject([{ id: owner.id, path: 'cover' }])
+    expect(await media.stat(asset, options)).not.toBeNull()
+  }, undefined, [story])
+}, 60000)
