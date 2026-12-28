@@ -123,7 +123,7 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
   await mkdir(host, { recursive: true })
   await Promise.all([
     writeFile(resolve(host, iconName), iconContent),
-    writeFile(resolve(host, 'index.html'), html.replace('__AONIDA_FAVICON__', `./${iconName}`)),
+    writeFile(resolve(host, 'index.html'), html.replace('__AONIDA_FAVICON__', `./${iconName}`).replace('__AONIDA_API_PATH__', () => JSON.stringify(project.api?.path ?? '/api').replaceAll('<', '\\u003c'))),
     writeFile(resolve(host, 'main.js'), `import { diagnosticsDashboardPage, mountDashboard } from 'aonida/dashboard'
 import ${JSON.stringify(css)}
 ${featureImports}

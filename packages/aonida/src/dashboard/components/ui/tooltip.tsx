@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import { cn } from "tailwind-variants/merge";
+import { useDashboardPortalContainer } from '../../layouts/branding.js'
 
 function TooltipProvider({
   delay = 0,
@@ -40,8 +41,9 @@ function TooltipContent({
     React.ComponentProps<typeof TooltipPrimitive.Positioner>,
     "align" | "alignOffset" | "side" | "sideOffset"
   >) {
+  const container = useDashboardPortalContainer()
   return (
-    <TooltipPrimitive.Portal>
+    <TooltipPrimitive.Portal container={container ?? undefined}>
       <TooltipPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
