@@ -109,6 +109,35 @@ test(
 )
 
 test(
+  'the same user ID retains independent grants across two active applications',
+  () =>
+    scenario(async (first) => {
+      const readGrants = ['documents:read', 'schema:read', 'model.categories:read', 'field.categories.name:read']
+      const reader = await create(first.request, 'Editorial', readGrants)
+      const target = await member(first, reader)
+      const session = await first.login(target.email)
+      const documents = '/api/admin/models/categories/documents?locale=en'
+      await scenario(async (second) => {
+        await second.sql`INSERT INTO public."user" (id, name, email, "emailVerified")
+          VALUES (${target.id}, 'Editor', ${target.email}, true)`
+        await second.sql`INSERT INTO public.cms_users (user_id) VALUES (${target.id})`
+        const writer = await create(second.request, 'Editorial', ['documents:write'])
+        await second.request(target.path + '/roles', 'PUT', { roleIds: [writer.id] })
+        const grants = async (fixture) =>
+          (await fixture.services.accessManagement.resolveUser(target.id)).permissions
+        expect(await grants(first)).toEqual(expect.arrayContaining(readGrants))
+        await session(documents)
+        expect(await grants(second)).toEqual(['documents:write'])
+        await first.request(target.path + '/roles', 'PUT', { roleIds: [] })
+        expect(await grants(first)).toEqual([])
+        expect(await grants(second)).toEqual(['documents:write'])
+        await session(documents, 'GET', undefined, 403)
+      })
+    }),
+  60000,
+)
+
+test(
   'revoking a session requires the matching account and preserves other sessions',
   () =>
     scenario(async (f) => {
