@@ -23,7 +23,9 @@ function sqlite() {
 const providers = {
   sqlite,
   memory: () => memoryCache(),
-  postgres: (url: string) => postgresCache({ url, namespace: crypto.randomUUID(), secret: crypto.randomUUID(), timeoutMs: 500 }),
+  // Each test owns a database. Keep slot placement stable so live-key collisions
+  // cannot mask invalidation behavior. content-cache.test.ts covers collisions.
+  postgres: (url: string) => postgresCache({ url, namespace: 'framework-cache', secret: 'fixture-only-'.repeat(3), timeoutMs: 500 }),
   redis: () => redisCache({ url: process.env.AONIDA_CACHE_REDIS_URL!, namespace: crypto.randomUUID(), secret: crypto.randomUUID(), timeoutMs: 500 }),
   valkey: () => redisCache({ url: process.env.AONIDA_CACHE_VALKEY_URL!, namespace: crypto.randomUUID(), secret: crypto.randomUUID(), timeoutMs: 500 }),
 }
