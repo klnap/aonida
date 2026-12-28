@@ -54,6 +54,21 @@ test('a localized cover, reviewer mention and inbox intent commit or roll back t
       if (reject) throw Error('Reject review')
       return resource
     })
+    // Remove one required capability from this transaction only, before any write.
+    for (const [capability, code] of [
+      ['media', 'UNSUPPORTED_DATABASE_CAPABILITY'],
+      ['localization', 'DATABASE_ADAPTER_ERROR'],
+    ]) {
+      await expect(services.api.transaction(async (api, transaction) => {
+        const original = transaction.savepoint
+        try {
+          transaction.savepoint = work => original.call(transaction, tx => work({ ...tx, [capability]: undefined }))
+          await api.create({ model, locale, data: { title: 'Unavailable', cover } })
+        } finally {
+          transaction.savepoint = original
+        }
+      })).rejects.toMatchObject({ code })
+    }
     const committed = await save(false)
     await expect(save(true)).rejects.toThrow('Reject review')
     expect((await services.api.find({ model, locale })).results).toHaveLength(1)
