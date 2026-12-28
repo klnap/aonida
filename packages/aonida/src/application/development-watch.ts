@@ -1,8 +1,13 @@
-const workerRestartInputs = /(?:^|\/)(?:app\.config\.ts|dashboard\.tsx|dashboard\/index\.tsx|notifications\/(?:emails|sms)\/i18n\/[^/]+\.ts|\.env(?:\..*)?)$/
+const browserDashboard = /(?:^|\/)dashboard\/(?!index\.tsx?$).+\.(?:[cm]?[jt]sx?|css|scss|json)$/
+const ignoredSource = /(?:^|\/)(?:docs|test|tests|__tests__|coverage|dist)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/
+const serverSource = /\.[cm]?[jt]sx?$/
+const configuration = /(?:^|\/)(?:app\.config\.[cm]?ts|\.env(?:\..*)?)$/
 
-/** Inputs that need a new server worker. Browser translations are handled by Dashboard HMR. */
+/** Restart for server source and configuration edits while Dashboard modules keep HMR. */
 export function developmentChangeRequiresWorkerRestart(path: string) {
-  return workerRestartInputs.test(path)
+  if (configuration.test(path)) return true
+  if (ignoredSource.test(path) || browserDashboard.test(path) || !serverSource.test(path)) return false
+  return true
 }
 
 export function invalidateDevelopmentHostAfterFacadeReload(
