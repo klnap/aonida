@@ -1,3 +1,6 @@
+export { resendAdapter, type ResendAdapterOptions } from './resend.js'
+import { emailOutcome, type EmailDisposition, type EmailRecipientOutcome } from './outcomes.js'
+export type { EmailDisposition, EmailRecipientOutcome } from './outcomes.js'
 import { ConfigurationError, OperationError } from '../../errors.js'
 import type { Logger } from '../../logging.js'
 import type { ReactElement } from 'react'
@@ -15,6 +18,8 @@ export interface EmailAttachment {
 
 /** Provider-neutral transactional message. Attachments are memory-backed to avoid implicit filesystem or URL access. */
 export interface EmailMessage {
+  /** Stable across safe retries of one logical send. */
+  readonly deliveryKey?: string
   readonly from?: EmailAddress | string
   readonly to: EmailAddress | string | readonly (EmailAddress | string)[]
   readonly cc?: EmailAddress | string | readonly (EmailAddress | string)[]
@@ -36,6 +41,8 @@ export type EmailInput = Omit<EmailMessage, 'html' | 'text'> & (
 )
 
 export interface EmailAdapterResult {
+  readonly disposition?: EmailDisposition
+  readonly outcomes?: readonly EmailRecipientOutcome[]
   /** Accepted by the configured adapter, not a claim of recipient delivery. */
   readonly accepted: boolean
   readonly acceptedRecipients?: readonly string[]
@@ -79,18 +86,17 @@ export function validateEmailAdapter(config: EmailConfig | EmailAdapter | undefi
   return resolved
 }
 
-export function createEmailService(config: EmailConfig | EmailAdapter | undefined, logger?: Logger): EmailService {
+export function createEmailService(config?: EmailConfig | EmailAdapter, logger?: Logger): EmailService {
   const resolved = validateEmailAdapter(config)
   const adapter = resolved?.adapter ?? consoleEmailAdapter(logger)
   const deliver = async (message: EmailMessage): Promise<EmailAdapterResult> => {
     const prepared = validateEmailMessage(message, resolved?.from ?? adapter.defaultFrom)
     try {
       const result = await adapter.send(prepared)
-      if (!result || typeof result.accepted !== 'boolean') throw new TypeError('Email adapters must report whether the provider accepted the message.')
-      return result
-    } catch (cause) {
+      return emailOutcome(prepared, result, adapter.delivers)
+    } catch {
       logger?.({ level: 'error', component: 'email', event: 'delivery.failed', code: 'EMAIL_DELIVERY_FAILED' })
-      throw new OperationError('PROVIDER_FAILED', 'Email delivery failed.', { cause, outcome: 'unknown', operation: 'email.send' })
+      throw new OperationError('PROVIDER_FAILED', 'Email delivery failed.', { outcome: 'unknown', operation: 'email.send' })
     }
   }
   const send = async (input: EmailInput): Promise<EmailAdapterResult> => {
@@ -99,9 +105,9 @@ export function createEmailService(config: EmailConfig | EmailAdapter | undefine
     if (react !== undefined) {
       try {
         rendered = { ...message, ...(await renderReactEmail(react)) }
-      } catch (cause) {
+      } catch {
         logger?.({ level: 'error', component: 'email', event: 'render.failed', code: 'EMAIL_RENDER_FAILED' })
-        throw new OperationError('PROVIDER_FAILED', 'Email rendering failed.', { cause, outcome: 'not_started', operation: 'email.render' })
+        throw new OperationError('PROVIDER_FAILED', 'Email rendering failed.', { outcome: 'not_started', operation: 'email.render' })
       }
     }
     return deliver(rendered)
@@ -128,6 +134,8 @@ export function consoleEmailAdapter(logger?: Logger): EmailAdapter {
 
 function validateEmailMessage(message: EmailMessage, defaultFrom?: EmailAddress | string): EmailMessage {
   if (!message || typeof message !== 'object') throw new TypeError('An email message is required.')
+  if (message.deliveryKey !== undefined && (typeof message.deliveryKey !== 'string' || !/^[a-zA-Z0-9._:-]{1,256}$/.test(message.deliveryKey)))
+    throw new TypeError('Invalid email delivery key.')
   const from = message.from ?? defaultFrom
   if (!from) throw new TypeError('Email requires a sender, configured on the message or Email Service.')
   if (!hasAddress(from)) throw new TypeError('Email sender is invalid.')
@@ -142,7 +150,8 @@ function validateEmailMessage(message: EmailMessage, defaultFrom?: EmailAddress 
     if (body !== undefined && (typeof body !== 'string' || body.length > 10_000_000)) throw new TypeError(`Email ${label} body must be a string no longer than 10 MB.`)
   }
   if (message.attachments && (message.attachments.length > 20 || message.attachments.reduce((total, item) => total + (item?.content?.byteLength ?? 0), 0) > 25_000_000 || message.attachments.some(item =>
-    !item || typeof item.filename !== 'string' || !item.filename.trim() || item.filename.length > 255 ||
+    !item || typeof item.filename !== 'string' || !item.filename.trim() || item.filename.length > 255 || /[\r\n]/.test(item.filename) ||
+    (item.contentType !== undefined && (typeof item.contentType !== 'string' || /[\r\n]/.test(item.contentType))) ||
     !(item.content instanceof Uint8Array) || item.content.byteLength > 10_000_000))) {
     throw new TypeError('Email attachments must contain at most 20 in-memory files of no more than 10 MB each.')
   }
@@ -156,7 +165,7 @@ function hasAddress(value: EmailMessage['to']): boolean {
 }
 
 function validAddress(value: string): boolean {
-  return value.length <= 320 && !/[\r\n]/.test(value) && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value)
+  return value.length <= 320 && !/[\r\n]/.test(value) && /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(value)
 }
 
 /** Render server-side previews without configuring a transport. */
