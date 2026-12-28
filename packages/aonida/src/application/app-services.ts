@@ -142,7 +142,7 @@ export { diffContent } from "../../../modules/content/diff.js"
 export type { ContentChange, ContentDiff, DiffPathSegment, DiffValue } from "../../../modules/content/diff.js"
 export type { ImportExportAPI, ImportExportBackgroundAPI, ImportExportDocument, ImportExportFile, ImportItemResult, ImportOptions, ImportResult, ImportExportAuthorization, ExportInput, ImportExportFormat, ImportExportIssue, ImportExportLimits, ImportExportInspection, ImportFieldMapping, ImportMode, ImportValidationResult } from "../../../modules/content-transfer/contracts.js"
 export { RichTextFeatureRegistry } from "../../../modules/content/rich-text/features.js"
-export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from '../providers/storage/types.js'
+export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageMultipartOperations, StorageMultipartPart, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from '../providers/storage/types.js'
 export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from "../../../modules/media/framing.js"
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from "../../../modules/media/framing.js"
 
