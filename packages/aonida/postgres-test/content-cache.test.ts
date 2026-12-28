@@ -32,6 +32,33 @@ async function install(url: string) {
   try { await orm.schema.create() } finally { await orm.close() }
 }
 
+test('cache preparation recovers restored trigger IDs and preserves unmarked replacements', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    await provisionCache(url, schema)
+    const epoch = () => sql`SELECT epoch FROM public.aonida_cache_history WHERE singleton`
+    const initial = await epoch()
+    // A logical restore remaps regclass values but retains the previous handler OIDs.
+    await sql`UPDATE public.aonida_cache_sources SET handler = 0`
+    await provisionCache(url, schema)
+    const rotated = await epoch()
+    expect(rotated).not.toEqual(initial)
+    expect(await sql`SELECT s.model FROM public.aonida_cache_sources s
+      LEFT JOIN pg_trigger t ON t.oid = s.handler AND t.tgrelid = s.relation
+      WHERE t.oid IS NULL`).toEqual([])
+
+    await sql`DROP TRIGGER aonida_cache_version ON authors`
+    await sql`CREATE TRIGGER aonida_cache_version AFTER INSERT ON authors
+      FOR EACH STATEMENT EXECUTE FUNCTION public.aonida_cache_advance()`
+    await expect(provisionCache(url, schema)).rejects.toThrow(/already exists/)
+    expect(await epoch()).toEqual(rotated)
+    expect(await sql`SELECT tgtype FROM pg_trigger WHERE tgrelid = 'authors'::regclass
+      AND tgname = 'aonida_cache_version'`).toEqual([{ tgtype: 4 }])
+  })
+}, 30_000)
+
 test('cache provisioning, rollback, bulk versions and missing trigger detection', async () => {
   await withDatabase(async (url, sql) => {
     await install(url)
