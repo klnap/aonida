@@ -7,7 +7,7 @@ export interface Position {
   readonly after?: string
 }
 
-export function positionEntries<T extends Position & { readonly id: string }>(entries: readonly T[]): T[] {
+export function positionEntries<T extends Position & { readonly id: string }>(entries: readonly T[], registered = false): T[] {
   const remaining = new Map<string, T>()
   const edges = new Map<string, Set<string>>()
   for (const entry of entries) {
@@ -23,7 +23,7 @@ export function positionEntries<T extends Position & { readonly id: string }>(en
       const optional = reference.startsWith('?')
       const target = optional ? reference.slice(1) : reference
       if (!remaining.has(target)) {
-        if (optional && target) continue
+        if ((optional || registered) && target) continue
         throw new Error(`Missing ${direction} target "${target}" for ${entry.id}`)
       }
       edges.get(direction === 'before' ? target : entry.id)?.add(direction === 'before' ? entry.id : target)
@@ -39,6 +39,39 @@ export function positionEntries<T extends Position & { readonly id: string }>(en
     for (const predecessors of edges.values()) predecessors.delete(next.id)
   }
   return result
+}
+
+/** Position plan entries independently at the target where each contribution renders. */
+export function positionPlanEntries<T extends Position & {
+  readonly id: string
+  readonly target: string
+  readonly to?: string
+}>(entries: readonly T[]): T[] {
+  const byId = new Map(entries.map(entry => [entry.id, entry]))
+  for (const entry of entries) {
+    const target = entry.to ?? entry.target
+    for (const direction of ['before', 'after'] as const) {
+      const reference = entry[direction]
+      if (reference === undefined) continue
+      const optional = reference.startsWith('?')
+      const id = optional ? reference.slice(1) : reference
+      const anchor = byId.get(id)
+      if (!optional && anchor && (anchor.to ?? anchor.target) !== target) {
+        const anchorTarget = anchor.to ?? anchor.target
+        throw new Error(`Dashboard position ${direction} anchor ${id} for ${entry.id} targets ${anchorTarget}, while the contribution targets ${target}. Use a local anchor or move the contribution.`)
+      }
+    }
+  }
+  const groups = new Map<string, T[]>()
+  for (const entry of entries) {
+    const target = entry.to ?? entry.target
+    const group = groups.get(target) ?? []
+    group.push(entry)
+    groups.set(target, group)
+  }
+  return [...groups.keys()].sort().flatMap(target =>
+    positionEntries(groups.get(target)!),
+  )
 }
 
 type Component<C> = ComponentType<{ readonly context: C }>
@@ -91,7 +124,9 @@ export function slotRegistry(extensions: readonly DashboardExtension[], override
     }
   }
   for (const [zone, entries] of zones) {
-    zones.set(zone, positionEntries(entries.map(entry => ({ ...entry, id: entry.identity }))).filter(entry => overrides[entry.identity] !== false))
+    const ordered = positionEntries(entries.map(entry => ({ ...entry, id: entry.identity })))
+    const active = ordered.filter(entry => overrides[entry.identity] !== false)
+    zones.set(zone, active.length === ordered.length ? ordered : positionEntries(active, true))
   }
   compiled.set(extensions, zones)
   return zones
@@ -103,7 +138,9 @@ export function visibleExtensions(extensions: readonly DashboardExtension[], mod
   const filtered = new Map<string, readonly Entry[]>()
   for (const [zone, entries] of slotRegistry(extensions)) {
     if (zone.startsWith('module.') && !owners.has(zone.split('.')[1] ?? '')) continue
-    filtered.set(zone, entries.filter(entry => owners.has(entry.identity.split('.')[0] ?? '')))
+    const active = entries.filter(entry => owners.has(entry.identity.split('.')[0] ?? ''))
+    // Registration validated every required anchor. A hidden anchor contributes no edge.
+    filtered.set(zone, active.length === entries.length ? entries : positionEntries(active, true))
   }
   compiled.set(visible, filtered)
   return visible

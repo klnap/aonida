@@ -148,7 +148,7 @@ export function ExtensionPoint<Zone extends DashboardInjectionZoneName>({
   return (
     <>
       {import.meta.env?.DEV
-        ? <DashboardInspectorTarget target={name} entries={selected}>{content}</DashboardInspectorTarget>
+        ? <DashboardInspectorTarget target={name} entries={selected} context={context}>{content}</DashboardInspectorTarget>
         : content}
       <ActivePlanTargets.Provider value={new Set(active).add(name)}>
         <InjectionZone name={name as DashboardInjectionZoneName} context={context as DashboardInjectionContext} />

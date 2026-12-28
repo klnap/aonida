@@ -339,6 +339,14 @@ The optional `createBullMQRunner` from `aonida/jobs/bullmq` wakes the same runne
 
 After a Redis reconnect the runner upserts its recurring wakeup under the original queue-scoped ID, even when Redis starts empty. Use the same polling interval across peers. Verify a due job by ID in PostgreSQL. If registration fails or keys disappear without a reconnect, check Redis permissions, persistence and eviction policy, then restart one runner on that queue. Never enqueue replacements for work already in PostgreSQL.
 
+As a verified Super Admin, start with a read-only inventory. The optional byte comparison streams original objects and can incur provider read charges. Omit it for a metadata-only pass.
+
+```ts
+const report = await media.reconcile({ dryRun: true, compareBytes: true }, { actor })
+```
+
+The report groups byte-identical originals by their separate model, asset and storage identities. It never merges assets or changes references. Live staging is excluded. Expired reservations are cleanup candidates, and an untracked provider key is an orphan candidate. Missing listing support produces `listing-unavailable`. Treat incomplete scans and concurrent changes as reasons to recheck. The report never authorizes deletion. The ordinary maintenance call without `dryRun` can modify the index, journal and storage.
+
 For multiple writers, mount the same object namespace and use identical provider IDs. A local directory on each independent host will split the data. Keep temporary processing space separate. For background import/export also configure durable private storage. When replacing an asset, upload a new object and update the reference with the reviewed document version. Published and historical references can retain the original. If deletion reports an unavailable Media index, review storage and run `await media.reconcile({}, { actor })` as a verified Super Admin during maintenance. Inspect reported issues before deleting anything. Reconciliation can clean staged objects.
 
 For authenticated HTTP invocations, create one `createRequestHost(config)` from `aonida` per isolate. Await `host.withRequest(request, app => ...)` for each invocation. Concurrent cold requests share startup and the next invocation retries a failed startup. Await writes and durable enqueue operations inside the callback. The host starts no queue consumer. Call `await host.close()` at shutdown. Set `database.maxConnections` to a positive integer to limit the application pool (default 5). For example, `Config({ database: { url, maxConnections: 3 } })` allows four warm isolates to use at most 12 application pool connections in total. Standard authentication shares this pool. Budget separately for workers and migration tools.
