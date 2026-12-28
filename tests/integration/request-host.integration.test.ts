@@ -1,4 +1,4 @@
-import { hostJob } from '../../packages/aonida/postgres-test/testing/host-job.js'
+import { hostJob, requestIdentity } from '../../packages/aonida/postgres-test/testing/host-job.js'
 import { randomUUID } from 'node:crypto'
 import { expect, test } from 'vite-plus/test'
 import { Config, Module, createRequestHost } from '../../packages/aonida/src/index.js'
@@ -21,22 +21,36 @@ test('one host shares startup, retries a failed boot and drains admitted request
     const database = { url, migrations: playgroundMigrations }
     const authentication = { baseURL: 'http://127.0.0.1:4178', secret: randomUUID() }
     const seed = await createAppHost({ database, authentication, models: [] }, { production: false })
-    let cookie: string
-    try {
-      const credentials = { email: 'owner@example.test', password: randomUUID() }
-      await seed.authentication.provisionSuperAdmin({ name: 'Owner', ...credentials })
+    const owner = 'owner@example.test'
+    const reader = 'reader@example.test'
+    const password = randomUUID()
+    async function signIn(email: string) {
       const login = await seed.authentication.handle(new Request(authentication.baseURL + '/api/auth/sign-in/email', {
         method: 'POST', headers: { origin: authentication.baseURL, 'content-type': 'application/json' },
-        body: JSON.stringify(credentials),
+        body: JSON.stringify({ email, password }),
       }), '127.0.0.1')
       expect(login.status).toBe(200)
-      cookie = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+      return login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+    }
+    let cookie: string, readerCookie: string
+    try {
+      await seed.authentication.provisionSuperAdmin({ name: 'Owner', email: owner, password })
+      const access = seed.services.accessManagement
+      const [admin] = await access.lookupActiveUsers({ query: owner, limit: 1 })
+      const actorId = admin!.id
+      const role = await access.createRole({ name: 'Reader', actorId, permissions: ['documents:read'] })
+      const invite = await access.createInvitation({ email: reader, roleIds: [role.id], expiresInDays: 1, actorId })
+      const names = { firstName: 'Read', lastName: 'Only' }
+      const userId = await seed.authentication.establishInvitedAccount({ ...names, email: reader, password })
+      await access.acceptInvitation({ ...names, token: invite.token, userId })
+      cookie = await signIn(owner)
+      readerCookie = await signIn(reader)
     } finally { await seed.close() }
     await drained()
     let starts = 0, stops = 0, workers = 0
     const receipts: string[] = []
     const delivery = hostJob(receipts)
-    const base = Module({ name: 'base', jobs: [delivery], setup: () => {
+    const base = Module({ name: 'base', jobs: [delivery], api: { requestIdentity }, setup: () => {
       starts++
       return () => { stops++ }
     } })
@@ -58,6 +72,14 @@ test('one host shares startup, retries a failed boot and drains admitted request
       await drained()
       const [a, b] = await Promise.all([1, 2].map(() => host.withRequest(request(), app => app.services)))
       expect(a).toBe(b)
+      const identify = (cookie: string, locale?: string) =>
+        host.withRequest(new Request(authentication.baseURL, { headers: { cookie } }),
+          app => app.api.execute('base.requestIdentity', {}, locale ? { locale } : {}))
+      expect(await Promise.all([identify(cookie, 'pl'), identify(readerCookie, 'en')])).toEqual([
+        { email: owner, locale: 'pl' }, { email: reader, locale: 'en' },
+      ])
+      expect(await identify(readerCookie, 'pl')).toEqual({ email: reader, locale: 'pl' })
+      expect(await identify(cookie)).toEqual({ email: owner, locale: null })
       const warm = await sessions()
       expect(warm.total).toBeGreaterThan(0)
       for (let index = 0; index < 3; index++) {
