@@ -1,3 +1,4 @@
+import { applicationPool } from '../src/database/postgres/owned-pool.js'
 import { CONTENT_QUERY_PATH, createContentRequestHandler } from '../src/api/content-http.js'
 import { bindContentCredential } from '../../modules/content/public/credential-access.js'
 import { postgresCache, preparePostgresCache } from '../src/providers/cache/postgres.js'
@@ -586,5 +587,65 @@ test('fallback respects grants, never materializes a translation, and invalidate
       await api.createLocale({ model, id: page.id, locale, expectedVersion: edit.version!, data: { title: '' } })
       expect(await read()).toEqual({ title: '', brand: 'Catalog' })
     } finally { await reader.close(); await writer.close() }
+  })
+}, 30000)
+
+test('HTTP cancellation precedes pool recovery both while queued and during a blocked statement', async () => {
+  await withDatabase(async (url, sql) => {
+    await install(url)
+    const plan = await diffSchema({ url, schema: physical })
+    await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })
+    const reader = await createAppServices({ models, database: postgres({ url, maxConnections: 1 }) })
+    const peer = await createAppServices({ models, database: postgres({ url, maxConnections: 1 }) })
+    try {
+      const pool = await applicationPool(reader.database)
+      if (!pool) throw Error('Expected the reader pool')
+      expect(await applicationPool(peer.database)).not.toBe(pool)
+      const query = { model: 'authors', select: { name: true } } as const
+      const handle = createContentRequestHandler(reader.content)
+      const read = (signal?: AbortSignal) => handle(new Request('https://test.local' + CONTENT_QUERY_PATH +
+        '?query=' + encodeURIComponent(JSON.stringify(query)), signal ? { signal } : {}))
+      const phases: string[] = []
+      pool.on('acquire', () => phases.push('acquired'))
+      pool.on('release', () => phases.push('released'))
+      const recovered = () => vi.waitFor(() => {
+        expect(pool.waitingCount).toBe(0)
+        expect(pool.idleCount).toBe(1)
+      }, { interval: 5, timeout: 3000 })
+
+      const holder = await pool.connect()
+      try {
+        const queued = new AbortController()
+        const response = read(queued.signal)
+        await vi.waitFor(() => expect(pool.waitingCount).toBe(1), { interval: 5 })
+        queued.abort()
+        expect((await response).status).toBe(504)
+        phases.push('queued-cancelled')
+        expect(await peer.content.query(query)).toMatchObject({ results: [] })
+      } finally { holder.release() }
+      await recovered()
+      expect(phases).toEqual(['acquired', 'queued-cancelled', 'released', 'acquired', 'released'])
+      expect((await read()).status).toBe(200)
+
+      phases.length = 0
+      await sql.begin(async tx => {
+        await tx`LOCK TABLE authors IN ACCESS EXCLUSIVE MODE`
+        const running = new AbortController()
+        const response = read(running.signal)
+        await vi.waitFor(async () => {
+          const waiting = await tx`SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+            AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`
+          expect(waiting).toHaveLength(1)
+        }, { interval: 5, timeout: 1000 })
+        running.abort()
+        expect((await response).status).toBe(504)
+        phases.push('running-cancelled')
+        expect(pool.idleCount).toBe(0)
+      })
+      await recovered()
+      expect(phases).toEqual(['acquired', 'running-cancelled', 'released'])
+      expect((await read()).status).toBe(200)
+      expect(phases.slice(3)).toEqual(['acquired', 'released'])
+    } finally { await Promise.all([reader.close(), peer.close()]) }
   })
 }, 30000)
