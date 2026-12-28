@@ -483,12 +483,20 @@ test('failed or cancelled server processing preserves the original and creates n
     let retryProcessingReached: (() => void) | undefined
     let interruptionProcessingCount = 0
     let interruptedKey = ''
+    let originalKey = ''
+    let changeSourceVersion = false
+    let pauseProcessing = false
+    let processingReached: (() => void) | undefined
+    let releaseProcessing: (() => void) | undefined
+    const processingPaused = new Promise<void>(resolve => { processingReached = resolve })
+    const continueProcessing = new Promise<void>(resolve => { releaseProcessing = resolve })
     const renditionWriteStarted = new Promise<void>(resolve => { renditionWriteReached = resolve })
     const retryProcessingStarted = new Promise<void>(resolve => { retryProcessingReached = resolve })
     let calls = 0
     const host = await createAppHost({
       models, database: { url, migrations: playgroundMigrations },
       providers: { storage: { default: { ...storage, async put(input) {
+        if (!originalKey) originalKey = input.key
         const result = await storage.put(input)
         if (replaceDuringWrite) staleKey = result.key
         if (cancelWrite) { cancelledKey = result.key; late.abort() }
@@ -501,11 +509,17 @@ test('failed or cancelled server processing preserves the original and creates n
         return result
       }, async stat(key) {
         const metadata = await storage.stat(key)
+        if (metadata && changeSourceVersion && key === originalKey) return { ...metadata, createdAt: '2020-01-01T00:00:00Z' }
         return metadata && staleKey && key !== staleKey ? { ...metadata, createdAt: '2020-01-01T00:00:00Z' } : metadata
       } } } },
       media: { serverProcessor: {
         async process(source, _recipe, control) {
           calls++
+          if (pauseProcessing) {
+            pauseProcessing = false
+            processingReached?.()
+            await continueProcessing
+          }
           if (trackInterruption && ++interruptionProcessingCount === 2) {
             trackInterruption = false
             retryProcessingReached?.()
@@ -570,6 +584,19 @@ test('failed or cancelled server processing preserves the original and creates n
       const different = await host.app.media.createServerRendition(rotated, options)
       expect(different.renditionId).not.toBe(first.renditionId)
       expect(await sql`SELECT state FROM public.media_renditions ORDER BY rendition_id`).toEqual([{ state: 'ready' }, { state: 'ready' }])
+
+      // A processor that finishes after the original changes cannot publish bytes for the old version.
+      pauseProcessing = true
+      const lateRecipe = { ...input.recipe, rotation: 3 } as const
+      const lateProcessing = host.app.media.createServerRendition({ ...asset, recipe: lateRecipe }, options)
+      await processingPaused
+      changeSourceVersion = true
+      releaseProcessing?.()
+      await expect(lateProcessing).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect((await host.app.media.renditions(asset, options)).map(entry => entry.renditionId).sort())
+        .toEqual([first.renditionId, different.renditionId].sort())
+      expect(await sql`SELECT state FROM public.media_renditions ORDER BY rendition_id`).toEqual([{ state: 'ready' }, { state: 'ready' }])
+      changeSourceVersion = false
 
       // Interrupt a worker after its bytes reached storage while a same-recipe retry is already processing.
       const interruption = new AbortController()
