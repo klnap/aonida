@@ -384,9 +384,6 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@better-auth/mcp": "1.7.29",
-    "@better-auth/oauth-provider": "1.7.29",
-    "better-auth": "1.7.29",
     "@aonida/cli": "workspace:*",
     "@aonida/mcp": "workspace:*",
     "@aonida/modules": "workspace:*",
@@ -412,20 +409,10 @@
   "description": "The modern headless CMS for editors, developers, and agents.",
   "peerDependencies": {
     "@aws-sdk/client-s3": "^3.1197.0",
-    "@better-auth/mcp": "1.7.29",
-    "@better-auth/oauth-provider": "1.7.29",
-    "better-auth": "1.7.29",
     "sharp": "^0.35.6"
   },
   "peerDependenciesMeta": {
-    "@aws-sdk/client-s3": { "optional": true },
-    "@better-auth/mcp": {
-      "optional": true
-    },
-    "@better-auth/oauth-provider": {
-      "optional": true
-    },
-    "better-auth": {
+    "@aws-sdk/client-s3": {
       "optional": true
     },
     "sharp": {

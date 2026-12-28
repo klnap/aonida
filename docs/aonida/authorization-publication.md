@@ -8,7 +8,7 @@ Publishing is enabled per model with `lifecycle: { drafts: true, revisions: true
 
 ## Authentication and session management
 
-Configure `authentication` in the App config. Use one stable secret per installation, shared by every process, and the canonical public origin. A standard App shares the PostgreSQL pool with authentication. Standalone authentication clients manage their own pool. Development Remote MCP retains its provider and separate connections. Keep it disabled in production. Follow the [production login requirements](installation.md) before opening traffic.
+Configure `authentication` in the App config. Use one stable secret per installation, shared by every process, and the canonical public origin. A standard App shares the PostgreSQL pool with authentication. Standalone authentication clients manage their own pool. Follow the [production login requirements](installation.md) before opening traffic.
 
 A successful login sets an opaque cookie. Only the browser receives the reusable secret. The production cookie has the `__Host-` prefix, Secure, HttpOnly, SameSite=Lax, path / and no Domain. Keep the Dashboard and its API on the same origin. Preserve Host, Origin and Fetch Metadata at ingress. Never log cookies, credential bodies or authorization headers. Browser account responses use no-store. A returned session handle identifies a row for management and cannot authenticate another browser.
 
@@ -277,14 +277,8 @@ Other open clients see changes on refetch, without push or polling.
 
 ## Runtime dependencies and diagnostics
 
-A standard installation uses PostgreSQL, the existing application pool, Node-compatible crypto and the platform build of `@node-rs/argon2`. No OAuth packages, shared cache or background service are needed for login, recovery, password screening, API keys or local MCP. Keep the existing `BETTER_AUTH_SECRET` environment variable or set `authentication.secret`. The historical variable name remains supported to preserve the same secret across replicas.
+A standard installation uses PostgreSQL, the existing application pool, Node-compatible crypto and the platform build of `@node-rs/argon2`. No OAuth packages, shared cache or background service are needed for login, recovery, password screening, API keys or local MCP. Set `AONIDA_AUTH_SECRET` or configure `authentication.secret`. See [the upgrade instructions](installation.md#upgrading-the-session-secret-setting).
 
-For development Remote MCP only, install the optional peers before configuring `remoteMcp` in the App.
-
-```sh
-bun add better-auth@1.7.29 @better-auth/mcp@1.7.29 @better-auth/oauth-provider@1.7.29
-```
-
-These packages provide client registration, consent, authorization codes, token verification, rotation and revocation. Aonida validates the browser session before supplying a signed reference to the provider. This does not enable another browser sign-in endpoint. Production Remote MCP remains unavailable.
+Remote MCP is unavailable. Remove the `remoteMcp` setting and use local MCP over stdio with a scoped Management API credential. Remote access requires a separately approved authorization design.
 
 The authentication logger samples the first and every 256th occurrence of each fixed event per instance. Compare `identity.loaded`, `identity.reused` and `identity.denied` with `grants.hit`, `grants.compiled` and `grants.bypassed`. Check `hash.queued`, `hash.saturated` and `rate.denied` for pressure. Samples carry counts without identifiers. Use the audit trail for individual administrative changes.

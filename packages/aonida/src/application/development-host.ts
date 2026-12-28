@@ -40,7 +40,8 @@ export class DevelopmentHost<T extends DevelopmentResource> {
     if (!signal) return this.#pending
     const cancelled = Promise.withResolvers<never>()
     const abort = () => cancelled.reject(signal.reason)
-    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
     try { return await Promise.race([this.#pending, cancelled.promise]) }
     finally { signal.removeEventListener('abort', abort) }
   }
@@ -55,7 +56,7 @@ export class DevelopmentHost<T extends DevelopmentResource> {
     const generation = { revision, resource }
     this.#active = generation
     if (previous) await previous.resource.close()
-    return this.#active === generation ? generation : undefined
+    return this.#active === generation && revision === this.#revision ? generation : undefined
   }
 
   close() {

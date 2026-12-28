@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { afterEach, expect, test, vi } from 'vite-plus/test'
-import { hashPassword } from 'better-auth/crypto'
+import { hashPassword } from '../../../tooling/testing/legacy-password.js'
 import { createPasswordCodec, passwordScreen } from './password.js'
 
 afterEach(() => vi.unstubAllGlobals())
