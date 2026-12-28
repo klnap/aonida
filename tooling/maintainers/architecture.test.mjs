@@ -47,11 +47,8 @@ test('generic registration and browser code cannot acquire private native implem
 
 test('new Dashboard modules must enter through extension registration', () => {
   const build = readFileSync('packages/aonida/src/application/dashboard-build.ts', 'utf8')
-  const list = build.match(/const nativeModules = (\[[^\]]*\])/)
-  expect(list).toBeTruthy()
-  const legacy = new Set([
-    'content', 'auth', 'taxonomy', 'media', 'localization', 'jobs', 'notifications',
-    'comments', 'content-transfer',
-  ])
-  for (const id of JSON.parse(list[1].replaceAll("'", '"'))) expect(legacy.has(id)).toBe(true)
+  expect(build).not.toMatch(/import native|const nativeModules|aonida\/dashboard\/modules\/|moduleDashboardDirectories\.(?:includes|filter)/)
+  expect(build).toContain('features?.resolved')
+  expect(build.match(/moduleDashboardDirectories/g)).toHaveLength(2)
+  expect(build).toContain('...moduleDashboardDirectories.map(id => resolve(sourceDirectory')
 })

@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, test } from 'vite-plus/test'
 import { writeFeatureManifest, writeFeatureManifestTo } from './feature-discovery.js'
-import type { FeatureManifest } from './feature-discovery.js'
+import { dashboardModules } from './dashboard-build.js'
+import type { FeatureDiscovery, FeatureManifest } from './feature-discovery.js'
+
+const defaults = ['content', 'auth', 'taxonomy', 'media', 'localization', 'jobs', 'notifications', 'comments', 'content-transfer']
+  .map(name => ({ owner: 'module:' + name, kind: 'dashboard', name: 'dashboard', environment: 'browser', source: 'aonida/dashboard/modules/' + name }))
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
@@ -51,7 +55,7 @@ test('discovers only app and explicitly registered local module companions with 
   const result = runDiscovery<{ manifest: { entries: unknown[] } }>('console.log(JSON.stringify(await discoverFeatures(input)))', discoveryInput)
   expect(runDiscovery<string[]>('console.log(JSON.stringify(await registeredModuleRoots(input)))', join(root, 'app.config.ts')))
     .toEqual([join(root, 'modules/editorial')])
-  expect(result.manifest.entries).toEqual([
+  expect(result.manifest.entries).toEqual([...defaults,
     { owner: 'application', kind: 'dashboard', name: 'dashboard', environment: 'browser', source: 'dashboard.tsx' },
     { owner: 'module:editorial', kind: 'dashboard', name: 'dashboard', environment: 'browser', source: 'modules/editorial/dashboard/index.tsx' },
     { owner: 'module:editorial', kind: 'translation', name: 'en', environment: 'browser', source: 'modules/editorial/dashboard/i18n/en.ts', channel: 'dashboard' },
@@ -67,7 +71,7 @@ test('explicit app dashboard entry takes precedence over conventional fallback',
   const result = runDiscovery<{ manifest: { entries: unknown[] } }>('console.log(JSON.stringify(await discoverFeatures(input)))', {
     root, source: join(root, 'app.config.ts'), config: { dashboard: { entry: './custom.tsx' } },
   })
-  expect(result.manifest.entries).toEqual([{ owner: 'application', kind: 'dashboard', name: 'dashboard', environment: 'browser', source: 'custom.tsx' }])
+  expect(result.manifest.entries).toEqual([...defaults, { owner: 'application', kind: 'dashboard', name: 'dashboard', environment: 'browser', source: 'custom.tsx' }])
 })
 
 test('incremental add, rename and delete resolve to the same bytes as a clean scan', async () => {
@@ -78,14 +82,14 @@ test('incremental add, rename and delete resolve to the same bytes as a clean sc
   const scan = () => runDiscovery<{ manifest: FeatureManifest }>('console.log(JSON.stringify(await discoverFeatures(input)))', {
     root, source: join(root, 'app.config.ts'), config: { modules: [{ name: 'editorial' }] },
   })
-  expect(scan().manifest.entries).toEqual([])
+  expect(scan().manifest.entries).toEqual(defaults)
   await writeFile(join(root, 'modules/editorial/dashboard/index.tsx'), 'export default {}')
   await writeFile(join(root, 'modules/editorial/dashboard/i18n/en.ts'), 'export default {}')
-  expect(scan().manifest.entries).toHaveLength(2)
+  expect(scan().manifest.entries).toHaveLength(defaults.length + 2)
   await rename(join(root, 'modules/editorial/dashboard/i18n/en.ts'), join(root, 'modules/editorial/dashboard/i18n/pl.ts'))
   await rm(join(root, 'modules/editorial/dashboard/index.tsx'))
   const incremental = scan().manifest
-  expect(incremental.entries).toEqual([{ owner: 'module:editorial', kind: 'translation', name: 'pl', environment: 'browser', source: 'modules/editorial/dashboard/i18n/pl.ts', channel: 'dashboard' }])
+  expect(incremental.entries).toEqual([...defaults, { owner: 'module:editorial', kind: 'translation', name: 'pl', environment: 'browser', source: 'modules/editorial/dashboard/i18n/pl.ts', channel: 'dashboard' }])
   await writeFeatureManifestTo(join(root, '.aonida/features.json'), incremental)
   const clean = scan().manifest
   expect(await readFile(join(root, '.aonida/features.json'), 'utf8')).toBe(`${JSON.stringify(clean, null, 2)}\n`)
@@ -107,10 +111,20 @@ test('package consumer companion paths remain package-relative and browser/serve
   await writeFile(join(packageRoot, 'notifications/emails/i18n/en.ts'), 'export default {}')
   await writeFile(join(root, 'app.config.ts'), "import { Config } from 'aonida'\nimport Editorial from '@demo/editorial'\nexport default Config({ modules: [Editorial] })\n")
   const discoveryInput = { root, source: join(root, 'app.config.ts'), config: { modules: [{ name: 'editorial' }] } }
-  const result = runDiscovery<{ manifest: { entries: { source: string; environment: string }[] } }>(
+  const result = runDiscovery<FeatureDiscovery>(
     'console.log(JSON.stringify(await discoverFeatures(input)))', discoveryInput,
   )
+  const host = dashboardModules(result)
+  expect(host.sources).toEqual([...defaults.map(entry => entry.source), 'package:@demo/editorial#dashboard/index.tsx'])
+  expect(host.featureImports).toContain(JSON.stringify(join(packageRoot, 'dashboard/index.tsx')))
+  expect(host.featureImports).not.toMatch(/notifications\/emails|src\/index/)
+  const disabled = runDiscovery<FeatureDiscovery>('console.log(JSON.stringify(await discoverFeatures(input)))', {
+    ...discoveryInput, config: { modules: [{ name: 'editorial', enabled: false }] },
+  })
+  expect(dashboardModules(disabled).featureImports).not.toContain('@demo/editorial')
+  expect(dashboardModules(result)).toEqual(host)
   expect(result.manifest.entries.map(({ source, environment }) => [source, environment])).toEqual([
+    ...defaults.map(entry => [entry.source, entry.environment]),
     ['package:@demo/editorial#dashboard/index.tsx', 'browser'],
     ['package:@demo/editorial#dashboard/i18n/en.ts', 'browser'],
     ['package:@demo/editorial#notifications/emails/i18n/en.ts', 'server'],
@@ -190,5 +204,23 @@ test('ignores companion symlinks outside the registered owner', async () => {
   const source = join(root, 'app.config.ts')
   await writeFile(source, "import { Config } from 'aonida'\nimport Editorial from './editorial/index.js'\nexport default Config({ modules: [Editorial] })")
   const input = { root, source, config: { modules: [{ name: 'editorial' }] } }
-  expect(runDiscovery('console.log(JSON.stringify((await discoverFeatures(input)).manifest.entries))', input)).toEqual([])
+  expect(runDiscovery('console.log(JSON.stringify((await discoverFeatures(input)).manifest.entries))', input)).toEqual(defaults)
+})
+
+test('Dashboard activation is isolated and duplicate native owner sources fail before mounting', async () => {
+  const root = await project()
+  const source = join(root, 'app.config.ts')
+  const owner = join(root, 'jobs')
+  await mkdir(join(owner, 'dashboard'), { recursive: true })
+  await writeFile(join(owner, 'index.ts'), "throw new Error('server-only sentinel')")
+  await writeFile(source, "import { Config } from 'aonida'\nimport Jobs from './jobs/index.js'\nexport default Config({ modules: [Jobs] })")
+  const discover = (enabled: boolean) => runDiscovery<FeatureManifest>(
+    'console.log(JSON.stringify((await discoverFeatures(input)).manifest))',
+    { root, source, config: { modules: [{ name: 'jobs', enabled }] } },
+  )
+  const active = discover(true)
+  expect(discover(false).entries).toEqual(defaults.filter(entry => entry.owner !== 'module:jobs'))
+  expect(active.entries).toEqual(defaults)
+  await writeFile(join(owner, 'dashboard/index.tsx'), 'export default {}')
+  expect(() => discover(true)).toThrow(/module:jobs.*aonida\/dashboard\/modules\/jobs.*jobs\/dashboard\/index.tsx/)
 })

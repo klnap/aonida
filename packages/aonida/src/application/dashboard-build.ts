@@ -59,8 +59,15 @@ async function browserPath(root: string, host: string, path: string, key: string
   return specifier.startsWith('.') ? specifier : `./${specifier}`
 }
 
-const nativeModules = ['content', 'auth', 'taxonomy', 'media', 'localization', 'jobs', 'notifications', 'comments', 'content-transfer']
-const moduleDashboardDirectories = [...nativeModules, 'ordering', 'redirects']
+// Development also needs shared UI directories that do not register extensions.
+const moduleDashboardDirectories = ['content', 'auth', 'taxonomy', 'media', 'localization', 'jobs', 'notifications', 'comments', 'content-transfer', 'ordering', 'redirects']
+
+export function dashboardModules(features?: FeatureDiscovery) {
+  const moduleEntries = (features?.resolved ?? []).filter(entry => entry.environment === 'browser' && entry.kind === 'dashboard' && entry.owner.startsWith('module:'))
+  const featureImports = moduleEntries.map((entry, index) => `import feature${index} from ${JSON.stringify(entry.specifier ?? entry.file)}`).join('\n')
+  const extensions = moduleEntries.map((_, index) => `feature${index}`).join(', ')
+  return { featureImports, extensions, sources: moduleEntries.map(entry => entry.source) }
+}
 
 async function dashboardConfig(project: AppConfig, root: string, sourceDirectory?: string, features?: FeatureDiscovery, report?: (error: Error) => void): Promise<InlineConfig> {
   function browserBoundary(): PluginOption {
@@ -94,12 +101,7 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
   const translations = { find: /^react-i18next$/, replacement: fileURLToPath(import.meta.resolve('react-i18next')) }
   const browserEntry = project.dashboard?.entry
   const applicationEntry = features?.resolved.find(entry => entry.owner === 'application' && entry.kind === 'dashboard')
-  const nativeImports = nativeModules.map((id, index) =>
-    `import native${index} from 'aonida/dashboard/modules/${id}'`).join('\n')
-  const moduleEntries = (features?.resolved ?? []).filter(entry => entry.kind === 'dashboard' && entry.owner.startsWith('module:') &&
-    !nativeModules.includes(entry.owner.slice('module:'.length)))
-  const featureImports = moduleEntries.map((entry, index) => `import feature${index} from ${JSON.stringify(entry.file)}`).join('\n')
-  const nativeExtensions = [...nativeModules.map((_, index) => `native${index}`), ...moduleEntries.map((_, index) => `feature${index}`)].join(', ')
+  const { featureImports, extensions, sources } = dashboardModules(features)
   const dependencies = Object.fromEntries((project.modules ?? []).filter(item => item.enabled !== false).map(item =>
     [item.name, [...(item.modules?.required ?? []), ...(item.modules?.optional ?? [])]]))
   const stylesheet = project.dashboard?.styles
@@ -124,10 +126,17 @@ async function dashboardConfig(project: AppConfig, root: string, sourceDirectory
     writeFile(resolve(host, 'index.html'), html.replace('__AONIDA_FAVICON__', `./${iconName}`)),
     writeFile(resolve(host, 'main.js'), `import { diagnosticsDashboardPage, mountDashboard } from 'aonida/dashboard'
 import ${JSON.stringify(css)}
-${nativeImports}
 ${featureImports}
 ${extension}
-mountDashboard(document.getElementById('root'), { ...config, pages: [diagnosticsDashboardPage, ...(config.pages ?? [])] }, [${nativeExtensions}], ${JSON.stringify(dependencies)})
+const contributions = [${extensions}]
+const sources = ${JSON.stringify(sources)}
+const owners = new Map()
+for (const [index, contribution] of contributions.entries()) {
+  const previous = owners.get(contribution.id)
+  if (previous) throw new Error('Duplicate Dashboard extension ' + contribution.id + ': ' + previous + ' and ' + sources[index])
+  owners.set(contribution.id, sources[index])
+}
+mountDashboard(document.getElementById('root'), { ...config, pages: [diagnosticsDashboardPage, ...(config.pages ?? [])] }, contributions, ${JSON.stringify(dependencies)})
 `),
   ])
   return {
