@@ -71,6 +71,8 @@ if (argv[0] === 'models:list') argv[0] = 'models'
 if (argv[0] === 'search' && ['status', 'reindex'].includes(argv[1] ?? '')) argv.splice(0, 2, 'search:' + argv[1])
 const resultFile = process.env.AONIDA_CLI_RESULT
 delete process.env.AONIDA_CLI_RESULT
+const preflight = argv[0] === 'config:validate' && process.env.AONIDA_DEV_PREFLIGHT === '1'
+delete process.env.AONIDA_DEV_PREFLIGHT
 let phase: 'configuration' | 'startup' | 'dashboard' = 'configuration'
 const watchWorker = argv[0] === '__dev-worker'
 const reloadFacades = 76
@@ -203,9 +205,12 @@ async function run(): Promise<number> {
   const discoveryCommand = ['config:validate', 'app:info', 'types:generate', 'build'].includes(command) || watchWorker
   const features = discoveryCommand ? await discoverFeatures({ root, source, config }) : undefined
   if (command === 'build') compileAppSchema(config)
-  const defaults: DashboardDefaults = features ? await writeTranslationCatalogs(root, features) : {}
+  // The supervisor discards this directory even if a candidate is killed mid-write.
+  // Only a serving worker may publish a development manifest and catalogs.
+  const artifactRoot = preflight && resultFile ? dirname(resultFile) : root
+  const defaults: DashboardDefaults = features ? await writeTranslationCatalogs(artifactRoot, features) : {}
   if (features && command !== 'build') {
-    await writeFeatureManifest(root, features.manifest)
+    await writeFeatureManifest(artifactRoot, features.manifest)
   }
   if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
     requireProductionLogin(config)
@@ -689,7 +694,7 @@ async function watchDevelopment(): Promise<number> {
       directory = await mkdtemp(join(tmpdir(), 'aonida-dev-candidate-'))
       const resultFile = join(directory, 'result.json')
       if (stop.signal.aborted || requested !== candidate) return
-      const environment: NodeJS.ProcessEnv = { ...process.env, AONIDA_CLI_RESULT: resultFile }
+      const environment: NodeJS.ProcessEnv = { ...process.env, AONIDA_CLI_RESULT: resultFile, AONIDA_DEV_PREFLIGHT: '1' }
       delete environment.AONIDA_DEV_SUPERVISOR
       const validation = Bun.spawn([process.execPath, fileURLToPath(import.meta.url), 'config:validate', '--json'], {
         cwd: root, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', env: environment,

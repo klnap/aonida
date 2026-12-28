@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -47,6 +47,11 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       exited = new Promise((resolve) => child!.once('exit', resolve))
       const ready = await waitForStatus(value => value.revision === 1 && value.phase === 'ready')
       expect(ready).toMatchObject({ activeRevision: 1, workerPid: expect.any(Number) })
+      const activeArtifacts = () => ['features.json', 'i18n-dashboard.ts', 'i18n-server.ts'].map(name => {
+        const path = join(cwd, '.aonida', name)
+        return { name, contents: readFileSync(path, 'utf8'), inode: statSync(path).ino }
+      })
+      const before = activeArtifacts()
       const previousWorkerPid = ready.workerPid as number
       expect((await fetch('http://127.0.0.1:' + port + '/health/live')).status).toBe(200)
 
@@ -59,8 +64,9 @@ test('dev keeps a ready worker serving through invalid edits and replaces it aft
       writeFileSync(config, 'export default { broken: [\n')
       const failedAgain = await waitForStatus(value => Number(value.revision) > Number(invalid.revision) && value.code === 'SOURCE_SYNTAX_ERROR')
       expect(failedAgain).toMatchObject({ activeRevision: 1, workerPid: previousWorkerPid })
-      writeFileSync(config, "export default { modules: [{ name: 'orders', modules: { required: ['inventory'] } }] }\n")
+      writeFileSync(config, "export default { dashboard: { entry: 'app.config.ts' }, modules: [{ name: 'orders', modules: { required: ['inventory'] } }] }\n")
       const missing = await waitForStatus(value => Number(value.revision) > Number(failedAgain.revision) && value.code === 'MISSING_DEPENDENCY')
+      expect(activeArtifacts()).toEqual(before)
       expect(missing).toMatchObject({ activeRevision: 1, workerPid: previousWorkerPid, dependencyChain: ['orders', 'inventory'] })
       expect((await fetch('http://127.0.0.1:' + port + '/health/live')).status).toBe(200)
       writeFileSync(config, 'export default {}\n')
