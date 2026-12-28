@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Job } from '../../src/index.js'
+import { Job, Operation } from '../../src/index.js'
 
 export function hostJob(receipts: string[]) {
   return Job({
@@ -11,3 +11,9 @@ export function hostJob(receipts: string[]) {
     },
   })
 }
+
+export const requestIdentity = Operation.query({
+  input: z.object({}),
+  access: { permission: 'documents:read' },
+  run: ({ ctx }) => ({ email: ctx.user?.email, locale: ctx.locale ?? null }),
+})
