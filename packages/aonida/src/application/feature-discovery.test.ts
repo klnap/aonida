@@ -95,6 +95,39 @@ test('incremental add, rename and delete resolve to the same bytes as a clean sc
   expect(await readFile(join(root, '.aonida/features.json'), 'utf8')).toBe(`${JSON.stringify(clean, null, 2)}\n`)
 })
 
+test('removing a registered owner removes its feature entries and watch root from the next generation', async () => {
+  const root = await project()
+  const owner = join(root, 'modules/editorial')
+  await mkdir(join(owner, 'dashboard/i18n'), { recursive: true })
+  await writeFile(join(owner, 'index.ts'), "import { Module } from 'aonida'\nexport default Module({ name: 'editorial' })")
+  await writeFile(join(owner, 'dashboard/index.tsx'), 'export default {}')
+  await writeFile(join(owner, 'dashboard/i18n/en.ts'), 'export default {}')
+  const source = join(root, 'app.config.ts')
+  const configure = (enabled: boolean) => writeFile(source, enabled
+    ? "import { Config } from 'aonida'\nimport Editorial from './modules/editorial/index.js'\nexport default Config({ modules: [Editorial] })"
+    : "import { Config } from 'aonida'\nexport default Config({ modules: [] })")
+  const scan = (enabled: boolean) => {
+    const input = { root, source, config: { modules: enabled ? [{ name: 'editorial' }] : [] } }
+    return {
+      manifest: runDiscovery<FeatureManifest>('console.log(JSON.stringify((await discoverFeatures(input)).manifest))', input),
+      roots: runDiscovery<string[]>('console.log(JSON.stringify(await registeredModuleRoots(input)))', source),
+    }
+  }
+  await configure(true)
+  expect(scan(true)).toMatchObject({
+    manifest: { entries: [...defaults, { owner: 'module:editorial', kind: 'dashboard', name: 'dashboard', environment: 'browser', source: 'modules/editorial/dashboard/index.tsx' }, { owner: 'module:editorial', kind: 'translation', name: 'en', environment: 'browser', source: 'modules/editorial/dashboard/i18n/en.ts', channel: 'dashboard' }] },
+    roots: [owner],
+  })
+
+  await configure(false)
+  const removed = scan(false)
+  expect(removed.manifest.entries).toEqual(defaults)
+  expect(removed.roots).toEqual([])
+  const manifestPath = join(root, '.aonida/features.json')
+  await writeFeatureManifestTo(manifestPath, removed.manifest)
+  expect(JSON.parse(await readFile(manifestPath, 'utf8'))).toEqual(removed.manifest)
+})
+
 test('package consumer companion paths remain package-relative and browser/server entries stay separated', async () => {
   const root = await project()
   const packageRoot = join(root, 'node_modules/@demo/editorial')
