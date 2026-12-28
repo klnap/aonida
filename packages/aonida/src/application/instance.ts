@@ -200,6 +200,7 @@ export type AppImportExport = Pick<ImportExportAPI, 'inspect'> & {
 }
 
 export interface MediaUploadInput {
+  readonly destination?: string
   readonly file: File
   readonly model?: string
   readonly data?: import('../../../modules/media/api.js').MediaUploadInput['data']
@@ -751,12 +752,12 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     }),
     email: Object.freeze({ ...services.email, send: tracked(services.email.send) }),
     media: Object.freeze<Media>({
-      upload: ({ file, model, data = {} }, options) => {
+      upload: ({ file, model, destination, data = {} }, options) => {
         const uploads = services.schema.models.filter(candidate => candidate.upload)
         const target = model === undefined && uploads.length === 1 ? uploads[0] : uploads.find(item => item.id === model)
         return mediaCall(options, 'uploadMediaFile', [target?.id], context => {
           if (!target) throw new OperationError('INVALID_MODEL', 'Select one registered upload model.')
-          return services.media.upload({ model: target.id, data, context, filename: file.name, contentType: file.type, body: file.stream() })
+          return services.media.upload({ model: target.id, ...(destination !== undefined && { destination }), data, context, filename: file.name, contentType: file.type, get body() { return file.stream() } })
         })
       },
       list: async (input = {}, options) => {

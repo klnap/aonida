@@ -70,7 +70,7 @@ export function MediaUploadAction({ client, models, enabled, label, variant, col
 
 const uploadColors = { waiting: 'grey', uploading: 'blue', complete: 'green', failed: 'red', stopped: 'grey', unknown: 'orange' } as const
 type Status = keyof typeof uploadColors
-interface Upload { id: string; file: File; model: string; status: Status; progress?: number; error?: unknown; transfer?: UploadTransfer }
+interface Upload { destination?: string; id: string; file: File; model: string; status: Status; progress?: number; error?: unknown; transfer?: UploadTransfer }
 
 export function MediaUploadQueue({ client, models, collection, kinds, droppedFiles, onUploaded, onAssetUploaded, onBusyChange }: {
   client: DashboardClient
@@ -88,6 +88,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
   const id = useId()
   const fileInput = useRef<HTMLInputElement>(null)
   const [target, setTarget] = useState('')
+  const [choice, setChoice] = useState('')
   const [uploads, setUploads] = useState<Upload[]>([])
   const [busy, setBusy] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -97,6 +98,9 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
   const consumed = useRef<readonly File[] | undefined>(undefined)
   const stop = useRef(false)
   const model = models.find(item => item.id === (collection ?? target)) ?? (models.length === 1 ? models[0] : undefined)
+  const destinations = model?.upload?.destinations
+  const destination = destinations?.length === 1 ? destinations[0] : destinations?.includes(choice) ? choice : model?.upload?.defaultDestination
+  const needsDestination = destinations !== undefined && !destination
   const complete = uploads.filter(item => item.status === 'complete').length
 
   async function run(items: Upload[]) {
@@ -119,6 +123,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
         activeUploads.current.set(job.id, controller)
         try {
           const result = await client.uploadAsset(job.model, job.file, undefined, kinds, {
+            ...(job.destination && { destination: job.destination }),
             ...(job.transfer ? { transfer: job.transfer } : {}),
             onTransfer: transfer => setUploads(current => current.map(item => item.id === job.id ? { ...item, transfer } : item)),
             signal: controller.signal,
@@ -176,20 +181,20 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
   }
   function add(files: FileList | readonly File[]) {
     if (running.current || !files.length) return
-    if (!model) { setStatusMessage(message('media.chooseDestination')); return }
+    if (!model || needsDestination) { setStatusMessage(message('media.chooseDestination')); return }
     if (files.length > 100) { setStatusMessage(message('media.uploadLimit')); return }
     setStatusMessage(undefined)
     const batch = [...files].map((file): Upload => ({
-      id: crypto.randomUUID(), file, model: model.id, status: 'waiting',
+      id: crypto.randomUUID(), file, model: model.id, status: 'waiting', ...(destination && { destination }),
     }))
     setUploads(batch)
     void run(batch)
   }
   useEffect(() => {
-    if (!model || !droppedFiles || consumed.current === droppedFiles) return
+    if (!model || needsDestination || !droppedFiles || consumed.current === droppedFiles) return
     consumed.current = droppedFiles
     add(droppedFiles)
-  }, [droppedFiles, model?.id])
+  }, [droppedFiles, model?.id, needsDestination, destination])
   const retryable = uploads.filter(item => item.status === 'failed' || item.status === 'stopped' || item.status === 'unknown' && item.transfer !== undefined)
   const accept = kinds?.length && !kinds.includes('file')
     ? kinds.map(kind => `${kind}/*`).join(',') : model?.upload?.mimeTypes.join(',')
@@ -203,15 +208,20 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
     }}>
     <div className="flex flex-wrap items-center gap-2">
       {!collection && models.length > 1 && <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Label htmlFor={id}>{t('media.destination')}</Label>
-        <Select size="small" value={model?.id ?? ''} onValueChange={setTarget} disabled={busy}>
+        <Label htmlFor={id}>{t('media.chooseCollection')}</Label>
+        <Select size="small" value={model?.id ?? ''} onValueChange={value => { setChoice(''); setTarget(value) }} disabled={busy}>
           <Select.Trigger id={id} className="w-40 max-w-full min-w-0 [&>span]:truncate"><Select.Value placeholder={t('media.chooseCollection')} /></Select.Trigger>
           <Select.Content>{models.map(option => <Select.Item key={option.id} value={option.id}>{option.label}</Select.Item>)}</Select.Content>
         </Select>
       </div>}
+      {destinations && destinations.length > 1 && <Select size="small" value={destination ?? ''} onValueChange={setChoice} disabled={busy}>
+        <Select.Trigger aria-label={t('media.destination')}><Select.Value placeholder={t('media.destination')} /></Select.Trigger>
+        <Select.Content>{destinations.map(name => <Select.Item key={name} value={name}>{name}</Select.Item>)}</Select.Content>
+      </Select>}
+      {destinations?.length === 0 && <Text size="small">{t('media.unavailableValue')}</Text>}
       <Input ref={fileInput} type="file" multiple hidden aria-label={t('media.chooseFiles')} accept={accept}
         onChange={event => { if (event.currentTarget.files) add(event.currentTarget.files); event.currentTarget.value = '' }} />
-      <Button type="button" size="sm" disabled={!model || busy} onClick={() => fileInput.current?.click()}><Icon icon={icons.action.upload} />{t('media.uploadFiles')}</Button>
+      <Button type="button" size="sm" disabled={!model || needsDestination || busy} onClick={() => fileInput.current?.click()}><Icon icon={icons.action.upload} />{t('media.uploadFiles')}</Button>
       <span className="text-sm text-ui-fg-subtle">{t('media.dropFiles')}</span>
       {statusMessage !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-ui-fg-error">{messageText(t, statusMessage)}</Text>}
     </div>
