@@ -15,7 +15,7 @@ export interface LogEntry {
 export type Logger = (entry: LogEntry) => void
 
 const labels = new Set(['component', 'event', 'operation', 'owner', 'outcome', 'retryClass'])
-const measurements = new Set(['durationMs', 'attempt', 'count', 'models', 'recipients', 'dropped'])
+const measurements = new Set(['durationMs', 'remainingMs', 'attempt', 'count', 'models', 'recipients', 'dropped'])
 const references = new Set(['requestId', 'correlationId', 'executionId', 'jobId', 'runId', 'eventId'])
 const reference = /^(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|op_[0-7][0-9a-hjkmnp-tv-z]{25}|request-[0-9]{1,16})$/i
 

@@ -5,10 +5,16 @@ import type { DatabaseTransaction } from '../database/types.js'
 
 test('after-commit failures cannot be mistaken for a rejected write', async () => {
   const cause = new Error('sensitive')
+  const events: unknown[] = []
   const work = runTransaction({ transaction: async callback => callback({} as DatabaseTransaction) }, async (_, after) => {
     after.push(async () => { throw cause })
+  }, entry => {
+    events.push(entry)
+    throw Error('sink failed')
   })
   await expect(work).rejects.toMatchObject({ outcome: 'committed', code: 'AFTER_COMMIT_FAILED', cause })
+  expect(events).toEqual([{ level: 'error', component: 'transaction', event: 'afterCommit', outcome: 'committed',
+    code: 'AFTER_COMMIT_FAILED', durationMs: expect.any(Number) }])
   const error = new OperationError('INVALID_OPERATION', 'private', { domainCode: 'orders.alreadyShipped', cause })
   expect(JSON.parse(JSON.stringify(error))).toEqual({ category: 'invalid_input', code: 'INVALID_OPERATION', domainCode: 'orders.alreadyShipped' })
 })

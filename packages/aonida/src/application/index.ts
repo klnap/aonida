@@ -77,7 +77,7 @@ export async function startApp(config: AppConfig, options: AppServerOptions) {
     if (auth.remote) endpoint = mountRemoteMcp(app, auth.remote, {
       port: options.port, origin, allowLocalMutations: allowWrites, logger: services.logger,
     })
-    app.route('/', createContentHTTPAPI(services, auth, appInstance.runRequest, config.contentAPI?.anonymous !== false))
+    app.route('/', createContentHTTPAPI(services, auth, appInstance.runRequest, config.contentAPI?.anonymous !== false, config.telemetry ? services.logger : undefined))
     if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(services))
     if (options.assets) {
       const assets = options.assets

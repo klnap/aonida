@@ -64,3 +64,43 @@ test('facade reload exit invalidates an exited worker before the next acquire', 
   expect(start).toHaveBeenCalledTimes(2)
   await host.close()
 })
+
+test('invalidation during previous worker cleanup cannot return a superseded generation', async () => {
+  const closing = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const first = resource(), second = resource(), latest = resource()
+  first.close.mockImplementation(async () => {
+    started.resolve()
+    await closing.promise
+  })
+  const host = new DevelopmentHost(async revision => revision === 1 ? first : revision === 2 ? second : latest)
+  await host.acquire()
+  host.invalidate()
+  const pending = host.acquire()
+  await started.promise
+  host.invalidate()
+  closing.resolve()
+  expect(await pending).toBeUndefined()
+  expect((await host.acquire())?.resource).toBe(latest)
+  expect(first.close).toHaveBeenCalledTimes(1)
+  expect(second.close).toHaveBeenCalledTimes(1)
+  expect(latest.close).not.toHaveBeenCalled()
+  await host.close()
+})
+
+test('cancellation during the synchronous part of startup only rejects that waiter', async () => {
+  const controller = new AbortController()
+  const worker = resource()
+  const start = vi.fn(async () => {
+    controller.abort()
+    return worker
+  })
+  const host = new DevelopmentHost(start)
+  const cancelled = host.acquire(controller.signal)
+  const survivor = host.acquire()
+  await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+  expect((await survivor)?.resource).toBe(worker)
+  expect(start).toHaveBeenCalledTimes(1)
+  await host.close()
+  expect(worker.close).toHaveBeenCalledTimes(1)
+})
