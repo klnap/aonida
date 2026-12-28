@@ -690,3 +690,42 @@ test('development OAuth registration accepts only a live Aonida browser session'
     } finally { await auth.close() }
   })
 }, 30000)
+
+test('retries preserve recovery issuance, while supersession and expiry revoke it', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://account.example.test'
+    const email = 'recovery@example.test'
+    const logs: LogEntry[] = []
+    const tokens: string[] = []
+    const delivery = createEmailService({
+      from: 'sender@example.test',
+      adapter: { name: 'capture', delivers: true, async send(message) {
+        expect(message.to).toBe(email)
+        tokens.push(/reset-password#token=([\w-]+)/.exec(message.html ?? '')?.[1] ?? '')
+        return tokens.length === 1 ? { accepted: false, disposition: 'retryable' } : { accepted: true }
+      } },
+    })
+    const auth = createAuthentication({
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true, dashboardPath: '/control',
+      secret: crypto.randomUUID(), logger: entry => logs.push(entry), email: createAuthenticationEmailService(delivery),
+    })
+    const post = (path: string, body: object) => auth.handle(new Request(origin + '/api/auth/' + path, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }), '127.0.0.1')
+    try {
+      await auth.provisionSuperAdmin({ name: 'Recovery', email, password: crypto.randomUUID() })
+      const issue = () => post('request-password-reset', { email })
+      const reset = (token: string) => post('reset-password', { token, newPassword: crypto.randomUUID() })
+      expect((await issue()).status).toBe(200)
+      expect(tokens.length === 2 && !!tokens[0] && tokens[0] === tokens[1]).toBe(true)
+      expect(await sql`SELECT id FROM public.verification WHERE identifier LIKE 'recovery:%'`).toHaveLength(1)
+      expect((await issue()).status).toBe(200)
+      expect(!!tokens[2] && tokens[2] !== tokens[0]).toBe(true)
+      expect((await reset(tokens[0]!)).status).toBe(400)
+      await sql`UPDATE public.verification SET "expiresAt" = clock_timestamp() - interval '1 minute' WHERE identifier LIKE 'recovery:%'`
+      expect((await reset(tokens[2]!)).status).toBe(400)
+      expect(tokens.some(token => JSON.stringify(logs).includes(token))).toBe(false)
+    } finally { await auth.close() }
+  })
+}, 30_000)
