@@ -1,12 +1,12 @@
-import { submitChannel } from './channel-delivery.js'
-import type { DeliveryStore } from './channel-types.js'
+import { channelJobName } from './channel-delivery.js'
+import type { DeliveryAttempt, DeliveryIdentity, DeliveryState, DeliveryStore } from './channel-types.js'
 import { renderNotificationEmail } from './localized-email.js'
 import { z } from 'zod'
 import { Job, JobError } from '../jobs/jobs.js'
 import type { JsonValue } from 'aonida/models'
 import type { DatabaseTransaction } from 'aonida/database'
 export { canDeliverCommentEmail } from './inbox-access.js'
-import type { NotificationEmailDelivery, NotificationEmailEnqueueInput, NotificationEmailJobInput, NotificationEmailRecipient } from './types.js'
+import type { NotificationStorage, NotificationEmailDelivery, NotificationEmailEnqueueInput, NotificationEmailJobInput, NotificationEmailRecipient } from './types.js'
 import { NotificationRegistry } from './registry.js'
 
 const jobName = 'notifications.email.deliver'
@@ -114,4 +114,64 @@ async function idempotencyIdentity(recipientId: string, key: string): Promise<st
   const bytes = new TextEncoder().encode(`${recipientId}\0${key}`)
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   return `notification-email:${[...digest].map(value => value.toString(16).padStart(2, '0')).join('')}`
+}
+
+type Submission = Exclude<DeliveryState, 'delivered'>
+
+/** Commit a one-use attempt before external IO. A lost response remains unknown, even on worker restart. */
+async function submitChannel(store: DeliveryStore, identity: DeliveryIdentity,
+  submit?: (attempt: DeliveryAttempt) => Promise<Submission>) {
+  const attempt = { ...identity, attemptId: crypto.randomUUID() }
+  if (!await store.claim({ ...attempt, skipped: !submit })) {
+    const current = await store.status(identity)
+    if (current && ['accepted', 'delivered', 'skipped'].includes(current.state)) return current.state
+    throw new JobError('Submission already claimed.', { retryable: false, code: 'CHANNEL_ALREADY_CLAIMED' })
+  }
+  if (!submit) return 'skipped'
+  let state: Submission
+  try {
+    const result = await submit(attempt)
+    state = ['accepted', 'retryable', 'terminal', 'skipped'].includes(result) ? result : 'unknown'
+  } catch { state = 'unknown' }
+  await store.settle({ ...attempt, state })
+  if (state !== 'accepted' && state !== 'skipped') throw new JobError('Notification channel did not confirm acceptance.', {
+    retryable: state === 'retryable', code: 'CHANNEL_' + state.toUpperCase(),
+  })
+  return state
+}
+
+export function channelJob(registry: NotificationRegistry, storage: NotificationStorage, deliveries: DeliveryStore,
+  eligible: (userId: string, category: string, resource: NotificationEmailJobInput['resource']) => Promise<unknown>) {
+  return Job({
+    name: channelJobName,
+    input: jobInput.extend({ channel: z.string().min(1).max(127), deliveryId: z.string().regex(/^[a-f0-9]{64}$/) }),
+    maxAttempts: 5, timeoutMs: 60_000, manualRetry: false,
+    async run({ input, ctx }) {
+      const definition = registry.get(input.type)
+      const adapter = registry.channel(input.channel)
+      if (!definition || !adapter || !definition.channels.includes(adapter.id) || !definition.validate(input.data))
+        throw new JobError('Notification channel unavailable.', { retryable: false, code: 'CHANNEL_INVALID' })
+      const { recipientId, data, type, deliveryId } = input
+      const resource = input.resource as NotificationEmailJobInput['resource']
+      const identity = { deliveryId, channel: adapter.id }
+      const consent = async () => (await storage.preferences(recipientId)).some(item =>
+        item.category === definition.category && item.channel === adapter.id && item.enabled)
+      if (!await eligible(recipientId, definition.category, resource) || !await consent())
+        return { state: await submitChannel(deliveries, identity) }
+      let destination: string | undefined
+      try {
+        const target = await adapter.resolve(recipientId)
+        if (target?.verified === true && typeof target.destination === 'string' && target.destination.trim() &&
+            (adapter.id !== 'sms' || /^\+[1-9]\d{6,14}$/.test(target.destination)) && adapter.validate(target.destination) === true)
+          destination = target.destination
+      } catch {
+        throw new JobError('Notification destination unavailable.', { retryable: false, code: 'CHANNEL_RESOLUTION_FAILED' })
+      }
+      if (!destination || !await consent()) return { state: await submitChannel(deliveries, identity) }
+      const verified = destination
+      ctx.signal.throwIfAborted()
+      return { state: await submitChannel(deliveries, identity, attempt =>
+        adapter.send({ ...attempt, type, destination: verified, data, resource, signal: ctx.signal })) }
+    },
+  })
 }

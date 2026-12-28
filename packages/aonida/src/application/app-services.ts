@@ -65,10 +65,9 @@ import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { createJobsAPI, createJobTransactionAPI } from "../../../modules/jobs/jobs-runtime.js"
 import { createRedirectAPI, persistPublicationRedirects, validateRedirectConfiguration } from "../../../modules/redirects/redirects.js"
 import type { RedirectAPI } from "../../../modules/redirects/redirects.js"
-import { channelJob } from '../../../modules/notifications/channel-delivery.js'
 import type { NotificationResource as DeliveryResource } from '../../../modules/notifications/types.js'
 import { NotificationRegistry, createNotificationAPI } from "../../../modules/notifications/registry.js"
-import { canDeliverCommentEmail, createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
+import { canDeliverCommentEmail, channelJob, createNotificationEmailDelivery, createNotificationEmailJob } from "../../../modules/notifications/email-delivery.js"
 import type { NotificationAPI } from "../../../modules/notifications/registry.js"
 import { nativeModules } from './native-modules.js'
 import { referenceIndexFingerprint } from '../../../modules/content/integrity.js'
