@@ -36,3 +36,9 @@ Import `createMuxVideoProvider` from `aonida/media/server-processing` on the ser
 3. If the creation result is uncertain, call `provider.recover(operation)`. A unique matching upload yields its identity. A missing match, multiple matches, an incomplete scan beyond 1,000 uploads or a provider failure returns `null`. Keep the operation unresolved. Never infer that creation is safe to repeat.
 4. Pass the server-owned operation including its upload ID to `provider.reconcile(operation)` or `provider.webhook(operation, rawBody, headers)`. Bound the raw request to 1 MiB before buffering. The SDK verifies the original body. Events only trigger a fresh provider read.
 5. Promote only a `ready` result with a signed playback ID. In the promotion transaction recheck the operation, source version and current access policy. Never replace a ready result with a late failure. Authorize the viewer before issuing a playback token. The adapter does not publish assets, expose an HTTP endpoint or issue tokens.
+
+## Preview a public image with per-usage framing
+
+For an explicitly public Sanity image, pass the usage framing as the third argument to the resolver returned by `createSanityPublicMediaUrl` from `aonida/storage/sanity`. Use the oriented dimensions encoded in the Sanity image ID. For example, on a 40 × 80 image, `{ aspectRatio: 1, focalPoint: { x: 0.5, y: 0.1 } }` selects the top 40 × 40 pixels. A second usage can select a different region of the same original.
+
+The resolver emits a CDN rectangle before resizing. For a stored image recipe use `resolveMediaCrop(width, height, framing)` from `aonida/media` as its crop. Both paths round the origin and size to whole pixels and clamp to the remaining frame. Render the already cropped preview without another crop. The ordinary Content API resolver keeps the original URL and separate framing. A preview URL is public and temporary in purpose. Never use it for private delivery or as proof of a persisted rendition.

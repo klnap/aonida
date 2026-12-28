@@ -9,7 +9,7 @@ import { createDashboardOverlay } from './vite-overlay.js'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import type { AppConfig } from './config.js'
-import { forbiddenDashboardImport, type FeatureDiscovery } from './feature-discovery.js'
+import { discoverFeatures, forbiddenDashboardImport, registeredModuleRoots, writeFeatureManifest, type FeatureDiscovery } from './feature-discovery.js'
 import { resolveDashboardI18n } from '../models/i18n.js'
 import { catalogDiagnostic, mergeDashboardDefaults, writeTranslationCatalogs } from './translation-catalogs.js'
 
@@ -39,23 +39,41 @@ function developmentOverlay(): PluginOption {
 }
 
 export function dashboardTranslationHmr(project: AppConfig, root: string, features?: FeatureDiscovery): Plugin {
+  let pending = Promise.resolve()
+  const owns = (graph: FeatureDiscovery, file: string) =>
+    graph.resolved.some(entry => entry.channel === 'dashboard' && resolve(entry.file) === resolve(file))
   return {
     name: 'aonida:dashboard-translation-hmr',
-    configureServer(server) {
-      server.watcher.add(features?.resolved.filter(entry => entry.channel === 'dashboard').map(entry => entry.file) ?? [])
+    async configureServer(server) {
+      if (!features) return
+      const roots = await registeredModuleRoots(resolve(root, 'app.config.ts'))
+      server.watcher.add(roots.map(owner => resolve(owner, 'dashboard/i18n')))
     },
-    async handleHotUpdate({ file, server }) {
-      if (!features?.resolved.some(entry => entry.channel === 'dashboard' && resolve(entry.file) === resolve(file))) return
-      try {
-        const defaults = await writeTranslationCatalogs(root, features)
+    async hotUpdate({ file, server, type }) {
+      if (this.environment.name !== 'client' || !features ||
+          !/(?:^|\/)dashboard\/i18n\/[^/]+\.ts$/.test(file.replaceAll('\\', '/'))) return
+      // Serialize validation and publication, including add/remove bursts from atomic saves.
+      const refresh = pending.then(async () => {
+        const previous = features!
+        const known = owns(previous, file)
+        const next = known && type === 'update' ? previous
+          : await discoverFeatures({ root, source: resolve(root, 'app.config.ts'), config: project })
+        if (!known && !owns(next, file)) return
+        const defaults = await writeTranslationCatalogs(root, next)
+        if (next !== previous) {
+          await writeFeatureManifest(root, next.manifest)
+          features = next
+        }
         const modules = project.modules?.map(module => defaults[module.name]
           ? { ...module, dashboardTranslations: mergeDashboardDefaults(defaults[module.name]!, module.dashboardTranslations) }
           : module) ?? []
         server.ws.send({ type: 'custom', event: 'aonida:dashboard-translations', data: resolveDashboardI18n(project.dashboard?.i18n, modules) })
         return []
-      } catch (error) {
+      })
+      pending = refresh.then(() => undefined, () => undefined)
+      return refresh.catch(error => {
         throw new Error(catalogDiagnostic(error) ?? 'Dashboard translations could not be updated.')
-      }
+      })
     },
   }
 }

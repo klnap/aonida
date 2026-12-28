@@ -47,6 +47,21 @@ export function resolveMediaCrop(sourceWidth: number, sourceHeight: number, fram
   }
 }
 
+/** Map an oriented, normalized crop to whole pixels without crossing the source edge. */
+export function mediaCropPixels(width: number, height: number, crop: MediaCrop) {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1)
+    throw new TypeError('Expected positive integer source dimensions.')
+  const axis = (length: number, start: number, fraction: number) => {
+    if (!Number.isFinite(start) || !Number.isFinite(fraction) || start < 0 || fraction <= 0 || start + fraction > 1 + Number.EPSILON)
+      throw new TypeError('Crop must remain inside the oriented source frame.')
+    const offset = Math.min(length - 1, Math.round(start * length))
+    return { offset, size: Math.max(1, Math.min(length - offset, Math.round(fraction * length))) }
+  }
+  const horizontal = axis(width, crop.x, crop.width)
+  const vertical = axis(height, crop.y, crop.height)
+  return { left: horizontal.offset, top: vertical.offset, width: horizontal.size, height: vertical.size }
+}
+
 /** CSS percentages for positioning a full source within a wrapper clipped to a resolved crop. */
 export function mediaCropStyle(crop: MediaCrop): { readonly left: string; readonly top: string; readonly width: string; readonly height: string } {
   const normalized = normalizeMediaFraming({ crop }).crop!

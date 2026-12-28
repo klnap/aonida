@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream'
+import { mediaCropPixels, resolveMediaCrop, type MediaFraming } from 'aonida/media'
 import type { ContentAPIOptions } from 'aonida/internal'
 import type { StorageAdapter, StorageObjectMetadata } from 'aonida/storage'
 
@@ -132,6 +133,9 @@ export function sanityStorage(options: SanityStorageOptions): StorageAdapter {
   }
 }
 
+type Delivery = NonNullable<ContentAPIOptions['publicMediaUrl']>
+type SanityPublicMediaUrl = (resource: Parameters<Delivery>[0], asset?: Parameters<Delivery>[1], framing?: MediaFraming) => string | undefined
+
 /** Build a public URL resolver for explicitly public Sanity-backed assets. Dataset CDN URLs are public even for private datasets. */
 export function createSanityPublicMediaUrl(options: {
   readonly storageId: string
@@ -139,12 +143,12 @@ export function createSanityPublicMediaUrl(options: {
   readonly dataset: string
   readonly imageWidth?: number
   readonly imageQuality?: number
-}): NonNullable<ContentAPIOptions['publicMediaUrl']> {
+}): SanityPublicMediaUrl {
   const projectId = requiredName(options.projectId, 'projectId', /^[a-z0-9]{1,32}$/)
   const dataset = requiredName(options.dataset, 'dataset', /^[a-z0-9][a-z0-9_-]{0,63}$/)
   if (options.imageWidth !== undefined && (!Number.isSafeInteger(options.imageWidth) || options.imageWidth < 1 || options.imageWidth > 4096)) throw new RangeError('imageWidth must be from 1 to 4096.')
   if (options.imageQuality !== undefined && (!Number.isSafeInteger(options.imageQuality) || options.imageQuality < 1 || options.imageQuality > 100)) throw new RangeError('imageQuality must be from 1 to 100.')
-  return (_resource, asset) => {
+  return (_resource, asset, framing) => {
     if (!asset || asset.storage !== options.storageId || !isSanityAssetId(asset.objectKey)) return undefined
     const match = /^(image|file)-([a-zA-Z0-9]+)-(.+)$/.exec(asset.objectKey)
     if (!match) return undefined
@@ -153,6 +157,12 @@ export function createSanityPublicMediaUrl(options: {
       const dimensions = /^(\d+x\d+)-([a-z0-9]+)$/i.exec(imageTail!)
       if (!dimensions) return undefined
       const url = new URL(`https://cdn.sanity.io/images/${projectId}/${dataset}/${assetHash}-${dimensions[1]}.${dimensions[2]}`)
+      if (framing) {
+        const [width, height] = dimensions[1]!.split('x').map(Number)
+        if (!width || !height || !Number.isSafeInteger(width) || !Number.isSafeInteger(height)) return undefined
+        const rect = mediaCropPixels(width, height, resolveMediaCrop(width, height, framing))
+        url.searchParams.set('rect', [rect.left, rect.top, rect.width, rect.height].join(','))
+      }
       if (options.imageWidth) url.searchParams.set('w', String(options.imageWidth))
       if (options.imageQuality) url.searchParams.set('q', String(options.imageQuality))
       return url.href
