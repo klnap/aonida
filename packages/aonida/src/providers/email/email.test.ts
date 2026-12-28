@@ -53,3 +53,25 @@ describe('native Email Service', () => {
     } finally { await runtime.close() }
   })
 })
+
+test('keeps recipient evidence distinct from acceptance and discards untrusted adapter details', async () => {
+  const first = 'first@example.test'
+  const second = 'second@example.test'
+  const input = { to: [first, second], subject: 'Fixture', text: 'PRIVATE_BODY' }
+  const service = createEmailService({ from: 'sender@example.test', adapter: {
+    name: 'custom', delivers: true,
+    async send() {
+      return { accepted: true, acceptedRecipients: [first], rejectedRecipients: [second],
+        outcomes: [{ address: second, disposition: 'retryable' as const }], messageId: 'private value\nunsafe', detail: 'PRIVATE_BODY' }
+    },
+  } })
+  expect(await service.send(input)).toEqual({ accepted: true, disposition: 'accepted',
+    acceptedRecipients: [first], rejectedRecipients: [second],
+    outcomes: [{ address: second, disposition: 'retryable' }, { address: first, disposition: 'accepted' }] })
+  const aggregate = createEmailService({ from: 'sender@example.test', adapter: {
+    name: 'custom', delivers: true, async send() { return { accepted: true } },
+  } })
+  expect(await aggregate.send(input)).toEqual({ accepted: true, disposition: 'accepted' })
+  await expect(aggregate.send({ ...input, deliveryKey: 'key\r\nheader' })).rejects.toThrow('delivery key')
+  await expect(aggregate.send({ ...input, to: first + ',other' })).rejects.toThrow('recipient')
+})
