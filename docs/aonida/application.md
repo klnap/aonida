@@ -250,11 +250,15 @@ const articleOpened = Event({ name: 'articles.opened', schema: z.object({ id: z.
 export const auditModule = Module({
   name: 'articleAudit',
   events: [articleOpened],
-  subscriptions: [() => events.on(articleOpened, ({ payload, actor }) => {
-    logger({ level: 'info', component: 'article-audit', event: 'article.opened', actor: actor?.id, article: payload.id })
+  subscriptions: [() => events.on(articleOpened, () => {
+    logger({ level: 'info', component: 'article-audit', event: 'article.opened' })
   })],
 })
 ```
+
+Use stable labels for `component` and `event`. The app filters operational entries before they reach a custom logger or JSON output. Free text, payloads, actor IDs and arbitrary extra fields are omitted. A logger failure cannot replace the operation result.
+
+For a direct job enqueue, match the scoped `correlationId` on the `jobs` event `enqueued` to its `executionId`. Find `attempt.finished` events with that execution ID and compare `attempt`, `outcome`, `retryClass` and `durationMs`. An enqueue can return an existing execution when its idempotency key matches.
 
 In-process delivery awaits each handler and rejects emission inside a transaction. For deferred delivery, configure `delivery.outbox`, declare a durable event, and register a stable handler ID in a module shared by the App and worker.
 

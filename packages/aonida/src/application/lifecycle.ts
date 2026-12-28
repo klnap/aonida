@@ -74,7 +74,7 @@ export async function createAppResources(
       resolveUserAccess: userId => services.accessManagement.resolveUser(userId),
       secret: config.authentication?.secret ?? process.env.BETTER_AUTH_SECRET,
       production,
-      logger,
+      logger: services.logger,
       email: security.auth.email(services.email, config.authentication?.email),
       ...(config.remoteMcp ? { remote: config.remoteMcp } : {}),
     }, config.remoteMcp ? undefined : await applicationPool(services.database))
@@ -103,7 +103,7 @@ export async function createAppResources(
           () => outbox.process({ limit: 1, activeHandlers: options.activeHandlers?.() ?? [] }))
         if (Object.values(result).some(count => count > 0)) continue
       } catch {
-        logger({ level: 'error', component: 'outbox', event: 'processing.failed' })
+        services.logger({ level: 'error', component: 'outbox', event: 'processing.failed' })
       }
       await delay(1_000, undefined, { signal: outboxShutdown.signal, ref: false }).catch(() => undefined)
     }
