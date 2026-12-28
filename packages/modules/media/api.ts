@@ -631,6 +631,13 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storage: R
           throw new OperationError('INVALID_OPERATION', 'The processed output metadata could not be verified.', { errorReason: 'mediaFormatInvalid' })
         }
         const file = withInspection({ ...fileDetails(metadata), ...extraction.details }, extraction.inspection)
+        if (source && recipe.kind !== 'audio') {
+          const width = recipe.kind === 'video' ? recipe.output.width ?? recipe.resize?.width : recipe.resize?.width
+          const height = recipe.kind === 'video' ? recipe.output.height ?? recipe.resize?.height : recipe.resize?.height
+          if (width !== undefined && file.width !== width || height !== undefined && file.height !== height) {
+            throw new OperationError('INVALID_OPERATION', 'The processed dimensions do not match the requested output.', { errorReason: 'mediaFormatInvalid' })
+          }
+        }
         const ready: import("../../aonida/src/database/types.js").MediaRenditionRecord = { ...staged, objectKey: metadata.key, state: 'ready', file: source ? { ...file, renditionKey: source.key } : file }
         if (source) {
           source.signal?.throwIfAborted()

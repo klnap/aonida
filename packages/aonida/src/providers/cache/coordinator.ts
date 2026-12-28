@@ -177,8 +177,8 @@ export function createCacheCoordinator<Plan>(provider: CacheProvider, policy: {
     },
     async read(plan: Plan, eligible: boolean, database: VersionSource, deadline: number,
       check: () => void, load: () => Promise<JsonValue>, signal?: AbortSignal,
-      onRepresentation?: (identity: string) => void, partition?: string): Promise<JsonValue> {
-      const requestId = policy.logger && randomUUID()
+      onRepresentation?: (identity: string) => void, partition?: string, readId?: string): Promise<JsonValue> {
+      const requestId = policy.logger && (readId ?? randomUUID())
       const phase = (event: string, outcome: string, start: number) => {
         if (!policy.logger || !requestId) return
         try {
