@@ -566,6 +566,8 @@ export interface BaseModel {
 }
 
 export interface UploadOptions {
+  /** Permitted managed storage purposes. An empty list disables new uploads. */
+  readonly destinations?: readonly string[]
   readonly mimeTypes?: readonly string[]
   readonly maxSizeBytes?: number
 }
