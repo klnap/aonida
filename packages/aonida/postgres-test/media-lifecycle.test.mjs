@@ -1214,6 +1214,13 @@ test('named uploads reject private and ambiguous targets and read by persisted s
     for (const purpose of ['private', 'unknown']) {
       expect(() => compileAppSchema({ models: [asset([purpose])], providers: { storage: stores } })).toThrow('non-private')
     }
+    for (const storage of [
+      { private: transfer.adapter, media: transfer.adapter },
+      { private: transfer.adapter, default: transfer.adapter },
+      { private: { ...transfer.adapter, id: 'local' } },
+    ]) {
+      expect(() => compileAppSchema({ models: [asset(undefined)], providers: { storage } })).toThrow('private transfer storage')
+    }
     const schema = compilePostgresSchema(compileAppSchema({ models, providers: { storage: stores } }))
     const plan = await diffSchema({ url, schema })
     await sql.begin(async tx => { for (const statement of plan) await tx.unsafe(statement) })

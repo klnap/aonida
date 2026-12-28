@@ -898,6 +898,6 @@ bun run aonida module:create editorial --move article --json
 bun run aonida module:create editorial --move article --apply <revision>
 ```
 
-The move reuses the generated model file and replaces its root registration with a module that inherits model defaults. A computed configuration or unfamiliar import requires manual registration. Review the suggested import and array change before editing. A conflict leaves the existing file intact. If interrupted after file creation, inspect both the file and configuration before continuing.
+The move reuses the generated model file and replaces its root registration with a module that inherits model defaults. A computed configuration or unfamiliar import requires manual registration. Review the suggested import and array change before editing. A conflict leaves the existing file intact. The preview lists exact edits to `app.config.ts` in application order, with zero-based UTF-16 offsets and exclusive ends. After an interrupted write, preview again. A `resume` plan registers an identical declaration without rewriting it. Review and apply the new revision.
 
 Generation runs offline. Review schema changes separately with the migration commands.

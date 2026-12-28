@@ -49,3 +49,13 @@ If lending references article, declare editorial as a required dependency in len
 ### Content collection changes
 
 The collection preview and execution path in `modules/content/collection-changes.ts` previously called `effectiveModelLocales` from `localization/localization.ts` at runtime. It now requests the effective policy from the current project's `getModelLocalePolicy` for localized models. Models without locale semantics use an empty locale list. The remaining `ProjectAPI` import is erased. The runtime inventory no longer grants this pair an exception.
+
+### Content health
+
+The Management API resolves effective model locales inside the same document read transaction as the health page. It skips the registry read for empty pages and unlocalized models. Content receives the locale codes alongside the selected language. This removes the runtime import of `effectiveModelLocales` from `localization/localization.ts` in `content/health.ts`.
+
+### Public content changes
+
+The application host binds Content’s projection and enqueue functions once per installation. Execution passes the active database transaction into both calls. The host resolves effective locales from that same transaction only when a public localized snapshot is needed. A missing locale registry still rejects publication. An outbox insert failure rolls back the content write.
+
+This removes the runtime import of `snapshotPublicContent` and `enqueuePublicChanges` from `execution/model-operations.ts` to `content/public/outbox.ts`, and the import of `effectiveModelLocales` from the latter to `localization/localization.ts`. Both owners were already available at the application composition root.

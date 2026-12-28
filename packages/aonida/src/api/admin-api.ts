@@ -2762,7 +2762,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         ? authorizeDiscussion(actor, compiled, stage, await options.comments?.(context.req.raw, actor)) : undefined
       if (!scoped) return errorResponse(context, 403, 'FORBIDDEN', 'You do not have access to these comments.')
       const body = context.req.method === 'POST' ? await readObjectBody(context.req.raw) : undefined
-      return context.json(await discussion(runtime, scoped, { model: model.id, id: context.req.param('id'), stage },
+      return context.json(await discussion(discussionServices, scoped, { model: model.id, id: context.req.param('id'), stage },
         new URL(context.req.url).searchParams, dashboardContext, body))
     } catch (error) { return handleError(context, error) }
   })
@@ -3014,7 +3014,18 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     } catch (error) { return handleError(context, error) }
   })
 
-  const inbox = createInboxOperations(runtime.api, runtime.schema.models, runtime.notifications)
+  async function readLocales(database: import('aonida/database').DatabaseTransaction) {
+    const project = await database.localization?.read()
+    if (!project) return undefined
+    return {
+      initialized: project.initialized,
+      defaultLocale: project.defaultLocale,
+      forModel: (model: CompiledModel) => effectiveModelLocales(model, project),
+    }
+  }
+  const discussionServices = { schema: runtime.schema, api: runtime.api, notifications: runtime.notifications,
+    ...(runtime.database && { database: runtime.database }), readLocales }
+  const inbox = createInboxOperations(runtime.api, runtime.schema.models, runtime.notifications, readLocales)
   const inboxActor = () => {
     const actor = currentActor()
     return actor?.type === 'user' && /^user:[A-Za-z0-9_-]{1,128}$/.test(actor.id) ? actor : undefined
@@ -3169,8 +3180,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         const result = await api.find({ model: model.id, stage, pagination: { mode: 'page', page: plan.page, limit: plan.limit, total: true },
           ...(locale ? { locale, allLocales: stage === 'draft' || allLocales } : {}),
           ...(search && titleField ? { where: { [titleField.name]: { contains: search } } } : {}), context: dashboardContext })
+        const project = result.results.length && definition.localization !== 'none' ? await db.localization?.read() : undefined
+        const locales = project ? effectiveModelLocales(definition, project) : []
         const findings = await inspectHealthPage(db, api, runtime.schema, runtime.richText, definition, result.results.map(row => row.id),
-          stage, allLocales ? undefined : locale, dashboardContext, canInspect)
+          stage, locales, allLocales ? undefined : locale, dashboardContext, canInspect)
         const rows = result.results.flatMap(document => {
           const title = titleField && typeof document[titleField.name] === 'string' ? String(document[titleField.name]) : document.id
           const issues = findings.get(document.id)!.filter(issue => (!severity || issue.severity === severity) && (!category || healthCategory(issue) === category))

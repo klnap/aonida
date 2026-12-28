@@ -2,7 +2,6 @@ import type { ContentReadSession } from './database.js'
 import { OperationError } from "aonida/errors"
 import { createContentQueryPlan } from './plan.js'
 import { createPublicProjection } from './projection.js'
-import { effectiveModelLocales } from '../../localization/localization.js'
 import type { DatabaseTransaction } from "aonida/database"
 import type { CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { ContentAPIOptions } from "./types.js"
@@ -108,7 +107,8 @@ export interface TransactionalOutbox {
 }
 
 export async function snapshotPublicContent(db: DatabaseTransaction, schema: CompiledSchema, model: CompiledModel,
-  id: string | undefined, options: ContentAPIOptions | undefined, features: readonly RichTextFeatureDefinition[]) {
+  id: string | undefined, options: ContentAPIOptions | undefined, features: readonly RichTextFeatureDefinition[],
+  resolveLocales: () => Promise<readonly string[]>) {
   const values = new Map<string | null, JsonValue>()
   if (!db.outbox || !model.contentPublic || (!id && !model.singleton)) return values
 
@@ -120,11 +120,7 @@ export async function snapshotPublicContent(db: DatabaseTransaction, schema: Com
   }
   const session = await db.outbox.read(deadline)
   const projection = createPublicProjection(schema, session, options, features)
-  const registry = await db.localization?.read()
-  if (model.localization !== 'none' && (!registry?.initialized || !registry.defaultLocale)) {
-    throw new OperationError('PROJECT_NOT_INITIALIZED', 'Project localization must be initialized before publishing public localized content.')
-  }
-  const locales = model.localization === 'none' ? [null] : effectiveModelLocales(model, registry!)
+  const locales = model.localization === 'none' ? [null] : await resolveLocales()
   const acquired = []
   for (const locale of locales) {
     checkDeadline()
